@@ -307,7 +307,8 @@ impl State {
                 add_card::refresh(self);
                 tx.focus("add-field-0", true);
             }
-            View::Review | View::Settings => {}
+            View::Review => {}
+            View::Settings => settings::refresh(self),
         }
     }
 
@@ -348,6 +349,7 @@ impl State {
         self.decks_ui.mark_stale();
         self.statistics.mark_stale();
         self.browse.mark_stale();
+        self.settings.loaded = false;
     }
 
     /// Shows a toast for a completed action.
@@ -584,6 +586,12 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
     reason = "keys without a shortcut are deliberately ignored"
 )]
 pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if state.view == View::Review
+        && let Some(rating) = grade_for_key(state, event)
+    {
+        dispatch(state, UiAction::Grade(rating), tx);
+        return true;
+    }
     let action = match &event.key {
         Key::Escape => {
             if state.confirmation.is_some() || state.help_open {
@@ -603,18 +611,6 @@ pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             match (ch, event.mods) {
                 ('z', mods) if mods.cmd => UiAction::Undo,
                 (' ', _) => UiAction::Space,
-                ('1', _) if state.view == View::Review => {
-                    UiAction::Grade(Rating::Again)
-                }
-                ('2', _) if state.view == View::Review => {
-                    UiAction::Grade(Rating::Hard)
-                }
-                ('3', _) if state.view == View::Review => {
-                    UiAction::Grade(Rating::Good)
-                }
-                ('4', _) if state.view == View::Review => {
-                    UiAction::Grade(Rating::Easy)
-                }
                 ('r', _) if state.view == View::Review => UiAction::Retry,
                 ('s', _) if state.view == View::Review => UiAction::StudyAgain,
                 ('n', _) if state.view == View::Review => UiAction::NextDeck,
@@ -642,6 +638,73 @@ pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     };
     dispatch(state, action, tx);
     true
+}
+
+/// The rating the configured answer key maps to, if this key is one.
+fn grade_for_key(state: &State, event: &KeyEvent) -> Option<Rating> {
+    [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy]
+        .into_iter()
+        .find(|rating| {
+            answer_key_matches(state.options.study.answer_key(*rating), event)
+        })
+}
+
+/// Matches one Anki `QKeySequence` string against a key event. The modifiers
+/// the sequence names must be held and the rest must not.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "only the named keys can match; every other key falls through"
+)]
+fn answer_key_matches(sequence: &str, event: &KeyEvent) -> bool {
+    let mut parts: Vec<&str> = sequence.split('+').map(str::trim).collect();
+    let Some(key) = parts.pop() else {
+        return false;
+    };
+    if key.is_empty() {
+        return false;
+    }
+    let (mut ctrl, mut shift, mut alt, mut cmd) = (false, false, false, false);
+    for modifier in parts {
+        match modifier.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => ctrl = true,
+            "shift" => shift = true,
+            "alt" | "option" => alt = true,
+            "cmd" | "meta" | "command" => cmd = true,
+            _ => return false,
+        }
+    }
+    if event.mods.ctrl != ctrl || event.mods.alt != alt || event.mods.cmd != cmd
+    {
+        return false;
+    }
+    if !key.eq_ignore_ascii_case("space") && event.mods.shift != shift {
+        return false;
+    }
+    if key.chars().count() == 1 {
+        let wanted = key.chars().next().map(|ch| ch.to_ascii_lowercase());
+        return match &event.key {
+            Key::Text(text) => single_char(text) == wanted,
+            _ => false,
+        };
+    }
+    let named = key.to_ascii_lowercase();
+    match &event.key {
+        Key::Text(text) => named == "space" && text == " ",
+        Key::Enter => matches!(named.as_str(), "enter" | "return"),
+        Key::Escape => matches!(named.as_str(), "escape" | "esc"),
+        Key::Tab => named == "tab",
+        Key::Backspace => named == "backspace",
+        Key::Delete => matches!(named.as_str(), "delete" | "del"),
+        Key::Up => named == "up",
+        Key::Down => named == "down",
+        Key::Left => named == "left",
+        Key::Right => named == "right",
+        Key::Home => named == "home",
+        Key::End => named == "end",
+        Key::PageUp => named == "pageup",
+        Key::PageDown => named == "pagedown",
+        _ => false,
+    }
 }
 
 fn single_char(text: &str) -> Option<char> {
@@ -679,6 +742,10 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
             }
             PendingScene::Statistics => statistics::refresh_now(state),
         }
+        changed = true;
+    }
+    if state.view == View::Settings && !state.settings.loaded {
+        settings::refresh(state);
         changed = true;
     }
     if state.clock >= state.collection_checked_at {

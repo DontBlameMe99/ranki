@@ -100,7 +100,16 @@ show_keyboard_hints = true
 reduce_motion = false # omitted: follow the desktop animation preference
 [scheduler]
 desired_retention = 0.9 # fallback for stores without deck presets
+[study]
+leech_enabled = true
+again = "1"
+hard = "2"
+good = "3"
+easy = "4"
 ```
+
+Local study preferences live in `[study]`. An empty answer key disables that
+shortcut.
 
 The GUI keeps window state in `ui-state.toml` next to `config.toml`: the active
 screen, sidebar width, expanded decks, selected deck, search queries, and theme
@@ -119,6 +128,9 @@ Anki stores "New cards ignore review limit" in the collection config, not in a
 deck preset. The dialog shows it as a collection-wide setting for compatibility.
 A deck's desired retention overrides its preset, and a preset overrides
 `[scheduler].desired_retention` for stores that have deck presets.
+
+**Settings → Study** covers leech marking, the leech threshold and action, the
+hour the next day starts at, the answer key for each rating, and easy days.
 
 Ranki owns one application data directory:
 

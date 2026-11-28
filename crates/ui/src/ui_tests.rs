@@ -219,6 +219,37 @@ fn space_and_enter_reveal_and_number_keys_grade_cards() -> Result<(), String> {
 }
 
 #[test]
+fn a_configured_answer_key_grades_the_card() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    start_review(&mut f);
+    f.rt.update(|state, _| {
+        state
+            .options
+            .study
+            .set_answer_key(ranki_model::Rating::Good, "g");
+    });
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.phase,
+        Phase::Answer,
+        "the answer is up"
+    );
+    let before = f.rt.state.review.answered;
+    press(&mut f.rt, Key::Text("3".to_owned()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.answered, before,
+        "the old default key no longer grades"
+    );
+    press(&mut f.rt, Key::Text("g".to_owned()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.answered,
+        before.saturating_add(1),
+        "the configured key grades Good"
+    );
+    Ok(())
+}
+
+#[test]
 fn ctrl_z_restores_the_graded_card_and_counters() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     let card_id = f.cards[0];
