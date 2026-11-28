@@ -13,6 +13,7 @@ use std::time::UNIX_EPOCH;
 use chrono::TimeZone;
 use ranki_core::FsrsScheduler;
 use ranki_model::AddNoteOptions;
+use ranki_model::AppliedReview;
 use ranki_model::ApplyReviewOptions;
 use ranki_model::Card;
 use ranki_model::CardQueue;
@@ -28,6 +29,7 @@ use ranki_model::RevLogKind;
 use ranki_model::ReviewDecision;
 use ranki_model::Store;
 use ranki_model::StoreError;
+use ranki_model::UndoReviewContext;
 use ranki_storage::Collection;
 use ranki_storage::ReopeningCollection;
 use ranki_storage::legacy_checksum;
@@ -3745,6 +3747,27 @@ fn note_tags(store: &Collection, note_id: i64) -> Vec<String> {
         .tags
 }
 
+fn apply_with_leech(
+    store: &mut Collection,
+    decision: &ReviewDecision,
+) -> AppliedReview {
+    store
+        .apply_review_with_effects(decision, &ApplyReviewOptions::default())
+        .expect("apply")
+}
+
+fn answer_day(store: &Collection, log_id: i64) -> u32 {
+    let millis = store
+        .revlog(log_id)
+        .expect("revlog")
+        .expect("log exists")
+        .id;
+    store
+        .timing(millis.div_euclid(1_000))
+        .expect("timing")
+        .days_elapsed
+}
+
 #[test]
 fn review_leech_marks_the_note_without_changing_the_queue() {
     let (_directory, path) = fixture();
@@ -3765,7 +3788,8 @@ fn review_leech_marks_the_note_without_changing_the_queue() {
     let decision = again_decision(&card, 9_100);
     assert_eq!(decision.card.lapses, 8);
 
-    store.apply_review(&decision).expect("apply");
+    let applied = apply_with_leech(&mut store, &decision);
+    assert!(applied.leech_tag_added);
 
     assert_eq!(
         store.card(ids[0]).expect("card").expect("exists").queue,
@@ -3795,9 +3819,8 @@ fn review_leech_suspends_when_the_preset_action_says_so() {
     mark_card_as_review(&path, ids[0], 7);
     let card = store.card(ids[0]).expect("card").expect("exists");
 
-    store
-        .apply_review(&again_decision(&card, 9_200))
-        .expect("apply");
+    let applied = apply_with_leech(&mut store, &again_decision(&card, 9_200));
+    assert!(applied.leech_tag_added);
 
     assert_eq!(
         store.card(ids[0]).expect("card").expect("exists").queue,
@@ -3818,7 +3841,8 @@ fn review_below_the_leech_threshold_does_not_mark_the_note() {
     let decision = again_decision(&card, 9_300);
     assert_eq!(decision.card.lapses, 7);
 
-    store.apply_review(&decision).expect("apply");
+    let applied = apply_with_leech(&mut store, &decision);
+    assert!(!applied.leech_tag_added);
 
     assert_eq!(note_tags(&store, card.note_id), [] as [String; 0]);
 }
@@ -3850,7 +3874,8 @@ fn leech_threshold_repeats_at_half_thresholds() {
             again_decision(&card, 9_400 + i64::try_from(index).expect("id"));
         assert_eq!(decision.card.lapses, lapses);
 
-        store.apply_review(&decision).expect("apply");
+        let applied = apply_with_leech(&mut store, &decision);
+        assert_eq!(applied.leech_tag_added, marked);
 
         let tags = note_tags(&store, card.note_id);
         assert_eq!(tags.iter().any(|tag| tag == "leech"), marked, "{lapses}");
@@ -3866,19 +3891,29 @@ fn repeated_leech_marking_does_not_rewrite_the_note() {
         .expect("add");
     mark_card_as_review(&path, ids[0], 7);
     let card = store.card(ids[0]).expect("card").expect("exists");
-    store
-        .apply_review(&again_decision(&card, 9_800))
-        .expect("first mark");
+    let first_applied =
+        apply_with_leech(&mut store, &again_decision(&card, 9_800));
+    assert!(first_applied.leech_tag_added);
     let first = store.note(card.note_id).expect("note").expect("exists");
 
     mark_card_as_review(&path, ids[0], 11);
     let card = store.card(ids[0]).expect("card").expect("exists");
-    store
-        .apply_review(&again_decision(&card, 9_900))
-        .expect("repeat mark");
+    let distinct_modified = first.modified.saturating_add(1_234);
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        conn.execute(
+            "UPDATE notes SET mod = ?1 WHERE id = ?2",
+            rusqlite::params![distinct_modified, card.note_id],
+        )
+        .expect("distinct note stamp");
+    }
+
+    let second_applied =
+        apply_with_leech(&mut store, &again_decision(&card, 9_900));
+    assert!(!second_applied.leech_tag_added);
     let second = store.note(card.note_id).expect("note").expect("exists");
 
-    assert_eq!(second.modified, first.modified);
+    assert_eq!(second.modified, distinct_modified);
     assert_eq!(second.usn, first.usn);
     assert_eq!(note_tags(&store, card.note_id), ["leech"]);
 }
@@ -3893,14 +3928,15 @@ fn disabled_leech_option_skips_marking() {
     mark_card_as_review(&path, ids[0], 7);
     let card = store.card(ids[0]).expect("card").expect("exists");
 
-    store
-        .apply_review_with_options(
+    let applied = store
+        .apply_review_with_effects(
             &again_decision(&card, 9_500),
             &ApplyReviewOptions {
                 leech_enabled: false,
             },
         )
         .expect("apply");
+    assert!(!applied.leech_tag_added);
 
     assert_eq!(note_tags(&store, card.note_id), [] as [String; 0]);
     assert_eq!(
@@ -3933,7 +3969,7 @@ fn relearning_again_does_not_mark_a_leech() {
 }
 
 #[test]
-fn undo_review_with_note_restores_prior_tags() {
+fn undo_with_context_removes_only_the_leech_tag() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
     let ids = store
@@ -3942,20 +3978,144 @@ fn undo_review_with_note_restores_prior_tags() {
     mark_card_as_review(&path, ids[0], 7);
     let card = store.card(ids[0]).expect("card").expect("exists");
     let before_note = store.note(card.note_id).expect("note").expect("exists");
-    let log_id = store
-        .apply_review(&again_decision(&card, 9_600))
-        .expect("apply");
+    let applied = apply_with_leech(&mut store, &again_decision(&card, 9_600));
+    assert!(applied.leech_tag_added);
     assert_eq!(note_tags(&store, card.note_id), ["keep", "leech"]);
 
+    let context = UndoReviewContext {
+        answer_day: answer_day(&store, applied.log_id),
+        leech_tag_added: applied.leech_tag_added,
+    };
     assert!(
         store
-            .undo_review_with_note(&card, Some(&before_note), log_id)
+            .undo_review_with_context(&card, applied.log_id, &context)
             .expect("undo")
     );
 
+    assert_eq!(note_tags(&store, card.note_id), ["keep"]);
+    let after = store.note(card.note_id).expect("note").expect("exists");
+    assert!(after.modified > before_note.modified);
+    assert_eq!(after.usn, -1);
+}
+
+#[test]
+fn card_only_apply_review_does_not_mark_a_leech() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let ids = store
+        .add_note(&note(&["card only", "answer"], &[]))
+        .expect("add");
+    mark_card_as_review(&path, ids[0], 7);
+    let card = store.card(ids[0]).expect("card").expect("exists");
+    let decision = again_decision(&card, 9_400);
+    assert_eq!(decision.card.lapses, 8);
+
+    let _ = store.apply_review(&decision).expect("apply");
+
+    assert_eq!(note_tags(&store, card.note_id), [] as [String; 0]);
     assert_eq!(
-        store.note(card.note_id).expect("note").expect("exists"),
-        before_note
+        store.card(ids[0]).expect("card").expect("exists").queue,
+        CardQueue::Review
+    );
+}
+
+#[test]
+fn undo_with_context_uses_the_supplied_day_after_a_rollover_change() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let now = now_secs();
+    let earlier = now.saturating_sub(3 * 3_600);
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        conn.execute(
+            "UPDATE col SET crt = ?1 WHERE id = 1",
+            rusqlite::params![now.saturating_sub(20 * 86_400)],
+        )
+        .expect("older creation stamp");
+    }
+
+    let ids = store
+        .add_note(&note(&["day context", "answer"], &[]))
+        .expect("add");
+    let card = store.card(ids[0]).expect("card").expect("exists");
+    let timing = store.timing(now).expect("timing");
+    let mut decision = FsrsScheduler::default()
+        .schedule_timed(&card, Rating::Good, &timing, None, 0)
+        .expect("decision");
+    decision.revlog.id = now.saturating_mul(1_000);
+    let applied = apply_with_leech(&mut store, &decision);
+    assert!(!applied.leech_tag_added);
+
+    let counted = |store: &Collection| {
+        store
+            .effective_decks()
+            .expect("decks")
+            .into_iter()
+            .find(|deck| deck.id == 1)
+            .expect("deck")
+            .common
+    };
+    assert_eq!(counted(&store).new_studied, 1);
+
+    let _chosen = (0..=23_u8).find(|hour| {
+        store.set_rollover(*hour).expect("set rollover");
+        store.timing(earlier).expect("earlier timing").days_elapsed
+            != store.timing(now).expect("now timing").days_elapsed
+    });
+    let context = UndoReviewContext {
+        answer_day: store.timing(now).expect("now timing").days_elapsed,
+        leech_tag_added: false,
+    };
+    assert_ne!(
+        store.timing(earlier).expect("earlier timing").days_elapsed,
+        context.answer_day
+    );
+
+    let conn = Connection::open(&path).expect("write connection");
+    conn.execute(
+        "UPDATE revlog SET id = ?1 WHERE id = ?2",
+        rusqlite::params![earlier.saturating_mul(1_000), applied.log_id],
+    )
+    .expect("move log to an earlier timestamp");
+    drop(conn);
+
+    assert!(
+        store
+            .undo_review_with_context(
+                &card,
+                earlier.saturating_mul(1_000),
+                &context
+            )
+            .expect("undo")
+    );
+    let deck = counted(&store);
+    assert_eq!(deck.new_studied, 0);
+    assert_eq!(deck.last_day_studied, context.answer_day);
+}
+
+#[test]
+fn rollover_write_errors_on_scheduler_v1() {
+    let (_directory, path) = fixture();
+    write_schema18_config(
+        &path,
+        &[("rollover", json!(4)), ("futureKey", json!(1))],
+    );
+    let mut store = Collection::open(&path).expect("open");
+
+    let error = store.set_rollover(9).expect_err("v1 rollover rejected");
+    assert!(
+        matches!(&error, StoreError::InvalidData(message) if message.contains("scheduler v2")),
+        "{error}"
+    );
+    let conn = read_only(&path);
+    let raw: Vec<u8> = conn
+        .query_row("SELECT val FROM config WHERE key = 'rollover'", [], |row| {
+            row.get(0)
+        })
+        .expect("rollover value");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&raw).expect("JSON"),
+        json!(4)
     );
 }
 
@@ -4022,7 +4182,11 @@ fn set_rollover_persists_in_schema18_config_table() {
     let (_directory, path) = fixture();
     write_schema18_config(
         &path,
-        &[("rollover", json!(4)), ("futureKey", json!(1))],
+        &[
+            ("schedVer", json!(2)),
+            ("rollover", json!(4)),
+            ("futureKey", json!(1)),
+        ],
     );
     let reopening = ReopeningCollection::new(&path);
     assert_eq!(reopening.anki_config().expect("config").rollover, 4);

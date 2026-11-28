@@ -73,6 +73,7 @@ pub use records::models_to_json;
 
 use ranki_model::AddNoteOptions;
 use ranki_model::AnkiConfig;
+use ranki_model::AppliedReview;
 use ranki_model::ApplyReviewOptions;
 use ranki_model::Card;
 use ranki_model::CardQueue;
@@ -94,6 +95,7 @@ use ranki_model::ReviewDecision;
 use ranki_model::StockModelKind;
 use ranki_model::Store;
 use ranki_model::Timing;
+use ranki_model::UndoReviewContext;
 use rusqlite::Connection;
 use rusqlite::OpenFlags;
 use rusqlite::OptionalExtension;
@@ -590,6 +592,11 @@ params![stamp.modified, stamp.scm, json],
     /// # Errors
     /// Returns an error when the collection config cannot be written.
     pub fn write_rollover(&mut self, hour: u8) -> Result<(), StoreError> {
+        if timing_config(&self.conn)?.scheduler_v1 {
+            return Err(invalid(
+                "rollover requires scheduler v2; upgrade the collection first",
+            ));
+        }
         let clamped = hour.min(23);
         let transaction = self.conn.transaction().map_err(backend)?;
         let _ = update_col(&transaction, false)?;
@@ -720,7 +727,7 @@ params![stamp.modified, stamp.scm, json],
         &mut self,
         decision: &ReviewDecision,
         leech_enabled: bool,
-    ) -> Result<Id, StoreError> {
+    ) -> Result<AppliedReview, StoreError> {
         let today = self.timing(anki::now_secs()?)?.days_elapsed;
         let transaction = self.conn.transaction().map_err(backend)?;
         let current: Option<(i64, i32)> = transaction
@@ -736,10 +743,169 @@ params![stamp.modified, stamp.scm, json],
             return Err(invalid("card changed since it was loaded"));
         }
         let usn = update_col(&transaction, false)?;
-        let log_id =
+        let applied =
             write_review(&transaction, usn, decision, today, leech_enabled)?;
         transaction.commit().map_err(backend)?;
-        Ok(log_id)
+        Ok(applied)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "undo restores the card, note tag, buried siblings and counters in one transaction"
+    )]
+    fn undo_review_impl(
+        &mut self,
+        before: &Card,
+        revlog_id: Id,
+        answer_day: Option<u32>,
+        leech_tag_added: bool,
+    ) -> Result<bool, StoreError> {
+        let today = self.timing(anki::now_secs()?)?.days_elapsed;
+        let answer_millis: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM revlog WHERE id = ?1 AND cid = ?2 AND id = \
+                 (SELECT MAX(id) FROM revlog WHERE cid = ?2)",
+                params![revlog_id, before.id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(backend)?;
+        let Some(millis) = answer_millis else {
+            return Ok(false);
+        };
+        let charged_day = match answer_day {
+            Some(day) => day,
+            None => self.timing(millis.div_euclid(1_000))?.days_elapsed,
+        };
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let usn = update_col(&transaction, false)?;
+        transaction
+            .execute(
+                "DELETE FROM revlog WHERE id = ?1 AND cid = ?2",
+                params![revlog_id, before.id],
+            )
+            .map_err(backend)?;
+        let updated = transaction
+            .execute(
+                "UPDATE cards SET did = ?1, mod = ?2, usn = ?3, type = ?4, queue = ?5, due = ?6, \
+                 ivl = ?7, factor = ?8, reps = ?9, lapses = ?10, left = ?11, odue = ?12, odid = \
+                 ?13, flags = ?14, data = ?15 WHERE id = ?16",
+                params![
+                    before.deck_id,
+                    before.modified,
+                    usn,
+                    before.card_type.code(),
+                    before.queue.code(),
+                    before.due,
+                    before.interval,
+                    before.factor,
+                    before.reps,
+                    before.lapses,
+                    before.left,
+                    before.original_due,
+                    before.original_deck_id,
+                    before.flags,
+                    before.data,
+                    before.id,
+                ],
+            )
+            .map_err(backend)?;
+        if updated == 0 {
+            return Err(StoreError::NotFound(format!("card {}", before.id)));
+        }
+        let mut statement = transaction
+            .prepare(
+                "SELECT id, type, due FROM cards WHERE nid = ?1 AND queue = -2 AND id != ?2 AND mod = ?3",
+            )
+            .map_err(backend)?;
+        let rows = statement
+            .query_map(
+                params![before.note_id, before.id, millis.div_euclid(1_000)],
+                |row| {
+                    Ok((
+                        row.get::<_, Id>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+            .map_err(backend)?;
+        let mut siblings = Vec::new();
+        for row in rows {
+            let (id, card_type, due) = row.map_err(backend)?;
+            siblings.push((
+                id,
+                queue::restore_queue(CardType::from_code(card_type), due),
+            ));
+        }
+        drop(statement);
+        for (id, queue) in siblings {
+            transaction
+                .execute(
+                    "UPDATE cards SET queue = ?1 WHERE id = ?2",
+                    params![queue, id],
+                )
+                .map_err(backend)?;
+        }
+        let home = if before.original_deck_id == 0 {
+            before.deck_id
+        } else {
+            before.original_deck_id
+        };
+        let (new_delta, review_delta) = match before.queue {
+            CardQueue::New => (-1_i64, 0_i64),
+            CardQueue::Review | CardQueue::DayLearning => (0, -1),
+            CardQueue::Learning
+            | CardQueue::Suspended
+            | CardQueue::Buried
+            | CardQueue::ManuallyBuried
+            | CardQueue::Preview => (0, 0),
+        };
+        if charged_day == today {
+            adjust_deck_counts(
+                &transaction,
+                home,
+                today,
+                new_delta,
+                review_delta,
+            )?;
+        }
+        if leech_tag_added {
+            let stored: Option<(String, i64)> = transaction
+                .query_row(
+                    "SELECT tags, mod FROM notes WHERE id = ?1",
+                    [before.note_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(backend)?;
+            if let Some((stored_tags, stored_modified)) = stored {
+                let mut tags = anki::decode_tags(&stored_tags);
+                if let Some(position) = tags
+                    .iter()
+                    .position(|tag| tag.eq_ignore_ascii_case("leech"))
+                {
+                    let _ = tags.remove(position);
+                    let canonified = tags::canonify(&tags, &transaction, usn)?;
+                    let modified = next_stamp(stored_modified, anki::now_ms()?);
+                    transaction
+                        .execute(
+                            "UPDATE notes SET tags = ?1, mod = ?2, usn = ?3 WHERE id = ?4",
+                            params![
+                                anki::encode_tags(&canonified),
+                                modified,
+                                usn,
+                                before.note_id,
+                            ],
+                        )
+                        .map_err(backend)?;
+                }
+            }
+        }
+        transaction.commit().map_err(backend)?;
+        Ok(true)
     }
 
     /// Lists every deck, including an empty Default deck.
@@ -1500,7 +1666,8 @@ impl Store for Collection {
         &mut self,
         decision: &ReviewDecision,
     ) -> Result<Id, StoreError> {
-        self.apply_review_with_leech(decision, true)
+        self.apply_review_with_leech(decision, false)
+            .map(|applied| applied.log_id)
     }
 
     fn apply_review_with_options(
@@ -1508,6 +1675,15 @@ impl Store for Collection {
         decision: &ReviewDecision,
         options: &ApplyReviewOptions,
     ) -> Result<Id, StoreError> {
+        self.apply_review_with_leech(decision, options.leech_enabled)
+            .map(|applied| applied.log_id)
+    }
+
+    fn apply_review_with_effects(
+        &mut self,
+        decision: &ReviewDecision,
+        options: &ApplyReviewOptions,
+    ) -> Result<AppliedReview, StoreError> {
         self.apply_review_with_leech(decision, options.leech_enabled)
     }
 
@@ -1566,161 +1742,30 @@ impl Store for Collection {
         before: &Card,
         revlog_id: Id,
     ) -> Result<bool, StoreError> {
-        Store::undo_review_with_note(self, before, None, revlog_id)
+        self.undo_review_impl(before, revlog_id, None, false)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "undo restores the card, note, buried siblings and counters in one transaction"
-    )]
     fn undo_review_with_note(
         &mut self,
         before: &Card,
-        before_note: Option<&Note>,
+        _before_note: Option<&Note>,
         revlog_id: Id,
     ) -> Result<bool, StoreError> {
-        let today = self.timing(anki::now_secs()?)?.days_elapsed;
-        let answer_millis: Option<i64> = self
-            .conn
-            .query_row(
-                "SELECT id FROM revlog WHERE id = ?1 AND cid = ?2 AND id = \
-                 (SELECT MAX(id) FROM revlog WHERE cid = ?2)",
-                params![revlog_id, before.id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(backend)?;
-        let Some(millis) = answer_millis else {
-            return Ok(false);
-        };
-        let answer_day = self.timing(millis.div_euclid(1_000))?.days_elapsed;
-        let transaction = self.conn.transaction().map_err(backend)?;
-        let usn = update_col(&transaction, false)?;
-        transaction
-            .execute(
-                "DELETE FROM revlog WHERE id = ?1 AND cid = ?2",
-                params![revlog_id, before.id],
-            )
-            .map_err(backend)?;
-        let updated = transaction
-            .execute(
-                "UPDATE cards SET did = ?1, mod = ?2, usn = ?3, type = ?4, queue = ?5, due = ?6, \
-                 ivl = ?7, factor = ?8, reps = ?9, lapses = ?10, left = ?11, odue = ?12, odid = \
-                 ?13, flags = ?14, data = ?15 WHERE id = ?16",
-                params![
-                    before.deck_id,
-                    before.modified,
-                    usn,
-                    before.card_type.code(),
-                    before.queue.code(),
-                    before.due,
-                    before.interval,
-                    before.factor,
-                    before.reps,
-                    before.lapses,
-                    before.left,
-                    before.original_due,
-                    before.original_deck_id,
-                    before.flags,
-                    before.data,
-                    before.id,
-                ],
-            )
-            .map_err(backend)?;
-        if updated == 0 {
-            return Err(StoreError::NotFound(format!("card {}", before.id)));
-        }
-        let mut statement = transaction
-            .prepare(
-                "SELECT id, type, due FROM cards WHERE nid = ?1 AND queue = -2 AND id != ?2 AND mod = ?3",
-            )
-            .map_err(backend)?;
-        let rows = statement
-            .query_map(
-                params![before.note_id, before.id, millis.div_euclid(1_000)],
-                |row| {
-                    Ok((
-                        row.get::<_, Id>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, i64>(2)?,
-                    ))
-                },
-            )
-            .map_err(backend)?;
-        let mut siblings = Vec::new();
-        for row in rows {
-            let (id, card_type, due) = row.map_err(backend)?;
-            siblings.push((
-                id,
-                queue::restore_queue(CardType::from_code(card_type), due),
-            ));
-        }
-        drop(statement);
-        for (id, queue) in siblings {
-            transaction
-                .execute(
-                    "UPDATE cards SET queue = ?1 WHERE id = ?2",
-                    params![queue, id],
-                )
-                .map_err(backend)?;
-        }
-        let home = if before.original_deck_id == 0 {
-            before.deck_id
-        } else {
-            before.original_deck_id
-        };
-        let (new_delta, review_delta) = match before.queue {
-            CardQueue::New => (-1_i64, 0_i64),
-            CardQueue::Review | CardQueue::DayLearning => (0, -1),
-            CardQueue::Learning
-            | CardQueue::Suspended
-            | CardQueue::Buried
-            | CardQueue::ManuallyBuried
-            | CardQueue::Preview => (0, 0),
-        };
-        if answer_day == today {
-            adjust_deck_counts(
-                &transaction,
-                home,
-                today,
-                new_delta,
-                review_delta,
-            )?;
-        }
-        if let Some(note) = before_note {
-            let stored: Option<String> = transaction
-                .query_row(
-                    "SELECT tags FROM notes WHERE id = ?1",
-                    [note.id],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(backend)?;
-            let current =
-                stored.as_deref().map_or_else(Vec::new, anki::decode_tags);
-            if current != note.tags {
-                let tags = tags::canonify(&note.tags, &transaction, usn)?;
-                let updated = transaction
-                    .execute(
-                        "UPDATE notes SET tags = ?1, mod = ?2, usn = ?3 WHERE id = ?4",
-                        params![
-                            anki::encode_tags(&tags),
-                            note.modified,
-                            usn,
-                            note.id
-                        ],
-                    )
-                    .map_err(backend)?;
-                if updated == 0 {
-                    return Err(StoreError::NotFound(format!(
-                        "note {}",
-                        note.id
-                    )));
-                }
-            }
-        }
-        transaction.commit().map_err(backend)?;
-        Ok(true)
+        self.undo_review_impl(before, revlog_id, None, false)
+    }
+
+    fn undo_review_with_context(
+        &mut self,
+        before: &Card,
+        revlog_id: Id,
+        context: &UndoReviewContext<'_>,
+    ) -> Result<bool, StoreError> {
+        self.undo_review_impl(
+            before,
+            revlog_id,
+            Some(context.answer_day),
+            context.leech_tag_added,
+        )
     }
 
     fn stats(
@@ -3132,7 +3177,8 @@ fn bury_siblings_after_answer(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "a review write needs the transaction, stamp, decision and day"
+    clippy::too_many_lines,
+    reason = "a review write needs the transaction, stamp, decision, day and note effects"
 )]
 /// Writes one scheduled card and its review log entry inside `transaction`.
 fn write_review(
@@ -3141,7 +3187,7 @@ fn write_review(
     decision: &ReviewDecision,
     today: u32,
     leech_enabled: bool,
-) -> Result<Id, StoreError> {
+) -> Result<AppliedReview, StoreError> {
     let card = &decision.card;
     let previous: Option<(i64, i64, i64)> = transaction
         .query_row(
@@ -3218,8 +3264,18 @@ fn write_review(
     };
     adjust_deck_counts(transaction, home, today, new_delta, review_delta)?;
     bury_siblings_after_answer(transaction, decision, from_queue, usn)?;
-    mark_leech(transaction, decision, from_queue, home, usn, leech_enabled)?;
-    Ok(log_id)
+    let leech_tag_added = mark_leech(
+        transaction,
+        decision,
+        from_queue,
+        home,
+        usn,
+        leech_enabled,
+    )?;
+    Ok(AppliedReview {
+        log_id,
+        leech_tag_added,
+    })
 }
 
 #[expect(
@@ -3233,45 +3289,48 @@ fn mark_leech(
     home: Id,
     usn: i32,
     leech_enabled: bool,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
     if !leech_enabled
         || decision.revlog.ease != 1
         || from_queue != CardQueue::Review
     {
-        return Ok(());
+        return Ok(false);
     }
     let home_preset_id = options::effective_decks(conn)?
         .into_iter()
         .find(|deck| deck.id == home)
         .map(|deck| deck.preset_id);
     let Some(preset_id) = home_preset_id else {
-        return Ok(());
+        return Ok(false);
     };
     let Some(preset) = options::presets(conn)?
         .into_iter()
         .find(|preset| preset.id == preset_id)
     else {
-        return Ok(());
+        return Ok(false);
     };
     let threshold = preset.leech_threshold;
     if threshold == 0 {
-        return Ok(());
+        return Ok(false);
     }
     let half = threshold.div_ceil(2).max(1);
     let lapses = decision.card.lapses;
     let extra = lapses.saturating_sub(threshold);
     if lapses < threshold || !extra.is_multiple_of(half) {
-        return Ok(());
+        return Ok(false);
     }
-    let stored: Option<String> = conn
+    let stored: Option<(String, i64)> = conn
         .query_row(
-            "SELECT tags FROM notes WHERE id = ?1",
+            "SELECT tags, mod FROM notes WHERE id = ?1",
             [decision.card.note_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
         .map_err(backend)?;
-    let mut tags = stored.as_deref().map_or_else(Vec::new, anki::decode_tags);
+    let mut tags = stored
+        .as_ref()
+        .map_or_else(Vec::new, |(tags, _)| anki::decode_tags(tags));
+    let stored_modified = stored.map_or(0, |(_, modified)| modified);
     let added = if tags.iter().any(|tag| tag.eq_ignore_ascii_case("leech")) {
         false
     } else {
@@ -3284,7 +3343,7 @@ fn mark_leech(
             "UPDATE notes SET tags = ?1, mod = ?2, usn = ?3 WHERE id = ?4",
             params![
                 anki::encode_tags(&canonified),
-                anki::now_secs()?,
+                next_stamp(stored_modified, anki::now_ms()?),
                 usn,
                 decision.card.note_id
             ],
@@ -3298,7 +3357,7 @@ fn mark_leech(
         )
         .map_err(backend)?;
     }
-    Ok(())
+    Ok(added)
 }
 
 /// Reads the next new-card position.

@@ -18,10 +18,10 @@ use gpui::{
 };
 use ranki_core::{FsrsScheduler, from_settings, scheduler_for_card};
 use ranki_model::{
-    AnkiConfig, ApplyReviewOptions, Card, CardQueue, CardType, Deck,
-    DeckPreset, DeckSettings, DeckStats, DeckSteps, Id, LeechAction, NewNote,
-    Note, NoteModel, Rating, ReviewDecision, StockModelKind, Store,
-    StudyConfig, Timing, UiState, UiView,
+    AnkiConfig, AppliedReview, ApplyReviewOptions, Card, CardQueue, CardType,
+    Deck, DeckPreset, DeckSettings, DeckStats, DeckSteps, Id, LeechAction,
+    NewNote, Note, NoteModel, Rating, ReviewDecision, StockModelKind, Store,
+    StudyConfig, Timing, UiState, UiView, UndoReviewContext,
 };
 use ranki_model::{format_steps, parse_steps};
 use ranki_sync::{MediaProgress, SyncOutcome};
@@ -598,7 +598,7 @@ pub struct AddState {
 }
 
 /// What one grade can be reversed into: the card before the write, the review
-/// log that recorded it, and the rating the user picked.
+/// log that recorded it, and the study day and tag change the undo must reverse.
 #[derive(Clone, Debug)]
 pub struct UndoEntry {
     pub card: Card,
@@ -608,7 +608,8 @@ pub struct UndoEntry {
     pub spent: Duration,
     /// Whether this grade left the card in the session for another step.
     pub requeued: bool,
-    pub note: Option<Note>,
+    pub answer_day: u32,
+    pub leech_tag_added: bool,
 }
 
 /// Rendered halves of one card, prepared before a session transition.
@@ -978,7 +979,14 @@ impl Root {
             return;
         }
         match self.store.write_preset(&preset) {
-            Ok(()) => self.record_local_write(),
+            Ok(()) => {
+                self.record_local_write();
+                self.cache_study_preset(&preset);
+                if let Ok(presets) = self.store.deck_presets() {
+                    self.study_presets = presets;
+                    self.cache_study_preset(&preset);
+                }
+            }
             Err(error) => {
                 self.show_toast(
                     ToastKind::Error,
@@ -987,8 +995,17 @@ impl Root {
                 );
             }
         }
-        self.reload_study_presets(cx);
         cx.notify();
+    }
+
+    fn cache_study_preset(&mut self, preset: &DeckPreset) {
+        if let Some(cached) = self
+            .study_presets
+            .iter_mut()
+            .find(|cached| cached.id == preset.id)
+        {
+            *cached = preset.clone();
+        }
     }
 
     fn reload_study_presets(&mut self, cx: &mut Context<Self>) {
@@ -1091,11 +1108,38 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let key = key.trim().chars().take(24).collect::<String>();
+        let index = usize::from(rating.code()) - 1;
+        let previous = self.options.study.answer_key(rating).to_owned();
+        let conflicting = !key.is_empty()
+            && [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy]
+                .iter()
+                .any(|other| {
+                    *other != rating
+                        && self
+                            .options
+                            .study
+                            .answer_key(*other)
+                            .trim()
+                            .eq_ignore_ascii_case(&key)
+                });
+        if conflicting {
+            self.show_toast(
+                ToastKind::Error,
+                "That key is already used by another answer",
+                cx,
+            );
+            if let Some(field) = self.answer_fields.get_mut(index)
+                && field.read(cx).text() != previous
+            {
+                field.update(cx, |field, cx| field.seed(previous, cx));
+            }
+            cx.notify();
+            return;
+        }
         self.options.study.set_answer_key(rating, key.clone());
         self.persist_state(cx);
         cx.clear_key_bindings();
         cx.bind_keys(key_bindings_for(&self.options.study));
-        let index = usize::from(rating.code()) - 1;
         if let Some(field) = self.answer_fields.get_mut(index)
             && field.read(cx).text() != key
         {
@@ -3645,6 +3689,7 @@ impl Root {
             scheduler_for_card(&self.scheduler, self.store.as_ref(), &card);
         let now_secs = Self::now();
         let timing = self.timing(now_secs);
+        let answer_day = timing.days_elapsed;
         let last_review = self.store.last_review_secs(card.id).unwrap_or(None);
         let answer_ms = u32::try_from(self.review.focused_elapsed.as_millis())
             .unwrap_or(u32::MAX);
@@ -3670,13 +3715,16 @@ impl Root {
         if self.poll_external_change(cx) {
             return;
         }
-        let log_id = match self.store.apply_review_with_options(
+        let AppliedReview {
+            log_id,
+            leech_tag_added,
+        } = match self.store.apply_review_with_effects(
             &decision,
             &ApplyReviewOptions {
                 leech_enabled: self.options.study.leech_enabled,
             },
         ) {
-            Ok(id) => id,
+            Ok(applied) => applied,
             Err(error) => {
                 self.show_toast(
                     ToastKind::Error,
@@ -3709,7 +3757,7 @@ impl Root {
                     format!("Could not confirm the saved card: {error}"),
                     cx,
                 );
-                false
+                next_card.queue == CardQueue::Learning
             }
         };
         if !requeued {
@@ -3717,11 +3765,12 @@ impl Root {
         }
         self.review.last_grade = Some(UndoEntry {
             card,
-            note: self.review.note.clone(),
             revlog_id: log_id,
             rating,
             spent: self.review.focused_elapsed,
             requeued,
+            answer_day,
+            leech_tag_added,
         });
         if requeued {
             let _ = self.review.seen.remove(&next_card.id);
@@ -3783,10 +3832,14 @@ impl Root {
         if self.poll_external_change(cx) {
             return;
         }
-        match self.store.undo_review_with_note(
+        let context = UndoReviewContext {
+            answer_day: entry.answer_day,
+            leech_tag_added: entry.leech_tag_added,
+        };
+        match self.store.undo_review_with_context(
             &entry.card,
-            entry.note.as_ref(),
             entry.revlog_id,
+            &context,
         ) {
             Ok(false) => {
                 self.review.last_grade = None;
@@ -5956,6 +6009,9 @@ pub(crate) fn gpu_keystroke(anki_key: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
+    if trimmed == "+" {
+        return Some("+".to_owned());
+    }
     let literal_plus = trimmed.len() > 1 && trimmed.ends_with("++");
     let source = if literal_plus {
         &trimmed[..trimmed.len() - 1]
@@ -6003,7 +6059,7 @@ pub(crate) fn gpu_keystroke(anki_key: &str) -> Option<String> {
 )]
 pub(crate) fn display_answer_key(anki_key: &str) -> String {
     let Some(stroke) = gpu_keystroke(anki_key) else {
-        return anki_key.to_owned();
+        return String::new();
     };
     stroke
         .split('-')

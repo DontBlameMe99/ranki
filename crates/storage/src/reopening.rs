@@ -9,6 +9,7 @@
 use crate::Collection;
 use ranki_model::AddNoteOptions;
 use ranki_model::AnkiConfig;
+use ranki_model::AppliedReview;
 use ranki_model::ApplyReviewOptions;
 use ranki_model::BrowseCard;
 use ranki_model::Card;
@@ -29,6 +30,7 @@ use ranki_model::StockModelKind;
 use ranki_model::Store;
 use ranki_model::StoreError;
 use ranki_model::Timing;
+use ranki_model::UndoReviewContext;
 use rusqlite::Connection;
 use rusqlite::OpenFlags;
 use std::collections::HashMap;
@@ -166,9 +168,13 @@ impl Store for ReopeningCollection {
         apply_review(decision: &ReviewDecision) -> Result<Id, StoreError>;
         apply_review_with_options(decision: &ReviewDecision, options: &ApplyReviewOptions)
             -> Result<Id, StoreError>;
+        apply_review_with_effects(decision: &ReviewDecision, options: &ApplyReviewOptions)
+            -> Result<AppliedReview, StoreError>;
         update_card(card: &Card, now_secs: i64) -> Result<(), StoreError>;
         undo_review(before: &Card, revlog_id: Id) -> Result<bool, StoreError>;
         undo_review_with_note(before: &Card, before_note: Option<&Note>, revlog_id: Id)
+            -> Result<bool, StoreError>;
+        undo_review_with_context(before: &Card, revlog_id: Id, context: &UndoReviewContext<'_>)
             -> Result<bool, StoreError>;
     }
 

@@ -598,6 +598,30 @@ pub struct ReviewDecision {
     pub expected_usn: i32,
 }
 
+/// Result of persisting one review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppliedReview {
+    pub log_id: Id,
+    pub leech_tag_added: bool,
+}
+
+impl From<Id> for AppliedReview {
+    fn from(log_id: Id) -> Self {
+        Self {
+            log_id,
+            leech_tag_added: false,
+        }
+    }
+}
+
+/// Values recorded when a review was applied, used to reverse it later.
+pub struct UndoReviewContextData {
+    pub answer_day: u32,
+    pub leech_tag_added: bool,
+}
+
+pub type UndoReviewContext<'a> = UndoReviewContextData;
+
 /// Card counts for every deck in a collection, in deck order.
 pub type DeckTotals = Vec<(Id, DeckStats)>;
 
@@ -1002,6 +1026,20 @@ pub trait Store {
         self.apply_review(decision)
     }
 
+    /// Persists a review and reports side effects on the note.
+    ///
+    /// Stores without leech support fall back to [`Self::apply_review`].
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the card does not exist or the write fails.
+    fn apply_review_with_effects(
+        &mut self,
+        decision: &ReviewDecision,
+        _options: &ApplyReviewOptions,
+    ) -> Result<AppliedReview, StoreError> {
+        self.apply_review(decision).map(AppliedReview::from)
+    }
+
     /// Writes card state without creating a review log.
     ///
     /// The card's stored modification time and sync revision must still match
@@ -1057,6 +1095,27 @@ pub trait Store {
         before: &Card,
         _before_note: Option<&Note>,
         revlog_id: Id,
+    ) -> Result<bool, StoreError> {
+        self.undo_review(before, revlog_id)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "undo needs the card, review log id, and context"
+    )]
+    /// Reverses a review using values captured when it was applied.
+    ///
+    /// `context.answer_day` is the study day charged by the review, so a later
+    /// rollover change cannot move the counter adjustment. When
+    /// `leech_tag_added` is true, only that tag is removed from the note.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the card or note cannot be restored.
+    fn undo_review_with_context(
+        &mut self,
+        before: &Card,
+        revlog_id: Id,
+        _context: &UndoReviewContext<'_>,
     ) -> Result<bool, StoreError> {
         self.undo_review(before, revlog_id)
     }

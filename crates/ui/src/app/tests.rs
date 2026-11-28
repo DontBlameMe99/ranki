@@ -5388,7 +5388,8 @@ fn external_change_aborts_grade_undo_and_save_note(
             rating: ranki_model::Rating::Again,
             spent: Duration::ZERO,
             requeued: false,
-            note: None,
+            answer_day: 0,
+            leech_tag_added: false,
         });
         root.last_change_check = Instant::now()
             .checked_sub(Duration::from_secs(2))
@@ -8480,6 +8481,7 @@ fn gpu_keystroke_maps_qt_key_names() {
         ("Alt+x", "alt-x"),
         ("Cmd+Return", "cmd-enter"),
         ("Ctrl++", "ctrl-+"),
+        ("+", "+"),
     ] {
         assert_eq!(
             super::gpu_keystroke(input).as_deref(),
@@ -8492,11 +8494,12 @@ fn gpu_keystroke_maps_qt_key_names() {
 }
 
 #[test]
-fn display_answer_key_maps_keycaps_and_keeps_unknown_text() {
+fn display_answer_key_maps_keycaps_and_hides_unbound_text() {
     assert_eq!(super::display_answer_key("Space"), "Space");
     assert_eq!(super::display_answer_key("Ctrl+1"), "Ctrl+1");
     assert_eq!(super::display_answer_key("cmd+Return"), "Cmd+Enter");
-    assert_eq!(super::display_answer_key("Ctrl+"), "Ctrl+");
+    assert_eq!(super::display_answer_key("+"), "+");
+    assert_eq!(super::display_answer_key("Ctrl+"), "");
     assert_eq!(super::display_answer_key(""), "");
 }
 
@@ -8549,6 +8552,55 @@ fn set_answer_key_persists_and_rebinds(cx: &mut gpui::TestAppContext) {
                 .text()
         }),
         "e"
+    );
+}
+
+#[gpui::test]
+fn set_answer_key_rejects_a_conflicting_key(cx: &mut gpui::TestAppContext) {
+    let (saver, latest) = recording_saver();
+    cx.update(|app| app.bind_keys(super::key_bindings()));
+    let (root, cx) = cx.add_window_view(|window, cx| {
+        super::Root::new(
+            super::Launch {
+                store: Box::new(ModalStore),
+                options: Options::default(),
+                save_settings: saver,
+            },
+            window,
+            cx,
+        )
+    });
+
+    cx.update_entity(&root, |root, cx| {
+        root.set_answer_key(ranki_model::Rating::Again, " 3 ".into(), cx);
+    });
+
+    assert_eq!(
+        cx.read_entity(&root, |root, _| root.options.study.again.clone()),
+        "1",
+        "a conflicting key must not change the saved key"
+    );
+    assert!(
+        latest.lock().expect("settings lock").is_none(),
+        "a conflicting key must not be persisted"
+    );
+    assert_eq!(
+        cx.read_entity(&root, |root, cx| {
+            root.answer_field(ranki_model::Rating::Again)
+                .read(cx)
+                .text()
+        }),
+        "1",
+        "the editor returns to the unchanged key"
+    );
+    let toast = cx.update(|_, cx| {
+        root.read(cx).latest_toast().map(|toast| toast.text.clone())
+    });
+    assert!(
+        toast
+            .as_deref()
+            .is_some_and(|text| text.contains("already used")),
+        "{toast:?}"
     );
 }
 
