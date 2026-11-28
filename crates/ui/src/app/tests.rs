@@ -8310,10 +8310,9 @@ fn configured_grade_keys_are_bound_and_empty_keys_are_disabled() {
     study.set_answer_key(ranki_model::Rating::Hard, "");
     let mut keymap = gpui::Keymap::default();
     keymap.add_bindings(super::key_bindings_for(&study));
-    let contexts = [
-        gpui::KeyContext::parse("ranki").expect("ranki context"),
-        gpui::KeyContext::parse("ranki_review").expect("review context"),
-    ];
+    let contexts =
+        [gpui::KeyContext::parse("ranki ranki_review")
+            .expect("review context")];
     let count = |key: &str| {
         let stroke = gpui::Keystroke::parse(key).expect("keystroke");
         keymap
@@ -8326,6 +8325,16 @@ fn configured_grade_keys_are_bound_and_empty_keys_are_disabled() {
     assert_eq!(count("2"), 0, "empty Hard key");
     assert_eq!(count("3"), 1, "untouched Good key");
     assert_eq!(count("4"), 1, "untouched Easy key");
+    let outside_review =
+        [gpui::KeyContext::parse("ranki").expect("ranki context")];
+    let outside_bindings = keymap.bindings_for_input(
+        std::slice::from_ref(&gpui::Keystroke::parse("e").expect("keystroke")),
+        &outside_review,
+    );
+    assert!(
+        outside_bindings.0.is_empty(),
+        "grade keys stay in review view"
+    );
 }
 
 #[test]
@@ -8334,10 +8343,9 @@ fn configured_grade_keys_win_over_reveal_conflicts() {
     study.set_answer_key(ranki_model::Rating::Again, "Space");
     let mut keymap = gpui::Keymap::default();
     keymap.add_bindings(super::key_bindings_for(&study));
-    let contexts = [
-        gpui::KeyContext::parse("ranki").expect("ranki context"),
-        gpui::KeyContext::parse("ranki_review").expect("review context"),
-    ];
+    let contexts =
+        [gpui::KeyContext::parse("ranki ranki_review")
+            .expect("review context")];
     let stroke = gpui::Keystroke::parse("space").expect("keystroke");
     let (bindings, _) = keymap.bindings_for_input(&[stroke], &contexts);
     assert!(
@@ -8471,6 +8479,7 @@ fn gpu_keystroke_maps_qt_key_names() {
         ("Shift+A", "shift-a"),
         ("Alt+x", "alt-x"),
         ("Cmd+Return", "cmd-enter"),
+        ("Ctrl++", "ctrl-+"),
     ] {
         assert_eq!(
             super::gpu_keystroke(input).as_deref(),
@@ -8479,6 +8488,7 @@ fn gpu_keystroke_maps_qt_key_names() {
         );
     }
     assert_eq!(super::gpu_keystroke(""), None);
+    assert_eq!(super::gpu_keystroke("Ctrl+"), None);
 }
 
 #[test]
@@ -8505,10 +8515,9 @@ fn set_answer_key_persists_and_rebinds(cx: &mut gpui::TestAppContext) {
             cx,
         )
     });
-    let contexts = [
-        gpui::KeyContext::parse("ranki").expect("ranki context"),
-        gpui::KeyContext::parse("ranki_review").expect("review context"),
-    ];
+    let contexts =
+        [gpui::KeyContext::parse("ranki ranki_review")
+            .expect("review context")];
     let count = |cx: &mut gpui::TestAppContext, key: &str| {
         let stroke = gpui::Keystroke::parse(key).expect("keystroke");
         let keymap = cx.update(|app| app.key_bindings());

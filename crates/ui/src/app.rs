@@ -974,6 +974,9 @@ impl Root {
         if self.study_preset() == Some(&preset) {
             return;
         }
+        if self.guard_external_change(cx) {
+            return;
+        }
         match self.store.write_preset(&preset) {
             Ok(()) => self.record_local_write(),
             Err(error) => {
@@ -1060,6 +1063,9 @@ impl Root {
     pub(crate) fn set_rollover(&mut self, hour: u8, cx: &mut Context<Self>) {
         let hour = hour.min(23);
         if hour == self.rollover {
+            return;
+        }
+        if self.guard_external_change(cx) {
             return;
         }
         match self.store.set_rollover(hour) {
@@ -2207,19 +2213,17 @@ impl Root {
         self.last_change_check = Instant::now();
     }
 
-    fn poll_external_change(&mut self, cx: &mut Context<Self>) -> bool {
+    fn collection_changed_externally(&self) -> bool {
+        self.store
+            .collection_modified()
+            .is_ok_and(|stamp| stamp != self.collection_modified)
+    }
+
+    fn guard_external_change(&mut self, cx: &mut Context<Self>) -> bool {
         if self.external_change {
             return true;
         }
-        if self.last_change_check.elapsed() < Duration::from_secs(1) {
-            return false;
-        }
-        self.last_change_check = Instant::now();
-        if self
-            .store
-            .collection_modified()
-            .is_ok_and(|stamp| stamp != self.collection_modified)
-        {
+        if self.collection_changed_externally() {
             self.external_change = true;
             self.show_toast(
                 ToastKind::Error,
@@ -2229,6 +2233,17 @@ impl Root {
             cx.notify();
         }
         self.external_change
+    }
+
+    fn poll_external_change(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.external_change {
+            return true;
+        }
+        if self.last_change_check.elapsed() < Duration::from_secs(1) {
+            return false;
+        }
+        self.last_change_check = Instant::now();
+        self.guard_external_change(cx)
     }
 
     pub(crate) fn start_external_change_poll(cx: &mut Context<Self>) {
@@ -3685,12 +3700,18 @@ impl Root {
             .studied
             .saturating_add(self.review.focused_elapsed);
         let next_card = decision.card;
-        let stored = self.store.card(next_card.id).ok().flatten();
-        let requeued = stored
-            .as_ref()
-            .map_or(next_card.queue == CardQueue::Learning, |card| {
-                card.queue == CardQueue::Learning
-            });
+        let requeued = match self.store.card(next_card.id) {
+            Ok(Some(card)) => card.queue == CardQueue::Learning,
+            Ok(None) => false,
+            Err(error) => {
+                self.show_toast(
+                    ToastKind::Error,
+                    format!("Could not confirm the saved card: {error}"),
+                    cx,
+                );
+                false
+            }
+        };
         if !requeued {
             self.review.completed = self.review.completed.saturating_add(1);
         }
@@ -4464,6 +4485,7 @@ impl Root {
             match self.store.update_note(&saved, deck.id) {
                 Ok(()) => {
                     self.card_edit = None;
+                    self.review.last_grade = None;
                     self.add.tag_chips.clear();
                     self.add.tags.update(cx, TextField::clear);
                     self.add.occlusion = OcclusionState::default();
@@ -5907,6 +5929,9 @@ pub const fn next_view(current: View, target: View) -> View {
 /// Study shortcuts stay out of text input, dialogs, and the settings screen.
 const STUDY_CONTEXT: &str =
     "ranki && !ranki_input && !ranki_dialog && !ranki_settings";
+/// Configured answer keys only apply while a review card is on screen.
+const GRADE_CONTEXT: &str =
+    "ranki && ranki_review && !ranki_input && !ranki_dialog && !ranki_settings";
 /// Settings shortcuts only apply while the settings screen is mounted.
 const SETTINGS_CONTEXT: &str =
     "ranki_settings && !ranki_input && !ranki_dialog";
@@ -5927,7 +5952,21 @@ const BROWSE_CONTEXT: &str =
 )]
 #[must_use]
 pub(crate) fn gpu_keystroke(anki_key: &str) -> Option<String> {
-    let parts = anki_key.trim().split('+').collect::<Vec<_>>();
+    let trimmed = anki_key.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let literal_plus = trimmed.len() > 1 && trimmed.ends_with("++");
+    let source = if literal_plus {
+        &trimmed[..trimmed.len() - 1]
+    } else {
+        trimmed
+    };
+    let mut parts = source.split('+').collect::<Vec<_>>();
+    if literal_plus {
+        let _ = parts.pop();
+        parts.push("+");
+    }
     if parts.is_empty() || parts.iter().any(|part| part.trim().is_empty()) {
         return None;
     }
@@ -6078,16 +6117,16 @@ pub fn key_bindings_for(study: &StudyConfig) -> Vec<KeyBinding> {
     ]);
     bindings.extend(crate::text_field::key_bindings());
     if let Some(key) = again {
-        bindings.push(KeyBinding::new(&key, GradeAgain, Some(STUDY_CONTEXT)));
+        bindings.push(KeyBinding::new(&key, GradeAgain, Some(GRADE_CONTEXT)));
     }
     if let Some(key) = hard {
-        bindings.push(KeyBinding::new(&key, GradeHard, Some(STUDY_CONTEXT)));
+        bindings.push(KeyBinding::new(&key, GradeHard, Some(GRADE_CONTEXT)));
     }
     if let Some(key) = good {
-        bindings.push(KeyBinding::new(&key, GradeGood, Some(STUDY_CONTEXT)));
+        bindings.push(KeyBinding::new(&key, GradeGood, Some(GRADE_CONTEXT)));
     }
     if let Some(key) = easy {
-        bindings.push(KeyBinding::new(&key, GradeEasy, Some(STUDY_CONTEXT)));
+        bindings.push(KeyBinding::new(&key, GradeEasy, Some(GRADE_CONTEXT)));
     }
     bindings
 }
