@@ -677,13 +677,6 @@ impl State {
         let hovered = self.hover.and_then(|day| {
             self.stats.days.iter().find(|entry| entry.day == day)
         });
-        let caption = hovered.map(|day| {
-            format!(
-                "{}, {} reviews",
-                day_date(day.day, self.collection_start),
-                day.reviews
-            )
-        });
         let accuracy = hovered
             .map_or_else(
                 || self.stats.accuracy_percent(),
@@ -691,10 +684,9 @@ impl State {
             )
             .map_or_else(|| String::from("-"), |value| format!("{value}%"));
         let millis = hovered.map_or(self.stats.millis_today, |day| day.millis);
-        let mut details = col().w_full().gap(SPACE_BLOCK);
-        if let Some(caption_text) = caption {
-            details = details.child(strong(caption_text, 12.0, colors.text));
-        }
+        // Hovering changes only the values; the labels stay put, as they did
+        // before the port.
+        let details = col().w_full().gap(SPACE_BLOCK);
         details.child(
             row()
                 .w_full()

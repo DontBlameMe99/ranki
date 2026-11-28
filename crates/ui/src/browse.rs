@@ -26,7 +26,7 @@ use crate::{
     add_card,
     app::View,
     app::{Confirmation, State as AppState, ToastKind, UiAction},
-    components, icons,
+    card_view, components, icons,
     theme::{self, Style},
 };
 /// Delay between a search edit and running the query, in seconds.
@@ -409,7 +409,7 @@ impl State {
         detail = labels.iter().zip(row.note.fields.iter()).fold(
             detail,
             |panel, (label, value)| {
-                panel.child(meta(label, &plain_text(value), colors))
+                panel.child(field_preview(state, label, value, colors))
             },
         );
         detail.push_child(components::divider(colors.surface0));
@@ -462,6 +462,31 @@ impl State {
             .on_close(|state: &mut AppState| state.browse.menu = None)
             .build(kit, layer);
     }
+}
+
+/// One note field with the images it references, so a card preview shows what
+/// the card shows.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a field preview is its label, value, and the palette"
+)]
+fn field_preview(
+    state: &AppState,
+    label: &str,
+    value: &str,
+    colors: theme::Palette,
+) -> El {
+    let mut block = col().w_full().gap(theme::SPACE_GROUP).child(meta(
+        label,
+        &plain_text(value),
+        colors,
+    ));
+    let refs = card_view::media_refs(value);
+    if refs.is_empty() {
+        return block;
+    }
+    block = block.child(card_view::media_column(state, &refs, colors, 180.0));
+    block
 }
 
 fn toggle_group(state: &mut AppState, path: &str) {

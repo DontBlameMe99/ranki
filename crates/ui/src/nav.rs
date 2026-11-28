@@ -14,6 +14,7 @@ use crate::{
         Confirmation, State as AppState, TOAST_LIFETIME, Toast, ToastKind,
         UiAction, View, dispatch, display_answer_key,
     },
+    brand::RAI,
     browse,
     components::{self, ButtonTone},
     decks, icons, theme,
@@ -60,7 +61,7 @@ impl State {
             .pt(theme::SPACE_SECTION)
             .px(theme::SPACE_RELATED)
             .pb(theme::SPACE_SECTION)
-            .child(rail_header(compact, colors))
+            .child(rail_header(state, compact))
             .child(add_entry(state, compact))
             .child(el().h(theme::SPACE_RELATED));
 
@@ -224,7 +225,20 @@ const TABS: [TabItem; 5] = [
     },
 ];
 
-fn rail_header(compact: bool, colors: theme::Palette) -> El {
+/// The Ranki wordmark, drawn from the bundled SVG.
+fn brand_mark(state: &AppState, size: f32) -> El {
+    let Some(images) = state.images.as_ref() else {
+        return row().w(size).h(size);
+    };
+    let image = images.svg(RAI.as_bytes(), size, 1.0);
+    row()
+        .w(size)
+        .h(size)
+        .pixels_fit(&image.pixels().clone(), rune::SurfaceFit::Fit)
+}
+
+fn rail_header(state: &AppState, compact: bool) -> El {
+    let colors = state.colors();
     let mark_size = theme::BUTTON_HEIGHT + theme::SPACE_INLINE;
     let mark = row()
         .w(mark_size)
@@ -238,11 +252,12 @@ fn rail_header(compact: bool, colors: theme::Palette) -> El {
         .gap(theme::SPACE_GROUP)
         .items_center();
     if compact {
-        header.justify_center().help("Ranki").child(
-            mark.child(components::icon(&icons::LAYERS, 24.0, colors.text)),
-        )
+        header
+            .justify_center()
+            .help("Ranki")
+            .child(mark.child(brand_mark(state, 32.0)))
     } else {
-        header.child(mark).child(
+        header.child(mark.child(brand_mark(state, 32.0))).child(
             text("Ranki")
                 .font(TextStyle::new(18.0, 700.0))
                 .color(colors.text),
@@ -299,7 +314,7 @@ fn add_entry(state: &AppState, compact: bool) -> El {
         entry = entry.justify_center().help("Add card");
     } else {
         entry = entry
-            .child(text("Add card"))
+            .child(text("Add card").color(ink))
             .child(el().grow(1.0))
             .child(components::keycap(colors, active, "A"));
     }
@@ -344,7 +359,7 @@ fn rail_item(state: &AppState, item: RailItem, compact: bool) -> El {
         entry = entry.justify_center().help(item.label);
     } else {
         entry = entry
-            .child(text(item.label))
+            .child(text(item.label).color(ink))
             .child(el().grow(1.0))
             .child(components::keycap(colors, false, item.key));
     }
@@ -385,7 +400,7 @@ fn tab(state: &AppState, item: TabItem) -> El {
             dispatch(state, item.action.clone(), tx);
         })
         .child(components::icon(item.glyph, 20.0, ink))
-        .child(text(item.label))
+        .child(text(item.label).color(ink))
 }
 
 /// Dialogs and sheets owned by the shell.

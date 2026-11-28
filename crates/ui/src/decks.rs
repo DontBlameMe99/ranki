@@ -365,7 +365,7 @@ impl State {
                 .w_full()
                 .gap(theme::SPACE_BLOCK)
                 .child(title)
-                .child(row().w_full().child(search))
+                .child(row().w_full().child(search.w_full()))
                 .child(
                     row()
                         .w_full()
@@ -431,7 +431,7 @@ impl State {
                 .font(tok::TextStyle::new(16.0, 600.0))
                 .cursor(rune::Cursor::Pointer)
                 .child(components::icon(&icons::PLAY, 18.0, style.ink()))
-                .child(text("Study all")),
+                .child(text("Study all").color(style.ink())),
         )
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             study(state, None, tx)
@@ -827,7 +827,7 @@ impl State {
                             .font(tok::TextStyle::new(13.0, 600.0))
                             .color(style.ink())
                             .cursor(rune::Cursor::Pointer)
-                            .child(text("Study")),
+                            .child(text("Study").color(style.ink())),
                     )
                     .on_press_tx(
                         move |state: &mut AppState, tx: &mut Tx| {
@@ -941,7 +941,7 @@ fn toolbar_button(
             .color(style.colors.text)
             .cursor(rune::Cursor::Pointer)
             .child(components::icon(glyph, 18.0, style.colors.text))
-            .child(text(label)),
+            .child(text(label).color(style.colors.text)),
     )
     .on_press_tx(handler)
 }

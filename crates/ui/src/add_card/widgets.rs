@@ -165,7 +165,13 @@ pub(super) fn model_tabs(
                     select_model(s, index);
                     tx.instant();
                 })
-                .child(text(name).font(TextStyle::new(13.0, 600.0))),
+                .child(text(name).font(TextStyle::new(13.0, 600.0)).color(
+                    if selected {
+                        colors.mauve
+                    } else {
+                        colors.subtext
+                    },
+                )),
         );
     }
     bar
@@ -449,7 +455,11 @@ pub(super) fn tags_group(
                     .on_press_tx(move |s: &mut AppState, _| {
                         choose_tag(s, index);
                     })
-                    .child(text(label)),
+                    .child(text(label).color(if index == selected {
+                        colors.mauve
+                    } else {
+                        colors.text
+                    })),
             );
         }
         tags_row = tags_row.child(
@@ -541,7 +551,10 @@ pub(super) fn footer(
                     handle(s, UiAction::SaveNote, tx);
                 })
                 .child(components::icon(&icons::PLUS, 18.0, style.ink()))
-                .child(text(if editing { "Save" } else { "Add card" }))
+                .child(
+                    text(if editing { "Save" } else { "Add card" })
+                        .color(style.ink()),
+                )
                 .child(components::keycap(colors, true, "Ctrl+Enter")),
         ))
 }
@@ -562,30 +575,33 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
         visible = visible.saturating_add(1);
         let selected = state.add.deck_id == Some(deck.id);
         let name = deck.name.replace("::", "  ›  ");
-        list = list.child(
-            row()
-                .key(format!("add-deck-{index}"))
-                .role("button")
-                .label(name.clone())
-                .h(38.0)
-                .px(theme::SPACE_RELATED)
-                .gap(theme::SPACE_GROUP)
-                .items_center()
-                .radius(10.0)
-                .fill(if selected {
-                    theme::alpha(colors.mauve, 0.18)
-                } else {
-                    colors.base
-                })
-                .color(if selected { colors.mauve } else { colors.text })
-                .cursor(rune::Cursor::Pointer)
-                .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
-                    select_deck(s, index);
-                    tx.instant();
-                })
-                .child(components::icon(&icons::BOOK, 16.0, colors.subtext))
-                .child(text(name).grow(1.0).truncate()),
-        );
+        list =
+            list.child(
+                row()
+                    .key(format!("add-deck-{index}"))
+                    .role("button")
+                    .label(name.clone())
+                    .h(38.0)
+                    .px(theme::SPACE_RELATED)
+                    .gap(theme::SPACE_GROUP)
+                    .items_center()
+                    .radius(10.0)
+                    .fill(if selected {
+                        theme::alpha(colors.mauve, 0.18)
+                    } else {
+                        colors.base
+                    })
+                    .color(if selected { colors.mauve } else { colors.text })
+                    .cursor(rune::Cursor::Pointer)
+                    .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                        select_deck(s, index);
+                        tx.instant();
+                    })
+                    .child(components::icon(&icons::BOOK, 16.0, colors.subtext))
+                    .child(text(name).grow(1.0).truncate().color(
+                        if selected { colors.mauve } else { colors.text },
+                    )),
+            );
     }
     if visible == 0 {
         list = list.child(

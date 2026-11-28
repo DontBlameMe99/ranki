@@ -7,6 +7,7 @@
 mod add_card;
 mod app;
 mod bench;
+mod brand;
 mod browse;
 mod card_view;
 mod components;

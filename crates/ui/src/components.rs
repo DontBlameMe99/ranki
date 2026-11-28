@@ -128,7 +128,7 @@ pub fn button(style: Style, tone: ButtonTone, label: impl Into<String>) -> El {
             .color(shades.ink)
             .font(TextStyle::new(BUTTON_TEXT_SIZE, 600.0))
             .cursor(rune::Cursor::Pointer)
-            .child(text(label)),
+            .child(text(label).color(shades.ink)),
     )
 }
 
@@ -162,7 +162,7 @@ pub fn keycap(
         .fill(fill)
         .color(ink)
         .font(TextStyle::new(11.0, 600.0))
-        .child(text(label))
+        .child(text(label).color(ink))
 }
 
 /// A Lucide-style icon tinted for its role.
