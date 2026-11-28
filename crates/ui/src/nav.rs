@@ -1115,78 +1115,221 @@ impl Root {
                     .into_any_element(),
             );
         }
-        let toast_width = (viewport_width - 2.0 * (nav_width + 32.0)).max(0.0);
-        if let Some(toast) = self.live_toast() {
-            let (hue, icon_name, prefix) = match toast.kind {
-                crate::app::ToastKind::Success => {
-                    (colors.green, "icon-check", "Done")
-                }
-                crate::app::ToastKind::Error => {
-                    (colors.red, "icon-bell", "Error")
-                }
+        let toasts = self.live_toasts();
+        if !toasts.is_empty() {
+            const TOAST_DEBUG_IDS: [&str; 4] = [
+                "toast-card-0",
+                "toast-card-1",
+                "toast-card-2",
+                "toast-card-3",
+            ];
+            let toast_width = (viewport_width - 32.0).clamp(0.0, 320.0);
+            let bottom = if is_mobile_width(viewport_width) {
+                MOBILE_NAV_HEIGHT + 16.0
+            } else {
+                16.0
             };
-            let dismiss = cx.listener(|root, _: &ClickEvent, _, cx| {
-                root.clear_toast();
-                cx.notify();
-            });
-            let body = div()
-                .flex()
-                .w_full()
-                .min_w(px(0.))
-                .items_center()
-                .gap(px(SPACE_GROUP))
-                .px(px(SPACE_RELATED))
-                .py(px(SPACE_RELATED))
-                .rounded(px(12.))
-                .bg(crate::theme::alpha(hue, 0.16))
-                .border_1()
-                .border_color(crate::theme::alpha(hue, 0.4))
-                .text_size(px(13.))
-                .text_color(colors.text)
-                .child(icon(icon_name, 16., hue))
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(hue)
-                        .child(prefix),
-                )
-                .child(div().flex_1().min_w(px(0.)).child(toast.text.clone()))
-                .child(
-                    Interaction::surface(colors)
-                        .apply(
-                            div()
-                                .id("toast-dismiss")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(px(24.))
-                                .h(px(24.))
-                                .flex_none()
-                                .rounded(px(6.))
-                                .cursor_pointer(),
-                        )
-                        .on_click(dismiss)
-                        .tooltip(label_tooltip("Dismiss", colors))
-                        .child(icon("icon-x", 14., colors.subtext)),
-                );
-            layers.push(
-                div()
-                    .absolute()
-                    .bottom(px(72.))
-                    .left(px(nav_width + 32.))
-                    .right(px(nav_width + 32.))
-                    .w(px(toast_width))
-                    .child(crate::components::fade_in(
-                        body,
-                        ("toast", usize::try_from(toast.seq).unwrap_or(0)),
-                        self.motion_ms(crate::theme::MOTION_QUICK_MS),
-                    ))
-                    .into_any_element(),
+            let progress_ms = self.motion_ms(
+                u64::try_from(crate::app::TOAST_LIFETIME.as_millis())
+                    .unwrap_or(5_000),
             );
+            let expanded = self.toast_stack_expanded;
+            let count = toasts.len();
+            let heights: Vec<f32> = toasts
+                .iter()
+                .map(|toast| Self::toast_height(&toast.text, toast_width))
+                .collect();
+            let mut offsets = vec![0.0; count];
+            let mut used_height = 0.0;
+            for depth in 1..count {
+                used_height += heights[count - depth];
+                let index = count - 1 - depth;
+                offsets[index] = if expanded {
+                    used_height + 12.0 * depth as f32
+                } else {
+                    let front_bottom = offsets[index + 1] + heights[index + 1];
+                    let peek = (front_bottom + 12.0 - heights[index]).max(0.0);
+                    (used_height * 0.2).max(peek)
+                };
+            }
+            let stack_height = offsets
+                .iter()
+                .zip(heights.iter())
+                .map(|(offset, height)| offset + height)
+                .fold(0.0, f32::max);
+            let cards: Vec<AnyElement> = toasts
+                .into_iter()
+                .enumerate()
+                .map(|(index, toast)| {
+                    let offset = offsets[index];
+                    let height = heights[index];
+                    let width = (toast_width
+                        - 6.0 * (count - 1 - index) as f32)
+                        .max(0.0);
+                    let (hue, icon_name) = match toast.kind {
+                        crate::app::ToastKind::Success => {
+                            (colors.green, "icon-check")
+                        }
+                        crate::app::ToastKind::Warning => {
+                            (colors.peach, "icon-warning")
+                        }
+                        crate::app::ToastKind::Error => {
+                            (colors.red, "icon-error")
+                        }
+                    };
+                    let seq = toast.seq;
+                    let key = usize::try_from(seq).unwrap_or(0);
+                    let debug_id = TOAST_DEBUG_IDS[index.min(3)];
+                    let dismiss_id =
+                        SharedString::from(format!("toast-dismiss-{seq}"));
+                    let dismiss =
+                        cx.listener(move |root, _: &ClickEvent, _, cx| {
+                            root.clear_toast_if(Some(seq));
+                            cx.notify();
+                        });
+                    let progress_width = (width - 22.0).max(0.0);
+                    let progress = if progress_ms == 0 {
+                        div()
+                            .h_full()
+                            .rounded_b(px(3.))
+                            .w(px(progress_width))
+                            .bg(hue)
+                            .debug_selector(|| String::from("toast-progress"))
+                            .into_any_element()
+                    } else {
+                        use gpui::AnimationExt as _;
+                        div()
+                            .h_full()
+                            .rounded_b(px(3.))
+                            .bg(hue)
+                            .debug_selector(|| String::from("toast-progress"))
+                            .with_animation(
+                                ("toast-progress", key),
+                                gpui::Animation::new(
+                                    std::time::Duration::from_millis(
+                                        progress_ms,
+                                    ),
+                                ),
+                                move |fill, delta| {
+                                    fill.w(px(progress_width * (1.0 - delta)))
+                                },
+                            )
+                            .into_any_element()
+                    };
+                    let body = div()
+                        .w_full()
+                        .h(px(height))
+                        .flex()
+                        .flex_col()
+                        .rounded(px(10.))
+                        .overflow_hidden()
+                        .bg(colors.surface0)
+                        .border_1()
+                        .border_color(colors.surface1)
+                        .debug_selector(move || debug_id.to_owned())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .w_full()
+                                .items_center()
+                                .gap(px(10.))
+                                .px(px(14.))
+                                .py(px(12.))
+                                .child(icon(icon_name, 20., hue))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .text_size(px(13.))
+                                        .line_height(px(18.))
+                                        .text_color(colors.text)
+                                        .child(toast.text.clone()),
+                                )
+                                .child(
+                                    Interaction::surface(colors)
+                                        .apply(
+                                            div()
+                                                .id(dismiss_id)
+                                                .flex()
+                                                .flex_none()
+                                                .items_center()
+                                                .justify_center()
+                                                .w(px(22.))
+                                                .h(px(22.))
+                                                .rounded(px(6.))
+                                                .cursor_pointer(),
+                                        )
+                                        .on_click(dismiss)
+                                        .tooltip(label_tooltip(
+                                            "Dismiss", colors,
+                                        ))
+                                        .child(icon(
+                                            "icon-x",
+                                            14.,
+                                            colors.subtext,
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .bottom(px(0.))
+                                .left(px(11.))
+                                .right(px(11.))
+                                .h(px(3.))
+                                .rounded_b(px(3.))
+                                .bg(crate::theme::alpha(hue, 0.18))
+                                .child(progress),
+                        );
+                    div()
+                        .absolute()
+                        .bottom(px(offset))
+                        .right(px(0.))
+                        .w(px(width))
+                        .child(crate::components::fade_in(
+                            body,
+                            ("toast", key),
+                            self.motion_ms(crate::theme::MOTION_QUICK_MS),
+                        ))
+                        .into_any_element()
+                })
+                .collect();
+            let stack = div()
+                .absolute()
+                .bottom(px(bottom))
+                .right(px(16.))
+                .w(px(toast_width))
+                .h(px(stack_height))
+                .id("toast-stack");
+            let stack =
+                stack.on_hover(cx.listener(|root, hovered: &bool, _, cx| {
+                    if root.toast_stack_expanded != *hovered {
+                        root.toast_stack_expanded = *hovered;
+                        cx.notify();
+                    }
+                }));
+            layers.push(stack.children(cards).into_any_element());
         }
 
         layers
+    }
+
+    /// Estimated card height from wrapped message text. The icon, close
+    /// button, and padding leave about 230px for text at the default width.
+    fn toast_height(text: &str, width: f32) -> f32 {
+        let text_width = (width - 90.0).max(1.0);
+        let per_line = if text_width >= 220.0 {
+            40
+        } else if text_width >= 160.0 {
+            30
+        } else {
+            20
+        };
+        let lines = text.chars().count().div_ceil(per_line);
+        let total = lines.saturating_mul(18).saturating_add(24);
+        let pixels = f32::from(u16::try_from(total).unwrap_or(u16::MAX));
+        pixels.max(64.0)
     }
 
     pub(crate) fn action_click(&self, action: UiAction) -> ClickHandler {
