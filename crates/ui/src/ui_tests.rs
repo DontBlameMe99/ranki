@@ -8,7 +8,10 @@ use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::{
     Options, SettingsSaver, ThemeChoice,
-    app::{Confirmation, self, Launch, State, UiAction, View, dispatch},
+    app::{
+        self, Confirmation, Launch, State, UiAction, View, dispatch,
+        display_answer_key,
+    },
     browse,
     review::{self, Phase},
 };
@@ -289,6 +292,34 @@ fn a_stale_collection_blocks_reveal_and_grade() -> Result<(), String> {
     );
     press(&mut f.rt, Key::Text("4".into()), Mods::default());
     assert_eq!(f.rt.state.review.answered, 0);
+    Ok(())
+}
+
+#[test]
+fn a_modifier_plus_answer_key_matches() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    start_review(&mut f);
+    f.rt.update(|state, _| {
+        state.options.study.set_answer_key(Rating::Good, "ctrl++");
+    });
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    let before = f.rt.state.review.answered;
+    // Off macOS a real Ctrl press sets both the primary flag and ctrl.
+    let primary = Mods {
+        cmd: true,
+        ctrl: true,
+        ..Mods::default()
+    };
+    press(&mut f.rt, Key::Command('+'), primary);
+    assert_eq!(
+        f.rt.state.review.answered,
+        before.saturating_add(1),
+        "Ctrl and + grade Good"
+    );
+    assert_eq!(
+        display_answer_key("ctrl++"),
+        String::from("Ctrl++")
+    );
     Ok(())
 }
 

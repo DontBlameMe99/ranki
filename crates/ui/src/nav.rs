@@ -466,10 +466,6 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
         .build(&kit, layer);
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the help sheet owns its scrim, panel, and scrollable rows"
-)]
 fn help_dialog(state: &AppState, layer: &mut Vec<El>) {
     if !state.help_open {
         return;
@@ -484,11 +480,7 @@ fn help_dialog(state: &AppState, layer: &mut Vec<El>) {
         .gap(theme::SPACE_GROUP)
         .scroll(ScrollSpec::default())
         .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
-        .children(
-            help_rows(state)
-                .into_iter()
-                .map(|(key, label)| help_row(key, label, colors)),
-        );
+        .children(help_rows_el(help_rows(state), colors));
     let close = components::button(style, ButtonTone::Neutral, "Close")
         .key("help-close")
         .autofocus()
@@ -599,14 +591,43 @@ fn help_rows(state: &AppState) -> Vec<(String, &'static str)> {
         .collect()
 }
 
-fn help_row(key: String, label: &'static str, colors: theme::Palette) -> El {
+/// Lays the rows out with a key column wide enough for the longest key.
+fn help_rows_el(
+    rows: Vec<(String, &'static str)>,
+    colors: theme::Palette,
+) -> Vec<El> {
+    let longest = rows
+        .iter()
+        .map(|(key, _)| key.chars().count())
+        .max()
+        .unwrap_or(0);
+    let key_width =
+        (f32::from(u16::try_from(longest).unwrap_or(u16::MAX)) * 7.0 + 20.0)
+            .clamp(120.0, 260.0);
+    rows.into_iter()
+        .map(|(key, label)| help_row(key, label, colors, key_width))
+        .collect()
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a row is its key, its description, the palette and the column width"
+)]
+fn help_row(
+    key: String,
+    label: &'static str,
+    colors: theme::Palette,
+    key_width: f32,
+) -> El {
     row()
         .w_full()
         .gap(theme::SPACE_GROUP)
         .items_center()
         .child(
             col()
-                .w(120.0)
+                .w(key_width)
+                .shrink()
+                .min_w(0.0)
                 .items_start()
                 .child(components::keycap(colors, false, key)),
         )

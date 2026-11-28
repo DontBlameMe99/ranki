@@ -621,10 +621,6 @@ pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             dispatch(state, UiAction::CancelAdd, tx);
             return true;
         }
-        if matches!(event.key, Key::Enter) && event.is_command('\r') {
-            dispatch(state, UiAction::SaveNote, tx);
-            return true;
-        }
         if matches!(event.key, Key::Enter)
             && (event.mods.cmd || event.mods.ctrl)
         {
@@ -696,22 +692,8 @@ fn grade_for_key(state: &State, event: &KeyEvent) -> Option<Rating> {
         })
 }
 
-/// Splits one Anki `QKeySequence` into its modifiers and key name.
-fn split_sequence(sequence: &str) -> Option<(Mods, &str)> {
-    let trimmed = sequence.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    // A trailing "+" is the plus key itself: "Ctrl++".
-    if let Some(modifiers) = trimmed.strip_suffix("++") {
-        let (mods, _) = split_sequence(modifiers)?;
-        return Some((mods, "+"));
-    }
-    let mut parts: Vec<&str> = trimmed.split('+').map(str::trim).collect();
-    let key = parts.pop()?;
-    if key.is_empty() {
-        return None;
-    }
+/// Parses the modifier names of one `QKeySequence`, in order.
+fn parse_modifiers(parts: &[&str]) -> Option<Mods> {
     let mut mods = Mods::default();
     for modifier in parts {
         match modifier.to_ascii_lowercase().as_str() {
@@ -722,6 +704,34 @@ fn split_sequence(sequence: &str) -> Option<(Mods, &str)> {
             _ => return None,
         }
     }
+    Some(mods)
+}
+
+/// Splits one Anki `QKeySequence` into its modifiers and key name.
+fn split_sequence(sequence: &str) -> Option<(Mods, &str)> {
+    let trimmed = sequence.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // A trailing "+" is the plus key itself: "Ctrl++".
+    if trimmed == "+" {
+        return Some((Mods::default(), "+"));
+    }
+    if let Some(prefix) = trimmed.strip_suffix("++") {
+        let parts = if prefix.is_empty() {
+            Vec::new()
+        } else {
+            prefix.split('+').map(str::trim).collect::<Vec<_>>()
+        };
+        let mods = parse_modifiers(&parts)?;
+        return Some((mods, "+"));
+    }
+    let mut parts: Vec<&str> = trimmed.split('+').map(str::trim).collect();
+    let key = parts.pop()?;
+    if key.is_empty() {
+        return None;
+    }
+    let mods = parse_modifiers(&parts)?;
     Some((mods, key))
 }
 
@@ -739,10 +749,8 @@ fn answer_key_matches(sequence: &str, event: &KeyEvent) -> bool {
     if event.mods.shift != wanted.shift || event.mods.alt != wanted.alt {
         return false;
     }
-    // Off macOS Ctrl sets both flags, so a sequence naming either one counts.
-    let primary_wanted = wanted.cmd || wanted.ctrl;
-    let primary_held = event.mods.cmd || event.mods.ctrl;
-    if primary_wanted != primary_held {
+    // `cmd` is the platform's primary modifier: ⌘ on macOS, Ctrl elsewhere.
+    if (wanted.cmd || wanted.ctrl) != event.mods.cmd {
         return false;
     }
     if key.chars().count() == 1 {

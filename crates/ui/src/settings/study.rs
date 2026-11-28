@@ -261,10 +261,7 @@ pub fn set_answer_key(state: &mut AppState, rating: Rating, key: &str) {
     if saved_key == previous {
         return;
     }
-    state
-        .options
-        .study
-        .set_answer_key(rating, saved_key);
+    state.options.study.set_answer_key(rating, saved_key);
     persist_options(state);
 }
 
