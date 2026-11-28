@@ -4,7 +4,7 @@ use ranki_model::{CardType, Rating};
 use rune::{Cursor, Cx, El, Icon, TextStyle, Tx, col, el, row, text};
 
 use crate::{
-    app::{State as AppState, UiAction, dispatch},
+    app::{State as AppState, UiAction, dispatch, display_answer_key},
     components, icons,
     theme::{self, Style},
 };
@@ -506,11 +506,13 @@ pub(super) fn rating_row(
                     )
                     .child(rating_keycap(
                         hue,
-                        index.saturating_add(1).to_string(),
+                        display_answer_key(
+                            state.options.study.answer_key(rating),
+                        ),
                     )),
             )
-            .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                dispatch(state, UiAction::Grade(rating), tx);
+            .on_press_tx(move |app: &mut AppState, tx: &mut Tx| {
+                dispatch(app, UiAction::Grade(rating), tx);
             });
         cell = if compact {
             cell.w(cell_width)

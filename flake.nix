@@ -44,7 +44,6 @@
           ];
           targets = [
             "aarch64-linux-android"
-            "aarch64-apple-ios"
           ];
         };
 

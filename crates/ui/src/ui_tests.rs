@@ -8,7 +8,7 @@ use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::{
     Options, SettingsSaver, ThemeChoice,
-    app::{self, Launch, State, UiAction, View, dispatch},
+    app::{Confirmation, self, Launch, State, UiAction, View, dispatch},
     browse,
     review::{self, Phase},
 };
@@ -229,11 +229,7 @@ fn a_configured_answer_key_grades_the_card() -> Result<(), String> {
             .set_answer_key(ranki_model::Rating::Good, "g");
     });
     press(&mut f.rt, Key::Text(" ".into()), Mods::default());
-    assert_eq!(
-        f.rt.state.review.phase,
-        Phase::Answer,
-        "the answer is up"
-    );
+    assert_eq!(f.rt.state.review.phase, Phase::Answer, "the answer is up");
     let before = f.rt.state.review.answered;
     press(&mut f.rt, Key::Text("3".to_owned()), Mods::default());
     assert_eq!(
@@ -246,6 +242,53 @@ fn a_configured_answer_key_grades_the_card() -> Result<(), String> {
         before.saturating_add(1),
         "the configured key grades Good"
     );
+    Ok(())
+}
+
+#[test]
+fn the_help_sheet_swallows_navigation_keys() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, _| state.help_open = true);
+    f.rt.frame(STEP);
+    press(&mut f.rt, Key::Text("d".into()), Mods::default());
+    assert_eq!(f.rt.state.view, View::Decks, "d does not navigate");
+    assert!(f.rt.state.help_open, "the sheet stays up");
+    press(&mut f.rt, Key::Escape, Mods::default());
+    assert!(!f.rt.state.help_open, "Escape closes it");
+    Ok(())
+}
+
+#[test]
+fn an_open_confirmation_blocks_grading() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    f.rt.update(|state, _| {
+        state.confirmation = Some(Confirmation::Reload);
+    });
+    f.rt.frame(STEP);
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.answered, 0,
+        "the digit does not reach the card behind the dialog"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_stale_collection_blocks_reveal_and_grade() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    start_review(&mut f);
+    f.rt.update(|state, _| state.stale_external = true);
+    f.rt.frame(STEP);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.phase,
+        Phase::Question,
+        "space does not reveal and then grade"
+    );
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(f.rt.state.review.answered, 0);
     Ok(())
 }
 
@@ -281,15 +324,9 @@ fn ctrl_z_restores_the_graded_card_and_counters() -> Result<(), String> {
             .ok_or("no graded card")?;
     assert_ne!(graded.due, before.due);
 
-    press(
-        &mut f.rt,
-        Key::Text("z".into()),
-        Mods {
-            cmd: true,
-            ctrl: true,
-            ..Mods::default()
-        },
-    );
+    // A character key with the primary modifier pressed arrives as
+    // `Key::Command`, as the window sends it.
+    press(&mut f.rt, Key::Command('z'), Mods::default());
     let restored =
         f.rt.state
             .store

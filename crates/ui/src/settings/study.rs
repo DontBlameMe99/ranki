@@ -264,9 +264,8 @@ pub fn set_answer_key(state: &mut AppState, rating: Rating, key: &str) {
     state
         .options
         .study
-        .set_answer_key(rating, saved_key.clone());
+        .set_answer_key(rating, saved_key);
     persist_options(state);
-    *answer_field_mut(state, slot) = TextEdit::new(saved_key);
 }
 
 /// The segment index for a stored easy-day percentage.

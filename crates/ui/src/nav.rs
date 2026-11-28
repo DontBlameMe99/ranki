@@ -2,6 +2,7 @@
 
 use std::{cell::RefCell, collections::HashMap, time::Duration};
 
+use ranki_model::Rating;
 use rune::{
     Cx, Drag, El, Icon, Phase, ScrollSpec, TextStyle, Transition, Tween, Tx,
     col, el, row, text,
@@ -11,7 +12,7 @@ use rune_kit::{Dialog, DialogMetrics, ScrollBar, ScrollBarStyle};
 use crate::{
     app::{
         Confirmation, State as AppState, TOAST_LIFETIME, Toast, ToastKind,
-        UiAction, View, dispatch,
+        UiAction, View, dispatch, display_answer_key,
     },
     browse,
     components::{self, ButtonTone},
@@ -484,9 +485,9 @@ fn help_dialog(state: &AppState, layer: &mut Vec<El>) {
         .scroll(ScrollSpec::default())
         .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
         .children(
-            HELP_ROWS
-                .iter()
-                .map(|&(key, label)| help_row(key, label, colors)),
+            help_rows(state)
+                .into_iter()
+                .map(|(key, label)| help_row(key, label, colors)),
         );
     let close = components::button(style, ButtonTone::Neutral, "Close")
         .key("help-close")
@@ -575,11 +576,30 @@ const HELP_ROWS: [(&str, &str); 16] = [
     ("?", "This sheet"),
 ];
 
-fn help_row(
-    key: &'static str,
-    label: &'static str,
-    colors: theme::Palette,
-) -> El {
+/// The help sheet rows, with the grade row naming the configured answer keys.
+fn help_rows(state: &AppState) -> Vec<(String, &'static str)> {
+    let grade = [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy]
+        .into_iter()
+        .map(|rating| {
+            display_answer_key(state.options.study.answer_key(rating))
+        })
+        .filter(|key| !key.is_empty())
+        .collect::<Vec<_>>()
+        .join(" / ");
+    HELP_ROWS
+        .iter()
+        .map(|&(key, label)| {
+            let shown = if label == "Grade card" && !grade.is_empty() {
+                grade.clone()
+            } else {
+                key.to_owned()
+            };
+            (shown, label)
+        })
+        .collect()
+}
+
+fn help_row(key: String, label: &'static str, colors: theme::Palette) -> El {
     row()
         .w_full()
         .gap(theme::SPACE_GROUP)

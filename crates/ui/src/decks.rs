@@ -1364,8 +1364,7 @@ fn import_deck(state: &mut AppState, tx: &mut Tx) {
         );
         return;
     }
-    state.toast(ToastKind::Success, "Importing package...");
-    let seq = state.toast_seq;
+    let seq = state.set_toast(ToastKind::Success, "Importing package...");
     let options = FileDialogOptions {
         title: String::from("Import deck"),
         ..FileDialogOptions::default()

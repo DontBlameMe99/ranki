@@ -70,7 +70,6 @@ pub fn open(state: &mut AppState, deck: Id) {
 }
 
 /// The dialog, mounted above the shell, or `None` while closed.
-/// The dialog, mounted above the shell, or `None` while closed.
 #[expect(
     clippy::needless_pass_by_ref_mut,
     reason = "the module contract receives the view context"

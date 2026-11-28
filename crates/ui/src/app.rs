@@ -9,7 +9,7 @@ use std::{
 use ranki_core::FsrsScheduler;
 use ranki_model::{Deck, Id, NoteModel, Rating, Store, UiState, UiView};
 use ranki_sync::SyncOutcome;
-use rune::{Cx, El, Key, KeyEvent, Tx, col, row};
+use rune::{Cx, El, Key, KeyEvent, Mods, Tx, col, row};
 use rune_kit as kit;
 
 use crate::{
@@ -517,7 +517,11 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
     if state.stale_external
         && matches!(
             &action,
-            UiAction::Grade(_) | UiAction::Undo | UiAction::SaveNote
+            UiAction::Grade(_)
+                | UiAction::Undo
+                | UiAction::SaveNote
+                | UiAction::Space
+                | UiAction::Reveal
         )
     {
         state.toast(ToastKind::Error, EXTERNAL_CHANGE_MESSAGE);
@@ -585,7 +589,49 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
     clippy::wildcard_enum_match_arm,
     reason = "keys without a shortcut are deliberately ignored"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered key map is easier to read than a chain of helpers"
+)]
 pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if state.confirmation.is_some() {
+        match event.key {
+            Key::Escape => dispatch(state, UiAction::CancelDialog, tx),
+            Key::Enter => dispatch(state, UiAction::Confirm, tx),
+            _ => {}
+        }
+        return true;
+    }
+    if state.help_open {
+        let closes = match &event.key {
+            Key::Escape | Key::Enter => true,
+            Key::Text(text) => text == "?",
+            _ => false,
+        };
+        if closes {
+            state.help_open = false;
+        }
+        return true;
+    }
+    if state.deck_options.deck.is_some() {
+        return false;
+    }
+    if state.view == View::AddCard {
+        if matches!(event.key, Key::Escape) {
+            dispatch(state, UiAction::CancelAdd, tx);
+            return true;
+        }
+        if matches!(event.key, Key::Enter) && event.is_command('\r') {
+            dispatch(state, UiAction::SaveNote, tx);
+            return true;
+        }
+        if matches!(event.key, Key::Enter)
+            && (event.mods.cmd || event.mods.ctrl)
+        {
+            dispatch(state, UiAction::SaveNote, tx);
+            return true;
+        }
+    }
     if state.view == View::Review
         && let Some(rating) = grade_for_key(state, event)
     {
@@ -630,6 +676,7 @@ pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 _ => return false,
             }
         }
+        Key::Command('z') => UiAction::Undo,
         Key::Up if state.view == View::Browse => UiAction::BrowseUp,
         Key::Down if state.view == View::Browse => UiAction::BrowseDown,
         Key::Function(1) => UiAction::ToggleHelp,
@@ -649,45 +696,69 @@ fn grade_for_key(state: &State, event: &KeyEvent) -> Option<Rating> {
         })
 }
 
+/// Splits one Anki `QKeySequence` into its modifiers and key name.
+fn split_sequence(sequence: &str) -> Option<(Mods, &str)> {
+    let trimmed = sequence.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // A trailing "+" is the plus key itself: "Ctrl++".
+    if let Some(modifiers) = trimmed.strip_suffix("++") {
+        let (mods, _) = split_sequence(modifiers)?;
+        return Some((mods, "+"));
+    }
+    let mut parts: Vec<&str> = trimmed.split('+').map(str::trim).collect();
+    let key = parts.pop()?;
+    if key.is_empty() {
+        return None;
+    }
+    let mut mods = Mods::default();
+    for modifier in parts {
+        match modifier.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => mods.ctrl = true,
+            "shift" => mods.shift = true,
+            "alt" | "option" => mods.alt = true,
+            "cmd" | "meta" | "command" => mods.cmd = true,
+            _ => return None,
+        }
+    }
+    Some((mods, key))
+}
+
 /// Matches one Anki `QKeySequence` string against a key event. The modifiers
-/// the sequence names must be held and the rest must not.
+/// the sequence names must be held and the rest must not; the primary modifier
+/// is `cmd` on macOS and Ctrl elsewhere.
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "only the named keys can match; every other key falls through"
 )]
 fn answer_key_matches(sequence: &str, event: &KeyEvent) -> bool {
-    let mut parts: Vec<&str> = sequence.split('+').map(str::trim).collect();
-    let Some(key) = parts.pop() else {
+    let Some((wanted, key)) = split_sequence(sequence) else {
         return false;
     };
-    if key.is_empty() {
+    if event.mods.shift != wanted.shift || event.mods.alt != wanted.alt {
         return false;
     }
-    let (mut ctrl, mut shift, mut alt, mut cmd) = (false, false, false, false);
-    for modifier in parts {
-        match modifier.to_ascii_lowercase().as_str() {
-            "ctrl" | "control" => ctrl = true,
-            "shift" => shift = true,
-            "alt" | "option" => alt = true,
-            "cmd" | "meta" | "command" => cmd = true,
-            _ => return false,
-        }
-    }
-    if event.mods.ctrl != ctrl || event.mods.alt != alt || event.mods.cmd != cmd
-    {
-        return false;
-    }
-    if !key.eq_ignore_ascii_case("space") && event.mods.shift != shift {
+    // Off macOS Ctrl sets both flags, so a sequence naming either one counts.
+    let primary_wanted = wanted.cmd || wanted.ctrl;
+    let primary_held = event.mods.cmd || event.mods.ctrl;
+    if primary_wanted != primary_held {
         return false;
     }
     if key.chars().count() == 1 {
-        let wanted = key.chars().next().map(|ch| ch.to_ascii_lowercase());
+        let wanted_char = key.chars().next().map(|ch| ch.to_ascii_lowercase());
         return match &event.key {
-            Key::Text(text) => single_char(text) == wanted,
+            Key::Text(text) => single_char(text) == wanted_char,
+            Key::Command(ch) => Some(*ch) == wanted_char,
             _ => false,
         };
     }
     let named = key.to_ascii_lowercase();
+    if let Some(number) = named.strip_prefix('f')
+        && let Ok(index) = number.parse::<u8>()
+    {
+        return matches!(event.key, Key::Function(value) if value == index);
+    }
     match &event.key {
         Key::Text(text) => named == "space" && text == " ",
         Key::Enter => matches!(named.as_str(), "enter" | "return"),
@@ -705,6 +776,47 @@ fn answer_key_matches(sequence: &str, event: &KeyEvent) -> bool {
         Key::PageDown => named == "pagedown",
         _ => false,
     }
+}
+
+/// The label a configured answer key shows on a rating cell and in the help
+/// sheet: "ctrl+shift+k" reads as "Ctrl+Shift+K".
+#[must_use]
+pub fn display_answer_key(sequence: &str) -> String {
+    let Some((mods, key)) = split_sequence(sequence) else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    if mods.ctrl {
+        parts.push(String::from("Ctrl"));
+    }
+    if mods.alt {
+        parts.push(String::from("Alt"));
+    }
+    if mods.shift {
+        parts.push(String::from("Shift"));
+    }
+    if mods.cmd {
+        parts.push(String::from("Cmd"));
+    }
+    let label = match key.to_ascii_lowercase().as_str() {
+        "space" => String::from("Space"),
+        "enter" | "return" => String::from("Enter"),
+        "escape" | "esc" => String::from("Esc"),
+        "tab" => String::from("Tab"),
+        "backspace" => String::from("Backspace"),
+        "delete" | "del" => String::from("Delete"),
+        "up" => String::from("Up"),
+        "down" => String::from("Down"),
+        "left" => String::from("Left"),
+        "right" => String::from("Right"),
+        "home" => String::from("Home"),
+        "end" => String::from("End"),
+        "pageup" => String::from("Page Up"),
+        "pagedown" => String::from("Page Down"),
+        other => other.to_uppercase(),
+    };
+    parts.push(label);
+    parts.join("+")
 }
 
 fn single_char(text: &str) -> Option<char> {
