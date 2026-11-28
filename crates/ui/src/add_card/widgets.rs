@@ -82,7 +82,7 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
         );
     col()
         .gap(theme::SPACE_INLINE)
-        .min_w(180.0)
+        .w((state.width - 2.0 * theme::PAGE_X).min(340.0))
         .max_w(340.0)
         .padding(theme::SPACE_RELATED)
         .radius(14.0)
@@ -124,24 +124,51 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
 
 pub(super) fn model_tabs(
     state: &AppState,
-    kit: &kit::Kit,
+    _kit: &kit::Kit,
     tabs: &[(String, usize)],
 ) -> El {
-    let labels: Vec<String> =
-        tabs.iter().map(|(label, _)| label.clone()).collect();
-    let picked: Vec<usize> = tabs.iter().map(|(_, index)| *index).collect();
-    let selected = picked
-        .iter()
-        .position(|index| *index == state.add.model_index);
-    kit::SegmentedControl::new(&labels, selected)
-        .label("Note type")
-        .fit()
-        .on_pick(move |s: &mut AppState, index: usize, _tx: &mut Tx| {
-            if let Some(model) = picked.get(index) {
-                select_model(s, *model);
-            }
-        })
-        .build(kit)
+    let colors = state.colors();
+    let mut bar = row()
+        .gap(theme::SPACE_INLINE)
+        .padding(theme::SPACE_INLINE)
+        .radius(12.0)
+        .fill(colors.surface0)
+        .flex_wrap()
+        .items_center()
+        .role("radiogroup")
+        .label("Note type");
+    for (label, index) in tabs {
+        let index = *index;
+        let selected = index == state.add.model_index;
+        let name = label.clone();
+        bar = bar.child(
+            row()
+                .key(format!("add-model-tab-{index}"))
+                .h(32.0)
+                .px(theme::SPACE_RELATED)
+                .items_center()
+                .radius(9.0)
+                .fill(if selected {
+                    theme::alpha(colors.mauve, 0.22)
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .color(if selected {
+                    colors.mauve
+                } else {
+                    colors.subtext
+                })
+                .role("radio")
+                .label(name.clone())
+                .cursor(rune::Cursor::Pointer)
+                .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                    select_model(s, index);
+                    tx.instant();
+                })
+                .child(text(name).font(TextStyle::new(13.0, 600.0))),
+        );
+    }
+    bar
 }
 
 /// One labelled note field with its formatting bar.

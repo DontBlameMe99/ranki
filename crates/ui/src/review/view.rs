@@ -12,6 +12,7 @@ use crate::{
 use super::{Phase, State, session_complete};
 
 pub(super) const NARROW_REVIEW_WIDTH: f32 = 400.0;
+pub(super) const CARD_TEXT_SCALE: f32 = 0.96;
 pub(super) const COMPACT_RATING_CELL_HEIGHT: f32 = theme::BUTTON_HEIGHT;
 
 pub(super) fn compact_review(width: f32) -> bool {
@@ -95,7 +96,8 @@ impl State {
             - theme::FOOTER_HEIGHT
             - control_height
             - 48.0
-            - 18.0)
+            - 18.0
+            - theme::SPACE_GUTTER)
             .clamp(220.0, theme::STAGE_HEIGHT);
 
         let body = if review.current.is_none()
@@ -120,7 +122,8 @@ impl State {
                 review.phase == Phase::Answer,
             );
             let question = review.question.as_ref().map(|rendered| {
-                let sized = rendered.clone().with_size(question_size);
+                let sized =
+                    rendered.clone().with_size(question_size * CARD_TEXT_SCALE);
                 col()
                     .max_w(text_width)
                     .color(colors.text)
@@ -139,7 +142,7 @@ impl State {
                 .min_h(stage_content_height(stage_height))
                 .items_center()
                 .justify_center()
-                .gap(theme::SPACE_GROUP)
+                .gap(theme::SPACE_BLOCK)
                 .children((review.phase == Phase::Question).then(|| {
                     widgets::overline("RECALL THE MEANING", colors.subtext)
                 }))
@@ -151,8 +154,9 @@ impl State {
                 }));
             if review.phase == Phase::Answer {
                 let answer = review.answer.as_ref().map(|rendered| {
-                    let sized =
-                        rendered.clone().with_size(answer_size.unwrap_or(32.0));
+                    let sized = rendered.clone().with_size(
+                        answer_size.unwrap_or(32.0) * CARD_TEXT_SCALE,
+                    );
                     col()
                         .max_w(text_width)
                         .color(colors.mauve)
@@ -165,7 +169,7 @@ impl State {
                     ))
                     .w_full()
                     .items_center()
-                    .gap(theme::SPACE_GROUP)
+                    .gap(theme::SPACE_SECTION)
                     .transition(
                         Transition::opacity()
                             .combined(Transition::offset(0.0, 12.0)),
@@ -175,6 +179,7 @@ impl State {
                     .children(answer);
                 content = content.child(answer_group);
             }
+            let shifted_content = content.offset(0.0, -55.0);
             let kit = state.kit();
             let scroll = col()
                 .key("review-stage-scroll")
@@ -183,7 +188,7 @@ impl State {
                 .w_full()
                 .scroll(ScrollSpec::default())
                 .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
-                .child(content);
+                .child(shifted_content);
             let panel = col()
                 .key(format!("review-stage-{card_id}-{}", review.animation_seq))
                 .w(card_width)
@@ -215,7 +220,7 @@ impl State {
             .h_full()
             .fill(colors.base)
             .child(widgets::topbar(state, cx, parent_width))
-            .child(body)
+            .child(body.pt(theme::SPACE_GUTTER))
             .child(widgets::footer(state, spring))
     }
 }

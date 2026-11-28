@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use ranki_model::ThemeChoice;
 use rune::Color;
 use rune::color::{hex, srgb_decode, srgb_encode};
+use rune::tok::motion;
 
 /// Dark Catppuccin Mocha, the palette used by the mockups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,7 +261,7 @@ pub const fn motion(reduce_motion: bool) -> rune::Spring {
     if reduce_motion {
         rune::Spring::NONE
     } else {
-        rune::tok::motion::DEFAULT
+        motion::DEFAULT
     }
 }
 
@@ -478,7 +479,7 @@ pub const ADD_CONTENT_WIDTH: f32 = ADD_FORM_WIDTH + ADD_GAP + PREVIEW_WIDTH;
 
 /// Clamps a dragged sidebar width to the rail's allowed range.
 #[must_use]
-pub fn nav_width(width: f32) -> f32 {
+pub const fn nav_width(width: f32) -> f32 {
     width.clamp(NAV_WIDTH_MIN, NAV_WIDTH_MAX)
 }
 
@@ -518,6 +519,10 @@ pub fn stage_width(viewport_width: f32) -> f32 {
 
 /// Converts an interval in days or negative seconds into an Anki-style label.
 #[must_use]
+#[expect(
+    clippy::integer_division,
+    reason = "Anki labels bucket whole minutes, months, and years"
+)]
 pub fn interval_label(interval: i32) -> String {
     if interval < 0 {
         let seconds = interval.unsigned_abs();

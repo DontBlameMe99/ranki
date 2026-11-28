@@ -8,7 +8,6 @@ use rune::{Cx, El, ScrollSpec, Tx, col, el, row, text};
 use crate::{
     app::{State as AppState, UiAction, dispatch},
     components::{self, ButtonTone},
-    icons,
     theme::{
         self, Palette, SPACE_BLOCK, SPACE_GROUP, SPACE_INLINE, SPACE_SECTION,
         Style, alpha, blend, queue_text, rating_fill, rating_label,
@@ -429,8 +428,7 @@ impl State {
             .scroll(ScrollSpec::default())
             .px(theme::PAGE_X)
             .py(theme::PAGE_Y)
-            .child(header(colors))
-            .child(self.counters(colors, theme));
+            .child(header(colors));
         if mobile {
             return page
                 .child(self.activity(state, width))
@@ -476,57 +474,6 @@ impl State {
                     ),
             );
         page
-    }
-
-    fn counters(&self, colors: Palette, theme: theme::Theme) -> El {
-        let due = self
-            .totals
-            .learning_cards
-            .saturating_add(self.totals.review_cards);
-        let entries = [
-            ("Cards", self.totals.total_cards.to_string(), colors.mauve),
-            ("Due", due.to_string(), queue_text(2, theme)),
-            (
-                "New",
-                self.totals.new_cards.to_string(),
-                queue_text(0, theme),
-            ),
-            (
-                "Learning",
-                self.totals.learning_cards.to_string(),
-                queue_text(1, theme),
-            ),
-            (
-                "Review",
-                self.totals.review_cards.to_string(),
-                queue_text(2, theme),
-            ),
-            (
-                "Studied",
-                duration_label(self.stats.millis_today),
-                colors.text,
-            ),
-            (
-                "Streak",
-                format!("{} days", self.stats.streak),
-                colors.peach,
-            ),
-        ];
-        let mut counters = row()
-            .gap(SPACE_GROUP)
-            .flex_wrap()
-            .key("statistics-counters");
-        for (name, value, hue) in entries {
-            counters = counters.child(
-                col()
-                    .gap(SPACE_INLINE)
-                    .min_w(104.0)
-                    .grow(1.0)
-                    .child(label(name, 12.0, colors.subtext))
-                    .child(strong(value, 22.0, hue)),
-            );
-        }
-        counters
     }
 
     fn activity(&self, state: &AppState, width: f32) -> El {
@@ -933,20 +880,7 @@ fn strong(value: impl Into<String>, size: f32, ink: rune::Color) -> El {
 }
 
 fn header(colors: Palette) -> El {
-    col()
-        .gap(SPACE_INLINE)
-        .child(
-            row()
-                .items_center()
-                .gap(SPACE_GROUP)
-                .child(components::icon(&icons::CHART, 20.0, colors.mauve))
-                .child(strong("Statistics", 32.0, colors.text)),
-        )
-        .child(label(
-            "A look at your reviews over time",
-            13.0,
-            colors.subtext,
-        ))
+    col().child(strong("Statistics", 32.0, colors.text))
 }
 
 fn titled(colors: Palette, title: &str) -> El {

@@ -2,8 +2,14 @@
 
 use ranki_model::{Settings, Store};
 
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
+
 use crate::app::{self, Launch, State, View};
 
+use crate::decks;
 /// Key the benchmark injects into a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BenchKey {
@@ -24,7 +30,11 @@ pub struct BenchApp {
 impl BenchApp {
     /// Opens the store the window would use and seeds its deck set.
     #[must_use]
-    pub fn new(store: Box<dyn Store>, options: &Settings) -> Self {
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "seeding roots and their children is a nested loop"
+    )]
+    pub fn new(store: Box<dyn Store>, settings: &Settings) -> Self {
         let mut store = store;
         let roots = (0..DECK_PARENTS)
             .map(|index| format!("Bench {index}"))
@@ -35,24 +45,22 @@ impl BenchApp {
                 let _ = store.create_deck(&format!("{root}::Deck {index}"));
             }
         }
-        let mut options = options.clone();
-        options.reduce_motion = Some(true);
+        let mut local_settings = settings.clone();
+        local_settings.reduce_motion = Some(true);
         let mut state = State::launch(Launch {
             store,
-            options,
-            save_settings: std::sync::Arc::new(|_| Ok(())),
+            options: local_settings,
+            save_settings: Arc::new(|_| Ok(())),
             sync_at_startup: false,
-            startup_sync_result: std::sync::Arc::new(std::sync::Mutex::new(
-                None,
-            )),
+            startup_sync_result: Arc::new(Mutex::new(None)),
         });
-        let mut expanded = std::collections::HashSet::new();
+        let mut expanded = HashSet::new();
         for root in &roots {
             expanded.insert(root.clone());
         }
         state.expanded = expanded;
         state.view = View::Decks;
-        crate::decks::refresh(&mut state);
+        decks::refresh(&mut state);
         let runtime = rune::Runtime::new(
             state,
             app::view,
@@ -68,11 +76,15 @@ impl BenchApp {
         self.runtime.update(|state, _| {
             state.view = View::Decks;
             state.expanded = roots.into_iter().collect();
-            crate::decks::refresh(state);
+            decks::refresh(state);
         });
     }
 
     /// Runs the work of one frame. A key is applied first.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "a key press is applied inside the frame's update callback"
+    )]
     pub fn frame(&mut self, key: Option<BenchKey>) {
         if key.is_some() {
             self.runtime.update(|state, tx| {

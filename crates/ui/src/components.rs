@@ -1,17 +1,19 @@
 //! Shared widgets: buttons, keycaps, panels, icons, and the kit theme.
 
+use rune::tok::TextStyle;
 use rune::{Color, El, Icon, col, el, row, text};
 use rune_kit as kit;
 
 use crate::theme::{
     BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_RADIUS, BUTTON_TEXT_SIZE, Palette,
-    SPACE_BLOCK, SPACE_GROUP, SPACE_INLINE, SPACE_SECTION, Style, accent_hover,
-    accent_press, alpha, blend, danger_hover, danger_press, keycap_ink,
+    SPACE_BLOCK, SPACE_GROUP, SPACE_INLINE, SPACE_SECTION, Style, Theme,
+    accent_hover, accent_press, alpha, blend, danger_hover, danger_press,
+    keycap_ink,
 };
 
 /// The Rune component theme for one appearance.
 #[must_use]
-pub fn kit(colors: Palette, _theme: crate::theme::Theme) -> kit::Kit {
+pub fn kit(colors: Palette, _theme: Theme) -> kit::Kit {
     let mut kit = kit::Kit::from_palette(kit::PaletteSeed {
         bg: colors.base,
         fg: colors.text,
@@ -124,7 +126,7 @@ pub fn button(style: Style, tone: ButtonTone, label: impl Into<String>) -> El {
             .radius(BUTTON_RADIUS)
             .fill(shades.fill)
             .color(shades.ink)
-            .font(rune::tok::TextStyle::new(BUTTON_TEXT_SIZE, 600.0))
+            .font(TextStyle::new(BUTTON_TEXT_SIZE, 600.0))
             .cursor(rune::Cursor::Pointer)
             .child(text(label)),
     )
@@ -159,7 +161,7 @@ pub fn keycap(
         .radius(6.0)
         .fill(fill)
         .color(ink)
-        .font(rune::tok::TextStyle::new(11.0, 600.0))
+        .font(TextStyle::new(11.0, 600.0))
         .child(text(label))
 }
 
@@ -186,16 +188,14 @@ pub fn icon_tile(hue: Color, glyph: &'static Icon) -> El {
 #[must_use]
 pub fn overline(label: impl Into<String>, color: Color) -> El {
     text(label)
-        .font(rune::tok::TextStyle::new(11.0, 700.0).tracking(1.0))
+        .font(TextStyle::new(11.0, 700.0).tracking(1.0))
         .color(color)
 }
 
 /// Muted explanatory line.
 #[must_use]
 pub fn muted(label: impl Into<String>, color: Color) -> El {
-    text(label)
-        .font(rune::tok::TextStyle::new(13.0, 400.0))
-        .color(color)
+    text(label).font(TextStyle::new(13.0, 400.0)).color(color)
 }
 
 /// A one point divider that fills its row.

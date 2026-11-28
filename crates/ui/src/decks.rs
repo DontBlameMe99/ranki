@@ -387,7 +387,14 @@ impl State {
             .padding(theme::SPACE_SECTION)
             .radius(24.0)
             .fill(colors.surface0)
-            .child(
+            .child(if mobile {
+                col()
+                    .w_full()
+                    .items_start()
+                    .gap(theme::SPACE_BLOCK)
+                    .child(big)
+                    .child(study_all)
+            } else {
                 row()
                     .w_full()
                     .flex_wrap()
@@ -395,8 +402,8 @@ impl State {
                     .justify_between()
                     .gap(theme::SPACE_BLOCK)
                     .child(big)
-                    .child(study_all),
-            )
+                    .child(study_all)
+            })
             .child(queues);
         let forecast_panel = self.forecast_panel(state);
         if mobile {

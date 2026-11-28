@@ -87,7 +87,7 @@ pub(super) fn topbar(
     let colors = state.colors();
     let theme_kind = state.theme();
     let review = &state.review;
-    let compact = compact_review(width);
+    let topbar_compact = width < theme::NAV_AUTO_COMPACT_WIDTH;
     let progress_width = balanced_progress_width(width);
     let fraction = progress_fraction(state);
     let spring = theme::motion(
@@ -126,42 +126,44 @@ pub(super) fn topbar(
             theme::queue_color(2, theme_kind),
             active == Some(CardType::Review),
         ));
-    let end_button =
-        row()
-            .key("review-end")
-            .role("button")
-            .label("End session")
-            .h(40.0)
-            .px(theme::SPACE_RELATED)
-            .gap(theme::SPACE_GROUP)
-            .items_center()
-            .radius(12.0)
-            .fill(colors.surface0)
-            .border(1.0, theme::alpha(colors.text, 0.0))
-            .hover_fill(colors.surface1)
-            .press_fill(theme::alpha(colors.text, 0.08))
-            .focus_ring(2.0, 2.0, colors.mauve)
-            .cursor(Cursor::Pointer)
-            .motion(spring)
-            .children((!compact).then(|| {
-                components::icon(&icons::ARROW_LEFT, 18.0, colors.text)
-            }))
-            .children((!compact).then(|| {
-                text("End session")
-                    .font(TextStyle::new(14.0, 600.0))
-                    .color(colors.text)
-            }))
-            .children((!compact).then(|| keycap(colors, false, "Esc")))
-            .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-                dispatch(state, UiAction::EndSession, tx);
-            });
+    let end_button = row()
+        .key("review-end")
+        .role("button")
+        .label("End session")
+        .h(theme::BUTTON_HEIGHT)
+        .px(theme::SPACE_RELATED)
+        .gap(theme::SPACE_GROUP)
+        .items_center()
+        .radius(12.0)
+        .fill(colors.surface0)
+        .border(1.0, theme::alpha(colors.text, 0.0))
+        .hover_fill(colors.surface1)
+        .press_fill(theme::alpha(colors.text, 0.08))
+        .focus_ring(2.0, 2.0, colors.mauve)
+        .cursor(Cursor::Pointer)
+        .motion(spring)
+        .child(components::icon(&icons::ARROW_LEFT, 18.0, colors.text))
+        .children((!topbar_compact).then(|| {
+            text("End session")
+                .font(TextStyle::new(14.0, 600.0))
+                .color(colors.text)
+        }))
+        .children((!topbar_compact).then(|| keycap(colors, false, "Esc")))
+        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+            dispatch(state, UiAction::EndSession, tx);
+        });
+    let sized_end = if topbar_compact {
+        end_button.w(120.0)
+    } else {
+        end_button.w_full()
+    };
 
     row()
         .h(theme::TOPBAR_HEIGHT)
         .w_full()
         .px(theme::PAGE_X)
         .items_center()
-        .child(row().grow(1.0).min_w(0.0).child(end_button))
+        .child(col().grow(1.0).min_w(0.0).child(sized_end))
         .child(
             col()
                 .items_center()
@@ -178,7 +180,7 @@ pub(super) fn topbar(
                         .w(progress_width)
                         .h(theme::PROGRESS_HEIGHT)
                         .radius(3.0)
-                        .fill(colors.surface1)
+                        .fill(colors.surface0)
                         .clip_rounded(3.0)
                         .child(
                             el().key("review-progress-fill")
@@ -191,11 +193,10 @@ pub(super) fn topbar(
                 ),
         )
         .child(
-            row()
+            col()
                 .grow(1.0)
                 .min_w(0.0)
-                .justify_end()
-                .children((!compact).then_some(counters)),
+                .children((!topbar_compact).then_some(counters)),
         )
 }
 

@@ -4,7 +4,7 @@ The window is a Rune app: `rune` draws it, `rune-kit` supplies the inputs,
 dialogs, menus, toasts and select controls, and the keyboard, layout, animation
 and image plumbing comes from Rune rather than from Ranki. One view draws every
 width, from a 320 pt phone to a full desktop window, on Linux, macOS, Windows,
-the web, Android and iOS.
+Android and iOS.
 
 `crates/bin` calls `ranki_ui::run` with the store, the resolved settings, and a
 settings saver. `crates/ui/src/lib.rs` builds the `AppSpec` (title, size, min

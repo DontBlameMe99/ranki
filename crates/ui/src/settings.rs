@@ -1,19 +1,28 @@
-//! Settings screen: appearance, motion, and AnkiWeb sync.
+//! Settings screen: appearance, motion, and `AnkiWeb` sync.
 
+use rune::tok::TextStyle;
 use rune::{Cx, El, Tx, col, row, text};
-use rune_kit::{self as kit, ScrollBar as _};
+use rune_kit as kit;
 
 use crate::{
     ThemeChoice,
     app::{self, State as AppState, UiAction},
     components, icons, sync,
-    theme::{self, PAGE_X, PAGE_Y, SPACE_GROUP, SPACE_RELATED, SPACE_SECTION},
+    theme::{
+        self, PAGE_X, PAGE_Y, Palette, SPACE_GROUP, SPACE_RELATED,
+        SPACE_SECTION,
+    },
 };
 
 #[derive(Default)]
 pub struct State {}
 
 impl State {
+    #[expect(
+        clippy::unused_self,
+        clippy::too_many_lines,
+        reason = "the screen contract keeps view on State and builds the page in one sequence"
+    )]
     pub fn view(&self, state: &AppState, cx: &mut Cx<AppState>) -> El {
         let colors = state.colors();
         let mut kit = state.kit();
@@ -77,7 +86,7 @@ impl State {
                     ))
                     .child(
                         text("Appearance")
-                            .font(rune::tok::TextStyle::new(18.0, 700.0))
+                            .font(TextStyle::new(18.0, 700.0))
                             .color(colors.text),
                     ),
             )
@@ -89,39 +98,41 @@ impl State {
                 colors,
             ));
 
-        col()
-            .key("settings-scroll")
-            .w_full()
-            .h_full()
-            .min_h(0.0)
-            .fill(colors.base)
-            .scroll(rune::ScrollSpec::default())
-            .scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit))
-            .child(
-                col()
-                    .w_full()
-                    .padding(PAGE_Y)
-                    .px(PAGE_X)
-                    .gap(SPACE_SECTION)
-                    .child(
-                        text("Settings")
-                            .font(rune::tok::TextStyle::new(32.0, 700.0))
-                            .color(colors.text),
-                    )
-                    .child(appearance)
-                    .child(sync::view(state, cx)),
-            )
+        kit::ScrollBar::scroll_bar(
+            col()
+                .key("settings-scroll")
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .fill(colors.base)
+                .gap(SPACE_SECTION)
+                .px(PAGE_X)
+                .py(PAGE_Y)
+                .scroll(rune::ScrollSpec::default())
+                .child(
+                    text("Settings")
+                        .font(TextStyle::new(32.0, 700.0))
+                        .color(colors.text),
+                )
+                .child(appearance)
+                .child(sync::view(state, cx)),
+            &kit,
+        )
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a row is defined by its mobile flag, label, control, and palette"
+)]
 fn setting_row(
     mobile: bool,
     label: &'static str,
     control: El,
-    colors: crate::theme::Palette,
+    colors: Palette,
 ) -> El {
     let name = text(label)
-        .font(rune::tok::TextStyle::new(13.0, 600.0))
+        .font(TextStyle::new(13.0, 600.0))
         .color(if mobile { colors.subtext } else { colors.text });
     if mobile {
         col().gap(SPACE_GROUP).child(name).child(control)
@@ -135,4 +146,4 @@ fn setting_row(
     }
 }
 
-pub fn handle(_state: &mut AppState, _action: UiAction, _tx: &mut Tx) {}
+pub const fn handle(_state: &mut AppState, _action: UiAction, _tx: &mut Tx) {}

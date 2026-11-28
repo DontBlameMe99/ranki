@@ -125,7 +125,11 @@ impl State {
             .min_h(0.0)
             .scroll(rune::ScrollSpec::default())
             .px(theme::PAGE_X)
-            .pt(theme::SPACE_GUTTER)
+            .pt(if theme::is_mobile_width(state.width) {
+                theme::SPACE_GUTTER + 2.0 * theme::SPACE_SECTION
+            } else {
+                theme::SPACE_GUTTER + theme::SPACE_SECTION
+            })
             .on_key_preview(
                 |s: &mut AppState, event: &KeyEvent, tx: &mut Tx| {
                     add_shortcuts(s, event, tx)
@@ -141,14 +145,20 @@ impl State {
                             .color(colors.text),
                     )
                     .child(el().h(theme::SPACE_BLOCK))
-                    .child(
+                    .child(if theme::is_mobile_width(state.width) {
+                        col()
+                            .w_full()
+                            .gap(theme::SPACE_GROUP)
+                            .child(deck_button(state, &kit))
+                            .child(model_tabs(state, &kit, &tabs))
+                    } else {
                         row()
                             .w_full()
                             .gap(theme::SPACE_BLOCK)
                             .items_center()
                             .child(deck_button(state, &kit))
-                            .child(model_tabs(state, &kit, &tabs)),
-                    )
+                            .child(model_tabs(state, &kit, &tabs))
+                    })
                     .children(
                         add.errors
                             .get("deck")
@@ -224,6 +234,7 @@ impl State {
     #[expect(
         clippy::unused_self,
         clippy::too_many_arguments,
+        clippy::excessive_nesting,
         reason = "module contract fixed by app.rs"
     )]
     pub fn overlays(

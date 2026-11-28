@@ -1,9 +1,10 @@
-//! AnkiWeb sync: sign-in, progress, conflicts, and the state file.
+//! `AnkiWeb` sync: sign-in, progress, conflicts, and the state file.
 
 use std::{
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use ranki_model::DataPaths;
@@ -11,16 +12,18 @@ use ranki_sync::{
     Credentials, HttpTransport, MediaProgress, MediaProgressFn, SyncClient,
     SyncOutcome, SyncState, TransportConfig, clear_host_key,
 };
+use rune::tok::TextStyle;
 use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
 use rune_kit as kit;
 
 use crate::{
     app::{self, State as AppState, ToastKind, UiAction, View},
+    browse,
     components::{self, ButtonTone},
-    icons,
+    icons, statistics,
     theme::{
-        self, SPACE_BLOCK, SPACE_GROUP, SPACE_RELATED, SPACE_SECTION, Style,
-        alpha,
+        self, Palette, SPACE_BLOCK, SPACE_GROUP, SPACE_RELATED, SPACE_SECTION,
+        Style, alpha,
     },
 };
 
@@ -53,10 +56,11 @@ impl SyncActivity {
 
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "each flag controls a separate sync state"
+    clippy::too_many_arguments,
+    reason = "each flag is a separate sync precondition"
 )]
 #[must_use]
-pub fn should_auto_sync(
+pub const fn should_auto_sync(
     enabled: bool,
     auto: bool,
     signed_in: bool,
@@ -77,6 +81,10 @@ pub type MediaRun = dyn Fn(&Path, &Path, &Path, u8, u64, MediaProgressFn) -> Res
     + Sync;
 
 /// Short age of a stored sync timestamp, for the panel and status text.
+#[expect(
+    clippy::integer_division,
+    reason = "status labels bucket whole hours and days"
+)]
 pub fn relative_time(now: i64, timestamp: i64) -> String {
     let elapsed = now.saturating_sub(timestamp).max(0);
     if elapsed < 60 {
@@ -84,7 +92,10 @@ pub fn relative_time(now: i64, timestamp: i64) -> String {
     }
     if elapsed < 3_600 {
         let seconds = i32::try_from(elapsed).unwrap_or(i32::MAX);
-        return format!("{} ago", theme::interval_label(-seconds));
+        return format!(
+            "{} ago",
+            theme::interval_label(seconds.saturating_neg())
+        );
     }
     if elapsed < 86_400 {
         return format!("{}h ago", elapsed / 3_600);
@@ -112,7 +123,7 @@ enum Job {
 }
 
 impl Job {
-    fn activity(&self) -> SyncActivity {
+    const fn activity(&self) -> SyncActivity {
         match self {
             Self::SignIn { .. } => SyncActivity::SigningIn,
             Self::Sync { .. } => SyncActivity::Syncing,
@@ -153,6 +164,10 @@ struct Shared {
 }
 
 /// Window-local sync state. The background thread writes only to `shared`.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "these independent flags mirror the sync client's own state"
+)]
 pub struct State {
     pub username: TextEdit,
     pub password: TextEdit,
@@ -203,7 +218,12 @@ impl State {
         self.running.is_some()
     }
 
-    pub fn overlays(
+    #[expect(
+        clippy::unused_self,
+        clippy::too_many_arguments,
+        reason = "the overlay contract keeps &self and passes state, context, and layer"
+    )]
+    pub const fn overlays(
         &self,
         _state: &AppState,
         _cx: &mut Cx<AppState>,
@@ -226,11 +246,15 @@ fn initialize(state: &mut AppState) {
     let stored = read_state(&state.options.paths.sync_state);
     state.sync.signed_in = stored
         .as_ref()
-        .is_some_and(|stored| !stored.host_key.is_empty());
-    state.sync.last_success = stored.and_then(|stored| stored.last_success);
+        .is_some_and(|entry| !entry.host_key.is_empty());
+    state.sync.last_success = stored.and_then(|entry| entry.last_success);
     state.sync.initialized = true;
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the runner seam mirrors the sync client's path and retry inputs"
+)]
 fn build_client(
     collection: &Path,
     media_dir: &Path,
@@ -243,7 +267,7 @@ fn build_client(
         TransportConfig {
             retry_policy: ranki_sync::RetryPolicy {
                 retries,
-                backoff: std::time::Duration::from_millis(backoff_ms),
+                backoff: Duration::from_millis(backoff_ms),
             },
             ..TransportConfig::default()
         },
@@ -252,6 +276,10 @@ fn build_client(
         .map_err(|error| error.to_string())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the runner seam mirrors the sync client's path and retry inputs"
+)]
 fn run_sync(
     collection: &Path,
     media_dir: &Path,
@@ -264,7 +292,7 @@ fn run_sync(
     client.sync(None).map_err(|error| error.to_string())
 }
 
-fn conflict_outcome(keep_local: bool) -> SyncOutcome {
+const fn conflict_outcome(keep_local: bool) -> SyncOutcome {
     if keep_local {
         SyncOutcome::Uploaded
     } else {
@@ -283,6 +311,10 @@ fn apply_conflict(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the runner seam mirrors the sync client's path and retry inputs"
+)]
 fn run_media(
     collection: &Path,
     media_dir: &Path,
@@ -297,6 +329,10 @@ fn run_media(
     client.sync_media().map_err(|error| error.to_string())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the job carries paths, retry settings, and shared progress slots"
+)]
 fn run_job(
     job: Job,
     paths: &DataPaths,
@@ -442,12 +478,12 @@ pub fn adopt_startup(state: &mut AppState) {
     if state.sync_at_startup {
         return;
     }
-    let outcome = state
+    let startup = state
         .startup_sync_result
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    let Some(outcome) = outcome else {
+    let Some(outcome) = startup else {
         return;
     };
     if outcome.is_settled()
@@ -486,10 +522,10 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         state.sync.media = media;
         changed = true;
     }
-    if let Some(result) = result {
+    if let Some(job) = result {
         state.sync.completed_at = Some(now);
         state.sync.deadline = None;
-        finish(state, result, tx);
+        finish(state, job, tx);
         tx.request_poll();
         return true;
     }
@@ -510,7 +546,7 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
             state.options.sync.enabled = true;
             state.options.sync.username = Some(username);
             state.sync.password.clear();
-            apply_outcome(state, result, true, false, None, tx);
+            apply_outcome(state, &result, true, false, None, tx);
             if let Err(error) = (state.save_settings)(&state.options) {
                 state.toast(
                     ToastKind::Error,
@@ -525,7 +561,7 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
             fallback_conflict,
         } => apply_outcome(
             state,
-            result,
+            &result,
             signed_in,
             quiet,
             fallback_conflict,
@@ -548,23 +584,24 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
 
 #[expect(
     clippy::fn_params_excessive_bools,
+    clippy::too_many_arguments,
     reason = "quiet and signed in describe separate sync states"
 )]
 fn apply_outcome(
     state: &mut AppState,
-    result: Result<SyncOutcome, String>,
+    result: &Result<SyncOutcome, String>,
     signed_in: bool,
     quiet: bool,
     fallback_conflict: Option<String>,
     tx: &mut Tx,
 ) {
-    if let Ok(outcome) = &result
+    if let Ok(outcome) = result
         && let Ok(mut guard) = state.startup_sync_result.lock()
     {
         *guard = Some(outcome.clone());
     }
     state.sync.conflict = None;
-    state.sync.error = match &result {
+    state.sync.error = match result {
         Err(error) => Some(sync_error(error)),
         Ok(SyncOutcome::RetryLater { reason }) => Some(sync_error(reason)),
         Ok(_) => None,
@@ -575,7 +612,7 @@ fn apply_outcome(
     {
         state.sync.last_success = Some(stamp);
     }
-    let (kind, message) = match &result {
+    let (kind, message) = match result {
         Ok(outcome) => {
             if let SyncOutcome::Conflict { reason } = outcome {
                 state.sync.conflict = Some(reason.clone());
@@ -595,13 +632,13 @@ fn apply_outcome(
             },
         ),
     };
-    let remaining = retained_conflict(&result, fallback_conflict);
+    let remaining = retained_conflict(result, fallback_conflict);
     if state.sync.conflict.is_none() {
         state.sync.conflict = remaining;
     }
-    let needs_attention = match &result {
-        Err(_) => true,
-        Ok(SyncOutcome::Conflict { .. } | SyncOutcome::RetryLater { .. }) => {
+    let needs_attention = match result {
+        Err(_)
+        | Ok(SyncOutcome::Conflict { .. } | SyncOutcome::RetryLater { .. }) => {
             true
         }
         Ok(_) => false,
@@ -709,13 +746,18 @@ fn reopen_store(state: &mut AppState, tx: &mut Tx) {
         return;
     }
     if state.view == View::Browse {
-        crate::browse::refresh(state);
+        browse::refresh(state);
     }
     if state.view == View::Statistics {
-        crate::statistics::refresh(state, tx);
+        statistics::refresh(state, tx);
     }
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    clippy::wildcard_enum_match_arm,
+    reason = "screen handlers own the action and only match the sync variants"
+)]
 pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
     initialize(state);
     match action {
@@ -781,6 +823,10 @@ fn sign_in(state: &mut AppState, tx: &mut Tx) {
     spawn_job(state, Job::SignIn { username, password }, tx);
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a sync request carries quiet mode and a fallback conflict"
+)]
 fn start_sync(
     state: &mut AppState,
     quiet: bool,
@@ -823,88 +869,14 @@ pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
     let sync = &state.sync;
     let signed_in = sync.signed_in;
     let busy = sync.busy();
-    let body = if let Some(activity) = sync.running {
-        activity_pill(activity, sync.media, colors)
-    } else if !signed_in {
-        col()
-            .gap(SPACE_BLOCK)
-            .child(status_line(
-                "Sign in to keep this collection in step with AnkiWeb.",
-                colors,
-            ))
-            .child(input_field("Username", &sync.username, false, &kit))
-            .child(input_field("Password", &sync.password, true, &kit))
-            .child(
-                row().child(
-                    components::button(style, ButtonTone::Primary, "Sign in")
-                        .key("sync-sign-in")
-                        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-                            sign_in(s, tx);
-                        }),
-                ),
-            )
-    } else if let Some(reason) = sync.conflict.as_deref() {
-        conflict_card(reason, style)
-    } else {
-        let note = if state.options.sync.enabled && state.options.sync.auto {
-            "Changes sync to AnkiWeb automatically."
-        } else {
-            "Use Sync now to send changes."
-        };
-        let username =
-            state.options.sync.username.as_deref().unwrap_or("AnkiWeb");
-        let mut detail = col()
-            .grow(1.0)
-            .min_w(160.0)
-            .gap(SPACE_GROUP)
-            .child(status_line(format!("Signed in as {username}"), colors))
-            .child(status_line(note, colors));
-        if let Some(timestamp) = sync
-            .last_success
-            .map(|stamp| relative_time(now_secs(), stamp))
-        {
-            detail = detail
-                .child(status_line(format!("Last synced {timestamp}"), colors));
-        }
-        row()
-            .items_center()
-            .justify_between()
-            .gap(SPACE_SECTION)
-            .child(detail)
-            .child(
-                row()
-                    .items_center()
-                    .gap(SPACE_RELATED)
-                    .child(
-                        kit::Switch::new(state.options.sync.auto)
-                            .label("Auto sync")
-                            .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
-                                app::dispatch(s, UiAction::ToggleAutoSync, tx);
-                            })
-                            .build(&kit),
-                    )
-                    .child(
-                        components::button(
-                            style,
-                            ButtonTone::Neutral,
-                            "Sync now",
-                        )
-                        .key("sync-now")
-                        .on_press_tx(
-                            |s: &mut AppState, tx: &mut Tx| {
-                                start_sync(s, false, None, tx);
-                            },
-                        ),
-                    ),
-            )
-    };
+    let body = sync_body(state, style, &kit);
     let mut column = col().gap(SPACE_RELATED).child(body);
     if let Some(error) = sync.error.as_deref()
         && !busy
     {
         column = column.child(
             text(error)
-                .font(rune::tok::TextStyle::new(13.0, 400.0))
+                .font(TextStyle::new(13.0, 400.0))
                 .color(colors.red)
                 .wrap(),
         );
@@ -915,7 +887,7 @@ pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
         .child(components::icon(&icons::CLOCK, 18.0, colors.mauve))
         .child(
             text("AnkiWeb sync")
-                .font(rune::tok::TextStyle::new(18.0, 700.0))
+                .font(TextStyle::new(18.0, 700.0))
                 .color(colors.text)
                 .grow(1.0),
         );
@@ -932,25 +904,102 @@ pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
         .child(column)
 }
 
+fn sync_body(state: &AppState, style: Style, kit: &kit::Kit) -> El {
+    let colors = style.colors;
+    let sync = &state.sync;
+    let signed_in = sync.signed_in;
+
+    if let Some(activity) = sync.running {
+        return activity_pill(activity, sync.media, colors);
+    }
+    if !signed_in {
+        return col()
+            .gap(SPACE_BLOCK)
+            .child(status_line(
+                "Sign in to keep this collection in step with AnkiWeb.",
+                colors,
+            ))
+            .child(input_field("Username", &sync.username, false, kit))
+            .child(input_field("Password", &sync.password, true, kit))
+            .child(
+                row().child(
+                    components::button(style, ButtonTone::Primary, "Sign in")
+                        .key("sync-sign-in")
+                        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                            sign_in(s, tx);
+                        }),
+                ),
+            );
+    }
+    if let Some(reason) = sync.conflict.as_deref() {
+        return conflict_card(reason, style);
+    }
+    let note = if state.options.sync.enabled && state.options.sync.auto {
+        "Changes sync to AnkiWeb automatically."
+    } else {
+        "Use Sync now to send changes."
+    };
+    let username = state.options.sync.username.as_deref().unwrap_or("AnkiWeb");
+    let mut detail = col()
+        .grow(1.0)
+        .min_w(160.0)
+        .gap(SPACE_GROUP)
+        .child(status_line(format!("Signed in as {username}"), colors))
+        .child(status_line(note, colors));
+    if let Some(timestamp) = sync
+        .last_success
+        .map(|stamp| relative_time(now_secs(), stamp))
+    {
+        detail = detail
+            .child(status_line(format!("Last synced {timestamp}"), colors));
+    }
+    row()
+        .items_center()
+        .justify_between()
+        .gap(SPACE_SECTION)
+        .child(detail)
+        .child(
+            row()
+                .items_center()
+                .gap(SPACE_RELATED)
+                .child(
+                    kit::Switch::new(state.options.sync.auto)
+                        .label("Auto sync")
+                        .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
+                            app::dispatch(s, UiAction::ToggleAutoSync, tx);
+                        })
+                        .build(kit),
+                )
+                .child(
+                    components::button(style, ButtonTone::Neutral, "Sync now")
+                        .key("sync-now")
+                        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                            start_sync(s, false, None, tx);
+                        }),
+                ),
+        )
+}
+
 fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
         .try_into()
         .unwrap_or(0)
 }
 
-fn status_line(
-    message: impl Into<String>,
-    colors: crate::theme::Palette,
-) -> El {
+fn status_line(message: impl Into<String>, colors: Palette) -> El {
     text(message)
-        .font(rune::tok::TextStyle::new(13.0, 400.0))
+        .font(TextStyle::new(13.0, 400.0))
         .color(colors.subtext)
         .wrap()
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a text field is defined by its label, edit buffer, secrecy, and kit"
+)]
 fn input_field(
     label: &'static str,
     edit: &TextEdit,
@@ -995,7 +1044,7 @@ fn activity_text(
 fn activity_pill(
     activity: SyncActivity,
     media: Option<MediaProgress>,
-    colors: crate::theme::Palette,
+    colors: Palette,
 ) -> El {
     row()
         .key("sync-panel-activity")
@@ -1004,7 +1053,7 @@ fn activity_pill(
         .child(el().size(8.0, 8.0).radius(4.0).fill(colors.mauve))
         .child(
             text(activity_text(activity, media))
-                .font(rune::tok::TextStyle::new(13.0, 400.0))
+                .font(TextStyle::new(13.0, 400.0))
                 .color(colors.text),
         )
 }
@@ -1023,13 +1072,13 @@ fn conflict_card(reason: &str, style: Style) -> El {
                 .child(el().size(8.0, 8.0).radius(4.0).fill(style.colors.peach))
                 .child(
                     text("Sync conflict")
-                        .font(rune::tok::TextStyle::new(14.0, 600.0))
+                        .font(TextStyle::new(14.0, 600.0))
                         .color(style.colors.text),
                 ),
         )
         .child(
             text(capitalized(reason))
-                .font(rune::tok::TextStyle::new(13.0, 400.0))
+                .font(TextStyle::new(13.0, 400.0))
                 .color(style.colors.text)
                 .wrap(),
         )
