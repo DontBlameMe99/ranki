@@ -18,9 +18,10 @@ use gpui::{
 };
 use ranki_core::{FsrsScheduler, from_settings, scheduler_for_card};
 use ranki_model::{
-    Card, CardQueue, CardType, Deck, DeckSettings, DeckStats, DeckSteps, Id,
+    AnkiConfig, AppliedReview, ApplyReviewOptions, Card, CardQueue, CardType,
+    Deck, DeckPreset, DeckSettings, DeckStats, DeckSteps, Id, LeechAction,
     NewNote, Note, NoteModel, Rating, ReviewDecision, StockModelKind, Store,
-    Timing, UiState, UiView,
+    StudyConfig, Timing, UiState, UiView, UndoReviewContext,
 };
 use ranki_model::{format_steps, parse_steps};
 use ranki_sync::{MediaProgress, SyncOutcome};
@@ -597,7 +598,7 @@ pub struct AddState {
 }
 
 /// What one grade can be reversed into: the card before the write, the review
-/// log that recorded it, and the rating the user picked.
+/// log that recorded it, and the study day and tag change the undo must reverse.
 #[derive(Clone, Debug)]
 pub struct UndoEntry {
     pub card: Card,
@@ -607,6 +608,8 @@ pub struct UndoEntry {
     pub spent: Duration,
     /// Whether this grade left the card in the session for another step.
     pub requeued: bool,
+    pub answer_day: u32,
+    pub leech_tag_added: bool,
 }
 
 /// Rendered halves of one card, prepared before a session transition.
@@ -667,6 +670,10 @@ pub struct ReviewState {
 pub struct Root {
     pub(crate) store: Box<dyn Store>,
     pub(crate) options: Options,
+    pub(crate) study_presets: Vec<DeckPreset>,
+    pub(crate) study_preset_id: Option<Id>,
+    pub(crate) rollover: u8,
+    pub(crate) answer_fields: [Entity<TextField>; 4],
     pub(crate) focus: FocusHandle,
     pub(crate) dialog_focus: FocusHandle,
     pub(crate) settings_focus: FocusHandle,
@@ -908,6 +915,239 @@ impl Root {
         }
     }
 
+    fn answer_key_edit_hook(
+        cx: &mut Context<Self>,
+        rating: Rating,
+    ) -> EditHook {
+        let weak = cx.entity().downgrade();
+        Arc::new(move |app| {
+            let weak = weak.clone();
+            app.defer(move |app| {
+                let _ = weak.update(app, |root, cx| {
+                    let index = usize::from(rating.code()) - 1;
+                    let key = root.answer_fields[index].read(cx).text();
+                    root.set_answer_key(rating, key, cx);
+                });
+            });
+        })
+    }
+
+    pub(crate) fn study_preset(&self) -> Option<&DeckPreset> {
+        self.study_presets
+            .iter()
+            .find(|preset| Some(preset.id) == self.study_preset_id)
+    }
+
+    pub(crate) fn answer_field(&self, rating: Rating) -> &Entity<TextField> {
+        &self.answer_fields[usize::from(rating.code()) - 1]
+    }
+
+    pub(crate) fn select_study_preset(
+        &mut self,
+        id: Id,
+        cx: &mut Context<Self>,
+    ) {
+        if self.study_presets.iter().any(|preset| preset.id == id) {
+            self.study_preset_id = Some(id);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_leech_enabled(
+        &mut self,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.options.study.leech_enabled = enabled;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    fn selected_study_preset(&self) -> Option<DeckPreset> {
+        self.study_preset().cloned()
+    }
+
+    fn write_study_preset(
+        &mut self,
+        preset: DeckPreset,
+        cx: &mut Context<Self>,
+    ) {
+        if self.study_preset() == Some(&preset) {
+            return;
+        }
+        if self.guard_external_change(cx) {
+            return;
+        }
+        match self.store.write_preset(&preset) {
+            Ok(()) => {
+                self.record_local_write();
+                self.cache_study_preset(&preset);
+                if let Ok(presets) = self.store.deck_presets() {
+                    self.study_presets = presets;
+                    self.cache_study_preset(&preset);
+                }
+            }
+            Err(error) => {
+                self.show_toast(
+                    ToastKind::Error,
+                    format!("Could not save study options: {error}"),
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    fn cache_study_preset(&mut self, preset: &DeckPreset) {
+        if let Some(cached) = self
+            .study_presets
+            .iter_mut()
+            .find(|cached| cached.id == preset.id)
+        {
+            *cached = preset.clone();
+        }
+    }
+
+    fn reload_study_presets(&mut self, cx: &mut Context<Self>) {
+        match self.store.deck_presets() {
+            Ok(presets) => self.study_presets = presets,
+            Err(error) => {
+                self.show_toast(
+                    ToastKind::Error,
+                    format!("Could not load study options: {error}"),
+                    cx,
+                );
+            }
+        }
+        if !self
+            .study_presets
+            .iter()
+            .any(|preset| Some(preset.id) == self.study_preset_id)
+        {
+            self.study_preset_id = self
+                .study_presets
+                .iter()
+                .find(|preset| preset.id == 1)
+                .or_else(|| self.study_presets.first())
+                .map(|preset| preset.id);
+        }
+    }
+
+    pub(crate) fn set_leech_threshold(
+        &mut self,
+        threshold: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut preset) = self.selected_study_preset() else {
+            return;
+        };
+        preset.leech_threshold = threshold.clamp(1, 9999);
+        self.write_study_preset(preset, cx);
+    }
+
+    pub(crate) fn set_leech_action(
+        &mut self,
+        action: LeechAction,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut preset) = self.selected_study_preset() else {
+            return;
+        };
+        preset.leech_action = action;
+        self.write_study_preset(preset, cx);
+    }
+
+    pub(crate) fn set_easy_day(
+        &mut self,
+        index: usize,
+        value: f32,
+        cx: &mut Context<Self>,
+    ) {
+        if index >= 7 {
+            return;
+        }
+        let Some(mut preset) = self.selected_study_preset() else {
+            return;
+        };
+        if preset.easy_days_percentages.len() < 7 {
+            preset.easy_days_percentages.resize(7, 1.0);
+        }
+        let value = (value.clamp(0.0, 1.0) * 2.0).round() / 2.0;
+        preset.easy_days_percentages[index] = value;
+        self.write_study_preset(preset, cx);
+    }
+
+    pub(crate) fn set_rollover(&mut self, hour: u8, cx: &mut Context<Self>) {
+        let hour = hour.min(23);
+        if hour == self.rollover {
+            return;
+        }
+        if self.guard_external_change(cx) {
+            return;
+        }
+        match self.store.set_rollover(hour) {
+            Ok(()) => {
+                self.rollover = hour;
+                self.record_local_write();
+                cx.notify();
+            }
+            Err(error) => {
+                self.show_toast(
+                    ToastKind::Error,
+                    format!("Could not save rollover hour: {error}"),
+                    cx,
+                );
+            }
+        }
+    }
+
+    pub(crate) fn set_answer_key(
+        &mut self,
+        rating: Rating,
+        key: String,
+        cx: &mut Context<Self>,
+    ) {
+        let key = key.trim().chars().take(24).collect::<String>();
+        let index = usize::from(rating.code()) - 1;
+        let previous = self.options.study.answer_key(rating).to_owned();
+        let conflicting = !key.is_empty()
+            && [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy]
+                .iter()
+                .any(|other| {
+                    *other != rating
+                        && self
+                            .options
+                            .study
+                            .answer_key(*other)
+                            .trim()
+                            .eq_ignore_ascii_case(&key)
+                });
+        if conflicting {
+            self.show_toast(
+                ToastKind::Error,
+                "That key is already used by another answer",
+                cx,
+            );
+            if let Some(field) = self.answer_fields.get_mut(index)
+                && field.read(cx).text() != previous
+            {
+                field.update(cx, |field, cx| field.seed(previous, cx));
+            }
+            cx.notify();
+            return;
+        }
+        self.options.study.set_answer_key(rating, key.clone());
+        self.persist_state(cx);
+        cx.clear_key_bindings();
+        cx.bind_keys(key_bindings_for(&self.options.study));
+        if let Some(field) = self.answer_fields.get_mut(index)
+            && field.read(cx).text() != key
+        {
+            field.update(cx, |field, cx| field.seed(key, cx));
+        }
+        cx.notify();
+    }
+
     fn begin_scrollbar_drag(
         &mut self,
         id: &'static str,
@@ -1146,6 +1386,7 @@ impl Root {
         if let Some(theme) = saved.theme {
             options.theme = theme;
         }
+        let study = options.study.clone();
         let focus = cx.focus_handle();
         let dialog_focus = cx.focus_handle();
         let settings_focus = cx.focus_handle();
@@ -1161,6 +1402,18 @@ impl Root {
             field.set_edit_hook(hook.clone());
             field
         };
+        let answer_fields =
+            [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy].map(
+                |rating| {
+                    let hook = Self::answer_key_edit_hook(cx, rating);
+                    cx.new(|cx| {
+                        let mut field = TextField::new(cx, "Key");
+                        field.seed(study.answer_key(rating).to_owned(), cx);
+                        field.set_edit_hook(hook);
+                        field
+                    })
+                },
+            );
         let deck_hook = Self::deck_search_edit_hook(cx);
         let deck_search = cx.new(|cx| {
             let mut field = make_field(cx, "Search decks");
@@ -1201,6 +1454,10 @@ impl Root {
             scheduler: from_settings(&options),
             store,
             options,
+            study_presets: Vec::new(),
+            study_preset_id: None,
+            rollover: AnkiConfig::default().rollover,
+            answer_fields,
             focus,
             dialog_focus,
             settings_focus,
@@ -2000,19 +2257,17 @@ impl Root {
         self.last_change_check = Instant::now();
     }
 
-    fn poll_external_change(&mut self, cx: &mut Context<Self>) -> bool {
+    fn collection_changed_externally(&self) -> bool {
+        self.store
+            .collection_modified()
+            .is_ok_and(|stamp| stamp != self.collection_modified)
+    }
+
+    fn guard_external_change(&mut self, cx: &mut Context<Self>) -> bool {
         if self.external_change {
             return true;
         }
-        if self.last_change_check.elapsed() < Duration::from_secs(1) {
-            return false;
-        }
-        self.last_change_check = Instant::now();
-        if self
-            .store
-            .collection_modified()
-            .is_ok_and(|stamp| stamp != self.collection_modified)
-        {
+        if self.collection_changed_externally() {
             self.external_change = true;
             self.show_toast(
                 ToastKind::Error,
@@ -2022,6 +2277,17 @@ impl Root {
             cx.notify();
         }
         self.external_change
+    }
+
+    fn poll_external_change(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.external_change {
+            return true;
+        }
+        if self.last_change_check.elapsed() < Duration::from_secs(1) {
+            return false;
+        }
+        self.last_change_check = Instant::now();
+        self.guard_external_change(cx)
     }
 
     pub(crate) fn start_external_change_poll(cx: &mut Context<Self>) {
@@ -2115,6 +2381,17 @@ impl Root {
                 self.show_toast(
                     ToastKind::Error,
                     format!("Could not load note types: {error}"),
+                    cx,
+                );
+            }
+        }
+        self.reload_study_presets(cx);
+        match self.store.anki_config() {
+            Ok(config) => self.rollover = config.rollover,
+            Err(error) => {
+                self.show_toast(
+                    ToastKind::Error,
+                    format!("Could not load rollover hour: {error}"),
                     cx,
                 );
             }
@@ -3412,6 +3689,7 @@ impl Root {
             scheduler_for_card(&self.scheduler, self.store.as_ref(), &card);
         let now_secs = Self::now();
         let timing = self.timing(now_secs);
+        let answer_day = timing.days_elapsed;
         let last_review = self.store.last_review_secs(card.id).unwrap_or(None);
         let answer_ms = u32::try_from(self.review.focused_elapsed.as_millis())
             .unwrap_or(u32::MAX);
@@ -3437,8 +3715,16 @@ impl Root {
         if self.poll_external_change(cx) {
             return;
         }
-        let log_id = match self.store.apply_review(&decision) {
-            Ok(id) => id,
+        let AppliedReview {
+            log_id,
+            leech_tag_added,
+        } = match self.store.apply_review_with_effects(
+            &decision,
+            &ApplyReviewOptions {
+                leech_enabled: self.options.study.leech_enabled,
+            },
+        ) {
+            Ok(applied) => applied,
             Err(error) => {
                 self.show_toast(
                     ToastKind::Error,
@@ -3461,7 +3747,19 @@ impl Root {
             .review
             .studied
             .saturating_add(self.review.focused_elapsed);
-        let requeued = decision.card.queue == CardQueue::Learning;
+        let next_card = decision.card;
+        let requeued = match self.store.card(next_card.id) {
+            Ok(Some(card)) => card.queue == CardQueue::Learning,
+            Ok(None) => false,
+            Err(error) => {
+                self.show_toast(
+                    ToastKind::Error,
+                    format!("Could not confirm the saved card: {error}"),
+                    cx,
+                );
+                next_card.queue == CardQueue::Learning
+            }
+        };
         if !requeued {
             self.review.completed = self.review.completed.saturating_add(1);
         }
@@ -3471,10 +3769,12 @@ impl Root {
             rating,
             spent: self.review.focused_elapsed,
             requeued,
+            answer_day,
+            leech_tag_added,
         });
         if requeued {
-            let _ = self.review.seen.remove(&decision.card.id);
-            self.requeue_learning(decision.card);
+            let _ = self.review.seen.remove(&next_card.id);
+            self.requeue_learning(next_card);
         }
         self.review.focused_elapsed = Duration::ZERO;
         self.review.current = None;
@@ -3532,7 +3832,15 @@ impl Root {
         if self.poll_external_change(cx) {
             return;
         }
-        match self.store.undo_review(&entry.card, entry.revlog_id) {
+        let context = UndoReviewContext {
+            answer_day: entry.answer_day,
+            leech_tag_added: entry.leech_tag_added,
+        };
+        match self.store.undo_review_with_context(
+            &entry.card,
+            entry.revlog_id,
+            &context,
+        ) {
             Ok(false) => {
                 self.review.last_grade = None;
                 self.show_toast(
@@ -4230,6 +4538,7 @@ impl Root {
             match self.store.update_note(&saved, deck.id) {
                 Ok(()) => {
                     self.card_edit = None;
+                    self.review.last_grade = None;
                     self.add.tag_chips.clear();
                     self.add.tags.update(cx, TextField::clear);
                     self.add.occlusion = OcclusionState::default();
@@ -5673,6 +5982,9 @@ pub const fn next_view(current: View, target: View) -> View {
 /// Study shortcuts stay out of text input, dialogs, and the settings screen.
 const STUDY_CONTEXT: &str =
     "ranki && !ranki_input && !ranki_dialog && !ranki_settings";
+/// Configured answer keys only apply while a review card is on screen.
+const GRADE_CONTEXT: &str =
+    "ranki && ranki_review && !ranki_input && !ranki_dialog && !ranki_settings";
 /// Settings shortcuts only apply while the settings screen is mounted.
 const SETTINGS_CONTEXT: &str =
     "ranki_settings && !ranki_input && !ranki_dialog";
@@ -5687,8 +5999,111 @@ const END_SESSION_CONTEXT: &str = "ranki && !ranki_dialog";
 /// Browse navigation stays out of the search field and dialogs.
 const BROWSE_CONTEXT: &str =
     "ranki && ranki_browse && !ranki_input && !ranki_dialog";
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "settings_view calls this from a sibling module"
+)]
+#[must_use]
+pub(crate) fn gpu_keystroke(anki_key: &str) -> Option<String> {
+    let trimmed = anki_key.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed == "+" {
+        return Some("+".to_owned());
+    }
+    let literal_plus = trimmed.len() > 1 && trimmed.ends_with("++");
+    let source = if literal_plus {
+        &trimmed[..trimmed.len() - 1]
+    } else {
+        trimmed
+    };
+    let mut parts = source.split('+').collect::<Vec<_>>();
+    if literal_plus {
+        let _ = parts.pop();
+        parts.push("+");
+    }
+    if parts.is_empty() || parts.iter().any(|part| part.trim().is_empty()) {
+        return None;
+    }
+    let mapped = parts
+        .iter()
+        .map(|part| {
+            let part = part.trim().to_ascii_lowercase();
+            match part.as_str() {
+                "ctrl" | "control" => "ctrl",
+                "shift" => "shift",
+                "alt" | "option" => "alt",
+                "cmd" | "command" | "meta" | "super" | "win" => "cmd",
+                "space" | "spacebar" => "space",
+                "return" | "enter" => "enter",
+                "esc" => "escape",
+                "del" => "delete",
+                "pageup" => "pageup",
+                "pagedown" => "pagedown",
+                _ => part.as_str(),
+            }
+            .to_owned()
+        })
+        .collect::<Vec<_>>();
+    let stroke = mapped.join("-");
+    if stroke.is_empty() {
+        return None;
+    }
+    gpui::Keystroke::parse(&stroke).ok()?;
+    Some(stroke)
+}
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "settings_view calls this from a sibling module"
+)]
+pub(crate) fn display_answer_key(anki_key: &str) -> String {
+    let Some(stroke) = gpu_keystroke(anki_key) else {
+        return String::new();
+    };
+    stroke
+        .split('-')
+        .map(|part| match part {
+            "ctrl" => "Ctrl".to_owned(),
+            "shift" => "Shift".to_owned(),
+            "alt" => "Alt".to_owned(),
+            "cmd" => "Cmd".to_owned(),
+            "space" => "Space".to_owned(),
+            "enter" => "Enter".to_owned(),
+            "left" => "Left".to_owned(),
+            "right" => "Right".to_owned(),
+            "up" => "Up".to_owned(),
+            "down" => "Down".to_owned(),
+            "escape" => "Escape".to_owned(),
+            "tab" => "Tab".to_owned(),
+            "backspace" => "Backspace".to_owned(),
+            "delete" => "Delete".to_owned(),
+            "home" => "Home".to_owned(),
+            "end" => "End".to_owned(),
+            "pageup" => "Page Up".to_owned(),
+            "pagedown" => "Page Down".to_owned(),
+            key if key.chars().count() == 1 => key.to_uppercase(),
+            key => key.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "kept as the default-key wrapper for tests")
+)]
 #[must_use]
 pub fn key_bindings() -> Vec<KeyBinding> {
+    key_bindings_for(&StudyConfig::default())
+}
+
+#[must_use]
+pub fn key_bindings_for(study: &StudyConfig) -> Vec<KeyBinding> {
+    let again = gpu_keystroke(study.answer_key(Rating::Again));
+    let hard = gpu_keystroke(study.answer_key(Rating::Hard));
+    let good = gpu_keystroke(study.answer_key(Rating::Good));
+    let easy = gpu_keystroke(study.answer_key(Rating::Easy));
     let mut bindings = vec![
         KeyBinding::new("space", Reveal, Some(STUDY_CONTEXT)),
         KeyBinding::new(
@@ -5698,10 +6113,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
                 "ranki && ranki_review && !ranki_input && !ranki_dialog && !ranki_settings",
             ),
         ),
-        KeyBinding::new("1", GradeAgain, Some(STUDY_CONTEXT)),
-        KeyBinding::new("2", GradeHard, Some(STUDY_CONTEXT)),
-        KeyBinding::new("3", GradeGood, Some(STUDY_CONTEXT)),
-        KeyBinding::new("4", GradeEasy, Some(STUDY_CONTEXT)),
+    ];
+    bindings.extend([
         KeyBinding::new("r", Retry, Some(STUDY_CONTEXT)),
         KeyBinding::new("enter", Reveal, Some(STUDY_CONTEXT)),
         KeyBinding::new("f5", Reload, Some(RELOAD_CONTEXT)),
@@ -5757,8 +6170,20 @@ pub fn key_bindings() -> Vec<KeyBinding> {
             DismissTagSuggestions,
             Some("ranki_tag_input > ranki_input"),
         ),
-    ];
+    ]);
     bindings.extend(crate::text_field::key_bindings());
+    if let Some(key) = again {
+        bindings.push(KeyBinding::new(&key, GradeAgain, Some(GRADE_CONTEXT)));
+    }
+    if let Some(key) = hard {
+        bindings.push(KeyBinding::new(&key, GradeHard, Some(GRADE_CONTEXT)));
+    }
+    if let Some(key) = good {
+        bindings.push(KeyBinding::new(&key, GradeGood, Some(GRADE_CONTEXT)));
+    }
+    if let Some(key) = easy {
+        bindings.push(KeyBinding::new(&key, GradeEasy, Some(GRADE_CONTEXT)));
+    }
     bindings
 }
 
