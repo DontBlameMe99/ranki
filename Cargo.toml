@@ -22,7 +22,11 @@ ranki-sync = { path = "crates/sync" }
 
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
-gpui = { version = "=0.2.2", default-features = false, features = ["wayland"] }
+# Rune is pinned to a `dev` revision. `dev` is never rewritten, and the
+# `[patch.crates-io]` block below must use the same revision. `rune check`
+# verifies both.
+rune = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e", features = ["native-file-dialog", "tooling"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e", default-features = false }
 latex-rust = { version = "3.0", features = ["png"] }
 rand = "=0.10.1"
 sha1 = "0.10"
@@ -38,18 +42,17 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
-# gpui pins taffy 0.9.0, which requires grid 0.18. This copy carries only the
-# grid requirement bump that upstream shipped in taffy 0.9.2.
-# zed-async-tar 0.5 still requires xattr 0.2, which refers to libc::ENOATTR.
-# Current libc only exposes ENODATA on Linux. Upstream fixed this in xattr 1.7,
-# but that release is semver-incompatible with zed-async-tar.
+# Rune's own `[patch.crates-io]` list, at the same revision as the dependency
+# above. Cargo does not inherit patches from a dependency.
 [patch.crates-io]
-taffy = { path = "vendor/taffy" }
-xattr = { path = "vendor/xattr" }
-# winit 0.30.13 drops android-activity TextEvent/TextAction, so GameActivity
-# cannot deliver soft-keyboard input to egui. This copy backports IME events
-# from upstream winit PR #4451, with UTF-16 to UTF-8 selection offset mapping.
-winit = { path = "vendor/winit" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
 
 [workspace.lints.rust]
 unsafe_code      = "deny"

@@ -1,0 +1,1574 @@
+//! Decks screen: due summary, forecast, and the deck table.
+#![expect(
+    clippy::absolute_paths,
+    clippy::excessive_nesting,
+    clippy::let_and_return,
+    clippy::map_unwrap_or,
+    clippy::missing_const_for_fn,
+    clippy::needless_pass_by_value,
+    clippy::option_if_let_else,
+    clippy::or_fun_call,
+    clippy::redundant_clone,
+    clippy::semicolon_if_nothing_returned,
+    clippy::shadow_reuse,
+    clippy::similar_names,
+    clippy::struct_excessive_bools,
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::wildcard_enum_match_arm,
+    reason = "the deck screen renders one tree of builders and routes one shared action enum"
+)]
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use ranki_model::{Deck, DeckStats, Id};
+use rune::{
+    Cx, El, FileDialogOptions, PointerPress, ScrollSpec, TextEdit, Tx, col, el,
+    row, text, tok,
+};
+use rune_kit as kit;
+
+use crate::{
+    app::{Confirmation, State as AppState, ToastKind, UiAction},
+    components::{self, ButtonTone},
+    icons,
+    theme::{self, Style},
+};
+
+const FORECAST_DAYS: usize = 7;
+const ROW_ROOT_HEIGHT: f32 = 60.0;
+const ROW_CHILD_HEIGHT: f32 = 45.0;
+const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/// One explicit deck-table row, including virtual `A::B` parents.
+#[derive(Clone, Debug)]
+struct DeckRow {
+    id: Option<Id>,
+    path: String,
+    name: String,
+    depth: usize,
+    stats: DeckStats,
+    has_children: bool,
+    expanded: bool,
+    meta: String,
+    index: Option<usize>,
+}
+
+/// Where a deck menu was opened. A pointer press anchors it at that point,
+/// keyboard activation anchors it to the three-dot button.
+#[derive(Clone, Copy)]
+pub struct MenuState {
+    id: Id,
+    at: Option<PointerPress>,
+}
+
+#[derive(Default)]
+pub struct State {
+    pub search: TextEdit,
+    pub menu: Option<MenuState>,
+    pub stats: Vec<DeckStats>,
+    pub forecast: Vec<usize>,
+    pub totals: DeckStats,
+    pub collection_start: i64,
+    pub today: i64,
+    pub stale: bool,
+    pub create_open: bool,
+    pub rename: Option<Id>,
+    pub create_edit: TextEdit,
+    pub rename_edit: TextEdit,
+    pub create_error: Option<String>,
+}
+
+/// Recomputes the counts that drive the summary, forecast, and table.
+pub fn refresh(state: &mut AppState) {
+    let now = unix_now();
+    let decks = state.decks.clone();
+    let stats: Vec<DeckStats> = match state.store.deck_stats(now) {
+        Ok(totals) => {
+            let lookup = totals.into_iter().collect::<HashMap<_, _>>();
+            decks
+                .iter()
+                .map(|deck| lookup.get(&deck.id).copied().unwrap_or_default())
+                .collect()
+        }
+        Err(_) => decks
+            .iter()
+            .map(|deck| {
+                state.store.stats(Some(deck.id), now).unwrap_or_default()
+            })
+            .collect(),
+    };
+    let forecast = state
+        .store
+        .due_forecast(FORECAST_DAYS, now)
+        .unwrap_or_default();
+    let names = decks
+        .iter()
+        .map(|deck| deck.name.as_str())
+        .collect::<HashSet<_>>();
+    let mut totals = DeckStats::default();
+    for (deck, stat) in decks.iter().zip(stats.iter()) {
+        let nested = deck.name.match_indices("::").any(|(index, _)| {
+            deck.name
+                .get(..index)
+                .is_some_and(|prefix| names.contains(prefix))
+        });
+        if !nested {
+            add_stats(&mut totals, *stat);
+        }
+    }
+    let ui = &mut state.decks_ui;
+    ui.stats = stats;
+    ui.forecast = forecast;
+    ui.totals = totals;
+    ui.today =
+        i64::from(state.store.timing(now).map(|t| t.days_elapsed).unwrap_or(0));
+    ui.collection_start = state.store.collection_created().unwrap_or(0);
+    ui.stale = false;
+}
+
+impl State {
+    pub fn mark_stale(&mut self) {
+        self.stale = true;
+    }
+
+    pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
+        let colors = state.colors();
+        let style = Style::new(colors, state.theme());
+        let kit = state.kit();
+        let mobile = theme::is_mobile_width(state.width);
+        let width = theme::page_width(
+            state.width,
+            state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH),
+        );
+        let scroll = kit::ScrollBar::scroll_bar(
+            col()
+                .key("decks-scroll")
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .gap(theme::SPACE_SECTION)
+                .px(theme::PAGE_X)
+                .py(theme::PAGE_Y)
+                .scroll(ScrollSpec::default())
+                .child(el().on_layout_tx(|s: &mut AppState, _, _| {
+                    if s.decks_ui.stale {
+                        refresh(s);
+                    }
+                }))
+                .child(self.header(style, &kit, mobile))
+                .child(self.summary(state, style, mobile, width))
+                .child(self.table(state, style, width)),
+            &kit,
+        );
+        scroll
+    }
+
+    pub fn overlays(
+        &self,
+        state: &AppState,
+        _cx: &mut Cx<AppState>,
+        layer: &mut Vec<El>,
+        kit: &kit::Kit,
+    ) {
+        if let Some(menu) = self.menu {
+            let mut builder = kit::Menu::new(format!("decks-menu-{}", menu.id))
+                .label("Deck actions")
+                .open(true)
+                .on_close(|s: &mut AppState| s.decks_ui.menu = None)
+                .item(kit::MenuItem::new("Rename").on_select_tx(
+                    move |s: &mut AppState, _tx: &mut Tx| {
+                        s.decks_ui.menu = None;
+                        start_rename(s, menu.id);
+                    },
+                ))
+                .separator()
+                .item(kit::MenuItem::new("Export .apkg").on_select_tx(
+                    move |s: &mut AppState, tx: &mut Tx| {
+                        s.decks_ui.menu = None;
+                        export_deck(s, menu.id, tx);
+                    },
+                ))
+                .item(kit::MenuItem::new("Remove").danger(true).on_select_tx(
+                    move |s: &mut AppState, _tx: &mut Tx| {
+                        s.decks_ui.menu = None;
+                        if let Some(deck) =
+                            s.decks.iter().find(|deck| deck.id == menu.id)
+                        {
+                            s.confirmation = Some(Confirmation::RemoveDeck {
+                                id: menu.id,
+                                name: deck.name.clone(),
+                            });
+                        }
+                    },
+                ));
+            if let Some(point) = menu.at {
+                builder = builder.at(point.x, point.y);
+            }
+            let _ = builder.build(kit, layer);
+        }
+        if self.create_open {
+            dialog(
+                state,
+                kit,
+                layer,
+                "decks-create",
+                "Create deck",
+                &self.create_edit,
+                self.create_error.as_deref(),
+                "Create deck",
+                |s: &mut AppState| &mut s.decks_ui.create_edit,
+                |s: &mut AppState, tx: &mut Tx| submit_create(s, tx),
+                |s: &mut AppState| s.decks_ui.create_open = false,
+            );
+        }
+        if let Some(id) = self.rename {
+            dialog(
+                state,
+                kit,
+                layer,
+                "decks-rename",
+                "Rename deck",
+                &self.rename_edit,
+                None,
+                "Save",
+                |s: &mut AppState| &mut s.decks_ui.rename_edit,
+                move |s: &mut AppState, tx: &mut Tx| submit_rename(s, id, tx),
+                |s: &mut AppState| s.decks_ui.rename = None,
+            );
+        }
+    }
+
+    fn header(&self, style: Style, kit: &kit::Kit, mobile: bool) -> El {
+        let colors = style.colors;
+        let title = text("Decks")
+            .font(tok::TextStyle::new(32.0, 700.0))
+            .color(colors.text);
+        let search = kit::TextInput::new(&self.search)
+            .label("Search decks")
+            .placeholder("Search decks")
+            .leading_icon(&icons::SEARCH)
+            .leading_icon_size(18.0)
+            .trailing(components::keycap(colors, false, "/"))
+            .text_style(tok::TextStyle::new(14.0, 400.0))
+            .height(theme::BUTTON_HEIGHT)
+            .width(None)
+            .on_edit(|s: &mut AppState| &mut s.decks_ui.search)
+            .build(kit)
+            .key("decks-search")
+            .grow(1.0)
+            .min_w(160.0);
+        let import = toolbar_button(
+            style,
+            &icons::UPLOAD,
+            "Import deck",
+            "decks-import",
+            import_deck,
+        );
+        let create = toolbar_button(
+            style,
+            &icons::PLUS,
+            "Create deck",
+            "decks-create-button",
+            |state: &mut AppState, _tx: &mut Tx| {
+                state.decks_ui.create_open = true;
+                state.decks_ui.create_edit = TextEdit::new("");
+                state.decks_ui.create_error = None;
+            },
+        );
+        if mobile {
+            col()
+                .w_full()
+                .gap(theme::SPACE_BLOCK)
+                .child(title)
+                .child(row().w_full().child(search))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(theme::SPACE_RELATED)
+                        .child(import)
+                        .child(create),
+                )
+        } else {
+            row()
+                .w_full()
+                .flex_wrap()
+                .items_end()
+                .justify_between()
+                .gap(theme::SPACE_BLOCK)
+                .child(title)
+                .child(
+                    row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_end()
+                        .gap(theme::SPACE_RELATED)
+                        .min_w(0.0)
+                        .child(search.max_w(460.0))
+                        .child(import)
+                        .child(create),
+                )
+        }
+    }
+
+    fn summary(
+        &self,
+        state: &AppState,
+        style: Style,
+        mobile: bool,
+        width: f32,
+    ) -> El {
+        let colors = style.colors;
+        let due = due_total(self.totals);
+        let big = col()
+            .gap(theme::SPACE_INLINE)
+            .child(
+                text("Due today (all decks)")
+                    .font(tok::TextStyle::new(13.0, 400.0))
+                    .color(colors.subtext),
+            )
+            .child(
+                text(due.to_string())
+                    .font(tok::TextStyle::new(64.0, 700.0).lh(68.0))
+                    .color(colors.mauve),
+            );
+        let study_all = components::interaction(
+            components::tone_shades(ButtonTone::Primary, style),
+            row()
+                .key("decks-study-all")
+                .h(52.0)
+                .items_center()
+                .justify_center()
+                .gap(theme::SPACE_GROUP)
+                .px(theme::SPACE_SECTION)
+                .radius(26.0)
+                .fill(colors.mauve)
+                .color(style.ink())
+                .font(tok::TextStyle::new(16.0, 600.0))
+                .cursor(rune::Cursor::Pointer)
+                .child(components::icon(&icons::PLAY, 18.0, style.ink()))
+                .child(text("Study all")),
+        )
+        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+            study(state, None, tx)
+        });
+        let queues = row()
+            .w_full()
+            .gap(theme::SPACE_BLOCK)
+            .pt(theme::SPACE_BLOCK)
+            .mt(theme::SPACE_BLOCK)
+            .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface1)
+            .child(queue_stat(
+                colors,
+                "New",
+                self.totals.new_cards,
+                colors.blue,
+            ))
+            .child(queue_stat(
+                colors,
+                "Learning",
+                self.totals.learning_cards,
+                colors.red,
+            ))
+            .child(queue_stat(
+                colors,
+                "Review",
+                self.totals.review_cards,
+                colors.green,
+            ));
+        let due_panel = col()
+            .grow(1.0)
+            .min_w(280.0)
+            .gap(theme::SPACE_BLOCK)
+            .padding(theme::SPACE_SECTION)
+            .radius(24.0)
+            .fill(colors.surface0)
+            .child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .items_end()
+                    .justify_between()
+                    .gap(theme::SPACE_BLOCK)
+                    .child(big)
+                    .child(study_all),
+            )
+            .child(queues);
+        let forecast_panel = self.forecast_panel(state);
+        if mobile {
+            col()
+                .w_full()
+                .gap(theme::SPACE_SECTION)
+                .child(due_panel)
+                .child(forecast_panel)
+        } else {
+            row()
+                .w_full()
+                .gap(theme::SPACE_SECTION)
+                .child(due_panel)
+                .child(forecast_panel.max_w(width.min(320.0)))
+        }
+    }
+
+    fn forecast_panel(&self, state: &AppState) -> El {
+        let colors = state.colors();
+        let total = self
+            .forecast
+            .iter()
+            .fold(0usize, |sum, count| sum.saturating_add(*count));
+        let peak = self.forecast.iter().copied().max().unwrap_or(0);
+        let mut bars = row()
+            .w_full()
+            .grow(1.0)
+            .gap(theme::SPACE_GROUP)
+            .mt(theme::SPACE_BLOCK);
+        for (index, count) in self.forecast.iter().enumerate() {
+            let day = self
+                .today
+                .saturating_add(i64::try_from(index).unwrap_or(i64::MAX));
+            let absolute =
+                self.collection_start.div_euclid(86_400).saturating_add(day);
+            let weekday =
+                usize::try_from(absolute.saturating_add(4).rem_euclid(7))
+                    .ok()
+                    .and_then(|index| WEEKDAYS.get(index))
+                    .copied()
+                    .unwrap_or("Sun");
+            let ink = if *count == 0 {
+                colors.overlay
+            } else {
+                colors.text
+            };
+            bars = bars.child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .items_center()
+                    .justify_end()
+                    .gap(theme::SPACE_GROUP)
+                    .child(
+                        text(count.to_string())
+                            .font(tok::TextStyle::new(11.0, 600.0))
+                            .color(ink),
+                    )
+                    .child(
+                        el().w_full()
+                            .h(forecast_height(*count, peak))
+                            .radius(8.0)
+                            .fill(if *count == 0 {
+                                colors.surface1
+                            } else {
+                                colors.mauve
+                            }),
+                    )
+                    .child(
+                        text(weekday)
+                            .font(tok::TextStyle::new(10.0, 400.0))
+                            .color(if index == 0 {
+                                colors.mauve
+                            } else {
+                                colors.subtext
+                            }),
+                    ),
+            );
+        }
+        components::panel(colors)
+            .w_full()
+            .gap(0.0)
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        text("Next 7 days")
+                            .font(tok::TextStyle::new(14.0, 600.0))
+                            .color(colors.text),
+                    )
+                    .child(
+                        row()
+                            .px(theme::SPACE_RELATED)
+                            .py(theme::SPACE_INLINE)
+                            .radius(10.0)
+                            .fill(colors.surface0)
+                            .child(
+                                text(format!("{total} due"))
+                                    .font(tok::TextStyle::new(12.0, 600.0))
+                                    .color(colors.mauve),
+                            ),
+                    ),
+            )
+            .child(if self.forecast.is_empty() {
+                row().grow(1.0).items_center().justify_center().child(
+                    text("7-day forecast unavailable")
+                        .font(tok::TextStyle::new(12.0, 400.0))
+                        .color(colors.overlay),
+                )
+            } else {
+                bars
+            })
+    }
+
+    fn table(&self, state: &AppState, style: Style, width: f32) -> El {
+        let colors = style.colors;
+        let rows = self.visible_rows(state);
+        if rows.is_empty() {
+            return empty(state, style);
+        }
+        let columns = Columns::for_width(width);
+        let header = row()
+            .w_full()
+            .items_center()
+            .px(theme::SPACE_SECTION)
+            .py(theme::SPACE_RELATED)
+            .child(
+                text("DECK")
+                    .font(tok::TextStyle::new(12.0, 600.0))
+                    .color(colors.subtext)
+                    .grow(1.0),
+            );
+        let header = if columns.new {
+            header
+                .child(header_cell("NEW", theme::queue_text(0, state.theme())))
+        } else {
+            header
+        };
+        let header = if columns.learning {
+            header.child(header_cell(
+                "LEARNING",
+                theme::queue_text(1, state.theme()),
+            ))
+        } else {
+            header
+        };
+        let header = if columns.review {
+            header.child(header_cell(
+                "REVIEW",
+                theme::queue_text(2, state.theme()),
+            ))
+        } else {
+            header
+        };
+        let header = header.child(el().w(theme::ACTION_COLUMN_WIDTH));
+        let mut table = col()
+            .key("decks-table")
+            .w_full()
+            .radius(20.0)
+            .fill(colors.mantle)
+            .border(1.0, colors.surface0)
+            .clip_rounded(20.0)
+            .child(header);
+        for deck_row in &rows {
+            table = table.child(self.row(state, style, deck_row, columns));
+        }
+        table
+    }
+
+    fn row(
+        &self,
+        state: &AppState,
+        style: Style,
+        deck_row: &DeckRow,
+        columns: Columns,
+    ) -> El {
+        let colors = style.colors;
+        let selected = deck_row.id.is_some_and(|id| state.selected == Some(id));
+        let has_due = due_total(deck_row.stats) > 0;
+        let indent = theme::SPACE_SECTION
+            * f32::from(u16::try_from(deck_row.depth).unwrap_or(u16::MAX));
+        let mut name = row()
+            .items_center()
+            .gap(theme::SPACE_RELATED)
+            .pl(indent)
+            .grow(1.0)
+            .min_w(0.0);
+        if deck_row.depth > 0 {
+            name = name.child(el().w(2.0).h(28.0).fill(colors.surface1));
+        }
+        if deck_row.has_children {
+            let path = deck_row.path.clone();
+            name = name.child(
+                components::interaction(
+                    components::tone_shades(ButtonTone::Neutral, style),
+                    el().key(format!("decks-chevron-{}", deck_row.path))
+                        .w(24.0)
+                        .h(24.0)
+                        .items_center()
+                        .justify_center()
+                        .cursor(rune::Cursor::Pointer),
+                )
+                .child(components::icon(
+                    if deck_row.expanded {
+                        &icons::CHEVRON_DOWN
+                    } else {
+                        &icons::CHEVRON_RIGHT
+                    },
+                    18.0,
+                    colors.overlay,
+                ))
+                .on_press_tx(
+                    move |state: &mut AppState, _tx: &mut Tx| {
+                        toggle_deck(state, path.clone())
+                    },
+                ),
+            );
+        } else {
+            name = name.child(el().w(24.0));
+        }
+        let label = text(&deck_row.name)
+            .font(tok::TextStyle::new(
+                if deck_row.depth == 0 { 15.0 } else { 14.5 },
+                if deck_row.depth == 0 { 600.0 } else { 500.0 },
+            ))
+            .color(colors.text)
+            .truncate();
+        let label = if deck_row.depth > 0 && deck_row.has_children {
+            row()
+                .items_center()
+                .gap(theme::SPACE_GROUP)
+                .min_w(0.0)
+                .child(label)
+                .child(
+                    text(&deck_row.meta)
+                        .font(tok::TextStyle::new(12.0, 400.0))
+                        .color(colors.subtext),
+                )
+        } else {
+            row().items_center().min_w(0.0).child(label)
+        };
+        name = if deck_row.depth == 0 {
+            name.child(components::icon_tile(
+                deck_hue(&deck_row.path, colors),
+                if deck_row.has_children {
+                    &icons::LAYERS
+                } else {
+                    &icons::BOOK
+                },
+            ))
+            .child(
+                col().gap(2.0).min_w(0.0).child(label).child(
+                    text(&deck_row.meta)
+                        .font(tok::TextStyle::new(12.5, 400.0))
+                        .color(colors.subtext),
+                ),
+            )
+        } else {
+            name.child(label)
+        };
+        let row_id = deck_row.id;
+        let mut line = row()
+            .key(format!("deck-row-{}", deck_row.path))
+            .w_full()
+            .h(if deck_row.depth == 0 {
+                ROW_ROOT_HEIGHT
+            } else {
+                ROW_CHILD_HEIGHT
+            })
+            .items_center()
+            .px(theme::SPACE_SECTION)
+            .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
+            .fill(if selected {
+                colors.surface0
+            } else {
+                colors.mantle
+            })
+            .hover_fill(theme::blend(colors.surface0, colors.surface1, 0.5))
+            .press_fill(theme::blend(colors.surface0, colors.surface1, 0.7))
+            .cursor(rune::Cursor::Pointer)
+            .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                if let Some(id) = row_id {
+                    study(state, Some(id), tx);
+                }
+            })
+            .on_secondary_press(
+                move |state: &mut AppState,
+                      press: PointerPress,
+                      _tx: &mut Tx| {
+                    if let Some(id) = row_id {
+                        state.decks_ui.menu = Some(MenuState {
+                            id,
+                            at: Some(press),
+                        });
+                    }
+                },
+            )
+            .child(name);
+        if columns.new {
+            line = line.child(count_cell(
+                deck_row.stats.new_cards,
+                theme::queue_text(0, state.theme()),
+            ));
+        }
+        if columns.learning {
+            line = line.child(count_cell(
+                deck_row.stats.learning_cards,
+                theme::queue_text(1, state.theme()),
+            ));
+        }
+        if columns.review {
+            line = line.child(count_cell(
+                deck_row.stats.review_cards,
+                theme::queue_text(2, state.theme()),
+            ));
+        }
+        let mut actions = row()
+            .w(theme::ACTION_COLUMN_WIDTH)
+            .items_center()
+            .justify_end()
+            .gap(theme::SPACE_GROUP)
+            .shrink();
+        if let Some(id) = deck_row.id {
+            if has_due {
+                actions = actions.child(
+                    components::interaction(
+                        components::tone_shades(ButtonTone::Primary, style),
+                        row()
+                            .key(format!("decks-study-{}", deck_row.path))
+                            .h(30.0)
+                            .items_center()
+                            .justify_center()
+                            .px(theme::SPACE_RELATED)
+                            .radius(9.0)
+                            .fill(colors.mauve)
+                            .font(tok::TextStyle::new(13.0, 600.0))
+                            .color(style.ink())
+                            .cursor(rune::Cursor::Pointer)
+                            .child(text("Study")),
+                    )
+                    .on_press_tx(
+                        move |state: &mut AppState, tx: &mut Tx| {
+                            study(state, Some(id), tx)
+                        },
+                    ),
+                );
+            }
+            let is_open = self.menu.is_some_and(|menu| menu.id == id);
+            let key = format!("decks-menu-{id}-trigger");
+            actions = actions.child(
+                row()
+                    .key(key)
+                    .w(30.0)
+                    .h(30.0)
+                    .items_center()
+                    .justify_center()
+                    .radius(8.0)
+                    .fill(if is_open {
+                        theme::alpha(colors.mauve, 0.16)
+                    } else {
+                        theme::alpha(colors.text, 0.0)
+                    })
+                    .focus_ring(2.0, 2.0, colors.mauve)
+                    .hover_fill(theme::alpha(colors.mauve, 0.12))
+                    .press_fill(theme::alpha(colors.mauve, 0.22))
+                    .cursor(rune::Cursor::Pointer)
+                    .child(components::icon(&icons::MORE, 18.0, colors.overlay))
+                    .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                        let at = tx.press_point().map(|press| press.window());
+                        state.decks_ui.menu = Some(MenuState { id, at });
+                    }),
+            );
+        }
+        let line = line.child(actions);
+        line
+    }
+
+    fn visible_rows(&self, state: &AppState) -> Vec<DeckRow> {
+        let query = self.search.text.trim();
+        if query.is_empty() {
+            return build_rows(&state.decks, &self.stats, &state.expanded);
+        }
+        let mut expanded = state
+            .decks
+            .iter()
+            .map(|deck| deck.name.clone())
+            .collect::<HashSet<_>>();
+        for deck in &state.decks {
+            for (index, _) in deck.name.match_indices("::") {
+                if let Some(prefix) = deck.name.get(..index) {
+                    let _ = expanded.insert(prefix.to_owned());
+                }
+            }
+        }
+        let rows = build_rows(&state.decks, &self.stats, &expanded);
+        let mut keep = HashSet::new();
+        for row in &rows {
+            if contains_lowercase(&row.path, query) {
+                let _ = keep.insert(row.path.as_str());
+                for (index, _) in row.path.match_indices("::") {
+                    if let Some(prefix) = row.path.get(..index) {
+                        let _ = keep.insert(prefix);
+                    }
+                }
+            }
+        }
+        rows.iter()
+            .filter(|row| keep.contains(row.path.as_str()))
+            .cloned()
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Columns {
+    new: bool,
+    learning: bool,
+    review: bool,
+}
+
+impl Columns {
+    fn for_width(width: f32) -> Self {
+        Self {
+            new: width >= 420.0,
+            learning: width >= 580.0,
+            review: width >= 580.0,
+        }
+    }
+}
+
+fn toolbar_button(
+    style: Style,
+    glyph: &'static rune::Icon,
+    label: &'static str,
+    key: &'static str,
+    handler: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    components::interaction(
+        components::tone_shades(ButtonTone::Neutral, style),
+        row()
+            .key(key)
+            .h(theme::BUTTON_HEIGHT)
+            .items_center()
+            .justify_center()
+            .gap(theme::SPACE_GROUP)
+            .px(theme::BUTTON_PADDING_X)
+            .radius(theme::BUTTON_RADIUS)
+            .fill(style.colors.surface0)
+            .font(tok::TextStyle::new(theme::BUTTON_TEXT_SIZE, 600.0))
+            .color(style.colors.text)
+            .cursor(rune::Cursor::Pointer)
+            .child(components::icon(glyph, 18.0, style.colors.text))
+            .child(text(label)),
+    )
+    .on_press_tx(handler)
+}
+
+fn queue_stat(
+    colors: theme::Palette,
+    label: &'static str,
+    value: usize,
+    color: rune::Color,
+) -> El {
+    col()
+        .grow(1.0)
+        .gap(theme::SPACE_INLINE)
+        .child(
+            row()
+                .items_center()
+                .gap(theme::SPACE_GROUP)
+                .child(el().size(8.0, 8.0).radius(4.0).fill(color))
+                .child(
+                    text(label)
+                        .font(tok::TextStyle::new(12.0, 400.0))
+                        .color(colors.subtext),
+                ),
+        )
+        .child(
+            text(value.to_string())
+                .font(tok::TextStyle::new(20.0, 600.0))
+                .color(colors.text),
+        )
+}
+
+fn header_cell(label: &'static str, color: rune::Color) -> El {
+    row().w(theme::COUNT_COLUMN_WIDTH).justify_center().child(
+        text(label)
+            .font(tok::TextStyle::new(12.0, 600.0))
+            .color(color),
+    )
+}
+
+fn count_cell(value: usize, color: rune::Color) -> El {
+    row().w(theme::COUNT_COLUMN_WIDTH).justify_center().child(
+        text(value.to_string())
+            .font(tok::TextStyle::new(15.0, 600.0))
+            .color(if value == 0 {
+                theme::mocha().overlay
+            } else {
+                color
+            }),
+    )
+}
+
+fn empty(state: &AppState, style: Style) -> El {
+    let colors = style.colors;
+    let (title, detail, label) = if state.decks.is_empty() {
+        (
+            "No decks yet",
+            "Create a deck to start studying",
+            "Create deck",
+        )
+    } else {
+        ("No decks match", "Try a different search", "Clear search")
+    };
+    let action = if state.decks.is_empty() {
+        toolbar_button(
+            style,
+            &icons::PLUS,
+            label,
+            "decks-empty-action",
+            |state: &mut AppState, _tx| {
+                state.decks_ui.create_open = true;
+                state.decks_ui.create_edit = TextEdit::new("");
+                state.decks_ui.create_error = None;
+            },
+        )
+    } else {
+        components::button(style, ButtonTone::Primary, label)
+            .key("decks-empty-action")
+            .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+                state.decks_ui.search = TextEdit::new("");
+            })
+    };
+    col()
+        .w_full()
+        .min_h(260.0)
+        .items_center()
+        .justify_center()
+        .gap(theme::SPACE_GROUP)
+        .radius(20.0)
+        .fill(colors.mantle)
+        .border(1.0, colors.surface0)
+        .child(
+            text(title)
+                .font(tok::TextStyle::new(24.0, 700.0))
+                .color(colors.text),
+        )
+        .child(
+            text(detail)
+                .font(tok::TextStyle::new(14.0, 400.0))
+                .color(colors.subtext),
+        )
+        .child(action.mt(theme::SPACE_RELATED))
+}
+
+fn dialog<F, C, S>(
+    state: &AppState,
+    kit: &kit::Kit,
+    layer: &mut Vec<El>,
+    key: &'static str,
+    title: &'static str,
+    edit: &TextEdit,
+    error: Option<&str>,
+    submit_label: &'static str,
+    access: F,
+    submit: C,
+    close: S,
+) where
+    F: for<'a> Fn(&'a mut AppState) -> &'a mut TextEdit + 'static,
+    C: Fn(&mut AppState, &mut Tx) + 'static,
+    S: Fn(&mut AppState) + Clone + 'static,
+{
+    let on_close = close.clone();
+    let mut builder = kit::Dialog::new(key, title)
+        .open(true)
+        .fit()
+        .on_close(on_close)
+        .child(
+            kit::Field::new()
+                .label("Name")
+                .control(
+                    kit::TextInput::new(edit)
+                        .label("Deck name")
+                        .placeholder("Deck name")
+                        .width(None)
+                        .on_edit(access)
+                        .build(kit),
+                )
+                .build(kit),
+        );
+    if let Some(error) = error {
+        builder = builder.child(
+            text(error)
+                .font(tok::TextStyle::new(12.0, 400.0))
+                .color(state.colors().red),
+        );
+    }
+    let commit_key = format!("{key}-submit");
+    let cancel_key = format!("{key}-cancel");
+    let commit = submit;
+    let cancel = close.clone();
+    builder = builder.child(
+        row()
+            .w_full()
+            .justify_end()
+            .gap(theme::SPACE_RELATED)
+            .child(
+                components::button(
+                    state_colors(state),
+                    ButtonTone::Neutral,
+                    "Cancel",
+                )
+                .key(cancel_key)
+                .on_press_tx(
+                    move |state: &mut AppState, _tx: &mut Tx| cancel(state),
+                ),
+            )
+            .child(
+                components::button(
+                    state_colors(state),
+                    ButtonTone::Primary,
+                    submit_label,
+                )
+                .key(commit_key)
+                .on_press_tx(
+                    move |state: &mut AppState, tx: &mut Tx| commit(state, tx),
+                ),
+            ),
+    );
+    builder.build(kit, layer);
+}
+
+fn state_colors(state: &AppState) -> Style {
+    Style::new(state.colors(), state.theme())
+}
+
+fn start_rename(state: &mut AppState, id: Id) {
+    if let Some(deck) = state.decks.iter().find(|deck| deck.id == id) {
+        state.decks_ui.rename = Some(id);
+        state.decks_ui.rename_edit = TextEdit::new(deck.name.clone());
+    }
+}
+
+fn submit_create(state: &mut AppState, _tx: &mut Tx) {
+    let name = state.decks_ui.create_edit.text.trim().to_owned();
+    if name.is_empty() {
+        state.decks_ui.create_error =
+            Some(String::from("Deck name cannot be empty"));
+        return;
+    }
+    match state.store.create_deck(&name) {
+        Ok(deck) => {
+            for (index, _) in deck.name.match_indices("::") {
+                if let Some(prefix) = deck.name.get(..index) {
+                    let _ = state.expanded.insert(prefix.to_owned());
+                }
+            }
+            state.decks_ui.create_edit = TextEdit::new("");
+            state.decks_ui.create_error = None;
+            state.decks_ui.create_open = false;
+            state.reload_collection();
+            refresh(state);
+            state.selected = Some(deck.id);
+            state.add.deck_id = Some(deck.id);
+            state.toast(ToastKind::Success, "Deck created");
+            state.persist_ui();
+        }
+        Err(error) => {
+            state.toast = None;
+            state.toast_due = None;
+            state.decks_ui.create_error =
+                Some(format!("Could not create deck: {error}"));
+        }
+    }
+}
+
+fn submit_rename(state: &mut AppState, id: Id, _tx: &mut Tx) {
+    let name = state.decks_ui.rename_edit.text.trim().to_owned();
+    if name.is_empty() {
+        state.toast(ToastKind::Error, "Deck name cannot be empty");
+        return;
+    }
+    let old = state
+        .decks
+        .iter()
+        .find(|deck| deck.id == id)
+        .map(|deck| deck.name.clone());
+    match state.store.rename_deck(id, &name) {
+        Ok(_) => {
+            state.decks_ui.rename = None;
+            if let Some(old) = old {
+                rename_expanded_paths(state, &old, &name);
+            }
+            state.reload_collection();
+            refresh(state);
+            state.toast(ToastKind::Success, "Deck renamed");
+            state.persist_ui();
+        }
+        Err(error) => {
+            state.toast(
+                ToastKind::Error,
+                format!("Could not rename deck: {error}"),
+            );
+        }
+    }
+}
+
+fn rename_expanded_paths(state: &mut AppState, old: &str, new: &str) {
+    if old == new {
+        return;
+    }
+    let prefix = format!("{old}::");
+    let mut renamed = HashSet::with_capacity(state.expanded.len());
+    for path in state.expanded.drain() {
+        if path == old {
+            let _ = renamed.insert(new.to_owned());
+        } else if let Some(rest) = path.strip_prefix(&prefix) {
+            let _ = renamed.insert(format!("{new}::{rest}"));
+        } else {
+            let _ = renamed.insert(path);
+        }
+    }
+    state.expanded = renamed;
+}
+
+/// Removes a deck after its confirmation and refreshes the screen.
+pub fn remove_deck(state: &mut AppState, id: Id, _tx: &mut Tx) {
+    match state.store.remove_deck(id) {
+        Ok(()) => {
+            state.confirmation = None;
+            state.toast(ToastKind::Success, "Deck removed");
+            state.reload_collection();
+            refresh(state);
+            if state.selected == Some(id) {
+                state.selected = None;
+            }
+            state.persist_ui();
+        }
+        Err(error) => {
+            state.toast(
+                ToastKind::Error,
+                format!("Could not remove deck: {error}"),
+            );
+        }
+    }
+}
+
+fn export_deck(state: &mut AppState, id: Id, tx: &mut Tx) {
+    let Some(deck) = state.decks.iter().find(|deck| deck.id == id).cloned()
+    else {
+        return;
+    };
+    let name = deck.name.clone();
+    state.toast(ToastKind::Success, format!("Exporting {name}..."));
+    let collection = state.options.paths.collection.clone();
+    let media_dir = state.options.paths.media_dir.clone();
+    let directory = collection
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let options = FileDialogOptions {
+        title: String::from("Export deck"),
+        directory: Some(directory),
+        file_name: Some(export_file_name(&name)),
+        ..FileDialogOptions::default()
+    };
+    tx.save_file(options, move |state: &mut AppState, result, _tx| {
+        let path = match result {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => {
+                state.toast(
+                    ToastKind::Error,
+                    format!("Could not choose export path: {error}"),
+                );
+                return;
+            }
+        };
+        match ranki_format::export_deck_apkg(&collection, &media_dir, &path, id)
+        {
+            Ok(()) => state.toast(
+                ToastKind::Success,
+                format!("Exported {name} to {}", path.display()),
+            ),
+            Err(error) => {
+                state.toast(
+                    ToastKind::Error,
+                    format!("Could not export {name}: {error}"),
+                );
+            }
+        }
+    });
+}
+
+fn export_file_name(deck_name: &str) -> String {
+    let safe = deck_name
+        .trim()
+        .replace("::", " - ")
+        .chars()
+        .map(|character| {
+            if character.is_alphanumeric()
+                || matches!(character, ' ' | '-' | '_' | '.')
+            {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    let stem = safe
+        .trim_matches(|character| matches!(character, '.' | ' ' | '-' | '_'));
+    if stem.is_empty() {
+        String::from("deck.apkg")
+    } else {
+        format!("{stem}.apkg")
+    }
+}
+
+fn import_deck(state: &mut AppState, tx: &mut Tx) {
+    if state.import_running {
+        state.toast(
+            ToastKind::Error,
+            "An import is already running. Wait for it to finish.",
+        );
+        return;
+    }
+    state.toast(ToastKind::Success, "Importing package...");
+    let seq = state.toast_seq;
+    let options = FileDialogOptions {
+        title: String::from("Import deck"),
+        ..FileDialogOptions::default()
+    }
+    .filter("Anki package", &["apkg", "colpkg"]);
+    tx.pick_file(options, move |state: &mut AppState, result, _tx| {
+        let handle = match result {
+            Ok(Some(handle)) => handle,
+            Ok(None) => {
+                if state.toast_seq == seq {
+                    state.toast = None;
+                    state.toast_due = None;
+                }
+                return;
+            }
+            Err(error) => {
+                state.toast(
+                    ToastKind::Error,
+                    format!("Could not choose package: {error}"),
+                );
+                return;
+            }
+        };
+        let Some(path) = handle.path().map(Path::to_path_buf) else {
+            state.toast(
+                ToastKind::Error,
+                "Could not choose package: no local path",
+            );
+            return;
+        };
+        if !is_anki_package(&path) {
+            state.toast(
+                ToastKind::Error,
+                format!("Not an Anki package: {}", path.display()),
+            );
+            return;
+        }
+        let name = path.display().to_string();
+        let collection = state.options.paths.collection.clone();
+        let media_dir = state.options.paths.media_dir.clone();
+        state.import_running = true;
+        state.toast(ToastKind::Success, format!("Importing {name}..."));
+        match ranki_format::import_apkg_with_options(
+            &path,
+            &collection,
+            &media_dir,
+            ranki_format::ImportOptions::default(),
+        ) {
+            Ok(report) => {
+                state.import_running = false;
+                state.reload_collection();
+                refresh(state);
+                state.toast(
+                    ToastKind::Success,
+                    format!(
+                        "Imported {} notes, {} cards, {} media from {name}",
+                        report.notes, report.cards, report.media
+                    ),
+                );
+            }
+            Err(error) => {
+                state.import_running = false;
+                state.toast(
+                    ToastKind::Error,
+                    format!("Could not import {name}: {error}"),
+                );
+            }
+        }
+    });
+}
+
+fn is_anki_package(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("apkg")
+                || extension.eq_ignore_ascii_case("colpkg")
+        })
+}
+
+fn toggle_deck(state: &mut AppState, path: String) {
+    if !state.expanded.remove(&path) {
+        let _ = state.expanded.insert(path);
+    }
+    state.decks_ui.menu = None;
+    state.persist_ui();
+}
+
+fn study(state: &mut AppState, id: Option<Id>, tx: &mut Tx) {
+    state.decks_ui.menu = None;
+    crate::review::start(state, id, tx);
+}
+
+/// Routes a deck action.
+pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
+    match action {
+        UiAction::CreateDeck => {
+            state.decks_ui.create_open = true;
+            state.decks_ui.create_edit = TextEdit::new("");
+            state.decks_ui.create_error = None;
+        }
+        UiAction::SubmitDeck => submit_create(state, tx),
+        UiAction::FocusDeckSearch => {
+            tx.focus("decks-search", true);
+        }
+        UiAction::ClearSearch => {
+            state.decks_ui.search = TextEdit::new("");
+        }
+        UiAction::NextDeck => {
+            let current = state.selected;
+            let next =
+                state.decks.iter().enumerate().find_map(|(index, deck)| {
+                    if Some(deck.id) != current
+                        && due_total(
+                            state
+                                .decks_ui
+                                .stats
+                                .get(index)
+                                .copied()
+                                .unwrap_or_default(),
+                        ) > 0
+                    {
+                        Some(deck.id)
+                    } else {
+                        None
+                    }
+                });
+            if let Some(id) = next {
+                state.selected = Some(id);
+                state.persist_ui();
+            }
+        }
+        UiAction::Reload => {
+            state.reload_collection();
+            refresh(state);
+        }
+        _ => {}
+    }
+}
+
+fn build_rows(
+    decks: &[Deck],
+    stats: &[DeckStats],
+    expanded: &HashSet<String>,
+) -> Vec<DeckRow> {
+    let mut nodes = Vec::<Node>::new();
+    let mut positions = HashMap::<String, usize>::new();
+    for (deck, stat) in decks.iter().zip(stats.iter()) {
+        if deck.name.is_empty() {
+            continue;
+        }
+        let mut prefix_end = 0usize;
+        let mut segments = deck.name.split("::").peekable();
+        while let Some(segment) = segments.next() {
+            if prefix_end > 0 {
+                prefix_end = prefix_end.saturating_add(2);
+            }
+            prefix_end = prefix_end.saturating_add(segment.len());
+            let Some(prefix) = deck.name.get(..prefix_end) else {
+                break;
+            };
+            let leaf = segments.peek().is_none();
+            match positions.get(prefix).copied() {
+                Some(position) if leaf => {
+                    if let Some(node) = nodes.get_mut(position)
+                        && node.deck.is_none()
+                    {
+                        node.deck = Some(deck);
+                        node.own = *stat;
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    let position = nodes.len();
+                    nodes.push(Node {
+                        path: prefix.to_owned(),
+                        deck: leaf.then_some(deck),
+                        own: if leaf { *stat } else { DeckStats::default() },
+                        total: DeckStats::default(),
+                    });
+                    let _ = positions.insert(prefix.to_owned(), position);
+                }
+            }
+        }
+    }
+    nodes.sort_by(|left, right| left.path.cmp(&right.path));
+    positions.clear();
+    for (position, node) in nodes.iter().enumerate() {
+        let _ = positions.insert(node.path.clone(), position);
+    }
+    let mut children = vec![Vec::<usize>::new(); nodes.len()];
+    let mut roots = Vec::new();
+    for (position, node) in nodes.iter().enumerate() {
+        let parent = node
+            .path
+            .rsplit_once("::")
+            .and_then(|(parent, _)| positions.get(parent).copied());
+        match parent.and_then(|parent| children.get_mut(parent)) {
+            Some(list) => list.push(position),
+            None => roots.push(position),
+        }
+    }
+    for position in (0..nodes.len()).rev() {
+        let total = nodes.get(position).map_or(DeckStats::default(), |node| {
+            if node.deck.is_some() {
+                node.own
+            } else {
+                node.total
+            }
+        });
+        if let Some(node) = nodes.get_mut(position) {
+            node.total = total;
+        }
+        let parent = nodes
+            .get(position)
+            .and_then(|node| node.path.rsplit_once("::"))
+            .and_then(|(parent, _)| positions.get(parent).copied());
+        if let Some(node) = parent.and_then(|parent| nodes.get_mut(parent)) {
+            add_stats(&mut node.total, total);
+        }
+    }
+    let by_id = decks
+        .iter()
+        .enumerate()
+        .map(|(index, deck)| (deck.id, index))
+        .collect::<HashMap<_, _>>();
+    let mut rows = Vec::new();
+    let mut stack = roots
+        .iter()
+        .rev()
+        .map(|position| (*position, 0usize))
+        .collect::<Vec<_>>();
+    while let Some((position, depth)) = stack.pop() {
+        let Some(node) = nodes.get(position) else {
+            continue;
+        };
+        let has_children =
+            children.get(position).is_some_and(|list| !list.is_empty());
+        let name = node
+            .path
+            .rsplit("::")
+            .next()
+            .unwrap_or(&node.path)
+            .to_owned();
+        let child_count = children.get(position).map_or(0, Vec::len);
+        rows.push(DeckRow {
+            id: node.deck.map(|deck| deck.id),
+            path: node.path.clone(),
+            name,
+            depth,
+            stats: node.total,
+            has_children,
+            expanded: expanded.contains(&node.path),
+            meta: deck_meta(child_count, node.total.total_cards),
+            index: node.deck.and_then(|deck| by_id.get(&deck.id).copied()),
+        });
+        if expanded.contains(&node.path)
+            && let Some(list) = children.get(position)
+        {
+            for child in list.iter().rev() {
+                stack.push((*child, depth.saturating_add(1)));
+            }
+        }
+    }
+    rows
+}
+
+struct Node<'a> {
+    path: String,
+    deck: Option<&'a Deck>,
+    own: DeckStats,
+    total: DeckStats,
+}
+
+fn deck_meta(children: usize, cards: usize) -> String {
+    let cards_label = if cards == 1 {
+        String::from("1 card")
+    } else {
+        format!("{cards} cards")
+    };
+    if children == 0 {
+        return cards_label;
+    }
+    let subdecks = if children == 1 {
+        String::from("1 subdeck")
+    } else {
+        format!("{children} subdecks")
+    };
+    format!("{subdecks} · {cards_label}")
+}
+
+fn add_stats(total: &mut DeckStats, value: DeckStats) {
+    total.new_cards = total.new_cards.saturating_add(value.new_cards);
+    total.learning_cards =
+        total.learning_cards.saturating_add(value.learning_cards);
+    total.review_cards = total.review_cards.saturating_add(value.review_cards);
+    total.total_cards = total.total_cards.saturating_add(value.total_cards);
+}
+
+const fn due_total(stats: DeckStats) -> usize {
+    stats
+        .new_cards
+        .saturating_add(stats.learning_cards)
+        .saturating_add(stats.review_cards)
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "forecast bar heights fit in f32"
+)]
+fn forecast_height(count: usize, peak: usize) -> f32 {
+    if count == 0 || peak == 0 {
+        return 6.0;
+    }
+    let count = count as f32;
+    let peak = peak as f32;
+    18.0 + (count / peak) * 42.0
+}
+
+fn contains_lowercase(haystack: &str, needle: &str) -> bool {
+    haystack.to_lowercase().contains(&needle.to_lowercase())
+}
+
+fn unix_now() -> i64 {
+    i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+    )
+    .unwrap_or(i64::MAX)
+}
+
+fn deck_hue(path: &str, colors: theme::Palette) -> rune::Color {
+    let fingerprint = path
+        .bytes()
+        .fold(0usize, |sum, byte| sum.wrapping_add(usize::from(byte)));
+    match fingerprint % 3 {
+        0 => colors.mauve,
+        1 => colors.teal,
+        _ => colors.peach,
+    }
+}

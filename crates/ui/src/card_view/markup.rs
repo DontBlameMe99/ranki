@@ -1,6 +1,19 @@
 //! Pure parsing of card markup into media, cloze, and occlusion data.
 
-use gpui::Rgba;
+#![expect(
+    clippy::excessive_nesting,
+    clippy::indexing_slicing,
+    clippy::match_same_arms,
+    clippy::missing_const_for_fn,
+    clippy::shadow_reuse,
+    clippy::struct_excessive_bools,
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::type_complexity,
+    reason = "the markup parser mirrors Anki's grammar and its byte-offset tables"
+)]
+
+use rune::Color;
 
 use super::{Side, TextRun};
 use crate::theme::parse_hex_color;
@@ -48,16 +61,21 @@ impl CardLine {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextSpan {
     pub text: String,
     pub kind: TextSpanKind,
-    pub foreground: Option<Rgba>,
-    pub background: Option<Rgba>,
+    pub foreground: Option<Color>,
+    pub background: Option<Color>,
+    /// Math source and kind when this span holds a typeset expression.
+    pub source: String,
+    pub math: bool,
+    pub math_kind: MathKind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextSpanKind {
+    #[default]
     Plain,
     Code,
 }
@@ -330,8 +348,8 @@ fn push_parts(
     lines: &mut Vec<CardLine>,
     text: &str,
     kind: TextSpanKind,
-    foreground: Option<Rgba>,
-    background: Option<Rgba>,
+    foreground: Option<Color>,
+    background: Option<Color>,
 ) {
     let mut parts = text.split('\n');
     let first = parts.next().unwrap_or("");
@@ -346,8 +364,8 @@ fn append_span(
     lines: &mut Vec<CardLine>,
     text: &str,
     kind: TextSpanKind,
-    foreground: Option<Rgba>,
-    background: Option<Rgba>,
+    foreground: Option<Color>,
+    background: Option<Color>,
 ) {
     if text.is_empty() {
         return;
@@ -361,6 +379,7 @@ fn append_span(
             kind,
             foreground,
             background,
+            ..Default::default()
         });
     }
 }
@@ -1515,8 +1534,8 @@ pub(super) fn styled_text(input: &str) -> Vec<TextRun> {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Style {
-    foreground: Option<Rgba>,
-    background: Option<Rgba>,
+    foreground: Option<Color>,
+    background: Option<Color>,
 }
 
 fn push_text(runs: &mut Vec<TextRun>, text: &str, style: Style, code: bool) {
@@ -1580,7 +1599,7 @@ fn attribute<'a>(tag: &'a str, lower: &str, name: &str) -> Option<&'a str> {
     }
 }
 
-fn css_color(value: &str, inherited: Option<Rgba>) -> Option<Rgba> {
+fn css_color(value: &str, inherited: Option<Color>) -> Option<Color> {
     let value = value.trim().to_ascii_lowercase();
     match value.as_str() {
         "inherit" | "initial" | "unset" => inherited,
@@ -1860,7 +1879,6 @@ fn push_plain(
 
 /// Flattens cloze segments into the text shown on a card.
 #[must_use]
-#[cfg(test)]
 pub fn cloze_text(text: &str, ordinal: u16, side: Side) -> String {
     cloze_segments(text, ordinal, side)
         .into_iter()

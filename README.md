@@ -2,8 +2,8 @@
 
 Ranki is an Anki-compatible flashcard app written in Rust. It manages its own
 Anki-compatible collection, imports and exports packages, and provides a
-Wayland-first review window, a command line interface, an AnkiConnect-compatible
-API, and a Model Context Protocol server.
+cross-platform window, a command line interface, an AnkiConnect-compatible API,
+and a Model Context Protocol server.
 
 ## Install and run
 
@@ -31,21 +31,26 @@ nix build .#default      # packaged binary in ./result/bin/ranki
 ./result/bin/ranki --help
 ```
 
-The desktop UI uses GPUI and adapts to phone-width windows. The same `ranki`
-package also builds the touch renderer and Android entry point:
+The UI is a Rune app. One view draws every width: the sidebar rail becomes a
+bottom tab bar on phone widths, and the same code runs on Linux, macOS, Windows,
+Android and iOS. The `ranki` package also builds the Android entry point:
 
 ```bash
 nix develop --command cargo run
-nix develop --command cargo run -- --mobile
 nix develop --command bash -lc \
   'nix shell nixpkgs#cargo-ndk --command cargo ndk --target arm64-v8a --platform 26 check --package ranki --no-default-features --lib'
 CC_aarch64_apple_ios=clang CRATE_CC_NO_DEFAULTS=1 \
   nix develop --command cargo check -p ranki --no-default-features --target aarch64-apple-ios
 ```
 
-`cargo run` opens the desktop layout. `cargo run -- --mobile` opens the touch
-layout in a phone-sized window. Android APK commands are in
-`docs/Android-build.md`.
+`cargo run` opens the window. Resize it to a phone width to see the phone layout,
+or render it without a display:
+
+```bash
+ranki gui -- --snap .tmp/decks.png --scene decks --size 390x844
+```
+
+Android APK commands are in `docs/Android-build.md`.
 
 ## Home Manager
 
@@ -74,9 +79,9 @@ Import the module and enable it:
 }
 ```
 
-For a build without the Wayland review window and its GPUI dependency, use
-`cargo build -p ranki --no-default-features`. The CLI, storage, format, and sync crates
-build without desktop UI libraries.
+For a build without the window, use
+`cargo build -p ranki --no-default-features`. The CLI, storage, format, and sync
+crates build without UI or GPU libraries.
 
 ```bash
 home-manager switch --flake .#user@host
@@ -97,15 +102,7 @@ show_keyboard_hints = true
 reduce_motion = false # omitted: follow the desktop animation preference
 [scheduler]
 desired_retention = 0.9 # fallback for stores without deck presets
-[study]
-leech_enabled = true
-again = "1"
-hard = "2"
-good = "3"
-easy = "4"
 ```
-
-Local study preferences live in `[study]`. An empty answer key disables that shortcut.
 
 The GUI keeps window state in `ui-state.toml` next to `config.toml`: the active
 screen, sidebar width, expanded decks, selected deck, search queries, and theme
@@ -206,8 +203,7 @@ AnkiWeb sync is optional. In the review window, open Settings and sign in with
 your AnkiWeb username and password. Use **Sign out** in the same panel to stop
 syncing. Ranki stores only the resulting host key in `ranki-sync.json` in its app data
 directory, with mode `0600` on Unix. The password is discarded after login. Ranki
-syncs after each completed study session, at launch, and at exit. The sidebar
-shows the age of the last successful sync.
+syncs after each completed study session, at launch, and at exit.
 
 Sync flags are global, so they work on any command. `--sync` and `--no-sync` turn syncing
 on or off for one run. `--sync-auto` and `--no-sync-auto` control startup and shutdown
@@ -293,7 +289,13 @@ config overrides them, and memory state stored in `cards.data` for Anki to read.
 
 ```bash
 nix build .#checks.x86_64-linux.nextest --print-build-logs
+nix develop --command cargo test --workspace --all-targets --no-fail-fast
 ```
+
+`scripts/visual-check.sh` seeds a temporary collection and renders every screen
+to PNG at desktop and phone sizes through Rune's headless renderer. The same
+command with `--tree out.json` dumps the laid-out element tree, and `--script`
+drives pointer and keyboard input.
 
 Coverage must stay at or above 80%. The floor is set in `.tarpaulin.toml` and
 applies to local runs and CI:

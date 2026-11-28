@@ -51,12 +51,9 @@
         craneLib =
           (crane.mkLib pkgs).overrideToolchain rustToolchain;
 
-        # taffy includes its README in the crate docs, so keep README files in the
-        # otherwise cargo-only source filter.
         src = pkgs.lib.cleanSourceWith {
           src = ./.;
-          filter = path: type:
-            (craneLib.filterCargoSources path type) || (pkgs.lib.hasSuffix "README.md" path);
+          filter = craneLib.filterCargoSources;
         };
 
         guiLibs = pkgs.lib.makeLibraryPath [
@@ -69,11 +66,16 @@
 
         commonArgs = {
           inherit src;
+          cargoLockContents = builtins.readFile ./Cargo.lock;
+          outputHashes = {
+            "git+https://github.com/anomalyco/rune?rev=911058d72b96ae49664bee8b5afd9222012acd4e#911058d72b96ae49664bee8b5afd9222012acd4e" = "sha256-WCDYOgmxRzT8N/YpkLW3D0FZfFDJ2pjOsAwa+Guf6U4=";
+          };
           strictDeps = true;
           pname = binName;
           nativeBuildInputs = [
             pkgs.pkg-config
             pkgs.libxkbcommon.dev
+            pkgs.wayland
             pkgs.vulkan-loader
             pkgs.fontconfig
             pkgs.libxcb
@@ -131,7 +133,6 @@
             ripsecrets.enable = true;
             typos = {
               enable = true;
-              excludes = ["^vendor/taffy/"];
               settings.config.default.extend-words.PN = "PN";
             };
             check-toml.enable = true;

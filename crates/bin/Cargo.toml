@@ -20,9 +20,8 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 
 [features]
 default = ["desktop"]
-desktop = ["cli", "mobile", "dep:ranki-ui"]
+desktop = ["cli", "dep:ranki-ui"]
 cli     = []
-mobile  = ["dep:egui", "dep:eframe", "dep:image", "dep:winit"]
 
 [dependencies]
 ranki-model.workspace   = true
@@ -42,33 +41,10 @@ thiserror.workspace     = true
 rmcp                    = { version = "=3.11.0", features = ["transport-io"] }
 tokio                   = { version = "1", features = ["macros", "rt-multi-thread"] }
 unicode-normalization   = "0.1"
-egui                    = { version = "0.32", optional = true }
-image                   = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
-winit                   = { version = "0.30", default-features = false, optional = true }
-
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-eframe = { version = "0.32", default-features = false, features = [
-  "glow",
-  "default_fonts",
-  "wayland",
-  "x11",
-], optional = true }
-
-[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
-egui  = "0.32"
-eframe = { version = "0.32", default-features = false, features = [
-  "wgpu",
-  "default_fonts",
-  "android-game-activity",
-] }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-winit = { version = "0.30", default-features = false }
+rune.workspace          = true
 
 [target.'cfg(target_os = "android")'.dependencies]
-wgpu = { version = "25", default-features = false, features = ["vulkan", "gles"] }
-
-[target.'cfg(target_os = "ios")'.dependencies]
-wgpu = { version = "25", default-features = false, features = ["metal"] }
+ranki-ui = { path = "../ui" }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -28,10 +28,22 @@ assert_not_contains() {
 }
 
 assert_contains "$REPO_ROOT/android/app/src/main/AndroidManifest.xml" \
-  "com.google.androidgamesdk.GameActivity"
+  "dev.rune.RuneActivity"
+assert_contains "$REPO_ROOT/android/app/src/main/AndroidManifest.xml" \
+  "dev.rune.lib_name"
+assert_contains "$REPO_ROOT/android/app/src/main/AndroidManifest.xml" \
+  "dev.rune.RuneClipboardProvider"
 assert_contains "$REPO_ROOT/android/app/build.gradle" \
-  "androidx.games:games-activity:4.4.0"
-assert_contains "$REPO_ROOT/crates/bin/Cargo.toml" '"android-game-activity"'
+  "org.jetbrains.kotlin.android"
+assert_contains "$REPO_ROOT/android/build.gradle" \
+  "org.jetbrains.kotlin.android"
+assert_not_contains "$REPO_ROOT/android/app/build.gradle" \
+  "games-activity"
+[[ -f "$REPO_ROOT/android/app/src/main/java/dev/rune/RuneView.kt" ]] \
+  || fail "Rune's Kotlin host is missing"
+assert_contains "$REPO_ROOT/crates/bin/src/lib.rs" "mod android;"
+assert_contains "$REPO_ROOT/crates/bin/src/android.rs" \
+  "rune::android_main!(start);"
 
 SDK="$TMP/sdk"
 PROJECT="$TMP/project"

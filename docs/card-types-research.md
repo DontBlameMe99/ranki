@@ -203,60 +203,7 @@ duplicate it. Sources: `https://docs.ankiweb.net/manual/importing/text-files`,
 `https://docs.ankiweb.net/manual/templates/fields`, and
 `https://github.com/ankitects/anki/blob/be56085c32a9d02b506fa880cfa63c756c1779fc/qt/aqt/sound.py`.
 
-## 5\. Minimal Ranki implementation plan
-
-Storage and format:
-
-1. Extend `NoteModel` with `kind: NoteKind` (`Normal=0`, `Cloze=1`),
-   `original_stock_kind: Option<i32>`, and template `ord: u16`. Keep
-   `fields: Vec<String>` for compatibility; add parallel `field_tags: Vec<Option<u32>>` only if the IO editor is built. Preserve raw model JSON or
-   protobuf blobs in a `raw: Option<Vec<u8>>`/JSON field so export can
-   round-trip unknown keys. Do not change `Card.ordinal: u16`.
-2. In `storage::records::models_from_json`, parse `type`, `originalStockKind`,
-   `flds[].tag`, and `tmpls[].ord`. In `models_from_tables`, decode the same
-   values from protobuf config blobs instead of only CSS/qfmt/afmt. Sort
-   templates by `ord`, not by table row order.
-3. In `format::merge::read_col`, replace the `modern_id_map` stub for
-   `notetypes` with a full model JSON builder reused by storage. This fixes
-   WorldFlags and all schema-18 imports. Preserve model ids unless they
-   collide; `merge_models` already reallocates colliding ids and remaps
-   `notes.mid`.
-4. In `ui::app::render_templates`, replace
-   `model.templates.get(usize::from(card.ordinal))` with
-   `template_for(model, card)` that looks up `template.ord == card.ordinal`
-   for normal models and uses the first template for cloze models. Keep a
-   fallback to index 0 for existing models without `ord`.
-
-Renderer (`card_view`):
-
-5. Add `TemplateNode` parsing (`Text`, `Replacement{key, filters}`,
-   `Conditional`, `NegatedConditional`) and `parse_template(&str)`.
-6. Add `render_template(template, context) -> RenderedHtml` where context has
-   fields, note tags, template name, and `card_ord`. Handle `FrontSide`,
-   conditionals, `{{cloze:Field}}`, and known filters (`text`, `hint`, `type`)
-   as no-op or simple text for now. Keep `parse_markup` for the egui text
-   subset.
-7. Add `cloze_ordinals(fields: &[String]) -> BTreeSet<u16>` using the same
-   tokenization rules: `{{cN::`, comma-separated positive numbers, nested
-   clozes, MathJax-aware closing braces. Add `cloze_html(text, ord, side) -> ClozeRender` returning segments with `Active{hint, answer}`,
-   `Inactive`, and `ImageMask(ShapeMask)`.
-8. Add `ShapeMask { shape: ShapeKind, properties: BTreeMap<String,String>, ordinals: Vec<u16> }`, `parse_image_occlusion(text)` and
-   `mask_to_egui(mask, image_size, side)`. Draw active masks as translucent red
-   rect/ellipse/polygon, inactive masks as yellow only when `oi=1`, and
-   highlights as red outlines. Reuse `ImageCache`; do not embed JS or canvas in
-   egui.
-9. Display reversed card ordinal in the UI: `{{Card}}` / template name from
-   `template_for`, plus a small `Card 1 of 2` label derived from
-   `model.templates.len()`. The scheduler needs no change.
-10. Preserve `[sound:...]` and `<img src=...>` in rendered HTML even when
-    shown as separate egui widgets. Missing media should produce a caption,
-    never a panic or a rewritten field.
-
-Deferred: full HTML/CSS layout, JavaScript template filters, MathJax, TTS,
-typed answers, image-occlusion editing, and schema-18 table writes. Reading and
-re-exporting schema-11 JSON is enough for the first pass.
-
-## 6\. Test cases
+## 5\. Test cases
 
 - Stock Basic: local model `1735253330886` renders question `Front` and answer
   containing question, `<hr id=answer>`, and `Back`.

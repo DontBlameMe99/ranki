@@ -1,37 +1,36 @@
 # Android APK build
 
-`android/` packages the `ranki` cdylib into an APK. AndroidX `GameActivity`
-loads `libranki.so` and calls the `android_main` symbol already exported by
-`crates/bin/src/mobile`. GameActivity provides the soft-keyboard input support
-that `NativeActivity` lacks. There is no custom Java or Kotlin source.
-
-The build uses the vendored winit 0.30.13 copy in `vendor/winit`. It backports
-Android `TextEvent` and `TextAction` delivery from upstream PR \#4451 and maps
-Android UTF-16 selection offsets to UTF-8 byte offsets.
+`android/` packages the `ranki` cdylib into an APK. Rune's Kotlin host
+(`dev.rune.RuneActivity` and `dev.rune.RuneView`, copied from the pinned Rune
+revision into `android/app/src/main/java/dev/rune/`) owns the `SurfaceView`, the
+frame clock, the soft keyboard, the Back key, system insets and the clipboard,
+and drives the Rust side over JNI. There is no `GameActivity`, no `winit` event
+loop and no custom entry point beyond `rune::android_main!` in
+`crates/bin/src/android.rs`.
 
 The build has two steps:
 
 1. `cargo-ndk` compiles `-p ranki --no-default-features --lib` for
    `aarch64-linux-android` with API 26 and copies the library into
    `android/app/src/main/jniLibs/arm64-v8a/`.
-2. The Gradle wrapper runs `assembleDebug` or `assembleRelease` with Android Gradle
-   Plugin 8.13.2 and SDK platform 36.
+2. The Gradle wrapper runs `assembleDebug` or `assembleRelease` with Android
+   Gradle Plugin 8.13.2, the Kotlin Android plugin, and SDK platform 36.
 
 ## Prerequisites
 
 - Rust with the `aarch64-linux-android` target. `nix develop` provides it.
 - `cargo-ndk` 4.1.2, either from `nix shell nixpkgs#cargo-ndk` or from
   `cargo install cargo-ndk --version 4.1.2 --locked`.
-- JDK 17, Android SDK platform 36, build-tools 36, and an NDK. NDK r27 is known
-  to work. `ANDROID_HOME` or `ANDROID_SDK_ROOT` must point at the SDK. The script
-  selects the newest NDK under `$ANDROID_HOME/ndk`; `ANDROID_NDK_HOME` overrides
-  that choice.
-- Network access on the first Gradle run, to fetch Gradle 8.14.8 and AGP from
-  Google Maven and Maven Central.
+- JDK 17, Android SDK platform 36, build-tools 36, and an NDK. `ANDROID_HOME` or
+  `ANDROID_SDK_ROOT` must point at the SDK. The script selects the newest NDK
+  under `$ANDROID_HOME/ndk`; `ANDROID_NDK_HOME` overrides that choice.
+- Network access on the first Gradle run, to fetch Gradle, the Android Gradle
+  plugin and the Kotlin plugin from Google Maven, Maven Central and the Gradle
+  plugin portal.
 
-`minSdkVersion` is 26. Vulkan needs API 24 or later, and the NDK graphics
-bindings used by wgpu 25 expose the AHardwareBuffer path from API 26. Only
-`arm64-v8a` is packaged, and the app needs a device with Vulkan or GLES 3.x.
+`minSdkVersion` is 26. Vulkan needs API 24 or later, and wgpu's Android path
+uses the NDK graphics bindings from API 26. Only `arm64-v8a` is packaged, and the
+app needs a device with Vulkan or GLES 3.x.
 
 ## Commands
 
@@ -56,14 +55,20 @@ The script prints the APK path when it succeeds:
   keystore in `android/app/build.gradle` only when you need a distributable APK.
 
 Generated libraries, Gradle caches, and APKs are ignored by
-`android/.gitignore`.
+`android/.gitignore`. `android/scripts/test-build-apk.sh` checks the manifest,
+the Gradle plugins, the Kotlin host files and the script's cargo and Gradle
+arguments with stubbed tools; CI runs it on every change.
 
-## Script checks
+## Storage
 
-The build script logic can be tested without an SDK, NDK, Rust, or Gradle. It
-uses stub commands in a temporary project to check variant selection, NDK
-resolution, argument order, output paths, and error handling:
+Android resolves the app's private folders the same way the desktop resolves
+XDG folders: `RANKI_DATA_DIR` and `RANKI_CONFIG_DIR` win when set. Otherwise the
+entry point reads the package name from `/proc/self/cmdline` and uses
+`/data/user/0/<package>/files/ranki` for the collection and
+`/data/user/0/<package>/files/config/ranki` for settings. Rune's Kotlin host does
+not hand its `Context` to Rust, so this is the only path the app can open
+without a platform-specific bridge.
 
-```bash
-bash android/scripts/test-build-apk.sh
-```
+Keep the activity name, the `dev.rune.lib_name` metadata and
+`windowSoftInputMode="adjustNothing"` in the manifest as they are: Rune's host
+depends on all three.

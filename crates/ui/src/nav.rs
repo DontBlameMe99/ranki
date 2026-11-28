@@ -1,1455 +1,866 @@
-//! Shared navigation rail, toasts, and modal overlays.
+//! Navigation rail, phone tab bar, toasts, and the help sheet.
 
-use gpui::{
-    AnyElement, AnyView, App, AppContext, ClickEvent, Context, Corner,
-    CursorStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, anchored, div, point, px,
+use std::{cell::RefCell, collections::HashMap, time::Duration};
+
+use rune::{
+    Cx, Drag, El, Icon, Phase, ScrollSpec, TextStyle, Transition, Tween, Tx,
+    col, el, row, text,
 };
+use rune_kit::{Dialog, DialogMetrics, ScrollBar, ScrollBarStyle};
 
 use crate::{
-    app::{Confirmation, Root, UiAction, View},
-    components::{
-        ButtonTone, ClickHandler, Interaction, action_button, brand, icon,
-        keycap, panel, secondary_button,
+    app::{
+        Confirmation, State as AppState, TOAST_LIFETIME, Toast, ToastKind,
+        UiAction, View, dispatch,
     },
-    theme::{
-        BUTTON_HEIGHT, BUTTON_RADIUS, BUTTON_TEXT_SIZE, MOBILE_NAV_HEIGHT,
-        MOBILE_TOUCH_TARGET, NAV_DIVIDER_WIDTH, Palette, SPACE_BLOCK,
-        SPACE_GROUP, SPACE_INLINE, SPACE_RELATED, SPACE_SECTION, Style, alpha,
-        is_mobile_width, visible_nav_width,
-    },
+    browse,
+    components::{self, ButtonTone},
+    decks, icons, theme,
 };
 
-struct LabelTooltip {
-    text: SharedString,
-    colors: Palette,
+type ProgressCache = RefCell<HashMap<u64, Tween<[f32; 4]>>>;
+
+/// Width of the rail in points, remembered between runs.
+#[derive(Default)]
+pub struct State {
+    pub width: Option<f32>,
+    pub dragging: bool,
+    /// One countdown handle per visible toast, keyed by its sequence number.
+    progress: ProgressCache,
 }
 
-impl Render for LabelTooltip {
-    fn render(
-        &mut self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        div()
-            .px(px(SPACE_GROUP))
-            .py(px(SPACE_INLINE))
-            .rounded(px(8.))
-            .bg(self.colors.mantle)
-            .border_1()
-            .border_color(self.colors.surface0)
-            .text_size(px(12.))
-            .text_color(self.colors.text)
-            .child(self.text.clone())
-    }
-}
-
-fn label_tooltip(
-    label: impl Into<SharedString>,
-    colors: Palette,
-) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let text = label.into();
-    move |_, cx| {
-        cx.new(|_| LabelTooltip {
-            text: text.clone(),
-            colors,
-        })
-        .into()
-    }
-}
-
-impl Root {
-    pub(crate) fn render_nav(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let colors = self.colors();
-        let style = Style::new(colors, self.theme());
-        let active = self.view;
-        let viewport_width = f32::from(window.viewport_size().width);
-        if is_mobile_width(viewport_width) {
-            return self.render_mobile_nav().into_any_element();
-        }
-
-        let nav_width = visible_nav_width(viewport_width, self.nav_width);
-        let auto_compact =
-            viewport_width < crate::theme::NAV_AUTO_COMPACT_WIDTH;
-        let compact = self.nav_compact() || auto_compact;
-        let add_selected = active == View::AddCard;
-        let add_ink = if add_selected {
-            style.ink()
-        } else {
-            colors.subtext
-        };
-        let mut add = if add_selected {
-            Interaction::accent(style)
-        } else {
-            Interaction::tinted(colors, colors.mauve)
-        }
-        .apply(
-            div()
-                .id("nav-add")
-                .flex()
-                .items_center()
-                .gap(px(SPACE_GROUP))
-                .h(px(44.))
-                .px(px(SPACE_RELATED))
-                .rounded(px(12.))
-                .text_size(px(14.))
-                .text_color(add_ink)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .cursor_pointer(),
+impl State {
+    #[must_use]
+    fn width(&self, state: &AppState) -> f32 {
+        theme::nav_width(
+            self.width
+                .or(state.options.ui_state.nav_width)
+                .unwrap_or(theme::NAV_WIDTH),
         )
-        .on_click(self.action_click(UiAction::OpenAdd))
-        .child(icon("icon-plus", 18., add_ink));
-        if compact {
-            add = add
-                .justify_center()
-                .tooltip(label_tooltip("Add card", colors));
-        } else {
-            add = add.child("Add card").child(div().flex_1()).child(keycap(
-                "A",
-                colors,
-                add_selected,
-            ));
-        }
-        if add_selected {
-            add = add.bg(colors.mauve).text_color(style.ink());
-        }
-        let add = add.w_full();
-        let nav = |label: &'static str,
-                   icon_name: &'static str,
-                   key: &'static str,
-                   item: View,
-                   action: UiAction,
-                   enabled: bool| {
-            let selected = enabled && active == item;
-            let ink = if selected {
-                colors.mauve
-            } else if enabled {
-                colors.subtext
-            } else {
-                crate::theme::alpha(colors.subtext, 0.45)
-            };
-            let mut row = div()
-                .id(SharedString::from(format!("nav-{label}")))
-                .flex()
-                .items_center()
-                .gap(px(SPACE_RELATED))
-                .h(px(40.))
-                .px(px(SPACE_RELATED))
-                .rounded(px(10.))
-                .text_size(px(14.))
-                .text_color(ink)
-                .font_weight(gpui::FontWeight::SEMIBOLD);
-            if selected {
-                row = row.bg(alpha(colors.mauve, 0.16));
-            }
-            if enabled {
-                row = Interaction::tinted(colors, colors.mauve)
-                    .apply(row.cursor_pointer())
-                    .on_click(self.action_click(action));
-            }
-            row = row.child(icon(icon_name, 18., ink));
-            if compact {
-                row =
-                    row.justify_center().tooltip(label_tooltip(label, colors));
-            } else {
-                row = row.child(label.to_owned()).child(div().flex_1()).child(
-                    if enabled {
-                        keycap(key, colors, false).into_any_element()
-                    } else {
-                        div()
-                            .text_size(px(10.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(crate::theme::alpha(
-                                colors.subtext,
-                                0.6,
-                            ))
-                            .child("SOON")
-                            .into_any_element()
-                    },
-                );
-            }
-            row
-        };
-        let mut header = div()
-            .flex()
-            .items_center()
-            .gap(px(SPACE_GROUP))
-            .px(px(SPACE_GROUP))
-            .pb(px(SPACE_BLOCK))
-            .child(brand());
-        if compact {
-            header = header.justify_center();
-        } else {
-            header = header.child(
-                div()
-                    .text_size(px(18.))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child("Ranki"),
-            );
-        }
-        div()
-            .w(px(nav_width))
-            .h_full()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .relative()
-            .gap(px(SPACE_GROUP))
-            .bg(colors.crust)
-            .pt(px(SPACE_SECTION))
-            .px(px(SPACE_RELATED))
-            .pb(px(SPACE_SECTION))
-            .child(header)
-            .child(add)
-            .child(div().h(px(SPACE_RELATED)))
-            .child(nav(
-                "Decks",
-                "icon-grid",
-                "D",
-                View::Decks,
-                UiAction::OpenDecks,
-                true,
-            ))
-            .child(nav(
-                "Browse",
-                "icon-book",
-                "B",
-                View::Browse,
-                UiAction::OpenBrowse,
-                true,
-            ))
-            .child(nav(
-                "Statistics",
-                "icon-chart",
-                "T",
-                View::Statistics,
-                UiAction::OpenStatistics,
-                true,
-            ))
-            .child(div().flex_1())
-            .child(nav(
-                "Settings",
-                "icon-settings",
-                ",",
-                View::Settings,
-                UiAction::OpenSettings,
-                true,
-            ))
-            .children((!auto_compact).then(|| self.render_nav_divider(cx)))
-            .into_any_element()
     }
 
-    /// Bottom bar used at phone widths. Each tab keeps a 44px touch target.
-    fn render_mobile_nav(&mut self) -> impl IntoElement {
-        let colors = self.colors();
-        let active = self.view;
-        let tab = |label: &'static str,
-                   icon_name: &'static str,
-                   item: View,
-                   action: UiAction| {
-            let selected = active == item;
-            let ink = if selected {
+    #[must_use]
+    fn compact(&self, state: &AppState) -> bool {
+        state.width < theme::NAV_AUTO_COMPACT_WIDTH
+            || self.width(state) < theme::NAV_COMPACT_WIDTH
+    }
+
+    pub fn rail(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
+        let colors = state.colors();
+        let width = theme::visible_nav_width(state.width, self.width(state));
+        let compact = self.compact(state);
+        let auto_compact = state.width < theme::NAV_AUTO_COMPACT_WIDTH;
+        let mut rail = col()
+            .key("nav-rail")
+            .w(width)
+            .h_full()
+            .gap(theme::SPACE_GROUP)
+            .fill(colors.crust)
+            .pt(theme::SPACE_SECTION)
+            .px(theme::SPACE_RELATED)
+            .pb(theme::SPACE_SECTION)
+            .child(rail_header(compact, colors))
+            .child(add_entry(state, compact))
+            .child(el().h(theme::SPACE_RELATED));
+
+        for item in NAV_ITEMS {
+            rail = rail.child(rail_item(state, item, compact));
+        }
+
+        rail = rail.child(el().grow(1.0).min_h(0.0)).child(rail_item(
+            state,
+            RailItem {
+                label: "Settings",
+                glyph: &icons::SETTINGS,
+                key: ",",
+                view: View::Settings,
+                action: UiAction::OpenSettings,
+            },
+            compact,
+        ));
+
+        if auto_compact {
+            rail
+        } else {
+            rail.child(self.divider(colors))
+        }
+    }
+
+    #[expect(
+        clippy::unused_self,
+        reason = "the nav module contract owns this method"
+    )]
+    pub fn bottom_bar(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
+        let colors = state.colors();
+        let mut bar = row()
+            .key("mobile-nav")
+            .w_full()
+            .h(theme::MOBILE_NAV_HEIGHT)
+            .items_center()
+            .gap(theme::SPACE_INLINE)
+            .px(theme::SPACE_INLINE)
+            .fill(colors.crust)
+            .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0);
+        for item in TABS {
+            bar = bar.child(tab(state, item));
+        }
+        bar
+    }
+
+    fn divider(&self, colors: theme::Palette) -> El {
+        el().key("nav-divider")
+            .pin(None, Some(0.0), Some(0.0), None)
+            .w(theme::NAV_DIVIDER_WIDTH)
+            .h_full()
+            .fill(if self.dragging {
                 colors.mauve
             } else {
-                colors.subtext
-            };
-            let mut button = div()
-                .id(SharedString::from(format!("nav-{label}")))
-                .debug_selector(move || format!("nav-{label}"))
-                .flex()
-                .flex_1()
-                .min_w(px(MOBILE_TOUCH_TARGET))
-                .h(px(MOBILE_TOUCH_TARGET))
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(SPACE_INLINE))
-                .rounded(px(10.))
-                .text_size(px(10.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(ink)
-                .cursor_pointer();
-            if selected {
-                button = button.bg(alpha(colors.mauve, 0.16));
-            }
-            Interaction::tinted(colors, colors.mauve)
-                .apply(button)
-                .on_click(self.action_click(action))
-                .child(icon(icon_name, 20., ink))
-                .child(label)
-        };
-        div()
-            .id("mobile-nav")
-            .debug_selector(|| String::from("mobile-nav"))
-            .absolute()
-            .bottom(px(0.))
-            .left(px(0.))
-            .right(px(0.))
-            .h(px(MOBILE_NAV_HEIGHT))
-            .flex()
-            .items_center()
-            .gap(px(SPACE_INLINE))
-            .px(px(SPACE_INLINE))
-            .bg(colors.crust)
-            .border_t_1()
-            .border_color(colors.surface0)
-            .children([
-                tab("Decks", "icon-grid", View::Decks, UiAction::OpenDecks),
-                tab("Browse", "icon-book", View::Browse, UiAction::OpenBrowse),
-                tab("Add", "icon-plus", View::AddCard, UiAction::OpenAdd),
-                tab(
-                    "Statistics",
-                    "icon-chart",
-                    View::Statistics,
-                    UiAction::OpenStatistics,
-                ),
-                tab(
-                    "Settings",
-                    "icon-settings",
-                    View::Settings,
-                    UiAction::OpenSettings,
-                ),
-            ])
-    }
-
-    /// Grab strip on the rail's edge, drawn over the last few pixels.
-    fn render_nav_divider(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = self.colors();
-        let mut bar = div()
-            .id("nav-divider")
-            .debug_selector(|| String::from("nav-divider"))
-            .absolute()
-            .top(px(0.))
-            .right(px(0.))
-            .w(px(NAV_DIVIDER_WIDTH))
-            .h_full()
-            .cursor(CursorStyle::ResizeColumn);
-        if self.nav_drag.is_some() {
-            bar = bar.bg(colors.mauve);
-        }
-        bar.hover(move |style| style.bg(alpha(colors.mauve, 0.6)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.start_nav_drag(event, cx);
-                }),
-            )
-    }
-
-    pub(crate) fn render_overlay(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let viewport_width = f32::from(window.viewport_size().width);
-        let viewport_height = f32::from(window.viewport_size().height);
-        let modal_width = (viewport_width - 32.0).clamp(0.0, 420.0);
-        let nav_width = visible_nav_width(viewport_width, self.nav_width);
-        if self.help_open && !self.dialog_focus.contains_focused(window, cx) {
-            let focus = self.dialog_focus.clone();
-            cx.defer_in(window, move |root, window, _| {
-                if root.help_open {
-                    window.focus(&focus);
-                }
-            });
-        }
-        let colors = self.colors();
-        let theme = self.theme();
-        let style = Style::new(colors, theme);
-        let mut layers: Vec<AnyElement> = Vec::new();
-        let mut bars = self.active_scrollbars(window);
-        let deck_picker_bar = bars
-            .iter()
-            .position(|(id, _)| *id == "deck-picker")
-            .map(|index| bars.remove(index));
-        for (id, handle) in bars {
-            if let Some(scrollbar) = self.render_scrollbar(id, handle, cx) {
-                layers.push(scrollbar);
-            }
-        }
-        if self.external_change {
-            let refresh = self.action_click(UiAction::Reload);
-            layers.push(
-                div()
-                    .absolute()
-                    .top(px(16.))
-                    .left(px(nav_width + 32.))
-                    .right(px(32.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(SPACE_BLOCK))
-                    .px(px(SPACE_BLOCK))
-                    .py(px(SPACE_RELATED))
-                    .rounded(px(14.))
-                    .bg(crate::theme::alpha(colors.red, 0.16))
-                    .border_1()
-                    .border_color(crate::theme::alpha(colors.red, 0.5))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(SPACE_GROUP))
-                            .child(icon("icon-bell", 18., colors.red))
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(colors.text)
-                                    .child(
-                                        "Collection changed outside Ranki. Refresh before reviewing.",
-                                    ),
-                            ),
-                    )
-                    .child(
-                        Interaction::accent(style)
-                            .apply(
-                                div()
-                                    .id("external-refresh")
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(SPACE_GROUP))
-                                    .h(px(36.))
-                                    .px(px(SPACE_RELATED))
-                                    .rounded(px(10.))
-                                    .bg(colors.mauve)
-                                    .text_color(style.ink())
-                                    .cursor_pointer(),
-                            )
-                            .on_click(refresh)
-                            .child("Refresh")
-                            .child(keycap("F5", colors, true)),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if self.view == View::Decks
-            && let Some(menu) = self.deck_menu
-            && self
-                .visible_deck_rows(cx)
-                .iter()
-                .any(|row| row.id == Some(menu.id))
-            && let Some(deck) =
-                self.decks.iter().find(|deck| deck.id == menu.id).cloned()
-        {
-            let rename_deck = deck.clone();
-            let export_deck = deck.clone();
-            let options_deck = deck.clone();
-            let remove_deck = deck;
-            layers.push(
-                anchored()
-                    .anchor(Corner::TopRight)
-                    .snap_to_window_with_margin(px(16.))
-                    .position(menu.anchor)
-                    .offset(point(px(15.), px(19.)))
-                    .child(
-                        div()
-                            .id("deck-actions-menu")
-                            .debug_selector(|| "deck-actions-menu".to_owned())
-                            .occlude()
-                            .on_mouse_down_out(cx.listener(
-                                move |this,
-                                      event: &gpui::MouseDownEvent,
-                                      _,
-                                      cx| {
-                                    this.deck_menu = None;
-                                    this.deck_menu_dismissed_press =
-                                        Some(event.clone());
-                                    cx.notify();
-                                },
-                            ))
-                            .flex_col()
-                            .w(px(160.))
-                            .gap(px(SPACE_INLINE))
-                            .p(px(SPACE_GROUP))
-                            .rounded(px(12.))
-                            .bg(colors.mantle)
-                            .border_1()
-                            .border_color(colors.surface1)
-                            .child(
-                                Interaction::surface(colors)
-                                    .apply(
-                                        div()
-                                            .id("decks-options")
-                                            .debug_selector(|| {
-                                                "decks-options".to_owned()
-                                            })
-                                            .w_full()
-                                            .px(px(SPACE_RELATED))
-                                            .py(px(SPACE_GROUP))
-                                            .rounded(px(8.))
-                                            .cursor_pointer(),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this,
-                                              _: &ClickEvent,
-                                              window,
-                                              cx| {
-                                            this.deck_menu = None;
-                                            this.open_deck_options(
-                                                options_deck.id,
-                                                window,
-                                                cx,
-                                            );
-                                        },
-                                    ))
-                                    .text_size(px(13.))
-                                    .child("Options"),
-                            )
-                            .child(
-                                Interaction::surface(colors)
-                                    .apply(
-                                        div()
-                                            .id("decks-rename")
-                                            .debug_selector(|| {
-                                                "decks-rename".to_owned()
-                                            })
-                                            .w_full()
-                                            .px(px(SPACE_RELATED))
-                                            .py(px(SPACE_GROUP))
-                                            .rounded(px(8.))
-                                            .cursor_pointer(),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this,
-                                              _: &ClickEvent,
-                                              window,
-                                              cx| {
-                                            this.deck_menu = None;
-                                            this.start_rename(
-                                                &rename_deck,
-                                                window,
-                                                cx,
-                                            );
-                                        },
-                                    ))
-                                    .text_size(px(13.))
-                                    .child("Rename"),
-                            )
-                            .child(
-                                Interaction::surface(colors)
-                                    .apply(
-                                        div()
-                                            .id("decks-export")
-                                            .debug_selector(|| {
-                                                "decks-export".to_owned()
-                                            })
-                                            .w_full()
-                                            .px(px(SPACE_RELATED))
-                                            .py(px(SPACE_GROUP))
-                                            .rounded(px(8.))
-                                            .cursor_pointer(),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _: &ClickEvent, _, cx| {
-                                            this.deck_menu = None;
-                                            this.export_deck(&export_deck, cx);
-                                        },
-                                    ))
-                                    .text_size(px(13.))
-                                    .child("Export .apkg"),
-                            )
-                            .child(
-                                Interaction::danger(colors)
-                                    .apply(
-                                        div()
-                                            .id("decks-remove")
-                                            .debug_selector(|| {
-                                                "decks-remove".to_owned()
-                                            })
-                                            .w_full()
-                                            .px(px(SPACE_RELATED))
-                                            .py(px(SPACE_GROUP))
-                                            .rounded(px(8.))
-                                            .cursor_pointer()
-                                            .text_color(colors.red),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _: &ClickEvent, window, cx| {
-                                            this.deck_menu = None;
-                                            this.confirmation = Some(
-                                                Confirmation::RemoveDeck {
-                                                    id: remove_deck.id,
-                                                    name: remove_deck
-                                                        .name
-                                                        .clone(),
-                                                },
-                                            );
-                                            cx.notify();
-                                            window.focus(&this.dialog_focus);
-                                        },
-                                    ))
-                                    .text_size(px(13.))
-                                    .child("Remove"),
-                            ),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if self.view == View::Browse
-            && let Some(menu) = self.card_menu
-            && let Some(row) = self.browse.rows.get(&menu.id)
-        {
-            let card_id = menu.id;
-            let front = crate::browser_view::preview_line(&row.front);
-            layers.push(
-                anchored()
-                    .anchor(Corner::TopRight)
-                    .snap_to_window_with_margin(px(16.))
-                    .position(menu.anchor)
-                    .offset(point(px(15.), px(19.)))
-                    .child(
-                        div()
-                            .id("card-actions-menu")
-                            .debug_selector(|| "card-actions-menu".to_owned())
-                            .occlude()
-                            .on_mouse_down_out(cx.listener(
-                                move |this,
-                                      event: &gpui::MouseDownEvent,
-                                      _,
-                                      cx| {
-                                    this.card_menu = None;
-                                    this.card_menu_dismissed_press =
-                                        Some(event.clone());
-                                    cx.notify();
-                                },
-                            ))
-                            .flex_col()
-                            .w(px(160.))
-                            .gap(px(SPACE_INLINE))
-                            .p(px(SPACE_GROUP))
-                            .rounded(px(12.))
-                            .bg(colors.mantle)
-                            .border_1()
-                            .border_color(colors.surface1)
-                            .child(
-                                Interaction::surface(colors)
-                                    .apply(
-                                        div()
-                                            .id("browse-edit")
-                                            .w_full()
-                                            .px(px(SPACE_RELATED))
-                                            .py(px(SPACE_GROUP))
-                                            .rounded(px(8.))
-                                            .cursor_pointer(),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this,
-                                              _: &ClickEvent,
-                                              window,
-                                              cx| {
-                                            this.card_menu = None;
-                                            this.start_card_edit(
-                                                card_id, window, cx,
-                                            );
-                                        },
-                                    ))
-                                    .text_size(px(13.))
-                                    .child("Edit"),
-                            )
-                            .child(
-                                Interaction::danger(colors)
-                                    .apply(
-                                        div()
-                                            .id("browse-remove")
-                                            .w_full()
-                                            .px(px(SPACE_RELATED))
-                                            .py(px(SPACE_GROUP))
-                                            .rounded(px(8.))
-                                            .cursor_pointer()
-                                            .text_color(colors.red),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this,
-                                              _: &ClickEvent,
-                                              window,
-                                              cx| {
-                                            this.card_menu = None;
-                                            this.confirmation = Some(
-                                                Confirmation::RemoveCard {
-                                                    id: card_id,
-                                                    front: front.clone(),
-                                                },
-                                            );
-                                            cx.notify();
-                                            window.focus(&this.dialog_focus);
-                                        },
-                                    ))
-                                    .text_size(px(13.))
-                                    .child("Remove"),
-                            ),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if self.view == View::AddCard && self.add.deck_picker {
-            layers.push(
-                anchored()
-                    .anchor(Corner::TopLeft)
-                    .snap_to_window_with_margin(px(16.))
-                    .position(self.add.deck_picker_anchor)
-                    .offset(point(px(0.), px(SPACE_BLOCK + SPACE_INLINE)))
-                    .child(self.render_deck_picker(colors, window, cx))
-                    .into_any_element(),
-            );
-        }
-        if self.view == View::AddCard && self.add.color_picker.is_some() {
-            let anchor = self
-                .add
-                .color_picker
-                .as_ref()
-                .map_or(point(px(0.), px(0.)), |picker| picker.anchor);
-            layers.push(
-                anchored()
-                    .anchor(Corner::TopLeft)
-                    .snap_to_window_with_margin(px(16.))
-                    .position(anchor)
-                    .offset(point(px(0.), px(SPACE_BLOCK + SPACE_INLINE)))
-                    .child(self.render_color_picker(cx))
-                    .into_any_element(),
-            );
-        }
-        if let Some((id, handle)) = deck_picker_bar
-            && let Some(scrollbar) = self.render_scrollbar(id, handle, cx)
-        {
-            layers.push(scrollbar);
-        }
-        if self.create_modal {
-            let cancel = cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.cancel_create(window, cx);
-            });
-            let create_error = self.create_error.clone();
-            layers.push(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(crate::theme::alpha(colors.crust, 0.7))
-                    .occlude()
-                    .id("create-deck-backdrop")
-                    .on_click(cx.listener(
-                        |this, _: &ClickEvent, window, cx| {
-                            this.cancel_create(window, cx);
-                        },
-                    ))
-                    .key_context("ranki_dialog")
-                    .track_focus(&self.dialog_focus)
-                    .on_action(cx.listener(
-                        |this, _: &crate::app::ConfirmDialog, window, cx| {
-                            this.dispatch(UiAction::Confirm, window, cx);
-                        },
-                    ))
-                    .on_action(cx.listener(
-                        |this, _: &crate::app::CancelDialog, window, cx| {
-                            this.dispatch(UiAction::CancelDialog, window, cx);
-                        },
-                    ))
-                    .child(
-                        div()
-                            .w(px(modal_width))
-                            .min_w(px(0.))
-                            .id("create-deck-modal")
-                            .flex()
-                            .flex_col()
-                            .gap(px(16.))
-                            .p(px(24.))
-                            .rounded(px(24.))
-                            .bg(colors.mantle)
-                            .border_1()
-                            .border_color(colors.surface0)
-                            .occlude()
-                            .on_click(|_, _, cx| cx.stop_propagation())
-                            .child(
-                                div()
-                                    .text_size(px(20.))
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .child("Create deck"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(14.))
-                                    .text_color(colors.subtext)
-                                    .child("Name the new deck."),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .h(px(44.))
-                                    .px(px(14.))
-                                    .rounded(px(12.))
-                                    .bg(colors.surface0)
-                                    .border_1()
-                                    .border_color(if create_error.is_some() {
-                                        colors.red
-                                    } else {
-                                        colors.mauve
-                                    })
-                                    .text_size(px(14.))
-                                    .text_color(colors.text)
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(0.))
-                                            .child(self.create_field.clone()),
-                                    ),
-                            )
-                            .children(create_error.map(|message| {
-                                div()
-                                    .flex()
-                                    .items_start()
-                                    .gap(px(SPACE_INLINE))
-                                    .text_size(px(13.))
-                                    .text_color(colors.red)
-                                    .child(icon("icon-bell", 14., colors.red))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(0.))
-                                            .child(message),
-                                    )
-                            }))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .justify_end()
-                                    .gap(px(SPACE_GROUP))
-                                    .child(secondary_button(
-                                        "Cancel",
-                                        colors,
-                                        Box::new(cancel),
-                                    ))
-                                    .child(action(
-                                        "create-deck-primary",
-                                        "Create",
-                                        ButtonTone::Primary,
-                                        style,
-                                        UiAction::SubmitDeck,
-                                        cx,
-                                    )),
-                            ),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if self.deck_options.is_some() {
-            layers
-                .push(self.render_deck_options(window, cx).into_any_element());
-        }
-        if let Some(confirmation) = self.confirmation.clone() {
-            let (title, detail, accept, tone) = match confirmation {
-                Confirmation::RemoveCard { front, .. } => (
-                    "Remove card?",
-                    format!("{front} will be deleted with its review history."),
-                    "Remove card",
-                    ButtonTone::Danger,
-                ),
-                Confirmation::RemoveDeck { name, .. } => (
-                    "Remove deck?",
-                    format!("{name} and every card below it will be deleted."),
-                    "Remove deck",
-                    ButtonTone::Danger,
-                ),
-                Confirmation::Reload => (
-                    "Reload collection?",
-                    String::from(
-                        "This ends the current review session and loads the latest collection.",
-                    ),
-                    "Reload",
-                    ButtonTone::Primary,
-                ),
-            };
-            let cancel = self.action_click(UiAction::CancelDialog);
-            layers.push(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(crate::theme::alpha(colors.crust, 0.7))
-                    .occlude()
-                    .key_context("ranki_dialog")
-                    .track_focus(&self.dialog_focus)
-                    .on_action(cx.listener(
-                        |this, _: &crate::app::ConfirmDialog, window, cx| {
-                            this.dispatch(UiAction::Confirm, window, cx);
-                        },
-                    ))
-                    .on_action(cx.listener(
-                        |this, _: &crate::app::CancelDialog, window, cx| {
-                            this.dispatch(UiAction::CancelDialog, window, cx);
-                        },
-                    ))
-                    .child(
-                        panel(colors)
-                            .w(px(modal_width))
-                            .min_w(px(0.))
-                            .child(
-                                div()
-                                    .text_size(px(20.))
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .min_w(px(0.))
-                                    .text_size(px(14.))
-                                    .text_color(colors.subtext)
-                                    .child(detail),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .justify_end()
-                                    .gap(px(SPACE_GROUP))
-                                    .child(secondary_button(
-                                        "Cancel", colors, cancel,
-                                    ))
-                                    .child(action(
-                                        "confirm-primary",
-                                        accept,
-                                        tone,
-                                        style,
-                                        UiAction::Confirm,
-                                        cx,
-                                    )),
-                            ),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if self.help_open {
-            let close = self.action_click(UiAction::ToggleHelp);
-            let help_width = (viewport_width - 32.0).clamp(0.0, 300.0);
-            let help_height = (viewport_height - 32.0).max(0.0);
-            let grade_keys = [
-                ranki_model::Rating::Again,
-                ranki_model::Rating::Hard,
-                ranki_model::Rating::Good,
-                ranki_model::Rating::Easy,
-            ]
-            .into_iter()
-            .map(|rating| {
-                crate::app::display_answer_key(
-                    self.options.study.answer_key(rating),
-                )
+                theme::alpha(colors.text, 0.0)
             })
-            .filter(|key| !key.is_empty())
-            .collect::<Vec<_>>()
-            .join(" / ");
-            layers.push(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(crate::theme::alpha(colors.crust, 0.7))
-                    .occlude()
-                    .id("help-backdrop")
-                    .debug_selector(|| "help-backdrop".to_owned())
-                    .key_context("ranki_dialog")
-                    .on_action(cx.listener(
-                        |this, _: &crate::app::CancelDialog, window, cx| {
-                            if this.help_open {
-                                this.help_open = false;
-                                let focus = this.focus.clone();
-                                window.focus(&focus);
-                                cx.defer_in(window, move |_, window, _| {
-                                    window.focus(&focus);
-                                });
-                                cx.notify();
-                            }
-                        },
-                    ))
-                    .on_action(cx.listener(
-                        |this, _: &crate::app::ConfirmDialog, window, cx| {
-                            if this.help_open {
-                                this.help_open = false;
-                                let focus = this.focus.clone();
-                                window.focus(&focus);
-                                cx.defer_in(window, move |_, window, _| {
-                                    window.focus(&focus);
-                                });
-                                cx.notify();
-                            }
-                        },
-                    ))
-                    .child(
-                        div()
-                            .id("help-modal")
-                            .w(px(help_width))
-                            .max_h(px(help_height))
-                            .flex()
-                            .flex_col()
-                            .gap(px(SPACE_INLINE))
-                            .p(px(SPACE_RELATED))
-                            .rounded(px(18.))
-                            .bg(colors.mantle)
-                            .border_1()
-                            .border_color(colors.surface0)
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(px(14.))
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .child("Keyboard"),
-                            )
-                            .child(
-                                div()
-                                    .id("help-rows")
-                                    .flex_1()
-                                    .min_h(px(0.))
-                                    .overflow_scroll()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(SPACE_INLINE))
-                                    .child(help_row(
-                                        "Space",
-                                        "Reveal / Good",
-                                        colors,
-                                    ))
-                                    .child(help_row(
-                                        grade_keys,
-                                        "Grade card",
-                                        colors,
-                                    ))
-                                    .child(help_row(
-                                        "Ctrl Z",
-                                        "Undo last grade",
-                                        colors,
-                                    ))
-                                    .child(help_row("R", "Flip card", colors))
-                                    .child(help_row("S", "Study again", colors))
-                                    .child(help_row(
-                                        "Esc",
-                                        "End session",
-                                        colors,
-                                    ))
-                                    .child(help_row("B", "Browse", colors))
-                                    .child(help_row(",", "Settings", colors))
-                                    .child(help_row("N", "Next deck", colors))
-                                    .child(help_row(
-                                        "F5",
-                                        "Reload collection",
-                                        colors,
-                                    ))
-                                    .child(help_row(
-                                        "A / D",
-                                        "Add card / Decks",
-                                        colors,
-                                    ))
-                                    .child(help_row("T", "Statistics", colors))
-                                    .child(help_row(
-                                        "Ctrl/Cmd Enter",
-                                        "Save note",
-                                        colors,
-                                    ))
-                                    .child(help_row(
-                                        "Tab",
-                                        "Next control",
-                                        colors,
-                                    ))
-                                    .child(help_row(
-                                        "Shift Tab",
-                                        "Previous control",
-                                        colors,
-                                    ))
-                                    .child(help_row("?", "This sheet", colors)),
-                            )
-                            .child(
-                                div().flex().flex_none().justify_end().child(
-                                    Interaction::surface(colors)
-                                        .apply(
-                                            div()
-                                                .id("help-close")
-                                                .debug_selector(|| {
-                                                    "help-close".to_owned()
-                                                })
-                                                .track_focus(&self.dialog_focus)
-                                                .focusable()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .h(px(BUTTON_HEIGHT))
-                                                .px(px(SPACE_RELATED))
-                                                .rounded(px(BUTTON_RADIUS))
-                                                .bg(colors.surface0)
-                                                .border_1()
-                                                .border_color(colors.surface1)
-                                                .text_size(px(BUTTON_TEXT_SIZE))
-                                                .font_weight(
-                                                    gpui::FontWeight::SEMIBOLD,
-                                                )
-                                                .cursor_pointer(),
-                                        )
-                                        .on_click(close)
-                                        .child("Close"),
-                                ),
-                            ),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if self.scrollbar_drag.is_some() {
-            layers.push(
-                div()
-                    .id("scrollbar-drag-catcher")
-                    .debug_selector(|| String::from("scrollbar-drag-catcher"))
-                    .absolute()
-                    .inset_0()
-                    .on_mouse_move(cx.listener(
-                        |this: &mut Self, event: &MouseMoveEvent, window, _| {
-                            this.drag_scrollbar(
-                                f32::from(event.position.y),
-                                window,
-                            );
-                        },
-                    ))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this: &mut Self, _, _, cx| {
-                            this.end_scrollbar_drag(cx);
-                        }),
-                    )
-                    .on_mouse_up_out(
-                        MouseButton::Left,
-                        cx.listener(|this: &mut Self, _, _, cx| {
-                            this.end_scrollbar_drag(cx);
-                        }),
-                    )
-                    .into_any_element(),
-            );
-        }
-        let toasts = self.live_toasts();
-        if !toasts.is_empty() {
-            const TOAST_DEBUG_IDS: [&str; 4] = [
-                "toast-card-0",
-                "toast-card-1",
-                "toast-card-2",
-                "toast-card-3",
-            ];
-            let toast_width = (viewport_width - 32.0).clamp(0.0, 320.0);
-            let bottom = if is_mobile_width(viewport_width) {
-                MOBILE_NAV_HEIGHT + 16.0
-            } else {
-                16.0
-            };
-            let progress_ms = self.motion_ms(
-                u64::try_from(crate::app::TOAST_LIFETIME.as_millis())
-                    .unwrap_or(5_000),
-            );
-            let expanded = self.toast_stack_expanded;
-            let count = toasts.len();
-            let heights: Vec<f32> = toasts
-                .iter()
-                .map(|toast| Self::toast_height(&toast.text, toast_width))
-                .collect();
-            let mut offsets = vec![0.0; count];
-            let mut used_height = 0.0;
-            for depth in 1..count {
-                used_height += heights[count - depth];
-                let index = count - 1 - depth;
-                offsets[index] = if expanded {
-                    used_height + 12.0 * depth as f32
-                } else {
-                    let front_bottom = offsets[index + 1] + heights[index + 1];
-                    let peek = (front_bottom + 12.0 - heights[index]).max(0.0);
-                    (used_height * 0.2).max(peek)
-                };
-            }
-            let stack_height = offsets
-                .iter()
-                .zip(heights.iter())
-                .map(|(offset, height)| offset + height)
-                .fold(0.0, f32::max);
-            let cards: Vec<AnyElement> = toasts
-                .into_iter()
-                .enumerate()
-                .map(|(index, toast)| {
-                    let offset = offsets[index];
-                    let height = heights[index];
-                    let width = (toast_width
-                        - 6.0 * (count - 1 - index) as f32)
-                        .max(0.0);
-                    let (hue, icon_name) = match toast.kind {
-                        crate::app::ToastKind::Success => {
-                            (colors.green, "icon-check")
-                        }
-                        crate::app::ToastKind::Warning => {
-                            (colors.peach, "icon-warning")
-                        }
-                        crate::app::ToastKind::Error => {
-                            (colors.red, "icon-error")
-                        }
-                    };
-                    let seq = toast.seq;
-                    let key = usize::try_from(seq).unwrap_or(0);
-                    let debug_id = TOAST_DEBUG_IDS[index.min(3)];
-                    let dismiss_id =
-                        SharedString::from(format!("toast-dismiss-{seq}"));
-                    let dismiss =
-                        cx.listener(move |root, _: &ClickEvent, _, cx| {
-                            root.clear_toast_if(Some(seq));
-                            cx.notify();
-                        });
-                    let progress_width = (width - 22.0).max(0.0);
-                    let progress = if progress_ms == 0 {
-                        div()
-                            .h_full()
-                            .rounded_b(px(3.))
-                            .w(px(progress_width))
-                            .bg(hue)
-                            .debug_selector(|| String::from("toast-progress"))
-                            .into_any_element()
-                    } else {
-                        use gpui::AnimationExt as _;
-                        div()
-                            .h_full()
-                            .rounded_b(px(3.))
-                            .bg(hue)
-                            .debug_selector(|| String::from("toast-progress"))
-                            .with_animation(
-                                ("toast-progress", key),
-                                gpui::Animation::new(
-                                    std::time::Duration::from_millis(
-                                        progress_ms,
-                                    ),
-                                ),
-                                move |fill, delta| {
-                                    fill.w(px(progress_width * (1.0 - delta)))
-                                },
-                            )
-                            .into_any_element()
-                    };
-                    let body = div()
-                        .w_full()
-                        .h(px(height))
-                        .flex()
-                        .flex_col()
-                        .rounded(px(10.))
-                        .overflow_hidden()
-                        .bg(colors.surface0)
-                        .border_1()
-                        .border_color(colors.surface1)
-                        .debug_selector(move || debug_id.to_owned())
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .w_full()
-                                .items_center()
-                                .gap(px(10.))
-                                .px(px(14.))
-                                .py(px(12.))
-                                .child(icon(icon_name, 20., hue))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .text_size(px(13.))
-                                        .line_height(px(18.))
-                                        .text_color(colors.text)
-                                        .child(toast.text.clone()),
-                                )
-                                .child(
-                                    Interaction::surface(colors)
-                                        .apply(
-                                            div()
-                                                .id(dismiss_id)
-                                                .flex()
-                                                .flex_none()
-                                                .items_center()
-                                                .justify_center()
-                                                .w(px(22.))
-                                                .h(px(22.))
-                                                .rounded(px(6.))
-                                                .cursor_pointer(),
-                                        )
-                                        .on_click(dismiss)
-                                        .tooltip(label_tooltip(
-                                            "Dismiss", colors,
-                                        ))
-                                        .child(icon(
-                                            "icon-x",
-                                            14.,
-                                            colors.subtext,
-                                        )),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .bottom(px(0.))
-                                .left(px(11.))
-                                .right(px(11.))
-                                .h(px(3.))
-                                .rounded_b(px(3.))
-                                .bg(crate::theme::alpha(hue, 0.18))
-                                .child(progress),
-                        );
-                    div()
-                        .absolute()
-                        .bottom(px(offset))
-                        .right(px(0.))
-                        .w(px(width))
-                        .child(crate::components::fade_in(
-                            body,
-                            ("toast", key),
-                            self.motion_ms(crate::theme::MOTION_QUICK_MS),
-                        ))
-                        .into_any_element()
-                })
-                .collect();
-            let stack = div()
-                .absolute()
-                .bottom(px(bottom))
-                .right(px(16.))
-                .w(px(toast_width))
-                .h(px(stack_height))
-                .id("toast-stack");
-            let stack =
-                stack.on_hover(cx.listener(|root, hovered: &bool, _, cx| {
-                    if root.toast_stack_expanded != *hovered {
-                        root.toast_stack_expanded = *hovered;
-                        cx.notify();
-                    }
-                }));
-            layers.push(stack.children(cards).into_any_element());
-        }
-
-        layers
-    }
-
-    /// Estimated card height from wrapped message text. The icon, close
-    /// button, and padding leave about 230px for text at the default width.
-    fn toast_height(text: &str, width: f32) -> f32 {
-        let text_width = (width - 90.0).max(1.0);
-        let per_line = if text_width >= 220.0 {
-            40
-        } else if text_width >= 160.0 {
-            30
-        } else {
-            20
-        };
-        let lines = text.chars().count().div_ceil(per_line);
-        let total = lines.saturating_mul(18).saturating_add(24);
-        let pixels = f32::from(u16::try_from(total).unwrap_or(u16::MAX));
-        pixels.max(64.0)
-    }
-
-    pub(crate) fn action_click(&self, action: UiAction) -> ClickHandler {
-        let focus = self.focus.clone();
-        Box::new(move |_event: &ClickEvent, window: &mut Window, cx| {
-            window.focus(&focus);
-            crate::app::dispatch_app_action(window, cx, action.clone());
-        })
+            .hover_fill(theme::alpha(colors.mauve, 0.6))
+            .cursor(rune::Cursor::ResizeColumn)
+            .role("separator")
+            .label("Resize navigation")
+            .on_drag(drag_nav)
     }
 }
 
-fn action(
-    id: &'static str,
+fn drag_nav(state: &mut AppState, drag: &mut Drag, _tx: &mut Tx) {
+    match drag.phase {
+        Phase::Down => {
+            drag.data = state.nav.width(state);
+            state.nav.dragging = true;
+        }
+        Phase::Move => set_nav_width(state, drag.data + drag.dx),
+        Phase::Up => end_nav_drag(state, drag),
+    }
+}
+
+const fn set_nav_width(state: &mut AppState, requested: f32) {
+    let width = theme::nav_width(requested);
+    state.nav.width = Some(width);
+    state.options.ui_state.nav_width = Some(width);
+}
+
+fn end_nav_drag(state: &mut AppState, drag: &Drag) {
+    state.nav.dragging = false;
+    if drag.cancelled() {
+        set_nav_width(state, drag.data);
+    } else {
+        state.persist_ui();
+    }
+}
+
+struct RailItem {
     label: &'static str,
-    tone: ButtonTone,
-    style: Style,
+    glyph: &'static Icon,
+    key: &'static str,
+    view: View,
     action: UiAction,
-    cx: &Context<Root>,
-) -> impl IntoElement {
-    action_button(
-        id,
-        label,
-        tone,
-        style,
-        Box::new(cx.listener(move |_, _: &ClickEvent, window, cx| {
-            crate::app::dispatch_app_action(window, cx, action.clone());
-        })),
-    )
 }
+
+const NAV_ITEMS: [RailItem; 3] = [
+    RailItem {
+        label: "Decks",
+        glyph: &icons::GRID,
+        key: "D",
+        view: View::Decks,
+        action: UiAction::OpenDecks,
+    },
+    RailItem {
+        label: "Browse",
+        glyph: &icons::BOOK,
+        key: "B",
+        view: View::Browse,
+        action: UiAction::OpenBrowse,
+    },
+    RailItem {
+        label: "Statistics",
+        glyph: &icons::CHART,
+        key: "T",
+        view: View::Statistics,
+        action: UiAction::OpenStatistics,
+    },
+];
+
+struct TabItem {
+    label: &'static str,
+    glyph: &'static Icon,
+    view: View,
+    action: UiAction,
+}
+
+const TABS: [TabItem; 5] = [
+    TabItem {
+        label: "Decks",
+        glyph: &icons::GRID,
+        view: View::Decks,
+        action: UiAction::OpenDecks,
+    },
+    TabItem {
+        label: "Browse",
+        glyph: &icons::BOOK,
+        view: View::Browse,
+        action: UiAction::OpenBrowse,
+    },
+    TabItem {
+        label: "Add",
+        glyph: &icons::PLUS,
+        view: View::AddCard,
+        action: UiAction::OpenAdd,
+    },
+    TabItem {
+        label: "Statistics",
+        glyph: &icons::CHART,
+        view: View::Statistics,
+        action: UiAction::OpenStatistics,
+    },
+    TabItem {
+        label: "Settings",
+        glyph: &icons::SETTINGS,
+        view: View::Settings,
+        action: UiAction::OpenSettings,
+    },
+];
+
+fn rail_header(compact: bool, colors: theme::Palette) -> El {
+    let mark_size = theme::BUTTON_HEIGHT + theme::SPACE_INLINE;
+    let mark = row()
+        .w(mark_size)
+        .h(mark_size)
+        .mb(theme::SPACE_INLINE)
+        .items_center()
+        .justify_center();
+    let header = row()
+        .px(theme::SPACE_GROUP)
+        .pb(theme::SPACE_BLOCK)
+        .gap(theme::SPACE_GROUP)
+        .items_center();
+    if compact {
+        header.justify_center().help("Ranki").child(
+            mark.child(components::icon(&icons::LAYERS, 24.0, colors.text)),
+        )
+    } else {
+        header.child(mark).child(
+            text("Ranki")
+                .font(TextStyle::new(18.0, 700.0))
+                .color(colors.text),
+        )
+    }
+}
+
+fn add_entry(state: &AppState, compact: bool) -> El {
+    let colors = state.colors();
+    let theme_kind = state.theme();
+    let active = state.view == View::AddCard;
+    let ink = if active {
+        theme::accent_ink(theme_kind)
+    } else {
+        colors.subtext
+    };
+    let fill = if active {
+        colors.mauve
+    } else {
+        theme::alpha(colors.text, 0.0)
+    };
+    let hover = if active {
+        theme::accent_hover(theme_kind)
+    } else {
+        colors.surface0
+    };
+    let press = if active {
+        theme::accent_press(theme_kind)
+    } else {
+        colors.surface1
+    };
+    let mut entry = row()
+        .key("nav-add")
+        .h(44.0)
+        .w_full()
+        .px(theme::SPACE_RELATED)
+        .gap(theme::SPACE_GROUP)
+        .items_center()
+        .radius(12.0)
+        .fill(fill)
+        .color(ink)
+        .font(TextStyle::new(14.0, 600.0))
+        .hover_fill(hover)
+        .press_fill(press)
+        .focus_ring(2.0, 2.0, colors.mauve)
+        .cursor(rune::Cursor::Pointer)
+        .label("Add card")
+        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+            dispatch(state, UiAction::OpenAdd, tx);
+        })
+        .child(components::icon(&icons::PLUS, 18.0, ink));
+
+    if compact {
+        entry = entry.justify_center().help("Add card");
+    } else {
+        entry = entry
+            .child(text("Add card"))
+            .child(el().grow(1.0))
+            .child(components::keycap(colors, active, "A"));
+    }
+    entry
+}
+
+fn rail_item(state: &AppState, item: RailItem, compact: bool) -> El {
+    let colors = state.colors();
+    let selected = state.view == item.view;
+    let ink = if selected {
+        colors.mauve
+    } else {
+        colors.subtext
+    };
+    let fill = if selected {
+        theme::alpha(colors.mauve, 0.16)
+    } else {
+        theme::alpha(colors.text, 0.0)
+    };
+    let mut entry = row()
+        .key(format!("nav-{}", item.label))
+        .h(40.0)
+        .w_full()
+        .px(theme::SPACE_RELATED)
+        .gap(theme::SPACE_RELATED)
+        .items_center()
+        .radius(10.0)
+        .fill(fill)
+        .color(ink)
+        .font(TextStyle::new(14.0, 600.0))
+        .hover_fill(colors.surface0)
+        .press_fill(colors.surface1)
+        .focus_ring(2.0, 2.0, colors.mauve)
+        .cursor(rune::Cursor::Pointer)
+        .label(item.label)
+        .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+            dispatch(state, item.action.clone(), tx);
+        })
+        .child(components::icon(item.glyph, 18.0, ink));
+
+    if compact {
+        entry = entry.justify_center().help(item.label);
+    } else {
+        entry = entry
+            .child(text(item.label))
+            .child(el().grow(1.0))
+            .child(components::keycap(colors, false, item.key));
+    }
+    entry
+}
+
+fn tab(state: &AppState, item: TabItem) -> El {
+    let colors = state.colors();
+    let selected = state.view == item.view;
+    let ink = if selected {
+        colors.mauve
+    } else {
+        colors.subtext
+    };
+    let fill = if selected {
+        theme::alpha(colors.mauve, 0.16)
+    } else {
+        theme::alpha(colors.text, 0.0)
+    };
+    col()
+        .key(format!("bottom-nav-{}", item.label))
+        .grow(1.0)
+        .min_w(theme::MOBILE_TOUCH_TARGET)
+        .h(theme::MOBILE_TOUCH_TARGET)
+        .gap(theme::SPACE_INLINE)
+        .items_center()
+        .justify_center()
+        .radius(10.0)
+        .fill(fill)
+        .color(ink)
+        .font(TextStyle::new(10.0, 600.0))
+        .hover_fill(colors.surface0)
+        .press_fill(colors.surface1)
+        .focus_ring(2.0, 2.0, colors.mauve)
+        .cursor(rune::Cursor::Pointer)
+        .label(item.label)
+        .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+            dispatch(state, item.action.clone(), tx);
+        })
+        .child(components::icon(item.glyph, 20.0, ink))
+        .child(text(item.label))
+}
+
+/// Dialogs and sheets owned by the shell.
+pub fn overlays(state: &AppState, _cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
+    confirmation_dialog(state, layer);
+    help_dialog(state, layer);
+}
+
+fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
+    let Some(confirmation) = &state.confirmation else {
+        return;
+    };
+    let (title, detail, accept, tone) = match confirmation {
+        Confirmation::RemoveCard { front, .. } => (
+            "Remove card?",
+            format!("{front} will be deleted with its review history."),
+            "Remove card",
+            ButtonTone::Danger,
+        ),
+        Confirmation::RemoveDeck { name, .. } => (
+            "Remove deck?",
+            format!("{name} and every card below it will be deleted."),
+            "Remove deck",
+            ButtonTone::Danger,
+        ),
+        Confirmation::Reload => (
+            "Reload collection?",
+            String::from(
+                "This ends the current review session and loads the latest collection.",
+            ),
+            "Reload",
+            ButtonTone::Primary,
+        ),
+    };
+
+    let colors = state.colors();
+    let mut kit = state.kit();
+    kit.c.scrim = theme::alpha(colors.crust, 0.7);
+    kit.metrics.dialog = Some(DialogMetrics {
+        radius: 24.0,
+        padding: 24.0,
+        title: Some(TextStyle::new(20.0, 700.0)),
+    });
+    let style = theme::Style::new(colors, state.theme());
+    let cancel = components::button(style, ButtonTone::Neutral, "Cancel")
+        .key("confirm-cancel")
+        .child(components::keycap(colors, false, "Esc"))
+        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+            dispatch(state, UiAction::CancelDialog, tx);
+        });
+    let accept_button = components::button(style, tone, accept)
+        .key("confirm-primary")
+        .autofocus()
+        .child(components::keycap(
+            colors,
+            tone != ButtonTone::Neutral,
+            "Enter",
+        ))
+        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+            dispatch(state, UiAction::Confirm, tx);
+        });
+    let actions = row()
+        .gap(theme::SPACE_GROUP)
+        .justify_end()
+        .child(cancel)
+        .child(accept_button);
+
+    Dialog::new("confirm", title)
+        .description(detail)
+        .width((state.width - 32.0).clamp(0.0, 420.0))
+        .fit()
+        .open(true)
+        .click_outside(false)
+        .on_close(|app: &mut AppState| {
+            app.confirmation = None;
+        })
+        .child(actions)
+        .build(&kit, layer);
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the help sheet owns its scrim, panel, and scrollable rows"
+)]
+fn help_dialog(state: &AppState, layer: &mut Vec<El>) {
+    if !state.help_open {
+        return;
+    }
+    let colors = state.colors();
+    let kit = state.kit();
+    let style = theme::Style::new(colors, state.theme());
+    let rows = col()
+        .key("help-rows")
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(theme::SPACE_GROUP)
+        .scroll(ScrollSpec::default())
+        .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
+        .children(
+            HELP_ROWS
+                .iter()
+                .map(|&(key, label)| help_row(key, label, colors)),
+        );
+    let close = components::button(style, ButtonTone::Neutral, "Close")
+        .key("help-close")
+        .autofocus()
+        .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
+            dispatch(app, UiAction::CancelDialog, tx);
+        });
+    let dismiss = el()
+        .key("help-dismiss")
+        .w(24.0)
+        .h(24.0)
+        .items_center()
+        .justify_center()
+        .radius(6.0)
+        .hover_fill(colors.surface0)
+        .cursor(rune::Cursor::Pointer)
+        .label("Close")
+        .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
+            dispatch(app, UiAction::CancelDialog, tx);
+        })
+        .child(components::icon(&icons::X, 16.0, colors.subtext));
+    let panel = col()
+        .key("help-modal")
+        .role("dialog")
+        .label("Keyboard")
+        .w((state.width - 32.0).clamp(0.0, 560.0))
+        .h(520.0)
+        .gap(theme::SPACE_GROUP)
+        .padding(theme::SPACE_SECTION)
+        .radius(18.0)
+        .fill(colors.mantle)
+        .border(1.0, colors.surface0)
+        .modal(false, |app: &mut AppState| app.help_open = false)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(
+                    text("Keyboard")
+                        .font(TextStyle::new(14.0, 700.0))
+                        .color(colors.text),
+                )
+                .child(dismiss),
+        )
+        .child(rows)
+        .child(row().justify_end().child(close));
+
+    layer.push(
+        el().key("help-scrim")
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .fill(theme::alpha(colors.crust, 0.7))
+            .on_press_tx(|app: &mut AppState, _tx: &mut Tx| {
+                app.help_open = false;
+            }),
+    );
+    layer.push(
+        col()
+            .key("help-layer")
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .center()
+            .child(panel),
+    );
+}
+
+const HELP_ROWS: [(&str, &str); 16] = [
+    ("Space", "Reveal / Good"),
+    ("1 - 4", "Grade card"),
+    ("Ctrl Z", "Undo last grade"),
+    ("R", "Flip card"),
+    ("S", "Study again"),
+    ("Esc", "End session"),
+    ("B", "Browse"),
+    (",", "Settings"),
+    ("N", "Next deck"),
+    ("F5", "Reload collection"),
+    ("A / D", "Add card / Decks"),
+    ("T", "Statistics"),
+    ("Ctrl/Cmd Enter", "Save note"),
+    ("Tab", "Next control"),
+    ("Shift Tab", "Previous control"),
+    ("?", "This sheet"),
+];
 
 fn help_row(
-    key: impl Into<SharedString>,
+    key: &'static str,
     label: &'static str,
-    colors: crate::theme::Palette,
-) -> impl IntoElement {
-    div()
-        .flex()
+    colors: theme::Palette,
+) -> El {
+    row()
+        .w_full()
+        .gap(theme::SPACE_GROUP)
         .items_center()
-        .gap(px(SPACE_GROUP))
-        .text_size(px(12.))
-        .child(keycap(key, colors, false))
-        .child(div().text_color(colors.subtext).child(label))
+        .child(
+            col()
+                .w(120.0)
+                .items_start()
+                .child(components::keycap(colors, false, key)),
+        )
+        .child(
+            text(label)
+                .font(TextStyle::new(12.0, 400.0))
+                .color(colors.subtext),
+        )
 }
 
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
+static WARNING: Icon = Icon {
+    name: "icon-warning",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.8 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></g>"#,
+};
 
-    use gpui::{AppContext as _, point, size};
+static ERROR: Icon = Icon {
+    name: "icon-error",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></g>"#,
+};
 
-    use crate::{Options, app::View};
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "the overlay contract passes a mutable context to every overlay"
+)]
+pub fn toasts(state: &AppState, cx: &mut Cx<AppState>) -> El {
+    let spring = theme::motion(
+        state
+            .options
+            .reduce_motion
+            .unwrap_or_else(|| cx.is_reduced_motion()),
+    );
+    let layout = ToastLayout::new(state);
+    let cards =
+        state.toasts.iter().enumerate().map(|(index, toast)| {
+            toast_card(state, toast, index, &layout, spring)
+        });
+    el().key("toast-stack")
+        .pin(None, None, Some(16.0), Some(layout.bottom))
+        .w(layout.width)
+        .h(layout.height)
+        .motion(spring)
+        .on_hover_change(|state: &mut AppState, inside, _tx: &mut Tx| {
+            state.toast_stack_expanded = inside;
+        })
+        .children(cards)
+}
 
-    #[gpui::test]
-    fn help_modal_focuses_close_and_escape_dismisses(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = dir.path().join("collection.anki2");
-        let store = Box::new(
-            ranki_storage::Collection::create(&path).expect("collection"),
-        );
-        let options = Options {
-            paths: ranki_model::DataPaths::new(dir.path()),
-            ..Options::default()
+/// Measured positions of the collapsed or expanded cards.
+struct ToastLayout {
+    width: f32,
+    bottom: f32,
+    height: f32,
+    offsets: Vec<f32>,
+    widths: Vec<f32>,
+}
+
+impl ToastLayout {
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "collapsed and expanded offsets are decided in one stack pass"
+    )]
+    fn new(state: &AppState) -> Self {
+        let width = (state.width - 32.0).clamp(0.0, 320.0);
+        let bottom = if theme::is_mobile_width(state.width) {
+            theme::MOBILE_NAV_HEIGHT + 16.0
+        } else {
+            16.0
         };
-        let save_settings: crate::SettingsSaver = Arc::new(|_| Ok(()));
-        cx.update(|cx| cx.bind_keys(crate::app::key_bindings()));
-        let (root, cx) = cx.add_window_view(|window, cx| {
-            super::Root::new(
-                crate::app::Launch {
-                    store,
-                    options,
-                    save_settings,
-                },
-                window,
-                cx,
+        let count = state.toasts.len();
+        let heights: Vec<f32> = state
+            .toasts
+            .iter()
+            .map(|toast| toast_height(&toast.text, width))
+            .collect();
+        let mut offsets = vec![0.0; count];
+        let mut used_height = 0.0;
+        for depth in 1..count {
+            let card_height = heights
+                .get(count.saturating_sub(depth))
+                .copied()
+                .unwrap_or(0.0);
+            used_height += card_height;
+            let index = count.saturating_sub(depth.saturating_add(1));
+            let next = index.saturating_add(1);
+            let offset = if state.toast_stack_expanded {
+                used_height
+                    + 12.0 * f32::from(u16::try_from(depth).unwrap_or(u16::MAX))
+            } else {
+                let front_bottom = offsets.get(next).copied().unwrap_or(0.0)
+                    + heights.get(next).copied().unwrap_or(0.0);
+                let peek = (front_bottom + 12.0 - card_height).max(0.0);
+                (used_height * 0.2).max(peek)
+            };
+            if let Some(slot) = offsets.get_mut(index) {
+                *slot = offset;
+            }
+        }
+        let width_of = |index: usize| {
+            let depth = count.saturating_sub(index.saturating_add(1));
+            (width - 6.0 * f32::from(u16::try_from(depth).unwrap_or(u16::MAX)))
+                .max(0.0)
+        };
+        let widths = (0..count).map(width_of).collect();
+        let height = offsets
+            .iter()
+            .zip(heights.iter())
+            .map(|(offset, card_height)| offset + card_height)
+            .fold(0.0, f32::max);
+        Self {
+            width,
+            bottom,
+            height,
+            offsets,
+            widths,
+        }
+    }
+}
+
+/// Draws one card, with its tone icon, message, dismiss button, and countdown.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a card needs state, its toast, its index, the stack layout, and motion"
+)]
+fn toast_card(
+    state: &AppState,
+    toast: &Toast,
+    index: usize,
+    layout: &ToastLayout,
+    spring: rune::Spring,
+) -> El {
+    let colors = state.colors();
+    let (hue, glyph) = match toast.kind {
+        ToastKind::Success => (colors.green, &icons::CHECK),
+        ToastKind::Warning => (colors.peach, &WARNING),
+        ToastKind::Error => (colors.red, &ERROR),
+    };
+    let seq = toast.seq;
+    let width = layout.widths.get(index).copied().unwrap_or(0.0);
+    let offset = layout.offsets.get(index).copied().unwrap_or(0.0);
+    let height = toast_height(&toast.text, layout.width);
+    let progress_width = (width - 22.0).max(0.0);
+    let tween = progress_tween(state, seq, progress_width);
+    let dismiss = el()
+        .key(format!("toast-dismiss-{seq}"))
+        .w(22.0)
+        .h(22.0)
+        .items_center()
+        .justify_center()
+        .radius(6.0)
+        .hover_fill(colors.surface1)
+        .press_fill(theme::alpha(colors.text, 0.08))
+        .cursor(rune::Cursor::Pointer)
+        .role("button")
+        .label("Dismiss toast")
+        .help("Dismiss")
+        .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
+            state.clear_toast_if(Some(seq));
+        })
+        .child(components::icon(&icons::X, 14.0, colors.subtext));
+    let body = col()
+        .key(format!("toast-card-{seq}"))
+        .w(width)
+        .h(height)
+        .radius(10.0)
+        .fill(colors.surface0)
+        .border(1.0, colors.surface1)
+        .clip_rounded(10.0)
+        .motion(spring)
+        .transition(
+            Transition::offset(0.0, 12.0).combined(Transition::opacity()),
+        )
+        .transition_motion(spring, spring)
+        .child(
+            row()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .items_center()
+                .gap(10.0)
+                .px(14.0)
+                .py(12.0)
+                .child(components::icon(glyph, 20.0, hue))
+                .child(
+                    text(toast.text.clone())
+                        .font(TextStyle::new(13.0, 400.0).lh(18.0))
+                        .color(colors.text)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap(),
+                )
+                .child(dismiss),
+        )
+        .child(toast_progress(seq, progress_width, hue, &tween));
+    el().key(format!("toast-{seq}"))
+        .pin(None, None, Some(0.0), Some(offset))
+        .w(width)
+        .child(body)
+}
+
+/// The dim track and the tone-colored countdown that drains over its lifetime.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the bar needs its identity, width, tone, and countdown"
+)]
+fn toast_progress(
+    seq: u64,
+    width: f32,
+    hue: rune::Color,
+    tween: &Tween<[f32; 4]>,
+) -> El {
+    el().w(width)
+        .h(3.0)
+        .mx(11.0)
+        .radius(3.0)
+        .fill(theme::alpha(hue, 0.18))
+        .clip_rounded(3.0)
+        .child(
+            el().key(format!("toast-progress-{seq}"))
+                .size(width, 3.0)
+                .fill(hue)
+                .live_rect(tween),
+        )
+}
+
+/// Keeps one countdown per visible message so the bar does not restart when
+/// the stack expands or another message arrives.
+fn progress_tween(state: &AppState, seq: u64, width: f32) -> Tween<[f32; 4]> {
+    let mut cache = state.nav.progress.borrow_mut();
+    cache.retain(|active, _| {
+        state.toasts.iter().any(|toast| toast.seq == *active)
+    });
+    cache
+        .entry(seq)
+        .or_insert_with(|| {
+            Tween::linear(
+                [0.0, 0.0, width, 3.0],
+                [0.0, 0.0, 0.0, 3.0],
+                Duration::from_secs_f64(TOAST_LIFETIME),
             )
-        });
-        let viewport = size(gpui::px(720.), gpui::px(540.));
-        cx.simulate_resize(viewport);
-        cx.update_entity(&root, |root, cx| {
-            root.view = View::Review;
-            root.help_open = true;
-            cx.notify();
-        });
-        cx.draw(point(gpui::px(0.), gpui::px(0.)), viewport, |_, _| {
-            root.clone()
-        });
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-        cx.run_until_parked();
+        })
+        .clone()
+}
 
-        let backdrop = cx
-            .debug_bounds("help-backdrop")
-            .expect("help backdrop bounds");
-        assert_eq!(backdrop.size.width, gpui::px(720.));
-        assert_eq!(backdrop.size.height, gpui::px(540.));
-        assert!(cx.debug_bounds("help-close").is_some());
+/// Estimated card height from wrapped message text. The icon, close button,
+/// and padding leave about 230 points for text at the default width.
+fn toast_height(text: &str, width: f32) -> f32 {
+    let text_width = (width - 90.0).max(1.0);
+    let per_line = if text_width >= 220.0 {
+        40
+    } else if text_width >= 160.0 {
+        30
+    } else {
+        20
+    };
+    let lines = text.chars().count().div_ceil(per_line);
+    let total = lines.saturating_mul(18).saturating_add(24);
+    let pixels = f32::from(u16::try_from(total).unwrap_or(u16::MAX));
+    pixels.max(64.0)
+}
 
-        let focus = cx.read_entity(&root, |root, _| root.dialog_focus.clone());
-        cx.update(|window, _| assert!(focus.is_focused(window)));
-
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
-        assert!(!cx.read_entity(&root, |root, _| root.help_open));
+/// Runs the action a confirmation dialog accepted.
+pub fn confirm(state: &mut AppState, tx: &mut Tx) {
+    let Some(confirmation) = state.confirmation.take() else {
+        return;
+    };
+    match confirmation {
+        Confirmation::RemoveDeck { id, .. } => {
+            decks::remove_deck(state, id, tx);
+        }
+        Confirmation::RemoveCard { id, .. } => {
+            browse::remove_card(state, id, tx);
+        }
+        Confirmation::Reload => state.reload_collection(),
     }
 }
