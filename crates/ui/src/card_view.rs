@@ -37,9 +37,9 @@ mod markup;
 mod math;
 
 pub use markup::{
-    CardBlock, ClozeSegment, CodeSpan, MathKind, MediaKind, MediaRef, TextSpan,
-    TokenKind, answer_only_media, blocks_text, card_blocks, cloze_segments,
-    math_segments, media_refs, occlusion_overlays,
+    CardBlock, CodeSpan, MathKind, MediaKind, MediaRef, TextSpan, TokenKind,
+    blocks_text, card_blocks, cloze_segments, math_segments, media_refs,
+    occlusion_overlays,
 };
 
 use markup::{MaskOverlay, is_empty_html, normalize_newlines, styled_text};
@@ -88,8 +88,6 @@ pub struct Rendered {
     pub runs: Vec<TextRun>,
     pub blocks: Vec<CardBlock>,
     pub media: Vec<MediaRef>,
-    pub answer_media: Vec<MediaRef>,
-    pub clozes: Vec<ClozeSegment>,
     pub masks: Vec<MaskOverlay>,
     /// Image behind image-occlusion masks, if the note has one.
     pub occlusion: Option<MediaRef>,
@@ -402,12 +400,11 @@ fn build(model: &NoteModel, note: &Note, ordinal: u16, side: Side) -> Rendered {
         .iter()
         .map(|run| run.text.as_str())
         .collect::<String>();
-    let (runs, clozes) = if model.is_cloze() {
+    let runs = if model.is_cloze() {
         let spans = markup::cloze_spans(&source_text, ordinal, side);
-        let clozes = spans.iter().map(|span| span.segment.clone()).collect();
-        (cloze_runs(&styled, &spans), clozes)
+        cloze_runs(&styled, &spans)
     } else {
-        (styled, Vec::new())
+        styled
     };
     let runs = apply_math(normalize_runs(runs));
     let mut blocks = if model.is_cloze() {
@@ -435,12 +432,6 @@ fn build(model: &NoteModel, note: &Note, ordinal: u16, side: Side) -> Rendered {
         Vec::new()
     };
     let media = media_refs(&rendered_source);
-    let answer_media = if side == Side::Answer {
-        let question_media = media_refs(&front);
-        answer_only_media(&question_media, &media)
-    } else {
-        Vec::new()
-    };
     let occlusion = if model.is_image_occlusion() {
         note.fields.get(1).and_then(|field| {
             media_refs(field)
@@ -455,8 +446,6 @@ fn build(model: &NoteModel, note: &Note, ordinal: u16, side: Side) -> Rendered {
         runs,
         blocks,
         media,
-        answer_media,
-        clozes,
         masks,
         occlusion,
         occlusion_size: None,
@@ -874,24 +863,6 @@ fn rich_text(content: &str, ranges: &[Span], size: f32, base: Color) -> El {
         .color(base)
 }
 
-/// Styled runs for the last visible line of a rendered card.
-#[must_use]
-pub fn preview_runs(rendered: &Rendered) -> Vec<TextRun> {
-    let mut lines = text_lines(rendered);
-    let last = lines
-        .iter()
-        .rposition(|line| line.iter().any(|run| !run.text.trim().is_empty()))
-        .unwrap_or(0);
-    lines.get_mut(last).cloned().unwrap_or_default()
-}
-
-/// Draws one preview line with its color overrides.
-#[must_use]
-pub fn preview_line(state: &AppState, rendered: &Rendered, size: f32) -> El {
-    let colors = state.colors();
-    runs_line(state, &preview_runs(rendered), colors.text, size)
-}
-
 fn code_block(
     language: Option<&str>,
     lines: &[Vec<CodeSpan>],
@@ -1227,80 +1198,11 @@ pub const fn image_height(stage_height: f32) -> f32 {
     (stage_height * 0.38).clamp(96.0, 180.0)
 }
 
-/// Renders note fields through the selected template into a preview block.
-#[must_use]
-pub fn preview_rendered(
-    model: &NoteModel,
-    fields: &[String],
-    side: Side,
-) -> Rendered {
-    let note = Note {
-        id: 0,
-        guid: String::new(),
-        model_id: model.id,
-        modified: 0,
-        usn: 0,
-        tags: Vec::new(),
-        fields: fields.to_vec(),
-        sort_field: String::new(),
-        checksum: 0,
-        flags: 0,
-        data: String::new(),
-    };
-    let ordinal = model.card_ordinals(fields).first().copied().unwrap_or(0);
-    let mut cache = Cache::new();
-    render(
-        &mut cache,
-        model,
-        &note,
-        &preview_card(ordinal),
-        side,
-        Path::new(""),
-    )
-}
-
-fn preview_card(ordinal: u16) -> Card {
-    Card {
-        id: 0,
-        note_id: 0,
-        deck_id: 0,
-        ordinal,
-        modified: 0,
-        usn: 0,
-        card_type: ranki_model::CardType::New,
-        queue: ranki_model::CardQueue::New,
-        due: 0,
-        interval: 0,
-        factor: 0,
-        reps: 0,
-        lapses: 0,
-        left: 0,
-        original_due: 0,
-        original_deck_id: 0,
-        flags: 0,
-        data: String::new(),
-    }
-}
-
-/// Picks the last non-empty line of a rendered card for a compact preview.
-#[must_use]
-pub fn preview_text(rendered: &Rendered) -> String {
-    math_segments(&rendered.text)
-        .into_iter()
-        .map(|segment| segment.text)
-        .collect::<String>()
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("")
-        .to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use ranki_model::{CardTemplate, Note, NoteKind};
+    use ranki_model::{Card, CardTemplate, Note, NoteKind};
 
     use super::{
         Cache, CardBlock, FieldValues, Side, card_blocks, render,
@@ -1354,6 +1256,29 @@ mod tests {
         }
     }
 
+    fn card(ordinal: u16) -> Card {
+        Card {
+            id: 0,
+            note_id: 0,
+            deck_id: 0,
+            ordinal,
+            modified: 0,
+            usn: 0,
+            card_type: ranki_model::CardType::New,
+            queue: ranki_model::CardQueue::New,
+            due: 0,
+            interval: 0,
+            factor: 0,
+            reps: 0,
+            lapses: 0,
+            left: 0,
+            original_due: 0,
+            original_deck_id: 0,
+            flags: 0,
+            data: String::new(),
+        }
+    }
+
     #[test]
     fn renders_cloze_conditional_and_code_blocks() {
         let model = model(
@@ -1362,7 +1287,7 @@ mod tests {
             "{{Text}}",
             true,
         );
-        let card = super::preview_card(0);
+        let card = card(0);
         let rendered = render(
             &mut Cache::new(),
             &model,

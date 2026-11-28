@@ -1,6 +1,8 @@
 //! Statistics screen: counters, heatmap, forecast, history, and card counts.
 
-use chrono::{DateTime, Datelike, NaiveDate};
+use chrono::DateTime;
+#[cfg(test)]
+use chrono::{Datelike, NaiveDate};
 use ranki_model::{DeckStats, RevLog, RevLogKind, Timing};
 use rune::tok::TextStyle;
 use rune::{Cx, El, ScrollSpec, Tx, col, el, row, text};
@@ -110,6 +112,7 @@ fn bump(ratings: &mut [usize; 4], rating: usize) {
 }
 
 /// Anki numbers days from the collection's creation time, not from midnight.
+#[cfg(test)]
 #[must_use]
 pub const fn day_number(
     timestamp_secs: i64,
@@ -147,6 +150,7 @@ pub fn weekday(day: i64, collection_start_secs: i64) -> &'static str {
 }
 
 /// ISO calendar week for an Anki day.
+#[cfg(test)]
 #[must_use]
 pub fn calendar_week(day: i64, collection_start_secs: i64) -> u32 {
     let epoch_day = collection_start_secs
@@ -201,6 +205,7 @@ pub fn build_statistics_timed(
 }
 
 /// Aggregates a full review log with fixed 86400-second days.
+#[cfg(test)]
 #[must_use]
 pub fn build_statistics(
     history: &[RevLog],
@@ -1175,14 +1180,6 @@ pub fn refresh(state: &mut AppState, _tx: &mut Tx) {
     cache.hover = None;
 }
 
-/// Rebuilds the cache if the day boundary or collection stamp moved.
-pub fn tick(state: &mut AppState, tx: &mut Tx) -> bool {
-    let before = (state.statistics.built_at, state.statistics.next_day_at);
-    refresh(state, tx);
-    before != (state.statistics.built_at, state.statistics.next_day_at)
-        || state.statistics.error.is_some()
-}
-
 #[expect(
     clippy::needless_pass_by_value,
     reason = "module handle takes the app action by value"
@@ -1206,6 +1203,10 @@ mod tests {
 
     const START: i64 = 1_700_000_000;
 
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "test timestamps are small constants"
+    )]
     fn log(day: i64, rating: Rating, millis: u32) -> RevLog {
         RevLog {
             id: (START + day * 86_400) * 1_000,

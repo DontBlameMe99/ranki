@@ -1,7 +1,7 @@
 //! Settings screen: appearance, motion, and `AnkiWeb` sync.
 
 use rune::tok::TextStyle;
-use rune::{Cx, El, Tx, col, row, text};
+use rune::{Cx, El, col, row, text};
 use rune_kit as kit;
 
 use crate::{
@@ -145,5 +145,3 @@ fn setting_row(
             .child(control.w(280.0))
     }
 }
-
-pub const fn handle(_state: &mut AppState, _action: UiAction, _tx: &mut Tx) {}

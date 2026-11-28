@@ -252,7 +252,9 @@ pub fn accent_ink(theme: Theme) -> Color {
 
 /// Motion durations for the two purposeful transitions. Both stay under the
 /// 150 ms ceiling the mockup spec allows for a state swap.
+#[cfg(test)]
 pub const MOTION_QUICK_MS: u64 = 120;
+#[cfg(test)]
 pub const MOTION_PROGRESS_MS: u64 = 180;
 
 /// Picks the spring for a state change. Rune reads the system preference itself.
@@ -460,14 +462,6 @@ pub const PAGE_Y: f32 = SPACE_GUTTER;
 pub const COUNT_COLUMN_WIDTH: f32 = 72.0;
 /// Reserved width of the deck table action column, so rows never shift.
 pub const ACTION_COLUMN_WIDTH: f32 = 120.0;
-/// Deck table widths: deck name flexes, three counts, then the action cell.
-pub const TABLE_COLUMNS: [f32; 5] = [
-    1.0,
-    COUNT_COLUMN_WIDTH,
-    COUNT_COLUMN_WIDTH,
-    COUNT_COLUMN_WIDTH,
-    ACTION_COLUMN_WIDTH,
-];
 /// Form column cap for the add-card screen.
 pub const ADD_FORM_WIDTH: f32 = 720.0;
 /// Preview rail width on the add-card screen.
@@ -545,8 +539,12 @@ pub fn interval_label(interval: i32) -> String {
 #[cfg(test)]
 pub fn contrast(a: Color, b: Color) -> f32 {
     let (high, low) = {
-        let (a, b) = (a.luminance(), b.luminance());
-        if a >= b { (a, b) } else { (b, a) }
+        let (left, right) = (a.luminance(), b.luminance());
+        if left >= right {
+            (left, right)
+        } else {
+            (right, left)
+        }
     };
     (high + 0.05) / (low + 0.05)
 }
@@ -789,6 +787,10 @@ mod tests {
     #[test]
     fn every_card_swatch_has_a_parseable_hex_value() {
         for theme in [Theme::Dark, Theme::Light] {
+            #[expect(
+                clippy::excessive_nesting,
+                reason = "one assertion walks both palettes' swatches"
+            )]
             for swatch in card_colors(theme) {
                 assert_eq!(parse_hex_color(swatch.hex), swatch.color);
             }

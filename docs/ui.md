@@ -16,8 +16,9 @@ state to Rune.
 | File | Holds |
 | --- | --- |
 | `app.rs` | Root `State`, the shell (`view`), the keyboard map (`on_key`), the action dispatcher, `poll`, scenes, toasts and dialogs state |
-| `nav.rs` | Sidebar rail, phone tab bar, help sheet, toast, confirmation dialog |
+| `nav.rs` | Sidebar rail, phone tab bar, help sheet, the bottom-right toast stack, confirmation dialog |
 | `decks.rs` | Decks screen, deck table, deck menus, create/rename/remove/import |
+| `deck_options.rs` | Per-deck options dialog: daily limits, learning steps, FSRS retention, copy preset |
 | `review.rs` | Study session, stage, progress, ratings, undo, summary |
 | `add_card.rs` | New/edit card form, tags, formatting, preview, image occlusion |
 | `browse.rs` | Card table, search, detail panel, card menu |

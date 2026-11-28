@@ -25,10 +25,7 @@ struct Fixture {
     cards: Vec<Id>,
 }
 
-fn seed(
-    count: usize,
-    save_settings: SettingsSaver,
-) -> Result<Fixture, String> {
+fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let path = dir.path().join("collection.anki2");
     let mut store = ranki_storage::Collection::create(&path)
@@ -336,7 +333,7 @@ fn creating_renaming_and_removing_a_deck_through_dialogs() -> Result<(), String>
     assert!(f.rt.find("deck-row-Fresh").is_some());
 
     click_key(&mut f.rt, &format!("decks-menu-{fresh_id}-trigger"))?;
-    click_key(&mut f.rt, &format!("decks-menu-{fresh_id}-item0"))?;
+    click_label(&mut f.rt, "Rename")?;
     assert_eq!(f.rt.state.decks_ui.rename, Some(fresh_id));
     click_label(&mut f.rt, "Deck name")?;
     for _ in 0..f.rt.state.decks_ui.rename_edit.text.len() {
@@ -350,7 +347,7 @@ fn creating_renaming_and_removing_a_deck_through_dialogs() -> Result<(), String>
     assert!(f.rt.find("deck-row-Renamed").is_some());
 
     click_key(&mut f.rt, &format!("decks-menu-{fresh_id}-trigger"))?;
-    click_key(&mut f.rt, &format!("decks-menu-{fresh_id}-item3"))?;
+    click_label(&mut f.rt, "Remove")?;
     assert!(f.rt.state.confirmation.is_some());
     click_key(&mut f.rt, "confirm-primary")?;
     let decks = f.rt.state.store.decks().map_err(|e| e.to_string())?;
@@ -360,22 +357,19 @@ fn creating_renaming_and_removing_a_deck_through_dialogs() -> Result<(), String>
 }
 
 #[test]
-fn typing_in_browse_search_filters_rows_and_arrows_move_selection()
--> Result<(), String> {
+fn typing_in_browse_search_filters_rows() -> Result<(), String> {
     let mut f = seed(2, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
     assert_eq!(f.rt.state.browse.hits.len(), 2);
     assert_eq!(row_count(&f.rt, "browse-row-"), 2);
 
-    // app::on_key does not route Key::Up/Key::Down to BrowseUp/BrowseDown
-    // yet, so drive the same UiAction the arrow bindings dispatch.
     let selected = f.rt.state.browse.selected;
-    f.rt.update(|state, tx| dispatch(state, UiAction::BrowseDown, tx));
+    press(&mut f.rt, Key::Down, Mods::default());
     let down = f.rt.state.browse.selected;
     assert_ne!(down, selected, "Down selects the next card");
-    f.rt.update(|state, tx| dispatch(state, UiAction::BrowseUp, tx));
-    assert_eq!(f.rt.state.browse.selected, selected);
+    press(&mut f.rt, Key::Up, Mods::default());
+    assert_eq!(f.rt.state.browse.selected, selected, "Up restores it");
 
     click_key(&mut f.rt, "browse-search")?;
     text(&mut f.rt, "Question 1");
@@ -434,12 +428,12 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
 
 #[test]
 fn picking_a_theme_segment_saves_the_setting() -> Result<(), String> {
-    let recorded: Arc<Mutex<Vec<Settings>>> = Arc::new(Mutex::new(Vec::new()));
+    let saved_settings: Arc<Mutex<Vec<Settings>>> =
+        Arc::new(Mutex::new(Vec::new()));
     let saver: SettingsSaver = Arc::new({
         let sink = Arc::clone(&saved_settings);
         move |settings| {
-            sink
-                .lock()
+            sink.lock()
                 .map_err(|error| error.to_string())?
                 .push(settings.clone());
             Ok(())

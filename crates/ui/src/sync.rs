@@ -761,12 +761,8 @@ fn reopen_store(state: &mut AppState, tx: &mut Tx) {
 pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
     initialize(state);
     match action {
-        UiAction::SyncSignIn => sign_in(state, tx),
-        UiAction::SyncSignOut => sign_out(state),
         UiAction::SyncNow => start_sync(state, false, None, tx),
         UiAction::ToggleAutoSync => toggle_auto_sync(state),
-        UiAction::SyncKeepLocal => resolve_conflict(state, true, tx),
-        UiAction::SyncKeepRemote => resolve_conflict(state, false, tx),
         _ => {}
     }
 }

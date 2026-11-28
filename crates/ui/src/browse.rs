@@ -24,7 +24,8 @@ use self::{
 };
 use crate::{
     add_card,
-    app::{Confirmation, State as AppState, ToastKind, UiAction, View},
+    app::View,
+    app::{Confirmation, State as AppState, ToastKind, UiAction},
     components, icons,
     theme::{self, Style},
 };
@@ -478,6 +479,29 @@ fn open_card_menu(state: &mut AppState, id: Id, at: PointerPress) {
     });
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    clippy::wildcard_enum_match_arm,
+    reason = "the action contract takes ownership and ignores unrelated actions"
+)]
+pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
+    match action {
+        UiAction::ClearBrowseSearch => {
+            state.browse.search.clear();
+            schedule_refresh(state, tx);
+            tx.focus("browse-search-input", true);
+        }
+        UiAction::BrowseUp | UiAction::BrowseDown
+            if state.view == View::Browse =>
+        {
+            let step = if action == UiAction::BrowseUp { -1 } else { 1 };
+            move_selection(state, step);
+        }
+        _ => {}
+    }
+}
+
+/// Moves the table selection by `step` card rows, skipping group rows.
 fn move_selection(state: &mut AppState, step: isize) {
     let cards = state
         .browse
@@ -509,28 +533,6 @@ fn move_selection(state: &mut AppState, step: isize) {
     };
     if let Some(id) = cards.get(next) {
         select_card(state, *id);
-    }
-}
-
-#[expect(
-    clippy::needless_pass_by_value,
-    clippy::wildcard_enum_match_arm,
-    reason = "the action contract takes ownership and ignores unrelated actions"
-)]
-pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
-    match action {
-        UiAction::ClearBrowseSearch => {
-            state.browse.search.clear();
-            schedule_refresh(state, tx);
-            tx.focus("browse-search-input", true);
-        }
-        UiAction::BrowseUp | UiAction::BrowseDown
-            if state.view == View::Browse =>
-        {
-            let step = if action == UiAction::BrowseUp { -1 } else { 1 };
-            move_selection(state, step);
-        }
-        _ => {}
     }
 }
 

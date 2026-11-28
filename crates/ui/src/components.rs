@@ -184,28 +184,8 @@ pub fn icon_tile(hue: Color, glyph: &'static Icon) -> El {
         .child(icon(glyph, 18.0, hue))
 }
 
-/// Small uppercase overline that names a section.
-#[must_use]
-pub fn overline(label: impl Into<String>, color: Color) -> El {
-    text(label)
-        .font(TextStyle::new(11.0, 700.0).tracking(1.0))
-        .color(color)
-}
-
-/// Muted explanatory line.
-#[must_use]
-pub fn muted(label: impl Into<String>, color: Color) -> El {
-    text(label).font(TextStyle::new(13.0, 400.0)).color(color)
-}
-
 /// A one point divider that fills its row.
 #[must_use]
 pub fn divider(color: Color) -> El {
     el().w_full().h(1.0).fill(color)
-}
-
-/// A dashed skeleton bar used by empty states and previews.
-#[must_use]
-pub fn skeleton(colors: Palette, width: f32) -> El {
-    el().w(width).h(6.0).radius(3.0).fill(colors.surface1)
 }

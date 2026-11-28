@@ -549,10 +549,12 @@ pub(super) fn upload_image(
                     update_preview(s);
                 }
             }
-            Err(error) => s.toast(
-                ToastKind::Error,
-                format!("Could not upload image: {error}"),
-            ),
+            Err(error) => {
+                s.toast(
+                    ToastKind::Error,
+                    format!("Could not upload image: {error}"),
+                );
+            }
         }
     });
 }

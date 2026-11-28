@@ -398,10 +398,12 @@ pub(super) fn save_note(state: &mut AppState) {
                 state.persist_ui();
                 state.toast(ToastKind::Success, "Card updated");
             }
-            Err(error) => state.toast(
-                ToastKind::Error,
-                format!("Could not update card: {error}"),
-            ),
+            Err(error) => {
+                state.toast(
+                    ToastKind::Error,
+                    format!("Could not update card: {error}"),
+                );
+            }
         }
     } else {
         let note = NewNote {

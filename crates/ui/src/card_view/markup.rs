@@ -958,18 +958,6 @@ fn is_operator(character: char) -> bool {
             | '?'
     )
 }
-/// Media references that appear on the answer but not on the question.
-#[must_use]
-pub fn answer_only_media(
-    question: &[MediaRef],
-    answer: &[MediaRef],
-) -> Vec<MediaRef> {
-    answer
-        .iter()
-        .filter(|media| !question.contains(media))
-        .cloned()
-        .collect()
-}
 
 /// One rendered cloze span.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1875,15 +1863,6 @@ fn push_plain(
             },
         });
     }
-}
-
-/// Flattens cloze segments into the text shown on a card.
-#[must_use]
-pub fn cloze_text(text: &str, ordinal: u16, side: Side) -> String {
-    cloze_segments(text, ordinal, side)
-        .into_iter()
-        .map(|segment| segment.text)
-        .collect::<String>()
 }
 
 /// Parses image-occlusion shapes for a card side.

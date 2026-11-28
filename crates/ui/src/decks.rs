@@ -55,7 +55,6 @@ struct DeckRow {
     has_children: bool,
     expanded: bool,
     meta: String,
-    index: Option<usize>,
 }
 
 /// Where a deck menu was opened. A pointer press anchors it at that point,
@@ -184,6 +183,12 @@ impl State {
                     move |s: &mut AppState, _tx: &mut Tx| {
                         s.decks_ui.menu = None;
                         start_rename(s, menu.id);
+                    },
+                ))
+                .item(kit::MenuItem::new("Options").on_select_tx(
+                    move |s: &mut AppState, _tx: &mut Tx| {
+                        s.decks_ui.menu = None;
+                        crate::deck_options::open(s, menu.id);
                     },
                 ))
                 .separator()
@@ -1075,8 +1080,7 @@ fn submit_create(state: &mut AppState, _tx: &mut Tx) {
             state.persist_ui();
         }
         Err(error) => {
-            state.toast = None;
-            state.toast_due = None;
+            state.clear_toast_if(None);
             state.decks_ui.create_error =
                 Some(format!("Could not create deck: {error}"));
         }
@@ -1246,8 +1250,7 @@ fn import_deck(state: &mut AppState, tx: &mut Tx) {
             Ok(Some(handle)) => handle,
             Ok(None) => {
                 if state.toast_seq == seq {
-                    state.toast = None;
-                    state.toast_due = None;
+                    state.clear_toast_if(None);
                 }
                 return;
             }
@@ -1337,12 +1340,8 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
             state.decks_ui.create_edit = TextEdit::new("");
             state.decks_ui.create_error = None;
         }
-        UiAction::SubmitDeck => submit_create(state, tx),
         UiAction::FocusDeckSearch => {
             tx.focus("decks-search", true);
-        }
-        UiAction::ClearSearch => {
-            state.decks_ui.search = TextEdit::new("");
         }
         UiAction::NextDeck => {
             let current = state.selected;
@@ -1457,11 +1456,6 @@ fn build_rows(
             add_stats(&mut node.total, total);
         }
     }
-    let by_id = decks
-        .iter()
-        .enumerate()
-        .map(|(index, deck)| (deck.id, index))
-        .collect::<HashMap<_, _>>();
     let mut rows = Vec::new();
     let mut stack = roots
         .iter()
@@ -1490,7 +1484,6 @@ fn build_rows(
             has_children,
             expanded: expanded.contains(&node.path),
             meta: deck_meta(child_count, node.total.total_cards),
-            index: node.deck.and_then(|deck| by_id.get(&deck.id).copied()),
         });
         if expanded.contains(&node.path)
             && let Some(list) = children.get(position)

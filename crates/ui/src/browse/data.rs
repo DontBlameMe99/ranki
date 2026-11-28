@@ -25,9 +25,7 @@ pub struct BrowseHit {
 /// One prepared result row, shared by the table and the detail panel.
 #[derive(Clone, Debug)]
 pub struct BrowserRow {
-    pub card: Card,
     pub note: Note,
-    pub front: String,
     pub deck: String,
     pub preview: String,
     pub due: String,
@@ -191,9 +189,7 @@ pub(super) fn browser_row(
     let front = front_text(model, note, card.ordinal);
     let preview = preview_line(&front);
     Some(BrowserRow {
-        card: card.clone(),
         note: note.clone(),
-        front,
         deck,
         preview,
         due: due_label(card),
