@@ -1,0 +1,29 @@
+# Rune's dependency tree brings a Boost-licensed helper and Rune itself is a git
+# dependency, so both need an explicit allowance.
+[licenses]
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "ISC",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Zlib",
+  "CC0-1.0",
+  "Unlicense",
+  "OFL-1.1",
+  "CDLA-Permissive-2.0",
+  "GPL-3.0-or-later",
+]
+
+# Rune pulls in maintained-at-the-revision crates that the advisory database
+# marks unmaintained (ttf-parser, zbus_names, zvariant). They are informational
+# notices, not vulnerabilities, and the tree has no replacement for them.
+[advisories]
+unmaintained = "none"
+
+[sources]
+allow-git = ["https://github.com/anomalyco/rune"]
