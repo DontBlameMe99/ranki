@@ -32,6 +32,7 @@ mod bench;
 mod browser_view;
 mod card_view;
 mod components;
+mod deck_options_view;
 mod decks_view;
 mod nav;
 pub use ranki_model::occlusion;

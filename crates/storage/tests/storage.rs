@@ -3670,3 +3670,37 @@ fn browse_is_due_uses_the_same_timing_as_find_cards() {
         .collect();
     assert_eq!(ids, [10, 11]);
 }
+
+#[test]
+fn deck_settings_toggles_new_cards_ignoring_review_limit() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    let deck = store.create_deck("Study").expect("deck");
+    let mut settings = store
+        .deck_settings(deck.id)
+        .expect("settings")
+        .expect("found");
+    settings.new_per_day = 3;
+    settings.reviews_per_day = 0;
+    settings.new_cards_ignore_review_limit = false;
+    store
+        .write_deck_settings(deck.id, &settings)
+        .expect("write settings");
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        for id in 30..33 {
+            insert_queue_card(&conn, id, id, deck.id, 0, 0, id);
+        }
+    }
+    assert_eq!(
+        store.due_cards(Some(deck.id), 50, now).expect("capped"),
+        Vec::<ranki_model::Card>::new()
+    );
+    settings.new_cards_ignore_review_limit = true;
+    store
+        .write_deck_settings(deck.id, &settings)
+        .expect("write flag");
+    let due = store.due_cards(Some(deck.id), 50, now).expect("uncapped");
+    assert_eq!(due.len(), 3);
+}

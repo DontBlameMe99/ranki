@@ -1136,3 +1136,28 @@ fn fsrs_parameters_are_clipped_like_fsrs_rs() {
     assert_eq!(weights[20], 0.1542);
     assert_eq!(params.clone().with_decay(5.0).decay(), 0.1542);
 }
+
+#[test]
+fn deck_desired_retention_overrides_the_base_scheduler() {
+    let base = FsrsScheduler::new(fsrs_preset(false, 0.9));
+    assert_eq!(
+        base.clone()
+            .with_desired_retention(0.95)
+            .preset()
+            .desired_retention,
+        0.95
+    );
+    assert_eq!(
+        base.clone()
+            .with_desired_retention(0.7)
+            .preset()
+            .desired_retention,
+        0.7
+    );
+    assert_eq!(
+        base.with_desired_retention(f32::NAN)
+            .preset()
+            .desired_retention,
+        0.9
+    );
+}

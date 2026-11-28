@@ -273,9 +273,91 @@ impl Default for DeckPreset {
     }
 }
 
+/// Values shown in a deck's options editor.
+///
+/// Anki keeps limits and steps on the preset, and stores per-deck limit and
+/// desired-retention overrides on the deck. The ignore flag is collection-wide.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeckSettings {
+    pub new_per_day: u32,
+    pub reviews_per_day: u32,
+    pub new_limit: Option<u32>,
+    pub review_limit: Option<u32>,
+    pub learning_steps: Vec<f32>,
+    pub relearning_steps: Vec<f32>,
+    pub desired_retention: f32,
+    pub desired_retention_override: Option<f32>,
+    pub new_cards_ignore_review_limit: bool,
+}
+
+impl Default for DeckSettings {
+    fn default() -> Self {
+        let preset = DeckPreset::default();
+        Self {
+            new_per_day: preset.new_per_day,
+            reviews_per_day: preset.reviews_per_day,
+            new_limit: None,
+            review_limit: None,
+            learning_steps: preset.learning_steps,
+            relearning_steps: preset.relearning_steps,
+            desired_retention: preset.desired_retention,
+            desired_retention_override: None,
+            new_cards_ignore_review_limit: false,
+        }
+    }
+}
+
+/// Largest step Anki can store in a 32-bit signed seconds field, in minutes.
+pub const MAX_STEP_MINUTES: f32 = 2_147_483_648.0 / 60.0;
+
+/// Parses Anki's `1m 10m 1d` step text into minute values.
+#[must_use]
+pub fn parse_steps(input: &str) -> Vec<f32> {
+    input
+        .split_whitespace()
+        .filter_map(|word| {
+            let digits = word.chars().take_while(char::is_ascii_digit).count();
+            if digits == 0 {
+                return None;
+            }
+            let amount = word.get(..digits)?.parse::<f32>().ok()?;
+            let seconds = match word.get(digits..)?.chars().next() {
+                Some('s') => amount,
+                Some('h') => amount * 3_600.,
+                Some('d') => amount * 86_400.,
+                _ => amount * 60.,
+            };
+            let capped = seconds.min(2_147_483_648.);
+            (capped > 0.).then_some(capped / 60.)
+        })
+        .collect()
+}
+
+/// Formats minute values the way Anki's deck options input does.
+#[must_use]
+pub fn format_steps(steps: &[f32]) -> String {
+    steps
+        .iter()
+        .map(|minutes| {
+            let seconds = (minutes * 60.).round();
+            if seconds >= 86_400. && seconds % 86_400. == 0. {
+                format!("{:.0}d", seconds / 86_400.)
+            } else if seconds >= 3_600. && seconds % 3_600. == 0. {
+                format!("{:.0}h", seconds / 3_600.)
+            } else if seconds >= 60. && seconds % 60. == 0. {
+                format!("{:.0}m", seconds / 60.)
+            } else {
+                format!("{seconds:.0}s")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::DeckPreset;
+    use super::{DeckPreset, format_steps, parse_steps};
 
     #[test]
     fn fsrs_params_prefer_newer_versions() {
@@ -290,5 +372,15 @@ mod tests {
         preset.fsrs_params_5.clear();
         preset.fsrs_params_6.clear();
         assert_eq!(preset.fsrs_params(), [4.0]);
+    }
+
+    #[test]
+    fn steps_round_trip_anki_units() {
+        assert_eq!(parse_steps("1m 10m"), [1., 10.]);
+        assert_eq!(parse_steps("30s 1h 2d"), [0.5, 60., 2_880.]);
+        assert_eq!(parse_steps("0 1x 10"), [1., 10.]);
+        assert_eq!(format_steps(&[1., 10.]), "1m 10m");
+        assert_eq!(format_steps(&[0.5, 60., 2_880.]), "30s 1h 2d");
+        assert_eq!(format_steps(&[90., 1.5]), "90m 90s");
     }
 }

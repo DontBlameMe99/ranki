@@ -931,11 +931,21 @@ pub fn deck_to_json(deck: &EffectiveDeck) -> Json {
             u32_from_i32(deck.common.review_studied)
         ]),
     );
-    if let Some(limit) = deck.overrides.new_limit {
-        object.insert("newLimit".into(), json!(limit));
+    match deck.overrides.new_limit {
+        Some(limit) => {
+            object.insert("newLimit".into(), json!(limit));
+        }
+        None => {
+            object.remove("newLimit");
+        }
     }
-    if let Some(limit) = deck.overrides.review_limit {
-        object.insert("reviewLimit".into(), json!(limit));
+    match deck.overrides.review_limit {
+        Some(limit) => {
+            object.insert("reviewLimit".into(), json!(limit));
+        }
+        None => {
+            object.remove("reviewLimit");
+        }
     }
     if let Some(limit) = deck.overrides.new_today.limit {
         object.insert(
@@ -949,13 +959,18 @@ pub fn deck_to_json(deck: &EffectiveDeck) -> Json {
             json!([limit, deck.overrides.review_today.day]),
         );
     }
-    if let Some(retention) = deck.overrides.desired_retention {
-        object.insert(
-            "desiredRetention".into(),
-            json!(u32::from(
-                u16::try_from(retention_percent(retention)).unwrap_or(90)
-            )),
-        );
+    match deck.overrides.desired_retention {
+        Some(retention) => {
+            object.insert(
+                "desiredRetention".into(),
+                json!(u32::from(
+                    u16::try_from(retention_percent(retention)).unwrap_or(90)
+                )),
+            );
+        }
+        None => {
+            object.remove("desiredRetention");
+        }
     }
     if deck.markdown_description {
         object.insert("md".into(), json!(true));
@@ -1094,7 +1109,9 @@ pub fn write_preset(
             let col = records::read_col(conn)?;
             let stamp = crate::col_stamp(&col)?;
             conn.execute(
-                "UPDATE deck_config SET name = ?1, mtime_secs = ?2, usn = ?3, config = ?4 WHERE id = ?5",
+                "INSERT INTO deck_config (id, name, mtime_secs, usn, config) VALUES (?5, ?1, ?2, ?3, ?4) \
+                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, \
+                 mtime_secs = excluded.mtime_secs, usn = excluded.usn, config = excluded.config",
                 params![
                     preset.name,
                     preset.mtime_secs,

@@ -358,6 +358,13 @@ impl FsrsScheduler {
         }
     }
 
+    /// Applies a deck's desired retention, clamped to Anki's valid range.
+    #[must_use]
+    pub const fn with_desired_retention(mut self, retention: f32) -> Self {
+        self.preset.desired_retention = clamp_desired_retention(retention);
+        self
+    }
+
     /// Caps answer time at the deck preset's `maxTaken` seconds.
     #[must_use]
     pub const fn with_max_taken_secs(mut self, secs: u32) -> Self {

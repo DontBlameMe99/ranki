@@ -50,5 +50,12 @@ pub fn scheduler_for_card<S: Store + ?Sized>(
 ) -> FsrsScheduler {
     let steps = store.deck_steps(card.deck_id).unwrap_or_default();
     let max_taken = store.max_taken_secs(card.deck_id).unwrap_or(60);
-    scheduler.with_steps(&steps).with_max_taken_secs(max_taken)
+    let deck_scheduler =
+        scheduler.with_steps(&steps).with_max_taken_secs(max_taken);
+    if let Some(retention) =
+        store.desired_retention(card.deck_id).unwrap_or(None)
+    {
+        return deck_scheduler.with_desired_retention(retention);
+    }
+    deck_scheduler
 }
