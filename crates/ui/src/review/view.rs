@@ -182,7 +182,7 @@ impl State {
                     );
                 content = content.child(answer_group);
             }
-            let shifted_content = content.offset(0.0, -55.0);
+            let shifted_content = content;
             let kit = state.kit();
             let scroll = col()
                 .key("review-stage-scroll")

@@ -100,6 +100,8 @@ pub(super) fn topbar(
         queue_counts(review.current.as_ref(), &review.queue, &review.pending);
     let active = review.current.as_ref().map(|card| card.card_type);
     let counters = row()
+        .w_full()
+        .justify_end()
         .items_end()
         .gap(theme::SPACE_SECTION)
         .child(queue_counter(
@@ -155,7 +157,7 @@ pub(super) fn topbar(
     let sized_end = if topbar_compact {
         end_button.w(120.0)
     } else {
-        end_button.w_full()
+        end_button
     };
 
     row()

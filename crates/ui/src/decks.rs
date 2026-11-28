@@ -315,25 +315,33 @@ impl State {
         }
     }
 
-    fn header(&self, style: Style, kit: &kit::Kit, mobile: bool) -> El {
+    fn header(&self, style: Style, _kit: &kit::Kit, mobile: bool) -> El {
         let colors = style.colors;
+        let search_width = if mobile { 0.0 } else { 460.0 };
         let title = text("Decks")
             .font(tok::TextStyle::new(32.0, 700.0))
             .color(colors.text);
-        let search = kit::TextInput::new(&self.search)
-            .label("Search decks")
-            .placeholder("Search decks")
-            .leading_icon(&icons::SEARCH)
-            .leading_icon_size(18.0)
-            .trailing(components::keycap(colors, false, "/"))
-            .text_style(tok::TextStyle::new(14.0, 400.0))
-            .height(theme::BUTTON_HEIGHT)
-            .width(None)
-            .on_edit(|s: &mut AppState| &mut s.decks_ui.search)
-            .build(kit)
-            .key("decks-search")
-            .grow(1.0)
-            .min_w(160.0);
+        let search = components::search_shell(colors, search_width)
+            .child(components::icon(&icons::SEARCH, 18.0, colors.overlay))
+            .child(
+                rune::text_input(
+                    &self.search,
+                    tok::TextStyle::new(14.0, 400.0),
+                )
+                .key("decks-search")
+                .label("Search decks")
+                .single_line()
+                .grow(1.0)
+                .min_w(0.0)
+                .color(colors.text)
+                .placeholder(
+                    "Search decks",
+                    theme::placeholder_color(style.theme),
+                )
+                .caret(colors.text, theme::alpha(colors.mauve, 0.3))
+                .on_edit(|s: &mut AppState| &mut s.decks_ui.search),
+            )
+            .child(components::keycap(colors, false, "/"));
         let import = toolbar_button(
             style,
             &icons::UPLOAD,
@@ -380,7 +388,7 @@ impl State {
                         .justify_end()
                         .gap(theme::SPACE_RELATED)
                         .min_w(0.0)
-                        .child(search.max_w(460.0))
+                        .child(search)
                         .child(import)
                         .child(create),
                 )

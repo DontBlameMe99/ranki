@@ -6,9 +6,9 @@ use rune_kit as kit;
 
 use crate::theme::{
     BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_RADIUS, BUTTON_TEXT_SIZE, Palette,
-    SPACE_BLOCK, SPACE_GROUP, SPACE_INLINE, SPACE_SECTION, Style, Theme,
-    accent_hover, accent_press, alpha, blend, danger_hover, danger_press,
-    keycap_ink,
+    SPACE_BLOCK, SPACE_GROUP, SPACE_INLINE, SPACE_RELATED, SPACE_SECTION,
+    Style, Theme, accent_hover, accent_press, alpha, blend, danger_hover,
+    danger_press, keycap_ink,
 };
 
 /// The Rune component theme for one appearance.
@@ -182,6 +182,21 @@ pub fn icon_tile(hue: Color, glyph: &'static Icon) -> El {
         .radius(10.0)
         .fill(alpha(hue, 0.16))
         .child(icon(glyph, 18.0, hue))
+}
+
+/// The search bar shell: 44 pt, rounded, flat `surface0` fill. Add the
+/// leading icon, the `text_input` and an optional trailing keycap.
+#[must_use]
+pub fn search_shell(colors: Palette, width: f32) -> El {
+    row()
+        .h(BUTTON_HEIGHT)
+        .w(width)
+        .max_w(460.0)
+        .px(SPACE_RELATED)
+        .gap(SPACE_GROUP)
+        .items_center()
+        .radius(12.0)
+        .fill(colors.surface0)
 }
 
 /// A one point divider that fills its row.

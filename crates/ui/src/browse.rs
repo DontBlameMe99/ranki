@@ -285,7 +285,6 @@ impl State {
             .items_center()
             .radius(12.0)
             .fill(colors.surface0)
-            .border(1.0, colors.surface1)
             .child(components::icon(&icons::SEARCH, 18.0, colors.overlay))
             .child(
                 text_input(&self.search, TextStyle::new(14.0, 400.0))

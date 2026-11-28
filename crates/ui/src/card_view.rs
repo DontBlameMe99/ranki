@@ -951,6 +951,8 @@ fn media_image(
     let Some(images) = images else {
         return unavailable_media(colors, height);
     };
+    // Pending images paint nothing and the decode wake repaints them, so the
+    // pixels handle is attached before it resolves.
     let pixels = images.file(path, height, 1.0).pixels().clone();
     el().h(height)
         .max_w(520.0)

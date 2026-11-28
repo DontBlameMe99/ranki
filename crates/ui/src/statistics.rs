@@ -16,7 +16,7 @@ use crate::{
     components::{self, ButtonTone},
     theme::{
         self, Palette, SPACE_BLOCK, SPACE_GROUP, SPACE_INLINE, SPACE_SECTION,
-        Style, alpha, blend, queue_text, rating_fill, rating_label,
+        Style, alpha, blend, queue_text,
     },
 };
 
@@ -30,7 +30,6 @@ const HEATMAP_CELL: f32 = 26.0;
 const HEATMAP_LABEL_WIDTH: f32 = 32.0;
 const PANEL_PADDING: f32 = 48.0;
 const FORECAST_BAR_WIDTH: f32 = 48.0;
-const HISTORY_DAYS: usize = 14;
 const EMPTY_CHART_COPY: &str = "Review a card to see your activity";
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -392,6 +391,29 @@ const fn timestamp_of(
     DateTime::from_timestamp(secs, 0)
 }
 
+/// The month a week starts a new one in, or an empty label for the rest.
+/// Narrow cells have no room for a label.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a month label needs the week, its predecessor and the cell size"
+)]
+fn month_label(
+    day: i64,
+    previous: i64,
+    cell: f32,
+    collection_start: i64,
+) -> String {
+    if cell < 20.0 {
+        return String::new();
+    }
+    let month = month_name(day, collection_start);
+    if month == month_name(previous, collection_start) {
+        String::new()
+    } else {
+        month
+    }
+}
+
 fn month_name(day: i64, collection_start: i64) -> String {
     timestamp_of(day, collection_start)
         .map_or_else(String::new, |date| date.format("%b").to_string())
@@ -401,13 +423,6 @@ fn day_date(day: i64, collection_start: i64) -> String {
     timestamp_of(day, collection_start).map_or_else(
         || format!("Day {day}"),
         |date| date.format("%b %d, %Y").to_string(),
-    )
-}
-
-fn short_date(day: i64, collection_start: i64) -> String {
-    timestamp_of(day, collection_start).map_or_else(
-        || format!("Day {day}"),
-        |date| date.format("%a %d").to_string(),
     )
 }
 
@@ -443,15 +458,11 @@ impl State {
     pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
         let colors = state.colors();
         let theme = state.theme();
-        let mobile = theme::is_mobile_width(state.width);
         let page_width = theme::page_width(
             state.width,
             state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH),
         );
-        let left_width = (page_width - SPACE_SECTION) * 0.62;
-        let right_width = page_width - left_width - SPACE_SECTION;
-        let width = if mobile { page_width } else { left_width };
-        let mut page = col()
+        col()
             .w_full()
             .h_full()
             .gap(SPACE_SECTION)
@@ -459,52 +470,10 @@ impl State {
             .scroll(ScrollSpec::default())
             .px(theme::PAGE_X)
             .py(theme::PAGE_Y)
-            .child(header(colors));
-        if mobile {
-            return page
-                .child(self.activity(state, width))
-                .child(self.forecast(state, page_width))
-                .child(self.history(colors, theme))
-                .child(self.card_counts(colors, theme));
-        }
-        page = page
-            .child(
-                row()
-                    .w_full()
-                    .gap(SPACE_SECTION)
-                    .items_start()
-                    .child(
-                        col()
-                            .grow(1.62)
-                            .min_w(0.0)
-                            .child(self.activity(state, width)),
-                    )
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .child(self.forecast(state, right_width)),
-                    ),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .gap(SPACE_SECTION)
-                    .items_start()
-                    .child(
-                        col()
-                            .grow(1.62)
-                            .min_w(0.0)
-                            .child(self.history(colors, theme)),
-                    )
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .child(self.card_counts(colors, theme)),
-                    ),
-            );
-        page
+            .child(header(colors))
+            .child(self.activity(state, page_width))
+            .child(self.forecast(state, page_width))
+            .child(self.card_counts(colors, theme))
     }
 
     fn activity(&self, state: &AppState, width: f32) -> El {
@@ -607,19 +576,18 @@ impl State {
         let first = week.saturating_mul(7);
         let week_start =
             start.saturating_add(i64::try_from(first).unwrap_or(0));
-        let name = week_label(
+        let name = month_label(
             week_start,
             week_start.saturating_sub(7),
             cell,
             self.collection_start,
         );
         let mut column = col().gap(gap).child(
-            row()
-                .w(cell)
-                .h(cell.min(14.0))
-                .items_center()
-                .justify_center()
-                .child(label(name, cell.min(11.0), colors.subtext)),
+            row().w(cell).h(cell.min(14.0)).items_center().child(label(
+                name,
+                cell.min(11.0),
+                colors.subtext,
+            )),
         );
         for row_index in 0..7 {
             let index = first.saturating_add(row_index);
@@ -806,62 +774,6 @@ impl State {
         panel.child(bars)
     }
 
-    fn history(&self, colors: Palette, theme: theme::Theme) -> El {
-        let mut panel = titled(colors, "Review history");
-        let first = self.stats.days.len().saturating_sub(HISTORY_DAYS);
-        let peak = self
-            .stats
-            .days
-            .iter()
-            .skip(first)
-            .map(|day| day.reviews)
-            .max()
-            .unwrap_or_default();
-        panel = panel.child(label(
-            format!("Last {HISTORY_DAYS} days, max {peak}/day"),
-            12.0,
-            colors.subtext,
-        ));
-        panel = panel.child(
-            row()
-                .w_full()
-                .gap(SPACE_GROUP)
-                .flex_wrap()
-                .child(dot_label(colors.mauve, "Reviews", colors.subtext))
-                .child(dot_label(
-                    rating_fill(1, theme),
-                    "Again",
-                    rating_label(1, theme),
-                ))
-                .child(dot_label(
-                    rating_fill(2, theme),
-                    "Hard",
-                    rating_label(2, theme),
-                ))
-                .child(dot_label(
-                    rating_fill(3, theme),
-                    "Good",
-                    rating_label(3, theme),
-                ))
-                .child(dot_label(
-                    rating_fill(4, theme),
-                    "Easy",
-                    rating_label(4, theme),
-                )),
-        );
-        let mut rows = col().w_full().gap(SPACE_INLINE);
-        for day in self.stats.days.iter().skip(first) {
-            rows = rows.child(history_row(
-                colors,
-                day,
-                peak,
-                self.collection_start,
-                theme,
-            ));
-        }
-        panel.child(rows)
-    }
-
     fn card_counts(&self, colors: Palette, theme: theme::Theme) -> El {
         let totals = &self.totals;
         let counts = [
@@ -981,27 +893,6 @@ fn metric(colors: Palette, name: &str, value: String, hue: rune::Color) -> El {
         .child(strong(value, 22.0, hue))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a week label needs its date and cell size"
-)]
-fn week_label(
-    week_start: i64,
-    previous: i64,
-    cell: f32,
-    collection_start: i64,
-) -> String {
-    if cell < 20.0 {
-        return String::new();
-    }
-    let name = month_name(week_start, collection_start);
-    if name == month_name(previous, collection_start) {
-        String::new()
-    } else {
-        name
-    }
-}
-
 fn level_fill(colors: Palette, level: u8) -> rune::Color {
     if level == 0 {
         alpha(colors.surface1, 0.55)
@@ -1105,64 +996,6 @@ fn forecast_bar(
                 .fill(bar_hue(value, future, colors)),
         )
         .child(label(day_name, text_size, day_ink(index, due_text, colors)))
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one history row needs its day, scale, and dates"
-)]
-fn history_row(
-    colors: Palette,
-    day: &DayReviews,
-    peak: usize,
-    collection_start: i64,
-    theme: theme::Theme,
-) -> El {
-    let mut ratings = row().gap(SPACE_INLINE);
-    for index in 0..4 {
-        let code = u8::try_from(index).unwrap_or(0).saturating_add(1);
-        let count = day.ratings.get(index).copied().unwrap_or_default();
-        ratings = ratings.child(
-            col()
-                .items_center()
-                .gap(2.0)
-                .child(
-                    el().w(6.0)
-                        .h(6.0)
-                        .radius(3.0)
-                        .fill(rating_fill(code, theme)),
-                )
-                .child(label(
-                    count.to_string(),
-                    12.0,
-                    rating_label(code, theme),
-                )),
-        );
-    }
-    let count = u16::try_from(day.reviews).unwrap_or(u16::MAX);
-    let top = u16::try_from(peak).unwrap_or(u16::MAX);
-    let width = if peak == 0 {
-        4.0
-    } else {
-        4.0 + 44.0 * f32::from(count) / f32::from(top)
-    };
-    row()
-        .w_full()
-        .items_center()
-        .gap(SPACE_GROUP)
-        .child(label(
-            short_date(day.day, collection_start),
-            11.0,
-            colors.subtext,
-        ))
-        .child(
-            text(day.reviews.to_string())
-                .w(28.0)
-                .font(TextStyle::new(12.0, 700.0))
-                .color(colors.text),
-        )
-        .child(el().w(width).h(8.0).radius(4.0).fill(colors.mauve))
-        .child(ratings)
 }
 
 fn wall_secs() -> i64 {
