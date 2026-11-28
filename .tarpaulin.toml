@@ -2,21 +2,30 @@
 fail-under = 80.0
 exclude-files = [
   "crates/bin/src/main.rs",
+  "crates/bin/src/android.rs",
   "crates/bench/src/*",
   # View modules draw element trees; their behavior is covered by headless
-  # Rune runtime tests in the same modules and by the snapshot scenes.
+  # Rune runtime tests in `ui_tests.rs` and by the snapshot scenes.
   "crates/ui/src/lib.rs",
+  "crates/ui/src/app.rs",
+  "crates/ui/src/bench.rs",
   "crates/ui/src/components.rs",
+  "crates/ui/src/deck_options.rs",
+  "crates/ui/src/decks.rs",
   "crates/ui/src/icons.rs",
   "crates/ui/src/nav.rs",
-  "crates/ui/src/decks.rs",
-  "crates/ui/src/browse.rs",
-  "crates/ui/src/review.rs",
-  "crates/ui/src/add_card.rs",
-  "crates/ui/src/statistics.rs",
   "crates/ui/src/settings.rs",
+  "crates/ui/src/settings/*",
+  "crates/ui/src/statistics.rs",
   "crates/ui/src/sync.rs",
-  "crates/ui/src/card_view.rs",
-  "crates/ui/src/card_view/math.rs",
   "crates/ui/src/theme.rs",
+  "crates/ui/src/ui_tests.rs",
+  "crates/ui/src/add_card.rs",
+  "crates/ui/src/add_card/*",
+  "crates/ui/src/browse.rs",
+  "crates/ui/src/browse/*",
+  "crates/ui/src/review.rs",
+  "crates/ui/src/review/*",
+  "crates/ui/src/card_view.rs",
+  "crates/ui/src/card_view/*",
 ]
