@@ -316,10 +316,7 @@ fn a_modifier_plus_answer_key_matches() -> Result<(), String> {
         before.saturating_add(1),
         "Ctrl and + grade Good"
     );
-    assert_eq!(
-        display_answer_key("ctrl++"),
-        String::from("Ctrl++")
-    );
+    assert_eq!(display_answer_key("ctrl++"), String::from("Ctrl++"));
     Ok(())
 }
 
