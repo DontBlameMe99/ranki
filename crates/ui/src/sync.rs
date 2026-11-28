@@ -542,6 +542,12 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
     state.sync.media = None;
     match result {
         JobResult::SignIn { username, result } => {
+            if let Err(error) = &result {
+                let message = format!("AnkiWeb sign-in failed: {error}");
+                state.sync.error = Some(message.clone());
+                state.toast(ToastKind::Error, message);
+                return;
+            }
             state.sync.signed_in = true;
             state.options.sync.enabled = true;
             state.options.sync.username = Some(username);

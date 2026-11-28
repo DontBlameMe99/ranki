@@ -22,6 +22,8 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+    thread,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -65,6 +67,34 @@ pub struct MenuState {
     at: Option<PointerPress>,
 }
 
+/// A package job running off the UI thread.
+enum ArchiveJob {
+    Import {
+        path: PathBuf,
+        collection: PathBuf,
+        media_dir: PathBuf,
+        name: String,
+    },
+    Export {
+        path: PathBuf,
+        collection: PathBuf,
+        media_dir: PathBuf,
+        name: String,
+        id: Id,
+    },
+}
+
+/// The message a finished package job leaves for the UI thread to adopt.
+enum ArchiveResult {
+    Import {
+        name: String,
+        result: Result<String, String>,
+    },
+    Export {
+        result: Result<String, String>,
+    },
+}
+
 #[derive(Default)]
 pub struct State {
     pub search: TextEdit,
@@ -78,6 +108,7 @@ pub struct State {
     pub create_open: bool,
     pub rename: Option<Id>,
     pub create_edit: TextEdit,
+    job_result: Arc<Mutex<Option<ArchiveResult>>>,
     pub rename_edit: TextEdit,
     pub create_error: Option<String>,
 }
@@ -128,6 +159,42 @@ pub fn refresh(state: &mut AppState) {
         i64::from(state.store.timing(now).map(|t| t.days_elapsed).unwrap_or(0));
     ui.collection_start = state.store.collection_created().unwrap_or(0);
     ui.stale = false;
+}
+
+/// Adopts a finished `.apkg` job. Returns whether the screen changed.
+pub fn poll(state: &mut AppState) -> bool {
+    let result = state
+        .decks_ui
+        .job_result
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let Some(result) = result else {
+        return false;
+    };
+    match result {
+        ArchiveResult::Import { name, result } => {
+            state.import_running = false;
+            match result {
+                Ok(message) => {
+                    state.reload_collection();
+                    state.statistics.mark_stale();
+                    state.browse.mark_stale();
+                    refresh(state);
+                    state.toast(ToastKind::Success, message);
+                }
+                Err(error) => state.toast(
+                    ToastKind::Error,
+                    format!("Could not import {name}: {error}"),
+                ),
+            }
+        }
+        ArchiveResult::Export { result } => match result {
+            Ok(message) => state.toast(ToastKind::Success, message),
+            Err(message) => state.toast(ToastKind::Error, message),
+        },
+    }
+    true
 }
 
 impl State {
@@ -713,18 +780,21 @@ impl State {
             line = line.child(count_cell(
                 deck_row.stats.new_cards,
                 theme::queue_text(0, state.theme()),
+                colors,
             ));
         }
         if columns.learning {
             line = line.child(count_cell(
                 deck_row.stats.learning_cards,
                 theme::queue_text(1, state.theme()),
+                colors,
             ));
         }
         if columns.review {
             line = line.child(count_cell(
                 deck_row.stats.review_cards,
                 theme::queue_text(2, state.theme()),
+                colors,
             ));
         }
         let mut actions = row()
@@ -903,15 +973,11 @@ fn header_cell(label: &'static str, color: rune::Color) -> El {
     )
 }
 
-fn count_cell(value: usize, color: rune::Color) -> El {
+fn count_cell(value: usize, color: rune::Color, colors: theme::Palette) -> El {
     row().w(theme::COUNT_COLUMN_WIDTH).justify_center().child(
         text(value.to_string())
             .font(tok::TextStyle::new(15.0, 600.0))
-            .color(if value == 0 {
-                theme::mocha().overlay
-            } else {
-                color
-            }),
+            .color(if value == 0 { colors.overlay } else { color }),
     )
 }
 
@@ -1158,6 +1224,69 @@ pub fn remove_deck(state: &mut AppState, id: Id, _tx: &mut Tx) {
     }
 }
 
+fn run_archive(job: ArchiveJob) -> ArchiveResult {
+    match job {
+        ArchiveJob::Import {
+            path,
+            collection,
+            media_dir,
+            name,
+        } => {
+            let result = ranki_format::import_apkg_with_options(
+                &path,
+                &collection,
+                &media_dir,
+                ranki_format::ImportOptions::default(),
+            )
+            .map(|report| {
+                format!(
+                    "Imported {} notes, {} cards, {} media from {name}",
+                    report.notes, report.cards, report.media
+                )
+            })
+            .map_err(|error| error.to_string());
+            ArchiveResult::Import { name, result }
+        }
+        ArchiveJob::Export {
+            path,
+            collection,
+            media_dir,
+            name,
+            id,
+        } => {
+            let result = ranki_format::export_deck_apkg(
+                &collection,
+                &media_dir,
+                &path,
+                id,
+            )
+            .map(|()| format!("Exported {name} to {}", path.display()))
+            .map_err(|error| format!("Could not export {name}: {error}"));
+            ArchiveResult::Export { result }
+        }
+    }
+}
+
+fn spawn_archive(state: &mut AppState, job: ArchiveJob) {
+    let is_import = matches!(&job, ArchiveJob::Import { .. });
+    let slot = Arc::clone(&state.decks_ui.job_result);
+    let spawned = thread::Builder::new()
+        .name(String::from("ranki-apkg"))
+        .spawn(move || {
+            let result = run_archive(job);
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+        });
+    if let Err(error) = spawned {
+        if is_import {
+            state.import_running = false;
+        }
+        state.toast(
+            ToastKind::Error,
+            format!("Could not start package job: {error}"),
+        );
+    }
+}
+
 fn export_deck(state: &mut AppState, id: Id, tx: &mut Tx) {
     let Some(deck) = state.decks.iter().find(|deck| deck.id == id).cloned()
     else {
@@ -1190,19 +1319,16 @@ fn export_deck(state: &mut AppState, id: Id, tx: &mut Tx) {
                 return;
             }
         };
-        match ranki_format::export_deck_apkg(&collection, &media_dir, &path, id)
-        {
-            Ok(()) => state.toast(
-                ToastKind::Success,
-                format!("Exported {name} to {}", path.display()),
-            ),
-            Err(error) => {
-                state.toast(
-                    ToastKind::Error,
-                    format!("Could not export {name}: {error}"),
-                );
-            }
-        }
+        spawn_archive(
+            state,
+            ArchiveJob::Export {
+                path,
+                collection,
+                media_dir,
+                name,
+                id,
+            },
+        );
     });
 }
 
@@ -1276,37 +1402,27 @@ fn import_deck(state: &mut AppState, tx: &mut Tx) {
             );
             return;
         }
+        if state.import_running {
+            state.toast(
+                ToastKind::Error,
+                "An import is already running. Wait for it to finish.",
+            );
+            return;
+        }
         let name = path.display().to_string();
         let collection = state.options.paths.collection.clone();
         let media_dir = state.options.paths.media_dir.clone();
         state.import_running = true;
         state.toast(ToastKind::Success, format!("Importing {name}..."));
-        match ranki_format::import_apkg_with_options(
-            &path,
-            &collection,
-            &media_dir,
-            ranki_format::ImportOptions::default(),
-        ) {
-            Ok(report) => {
-                state.import_running = false;
-                state.reload_collection();
-                refresh(state);
-                state.toast(
-                    ToastKind::Success,
-                    format!(
-                        "Imported {} notes, {} cards, {} media from {name}",
-                        report.notes, report.cards, report.media
-                    ),
-                );
-            }
-            Err(error) => {
-                state.import_running = false;
-                state.toast(
-                    ToastKind::Error,
-                    format!("Could not import {name}: {error}"),
-                );
-            }
-        }
+        spawn_archive(
+            state,
+            ArchiveJob::Import {
+                path,
+                collection,
+                media_dir,
+                name,
+            },
+        );
     });
 }
 

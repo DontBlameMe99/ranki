@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 use ranki_model::Id;
 use rune::{
-    Cx, El, PointerPress, ScrollSpec, TextEdit, TextStyle, Tx, col, el, row,
-    text, text_input,
+    Cx, El, Key, KeyEvent, PointerPress, ScrollSpec, TextEdit, TextStyle, Tx,
+    col, el, row, text, text_input,
 };
 use rune_kit as kit;
 use rune_kit::ScrollBar;
@@ -64,6 +64,7 @@ pub struct State {
 pub fn refresh(state: &mut AppState) {
     state.browse.mark_stale();
     refresh_browse(state);
+    state.browse.search.focused = true;
 }
 
 /// Called from the app's poll loop. Runs a query once its debounce expires,
@@ -182,6 +183,25 @@ fn rebuild_browse_entries(state: &mut AppState) {
         build_browse_entries(&state.browse.hits, &state.browse.expanded);
 }
 
+/// Keeps Up and Down selecting cards while the search field has focus.
+fn navigation_keys(
+    state: &mut AppState,
+    event: &KeyEvent,
+    tx: &mut Tx,
+) -> bool {
+    if state.confirmation.is_some() || state.help_open {
+        return false;
+    }
+    let action = if event.key == Key::Up {
+        UiAction::BrowseUp
+    } else if event.key == Key::Down {
+        UiAction::BrowseDown
+    } else {
+        return false;
+    };
+    handle(state, action, tx);
+    true
+}
 impl State {
     pub fn mark_stale(&mut self) {
         self.query = None;
@@ -238,6 +258,7 @@ impl State {
             .px(theme::PAGE_X)
             .py(theme::PAGE_Y)
             .gap(gap)
+            .on_key_preview(navigation_keys)
             .child(header)
             .child(body)
     }

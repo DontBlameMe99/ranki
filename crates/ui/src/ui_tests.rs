@@ -306,6 +306,9 @@ fn shortcuts_switch_between_decks_browse_add_and_settings() -> Result<(), String
         ('d', View::Decks),
     ];
     for (key, view) in cases {
+        // Browse and Add focus their first field when they open, as the GPUI
+        // window did, so the keys must arrive with nothing focused.
+        f.rt.update(|_, tx| tx.blur());
         press(&mut f.rt, Key::Text(key.to_string()), Mods::default());
         assert_eq!(f.rt.state.view, view, "shortcut {key}");
     }

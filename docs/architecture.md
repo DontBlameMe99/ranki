@@ -25,7 +25,7 @@ collection.
 - `crates/bench` (`ranki-bench`): headless benchmark harness. The GUI workloads
   drive the Rune runtime with no window.
 - `crates/bin` (`ranki`): CLI, AnkiConnect-compatible JSON-RPC server, and the
-  Android/iOS library entry points.
+  Android library entry point.
 
 ## Storage layout
 

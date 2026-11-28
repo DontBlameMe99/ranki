@@ -340,7 +340,7 @@ pub fn next_deck(state: &mut AppState, tx: &mut Tx) {
 }
 
 /// Leaves the study screen and clears everything owned by the session.
-pub fn end(state: &mut AppState, _tx: &mut Tx) {
+pub fn end(state: &mut AppState, tx: &mut Tx) {
     state.review.queue.clear();
     state.review.pending.clear();
     state.review.current = None;
@@ -351,8 +351,7 @@ pub fn end(state: &mut AppState, _tx: &mut Tx) {
     state.review.session_dirty = false;
     state.review.phase = Phase::Question;
     state.review.last_tick = None;
-    state.view = View::Decks;
-    decks::refresh(state);
+    state.goto(View::Decks, tx);
 }
 
 fn due_learning_card(pending: &VecDeque<Card>, cutoff: i64) -> Option<Card> {
@@ -766,3 +765,61 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
 }
 
 mod view;
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use ranki_model::{NewNote, StockModelKind, Store, UiView};
+    use rune::{Env, Runtime};
+
+    use super::{end, start};
+    use crate::{
+        Options,
+        app::{self, Launch, State, View},
+    };
+
+    #[test]
+    fn ending_a_session_saves_the_decks_screen() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("collection.anki2");
+        let mut store =
+            ranki_storage::Collection::create(&path).expect("create");
+        let model = store.ensure_model(StockModelKind::Basic).expect("model");
+        let deck = store.create_deck("Seeded").expect("deck");
+        let note = NewNote {
+            model_id: model.id,
+            deck_id: deck.id,
+            fields: vec!["Question?".to_owned(), "Answer!".to_owned()],
+            tags: Vec::new(),
+        };
+        store.add_note(&note).expect("note");
+
+        let saved = Arc::new(Mutex::new(None));
+        let capture = Arc::clone(&saved);
+        let state = State::launch(Launch {
+            store: Box::new(store),
+            options: Options::default(),
+            save_settings: Arc::new(move |settings| {
+                *capture.lock().expect("save lock") =
+                    Some(settings.ui_state.view);
+                Ok(())
+            }),
+            sync_at_startup: false,
+            startup_sync_result: Arc::new(Mutex::new(None)),
+        });
+        let mut rt = Runtime::new(
+            state,
+            app::view,
+            (1280.0, 800.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.update(|state, tx| start(state, None, tx));
+        assert_eq!(rt.state.view, View::Review);
+        rt.update(end);
+        assert_eq!(rt.state.view, View::Decks);
+        assert!(rt.state.review.queue.is_empty());
+        assert_eq!(*saved.lock().expect("saved view"), Some(UiView::Decks));
+    }
+}

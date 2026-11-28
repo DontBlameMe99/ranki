@@ -121,6 +121,8 @@ pub struct Toast {
 pub const TOAST_LIFETIME: f64 = 5.0;
 /// How many messages the stack keeps. Older ones leave first.
 pub const MAX_TOASTS: usize = 4;
+/// Shown when an outside process changed the collection since the last check.
+pub const EXTERNAL_CHANGE_MESSAGE: &str = "Collection changed outside Ranki. Reload before grading, undoing, or saving notes.";
 
 /// Values the window needs before the Rune state exists.
 pub struct Launch {
@@ -159,6 +161,10 @@ pub struct State {
     pub decks: Vec<Deck>,
     pub models: Vec<NoteModel>,
     pub collection_modified: i64,
+    /// Frame clock deadline for the next outside-change stamp check.
+    pub collection_checked_at: f64,
+    /// Set when the collection stamp changed outside Ranki until a reload.
+    pub stale_external: bool,
     pub toasts: Vec<Toast>,
     pub toast_seq: u64,
     /// Whether the bottom-right stack is expanded by a hover.
@@ -227,6 +233,8 @@ impl State {
             decks: Vec::new(),
             models: Vec::new(),
             collection_modified: 0,
+            collection_checked_at: 1.0,
+            stale_external: false,
             toasts: Vec::new(),
             toast_seq: 0,
             toast_stack_expanded: false,
@@ -290,9 +298,15 @@ impl State {
         self.persist_ui();
         match view {
             View::Decks => decks::refresh(self),
-            View::Browse => browse::refresh(self),
+            View::Browse => {
+                browse::refresh(self);
+                tx.focus("browse-search-input", true);
+            }
             View::Statistics => statistics::refresh(self, tx),
-            View::AddCard => add_card::refresh(self),
+            View::AddCard => {
+                add_card::refresh(self);
+                tx.focus("add-field-0", true);
+            }
             View::Review | View::Settings => {}
         }
     }
@@ -312,10 +326,10 @@ impl State {
         };
         saved.theme = self.options.ui_state.theme;
         saved.nav_width = self.options.ui_state.nav_width;
+        self.options.ui_state = saved;
         if let Err(error) = (self.save_settings)(&self.options) {
             eprintln!("ranki: cannot save settings: {error}");
         }
-        self.options.ui_state = saved;
     }
 
     /// Caches the collection's decks and note models, and drops screen caches
@@ -329,8 +343,8 @@ impl State {
             Ok(models) => self.models = models,
             Err(error) => self.toast(ToastKind::Error, error.to_string()),
         }
-        self.collection_modified =
-            self.store.collection_modified().unwrap_or(0);
+        note_collection_change(self);
+        self.stale_external = false;
         self.decks_ui.mark_stale();
         self.statistics.mark_stale();
         self.browse.mark_stale();
@@ -367,7 +381,61 @@ impl State {
             Some(target) => self.toasts.retain(|toast| toast.seq != target),
             None => self.toasts.clear(),
         }
+        if self.toasts.is_empty() {
+            self.toast_stack_expanded = false;
+        }
     }
+}
+
+/// Refreshes the cached stamp after a local write and delays the next check.
+pub fn note_collection_change(state: &mut State) {
+    let stamp = state
+        .store
+        .collection_modified()
+        .unwrap_or(state.collection_modified);
+    state.collection_modified = stamp;
+    state.collection_checked_at = state.clock + 1.0;
+}
+
+/// Starts a collection reload, asking first when a session is in progress.
+pub fn request_reload(state: &mut State, tx: &mut Tx) {
+    if state.import_running {
+        state.toast(
+            ToastKind::Error,
+            "Import in progress. Wait for it to finish before reloading.",
+        );
+        return;
+    }
+    if state.confirmation.is_some() {
+        return;
+    }
+    if state.review.current.is_some() || state.review.answered > 0 {
+        state.confirmation = Some(Confirmation::Reload);
+    } else {
+        confirmed_reload(state, tx);
+    }
+}
+
+/// Clears the session and all open screens before loading the collection.
+fn confirmed_reload(state: &mut State, tx: &mut Tx) {
+    state.confirmation = None;
+    if state.import_running {
+        state.toast(
+            ToastKind::Error,
+            "Import in progress. Wait for it to finish before reloading.",
+        );
+        return;
+    }
+    add_card::handle(state, UiAction::CancelAdd, tx);
+    state.deck_options = deck_options::State::default();
+    state.review = review::State::default();
+    state.view = View::Decks;
+    state.previous_view = View::Decks;
+    state.options.ui_state.view = View::Decks.into();
+    state.options.ui_state.previous_view = View::Decks.into();
+    state.reload_collection();
+    state.persist_ui();
+    tx.instant();
 }
 
 /// Sets up the state that needs the app's waker.
@@ -444,6 +512,15 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
 
 /// Routes one action to the screen that owns it.
 pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
+    if state.stale_external
+        && matches!(
+            &action,
+            UiAction::Grade(_) | UiAction::Undo | UiAction::SaveNote
+        )
+    {
+        state.toast(ToastKind::Error, EXTERNAL_CHANGE_MESSAGE);
+        return;
+    }
     match action {
         UiAction::Reveal
         | UiAction::Space
@@ -451,10 +528,11 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         | UiAction::Retry
         | UiAction::Undo
         | UiAction::StudyAgain
-        | UiAction::EndSession => review::handle(state, action, tx),
-        UiAction::CreateDeck
-        | UiAction::NextDeck
-        | UiAction::FocusDeckSearch => decks::handle(state, action, tx),
+        | UiAction::EndSession
+        | UiAction::NextDeck => review::handle(state, action, tx),
+        UiAction::CreateDeck | UiAction::FocusDeckSearch => {
+            decks::handle(state, action, tx);
+        }
         UiAction::ClearBrowseSearch
         | UiAction::BrowseUp
         | UiAction::BrowseDown => {
@@ -485,15 +563,18 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
             }
         }
         UiAction::ToggleHelp => state.help_open = !state.help_open,
-        UiAction::Confirm => nav::confirm(state, tx),
+        UiAction::Confirm => {
+            if state.confirmation == Some(Confirmation::Reload) {
+                confirmed_reload(state, tx);
+            } else {
+                nav::confirm(state, tx);
+            }
+        }
         UiAction::CancelDialog => {
             state.confirmation = None;
             state.help_open = false;
         }
-        UiAction::Reload => {
-            state.confirmation = None;
-            state.reload_collection();
-        }
+        UiAction::Reload => request_reload(state, tx),
     }
 }
 
@@ -596,14 +677,31 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
                     review::reveal(state, tx);
                 }
             }
-            PendingScene::Statistics => statistics::refresh(state, tx),
+            PendingScene::Statistics => statistics::refresh_now(state),
         }
         changed = true;
+    }
+    if state.clock >= state.collection_checked_at {
+        state.collection_checked_at = state.clock + 1.0;
+        if !state.stale_external {
+            let stamp = state
+                .store
+                .collection_modified()
+                .unwrap_or(state.collection_modified);
+            if stamp != state.collection_modified {
+                state.stale_external = true;
+                state.toast(ToastKind::Error, EXTERNAL_CHANGE_MESSAGE);
+                changed = true;
+            }
+        }
     }
     let before = state.toasts.len();
     state.toasts.retain(|toast| toast.expires > now);
     if state.toasts.len() != before {
         changed = true;
+    }
+    if state.toasts.is_empty() {
+        state.toast_stack_expanded = false;
     }
     if let Some(next) = state
         .toasts
@@ -613,6 +711,7 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     {
         tx.wake_at(next);
     }
+    tx.wake_at(state.collection_checked_at);
     if state.view == View::Review && review::tick(state, now) {
         changed = true;
     }
@@ -620,6 +719,12 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     if sync::poll(state, now, tx) {
+        changed = true;
+    }
+    if decks::poll(state) {
+        changed = true;
+    }
+    if statistics::poll_with_tx(state, tx) {
         changed = true;
     }
     if changed {

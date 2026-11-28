@@ -258,7 +258,7 @@ fn toolbar(
     let style = theme::Style::new(colors, state.theme());
     let mut row_el = row()
         .mt(theme::SPACE_RELATED)
-        .pt(theme::SPACE_GROUP)
+        .py(theme::SPACE_GROUP)
         .border_sides([0.0, 0.0, 1.0, 0.0], colors.surface1)
         .flex_wrap()
         .gap(theme::SPACE_INLINE)

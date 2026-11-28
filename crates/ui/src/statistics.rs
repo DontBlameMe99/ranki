@@ -3,9 +3,13 @@
 use chrono::DateTime;
 #[cfg(test)]
 use chrono::{Datelike, NaiveDate};
-use ranki_model::{DeckStats, RevLog, RevLogKind, Timing};
+use ranki_model::{DeckStats, RevLog, RevLogKind, Store, Timing};
+use ranki_storage::ReopeningCollection;
 use rune::tok::TextStyle;
 use rune::{Cx, El, ScrollSpec, Tx, col, el, row, text};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     app::{State as AppState, UiAction, dispatch},
@@ -17,6 +21,7 @@ use crate::{
 };
 
 const SECONDS_PER_DAY: i64 = 86_400;
+const POLL_SECONDS: f64 = 0.05;
 const DAYS: usize = 7;
 const HEATMAP_WEEKS: usize = 24;
 const HEATMAP_DAYS: usize = HEATMAP_WEEKS * 7;
@@ -28,6 +33,20 @@ const FORECAST_BAR_WIDTH: f32 = 48.0;
 const HISTORY_DAYS: usize = 14;
 const EMPTY_CHART_COPY: &str = "Review a card to see your activity";
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/// One store read that fills the whole screen.
+#[derive(Clone, Debug, Default)]
+struct Snapshot {
+    modified: i64,
+    next_day_at: i64,
+    stats: Statistics,
+    forecast: Vec<usize>,
+    totals: DeckStats,
+    collection_start: i64,
+}
+
+type BuildResult = Result<Snapshot, String>;
+type PendingResult = Arc<Mutex<Option<(u64, BuildResult)>>>;
 
 /// One day of the review heatmap, oldest first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -406,12 +425,19 @@ pub struct State {
     pub totals: DeckStats,
     pub error: Option<String>,
     pub hover: Option<i64>,
+    /// Generation of the newest refresh, used to drop late background reads.
+    pub generation: u64,
+    /// Whether a background snapshot is still in flight.
+    pub pending: bool,
+    result: PendingResult,
 }
 
 impl State {
     pub const fn mark_stale(&mut self) {
         self.built_at = 0;
         self.next_day_at = 0;
+        self.generation = self.generation.wrapping_add(1);
+        self.pending = false;
     }
 
     pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
@@ -1139,45 +1165,153 @@ fn history_row(
         .child(ratings)
 }
 
-/// Rebuilds the statistics cache when the collection or Anki day changed.
-pub fn refresh(state: &mut AppState, _tx: &mut Tx) {
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the monotonic clock is non-negative whole seconds"
-    )]
-    let now = state.clock as i64;
-    let timing = state
-        .store
-        .timing(now)
-        .unwrap_or_else(|_| Timing::v1(now, state.statistics.collection_start));
-    let modified = state.collection_modified;
+fn wall_secs() -> i64 {
+    i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+    )
+    .unwrap_or(i64::MAX)
+}
+
+fn timing_for(state: &AppState, now: i64) -> Timing {
+    state.store.timing(now).unwrap_or_else(|_| {
+        let created = state
+            .store
+            .collection_created()
+            .unwrap_or(state.statistics.collection_start);
+        Timing::v1(now, created)
+    })
+}
+
+const fn cache_fresh(state: &AppState, timing: &Timing) -> bool {
     let cache = &state.statistics;
-    if cache.error.is_none()
-        && cache.built_at == modified
+    cache.error.is_none()
+        && !cache.pending
+        && cache.built_at == state.collection_modified
         && cache.next_day_at == timing.next_day_at
-    {
+}
+
+fn read_snapshot(store: &dyn Store, timing: &Timing, now: i64) -> BuildResult {
+    let modified = store.collection_modified().map_err(|e| e.to_string())?;
+    let history = store.review_history().map_err(|e| e.to_string())?;
+    let stats = build_statistics_timed(&history, timing);
+    Ok(Snapshot {
+        modified,
+        next_day_at: timing.next_day_at,
+        stats,
+        forecast: store.due_forecast(DAYS, now).unwrap_or_default(),
+        totals: store.stats(None, now).unwrap_or_default(),
+        collection_start: store.collection_created().unwrap_or(0),
+    })
+}
+
+fn publish(slot: &PendingResult, generation: u64, result: BuildResult) {
+    let Ok(mut guard) = slot.lock() else {
         return;
-    }
-    let history = match state.store.review_history() {
-        Ok(history) => history,
-        Err(error) => {
-            state.statistics.error = Some(error.to_string());
-            return;
-        }
     };
-    let summary = build_statistics_timed(&history, &timing);
-    let forecast = state.store.due_forecast(DAYS, now).unwrap_or_default();
-    let totals = state.store.stats(None, now).unwrap_or_default();
-    let created = state.store.collection_created().unwrap_or(0);
+    if guard
+        .as_ref()
+        .is_none_or(|(current, _)| *current <= generation)
+    {
+        *guard = Some((generation, result));
+    }
+}
+
+fn commit(state: &mut AppState, snapshot: Snapshot) {
     let cache = &mut state.statistics;
-    cache.stats = summary;
-    cache.forecast = forecast;
-    cache.totals = totals;
-    cache.collection_start = created;
-    cache.built_at = modified;
-    cache.next_day_at = timing.next_day_at;
+    cache.stats = snapshot.stats;
+    cache.forecast = snapshot.forecast;
+    cache.totals = snapshot.totals;
+    cache.collection_start = snapshot.collection_start;
+    cache.built_at = snapshot.modified;
+    cache.next_day_at = snapshot.next_day_at;
     cache.error = None;
     cache.hover = None;
+}
+
+/// Starts a background read of the review log when the cache is stale.
+///
+/// The small counters are filled inline so the first frame has data. The
+/// review log, which can be large, is read on a separate connection.
+pub fn refresh(state: &mut AppState, tx: &mut Tx) {
+    poll(state);
+    let now = wall_secs();
+    let timing = timing_for(state, now);
+    if cache_fresh(state, &timing) {
+        return;
+    }
+    let generation = state.statistics.generation.wrapping_add(1);
+    state.statistics.generation = generation;
+    state.statistics.pending = true;
+    state.statistics.collection_start = state
+        .store
+        .collection_created()
+        .unwrap_or(state.statistics.collection_start);
+    state.statistics.forecast =
+        state.store.due_forecast(DAYS, now).unwrap_or_default();
+    state.statistics.totals = state.store.stats(None, now).unwrap_or_default();
+
+    let slot = Arc::clone(&state.statistics.result);
+    let collection = state.options.paths.collection.clone();
+    let spawned = thread::Builder::new()
+        .name(String::from("ranki-statistics"))
+        .spawn(move || {
+            let store = ReopeningCollection::new(&collection);
+            let result = read_snapshot(&store, &timing, now);
+            publish(&slot, generation, result);
+        });
+    if spawned.is_err() {
+        refresh_now(state);
+    }
+    poll_with_tx(state, tx);
+}
+
+/// Reads the statistics inline, for headless scenes and tests at t=0.
+pub fn refresh_now(state: &mut AppState) {
+    let now = wall_secs();
+    let timing = timing_for(state, now);
+    state.statistics.generation = state.statistics.generation.wrapping_add(1);
+    state.statistics.pending = false;
+    if let Ok(mut guard) = state.statistics.result.lock() {
+        *guard = None;
+    }
+    match read_snapshot(state.store.as_ref(), &timing, now) {
+        Ok(snapshot) => commit(state, snapshot),
+        Err(error) => state.statistics.error = Some(error),
+    }
+}
+
+/// Commits a finished background read, if it is still current.
+pub fn poll(state: &mut AppState) -> bool {
+    let received = state
+        .statistics
+        .result
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take());
+    let Some((generation, result)) = received else {
+        return false;
+    };
+    if generation != state.statistics.generation {
+        return false;
+    }
+    state.statistics.pending = false;
+    match result {
+        Ok(snapshot) => commit(state, snapshot),
+        Err(error) => state.statistics.error = Some(error),
+    }
+    true
+}
+
+/// Same as [`poll`], re-arming the wake while a read is still in flight.
+pub fn poll_with_tx(state: &mut AppState, tx: &mut Tx) -> bool {
+    let changed = poll(state);
+    if state.statistics.pending {
+        tx.wake_at(state.clock + POLL_SECONDS);
+    }
+    changed
 }
 
 #[expect(
@@ -1198,7 +1332,7 @@ mod tests {
     use super::{
         DAYS, ForecastDay, HEATMAP_DAYS, Statistics, build_statistics,
         calendar_week, compact_forecast_value, forecast_days, heatmap_start,
-        weekday, weekday_index,
+        wall_secs, weekday, weekday_index,
     };
 
     const START: i64 = 1_700_000_000;
@@ -1286,5 +1420,10 @@ mod tests {
         assert_eq!(compact_forecast_value(999_999), "1m");
         assert_eq!(Statistics::default().accuracy_percent(), None);
         assert_eq!(calendar_week(0, START), 46);
+    }
+
+    #[test]
+    fn wall_clock_is_unix_seconds() {
+        assert!(wall_secs() > START);
     }
 }

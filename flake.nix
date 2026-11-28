@@ -64,12 +64,47 @@
           pkgs.libglvnd
         ];
 
+        # Rune's git checkout carries its own published `vendor/` copies with
+        # `Cargo.toml.orig` files, which crane's per-crate vendoring cannot
+        # repackage (it runs `cargo package` in each crate). One `cargo vendor`
+        # pass over the lockfile copies the checkouts as they are.
+        vendoredSources = pkgs.stdenvNoCC.mkDerivation {
+          name = "ranki-cargo-vendor-sources";
+          inherit src;
+          nativeBuildInputs = [rustToolchain pkgs.git pkgs.cacert];
+          outputHashMode = "recursive";
+          outputHashAlgo = "sha256";
+          outputHash = "sha256-la7JqTane332WoxFMBki/EN4os7anbvALyEC+6zDfzg=";
+          SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+          impureEnvVars = pkgs.lib.fetchers.proxyImpureEnvVars;
+          buildPhase = ''
+            runHook preBuild
+            export CARGO_HOME=$TMPDIR/cargo-home
+            export GIT_CONFIG_NOSYSTEM=1
+            cargo vendor --locked vendor >/dev/null
+            runHook postBuild
+          '';
+          installPhase = ''
+            runHook preInstall
+            mkdir -p $out
+            # Crane points its source replacement at this directory itself.
+            cp -r vendor/. $out/
+            runHook postInstall
+          '';
+          dontFixup = true;
+        };
+
         commonArgs = {
           inherit src;
-          cargoLockContents = builtins.readFile ./Cargo.lock;
-          outputHashes = {
-            "git+https://github.com/anomalyco/rune?rev=911058d72b96ae49664bee8b5afd9222012acd4e#911058d72b96ae49664bee8b5afd9222012acd4e" = "sha256-WCDYOgmxRzT8N/YpkLW3D0FZfFDJ2pjOsAwa+Guf6U4=";
-          };
+          cargoVendorDir =
+            pkgs.runCommandLocal "ranki-cargo-vendor" {
+              nativeBuildInputs = [pkgs.python3];
+            } ''
+              mkdir -p $out
+              cp -r ${vendoredSources}/. $out/
+              python3 ${./nix/vendor-config.py} ${./Cargo.lock} "$out" > $out/config.toml
+            '';
+
           strictDeps = true;
           pname = binName;
           nativeBuildInputs = [

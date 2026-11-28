@@ -283,6 +283,26 @@ impl AppState {
     }
 }
 
+/// Focuses the first field shown by the form.
+fn focus_first_field(state: &mut AppState) {
+    let fields = &mut state.add.fields;
+    for field in fields.iter_mut() {
+        field.focused = false;
+    }
+    let first = if state
+        .models
+        .get(state.add.model_index)
+        .is_some_and(NoteModel::is_image_occlusion)
+    {
+        2
+    } else {
+        0
+    };
+    let index = if fields.len() > first { first } else { 0 };
+    if let Some(field) = fields.get_mut(index) {
+        field.focused = true;
+    }
+}
 /// Refreshes the cached options for the form and seeds its fields.
 pub fn refresh(state: &mut AppState) {
     for kind in StockModelKind::ALL {
@@ -305,8 +325,8 @@ pub fn refresh(state: &mut AppState) {
     }
     reset_fields(state);
     update_preview(state);
+    focus_first_field(state);
 }
-
 /// Loads an existing note into the add/edit form.
 #[expect(
     clippy::too_many_arguments,
@@ -358,6 +378,7 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
         field.set_caret(field.text.len());
     }
     update_preview(state);
+    focus_first_field(state);
     tx.instant();
 }
 

@@ -32,15 +32,13 @@ nix build .#default      # packaged binary in ./result/bin/ranki
 ```
 
 The UI is a Rune app. One view draws every width: the sidebar rail becomes a
-bottom tab bar on phone widths, and the same code runs on Linux, macOS, Windows,
-Android and iOS. The `ranki` package also builds the Android entry point:
+bottom tab bar on phone widths, and the same code runs on Linux, macOS, Windows
+and Android. The `ranki` package also builds the Android entry point:
 
 ```bash
 nix develop --command cargo run
 nix develop --command bash -lc \
   'nix shell nixpkgs#cargo-ndk --command cargo ndk --target arm64-v8a --platform 26 check --package ranki --no-default-features --lib'
-CC_aarch64_apple_ios=clang CRATE_CC_NO_DEFAULTS=1 \
-  nix develop --command cargo check -p ranki --no-default-features --target aarch64-apple-ios
 ```
 
 `cargo run` opens the window. Resize it to a phone width to see the phone layout,

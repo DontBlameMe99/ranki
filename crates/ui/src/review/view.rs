@@ -162,21 +162,24 @@ impl State {
                         .color(colors.mauve)
                         .child(card_view::view(state, &sized, cx))
                 });
-                let answer_group = col()
-                    .key(format!(
-                        "review-answer-{card_id}-{}",
-                        review.animation_seq
-                    ))
-                    .w_full()
-                    .items_center()
-                    .gap(theme::SPACE_SECTION)
-                    .transition(
-                        Transition::opacity()
-                            .combined(Transition::offset(0.0, 12.0)),
-                    )
-                    .motion(spring)
-                    .child(widgets::separator(colors))
-                    .children(answer);
+                let answer_group =
+                    col().key("review-answer").w_full().items_center().child(
+                        col()
+                            .key(format!(
+                                "review-answer-{card_id}-{}",
+                                review.animation_seq
+                            ))
+                            .w_full()
+                            .items_center()
+                            .gap(theme::SPACE_SECTION)
+                            .transition(
+                                Transition::opacity()
+                                    .combined(Transition::offset(0.0, 12.0)),
+                            )
+                            .motion(spring)
+                            .child(widgets::separator(colors))
+                            .children(answer),
+                    );
                 content = content.child(answer_group);
             }
             let shifted_content = content.offset(0.0, -55.0);
