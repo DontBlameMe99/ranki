@@ -12,6 +12,7 @@ use ranki_model::BrowseCard;
 use ranki_model::Card;
 use ranki_model::CardWithNote;
 use ranki_model::Deck;
+use ranki_model::DeckSettings;
 use ranki_model::DeckStats;
 use ranki_model::DeckSteps;
 use ranki_model::DeckTotals;
@@ -109,6 +110,8 @@ impl Store for ReopeningCollection {
         collection_created() -> Result<i64, StoreError>;
         timing(now_secs: i64) -> Result<Timing, StoreError>;
         max_taken_secs(deck_id: Id) -> Result<u32, StoreError>;
+        desired_retention(deck_id: Id) -> Result<Option<f32>, StoreError>;
+        deck_settings(deck_id: Id) -> Result<Option<DeckSettings>, StoreError>;
         review_count_since(cutoff_ms: i64) -> Result<u32, StoreError>;
         last_review_secs(card_id: Id) -> Result<Option<i64>, StoreError>;
         learn_ahead_secs() -> Result<i64, StoreError>;
@@ -144,6 +147,9 @@ impl Store for ReopeningCollection {
         create_deck(name: &str) -> Result<Deck, StoreError>;
         remove_deck(id: Id) -> Result<(), StoreError>;
         rename_deck(id: Id, name: &str) -> Result<Deck, StoreError>;
+        write_deck_settings(id: Id, settings: &DeckSettings)
+            -> Result<(), StoreError>;
+        make_deck_preset_exclusive(id: Id) -> Result<(), StoreError>;
         ensure_model(kind: StockModelKind) -> Result<NoteModel, StoreError>;
         add_note(note: &NewNote) -> Result<Vec<Id>, StoreError>;
         add_note_with_options(note: &NewNote, options: &AddNoteOptions)

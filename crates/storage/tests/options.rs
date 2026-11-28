@@ -772,3 +772,289 @@ fn field_44_wait_for_audio_round_trips_both_values() {
         assert_eq!(decoded.wait_for_audio, expected);
     }
 }
+
+#[test]
+fn deck_settings_round_trip_preset_and_deck_overrides() {
+    use ranki_model::DeckSettings;
+
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let deck = store.create_deck("Study").expect("deck");
+    let settings = DeckSettings {
+        new_per_day: 7,
+        reviews_per_day: 33,
+        new_limit: Some(3),
+        review_limit: None,
+        learning_steps: vec![0.5, 5.],
+        relearning_steps: vec![15.],
+        desired_retention: 0.85,
+        desired_retention_override: Some(0.93),
+        new_cards_ignore_review_limit: true,
+    };
+    store
+        .write_deck_settings(deck.id, &settings)
+        .expect("write settings");
+
+    let reopened = Collection::open(&path).expect("reopen");
+    assert_eq!(
+        reopened.deck_settings(deck.id).expect("settings"),
+        Some(settings.clone())
+    );
+    assert_eq!(
+        reopened.desired_retention(deck.id).expect("retention"),
+        Some(0.93)
+    );
+    let preset = reopened
+        .presets()
+        .expect("presets")
+        .into_iter()
+        .find(|preset| preset.name == "Default")
+        .expect("default preset");
+    assert_eq!(preset.new_per_day, 7);
+    assert_eq!(preset.reviews_per_day, 33);
+    assert_eq!(preset.learning_steps, [0.5, 5.]);
+    assert_eq!(preset.relearning_steps, [15.]);
+    assert_eq!(preset.desired_retention, 0.85);
+}
+
+#[test]
+fn cloning_a_preset_assigns_it_to_one_deck() {
+    use ranki_model::DeckSettings;
+
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let first = store.create_deck("First").expect("first");
+    let second = store.create_deck("Second").expect("second");
+    let before = store
+        .deck_settings(first.id)
+        .expect("settings")
+        .expect("first settings");
+    store
+        .write_deck_settings(
+            first.id,
+            &DeckSettings {
+                new_per_day: 11,
+                ..before.clone()
+            },
+        )
+        .expect("write first");
+    store
+        .make_deck_preset_exclusive(second.id)
+        .expect("clone preset");
+    store
+        .write_deck_settings(
+            second.id,
+            &DeckSettings {
+                new_per_day: 4,
+                ..before
+            },
+        )
+        .expect("write second");
+
+    let first_after = store
+        .deck_settings(first.id)
+        .expect("first")
+        .expect("found");
+    let second_after = store
+        .deck_settings(second.id)
+        .expect("second")
+        .expect("found");
+    assert_eq!(first_after.new_per_day, 11);
+    assert_eq!(second_after.new_per_day, 4);
+}
+
+#[test]
+fn clearing_deck_overrides_removes_schema11_keys() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let deck = store.create_deck("Study").expect("deck");
+    let mut settings = store
+        .deck_settings(deck.id)
+        .expect("settings")
+        .expect("found");
+    settings.new_limit = Some(3);
+    settings.review_limit = Some(7);
+    settings.desired_retention_override = Some(0.95);
+    store
+        .write_deck_settings(deck.id, &settings)
+        .expect("write overrides");
+    let set = store
+        .deck_settings(deck.id)
+        .expect("settings")
+        .expect("found");
+    assert_eq!(set.new_limit, Some(3));
+    assert_eq!(set.review_limit, Some(7));
+    assert_eq!(set.desired_retention_override, Some(0.95));
+
+    let conn = open(&path);
+    let json: String = conn
+        .query_row("SELECT decks FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("decks");
+    let value: Value = serde_json::from_str(&json).expect("parse decks");
+    let entry = &value[deck.id.to_string()];
+    assert_eq!(entry["newLimit"], 3);
+    assert_eq!(entry["reviewLimit"], 7);
+    assert_eq!(entry["desiredRetention"], 95);
+    drop(conn);
+
+    settings.new_limit = None;
+    settings.review_limit = None;
+    settings.desired_retention_override = None;
+    store
+        .write_deck_settings(deck.id, &settings)
+        .expect("clear overrides");
+    let cleared = store
+        .deck_settings(deck.id)
+        .expect("settings")
+        .expect("found");
+    assert_eq!(cleared.new_limit, None);
+    assert_eq!(cleared.review_limit, None);
+    assert_eq!(cleared.desired_retention_override, None);
+
+    let conn = open(&path);
+    let json: String = conn
+        .query_row("SELECT decks FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("decks");
+    let value: Value = serde_json::from_str(&json).expect("parse decks");
+    let entry = &value[deck.id.to_string()];
+    assert!(entry.get("newLimit").is_none());
+    assert!(entry.get("reviewLimit").is_none());
+    assert!(entry.get("desiredRetention").is_none());
+}
+
+#[test]
+fn scheduler_for_card_uses_the_decks_desired_retention() {
+    use ranki_core::{FsrsPreset, FsrsScheduler, scheduler_for_card};
+    use ranki_model::{Card, CardQueue, CardType};
+
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let deck = store.create_deck("Study").expect("deck");
+    let mut settings = store
+        .deck_settings(deck.id)
+        .expect("settings")
+        .expect("found");
+    settings.desired_retention_override = Some(0.93);
+    store
+        .write_deck_settings(deck.id, &settings)
+        .expect("write retention");
+    let card = Card {
+        id: 1,
+        note_id: 1,
+        deck_id: deck.id,
+        ordinal: 0,
+        modified: 0,
+        usn: -1,
+        card_type: CardType::New,
+        queue: CardQueue::New,
+        due: 1,
+        interval: 0,
+        factor: 2_500,
+        reps: 0,
+        lapses: 0,
+        left: 0,
+        original_due: 0,
+        original_deck_id: 0,
+        flags: 0,
+        data: String::new(),
+    };
+    let base = FsrsScheduler::new(FsrsPreset {
+        desired_retention: 0.85,
+        ..FsrsPreset::default()
+    });
+    let effective = scheduler_for_card(&base, &store, &card);
+    assert_eq!(effective.preset().desired_retention, 0.93);
+}
+
+#[test]
+fn schema18_cloning_a_preset_creates_a_new_config_row() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("collection.anki2");
+    let conn = schema18(&path);
+    conn.execute(
+        "INSERT INTO deck_config VALUES (1, 'Default', 0, 0, x'')",
+        [],
+    )
+    .expect("default preset");
+    drop(conn);
+
+    let mut store = Collection::open(&path).expect("open");
+    let deck = store.create_deck("Study").expect("deck");
+    store
+        .make_deck_preset_exclusive(deck.id)
+        .expect("clone preset");
+    let mut settings = store
+        .deck_settings(deck.id)
+        .expect("settings")
+        .expect("found");
+    settings.new_per_day = 9;
+    store
+        .write_deck_settings(deck.id, &settings)
+        .expect("write settings");
+
+    let conn = open(&path);
+    let rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM deck_config", [], |row| row.get(0))
+        .expect("count");
+    assert_eq!(rows, 2);
+    let kind: Vec<u8> = conn
+        .query_row("SELECT kind FROM decks WHERE id = ?1", [deck.id], |row| {
+            row.get(0)
+        })
+        .expect("kind");
+    let preset_id =
+        ranki_storage::deck_kind_config_id(&kind).expect("config id");
+    assert_ne!(preset_id, 1);
+    let reopened = Collection::open(&path).expect("reopen");
+    let first = reopened.preset(1).expect("default").expect("found");
+    let copied = reopened.preset(preset_id).expect("copy").expect("found");
+    assert_eq!(first.new_per_day, 20);
+    assert_eq!(copied.new_per_day, 9);
+}
+
+#[test]
+fn schema18_writes_collection_flag_to_the_config_table() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("collection.anki2");
+    let conn = schema18(&path);
+    conn.execute(
+        "CREATE TABLE config (
+            key TEXT PRIMARY KEY, usn INTEGER NOT NULL,
+            mtime_secs INTEGER NOT NULL, val BLOB NOT NULL
+        )",
+        [],
+    )
+    .expect("config table");
+    conn.execute(
+        "INSERT INTO deck_config VALUES (1, 'Default', 0, 0, x'')",
+        [],
+    )
+    .expect("default preset");
+    drop(conn);
+
+    let mut store = Collection::open(&path).expect("open");
+    let deck = store.create_deck("Study").expect("deck");
+    let mut settings = store
+        .deck_settings(deck.id)
+        .expect("settings")
+        .expect("found");
+    settings.new_cards_ignore_review_limit = true;
+    store
+        .write_deck_settings(deck.id, &settings)
+        .expect("write flag");
+    let conn = open(&path);
+    let val: Vec<u8> = conn
+        .query_row(
+            "SELECT val FROM config WHERE key = 'newCardsIgnoreReviewLimit'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("flag row");
+    assert!(serde_json::from_slice::<bool>(&val).expect("flag JSON"));
+    let reopened = Collection::open(&path).expect("reopen");
+    let read = reopened
+        .deck_settings(deck.id)
+        .expect("settings")
+        .expect("found");
+    assert!(read.new_cards_ignore_review_limit);
+}

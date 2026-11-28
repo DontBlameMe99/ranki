@@ -16,12 +16,13 @@ use gpui::{
     Pixels, Point, Render, ScrollAnchor, ScrollHandle, SharedString, Window,
     WindowAppearance, div, point, prelude::*, px,
 };
-use ranki_core::{FsrsScheduler, from_settings};
+use ranki_core::{FsrsScheduler, from_settings, scheduler_for_card};
 use ranki_model::{
-    Card, CardQueue, CardType, Deck, DeckStats, DeckSteps, Id, NewNote, Note,
-    NoteModel, Rating, ReviewDecision, StockModelKind, Store, Timing, UiState,
-    UiView,
+    Card, CardQueue, CardType, Deck, DeckSettings, DeckStats, DeckSteps, Id,
+    NewNote, Note, NoteModel, Rating, ReviewDecision, StockModelKind, Store,
+    Timing, UiState, UiView,
 };
+use ranki_model::{format_steps, parse_steps};
 use ranki_sync::{MediaProgress, SyncOutcome};
 
 use crate::{
@@ -142,6 +143,72 @@ pub struct DeckMenu {
     pub id: Id,
     pub anchor: Point<Pixels>,
 }
+
+/// Editor state for one deck's options.
+#[derive(Clone)]
+pub struct DeckOptionsState {
+    pub deck_id: Id,
+    pub deck_name: String,
+    pub new_per_day: Entity<TextField>,
+    pub reviews_per_day: Entity<TextField>,
+    pub new_limit: Entity<TextField>,
+    pub review_limit: Entity<TextField>,
+    pub learning_steps: Entity<TextField>,
+    pub relearning_steps: Entity<TextField>,
+    pub desired_retention: Entity<TextField>,
+    pub desired_retention_override: Entity<TextField>,
+    pub ignore_review_limit: bool,
+    pub error: Option<String>,
+}
+
+fn option_field(
+    cx: &mut Context<Root>,
+    placeholder: &'static str,
+    value: String,
+) -> Entity<TextField> {
+    cx.new(|cx| {
+        let mut field = TextField::new(cx, placeholder);
+        field.seed(value, cx);
+        field
+    })
+}
+
+fn optional_limit(text: &str) -> Result<Option<u32>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let value = text
+        .parse::<u32>()
+        .map_err(|_| "Use a whole number from 0 to 9999".to_owned())?;
+    if value > 9999 {
+        return Err("Use a whole number from 0 to 9999".to_owned());
+    }
+    Ok(Some(value))
+}
+
+fn required_limit(text: &str) -> Result<u32, String> {
+    optional_limit(text)?
+        .ok_or_else(|| "Enter a limit from 0 to 9999".to_owned())
+}
+fn retention_value(text: &str) -> Result<f32, String> {
+    let value = text.trim().parse::<f32>().map_err(|_| {
+        "Desired retention must be between 0.7 and 0.99".to_owned()
+    })?;
+    if !(0.7..=0.99).contains(&value) {
+        return Err("Desired retention must be between 0.7 and 0.99".to_owned());
+    }
+    Ok(value)
+}
+
+fn optional_retention(text: &str) -> Result<Option<f32>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    retention_value(text).map(Some)
+}
+
 /// Open card actions menu and the window point that opened it.
 #[derive(Clone, Copy, Debug)]
 pub struct CardMenu {
@@ -637,6 +704,7 @@ pub struct Root {
     pub(crate) rename_field: Entity<TextField>,
     pub(crate) deck_edit: Option<DeckEdit>,
     pub(crate) deck_menu: Option<DeckMenu>,
+    pub(crate) deck_options: Option<DeckOptionsState>,
     pub(crate) deck_menu_dismissed_press: Option<MouseDownEvent>,
     pub(crate) card_menu: Option<CardMenu>,
     pub(crate) card_menu_dismissed_press: Option<MouseDownEvent>,
@@ -1177,6 +1245,7 @@ impl Root {
             rename_field,
             deck_edit: None,
             deck_menu: None,
+            deck_options: None,
             deck_menu_dismissed_press: None,
             card_menu: None,
             card_menu_dismissed_press: None,
@@ -1548,6 +1617,11 @@ impl Root {
         {
             root.create_modal = true;
             window.focus(root.create_field.read(cx).focus_handle());
+        }
+        if env::var("RANKI_UI_DEV_DECK_OPTIONS").is_ok_and(|value| value == "1")
+            && let Some(deck_id) = root.decks.first().map(|deck| deck.id)
+        {
+            root.open_deck_options(deck_id, window, cx);
         }
         if root.view == View::Decks
             && env::var("RANKI_UI_DEV_CREATE_ERROR")
@@ -3306,7 +3380,8 @@ impl Root {
         let now = Self::now();
         let timing = self.timing(now);
         let last_review = self.store.last_review_secs(card.id).unwrap_or(None);
-        let scheduler = self.scheduler.with_steps(&self.review.steps);
+        let scheduler =
+            scheduler_for_card(&self.scheduler, self.store.as_ref(), card);
         self.review.previews =
             scheduler.preview_all_timed(card, &timing, last_review);
     }
@@ -3332,11 +3407,8 @@ impl Root {
         }
         let card =
             refreshed_card(&current, |id| self.store.card(id).ok().flatten());
-        let max_taken = self.store.max_taken_secs(card.deck_id).unwrap_or(60);
-        let scheduler = self
-            .scheduler
-            .with_steps(&self.review.steps)
-            .with_max_taken_secs(max_taken);
+        let scheduler =
+            scheduler_for_card(&self.scheduler, self.store.as_ref(), &card);
         let now_secs = Self::now();
         let timing = self.timing(now_secs);
         let last_review = self.store.last_review_secs(card.id).unwrap_or(None);
@@ -3590,6 +3662,203 @@ impl Root {
             Confirmation::Reload => self.reload_collection(cx),
         }
         cx.notify();
+    }
+
+    pub(crate) fn open_deck_options(
+        &mut self,
+        deck_id: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(settings) = self.store.deck_settings(deck_id).ok().flatten()
+        else {
+            return;
+        };
+        let deck_name = self
+            .decks
+            .iter()
+            .find(|deck| deck.id == deck_id)
+            .map_or_else(|| "Deck".to_owned(), |deck| deck.name.clone());
+        let state = DeckOptionsState {
+            deck_id,
+            deck_name,
+            new_per_day: option_field(
+                cx,
+                "20",
+                settings.new_per_day.to_string(),
+            ),
+            reviews_per_day: option_field(
+                cx,
+                "200",
+                settings.reviews_per_day.to_string(),
+            ),
+            new_limit: option_field(
+                cx,
+                "Preset",
+                settings
+                    .new_limit
+                    .map_or_else(String::new, |v| v.to_string()),
+            ),
+            review_limit: option_field(
+                cx,
+                "Preset",
+                settings
+                    .review_limit
+                    .map_or_else(String::new, |v| v.to_string()),
+            ),
+            learning_steps: option_field(
+                cx,
+                "1m 10m",
+                format_steps(&settings.learning_steps),
+            ),
+            relearning_steps: option_field(
+                cx,
+                "10m",
+                format_steps(&settings.relearning_steps),
+            ),
+            desired_retention: option_field(
+                cx,
+                "0.9",
+                settings.desired_retention.to_string(),
+            ),
+            desired_retention_override: option_field(
+                cx,
+                "Preset",
+                settings
+                    .desired_retention_override
+                    .map_or_else(String::new, |v| v.to_string()),
+            ),
+            ignore_review_limit: settings.new_cards_ignore_review_limit,
+            error: None,
+        };
+        self.deck_menu = None;
+        self.deck_options = Some(state);
+        let field = self
+            .deck_options
+            .as_ref()
+            .map(|state| state.new_per_day.clone());
+        if let Some(field) = field {
+            window.focus(field.read(cx).focus_handle());
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_deck_options(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.deck_options = None;
+        window.focus(&self.focus);
+        cx.notify();
+    }
+
+    fn deck_settings_from_form(
+        &self,
+        cx: &Context<Self>,
+    ) -> Result<DeckSettings, String> {
+        let options = self
+            .deck_options
+            .as_ref()
+            .ok_or_else(|| "No deck options are open".to_owned())?;
+        let read = |field: &Entity<TextField>| field.read(cx).text();
+        let learning_steps = parse_steps(&read(&options.learning_steps));
+        let relearning_steps = parse_steps(&read(&options.relearning_steps));
+        if learning_steps.is_empty() || relearning_steps.is_empty() {
+            return Err(
+                "Add at least one learning and one relearning step".to_owned()
+            );
+        }
+        Ok(DeckSettings {
+            new_per_day: required_limit(&read(&options.new_per_day))?,
+            reviews_per_day: required_limit(&read(&options.reviews_per_day))?,
+            new_limit: optional_limit(&read(&options.new_limit))?,
+            review_limit: optional_limit(&read(&options.review_limit))?,
+            learning_steps,
+            relearning_steps,
+            desired_retention: retention_value(&read(
+                &options.desired_retention,
+            ))?,
+            desired_retention_override: optional_retention(&read(
+                &options.desired_retention_override,
+            ))?,
+            new_cards_ignore_review_limit: options.ignore_review_limit,
+        })
+    }
+
+    pub(crate) fn save_deck_options(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = match self.deck_settings_from_form(cx) {
+            Ok(settings) => settings,
+            Err(error) => {
+                if let Some(options) = self.deck_options.as_mut() {
+                    options.error = Some(error);
+                }
+                cx.notify();
+                return;
+            }
+        };
+        let Some(deck_id) =
+            self.deck_options.as_ref().map(|state| state.deck_id)
+        else {
+            return;
+        };
+        if let Err(error) = self.store.write_deck_settings(deck_id, &settings) {
+            if let Some(options) = self.deck_options.as_mut() {
+                options.error =
+                    Some(format!("Could not save options: {error}"));
+            }
+            cx.notify();
+            return;
+        }
+        self.deck_options = None;
+        self.reload(cx, false);
+        self.show_toast(ToastKind::Success, "Deck options saved", cx);
+        window.focus(&self.focus);
+    }
+
+    pub(crate) fn make_deck_options_exclusive(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(deck_id) =
+            self.deck_options.as_ref().map(|state| state.deck_id)
+        else {
+            return;
+        };
+        let settings = match self.deck_settings_from_form(cx) {
+            Ok(settings) => settings,
+            Err(error) => {
+                if let Some(options) = self.deck_options.as_mut() {
+                    options.error = Some(error);
+                }
+                cx.notify();
+                return;
+            }
+        };
+        if let Err(error) = self.store.make_deck_preset_exclusive(deck_id) {
+            if let Some(options) = self.deck_options.as_mut() {
+                options.error = Some(format!("Could not copy preset: {error}"));
+            }
+            cx.notify();
+            return;
+        }
+        if let Err(error) = self.store.write_deck_settings(deck_id, &settings) {
+            if let Some(options) = self.deck_options.as_mut() {
+                options.error =
+                    Some(format!("Could not save options: {error}"));
+            }
+            cx.notify();
+            return;
+        }
+        self.deck_options = None;
+        self.reload(cx, false);
+        self.open_deck_options(deck_id, window, cx);
+        self.show_toast(ToastKind::Success, "Preset copied for this deck", cx);
     }
 
     pub(crate) fn open_create_modal(
@@ -4183,10 +4452,14 @@ impl Root {
             UiAction::EndSession => {
                 if self.confirmation.is_some()
                     || self.help_open
+                    || self.deck_options.is_some()
                     || self.create_modal
                 {
                     self.confirmation = None;
                     self.help_open = false;
+                    if self.deck_options.is_some() {
+                        self.cancel_deck_options(window, cx);
+                    }
                     if self.create_modal {
                         self.cancel_create(window, cx);
                     }
@@ -4287,7 +4560,9 @@ impl Root {
             }
             UiAction::CreateDeck => self.open_create_modal(window, cx),
             UiAction::SubmitDeck => {
-                if self.create_modal {
+                if self.deck_options.is_some() {
+                    self.save_deck_options(window, cx);
+                } else if self.create_modal {
                     self.create_deck(window, cx);
                 } else if self.view == View::AddCard
                     && self.add.deck_picker
@@ -4314,11 +4589,17 @@ impl Root {
             UiAction::Confirm => {
                 if self.confirmation.is_some() {
                     self.confirm(cx);
+                } else if self.deck_options.is_some() {
+                    self.save_deck_options(window, cx);
                 } else if self.create_modal {
                     self.create_deck(window, cx);
                 }
             }
             UiAction::CancelDialog => {
+                if self.deck_options.is_some() {
+                    self.cancel_deck_options(window, cx);
+                    return;
+                }
                 self.confirmation = None;
                 self.close_color_picker(window, cx);
                 let leaving_rename = self.deck_edit.take().is_some();

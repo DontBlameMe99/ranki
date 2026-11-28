@@ -96,7 +96,7 @@ review_batch_size = 20
 show_keyboard_hints = true
 reduce_motion = false # omitted: follow the desktop animation preference
 [scheduler]
-desired_retention = 0.9
+desired_retention = 0.9 # fallback for stores without deck presets
 ```
 
 The GUI keeps window state in `ui-state.toml` next to `config.toml`: the active
@@ -105,6 +105,17 @@ choice. Home Manager does not manage that file, so switching generations does
 not undo the layout.
 
 ## Collections
+
+Open a deck's menu on the Decks screen and choose **Options** to edit its daily
+limits, learning and relearning steps, and desired retention. The dialog writes
+Anki's deck preset fields, so decks sharing that preset keep their shared
+values. Use **Copy preset for this deck** when one deck needs its own values.
+Blank "this deck only" fields follow the preset.
+
+Anki stores "New cards ignore review limit" in the collection config, not in a
+deck preset. The dialog shows it as a collection-wide setting for compatibility.
+A deck's desired retention overrides its preset, and a preset overrides
+`[scheduler].desired_retention` for stores that have deck presets.
 
 Ranki owns one application data directory:
 

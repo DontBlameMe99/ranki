@@ -438,6 +438,7 @@ impl Root {
         {
             let rename_deck = deck.clone();
             let export_deck = deck.clone();
+            let options_deck = deck.clone();
             let remove_deck = deck;
             layers.push(
                 anchored()
@@ -469,6 +470,36 @@ impl Root {
                             .bg(colors.mantle)
                             .border_1()
                             .border_color(colors.surface1)
+                            .child(
+                                Interaction::surface(colors)
+                                    .apply(
+                                        div()
+                                            .id("decks-options")
+                                            .debug_selector(|| {
+                                                "decks-options".to_owned()
+                                            })
+                                            .w_full()
+                                            .px(px(SPACE_RELATED))
+                                            .py(px(SPACE_GROUP))
+                                            .rounded(px(8.))
+                                            .cursor_pointer(),
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this,
+                                              _: &ClickEvent,
+                                              window,
+                                              cx| {
+                                            this.deck_menu = None;
+                                            this.open_deck_options(
+                                                options_deck.id,
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                                    .text_size(px(13.))
+                                    .child("Options"),
+                            )
                             .child(
                                 Interaction::surface(colors)
                                     .apply(
@@ -807,6 +838,10 @@ impl Root {
                     )
                     .into_any_element(),
             );
+        }
+        if self.deck_options.is_some() {
+            layers
+                .push(self.render_deck_options(window, cx).into_any_element());
         }
         if let Some(confirmation) = self.confirmation.clone() {
             let (title, detail, accept, tone) = match confirmation {

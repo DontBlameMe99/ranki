@@ -22,9 +22,10 @@ pub use config::{
 pub use id::next_id;
 pub use image_occlusion::parse_image_occlusion_field;
 pub use options::{
-    DayLimit, DeckCommon, DeckKind, DeckOverrides, DeckPreset, EffectiveDeck,
-    LeechAction,
+    DayLimit, DeckCommon, DeckKind, DeckOverrides, DeckPreset, DeckSettings,
+    EffectiveDeck, LeechAction,
 };
+pub use options::{MAX_STEP_MINUTES, format_steps, parse_steps};
 pub use raw::decode_hex;
 pub use raw::encode_hex;
 pub use review::review_streak;
@@ -781,6 +782,56 @@ pub trait Store {
     /// Returns [`StoreError`] if the collection metadata cannot be read.
     fn max_taken_secs(&self, _deck_id: Id) -> Result<u32, StoreError> {
         Ok(60)
+    }
+
+    /// Returns the effective desired retention of a deck, including its
+    /// deck-specific override.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection metadata cannot be read.
+    fn desired_retention(
+        &self,
+        _deck_id: Id,
+    ) -> Result<Option<f32>, StoreError> {
+        Ok(None)
+    }
+
+    /// Reads the options shown for a deck's settings editor.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection metadata cannot be read.
+    fn deck_settings(
+        &self,
+        _deck_id: Id,
+    ) -> Result<Option<DeckSettings>, StoreError> {
+        Ok(None)
+    }
+
+    /// Writes a deck's settings, including its preset and deck overrides.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if validation or the write fails.
+    fn write_deck_settings(
+        &mut self,
+        _deck_id: Id,
+        _settings: &DeckSettings,
+    ) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(
+            "deck settings are not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Assigns a fresh copy of the deck's preset to one deck.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the deck or preset cannot be written.
+    fn make_deck_preset_exclusive(
+        &mut self,
+        _deck_id: Id,
+    ) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(
+            "preset cloning is not supported by this store".to_owned(),
+        ))
     }
 
     /// Returns the time of a card's last review log, in Unix seconds.
