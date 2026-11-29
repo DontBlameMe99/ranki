@@ -285,6 +285,14 @@ fn answer_keys(state: &AppState, kit: &kit::Kit, mobile: bool) -> El {
                 let key = study::answer_field(s, slot).text.clone();
                 set_answer_key(s, rating, &key);
             })
+            .on_submit(move |s: &mut AppState, _tx| {
+                let key = study::answer_field(s, slot).text.clone();
+                study::commit_answer_key(s, rating, &key);
+            })
+            .on_blur(move |s: &mut AppState, _tx| {
+                let key = study::answer_field(s, slot).text.clone();
+                study::commit_answer_key(s, rating, &key);
+            })
             .build(kit)
             .key(format!("study-answer-{slot}"))
             .grow(1.0)
@@ -307,7 +315,7 @@ fn answer_keys(state: &AppState, kit: &kit::Kit, mobile: bool) -> El {
         .child(section_title("Answer keys", colors))
         .child(rows)
         .child(caption(
-            "Anki QKeySequence. Empty disables the key.",
+            "Anki QKeySequence: one key with optional modifiers. Empty disables the key.",
             colors,
             mobile,
         ))
@@ -490,6 +498,10 @@ mod tests {
         app::{self, Launch, State, View},
     };
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the test drives a full edit sequence through the runtime"
+    )]
     #[test]
     fn editing_an_answer_key_saves_it_immediately() -> Result<(), String> {
         let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
@@ -532,16 +544,52 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.key(KeyEvent {
+            key: Key::Backspace,
+            mods: Mods::default(),
+        });
+        rt.key(KeyEvent {
             key: Key::Text("q".to_owned()),
             mods: Mods::default(),
         });
         rt.frame(0.2);
 
         let values = saved.lock().map_err(|error| error.to_string())?;
+        assert!(values.iter().any(|options| options.study.again == "q"));
+        drop(values);
+
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.key(KeyEvent {
+            key: Key::Text("z".to_owned()),
+            mods: Mods::default(),
+        });
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+        rt.frame(0.2);
+        assert_eq!(rt.state.settings.answer_fields[0].text, "q");
+        assert_eq!(rt.state.options.study.again, "q");
+
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.key(KeyEvent {
+            key: Key::Backspace,
+            mods: Mods::default(),
+        });
+        for ch in "ctrl+shift+a".chars() {
+            rt.key(KeyEvent {
+                key: Key::Text(ch.to_string()),
+                mods: Mods::default(),
+            });
+        }
+        rt.frame(0.2);
+        assert_eq!(rt.state.settings.answer_fields[0].text, "ctrl+shift+a");
+        let values = saved.lock().map_err(|error| error.to_string())?;
         assert!(
             values
                 .iter()
-                .any(|options| options.study.again.contains('q'))
+                .any(|options| options.study.again == "ctrl+shift+a")
         );
         Ok(())
     }

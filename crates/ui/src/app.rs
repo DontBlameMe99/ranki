@@ -736,6 +736,43 @@ fn split_sequence(sequence: &str) -> Option<(Mods, &str)> {
     Some((mods, key))
 }
 
+/// Whether a sequence names one key, with optional modifiers.
+#[must_use]
+pub fn is_single_key(sequence: &str) -> bool {
+    let Some((_, key)) = split_sequence(sequence) else {
+        return false;
+    };
+    if key.chars().count() == 1 {
+        return true;
+    }
+    let lower = key.to_ascii_lowercase();
+    if let Some(number) = lower.strip_prefix('f')
+        && number.parse::<u8>().is_ok()
+    {
+        return true;
+    }
+    matches!(
+        lower.as_str(),
+        "space"
+            | "enter"
+            | "return"
+            | "escape"
+            | "esc"
+            | "tab"
+            | "backspace"
+            | "delete"
+            | "del"
+            | "up"
+            | "down"
+            | "left"
+            | "right"
+            | "home"
+            | "end"
+            | "pageup"
+            | "pagedown"
+    )
+}
+
 /// Matches one Anki `QKeySequence` string against a key event. The modifiers
 /// the sequence names must be held and the rest must not; the primary modifier
 /// is `cmd` on macOS and Ctrl elsewhere.
