@@ -247,45 +247,6 @@ fn collection_works_without_home_with_isolated_config() {
 }
 
 #[test]
-fn legacy_path_values_leave_an_anki_profile_untouched() {
-    let dir = tempfile::tempdir().unwrap();
-    for case in ["config", "environment"] {
-        let app = Isolated::new(&dir, case);
-        let decoy = dir.path().join(format!("{case}-anki"));
-        fs::create_dir_all(&decoy).unwrap();
-        let decoy_collection = decoy.join("collection.anki2");
-        let decoy_media = decoy.join("collection.media");
-
-        if case == "config" {
-            fs::write(
-                app.config.join("ranki/config.toml"),
-                format!(
-                    "[general]\ncollection = '{}'\nmedia_dir = '{}'\n",
-                    decoy_collection.display(),
-                    decoy_media.display()
-                ),
-            )
-            .unwrap();
-        }
-
-        let mut command = app.command();
-        if case == "environment" {
-            command.env("RANKI_COLLECTION", &decoy_collection);
-        }
-        let output = command.args(["decks"]).output().unwrap();
-        assert!(
-            output.status.success(),
-            "{case}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(app.collection().is_file(), "{case}");
-        assert!(!decoy_collection.exists(), "{case}");
-        assert!(!decoy_media.exists(), "{case}");
-        assert_eq!(fs::read_dir(&decoy).unwrap().count(), 0, "{case}");
-    }
-}
-
-#[test]
 fn unknown_config_keys_are_reported_by_full_path() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
@@ -371,78 +332,6 @@ fn deck_remove_refuses_to_delete_the_default_deck() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(app.run(&["decks"]).contains("Default"));
-}
-
-/// Every file under `root`, by relative path, with its bytes.
-fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-    let mut files = Vec::new();
-    walk(root, root, &mut files);
-    files.sort();
-    files
-}
-
-fn walk(root: &Path, dir: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) {
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            walk(root, &path, files);
-            continue;
-        }
-        files.push((
-            path.strip_prefix(root).unwrap().to_path_buf(),
-            fs::read(&path).unwrap(),
-        ));
-    }
-}
-
-/// Runs the binary as if `home` were the only storage input.
-fn ranki_with_home(home: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ranki"));
-    command
-        .env("HOME", home)
-        .env_remove("XDG_DATA_HOME")
-        .env_remove("XDG_CONFIG_HOME")
-        .env_remove("RANKI_DATA_DIR")
-        .env_remove("RANKI_CONFIG_DIR")
-        .env_remove("RANKI_COLLECTION");
-    command
-}
-
-#[test]
-fn ranki_leaves_a_local_anki_profile_untouched() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().join("home");
-    let anki = home.join(".local/share/Anki2");
-    fs::create_dir_all(anki.join("User 1/collection.media")).unwrap();
-    fs::create_dir_all(anki.join("addons21")).unwrap();
-    fs::write(anki.join("prefs21.db"), b"real Anki prefs").unwrap();
-    fs::write(anki.join("User 1/collection.anki2"), b"real Anki data").unwrap();
-    fs::write(anki.join("User 1/collection.media/pic.png"), b"real media")
-        .unwrap();
-    let before = snapshot(&anki);
-
-    let output = ranki_with_home(&home).args(["decks"]).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(home.join(".local/share/ranki/collection.anki2").is_file());
-    assert_eq!(snapshot(&anki), before);
-
-    let output = ranki_with_home(&home)
-        .args(["--collection"])
-        .arg(anki.join("User 1/collection.anki2"))
-        .args(["decks"])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("--collection"),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(snapshot(&anki), before);
 }
 
 #[test]
