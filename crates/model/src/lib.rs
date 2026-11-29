@@ -1260,10 +1260,6 @@ pub trait Store {
             "deck_stats is not supported by this store".to_owned(),
         ))
     }
-    /// Returns the collection modification timestamp in seconds.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection cannot be read.
     /// Keeps resources for a burst of related store calls.
     ///
     /// Stores that normally release their connection between calls may use
@@ -1278,6 +1274,10 @@ pub trait Store {
     /// Releases resources acquired by [`Self::begin_session`].
     fn end_session(&self) {}
 
+    /// Returns the collection modification timestamp in seconds.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection cannot be read.
     fn collection_modified(&self) -> Result<i64, StoreError>;
 
     /// Returns the collection creation time in Unix seconds.
