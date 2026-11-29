@@ -237,13 +237,19 @@ pub fn set_rollover(state: &mut AppState, hour: u8) {
     }
 }
 
+/// Whether a key can be saved and matched.
+fn usable_key(key: &str) -> bool {
+    key.is_empty()
+        || (key.chars().count() <= MAX_KEY_CHARS && is_single_key(key))
+}
+
 /// Saves one answer key while its field is being edited.
 pub fn set_answer_key(state: &mut AppState, rating: Rating, key: &str) {
     let trimmed = key.trim();
-    if !trimmed.is_empty() && !is_single_key(trimmed) {
+    if !usable_key(trimmed) {
         return;
     }
-    let saved_key = trimmed.chars().take(MAX_KEY_CHARS).collect::<String>();
+    let saved_key = trimmed.to_owned();
     let slot = index(rating);
     let previous = state.options.study.answer_key(rating).to_owned();
     let taken = !saved_key.is_empty()
@@ -274,7 +280,7 @@ pub fn set_answer_key(state: &mut AppState, rating: Rating, key: &str) {
 /// Rejects a draft answer key when its field is committed.
 pub fn commit_answer_key(state: &mut AppState, rating: Rating, key: &str) {
     let trimmed = key.trim();
-    if trimmed.is_empty() || is_single_key(trimmed) {
+    if usable_key(trimmed) {
         return;
     }
     let slot = index(rating);
@@ -391,6 +397,13 @@ mod tests {
         assert!(state.toasts.iter().any(|toast| {
             toast.text == "Use one key, with optional modifiers."
         }));
+
+        let long = "control+shift+option+pageup";
+        state.settings.answer_fields[0] = TextEdit::new(long);
+        set_answer_key(&mut state, Rating::Again, long);
+        assert_eq!(state.options.study.answer_key(Rating::Again), "1");
+        commit_answer_key(&mut state, Rating::Again, long);
+        assert_eq!(state.settings.answer_fields[0].text, "1");
 
         set_answer_key(&mut state, Rating::Again, "ctrl+shift+a");
         assert_eq!(
