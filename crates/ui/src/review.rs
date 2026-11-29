@@ -692,7 +692,6 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
 /// Reverses the last grade and restores the card that was on the stage.
 #[expect(
     clippy::excessive_nesting,
-    clippy::too_many_lines,
     reason = "undo restores the previous stage, queue, and store session in one step"
 )]
 pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
@@ -718,13 +717,6 @@ pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
             record_write(state);
             let before = progress_fraction(state);
             state.review.last_grade = None;
-            if state.review.session_dirty {
-                state.review.session_dirty = false;
-                sync_after_session(state, tx);
-            }
-            if was_summary && !reopen_store_session(state) {
-                return;
-            }
             state.review.answered = state.review.answered.saturating_sub(1);
             if entry.rating == Rating::Again {
                 state.review.again_count =
@@ -766,6 +758,10 @@ pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
             state.review.focused_elapsed = entry.spent;
             state.review.studied =
                 (state.review.studied - entry.spent).max(0.0);
+            if state.review.session_dirty {
+                state.review.session_dirty = false;
+                sync_after_session(state, tx);
+            }
         }
         Err(error) => {
             if was_summary {
