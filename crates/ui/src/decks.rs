@@ -45,6 +45,7 @@ use crate::{
 
 const FORECAST_DAYS: usize = 7;
 const ROW_HEIGHT_ESTIMATE: f32 = 60.0;
+const EAGER_DECK_ROWS: usize = 128;
 
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -674,32 +675,38 @@ impl State {
             .padding(1.0)
             .clip_rounded(theme::PANEL_RADIUS)
             .child(header);
-        let rows = col()
-            .key("decks-rows")
-            .w_full()
-            .growth(GrowthSpec::default())
-            .virtual_rows(
-                count,
-                ROW_HEIGHT_ESTIMATE,
-                |state: &AppState, index| {
-                    state
-                        .decks_ui
-                        .rows
-                        .borrow()
-                        .get(index)
-                        .map_or(Cow::Borrowed("deck-row-missing"), |row| {
-                            Cow::Owned(format!("deck-row-{}", row.path))
-                        })
-                },
-                move |state: &AppState, index| {
-                    let rows = state.decks_ui.rows.borrow();
-                    rows.get(index).map_or(el(), |row| {
-                        deck_row(state, style, row, columns)
-                    })
-                },
-            )
-            .virtual_rows_version(self.revision.get());
-        table.push_child(rows);
+        if count <= EAGER_DECK_ROWS {
+            let rows = self.rows.borrow();
+            for row in rows.iter() {
+                table.push_child(deck_row(state, style, row, columns));
+            }
+        } else {
+            let rows =
+                col()
+                    .key("decks-rows")
+                    .w_full()
+                    .growth(GrowthSpec::default())
+                    .virtual_rows(
+                        count,
+                        ROW_HEIGHT_ESTIMATE,
+                        |state: &AppState, index| {
+                            state.decks_ui.rows.borrow().get(index).map_or(
+                                Cow::Borrowed("deck-row-missing"),
+                                |row| {
+                                    Cow::Owned(format!("deck-row-{}", row.path))
+                                },
+                            )
+                        },
+                        move |state: &AppState, index| {
+                            let rows = state.decks_ui.rows.borrow();
+                            rows.get(index).map_or(el(), |row| {
+                                deck_row(state, style, row, columns)
+                            })
+                        },
+                    )
+                    .virtual_rows_version(self.revision.get());
+            table.push_child(rows);
+        }
         table
     }
 }
