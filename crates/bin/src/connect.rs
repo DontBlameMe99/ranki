@@ -147,6 +147,7 @@ pub fn serve(
     let server = Server::http(address).map_err(|error| {
         CliError::Message(format!("cannot listen on 127.0.0.1:{port}: {error}"))
     })?;
+    eprintln!("listening on {}", server.server_addr());
     let store = Arc::new(Mutex::new(Collection::open(path)?));
     serve_incoming(&server, &store, media_dir, scheduler)
 }

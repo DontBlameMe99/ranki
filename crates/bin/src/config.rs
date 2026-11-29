@@ -4,6 +4,7 @@
 pub use ranki_model::UiState;
 use ranki_model::config::parse;
 pub use ranki_model::{Config, DataPaths, Settings};
+use std::cell::RefCell;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
@@ -13,6 +14,25 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use crate::Cli;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CliSyncOverrides {
+    pub(crate) username: Option<String>,
+    pub(crate) hkey_file: Option<PathBuf>,
+}
+
+thread_local! {
+    static CLI_SYNC_OVERRIDES: RefCell<CliSyncOverrides> =
+        RefCell::new(CliSyncOverrides::default())
+}
+
+pub fn cli_sync_overrides() -> CliSyncOverrides {
+    CLI_SYNC_OVERRIDES.with(|slot| slot.borrow().clone())
+}
+
+fn set_cli_sync_overrides(overrides: CliSyncOverrides) {
+    CLI_SYNC_OVERRIDES.with(|slot| *slot.borrow_mut() = overrides);
+}
 
 /// Reads the config file from an explicit directory or desktop defaults.
 pub fn load() -> Config {
@@ -167,6 +187,10 @@ pub fn resolve_settings(
     paths: DataPaths,
 ) -> Settings {
     let mut settings = Settings::resolve(config, paths);
+    let overrides = CliSyncOverrides {
+        username: cli.sync_username.clone(),
+        hkey_file: cli.sync_hkey_file.clone(),
+    };
     if cli.sync {
         settings.sync.enabled = true;
     }
@@ -179,12 +203,13 @@ pub fn resolve_settings(
     if cli.no_sync_auto {
         settings.sync.auto = false;
     }
-    if let Some(username) = cli.sync_username.clone() {
-        settings.sync.username = Some(username);
+    if let Some(username) = &overrides.username {
+        settings.sync.username = Some(username.clone());
     }
-    if let Some(path) = cli.sync_hkey_file.clone() {
-        settings.sync.hkey_file = Some(path);
+    if let Some(path) = &overrides.hkey_file {
+        settings.sync.hkey_file = Some(path.clone());
     }
+    set_cli_sync_overrides(overrides);
     settings
 }
 
@@ -338,6 +363,44 @@ mod tests {
         );
         assert!(settings.sync.enabled);
         assert!(!settings.sync.auto);
+    }
+
+    #[test]
+    fn sync_cli_overrides_are_tracked_for_sync() {
+        let mut config = Config::default();
+        config.sync.username = Some(String::from("config-user"));
+        config.sync.key_file = Some(String::from("/keys/config"));
+
+        let settings = resolve_settings(
+            &cli(&[
+                "ranki",
+                "--sync-username",
+                "cli-user",
+                "--sync-hkey-file",
+                "/keys/cli",
+                "decks",
+            ]),
+            &config,
+            DataPaths::default(),
+        );
+        let overrides = super::cli_sync_overrides();
+        assert_eq!(overrides.username.as_deref(), Some("cli-user"));
+        assert_eq!(
+            overrides.hkey_file.as_deref(),
+            Some(Path::new("/keys/cli"))
+        );
+        assert_eq!(settings.sync.username.as_deref(), Some("cli-user"));
+
+        let settings = resolve_settings(
+            &cli(&["ranki", "decks"]),
+            &config,
+            DataPaths::default(),
+        );
+        assert_eq!(settings.sync.username.as_deref(), Some("config-user"));
+        assert_eq!(
+            super::cli_sync_overrides(),
+            super::CliSyncOverrides::default()
+        );
     }
 
     #[test]
