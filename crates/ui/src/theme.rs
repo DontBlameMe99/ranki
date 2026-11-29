@@ -451,7 +451,6 @@ pub const RATING_GAP: f32 = SPACE_RELATED;
 pub const PROGRESS_WIDTH: f32 = 420.0;
 pub const PROGRESS_HEIGHT: f32 = 6.0;
 pub const PAGE_X: f32 = SPACE_GUTTER;
-pub const PAGE_Y: f32 = SPACE_GUTTER;
 /// Fixed width of one queue-count column in the deck table.
 pub const COUNT_COLUMN_WIDTH: f32 = 72.0;
 /// Reserved width of the deck table action column, so rows never shift.
@@ -542,13 +541,13 @@ mod tests {
         MOBILE_NAV_HEIGHT, MOBILE_TOUCH_TARGET, MOBILE_WIDTH,
         MOTION_PROGRESS_MS, MOTION_QUICK_MS, NAV_AUTO_COMPACT_WIDTH,
         NAV_COMPACT_WIDTH, NAV_WIDTH, NAV_WIDTH_MAX, NAV_WIDTH_MIN, PAGE_X,
-        PAGE_Y, PROGRESS_HEIGHT, PROGRESS_WIDTH, RATING_GAP, SPACE_BLOCK,
-        SPACE_GROUP, SPACE_GUTTER, SPACE_INLINE, SPACE_RELATED, SPACE_SECTION,
-        STAGE_HEIGHT, STAGE_PADDING, STAGE_RADIUS, STAGE_WIDTH, Theme,
-        accent_hover, accent_press, alpha, blend, card_colors, contrast, h,
-        interval_label, is_mobile_width, keycap_ink, latte, mocha, nav_width,
-        page_width, palette, parse_hex_color, placeholder_color, rating_fill,
-        rating_label, resolve_theme, stage_width, visible_nav_width,
+        PROGRESS_HEIGHT, PROGRESS_WIDTH, RATING_GAP, SPACE_BLOCK, SPACE_GROUP,
+        SPACE_GUTTER, SPACE_INLINE, SPACE_RELATED, SPACE_SECTION, STAGE_HEIGHT,
+        STAGE_PADDING, STAGE_RADIUS, STAGE_WIDTH, Theme, accent_hover,
+        accent_press, alpha, blend, card_colors, contrast, h, interval_label,
+        is_mobile_width, keycap_ink, latte, mocha, nav_width, page_width,
+        palette, parse_hex_color, placeholder_color, rating_fill, rating_label,
+        resolve_theme, stage_width, visible_nav_width,
     };
     use crate::ThemeChoice;
 
@@ -685,7 +684,7 @@ mod tests {
                 .zip(steps.iter().skip(1))
                 .all(|(near, far)| near < far)
         );
-        for spacing in [PAGE_X, PAGE_Y, STAGE_PADDING, RATING_GAP] {
+        for spacing in [PAGE_X, STAGE_PADDING, RATING_GAP] {
             assert!(steps.contains(&spacing), "{spacing} is off the scale");
         }
     }

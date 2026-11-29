@@ -1,200 +1,358 @@
 //! Rows, columns, and panels drawn by the browse screen.
 
 use ranki_model::Id;
-use rune::{El, PointerPress, TextStyle, Tx, col, el, row, text};
+use rune::{
+    Align, Color, El, PointerPress, Span, TextStyle, Tx, col, el, rich, row,
+    text,
+};
 
 use super::{
-    data::{
-        ACTION_WIDTH, BrowseGroup, BrowserRow, CARD_HEIGHT, DECK_COLUMN,
-        DUE_COLUMN, GROUP_HEIGHT,
+    data::{BrowseGroup, BrowserRow},
+    icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
+    metrics::{
+        BUTTON_RADIUS, BUTTON_SIZE, CARD_INDENT, CARD_MARKER_X,
+        HEADER_ROW_HEIGHT, MARKER_WIDTH, MARKER_X, NAME_GAP, ROW_GAP,
+        ROW_MIN_HEIGHT, ROW_PAD_LEFT, ROW_PAD_RIGHT, SUB_INDENT,
+        TILE_ICON_SIZE, TILE_RADIUS, TILE_SIZE, TILE_SMALL_ICON_SIZE,
+        TILE_SMALL_RADIUS, TILE_SMALL_SIZE,
     },
     open_card_menu, select_card, toggle_group,
 };
 use crate::{
     app::{State as AppState, UiAction, dispatch},
     components::{self, ButtonTone},
-    icons,
     theme::{self, Style},
 };
 
-pub(super) fn cell(
-    label: impl Into<String>,
-    column_width: Option<f32>,
+const QUESTION_LINE_HEIGHT: f32 = 19.6;
+const SELECTED_DARK: &str = "#241f33";
+const OPEN_SUB_DARK: &str = "#262637";
+const SELECTED_LIGHT_MIX: f32 = 0.14;
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a header cell needs its key, label, width, and palette"
+)]
+fn header_cell(
+    key: &str,
+    label: &str,
+    width: Option<f32>,
     colors: theme::Palette,
 ) -> El {
-    let label_el = text(label)
-        .font(TextStyle::new(12.0, 600.0).tracking(0.3))
-        .color(colors.subtext)
-        .truncate();
-    match column_width {
-        Some(width) => label_el.w(width),
-        None => label_el.grow(1.0).min_w(0.0),
+    let cell = text(label)
+        .key(key)
+        .font(TextStyle::new(12.0, 600.0).tracking(0.72))
+        .color(colors.subtext);
+    match width {
+        Some(column_width) => cell.w(column_width).align(Align::End),
+        None => cell.grow(1.0).min_w(0.0).pl(ROW_PAD_LEFT),
     }
 }
 
-pub(super) fn group_row(group: &BrowseGroup, colors: theme::Palette) -> El {
-    let path = group.path.clone();
-    let glyph = if group.has_children {
-        &icons::LAYERS
-    } else {
-        &icons::BOOK
-    };
-    let bg = theme::blend(colors.mantle, colors.surface0, 0.45);
+pub(super) fn header_row(
+    columns: (f32, f32, f32),
+    colors: theme::Palette,
+) -> El {
     row()
-        .key(format!("browse-group-{}", group.path))
-        .h(GROUP_HEIGHT)
+        .key("browse-header")
+        .sticky_top(0.0)
+        .min_h(HEADER_ROW_HEIGHT)
         .w_full()
-        .px(theme::SPACE_BLOCK)
-        .gap(theme::SPACE_GROUP)
+        .pl(ROW_PAD_LEFT)
+        .pr(ROW_PAD_RIGHT)
+        .gap(ROW_GAP)
         .items_center()
-        .fill(bg)
-        .hover_fill(theme::blend(bg, colors.surface1, 0.5))
-        .press_fill(theme::blend(bg, colors.crust, 0.12))
+        .fill(colors.crust)
+        .child(header_cell("browse-name-header", "NAME", None, colors))
+        .child(header_cell(
+            "browse-cards-header",
+            "CARDS",
+            Some(columns.0),
+            colors,
+        ))
+        .child(header_cell(
+            "browse-due-header",
+            "DUE",
+            Some(columns.1),
+            colors,
+        ))
+        .child(el().key("browse-actions-header").w(columns.2))
+}
+
+fn marker(x: f32, colors: theme::Palette) -> El {
+    el().absolute(x, 0.0)
+        .w(MARKER_WIDTH)
+        .h_full()
+        .fill(colors.surface0)
+        .a11y_hidden()
+}
+
+fn deck_tile(
+    glyph: &'static rune::Icon,
+    small: bool,
+    colors: theme::Palette,
+) -> El {
+    let (size, radius, icon_size) = if small {
+        (TILE_SMALL_SIZE, TILE_SMALL_RADIUS, TILE_SMALL_ICON_SIZE)
+    } else {
+        (TILE_SIZE, TILE_RADIUS, TILE_ICON_SIZE)
+    };
+    row()
+        .size(size, size)
+        .radius(radius)
+        .fill(theme::alpha(colors.mauve, 0.16))
+        .items_center()
+        .justify_center()
+        .child(components::icon(glyph, icon_size, colors.mauve))
+}
+
+fn subdeck_label(count: usize) -> String {
+    let noun = if count == 1 { "subdeck" } else { "subdecks" };
+    format!("{count} {noun}")
+}
+
+fn group_fill(group: &BrowseGroup, sub: bool, colors: theme::Palette) -> Color {
+    if sub && !group.expanded {
+        return colors.mantle;
+    }
+    if sub {
+        if colors.base.r < 0.5 {
+            return theme::parse_hex_color(OPEN_SUB_DARK)
+                .unwrap_or(colors.mantle);
+        }
+        return theme::blend(colors.base, colors.mauve, 0.10);
+    }
+    if group.expanded {
+        colors.surface0
+    } else {
+        Color::TRANSPARENT
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one deck row builds the chevron, tile, name, and grid cells"
+)]
+pub(super) fn group_row(
+    group: &BrowseGroup,
+    columns: (f32, f32, f32),
+    colors: theme::Palette,
+) -> El {
+    let path = group.path.clone();
+    let toggle_path = group.path.clone();
+    let chevron_path = group.path.clone();
+    let chevron_label = group.path.clone();
+    let sub = group.path.contains("::");
+    let glyph = if group.has_children { &LAYERS } else { &BOOK };
+    let fill = group_fill(group, sub, colors);
+    let mut name = text(
+        group
+            .path
+            .rsplit("::")
+            .next()
+            .unwrap_or(&group.path)
+            .to_owned(),
+    )
+    .key(format!("browse-group-name-{}", group.path))
+    .font(TextStyle::new(15.0, if sub { 500.0 } else { 600.0 }))
+    .color(colors.text)
+    .truncate()
+    .w_full()
+    .min_w(24.0);
+    if group.subdecks > 0 {
+        name = col().grow(1.0).min_w(0.0).child(name).child(
+            text(subdeck_label(group.subdecks))
+                .font(TextStyle::new(13.0, 400.0))
+                .color(colors.subtext)
+                .mt(1.0),
+        );
+    }
+    let mut first = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(NAME_GAP)
+        .items_center()
+        .child(
+            row()
+                .size(BUTTON_SIZE, BUTTON_SIZE)
+                .items_center()
+                .justify_center()
+                .radius(BUTTON_RADIUS)
+                .fill(Color::TRANSPARENT)
+                .hover_fill(colors.surface0)
+                .focus_ring(2.0, 2.0, colors.mauve)
+                .cursor(rune::Cursor::Pointer)
+                .role("button")
+                .label(format!(
+                    "{} deck {chevron_label}",
+                    if group.expanded { "Collapse" } else { "Expand" }
+                ))
+                .on_press_tx(move |state: &mut AppState, _tx| {
+                    toggle_group(state, &chevron_path);
+                })
+                .child(components::icon(
+                    if group.expanded {
+                        &CHEVRON_DOWN
+                    } else {
+                        &CHEVRON_RIGHT
+                    },
+                    TILE_ICON_SIZE,
+                    colors.subtext,
+                )),
+        )
+        .child(deck_tile(glyph, sub, colors))
+        .child(name);
+    if sub {
+        first = first.pl(SUB_INDENT);
+    }
+    let mut line = row()
+        .key(format!("browse-group-{path}"))
+        .min_h(ROW_MIN_HEIGHT)
+        .w_full()
+        .pl(ROW_PAD_LEFT)
+        .pr(ROW_PAD_RIGHT)
+        .gap(ROW_GAP)
+        .items_center()
+        .fill(fill)
+        .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
         .focus_ring(2.0, 2.0, colors.mauve)
         .cursor(rune::Cursor::Pointer)
         .role("button")
-        .label(format!("Toggle deck {}", group.path))
+        .label(format!("Toggle deck {path}"))
         .on_press_tx(move |state: &mut AppState, _tx| {
-            toggle_group(state, &path);
+            toggle_group(state, &toggle_path);
         })
-        .child(components::icon(
-            if group.expanded {
-                &icons::CHEVRON_DOWN
-            } else {
-                &icons::CHEVRON_RIGHT
-            },
-            18.0,
-            colors.overlay,
-        ))
-        .child(components::icon_tile(colors.mauve, glyph))
-        .child(
-            text(&group.path)
-                .font(TextStyle::new(14.0, 600.0))
-                .color(colors.text)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
+        .child(first)
         .child(
             text(format!("{} cards", group.count))
-                .font(TextStyle::new(12.0, 400.0))
-                .color(colors.subtext),
+                .font(TextStyle::new(13.0, 400.0))
+                .color(colors.subtext)
+                .w(columns.0)
+                .align(Align::End),
         )
+        .child(el().w(columns.1))
+        .child(el().w(columns.2));
+    if sub {
+        line = line.child(marker(MARKER_X, colors));
+    }
+    line
+}
+
+fn selected_fill(colors: theme::Palette) -> Color {
+    if colors.base.r < 0.5 {
+        theme::parse_hex_color(SELECTED_DARK).unwrap_or(colors.crust)
+    } else {
+        theme::blend(colors.base, colors.mauve, SELECTED_LIGHT_MIX)
+    }
+}
+
+fn question_element(
+    id: Id,
+    row_data: &BrowserRow,
+    colors: theme::Palette,
+) -> El {
+    let mut content = row_data.question.clone();
+    let mut spans = Vec::new();
+    if let Some(source) = &row_data.source {
+        content.push(' ');
+        let start = content.len();
+        content.push('(');
+        content.push_str(source);
+        content.push(')');
+        spans.push(Span::new(start, content.len()).color(colors.subtext));
+    }
+    rich(content, spans)
+        .key(format!("browse-question-{id}"))
+        .font(TextStyle::new(14.0, 400.0).lh(QUESTION_LINE_HEIGHT))
+        .color(colors.text)
+        .py(8.0)
+        .wrap()
+        .grow(1.0)
+        .min_w(24.0)
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "the row needs its id, cached data, selection, and palette"
+    reason = "the row needs its id, cached data, selection, columns, and palette"
 )]
 pub(super) fn card_row(
     id: Id,
     row_data: &BrowserRow,
     active: bool,
+    columns: (f32, f32, f32),
     colors: theme::Palette,
 ) -> El {
-    let front = row_data.preview.clone();
-    let deck = row_data.deck.clone();
-    let due = row_data.due.clone();
-    let bg = if active {
-        colors.surface0
+    let question = row_data.question.clone();
+    let fill = if active {
+        selected_fill(colors)
     } else {
-        colors.mantle
+        colors.crust
     };
-    let mut line = row()
+    row()
         .key(format!("browse-row-{id}"))
-        .h(CARD_HEIGHT)
+        .min_h(ROW_MIN_HEIGHT)
         .w_full()
-        .px(theme::SPACE_BLOCK)
-        .pl(theme::SPACE_BLOCK + theme::SPACE_SECTION + theme::SPACE_INLINE)
-        .gap(theme::SPACE_INLINE)
+        .pl(ROW_PAD_LEFT + CARD_INDENT)
+        .pr(ROW_PAD_RIGHT)
+        .gap(ROW_GAP)
         .items_center()
-        .fill(bg)
+        .fill(fill)
         .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
-        .hover_fill(theme::blend(colors.surface0, colors.surface1, 0.5))
-        .press_fill(theme::blend(colors.surface0, colors.surface1, 0.7))
         .focus_ring(2.0, 2.0, colors.mauve)
         .cursor(rune::Cursor::Pointer)
         .role("button")
-        .label(format!("Select card {front}"))
+        .label(format!("Select card {question}"))
         .on_press_tx(move |state: &mut AppState, _tx| select_card(state, id))
         .on_secondary_press(move |state: &mut AppState, press, _tx| {
             open_card_menu(state, id, press);
         })
+        .child(question_element(id, row_data, colors))
+        .child(el().w(columns.0))
         .child(
-            text(front)
-                .font(TextStyle::new(13.0, 500.0))
-                .color(colors.text)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
+            text(row_data.due.clone())
+                .key(format!("browse-due-{id}"))
+                .font(TextStyle::new(13.0, 600.0))
+                .color(if active { colors.mauve } else { colors.text })
+                .w(columns.1)
+                .align(Align::End),
         )
-        .child(cell(deck, Some(DECK_COLUMN), colors))
-        .child(cell(due, Some(DUE_COLUMN), colors))
         .child(
-            row()
-                .key(format!("browse-menu-{id}"))
-                .w(ACTION_WIDTH)
-                .h(30.0)
-                .items_center()
-                .justify_center()
-                .radius(8.0)
-                .hover_fill(theme::alpha(colors.mauve, 0.12))
-                .press_fill(theme::alpha(colors.mauve, 0.22))
-                .focus_ring(2.0, 2.0, colors.mauve)
-                .cursor(rune::Cursor::Pointer)
-                .role("button")
-                .label("Card actions")
-                .help("Click to manage card")
-                .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                    let at = tx.press_point().map_or(
-                        PointerPress {
-                            x: state.width - 200.0,
-                            y: 120.0,
-                        },
-                        |press| PointerPress {
-                            x: press.window_x,
-                            y: press.window_y,
-                        },
-                    );
-                    open_card_menu(state, id, at);
-                })
-                .child(components::icon(&icons::MORE, 18.0, colors.overlay)),
-        );
-    if active {
-        line = line.child(
-            el().absolute(0.0, 0.0)
-                .w(2.0)
-                .h(CARD_HEIGHT)
-                .fill(colors.mauve)
-                .a11y_hidden(),
-        );
-    }
-    line
-}
-
-pub(super) fn meta(
-    label: impl Into<String>,
-    value: &str,
-    colors: theme::Palette,
-) -> El {
-    row()
-        .w_full()
-        .gap(theme::SPACE_RELATED)
-        .child(
-            row().w(96.0).shrink().min_w(0.0).child(
-                text(label)
-                    .font(TextStyle::new(12.0, 400.0))
-                    .color(colors.subtext),
+            row().w(columns.2).child(
+                row()
+                    .key(format!("browse-menu-{id}"))
+                    .size(BUTTON_SIZE, BUTTON_SIZE)
+                    .items_center()
+                    .justify_center()
+                    .radius(BUTTON_RADIUS)
+                    .fill(Color::TRANSPARENT)
+                    .hover_fill(colors.surface0)
+                    .focus_ring(2.0, 2.0, colors.mauve)
+                    .cursor(rune::Cursor::Pointer)
+                    .role("button")
+                    .label("Card actions")
+                    .help("Click to manage card")
+                    .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                        let at = tx.press_point().map_or(
+                            PointerPress {
+                                x: state.width - 200.0,
+                                y: 120.0,
+                            },
+                            |press| PointerPress {
+                                x: press.window_x,
+                                y: press.window_y,
+                            },
+                        );
+                        open_card_menu(state, id, at);
+                    })
+                    .child(components::icon(
+                        &MORE,
+                        TILE_ICON_SIZE,
+                        colors.subtext,
+                    )),
             ),
         )
-        .child(
-            row().grow(1.0).min_w(0.0).child(
-                text(value.to_owned())
-                    .font(TextStyle::new(12.0, 400.0))
-                    .color(colors.text)
-                    .truncate(),
-            ),
-        )
+        .child(marker(MARKER_X, colors))
+        .child(marker(CARD_MARKER_X, colors))
 }
 
 pub(super) fn empty_state(
