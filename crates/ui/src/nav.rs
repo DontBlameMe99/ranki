@@ -688,27 +688,18 @@ static ERROR: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></g>"#,
 };
 
-#[expect(
-    clippy::needless_pass_by_ref_mut,
-    reason = "the overlay contract passes a mutable context to every overlay"
-)]
-pub fn toasts(state: &AppState, cx: &mut Cx<AppState>) -> El {
-    let spring = theme::motion(
-        state
-            .options
-            .reduce_motion
-            .unwrap_or_else(|| cx.is_reduced_motion()),
-    );
+pub fn toasts(state: &AppState) -> El {
     let layout = ToastLayout::new(state);
-    let cards =
-        state.toasts.iter().enumerate().map(|(index, toast)| {
-            toast_card(state, toast, index, &layout, spring)
-        });
+    let cards = state
+        .toasts
+        .iter()
+        .enumerate()
+        .map(|(index, toast)| toast_card(state, toast, index, &layout));
     el().key("toast-stack")
         .pin(None, None, Some(16.0), Some(layout.bottom))
         .w(layout.width)
         .h(layout.height)
-        .motion(spring)
+        .motion(theme::SPRING)
         .on_hover_change(|state: &mut AppState, inside, _tx: &mut Tx| {
             state.toast_stack_expanded = inside;
         })
@@ -789,14 +780,13 @@ impl ToastLayout {
 /// Draws one card, with its tone icon, message, dismiss button, and countdown.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a card needs state, its toast, its index, the stack layout, and motion"
+    reason = "a card needs state, its toast, its index, the stack layout, and countdown"
 )]
 fn toast_card(
     state: &AppState,
     toast: &Toast,
     index: usize,
     layout: &ToastLayout,
-    spring: rune::Spring,
 ) -> El {
     let colors = state.colors();
     let (hue, glyph) = match toast.kind {
@@ -835,11 +825,10 @@ fn toast_card(
         .fill(colors.surface0)
         .border(1.0, colors.surface1)
         .clip_rounded(10.0)
-        .motion(spring)
+        .motion(theme::SPRING)
         .transition(
             Transition::offset(0.0, 12.0).combined(Transition::opacity()),
         )
-        .transition_motion(spring, spring)
         .child(
             row()
                 .w_full()

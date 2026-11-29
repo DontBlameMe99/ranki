@@ -105,18 +105,13 @@ impl State {
         clippy::unused_self,
         reason = "one screen's layout reads top to bottom"
     )]
-    pub fn view(&self, state: &AppState, cx: &Cx<AppState>) -> El {
+    pub fn view(&self, state: &AppState) -> El {
         let theme = state.theme();
         let colors = state.colors();
         let style = theme::Style::new(colors, theme);
         let kit = state.kit();
-        let motion = theme::motion(
-            state
-                .options
-                .reduce_motion
-                .unwrap_or_else(|| cx.is_reduced_motion()),
-        );
-        let pill_spring = motion.with_duration(motion.duration * 0.5);
+        let pill_spring =
+            theme::SPRING.with_duration(theme::SPRING.duration * 0.5);
         let add = &state.add;
         let model = state.models.get(add.model_index);
         let occlusion_mode = model.is_some_and(NoteModel::is_image_occlusion);

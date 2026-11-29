@@ -76,12 +76,6 @@ impl State {
         let colors = state.colors();
         let style = Style::new(colors, state.theme());
         let review = &state.review;
-        let spring = theme::motion(
-            state
-                .options
-                .reduce_motion
-                .unwrap_or_else(|| cx.is_reduced_motion()),
-        );
         let parent_width = state.width;
         let card_width = theme::stage_width(parent_width);
         let text_width = (card_width - 2.0 * theme::STAGE_PADDING).max(0.0);
@@ -205,7 +199,7 @@ impl State {
                 .clip_rounded(theme::STAGE_RADIUS)
                 .fill(colors.surface0)
                 .transition(Transition::opacity())
-                .motion(spring)
+                .motion(theme::SPRING)
                 .child(scroll);
             col()
                 .grow(1.0)
@@ -215,11 +209,9 @@ impl State {
                 .gap(theme::SPACE_SECTION)
                 .child(panel)
                 .child(if review.phase == Phase::Question {
-                    widgets::reveal_button(style, card_width, spring)
+                    widgets::reveal_button(style, card_width)
                 } else {
-                    widgets::rating_row(
-                        state, style, card_width, compact, spring,
-                    )
+                    widgets::rating_row(state, style, card_width, compact)
                 })
         };
 
@@ -227,8 +219,8 @@ impl State {
             .w_full()
             .h_full()
             .fill(colors.base)
-            .child(widgets::topbar(state, cx, parent_width))
+            .child(widgets::topbar(state, parent_width))
             .child(body.pt(theme::SPACE_GUTTER))
-            .child(widgets::footer(state, spring))
+            .child(widgets::footer(state))
     }
 }

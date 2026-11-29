@@ -107,7 +107,8 @@ pub struct Settings {
     pub font_size: f32,
     pub review_batch_size: usize,
     pub show_keyboard_hints: bool,
-    /// `None` follows the desktop animation preference.
+    /// `Some(true)` applies Reduce Motion across the app, `Some(false)` forces
+    /// full motion, and `None` follows the desktop preference.
     pub reduce_motion: Option<bool>,
     pub desired_retention: f32,
     pub auto_optimize: bool,

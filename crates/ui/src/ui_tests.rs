@@ -1066,3 +1066,42 @@ fn deck_count_cells_track_due_state() -> Result<(), String> {
     assert_eq!(zero.text_color, Some(colors.overlay), "zero count ink");
     Ok(())
 }
+
+fn progress_is_moving(
+    setting: Option<bool>,
+    system: bool,
+) -> Result<bool, String> {
+    let mut f = seed(4, no_save())?;
+    f.rt.set_system_reduced_motion(system);
+    f.rt.frame(0.0);
+    f.rt.update(|state, _| state.options.reduce_motion = setting);
+    f.rt.frame(0.0);
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    f.rt.key(KeyEvent {
+        key: Key::Text("4".into()),
+        mods: Mods::default(),
+    });
+    f.rt.frame(0.0);
+    f.rt.elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some("review-progress-fill"))
+        .map(|element| element.moving)
+        .ok_or_else(|| "no progress fill".to_owned())
+}
+
+#[test]
+fn reduce_motion_setting_controls_animation_for_the_whole_frame()
+-> Result<(), String> {
+    assert!(
+        !progress_is_moving(Some(true), false)?,
+        "Reduce overrides a full system"
+    );
+    assert!(
+        progress_is_moving(Some(false), true)?,
+        "Full overrides a reduced system"
+    );
+    assert!(!progress_is_moving(None, true)?, "System follows reduced");
+    assert!(progress_is_moving(None, false)?, "System follows full");
+    Ok(())
+}

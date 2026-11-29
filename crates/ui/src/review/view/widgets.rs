@@ -1,7 +1,7 @@
 //! Review bar, footer, rating controls, and session summaries.
 
 use ranki_model::{CardType, Rating};
-use rune::{Cursor, Cx, El, Icon, TextStyle, Tx, col, el, row, text};
+use rune::{Cursor, El, Icon, TextStyle, Tx, col, el, row, text};
 
 use crate::{
     app::{State as AppState, UiAction, dispatch, display_answer_key},
@@ -74,28 +74,14 @@ fn queue_counter(
         )
 }
 
-#[expect(
-    clippy::needless_pass_by_ref_mut,
-    clippy::too_many_lines,
-    reason = "the top bar is one layout sequence"
-)]
-pub(super) fn topbar(
-    state: &AppState,
-    cx: &mut Cx<AppState>,
-    width: f32,
-) -> El {
+#[expect(clippy::too_many_lines, reason = "the top bar is one layout sequence")]
+pub(super) fn topbar(state: &AppState, width: f32) -> El {
     let colors = state.colors();
     let theme_kind = state.theme();
     let review = &state.review;
     let topbar_compact = width < theme::NAV_AUTO_COMPACT_WIDTH;
     let progress_width = balanced_progress_width(width);
     let fraction = progress_fraction(state);
-    let spring = theme::motion(
-        state
-            .options
-            .reduce_motion
-            .unwrap_or_else(|| cx.is_reduced_motion()),
-    );
     let counts =
         queue_counts(review.current.as_ref(), &review.queue, &review.pending);
     let active = review.current.as_ref().map(|card| card.card_type);
@@ -143,7 +129,7 @@ pub(super) fn topbar(
         .press_fill(theme::alpha(colors.text, 0.08))
         .focus_ring(2.0, 2.0, colors.mauve)
         .cursor(Cursor::Pointer)
-        .motion(spring)
+        .motion(theme::SPRING)
         .child(components::icon(&icons::ARROW_LEFT, 18.0, colors.text))
         .children((!topbar_compact).then(|| {
             text("End session")
@@ -190,7 +176,7 @@ pub(super) fn topbar(
                                 .h_full()
                                 .radius(3.0)
                                 .fill(colors.mauve)
-                                .motion(spring),
+                                .motion(theme::SPRING),
                         ),
                 ),
         )
@@ -400,11 +386,7 @@ pub(super) fn load_failure_view(
     )
 }
 
-pub(super) fn reveal_button(
-    style: Style,
-    card_width: f32,
-    spring: rune::Spring,
-) -> El {
+pub(super) fn reveal_button(style: Style, card_width: f32) -> El {
     row()
         .key("review-reveal")
         .role("button")
@@ -422,7 +404,7 @@ pub(super) fn reveal_button(
         .press_fill(theme::accent_press(style.theme))
         .focus_ring(2.0, 2.0, style.ink())
         .cursor(Cursor::Pointer)
-        .motion(spring)
+        .motion(theme::SPRING)
         .child(
             text("Show answer")
                 .font(TextStyle::new(17.0, 600.0))
@@ -452,7 +434,6 @@ pub(super) fn rating_row(
     style: Style,
     card_width: f32,
     compact: bool,
-    spring: rune::Spring,
 ) -> El {
     let colors = style.colors;
     let cell_height = if compact {
@@ -491,7 +472,7 @@ pub(super) fn rating_row(
             .press_fill(theme::alpha(hue, 0.3))
             .focus_ring(2.0, 2.0, hue)
             .cursor(Cursor::Pointer)
-            .motion(spring)
+            .motion(theme::SPRING)
             .child(
                 text(theme::interval_label(interval))
                     .font(TextStyle::new(12.0, 400.0))
@@ -532,7 +513,6 @@ pub(super) fn rating_row(
 )]
 fn footer_action<F>(
     style: Style,
-    spring: rune::Spring,
     label: &'static str,
     key: Option<&'static str>,
     icon: Option<&'static Icon>,
@@ -581,13 +561,13 @@ where
             .press_fill(theme::alpha(style.colors.surface1, 0.75))
             .focus_ring(2.0, 2.0, style.colors.mauve)
             .cursor(Cursor::Pointer)
-            .motion(spring)
+            .motion(theme::SPRING)
             .on_press_tx(on_press);
     }
     button
 }
 
-pub(super) fn footer(state: &AppState, spring: rune::Spring) -> El {
+pub(super) fn footer(state: &AppState) -> El {
     let style = Style::new(state.colors(), state.theme());
     let compact = compact_review(state.width);
     row()
@@ -599,7 +579,6 @@ pub(super) fn footer(state: &AppState, spring: rune::Spring) -> El {
         .child(row().gap(theme::SPACE_INLINE).children(vec![
             footer_action(
                 style,
-                spring,
                 "Undo",
                 (!compact).then_some("Ctrl Z"),
                 Some(&icons::UNDO),
@@ -610,7 +589,6 @@ pub(super) fn footer(state: &AppState, spring: rune::Spring) -> El {
             ),
             footer_action(
                 style,
-                spring,
                 "Shortcuts",
                 (!compact).then_some("?"),
                 None,
@@ -622,7 +600,6 @@ pub(super) fn footer(state: &AppState, spring: rune::Spring) -> El {
         ]))
         .child(row().gap(theme::SPACE_INLINE).child(footer_action(
             style,
-            spring,
             "Add card",
             (!compact).then_some("A"),
             Some(&icons::PLUS),
