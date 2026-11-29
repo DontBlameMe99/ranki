@@ -1055,8 +1055,9 @@ const fn scene_statistics(state: &mut State) {
     state.pending_scene = Some(PendingScene::Statistics);
 }
 
-const fn scene_settings(state: &mut State) {
+fn scene_settings(state: &mut State) {
     state.view = View::Settings;
+    sync::seed_signed_in_for_scene(state);
 }
 
 const fn scene_help(state: &mut State) {

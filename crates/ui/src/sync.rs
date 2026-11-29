@@ -15,18 +15,17 @@ use ranki_sync::{
     set_host_key,
 };
 use rune::tok::TextStyle;
-use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
+use rune::{Color, Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::{
     app::{self, State as AppState, ToastKind, UiAction, View},
     browse,
-    components::{self, ButtonTone},
-    icons, statistics,
-    theme::{
-        self, Palette, SPACE_BLOCK, SPACE_GROUP, SPACE_RELATED, SPACE_SECTION,
-        Style, alpha,
-    },
+    components::ButtonTone,
+    icons,
+    settings::widgets,
+    statistics,
+    theme::{self, Palette, SPACE_BLOCK, SPACE_GROUP, SPACE_RELATED, Style},
 };
 
 /// Reads the local sync state without changing it.
@@ -923,110 +922,132 @@ fn resolve_conflict(state: &mut AppState, keep_local: bool, tx: &mut Tx) {
     );
 }
 
+/// Seeds the settings scene with a signed-in sync card.
+pub fn seed_signed_in_for_scene(state: &mut AppState) {
+    state.sync.initialized = true;
+    state.sync.signed_in = true;
+    state.sync.auto_disabled = false;
+    state.sync.conflict = None;
+    state.sync.error = None;
+    state.sync.last_success = Some(now_secs().saturating_sub(300));
+}
+
 pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
     let colors = state.colors();
     let style = Style::new(colors, state.theme());
     let kit = state.kit();
     let sync = &state.sync;
-    let signed_in = sync.signed_in;
-    let busy = sync.busy();
-    let body = sync_body(state, style, &kit);
-    let mut column = col().gap(SPACE_RELATED).child(body);
+    let compact = state.width <= 860.0;
+
+    let header = if sync.signed_in && !sync.busy() {
+        let sign_out_button = widgets::ghost_button(
+            "sync-sign-out",
+            "Sign out",
+            style,
+            None,
+            None,
+            |s: &mut AppState, _tx: &mut Tx| sign_out(s),
+        );
+        widgets::card_header(
+            colors,
+            &icons::REFRESH_CW,
+            "AnkiWeb sync",
+            Some(sign_out_button),
+        )
+    } else {
+        widgets::card_header(colors, &icons::REFRESH_CW, "AnkiWeb sync", None)
+    };
+
+    let mut children = vec![header, sync_body(state, style, &kit, compact)];
     if let Some(error) = sync.error.as_deref()
-        && !busy
+        && !sync.busy()
     {
-        column = column.child(
-            text(error)
-                .font(TextStyle::new(13.0, 400.0))
-                .color(colors.red)
-                .wrap(),
-        );
+        children
+            .push(col().px(28.0).pb(8.0).child(status_line(error, colors.red)));
     }
-    let mut header = row()
-        .items_center()
-        .gap(SPACE_RELATED)
-        .child(components::icon(&icons::CLOCK, 18.0, colors.mauve))
-        .child(
-            text("AnkiWeb sync")
-                .font(TextStyle::new(18.0, 700.0))
-                .color(colors.text)
-                .grow(1.0),
-        );
-    if signed_in && !busy {
-        header = header.child(
-            components::button(style, ButtonTone::Neutral, "Sign out")
-                .key("sync-sign-out")
-                .on_press(|s: &mut AppState| sign_out(s)),
-        );
-    }
-    components::panel(colors)
-        .key("settings-sync")
-        .child(header)
-        .child(column)
+    widgets::card(colors, "settings-sync", children)
 }
 
-fn sync_body(state: &AppState, style: Style, kit: &kit::Kit) -> El {
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the sync body is keyed by state, appearance, kit, and wrapping mode"
+)]
+fn sync_body(
+    state: &AppState,
+    style: Style,
+    kit: &kit::Kit,
+    compact: bool,
+) -> El {
     let colors = style.colors;
     let sync = &state.sync;
-    let signed_in = sync.signed_in;
 
     if let Some(activity) = sync.running {
         return activity_pill(activity, sync.media, colors);
     }
-    if !signed_in {
+    if !sync.signed_in {
         return col()
             .gap(SPACE_BLOCK)
-            .child(status_line(
+            .child(widgets::note(
                 "Sign in to keep this collection in step with AnkiWeb.",
                 colors,
+                0.0,
             ))
             .child(input_field("Username", &sync.username, false, kit))
             .child(input_field("Password", &sync.password, true, kit))
-            .child(
-                row().child(
-                    components::button(style, ButtonTone::Primary, "Sign in")
-                        .key("sync-sign-in")
-                        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-                            sign_in(s, tx);
-                        }),
-                ),
-            );
+            .child(widgets::button(
+                "sync-sign-in",
+                "Sign in",
+                ButtonTone::Primary,
+                style,
+                None,
+                None,
+                |s: &mut AppState, tx: &mut Tx| sign_in(s, tx),
+            ));
     }
     if let Some(reason) = sync.conflict.as_deref() {
-        return conflict_card(reason, style);
+        return conflict_body(reason, style);
     }
+
     let last = sync.last_success.map_or_else(
         || String::from("Not synced yet"),
         |stamp| format!("Last synced {}", relative_time(now_secs(), stamp)),
     );
-    let detail = status_line(last, colors).grow(1.0).min_w(160.0);
-    row()
+    let last_label = row()
         .items_center()
-        .justify_between()
-        .gap(SPACE_SECTION)
-        .child(detail)
+        .child(widgets::dot(colors.green, SPACE_GROUP))
         .child(
-            row()
-                .items_center()
-                .gap(SPACE_RELATED)
-                .child(
-                    kit::Switch::new(
-                        state.options.sync.auto && !sync.auto_disabled,
-                    )
-                    .label("Auto sync")
-                    .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
-                        app::dispatch(s, UiAction::ToggleAutoSync, tx);
-                    })
-                    .build(kit),
-                )
-                .child(
-                    components::button(style, ButtonTone::Neutral, "Sync now")
-                        .key("sync-now")
-                        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-                            start_sync(s, false, None, tx);
-                        }),
-                ),
-        )
+            text(last)
+                .font(TextStyle::new(15.0, 600.0))
+                .color(colors.text),
+        );
+    let sync_now = widgets::button(
+        "sync-now",
+        "Sync now",
+        ButtonTone::Primary,
+        style,
+        None,
+        None,
+        |s: &mut AppState, tx: &mut Tx| start_sync(s, false, None, tx),
+    );
+    let auto_sync = widgets::switch(
+        "sync-auto",
+        "Auto sync",
+        state.options.sync.auto && !sync.auto_disabled,
+        |s: &mut AppState, tx: &mut Tx| {
+            app::dispatch(s, UiAction::ToggleAutoSync, tx);
+        },
+        colors,
+    );
+
+    col()
+        .child(widgets::plain_row(compact, last_label, sync_now, colors))
+        .child(widgets::setting_row(
+            compact,
+            "Auto sync",
+            Some("Keep this collection up to date automatically."),
+            auto_sync,
+            colors,
+        ))
 }
 
 fn now_secs() -> i64 {
@@ -1038,10 +1059,10 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-fn status_line(message: impl Into<String>, colors: Palette) -> El {
+fn status_line(message: impl Into<String>, color: Color) -> El {
     text(message)
-        .font(TextStyle::new(13.0, 400.0))
-        .color(colors.subtext)
+        .font(TextStyle::new(13.0, 400.0).lh(19.0))
+        .color(color)
         .wrap()
 }
 
@@ -1099,7 +1120,7 @@ fn activity_pill(
         .key("sync-panel-activity")
         .items_center()
         .gap(SPACE_GROUP)
-        .child(el().size(8.0, 8.0).radius(4.0).fill(colors.mauve))
+        .child(widgets::dot(colors.mauve, 0.0))
         .child(
             text(activity_text(activity, media))
                 .font(TextStyle::new(13.0, 400.0))
@@ -1107,63 +1128,54 @@ fn activity_pill(
         )
 }
 
-fn conflict_card(reason: &str, style: Style) -> El {
+fn conflict_body(reason: &str, style: Style) -> El {
+    let colors = style.colors;
+    let heading = row()
+        .items_center()
+        .gap(SPACE_GROUP)
+        .child(widgets::dot(colors.peach, 0.0))
+        .child(
+            text("Sync conflict")
+                .font(TextStyle::new(14.0, 600.0))
+                .color(colors.text),
+        );
+    let keep_remote = widgets::button(
+        "sync-keep-remote",
+        "Keep remote",
+        ButtonTone::Primary,
+        style,
+        None,
+        None,
+        |s: &mut AppState, tx: &mut Tx| {
+            resolve_conflict(s, false, tx);
+        },
+    );
+    let keep_local = widgets::button(
+        "sync-keep-local",
+        "Keep local",
+        ButtonTone::Neutral,
+        style,
+        None,
+        None,
+        |s: &mut AppState, tx: &mut Tx| {
+            resolve_conflict(s, true, tx);
+        },
+    );
+
     col()
         .gap(SPACE_RELATED)
-        .padding(SPACE_BLOCK)
-        .radius(16.0)
-        .fill(alpha(style.colors.peach, 0.12))
-        .border(1.0, alpha(style.colors.peach, 0.4))
-        .child(
-            row()
-                .items_center()
-                .gap(SPACE_GROUP)
-                .child(el().size(8.0, 8.0).radius(4.0).fill(style.colors.peach))
-                .child(
-                    text("Sync conflict")
-                        .font(TextStyle::new(14.0, 600.0))
-                        .color(style.colors.text),
-                ),
-        )
-        .child(
-            text(capitalized(reason))
-                .font(TextStyle::new(13.0, 400.0))
-                .color(style.colors.text)
-                .wrap(),
-        )
-        .child(status_line(
+        .child(heading)
+        .child(status_line(capitalized(reason), colors.text))
+        .child(widgets::note(
             "Choose the copy to keep. The other one is replaced.",
-            style.colors,
+            colors,
+            0.0,
         ))
         .child(
             row()
                 .gap(SPACE_RELATED)
-                .child(
-                    components::button(
-                        style,
-                        ButtonTone::Primary,
-                        "Keep remote",
-                    )
-                    .key("sync-keep-remote")
-                    .on_press_tx(
-                        |s: &mut AppState, tx: &mut Tx| {
-                            resolve_conflict(s, false, tx);
-                        },
-                    ),
-                )
-                .child(
-                    components::button(
-                        style,
-                        ButtonTone::Neutral,
-                        "Keep local",
-                    )
-                    .key("sync-keep-local")
-                    .on_press_tx(
-                        |s: &mut AppState, tx: &mut Tx| {
-                            resolve_conflict(s, true, tx);
-                        },
-                    ),
-                ),
+                .child(keep_remote)
+                .child(keep_local),
         )
 }
 
