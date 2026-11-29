@@ -19,8 +19,7 @@
 //! metadata, with mode `0600` on Unix. Credentials are passed to [`SyncClient::login`] or
 //! [`SyncClient::sync`] and are never written to disk or diagnostics.
 //!
-//! Wire details follow `docs/ankiweb-sync-research.md`. Delta sync and merge
-//! behavior are intentionally out of scope. Callers must choose
+//! Delta sync and merge behavior are intentionally out of scope. Callers must choose
 //! [`SyncClient::full_upload`] or [`SyncClient::full_download`] explicitly when
 //! [`SyncOutcome::Conflict`] is returned.
 
