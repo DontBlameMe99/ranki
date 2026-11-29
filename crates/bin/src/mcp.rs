@@ -934,6 +934,10 @@ impl RankiMcp {
     }
 }
 
+fn needs_blocking(name: &str) -> bool {
+    matches!(name, "import_apkg" | "export_apkg")
+}
+
 impl RankiMcp {
     async fn run_blocking<F, T>(&self, job: F) -> Result<T, ToolError>
     where
@@ -1525,6 +1529,10 @@ impl RankiMcp {
     instructions = "Ranki manages an Anki-compatible collection. Use list_models to find note types, due_cards to study, and confirm: true for writes. Package paths are relative to the collection directory."
 )]
 impl rmcp::ServerHandler for RankiMcp {
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "tool dispatch keeps blocking and inline routes in one place"
+    )]
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
@@ -1534,15 +1542,25 @@ impl rmcp::ServerHandler for RankiMcp {
         let Some(route) = router.map.get(request.name.as_ref()).cloned() else {
             return Err(invalid("tool not found"));
         };
-        let job = move |server: &Self| {
-            let call = ToolCallContext::new(server, request, context);
-            Handle::current()
-                .block_on((route.call)(call))
-                .map_err(ToolError::Protocol)
-        };
-        match self.run_blocking(job).await {
-            Ok(result) => Ok(result),
-            Err(error) => error.into_call_tool_result(),
+        if needs_blocking(request.name.as_ref()) {
+            let job = move |server: &Self| {
+                let call = ToolCallContext::new(server, request, context);
+                Handle::current()
+                    .block_on((route.call)(call))
+                    .map_err(ToolError::Protocol)
+            };
+            match self.run_blocking(job).await {
+                Ok(result) => Ok(result),
+                Err(error) => error.into_call_tool_result(),
+            }
+        } else {
+            let call = ToolCallContext::new(self, request, context);
+            match (route.call)(call).await {
+                Ok(result) => Ok(result),
+                Err(error) => {
+                    ToolError::Protocol(error).into_call_tool_result()
+                }
+            }
         }
     }
 }
@@ -1613,6 +1631,7 @@ mod tests {
     use super::RankiMcp;
     use super::ToolError;
     use super::card_view;
+    use super::needs_blocking;
     use super::page_items;
     use super::validate_card_ids;
     use super::validate_deck_name;
@@ -2505,6 +2524,14 @@ mod tests {
             })
             .await
     }
+    #[test]
+    fn only_package_tools_use_blocking_slots() {
+        assert!(needs_blocking("import_apkg"));
+        assert!(needs_blocking("export_apkg"));
+        assert!(!needs_blocking("list_decks"));
+        assert!(!needs_blocking("list_models"));
+        assert!(!needs_blocking("find_cards"));
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn blocked_package_tool_does_not_stall_lightweight_work() {
@@ -2523,30 +2550,37 @@ mod tests {
             ..core
         });
 
-        let blocked: Vec<_> = (0..2)
+        let blocked: Vec<_> = (0..MAX_BLOCKING_TOOLS)
             .map(|_| {
                 let server = Arc::clone(&server);
                 tokio::spawn(async move { gated_import(server).await })
             })
             .collect();
         for _ in 0..100 {
-            if gate.entered_by(2) {
+            if gate.entered_by(MAX_BLOCKING_TOOLS) {
                 break;
             }
             thread::sleep(Duration::from_millis(10));
         }
-        assert!(gate.entered_by(2), "both imports must reach the gate");
+        assert!(
+            gate.entered_by(MAX_BLOCKING_TOOLS),
+            "all imports must reach the gate"
+        );
 
         let (sender, receiver) = mpsc::channel();
-        let light = tokio::spawn(async move {
-            let _ = sender.send(RankiMcp::tool_router().list_all().len());
+        let light = tokio::spawn({
+            let server = Arc::clone(&server);
+            async move {
+                let listed =
+                    ok(server.list_decks(Parameters(ListDecksInput {})));
+                let _ = sender.send(listed.decks.len());
+            }
         });
         let responsive = receiver.recv_timeout(Duration::from_millis(300)).ok();
         gate.open();
-        assert_eq!(
-            responsive,
-            Some(16),
-            "lightweight work must continue while imports are blocked"
+        assert!(
+            responsive.is_some_and(|count| count > 0),
+            "lightweight work must continue while all blocking slots are busy"
         );
 
         for task in blocked {
