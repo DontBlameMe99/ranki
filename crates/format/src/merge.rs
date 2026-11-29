@@ -1688,25 +1688,6 @@ fn read_notes(
     Ok(rows)
 }
 
-fn canonify_tags(
-    tags: &str,
-    connection: &Connection,
-    state: &MergeState,
-) -> Result<String, FormatError> {
-    let entries: Vec<String> = tags
-        .split([' ', '\u{3000}'])
-        .filter(|tag| !tag.is_empty())
-        .map(str::to_owned)
-        .collect();
-    let canonified = ranki_storage::canonify_tags(
-        &entries, connection, state.usn,
-    )
-    .map_err(|error| {
-        FormatError::with_source("cannot register imported tags", error)
-    })?;
-    Ok(canonified.join(" "))
-}
-
 fn merge_notes(
     transaction: &Transaction<'_>,
     state: &mut MergeState,
@@ -1734,13 +1715,22 @@ fn merge_notes(
     let mut used: HashSet<i64> =
         existing.values().map(|(id, _, _)| *id).collect();
     let incoming = read_notes(transaction, "incoming")?;
-    let mut tag_cache = HashMap::new();
-    for note in &incoming {
-        if !tag_cache.contains_key(&note.tags) {
-            let canonified = canonify_tags(&note.tags, transaction, state)?;
-            let _ = tag_cache.insert(note.tags.clone(), canonified);
-        }
-    }
+    let mut seen_tags = HashSet::new();
+    let distinct_tags: Vec<String> = incoming
+        .iter()
+        .filter(|note| seen_tags.insert(note.tags.as_str()))
+        .map(|note| note.tags.clone())
+        .collect();
+    let canonified_tags = ranki_storage::canonify_tags_batch(
+        &distinct_tags,
+        transaction,
+        state.usn,
+    )
+    .map_err(|error| {
+        FormatError::with_source("cannot register imported tags", error)
+    })?;
+    let tag_cache: HashMap<String, String> =
+        distinct_tags.into_iter().zip(canonified_tags).collect();
     let mut card_counts: BTreeMap<i64, usize> = BTreeMap::new();
     let mut cards = transaction
         .prepare("SELECT nid FROM incoming.cards")

@@ -66,6 +66,7 @@ pub use anki::{
 };
 pub use reopening::ReopeningCollection;
 pub use tags::canonify as canonify_tags;
+pub use tags::canonify_batch as canonify_tags_batch;
 
 pub use records::models_from_json;
 pub use records::models_from_tables_with_prefix;
@@ -132,6 +133,7 @@ pub struct Collection {
     timing_config: OnceCell<TimingConfig>,
     timing_now: Cell<Option<(i64, Timing)>>,
     options_cache: RefCell<Option<OptionsCache>>,
+    tags_cache: RefCell<Option<TagsCache>>,
 }
 
 #[derive(Clone, Copy)]
@@ -147,6 +149,11 @@ struct OptionsCache {
     presets: Vec<DeckPreset>,
     // Queue building tolerates unreadable presets; public reads report them.
     presets_failed: bool,
+}
+
+struct TagsCache {
+    modified: i64,
+    tags: Vec<String>,
 }
 
 type QueueOptions = (Vec<EffectiveDeck>, Vec<DeckPreset>);
@@ -422,6 +429,7 @@ impl Collection {
             timing_config: OnceCell::new(),
             timing_now: Cell::new(None),
             options_cache: RefCell::new(None),
+            tags_cache: RefCell::new(None),
         })
     }
 
@@ -1395,7 +1403,28 @@ impl Store for Collection {
     }
 
     fn tags(&self) -> Result<Vec<String>, StoreError> {
-        tags::all(&self.conn)
+        let modified: i64 = self
+            .conn
+            .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+            .map_err(backend)?;
+        if self
+            .tags_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cache| cache.modified == modified)
+        {
+            let borrowed = self.tags_cache.borrow();
+            let Some(cached) = borrowed.as_ref() else {
+                return Err(invalid("tags cache disappeared"));
+            };
+            return Ok(cached.tags.clone());
+        }
+        let tags = tags::all(&self.conn)?;
+        let _ = self.tags_cache.borrow_mut().replace(TagsCache {
+            modified,
+            tags: tags.clone(),
+        });
+        Ok(tags)
     }
 
     fn ensure_model(

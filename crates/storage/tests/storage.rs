@@ -483,6 +483,43 @@ fn tags_lists_distinct_tags_from_every_note() {
 }
 
 #[test]
+fn external_commit_invalidates_the_tag_cache() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let _ = store
+        .add_note(&note(&["front", "back"], &["cached"]))
+        .expect("add");
+    assert_eq!(store.tags().expect("tags"), ["cached"]);
+
+    let conn = Connection::open(&path).expect("external writer");
+    let modified: i64 = conn
+        .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("mod");
+    let raw: String = conn
+        .query_row("SELECT tags FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("col tags");
+    let mut registry: Value =
+        serde_json::from_str(&raw).expect("registry JSON");
+    let _ = registry
+        .as_object_mut()
+        .expect("registry object")
+        .insert(String::from("registry"), json!(1));
+    conn.execute("UPDATE notes SET tags = ?1", ["external"])
+        .expect("external note write");
+    conn.execute(
+        "UPDATE col SET tags = ?1, mod = ?2 WHERE id = 1",
+        rusqlite::params![registry.to_string(), modified.saturating_add(1)],
+    )
+    .expect("external commit");
+    drop(conn);
+
+    assert_eq!(
+        store.tags().expect("tags after external commit"),
+        ["cached", "external", "registry"]
+    );
+}
+
+#[test]
 fn add_note_creates_one_card_per_template() {
     let (_directory, path) = fixture();
     {
@@ -2256,6 +2293,131 @@ fn tags_are_registered_in_schema18_tags_table() {
         .expect("query");
     let registered: Vec<String> = rows.map(|row| row.expect("row")).collect();
     assert_eq!(registered, note.tags);
+}
+
+#[test]
+fn batch_canonify_adjusts_case_deduplicates_and_sorts_legacy_tags() {
+    let (_directory, path) = fixture();
+    let conn = Connection::open(&path).expect("open");
+    conn.execute(
+        "UPDATE col SET tags = ?1 WHERE id = 1",
+        [json!({"Existing": 1}).to_string()],
+    )
+    .expect("seed registry");
+
+    let entries: Vec<String> = [
+        "zeta Alpha alpha BETA beta",
+        "EXISTING::child existing EXISTING::sibling",
+    ]
+    .map(String::from)
+    .to_vec();
+    let first = ranki_storage::canonify_tags_batch(&entries, &conn, 4)
+        .expect("batch canonify");
+    assert_eq!(
+        first,
+        [
+            "Alpha BETA zeta",
+            "Existing Existing::child Existing::sibling"
+        ]
+    );
+    let second = ranki_storage::canonify_tags_batch(&entries, &conn, 4)
+        .expect("repeat batch canonify");
+    assert_eq!(second, first);
+
+    let raw: String = conn
+        .query_row("SELECT tags FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("col tags");
+    let registry: Value = serde_json::from_str(&raw).expect("registry JSON");
+    let names = registry.as_object().expect("registry object");
+    assert_eq!(names.len(), 6);
+    for name in [
+        "Alpha",
+        "BETA",
+        "zeta",
+        "Existing::child",
+        "Existing::sibling",
+    ] {
+        assert_eq!(names.get(name), Some(&json!(4)), "{name}");
+    }
+}
+
+#[test]
+fn batch_canonify_uses_registry_case_in_tags_table() {
+    let (_directory, path) = fixture();
+    {
+        let conn = Connection::open(&path).expect("open");
+        ranki_storage::register_collations(&conn).expect("collations");
+        conn.execute_batch(
+            "CREATE TABLE tags (
+                 tag TEXT NOT NULL PRIMARY KEY COLLATE unicase,
+                 usn INTEGER NOT NULL,
+                 collapsed INTEGER NOT NULL
+             );",
+        )
+        .expect("tags table");
+        conn.execute(
+            "INSERT INTO tags (tag, usn, collapsed) VALUES ('Existing', 1, 0)",
+            [],
+        )
+        .expect("seed registry");
+    }
+    let conn = Connection::open(&path).expect("batch connection");
+    ranki_storage::register_collations(&conn).expect("collations");
+    let entries: Vec<String> =
+        ["EXISTING::child existing fresh::leaf FRESH::LEAF".into()].to_vec();
+    let result = ranki_storage::canonify_tags_batch(&entries, &conn, 7)
+        .expect("batch canonify");
+    assert_eq!(result, ["Existing Existing::child fresh::leaf"]);
+
+    let mut statement = conn
+        .prepare("SELECT tag FROM tags ORDER BY tag")
+        .expect("prepare");
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect("query");
+    let stored: Vec<String> = rows.map(|row| row.expect("row")).collect();
+    assert_eq!(stored, ["Existing", "Existing::child", "fresh::leaf"]);
+}
+
+#[test]
+fn batch_canonify_sees_names_registered_earlier_in_the_batch() {
+    let (_directory, path) = fixture();
+    let conn = Connection::open(&path).expect("open");
+    let entries: Vec<String> = [
+        "Parent",
+        "parent::Child",
+        "PARENT::CHILD::grand",
+        "PARENT::Child::grand",
+    ]
+    .map(String::from)
+    .to_vec();
+    let result = ranki_storage::canonify_tags_batch(&entries, &conn, 2)
+        .expect("batch canonify");
+    assert_eq!(
+        result,
+        [
+            "Parent",
+            "Parent::Child",
+            "Parent::Child::grand",
+            "Parent::Child::grand"
+        ]
+    );
+}
+
+#[test]
+fn batch_canonify_registers_many_unique_tags() {
+    let (_directory, path) = fixture();
+    let conn = Connection::open(&path).expect("open");
+    let entries: Vec<String> =
+        (0..2_000).map(|index| format!("tag{index:04}")).collect();
+    let result = ranki_storage::canonify_tags_batch(&entries, &conn, 3)
+        .expect("batch canonify");
+    assert_eq!(result, entries);
+    let raw: String = conn
+        .query_row("SELECT tags FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("col tags");
+    let registry: Value = serde_json::from_str(&raw).expect("registry JSON");
+    assert_eq!(registry.as_object().expect("registry object").len(), 2_000);
 }
 
 #[test]
