@@ -1,13 +1,13 @@
 //! Shared widgets: buttons, keycaps, panels, icons, and the kit theme.
 
-use rune::{Color, El, HelpLook, Icon, TextStyle, col, el, row, text};
+use rune::{Color, El, HelpLook, Icon, TextStyle, el, row, text};
 use rune_kit as kit;
 
 use crate::theme::{
     BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_RADIUS, BUTTON_TEXT_SIZE, Palette,
-    SPACE_BLOCK, SPACE_GROUP, SPACE_INLINE, SPACE_RELATED, SPACE_SECTION,
-    Style, Theme, accent_hover, accent_press, alpha, blend, danger_hover,
-    danger_press, keycap_ink,
+    SPACE_GROUP, SPACE_INLINE, SPACE_RELATED, SPACE_SECTION, Style, Theme,
+    accent_hover, accent_press, alpha, blend, danger_hover, danger_press,
+    keycap_ink,
 };
 
 /// The Rune component theme for one appearance.
@@ -161,17 +161,6 @@ pub fn button(style: Style, tone: ButtonTone, label: impl Into<String>) -> El {
             .cursor(rune::Cursor::Pointer)
             .child(text(label).color(shades.ink)),
     )
-}
-
-/// Standard panel surface used by screens, sync, and dialogs.
-#[must_use]
-pub fn panel(colors: Palette) -> El {
-    col()
-        .gap(SPACE_BLOCK)
-        .padding(SPACE_SECTION)
-        .radius(24.0)
-        .fill(colors.mantle)
-        .border(1.0, colors.surface0)
 }
 
 /// Small key badge. Mauve fills use crust ink on an 18% crust notch.
