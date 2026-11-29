@@ -641,7 +641,7 @@ impl State {
             return empty(state, style);
         }
         let columns = Columns::for_width(compact);
-        let header = row()
+        let mut header = row()
             .w_full()
             .min_h(48.0)
             .items_center()
@@ -656,11 +656,14 @@ impl State {
                         .color(colors.subtext)
                         .absolute(60.0, 16.5),
                 ),
-            )
-            .child(header_cell("NEW", colors.blue, columns.new))
-            .child(header_cell("LEARNING", colors.red, columns.learning))
-            .child(header_cell("REVIEW", colors.green, columns.review))
-            .child(el().w(columns.action));
+            );
+        if !compact {
+            header = header
+                .child(header_cell("NEW", colors.blue, columns.new))
+                .child(header_cell("LEARNING", colors.red, columns.learning))
+                .child(header_cell("REVIEW", colors.green, columns.review));
+        }
+        header = header.child(el().w(columns.action));
         let mut table = col()
             .key("decks-table")
             .w_full()
@@ -745,11 +748,6 @@ impl State {
             .font(text_style(15.0, if depth == 0 { 600.0 } else { 500.0 }))
             .color(colors.text)
             .truncate();
-        let label = if columns.compact && depth > 0 {
-            label.max_w(24.0)
-        } else {
-            label
-        };
         let meta = || {
             text(&deck_row.meta)
                 .font(text_style(13.0, 400.0))
@@ -764,7 +762,7 @@ impl State {
                 .child(label)
                 .child(meta())
         } else {
-            row().items_center().min_w(0.0).child(label)
+            row().items_center().min_w(0.0).w_full().child(label)
         };
         name = if depth == 0 {
             name.child(deck_tile(
@@ -826,27 +824,30 @@ impl State {
             );
         }
         line = line.child(name);
-        line = line.child(count_cell(
-            deck_row.stats.new_cards,
-            colors.blue,
-            columns.new,
-            false,
-            colors,
-        ));
-        line = line.child(count_cell(
-            deck_row.stats.learning_cards,
-            colors.red,
-            columns.learning,
-            false,
-            colors,
-        ));
-        line = line.child(count_cell(
-            deck_row.stats.review_cards,
-            colors.green,
-            columns.review,
-            true,
-            colors,
-        ));
+        if !columns.compact {
+            line = line
+                .child(count_cell(
+                    deck_row.stats.new_cards,
+                    colors.blue,
+                    columns.new,
+                    false,
+                    colors,
+                ))
+                .child(count_cell(
+                    deck_row.stats.learning_cards,
+                    colors.red,
+                    columns.learning,
+                    false,
+                    colors,
+                ))
+                .child(count_cell(
+                    deck_row.stats.review_cards,
+                    colors.green,
+                    columns.review,
+                    true,
+                    colors,
+                ));
+        }
         let mut actions = row()
             .w(columns.action)
             .items_center()

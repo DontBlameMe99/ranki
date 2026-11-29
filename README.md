@@ -34,4 +34,4 @@ For Android APK build instructions, see [docs/Android-build.md](docs/Android-bui
 
 ![Reviewing a card in Ranki](assets/readme-review.gif)
 
-![Ranki on a phone-sized screen](assets/readme-phone.png)
+![Decks on a phone-sized screen](assets/readme-phone.png)
