@@ -42,6 +42,7 @@ use crate::media::MediaRename;
 use crate::media::ReferenceMatcher;
 use crate::schema::current_time;
 use crate::schema::encode_json;
+use crate::schema::ensure_standard_indexes;
 
 const DAY_SECS: i64 = 86_400;
 
@@ -229,6 +230,7 @@ pub fn merge_collection(
     merge_revlog(&transaction, &mut state)?;
     write_metadata(&transaction, &target_metadata, &state)?;
     write_col_stamp(&transaction, &state)?;
+    ensure_standard_indexes(&transaction)?;
 
     transaction
         .commit()

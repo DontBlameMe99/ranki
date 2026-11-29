@@ -222,7 +222,8 @@ pub fn import_apkg_with_options(
         rewrite_note_media(&connection, copied.renames())?;
     }
 
-    let mut connection = schema::open_or_create(collection, Some(source_crt))?;
+    let mut connection =
+        schema::open_or_create_for_import(collection, Some(source_crt))?;
     let incoming = contents.collection.path().to_string_lossy().into_owned();
     connection
         .execute("ATTACH DATABASE ? AS incoming", params![incoming])
