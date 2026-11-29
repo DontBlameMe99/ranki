@@ -189,15 +189,20 @@ struct Registry<'a> {
 impl<'a> Registry<'a> {
     fn open(conn: &'a Connection) -> Result<Self, StoreError> {
         if records::table_exists(conn, "tags")? {
-            let mut statement =
-                conn.prepare("SELECT tag FROM tags").map_err(backend)?;
+            let mut statement = conn
+                .prepare("SELECT tag FROM tags ORDER BY rowid")
+                .map_err(backend)?;
             let rows = statement
                 .query_map([], |row| row.get::<_, String>(0))
                 .map_err(backend)?;
             let mut names = HashMap::new();
             for row in rows {
                 let name = row.map_err(backend)?;
-                let _ = names.insert(UniCase::new(name.clone()), name);
+                if let Entry::Vacant(entry) =
+                    names.entry(UniCase::new(name.clone()))
+                {
+                    let _ = entry.insert(name);
+                }
             }
             return Ok(Self {
                 conn,
@@ -218,10 +223,14 @@ impl<'a> Registry<'a> {
             .as_object()
             .ok_or_else(|| invalid("collection tags must be an object"))?
             .clone();
-        let names = col_tags
-            .keys()
-            .map(|name| (UniCase::new(name.clone()), name.clone()))
-            .collect();
+        let mut names = HashMap::new();
+        for name in col_tags.keys() {
+            if let Entry::Vacant(entry) =
+                names.entry(UniCase::new(name.clone()))
+            {
+                let _ = entry.insert(name.clone());
+            }
+        }
         Ok(Self {
             conn,
             table: false,

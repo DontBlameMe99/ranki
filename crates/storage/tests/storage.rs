@@ -2405,6 +2405,21 @@ fn batch_canonify_sees_names_registered_earlier_in_the_batch() {
 }
 
 #[test]
+fn batch_canonify_keeps_the_first_existing_case_variant() {
+    let (_directory, path) = fixture();
+    let conn = Connection::open(&path).expect("open");
+    conn.execute(
+        "UPDATE col SET tags = ?1 WHERE id = 1",
+        [json!({"Tag": 1, "tag": 2}).to_string()],
+    )
+    .expect("seed registry");
+
+    let result = ranki_storage::canonify_tags_batch(&["TAG".into()], &conn, 3)
+        .expect("batch canonify");
+    assert_eq!(result, ["Tag"]);
+}
+
+#[test]
 fn batch_canonify_registers_many_unique_tags() {
     let (_directory, path) = fixture();
     let conn = Connection::open(&path).expect("open");
