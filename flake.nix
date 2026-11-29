@@ -44,19 +44,15 @@
           ];
           targets = [
             "aarch64-linux-android"
-            "aarch64-apple-ios"
           ];
         };
 
         craneLib =
           (crane.mkLib pkgs).overrideToolchain rustToolchain;
 
-        # taffy includes its README in the crate docs, so keep README files in the
-        # otherwise cargo-only source filter.
         src = pkgs.lib.cleanSourceWith {
           src = ./.;
-          filter = path: type:
-            (craneLib.filterCargoSources path type) || (pkgs.lib.hasSuffix "README.md" path);
+          filter = craneLib.filterCargoSources;
         };
 
         guiLibs = pkgs.lib.makeLibraryPath [
@@ -67,13 +63,53 @@
           pkgs.libglvnd
         ];
 
+        # Rune's git checkout carries its own published `vendor/` copies with
+        # `Cargo.toml.orig` files, which crane's per-crate vendoring cannot
+        # repackage (it runs `cargo package` in each crate). One `cargo vendor`
+        # pass over the lockfile copies the checkouts as they are.
+        vendoredSources = pkgs.stdenvNoCC.mkDerivation {
+          name = "ranki-cargo-vendor-sources";
+          inherit src;
+          nativeBuildInputs = [rustToolchain pkgs.git pkgs.cacert];
+          outputHashMode = "recursive";
+          outputHashAlgo = "sha256";
+          outputHash = "sha256-la7JqTane332WoxFMBki/EN4os7anbvALyEC+6zDfzg=";
+          SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+          impureEnvVars = pkgs.lib.fetchers.proxyImpureEnvVars;
+          buildPhase = ''
+            runHook preBuild
+            export CARGO_HOME=$TMPDIR/cargo-home
+            export GIT_CONFIG_NOSYSTEM=1
+            cargo vendor --locked vendor >/dev/null
+            runHook postBuild
+          '';
+          installPhase = ''
+            runHook preInstall
+            mkdir -p $out
+            # Crane points its source replacement at this directory itself.
+            cp -r vendor/. $out/
+            runHook postInstall
+          '';
+          dontFixup = true;
+        };
+
         commonArgs = {
           inherit src;
+          cargoVendorDir =
+            pkgs.runCommandLocal "ranki-cargo-vendor" {
+              nativeBuildInputs = [pkgs.python3];
+            } ''
+              mkdir -p $out
+              cp -r ${vendoredSources}/. $out/
+              python3 ${./nix/vendor-config.py} ${./Cargo.lock} "$out" > $out/config.toml
+            '';
+
           strictDeps = true;
           pname = binName;
           nativeBuildInputs = [
             pkgs.pkg-config
             pkgs.libxkbcommon.dev
+            pkgs.wayland
             pkgs.vulkan-loader
             pkgs.fontconfig
             pkgs.libxcb
@@ -131,7 +167,6 @@
             ripsecrets.enable = true;
             typos = {
               enable = true;
-              excludes = ["^vendor/taffy/"];
               settings.config.default.extend-words.PN = "PN";
             };
             check-toml.enable = true;

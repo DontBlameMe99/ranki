@@ -1,4 +1,4 @@
-//! Ranki's native application library and mobile entry points.
+//! Native application entry points shared by the desktop binary and mobile hosts.
 
-#[cfg(any(feature = "mobile", target_os = "android", target_os = "ios"))]
-pub mod mobile;
+#[cfg(target_os = "android")]
+mod android;

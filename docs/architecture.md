@@ -15,11 +15,17 @@ collection.
   `graves` tables.
 - `crates/format` (`ranki-format`): `.apkg` import/export and media mapping.
 - `crates/sync` (`ranki-sync`): AnkiWeb v11 sync client.
-- `crates/ui` (`ranki-ui`): GPUI application with Wayland support and responsive
-  desktop, deck, review, editor, browse, sync, and statistics views.
-- `crates/bench` (`ranki-bench`): headless benchmark harness for Ranki surfaces.
-- `crates/bin` (`ranki`): CLI, AnkiConnect-compatible JSON-RPC server, touch
-  renderer, and Android/iOS library entry points.
+- `crates/ui` (`ranki-ui`): the window, built with Rune (`rune` and `rune-kit`).
+  One view draws desktop and phone widths: decks, review, add card, browse,
+  statistics, settings, and sync. `app.rs` owns the root state, the screen
+  routing, the keyboard map, and the shell (`nav.rs`). Each screen owns its
+  state and handlers in its own module. `theme.rs` holds the Catppuccin palette
+  and layout tokens, `components.rs` the shared widgets, `icons.rs` the SVG
+  icon set, and `card_view/` parses and draws card bodies.
+- `crates/bench` (`ranki-bench`): headless benchmark harness. The GUI workloads
+  drive the Rune runtime with no window.
+- `crates/bin` (`ranki`): CLI, AnkiConnect-compatible JSON-RPC server, and the
+  Android library entry point.
 
 ## Storage layout
 
@@ -31,12 +37,12 @@ Ranki does not discover or open a local Anki profile. The only other source of
 collection data is AnkiWeb, when sync is enabled. Package import and export move data
 between apps.
 
-That directory is the portability seam. A mobile entry point supplies the
-platform's app data and config directories through `RANKI_DATA_DIR` and
+That directory is the portability seam. A platform entry point supplies the
+app data and config directories through `RANKI_DATA_DIR` and
 `RANKI_CONFIG_DIR`, or by constructing `DataPaths` directly. Building `ranki`
-with `--no-default-features --features cli` leaves both UI renderers out of the
-CLI. Android builds use `--no-default-features` and enter through the library's
-`android_main` symbol.
+with `--no-default-features --features cli` leaves the window out of the CLI.
+Android builds use `--no-default-features` and enter through the library's
+`android_main` symbol, which Rune's Kotlin host calls.
 
 ## Contract
 

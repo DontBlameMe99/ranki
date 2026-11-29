@@ -1,0 +1,231 @@
+//! Study screen: top bar, card stage, controls, and the session summary.
+
+use rune::{Cx, El, ScrollSpec, TextStyle, Transition, col, text};
+use rune_kit::{ScrollBar as _, ScrollBarStyle};
+
+use crate::{
+    app::State as AppState,
+    card_view,
+    theme::{self, Style},
+};
+
+use super::{Phase, State, session_complete};
+
+pub(super) const NARROW_REVIEW_WIDTH: f32 = 400.0;
+pub(super) const CARD_TEXT_SCALE: f32 = 0.96;
+pub(super) const COMPACT_RATING_CELL_HEIGHT: f32 = theme::BUTTON_HEIGHT;
+
+pub(super) fn compact_review(width: f32) -> bool {
+    width < NARROW_REVIEW_WIDTH
+}
+
+pub(super) fn rating_control_height(width: f32) -> f32 {
+    if compact_review(width) {
+        2.0 * COMPACT_RATING_CELL_HEIGHT + theme::RATING_GAP
+    } else {
+        theme::CONTROL_HEIGHT
+    }
+}
+
+pub(super) fn balanced_progress_width(width: f32) -> f32 {
+    theme::PROGRESS_WIDTH.min(width - 480.0).max(80.0)
+}
+
+fn stage_content_height(stage_height: f32) -> f32 {
+    (stage_height - 2.0 * theme::STAGE_PADDING - 56.0).max(0.0)
+}
+
+fn reading_label(state: &AppState) -> Option<String> {
+    let note = state.review.note.as_ref()?;
+    let model = state
+        .models
+        .iter()
+        .find(|model| model.id == note.model_id)?;
+    let index = model.fields.iter().position(|field| {
+        field.eq_ignore_ascii_case("reading")
+            || field.eq_ignore_ascii_case("kana")
+            || field.eq_ignore_ascii_case("pronunciation")
+    })?;
+    let text = note.fields.get(index)?.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+pub(super) fn deck_name(state: &AppState) -> String {
+    if state.review.scope_all {
+        return String::from("All decks");
+    }
+    state
+        .selected
+        .and_then(|id| state.decks.iter().find(|deck| deck.id == id))
+        .map_or_else(
+            || String::from("All decks"),
+            |deck| deck.name.replace("::", " \u{203a} "),
+        )
+}
+
+mod widgets;
+
+impl State {
+    #[expect(
+        clippy::excessive_nesting,
+        clippy::too_many_lines,
+        clippy::unused_self,
+        reason = "the screen view owns one stage layout sequence"
+    )]
+    pub fn view(&self, state: &AppState, cx: &mut Cx<AppState>) -> El {
+        let colors = state.colors();
+        let style = Style::new(colors, state.theme());
+        let review = &state.review;
+        let spring = theme::motion(
+            state
+                .options
+                .reduce_motion
+                .unwrap_or_else(|| cx.is_reduced_motion()),
+        );
+        let parent_width = state.width;
+        let card_width = theme::stage_width(parent_width);
+        let text_width = (card_width - 2.0 * theme::STAGE_PADDING).max(0.0);
+        let compact = compact_review(parent_width);
+        let viewport_height = cx
+            .layout("root")
+            .and_then(|rect| rect.get(3).copied())
+            .unwrap_or(800.0);
+        let control_height = rating_control_height(parent_width);
+        let stage_height = (viewport_height
+            - theme::TOPBAR_HEIGHT
+            - theme::FOOTER_HEIGHT
+            - control_height
+            - 48.0
+            - 18.0
+            - theme::SPACE_GUTTER)
+            .clamp(220.0, theme::STAGE_HEIGHT);
+
+        let body = if review.current.is_none()
+            && review.answered == 0
+            && review.load_error.is_some()
+        {
+            widgets::load_failure_view(
+                style,
+                card_width,
+                review.load_error.as_deref().unwrap_or(""),
+            )
+        } else if session_complete(state) {
+            widgets::summary_view(state, style, card_width)
+        } else if review.current.is_none() {
+            widgets::caught_up_view(style, card_width)
+        } else {
+            let (question_size, answer_size) = card_view::stage_text_sizes(
+                review.question.as_ref(),
+                review.answer.as_ref(),
+                stage_height,
+                card_width,
+                review.phase == Phase::Answer,
+            );
+            let question = review.question.as_ref().map(|rendered| {
+                let sized =
+                    rendered.clone().with_size(question_size * CARD_TEXT_SCALE);
+                col()
+                    .max_w(text_width)
+                    .color(colors.text)
+                    .child(card_view::view(state, &sized, cx))
+            });
+            let reading = (review.phase == Phase::Answer)
+                .then(|| reading_label(state))
+                .flatten();
+            let card_id = review
+                .current
+                .as_ref()
+                .map_or(0, |card| u64::try_from(card.id).unwrap_or(0));
+            let mut content = col()
+                .key("review-stage-content")
+                .w_full()
+                .min_h(stage_content_height(stage_height))
+                .items_center()
+                .justify_center()
+                .gap(theme::SPACE_BLOCK)
+                .children((review.phase == Phase::Question).then(|| {
+                    widgets::overline("RECALL THE MEANING", colors.subtext)
+                }))
+                .children(question)
+                .children(reading.map(|label| {
+                    text(label)
+                        .font(TextStyle::new(18.0, 400.0))
+                        .color(colors.subtext)
+                }));
+            if review.phase == Phase::Answer {
+                let answer = review.answer.as_ref().map(|rendered| {
+                    let sized = rendered.clone().with_size(
+                        answer_size.unwrap_or(32.0) * CARD_TEXT_SCALE,
+                    );
+                    col()
+                        .max_w(text_width)
+                        .color(colors.mauve)
+                        .child(card_view::view(state, &sized, cx))
+                });
+                let answer_group =
+                    col().key("review-answer").w_full().items_center().child(
+                        col()
+                            .key(format!(
+                                "review-answer-{card_id}-{}",
+                                review.animation_seq
+                            ))
+                            .w_full()
+                            .items_center()
+                            .gap(theme::SPACE_SECTION)
+                            .transition(
+                                Transition::opacity()
+                                    .combined(Transition::offset(0.0, 12.0)),
+                            )
+                            .motion(spring)
+                            .child(widgets::separator(colors))
+                            .children(answer),
+                    );
+                content = content.child(answer_group);
+            }
+            let shifted_content = content;
+            let kit = state.kit();
+            let scroll = col()
+                .key("review-stage-scroll")
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
+                .child(shifted_content);
+            let panel = col()
+                .key(format!("review-stage-{card_id}-{}", review.animation_seq))
+                .w(card_width)
+                .h(stage_height)
+                .padding(theme::SPACE_GUTTER)
+                .radius(theme::STAGE_RADIUS)
+                .clip_rounded(theme::STAGE_RADIUS)
+                .fill(colors.surface0)
+                .transition(Transition::opacity())
+                .motion(spring)
+                .child(scroll);
+            col()
+                .grow(1.0)
+                .w_full()
+                .items_center()
+                .justify_center()
+                .gap(theme::SPACE_SECTION)
+                .child(panel)
+                .child(if review.phase == Phase::Question {
+                    widgets::reveal_button(style, card_width, spring)
+                } else {
+                    widgets::rating_row(
+                        state, style, card_width, compact, spring,
+                    )
+                })
+        };
+
+        col()
+            .w_full()
+            .h_full()
+            .fill(colors.base)
+            .child(widgets::topbar(state, cx, parent_width))
+            .child(body.pt(theme::SPACE_GUTTER))
+            .child(widgets::footer(state, spring))
+    }
+}

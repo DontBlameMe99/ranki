@@ -153,8 +153,6 @@ struct Cli {
         value_name = "PATH"
     )]
     bench_collection: Option<PathBuf>,
-    #[arg(long, global = true)]
-    mobile: bool,
     /// Turn syncing with `AnkiWeb` on for this command.
     #[arg(long, global = true, conflicts_with = "no_sync")]
     sync: bool,
@@ -181,7 +179,12 @@ struct Cli {
 enum Command {
     #[cfg(feature = "desktop")]
     /// Open the review window.
-    Gui,
+    Gui {
+        /// Flags after `--` belong to Rune. Rune reads them from the process
+        /// command line; clap only has to accept them here.
+        #[arg(last = true, allow_hyphen_values = true)]
+        rune_args: Vec<String>,
+    },
     /// List decks in the collection.
     Decks,
     /// Create a deck.
@@ -459,8 +462,14 @@ fn run(cli: Cli) -> CliResult<()> {
 #[expect(
     clippy::too_many_lines,
     clippy::too_many_arguments,
-    clippy::excessive_nesting,
     reason = "CLI dispatch maps each subcommand once and takes injected test seams"
+)]
+#[cfg_attr(
+    feature = "desktop",
+    expect(
+        clippy::excessive_nesting,
+        reason = "GUI dispatch adds one more nested branch"
+    )
 )]
 fn run_with_sync(
     cli: Cli,
@@ -496,12 +505,13 @@ fn run_with_sync(
     let collection_path = settings.paths.collection.as_path();
     let media_dir = settings.paths.media_dir.as_path();
     #[cfg(feature = "desktop")]
-    let command = cli.command.unwrap_or(Command::Gui);
+    let command = cli.command.unwrap_or(Command::Gui {
+        rune_args: Vec::new(),
+    });
     #[cfg(not(feature = "desktop"))]
     let command = cli.command.unwrap_or(Command::Decks);
     #[cfg(feature = "desktop")]
-    let defer_startup_sync = matches!(&command, Command::Gui)
-        && !cli.mobile
+    let defer_startup_sync = matches!(&command, Command::Gui { .. })
         && auth.is_none()
         && sync::has_stored_key(&settings);
     #[cfg(not(feature = "desktop"))]
@@ -522,18 +532,19 @@ fn run_with_sync(
     #[cfg(not(feature = "desktop"))]
     let final_settings = settings.clone();
     #[cfg(feature = "desktop")]
-    let warn_shutdown_sync = !matches!(&command, Command::Gui);
+    let warn_shutdown_sync = !matches!(&command, Command::Gui { .. });
     #[cfg(not(feature = "desktop"))]
     let warn_shutdown_sync = true;
     let restore_command = matches!(&command, Command::Import { package, .. } if is_colpkg(package));
     let result = match command {
         Command::Mcp => mcp::serve(&settings.paths, scheduler),
         #[cfg(feature = "desktop")]
-        Command::Gui => {
+        Command::Gui { rune_args } => {
+            // Rune reads its flags from the process argv; clap only absorbs them.
+            drop(rune_args);
             match open_gui(
                 &settings,
                 config,
-                cli.mobile,
                 defer_startup_sync,
                 &startup_sync_result,
             ) {
@@ -862,7 +873,7 @@ fn run_store_command(
         }
         Command::Stats { deck } => print_stats(collection, deck.as_ref()),
         #[cfg(feature = "desktop")]
-        Command::Gui => Ok(()),
+        Command::Gui { .. } => Ok(()),
         Command::Import { .. }
         | Command::Export { .. }
         | Command::ExportColpkg { .. }
@@ -1069,34 +1080,16 @@ fn print_stats(
 }
 
 #[cfg(feature = "desktop")]
-#[cfg(feature = "desktop")]
 #[expect(
     clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
     reason = "GUI startup owns settings, config, layout, and sync scheduling inputs"
 )]
 fn open_gui(
     settings: &config::Settings,
     config: &config::Config,
-    mobile: bool,
     sync_at_startup: bool,
     startup_sync_result: &Arc<Mutex<Option<SyncOutcome>>>,
 ) -> CliResult<Option<config::Settings>> {
-    if mobile {
-        #[cfg(feature = "mobile")]
-        {
-            use ranki::mobile::platform;
-            platform::run()
-                .map_err(|error| CliError::Message(error.to_string()))?;
-            return Ok(None);
-        }
-        #[cfg(not(feature = "mobile"))]
-        {
-            return Err(CliError::Message(String::from(
-                "the mobile layout requires --features mobile",
-            )));
-        }
-    }
     let collection = open_or_create(&settings.paths.collection)?;
     drop(collection);
     let store = ReopeningCollection::new(&settings.paths.collection);
@@ -1378,7 +1371,7 @@ fn run_deck_command(
             println!("removed\t{}\t{}", deck.id, deck.name);
         }
         #[cfg(feature = "desktop")]
-        Command::Gui => {}
+        Command::Gui { .. } => {}
         Command::Decks
         | Command::Due { .. }
         | Command::Search { .. }
@@ -1806,6 +1799,19 @@ mod tests {
         Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
     }
 
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn gui_accepts_rune_flags_after_a_double_dash() {
+        let cli = parse(&[
+            "ranki", "gui", "--", "--snap", "out.png", "--size", "390x844",
+        ]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::Gui { rune_args })
+                if rune_args == ["--snap", "out.png", "--size", "390x844"]
+        ));
+    }
+
     #[test]
     fn gui_startup_defers_auto_sync_to_the_window() {
         assert!(should_startup_sync(true, false));
@@ -2073,7 +2079,7 @@ mod tests {
         #[cfg(feature = "desktop")]
         assert!(matches!(
             parse(&["ranki"]).command,
-            None | Some(Command::Gui)
+            None | Some(Command::Gui { .. })
         ));
         #[cfg(not(feature = "desktop"))]
         assert!(matches!(
