@@ -3,12 +3,17 @@
 
 use std::{
     collections::HashSet,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use ranki_model::{
-    CardQueue, CardType, Id, NewNote, Rating, Settings, StockModelKind, Store,
+    BrowseCard, Card, CardQueue, CardType, CardWithNote, Deck, DeckStats,
+    DeckSteps, DeckTotals, Id, NewNote, Note, NoteModel, Rating,
+    ReviewDecision, Settings, StockModelKind, Store, StoreError, Timing,
 };
 use rune::{Color, ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
@@ -35,7 +40,137 @@ struct Fixture {
     cards: Vec<Id>,
 }
 
-fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
+type Seed = (tempfile::TempDir, ranki_storage::Collection, Id, Vec<Id>);
+
+#[derive(Clone, Default)]
+struct DeckCalls {
+    totals: Arc<AtomicUsize>,
+    forecast: Arc<AtomicUsize>,
+}
+
+impl DeckCalls {
+    fn totals(&self) -> usize {
+        self.totals.load(Ordering::SeqCst)
+    }
+
+    fn forecast(&self) -> usize {
+        self.forecast.load(Ordering::SeqCst)
+    }
+}
+
+struct CountingStore {
+    inner: ranki_storage::Collection,
+    calls: DeckCalls,
+}
+
+impl Store for CountingStore {
+    fn decks(&self) -> Result<Vec<Deck>, StoreError> {
+        self.inner.decks()
+    }
+
+    fn create_deck(&mut self, name: &str) -> Result<Deck, StoreError> {
+        self.inner.create_deck(name)
+    }
+
+    fn find_cards(&self, query: &str) -> Result<Vec<Id>, StoreError> {
+        self.inner.find_cards(query)
+    }
+
+    fn browse_cards(&self, query: &str) -> Result<Vec<BrowseCard>, StoreError> {
+        self.inner.browse_cards(query)
+    }
+
+    fn models(&self) -> Result<Vec<NoteModel>, StoreError> {
+        self.inner.models()
+    }
+
+    fn due_cards(
+        &self,
+        deck_id: Option<Id>,
+        limit: usize,
+        now_secs: i64,
+    ) -> Result<Vec<Card>, StoreError> {
+        self.inner.due_cards(deck_id, limit, now_secs)
+    }
+
+    fn learn_ahead_secs(&self) -> Result<i64, StoreError> {
+        self.inner.learn_ahead_secs()
+    }
+
+    fn deck_steps(&self, deck_id: Id) -> Result<DeckSteps, StoreError> {
+        self.inner.deck_steps(deck_id)
+    }
+
+    fn max_taken_secs(&self, deck_id: Id) -> Result<u32, StoreError> {
+        self.inner.max_taken_secs(deck_id)
+    }
+
+    fn last_review_secs(&self, card_id: Id) -> Result<Option<i64>, StoreError> {
+        self.inner.last_review_secs(card_id)
+    }
+
+    fn card(&self, id: Id) -> Result<Option<Card>, StoreError> {
+        self.inner.card(id)
+    }
+
+    fn note(&self, id: Id) -> Result<Option<Note>, StoreError> {
+        self.inner.note(id)
+    }
+
+    fn cards_with_notes(
+        &self,
+        ids: &[Id],
+    ) -> Result<Vec<CardWithNote>, StoreError> {
+        self.inner.cards_with_notes(ids)
+    }
+
+    fn add_note(&mut self, note: &NewNote) -> Result<Vec<Id>, StoreError> {
+        self.inner.add_note(note)
+    }
+
+    fn apply_review(
+        &mut self,
+        decision: &ReviewDecision,
+    ) -> Result<Id, StoreError> {
+        self.inner.apply_review(decision)
+    }
+
+    fn stats(
+        &self,
+        deck_id: Option<Id>,
+        now_secs: i64,
+    ) -> Result<DeckStats, StoreError> {
+        self.inner.stats(deck_id, now_secs)
+    }
+
+    fn deck_stats(&self, now_secs: i64) -> Result<DeckTotals, StoreError> {
+        self.calls.totals.fetch_add(1, Ordering::SeqCst);
+        self.inner.deck_stats(now_secs)
+    }
+
+    fn due_forecast(
+        &self,
+        days: usize,
+        now_secs: i64,
+    ) -> Result<Vec<usize>, StoreError> {
+        self.calls.forecast.fetch_add(1, Ordering::SeqCst);
+        self.inner.due_forecast(days, now_secs)
+    }
+
+    fn collection_modified(&self) -> Result<i64, StoreError> {
+        self.inner.collection_modified()
+    }
+
+    fn collection_created(&self) -> Result<i64, StoreError> {
+        self.inner.collection_created()
+    }
+
+    fn timing(&self, now_secs: i64) -> Result<Timing, StoreError> {
+        self.inner.timing(now_secs)
+    }
+}
+
+fn create_collection(count: usize) -> Result<Seed, String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let path = dir.path().join("collection.anki2");
     let mut store = ranki_storage::Collection::create(&path)
@@ -59,6 +194,11 @@ fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
         };
         cards.extend(store.add_note(&note).map_err(|error| error.to_string())?);
     }
+    Ok((dir, store, deck.id, cards))
+}
+
+fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
+    let (dir, store, deck, cards) = create_collection(count)?;
     let state = State::launch(Launch {
         store: Box::new(store),
         options: Options::default(),
@@ -70,7 +210,7 @@ fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
     Ok(Fixture {
         dir,
         rt,
-        deck: deck.id,
+        deck,
         cards,
     })
 }
@@ -304,6 +444,105 @@ fn start_review(f: &mut Fixture) {
     let deck = f.deck;
     f.rt.update(|state, tx| review::start(state, Some(deck), tx));
     f.rt.frame(STEP);
+}
+
+fn counting_seed(count: usize) -> Result<(Fixture, DeckCalls), String> {
+    let (dir, store, deck, cards) = create_collection(count)?;
+    let calls = DeckCalls::default();
+    let state = State::launch(Launch {
+        store: Box::new(CountingStore {
+            inner: store,
+            calls: calls.clone(),
+        }),
+        options: Options::default(),
+        save_settings: no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+    });
+    let rt = runtime(state);
+    Ok((
+        Fixture {
+            _dir: dir,
+            rt,
+            deck,
+            cards,
+        },
+        calls,
+    ))
+}
+
+#[test]
+fn grading_invalidates_deck_stats_until_decks_is_shown() -> Result<(), String> {
+    let (mut f, calls) = counting_seed(4)?;
+    start_review(&mut f);
+    let totals = calls.totals();
+    let forecast = calls.forecast();
+    assert!(!f.rt.state.decks_ui.stale);
+
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("3".into()), Mods::default());
+    assert_eq!(f.rt.state.review.answered, 1);
+    assert!(f.rt.state.decks_ui.stale);
+    assert_eq!(calls.totals(), totals, "grading recomputed deck stats");
+    assert_eq!(
+        calls.forecast(),
+        forecast,
+        "grading recomputed the forecast"
+    );
+
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    f.rt.frame(0.05);
+    assert_eq!(calls.totals(), totals + 1);
+    assert_eq!(calls.forecast(), forecast + 1);
+    assert!(!f.rt.state.decks_ui.stale);
+    Ok(())
+}
+
+#[test]
+fn returning_to_a_fresh_decks_screen_keeps_its_counts() -> Result<(), String> {
+    let (mut f, calls) = counting_seed(1)?;
+    f.rt.frame(0.05);
+    let totals = calls.totals();
+    assert!(!f.rt.state.decks_ui.stale);
+    f.rt.update(|state, tx| state.goto(View::Review, tx));
+    f.rt.frame(0.05);
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    f.rt.frame(0.05);
+    assert_eq!(calls.totals(), totals);
+    assert!(!f.rt.state.decks_ui.stale);
+    Ok(())
+}
+
+#[test]
+#[ignore = "manual timing probe for a 100k-card collection"]
+fn deck_refresh_timing_on_a_large_collection() -> Result<(), String> {
+    let (_dir, store, _, _) = create_collection(100_000)?;
+    let mut state = State::launch(Launch {
+        store: Box::new(store),
+        options: Options::default(),
+        save_settings: no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+    });
+
+    let mut refresh_ms = 0.0;
+    for _ in 0..5 {
+        let start = Instant::now();
+        decks::refresh(&mut state);
+        refresh_ms += start.elapsed().as_secs_f64() * 1000.0;
+    }
+    let start = Instant::now();
+    for _ in 0..5 {
+        state.decks_ui.mark_stale();
+    }
+    let invalidate = start.elapsed();
+
+    println!(
+        "100k cards: refresh {:.2} ms/call, invalidate {:.4} ms/call",
+        refresh_ms / 5.0,
+        invalidate.as_secs_f64() * 200.0
+    );
+    Ok(())
 }
 
 #[test]

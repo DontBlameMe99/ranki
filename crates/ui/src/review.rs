@@ -13,7 +13,7 @@ use rune::Tx;
 use crate::{
     app::{State as AppState, ToastKind, UiAction, View},
     card_view::{self, Side},
-    decks, sync,
+    sync,
 };
 
 const LEARN_AHEAD_SECS: i64 = 20 * 60;
@@ -218,7 +218,7 @@ fn record_write(state: &mut AppState) {
         state.collection_modified = stamp;
     }
     state.statistics.mark_stale();
-    decks::refresh(state);
+    state.decks_ui.mark_stale();
 }
 
 fn sync_after_session(state: &mut AppState, tx: &mut Tx) {
@@ -416,7 +416,7 @@ fn ensure_current(state: &mut AppState) {
                 .due_cards(scope, 1, now_secs())
                 .is_ok_and(|cards| !cards.is_empty());
         }
-        decks::refresh(state);
+        state.decks_ui.mark_stale();
     }
 }
 

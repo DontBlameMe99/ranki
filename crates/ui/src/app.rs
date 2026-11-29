@@ -301,7 +301,8 @@ impl State {
         self.options.ui_state.previous_view = self.previous_view.into();
         self.persist_ui();
         match view {
-            View::Decks => decks::refresh(self),
+            View::Decks if self.decks_ui.stale => decks::refresh(self),
+            View::Decks | View::Review => {}
             View::Browse => {
                 browse::refresh(self);
                 tx.focus("browse-search-input", true);
@@ -311,7 +312,6 @@ impl State {
                 add_card::refresh(self);
                 tx.focus("add-field-0", true);
             }
-            View::Review => {}
             View::Settings => settings::refresh(self),
         }
     }
