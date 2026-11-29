@@ -2,6 +2,7 @@
 
 mod actions;
 mod occlusion;
+mod scene_image;
 mod style;
 mod widgets;
 
@@ -454,10 +455,7 @@ pub fn seed_occlusion_scene(state: &mut AppState) {
     } else {
         let path = media_dir.join(SCENE_IMAGE);
         if !path.exists()
-            && let Err(error) = fs::write(
-                &path,
-                include_bytes!("../assets/memory-hierarchy.png"),
-            )
+            && let Err(error) = fs::write(&path, scene_image::BYTES)
         {
             eprintln!("ranki: cannot seed scene image: {error}");
         }
