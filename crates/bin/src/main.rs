@@ -1415,11 +1415,7 @@ fn validate_note_edit(
             model.fields.join(", ")
         )));
     }
-    if fields
-        .first()
-        .or_else(|| note.fields.first())
-        .is_none_or(|field| field.trim().is_empty())
-    {
+    if fields.first().is_some_and(|field| field.trim().is_empty()) {
         return Err(CliError::Message(String::from(
             "first field must not be empty",
         )));
@@ -2148,16 +2144,20 @@ fn add_image_occlusion(
         fs::copy(&staged, &reserved)?;
         let ids = collection.add_note(&note)?;
         let _ = fs::remove_file(&staged);
-        for id in ids {
-            write_line(format_args!("{id}"))?;
-        }
-        Ok(())
+        Ok(ids)
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(&staged);
-        let _ = fs::remove_file(&reserved);
+    let ids = match result {
+        Ok(ids) => ids,
+        Err(error) => {
+            let _ = fs::remove_file(&staged);
+            let _ = fs::remove_file(&reserved);
+            return Err(error);
+        }
+    };
+    for id in ids {
+        write_line(format_args!("{id}"))?;
     }
-    result
+    Ok(())
 }
 
 pub(crate) fn open_or_create(path: &Path) -> CliResult<Collection> {

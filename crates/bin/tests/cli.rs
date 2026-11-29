@@ -773,6 +773,36 @@ fn image_occlusion_failures_clean_up_staged_and_reserved_media() {
     assert!(media_names(&media).is_empty(), "{:?}", media_names(&media));
 }
 
+#[cfg(unix)]
+#[test]
+fn image_occlusion_stdout_failure_keeps_committed_media() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    app.run(&["decks"]);
+    let image = dir.path().join("diagram.png");
+    fs::write(&image, b"fake png").unwrap();
+    let media = app.media();
+
+    let full = fs::File::options().write(true).open("/dev/full").unwrap();
+    let output = app
+        .command()
+        .args([
+            "add-image-occlusion",
+            "--deck",
+            "1",
+            "--image",
+            image.to_str().unwrap(),
+            "--rect",
+            "0.1,0.1,0.2,0.2",
+        ])
+        .stdout(Stdio::from(full))
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "command unexpectedly succeeded");
+    assert_eq!(fs::read(media.join("diagram.png")).unwrap(), b"fake png");
+    assert!(app.run(&["stats"]).contains("total=1"));
+}
+
 #[test]
 fn image_occlusion_keeps_an_existing_media_file() {
     let dir = tempfile::tempdir().unwrap();
