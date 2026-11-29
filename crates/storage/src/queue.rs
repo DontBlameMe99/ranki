@@ -246,6 +246,35 @@ impl Gather<'_> {
         self.root.is_some_and(|id| self.limits.reached(id, kind))
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a branch probe needs its queue, due day and limit kind"
+    )]
+    fn pending_decks(
+        &self,
+        queue: i64,
+        today: i64,
+        kind: LimitKind,
+    ) -> Result<Vec<Id>, StoreError> {
+        let mut pending = Vec::new();
+        for deck_id in &self.deck_order {
+            let has_cards = self
+                .conn
+                .query_row(
+                    "SELECT 1 FROM cards c WHERE c.did = ? AND c.queue = ? \
+                     AND c.due <= ? LIMIT 1",
+                    params![deck_id, queue, today],
+                    |_| Ok(()),
+                )
+                .optional()
+                .map_err(backend)?;
+            if has_cards.is_some() && !self.limits.reached(*deck_id, kind) {
+                pending.push(*deck_id);
+            }
+        }
+        Ok(pending)
+    }
+
     fn note_seen(&mut self, card: &Card) {
         let rule = BuryRule::of(
             home_deck(card.deck_id, card.original_deck_id),
@@ -298,6 +327,11 @@ impl Gather<'_> {
         if self.root_reached(LimitKind::Review) {
             return Ok(());
         }
+        let mut pending =
+            self.pending_decks(queue, today, LimitKind::Review)?;
+        if pending.is_empty() {
+            return Ok(());
+        }
         let sql = format!(
             "{CARD_COLUMNS}WHERE c.queue = ? AND c.due <= ? AND {} ORDER BY {}",
             self.filter, order
@@ -323,6 +357,10 @@ impl Gather<'_> {
                 &mut self.review
             };
             target.push(card);
+            pending.retain(|id| !self.limits.reached(*id, LimitKind::Review));
+            if pending.is_empty() {
+                break;
+            }
             if self.root_reached(LimitKind::Review) {
                 break;
             }
@@ -343,11 +381,18 @@ impl Gather<'_> {
         if self.root_reached(LimitKind::New) {
             return Ok(());
         }
+        let mut pending = self.pending_decks(0, i64::MAX, LimitKind::New)?;
+        if pending.is_empty() {
+            return Ok(());
+        }
         let salt = today.wrapping_mul(2_654_435_761);
         let by_deck = matches!(priority, 0 | 5);
         if by_deck {
             let decks = self.deck_order.clone();
             for deck_id in decks {
+                if pending.is_empty() {
+                    break;
+                }
                 if self.root_reached(LimitKind::New) {
                     break;
                 }
@@ -356,7 +401,7 @@ impl Gather<'_> {
                 } else {
                     String::from("c.due, c.ord")
                 };
-                self.gather_new_deck(deck_id, &order)?;
+                self.gather_new_deck(deck_id, &order, &mut pending)?;
             }
         } else {
             let order = match priority {
@@ -365,7 +410,7 @@ impl Gather<'_> {
                 4 => format!("fnvhash(c.id, {salt})"),
                 _ => String::from("c.due, c.ord"),
             };
-            self.gather_new_deck(0, &order)?;
+            self.gather_new_deck(0, &order, &mut pending)?;
         }
         match sort_order {
             0 => self.new.sort_by_key(|card| card.ordinal),
@@ -383,11 +428,22 @@ impl Gather<'_> {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "new-card gathering needs its deck, order and pending branches"
+    )]
     fn gather_new_deck(
         &mut self,
         deck_id: Id,
         order: &str,
+        pending: &mut Vec<Id>,
     ) -> Result<(), StoreError> {
+        if pending.is_empty()
+            || (deck_id != 0 && self.limits.reached(deck_id, LimitKind::New))
+            || self.root_reached(LimitKind::New)
+        {
+            return Ok(());
+        }
         let filter = if deck_id == 0 {
             self.filter.clone()
         } else {
@@ -413,7 +469,12 @@ impl Gather<'_> {
             }
             self.limits.decrement(card.deck_id, LimitKind::New);
             self.new.push(card);
-            if self.root_reached(LimitKind::New) {
+            pending.retain(|id| !self.limits.reached(*id, LimitKind::New));
+            if pending.is_empty()
+                || (deck_id != 0
+                    && self.limits.reached(deck_id, LimitKind::New))
+                || self.root_reached(LimitKind::New)
+            {
                 break;
             }
         }
@@ -918,9 +979,27 @@ pub fn new_card_position(next: i64, offset: i64, random: bool) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        unsafe_code,
+        reason = "SQLite's progress callback is not exposed without a feature flag"
+    )]
+    use super::gather_due_cards;
     use super::intersperse;
     use super::random_position;
+    use crate::Collection;
     use ranki_model::Card;
+    use ranki_model::Store as _;
+    use rusqlite::Connection;
+    use rusqlite::ffi;
+    use rusqlite::params;
+    use std::ffi::c_int;
+    use std::ffi::c_void;
+    use std::ptr::null_mut;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+    use std::time::SystemTime;
+    use std::time::UNIX_EPOCH;
 
     #[test]
     fn random_positions_match_anki() {
@@ -956,5 +1035,149 @@ mod tests {
         let ids: Vec<_> =
             intersperse(one, two).iter().map(|card| card.id).collect();
         assert_eq!(ids, [0, 10, 1, 11, 2, 12]);
+    }
+
+    const EXHAUSTED_STEP_LIMIT: usize = 20_000;
+
+    const INSERT_CARD_SQL: &str = "INSERT INTO cards \
+         (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, \
+         odue, odid, flags, data) VALUES (?1, ?2, ?3, 0, 0, 0, ?4, ?5, ?6, 1, 2500, 0, 0, 0, 0, \
+         0, 0, '')";
+
+    fn test_now() -> i64 {
+        let elapsed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_secs();
+        i64::try_from(elapsed).expect("timestamp")
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the fixture inserts one complete card row"
+    )]
+    fn insert_queue_card(
+        conn: &Connection,
+        id: i64,
+        note_id: i64,
+        deck_id: i64,
+        queue: i64,
+        due: i64,
+    ) {
+        let card_type = if queue == 2 { 2 } else { 0 };
+        conn.execute(
+            INSERT_CARD_SQL,
+            params![id, note_id, deck_id, card_type, queue, due],
+        )
+        .expect("insert card");
+    }
+
+    unsafe extern "C" fn count_step(context: *mut c_void) -> c_int {
+        // SAFETY: `context` points at the `AtomicUsize` kept alive by the caller.
+        let steps = unsafe { &*context.cast::<AtomicUsize>() };
+        let _ = steps.fetch_add(1, Ordering::Relaxed);
+        0
+    }
+
+    fn gather_all_decks(
+        store: &mut Collection,
+        now: i64,
+    ) -> (Vec<Card>, usize) {
+        let (decks, presets) = store.queue_options().expect("queue options");
+        let timing = store.timing(now).expect("timing");
+        let real_today = timing.days_elapsed;
+        let steps = Arc::new(AtomicUsize::new(0));
+        // SAFETY: `handle` belongs to the live connection and is used only here.
+        let handle = unsafe { store.conn.handle() };
+        let context = Arc::as_ptr(&steps).cast_mut().cast::<c_void>();
+        // SAFETY: `count_step` reads `context` only while `steps` is alive, and the
+        // handler is cleared before this function returns.
+        unsafe {
+            ffi::sqlite3_progress_handler(handle, 1, Some(count_step), context);
+        }
+        let result = gather_due_cards(
+            &store.conn,
+            None,
+            20,
+            now,
+            timing,
+            real_today,
+            &decks,
+            &presets,
+        );
+        // SAFETY: the connection handle is still live and owned by `store`.
+        unsafe {
+            ffi::sqlite3_progress_handler(handle, 1, None, null_mut());
+        }
+        (result.expect("gather"), steps.load(Ordering::Relaxed))
+    }
+
+    #[test]
+    fn new_gather_stops_when_every_deck_limit_is_spent() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).expect("create");
+        let first = store.create_deck("First").expect("first deck");
+        let second = store.create_deck("Second").expect("second deck");
+        let mut preset = store.presets().expect("presets").remove(0);
+        preset.new_per_day = 2;
+        store.write_preset(&preset).expect("write preset");
+        {
+            let conn = Connection::open(&path).expect("write connection");
+            for id in 10..2_010 {
+                insert_queue_card(&conn, id, id, first.id, 0, id);
+            }
+            for id in 10_000..12_000 {
+                insert_queue_card(&conn, id, id, second.id, 0, id);
+            }
+        }
+
+        let now = test_now();
+        let (cards, steps) = gather_all_decks(&mut store, now);
+        let ids: Vec<_> = cards.iter().map(|card| card.id).collect();
+        assert_eq!(ids, [10, 11, 10_000, 10_001]);
+        assert!(steps < EXHAUSTED_STEP_LIMIT, "gather used {steps} VM steps");
+    }
+
+    #[test]
+    fn review_gather_keeps_each_deck_budget_when_exhausted() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).expect("create");
+        let first = store.create_deck("First").expect("first deck");
+        let second = store.create_deck("Second").expect("second deck");
+        let third = store.create_deck("Third").expect("third deck");
+        let mut preset = store.presets().expect("presets").remove(0);
+        preset.reviews_per_day = 2;
+        store.write_preset(&preset).expect("write preset");
+        {
+            let conn = Connection::open(&path).expect("write connection");
+            for (index, deck) in
+                [first.id, second.id, third.id].into_iter().enumerate()
+            {
+                let offset = i64::try_from(index).expect("offset");
+                for id in 1_000..2_000 {
+                    insert_queue_card(
+                        &conn,
+                        (offset + 1) * 10_000 + id,
+                        id + offset * 1_000,
+                        deck,
+                        2,
+                        0,
+                    );
+                }
+            }
+        }
+
+        let now = test_now();
+        let (cards, _steps) = gather_all_decks(&mut store, now);
+        assert_eq!(cards.len(), 6);
+        for deck in [first.id, second.id, third.id] {
+            assert_eq!(
+                cards.iter().filter(|card| card.deck_id == deck).count(),
+                2,
+                "each deck keeps its review budget"
+            );
+        }
     }
 }
