@@ -7,6 +7,7 @@ use ranki_model::{DeckStats, RevLog, RevLogKind, Store, Timing};
 use ranki_storage::ReopeningCollection;
 use rune::tok::TextStyle;
 use rune::{Cx, El, ScrollSpec, Tx, col, el, row, text};
+use std::str::from_utf8;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,25 +15,34 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::{
     app::{State as AppState, UiAction, dispatch},
     components::{self, ButtonTone},
-    theme::{
-        self, Palette, SPACE_BLOCK, SPACE_GROUP, SPACE_INLINE, SPACE_SECTION,
-        Style, alpha, blend, queue_text,
-    },
+    theme::{self, Palette, SPACE_GROUP, SPACE_SECTION, Style, alpha},
 };
 
 const SECONDS_PER_DAY: i64 = 86_400;
 const POLL_SECONDS: f64 = 0.05;
 const DAYS: usize = 7;
 const HEATMAP_WEEKS: usize = 24;
-const HEATMAP_DAYS: usize = HEATMAP_WEEKS * 7;
-const HEATMAP_COLUMNS: usize = HEATMAP_WEEKS + 1;
-const HEATMAP_CELL: f32 = 26.0;
-const HEATMAP_LABEL_WIDTH: f32 = 32.0;
-const PANEL_PADDING: f32 = 48.0;
-const FORECAST_BAR_WIDTH: f32 = 48.0;
-const EMPTY_CHART_COPY: &str = "Review a card to see your activity";
+const HEATMAP_DAYS: usize = HEATMAP_WEEKS * DAYS;
+const HEATMAP_CELL: f32 = 28.0;
+const HEATMAP_GAP: f32 = 6.0;
+const HEATMAP_GRID_WIDTH: f32 = 810.0;
+const HEATMAP_LABEL_WIDTH: f32 = 28.0;
+const CARD_PADDING_X: f32 = 28.0;
+const CARD_PADDING_Y: f32 = 24.0;
+const STATS_WIDE_WIDTH: f32 = 960.0;
+const STATS_COMPACT_PAGE_X: f32 = 16.0;
+const FORECAST_HEIGHT: f32 = 240.0;
+const FORECAST_PEAK_HEIGHT: f32 = 170.0;
+const FORECAST_MIN_BAR_HEIGHT: f32 = 6.0;
+const FORECAST_BAR_WIDTH: f32 = 56.0;
+const TILE_MIN_WIDTH: f32 = 180.0;
+const FORECAST_DIVIDER_WIDTH: f32 = 1.0;
+const FORECAST_DIVIDER_MARGIN: f32 = 8.0;
+const KPI_MIN_WIDTH: f32 = 170.0;
+const HEATMAP_SIDE_GAP: f32 = 48.0;
+const HEATMAP_VIEWPORT_MAX: f32 =
+    HEATMAP_LABEL_WIDTH + 10.0 + HEATMAP_GRID_WIDTH;
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
 /// One store read that fills the whole screen.
 #[derive(Clone, Debug, Default)]
 struct Snapshot {
@@ -307,25 +317,15 @@ fn add_review(
     bump(&mut day.ratings, rating);
 }
 
-fn heatmap_geometry(width: f32) -> (f32, f32) {
-    let gap = if width < 700.0 { 2.0 } else { 4.0 };
-    let inner = width - PANEL_PADDING - HEATMAP_LABEL_WIDTH - SPACE_GROUP;
-    let columns = f32::from(u8::try_from(HEATMAP_COLUMNS).unwrap_or(u8::MAX));
-    let cell = (inner - gap * (columns - 1.0)) / columns;
-    (cell.clamp(6.0, HEATMAP_CELL), gap)
-}
-
-fn forecast_geometry(width: f32) -> (f32, f32) {
-    let gap = if width < 760.0 {
-        SPACE_GROUP
-    } else {
-        SPACE_BLOCK
-    };
+fn forecast_geometry(width: f32, compact: bool) -> (f32, f32, f32) {
+    let gap = if compact { 4.0 } else { 10.0 };
     let bars =
         f32::from(u8::try_from(DAYS.saturating_mul(2)).unwrap_or(u8::MAX));
-    let inner = width - PANEL_PADDING;
-    let bar = (inner - gap * (bars - 1.0)) / bars;
-    (bar.clamp(10.0, FORECAST_BAR_WIDTH), gap)
+    let divider = FORECAST_DIVIDER_WIDTH + 2.0 * FORECAST_DIVIDER_MARGIN;
+    let inner = width - 2.0 * CARD_PADDING_X;
+    let column = (inner - gap * bars - divider) / bars;
+    let bar = column.clamp(0.0, FORECAST_BAR_WIDTH);
+    (bar, gap, column)
 }
 
 fn compact_forecast_value(value: usize) -> String {
@@ -341,26 +341,30 @@ fn compact_forecast_value(value: usize) -> String {
 }
 
 fn forecast_value_label(count: Option<usize>, bar_width: f32) -> String {
-    match count {
-        None => String::from("-"),
-        Some(value) if bar_width < 32.0 && value > 0 => {
-            if value < 1_000 {
-                value.to_string()
-            } else {
-                compact_forecast_value(value)
-            }
-        }
-        Some(_) if bar_width < 32.0 => String::new(),
-        Some(value) => value.to_string(),
+    let value = count.unwrap_or_default();
+    if bar_width < 32.0 && value >= 1_000 {
+        return compact_forecast_value(value);
     }
+    value.to_string()
 }
 
-fn charts_are_empty(summary: &Statistics, due: &[usize]) -> bool {
-    summary.total_reviews == 0 && due.iter().all(|&count| count == 0)
+fn grouped(value: usize) -> String {
+    let mut out = String::new();
+    for chunk in value.to_string().as_bytes().rchunks(3) {
+        if !out.is_empty() {
+            out.insert(0, ',');
+        }
+        out.insert_str(0, from_utf8(chunk).unwrap_or(""));
+    }
+    out
 }
 
 fn activity_summary(total_days: usize, total: usize, peak: usize) -> String {
-    format!("{total_days} days, {total} reviews, max {peak}/day")
+    format!(
+        "{total_days} days, {} reviews, max {}/day",
+        grouped(total),
+        grouped(peak)
+    )
 }
 
 fn duration_label(millis: u64) -> String {
@@ -457,31 +461,35 @@ impl State {
 
     pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
         let colors = state.colors();
-        let theme = state.theme();
-        let page_width = theme::page_width(
-            state.width,
-            state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH),
-        );
+        let compact = state.width <= STATS_WIDE_WIDTH;
+        let (page_x, page_top, page_bottom) = if compact {
+            (STATS_COMPACT_PAGE_X, 24.0, 48.0)
+        } else {
+            (32.0, 40.0, 64.0)
+        };
+        let nav_width =
+            state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH);
+        let content_width = (state.width
+            - theme::visible_nav_width(state.width, nav_width)
+            - 2.0 * page_x)
+            .max(0.0);
         col()
             .w_full()
             .h_full()
             .gap(SPACE_SECTION)
             .key("statistics-scroll")
             .scroll(ScrollSpec::default())
-            .px(theme::PAGE_X)
-            .py(theme::PAGE_Y)
+            .px(page_x)
+            .pt(page_top)
+            .pb(page_bottom)
             .child(header(colors))
-            .child(self.activity(state, page_width))
-            .child(self.forecast(state, page_width))
-            .child(self.card_counts(colors, theme))
+            .child(self.activity(state, content_width))
+            .child(self.forecast(state, content_width))
+            .child(self.card_counts(colors))
     }
 
     fn activity(&self, state: &AppState, width: f32) -> El {
         let colors = state.colors();
-        let mut panel = titled(colors, "Review activity");
-        if let Some(error) = &self.error {
-            return panel.child(error_state(state, error));
-        }
         let peak = self
             .stats
             .days
@@ -494,73 +502,101 @@ impl State {
             .days
             .iter()
             .fold(0_usize, |sum, day| sum.saturating_add(day.reviews));
-        panel = panel.child(
+        let panel = card(
+            colors,
+            "stats-card-activity",
+            "Review activity",
+            Some(activity_summary(HEATMAP_DAYS, total, peak)),
+            Some(if state.width <= STATS_WIDE_WIDTH {
+                activity_legend(colors)
+            } else {
+                activity_legend(colors).mt(-11.0)
+            }),
+        );
+        if let Some(error) = &self.error {
+            return panel.child(error_state(state, error));
+        }
+        panel.child(
             row()
                 .w_full()
-                .gap(SPACE_BLOCK)
+                .gap(48.0)
                 .flex_wrap()
-                .items_center()
-                .justify_between()
-                .child(label(
-                    activity_summary(HEATMAP_DAYS, total, peak),
-                    12.0,
-                    colors.subtext,
-                ))
-                .child(legend(colors)),
-        );
-        panel = panel.child(if charts_are_empty(&self.stats, &self.forecast) {
-            empty_chart(colors)
-        } else {
-            self.heatmap(colors, width, peak)
-        });
-        panel
-            .child(components::divider(colors.surface1))
-            .child(self.hover_details(colors, state.theme()))
+                .items_start()
+                .child(self.heatmap(colors, peak, width))
+                .child(self.kpi(colors)),
+        )
     }
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "the heatmap needs its geometry"
+        reason = "the heatmap needs its own viewport width"
     )]
-    fn heatmap(&self, colors: Palette, width: f32, peak: usize) -> El {
-        let (cell, gap) = heatmap_geometry(width);
-        let mut labels = col()
-            .gap(gap)
-            .w(HEATMAP_LABEL_WIDTH)
-            .child(el().h(cell.min(14.0)));
+    fn heatmap(&self, colors: Palette, peak: usize, width: f32) -> El {
+        let mut weekdays =
+            col().gap(HEATMAP_GAP).w(HEATMAP_LABEL_WIDTH).mt(22.0);
         for name in WEEKDAYS {
-            labels = labels.child(row().h(cell).items_center().child(label(
-                name,
-                cell.min(11.0),
-                colors.subtext,
-            )));
+            weekdays = weekdays.child(
+                row().h(HEATMAP_CELL).items_center().child(label(
+                    name,
+                    12.0,
+                    colors.subtext,
+                )),
+            );
         }
         let oldest = self.stats.days.first().map_or(0, |day| day.day);
         let today = self.stats.days.last().map_or(0, |day| day.day);
         let start = heatmap_start(oldest, self.collection_start);
-        let mut columns = row()
-            .gap(gap)
-            .min_w(0.0)
-            .grow(1.0)
-            .key("statistics-heatmap-grid")
-            .scroll_x();
-        for week in 0..HEATMAP_COLUMNS {
-            columns = columns.child(self.heatmap_column(
-                colors, start, oldest, today, peak, cell, gap, week,
-            ));
+        let mut months = row()
+            .w(HEATMAP_GRID_WIDTH)
+            .h(16.0)
+            .gap(HEATMAP_GAP)
+            .mb(HEATMAP_GAP)
+            .equal_columns(HEATMAP_WEEKS);
+        for week in 0..HEATMAP_WEEKS {
+            let week_start = start.saturating_add(
+                i64::try_from(week.saturating_mul(DAYS)).unwrap_or(0),
+            );
+            let name = month_label(
+                week_start,
+                week_start.saturating_sub(7),
+                HEATMAP_CELL,
+                self.collection_start,
+            );
+            months =
+                months.child(label(name, 12.0, colors.subtext).grid_cell(week));
         }
+        let mut grid = row()
+            .w(HEATMAP_GRID_WIDTH)
+            .gap(HEATMAP_GAP)
+            .equal_columns(HEATMAP_WEEKS)
+            .key("statistics-heatmap-grid");
+        for week in 0..HEATMAP_WEEKS {
+            grid = grid.child(
+                self.heatmap_column(colors, start, oldest, today, peak, week),
+            );
+        }
+        let inner = width - 2.0 * CARD_PADDING_X;
+        let beside = inner - HEATMAP_SIDE_GAP - KPI_MIN_WIDTH;
+        let viewport = if beside >= 280.0 {
+            beside.min(HEATMAP_VIEWPORT_MAX)
+        } else {
+            inner
+        };
         row()
-            .w_full()
-            .gap(SPACE_GROUP)
-            .items_center()
-            .justify_center()
-            .child(labels)
-            .child(columns)
+            .w(viewport)
+            .min_w(0.0)
+            .key("stats-heatmap-scroll")
+            .gap(10.0)
+            .items_start()
+            .pb(4.0)
+            .scroll_x()
+            .child(weekdays)
+            .child(col().child(months).child(grid))
     }
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "one heatmap week needs its geometry"
+        reason = "one heatmap week needs its day window and level context"
     )]
     fn heatmap_column(
         &self,
@@ -569,40 +605,23 @@ impl State {
         oldest: i64,
         today: i64,
         peak: usize,
-        cell: f32,
-        gap: f32,
         week: usize,
     ) -> El {
-        let first = week.saturating_mul(7);
-        let week_start =
-            start.saturating_add(i64::try_from(first).unwrap_or(0));
-        let name = month_label(
-            week_start,
-            week_start.saturating_sub(7),
-            cell,
-            self.collection_start,
-        );
-        let mut column = col().gap(gap).child(
-            row().w(cell).h(cell.min(14.0)).items_center().child(label(
-                name,
-                cell.min(11.0),
-                colors.subtext,
-            )),
-        );
-        for row_index in 0..7 {
+        let first = week.saturating_mul(DAYS);
+        let mut column = col().gap(HEATMAP_GAP);
+        for row_index in 0..DAYS {
             let index = first.saturating_add(row_index);
             let day = start.saturating_add(i64::try_from(index).unwrap_or(0));
-            column =
-                column.child(self.heatmap_cell(
-                    colors, index, day, oldest, today, peak, cell,
-                ));
+            column = column.child(
+                self.heatmap_cell(colors, index, day, oldest, today, peak),
+            );
         }
         column
     }
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "one cell needs its day and geometry"
+        reason = "one cell needs its day, window, and level context"
     )]
     fn heatmap_cell(
         &self,
@@ -612,7 +631,6 @@ impl State {
         oldest: i64,
         today: i64,
         peak: usize,
-        cell: f32,
     ) -> El {
         let entry = self.heatmap_entry(day, oldest, today);
         let reviews = entry.map_or(0, |day| day.reviews);
@@ -623,30 +641,26 @@ impl State {
                 .unwrap_or(4)
                 .clamp(1, 4)
         };
-        let fill = if entry.is_none() {
-            alpha(colors.surface1, 0.2)
-        } else {
-            level_fill(colors, level)
+        let fill = match entry {
+            None => colors.mantle,
+            Some(_) if level == 0 => colors.surface0,
+            Some(_) => level_fill(colors, level),
         };
-        let border = if self.hover == Some(day) {
-            colors.text
-        } else if day == today {
-            colors.peach
-        } else {
-            alpha(colors.text, 0.0)
-        };
-        let heat = el()
+        let mut heat = el()
             .key(format!("statistics-heatmap-{index}"))
-            .w(cell)
-            .h(cell)
-            .radius(6.0)
-            .border(1.0, border)
+            .size(HEATMAP_CELL, HEATMAP_CELL)
+            .radius(7.0)
             .fill(fill)
             .label(format!(
                 "{}, {} reviews",
                 day_date(day, self.collection_start),
                 reviews
             ));
+        if self.hover == Some(day) {
+            heat = heat.outline(2.0, -2.0, colors.text);
+        } else if day == today {
+            heat = heat.outline(2.0, -2.0, colors.peach);
+        }
         with_hover(heat, day, entry.is_some())
     }
 
@@ -673,7 +687,7 @@ impl State {
             })
     }
 
-    fn hover_details(&self, colors: Palette, theme: theme::Theme) -> El {
+    fn kpi(&self, colors: Palette) -> El {
         let hovered = self.hover.and_then(|day| {
             self.stats.days.iter().find(|entry| entry.day == day)
         });
@@ -682,76 +696,75 @@ impl State {
                 || self.stats.accuracy_percent(),
                 DayReviews::accuracy_percent,
             )
-            .map_or_else(|| String::from("-"), |value| format!("{value}%"));
+            .map_or_else(|| String::from("–"), |value| format!("{value}%"));
         let millis = hovered.map_or(self.stats.millis_today, |day| day.millis);
-        // Hovering changes only the values; the labels stay put, as they did
-        // before the port.
-        let details = col().w_full().gap(SPACE_BLOCK);
-        details.child(
-            row()
-                .w_full()
-                .gap(SPACE_BLOCK)
-                .flex_wrap()
-                .child(metric(
-                    colors,
-                    "Accuracy",
-                    accuracy,
-                    queue_text(2, theme),
-                ))
-                .child(metric(
-                    colors,
-                    "Time spent learning",
-                    duration_label(millis),
-                    colors.text,
-                ))
-                .child(metric(
-                    colors,
-                    "Streak",
-                    format!("{} days", self.stats.streak),
-                    colors.peach,
-                )),
-        )
+        col()
+            .gap(20.0)
+            .min_w(170.0)
+            .pt(22.0)
+            .child(metric(
+                "stats-kpi-streak",
+                "Streak",
+                format!("{} days", self.stats.streak),
+                colors.peach,
+                colors,
+            ))
+            .child(metric(
+                "stats-kpi-accuracy",
+                "Accuracy",
+                accuracy,
+                colors.green,
+                colors,
+            ))
+            .child(metric(
+                "stats-kpi-time",
+                "Time spent learning",
+                duration_label(millis),
+                colors.text,
+                colors,
+            ))
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "the chart needs one conditional divider between two groups"
+    )]
     fn forecast(&self, state: &AppState, width: f32) -> El {
         let colors = state.colors();
-        let theme = state.theme();
-        let (bar_width, gap) = forecast_geometry(width);
+        let compact = state.width <= STATS_WIDE_WIDTH;
+        let (bar_width, gap, _column) = forecast_geometry(width, compact);
         let days = forecast_days(&self.stats, &self.forecast);
         let peak = days
             .iter()
             .map(|day| day.due.unwrap_or(day.reviews))
             .max()
             .unwrap_or_default();
-        let due_text = queue_text(2, theme);
-        let mut panel = titled(colors, "Forecast");
-        panel = panel.child(label(
-            format!(
-                "{} reviews  {} studied",
-                self.stats.total_reviews,
-                duration_label(self.stats.total_millis)
-            ),
-            12.0,
-            colors.subtext,
-        ));
-        panel = panel.child(
-            row()
-                .w_full()
-                .gap(SPACE_BLOCK)
-                .flex_wrap()
-                .child(dot_label(
-                    colors.mauve,
-                    "Reviews, last 7 days",
-                    colors.subtext,
-                ))
-                .child(dot_label(colors.green, "Due, next 7 days", due_text)),
+        let text_size = if compact { 11.0 } else { 13.0 };
+        let subtitle = format!(
+            "{} reviews · {} studied",
+            grouped(self.stats.total_reviews),
+            duration_label(self.stats.total_millis)
         );
-        if charts_are_empty(&self.stats, &self.forecast) {
-            return panel.child(empty_chart(colors));
-        }
-        let text_size = if bar_width < 20.0 { 9.0 } else { 12.0 };
-        let mut bars = row().w_full().h(150.0).gap(gap).items_end().min_w(0.0);
+        let legend = row()
+            .gap(20.0)
+            .flex_wrap()
+            .child(dot_label(
+                colors.mauve,
+                "Reviews, last 7 days",
+                colors.subtext,
+            ))
+            .child(dot_label(colors.green, "Due, next 7 days", colors.subtext));
+        let mut bars = row()
+            .w_full()
+            .h(FORECAST_HEIGHT)
+            .gap(gap)
+            .items_end()
+            .min_w(0.0)
+            .key("stats-forecast-bars");
         for (index, day) in days.iter().enumerate() {
+            if index == DAYS {
+                bars = bars.child(forecast_divider(colors));
+            }
             bars = bars.child(forecast_bar(
                 colors,
                 day,
@@ -759,33 +772,59 @@ impl State {
                 peak,
                 bar_width,
                 text_size,
-                due_text,
                 self.collection_start,
             ));
         }
-        panel.child(bars)
+        card(
+            colors,
+            "stats-card-forecast",
+            "Forecast",
+            Some(subtitle),
+            Some(if compact { legend } else { legend.mt(-11.0) }),
+        )
+        .child(bars)
     }
 
-    fn card_counts(&self, colors: Palette, theme: theme::Theme) -> El {
+    fn card_counts(&self, colors: Palette) -> El {
         let totals = &self.totals;
         let counts = [
-            ("New", totals.new_cards, queue_text(0, theme)),
-            ("Learning", totals.learning_cards, queue_text(1, theme)),
-            ("Review", totals.review_cards, queue_text(2, theme)),
-            ("Total", totals.total_cards, colors.mauve),
+            ("New", totals.new_cards, colors.blue, "stats-tile-new"),
+            (
+                "Learning",
+                totals.learning_cards,
+                colors.red,
+                "stats-tile-learning",
+            ),
+            (
+                "Review",
+                totals.review_cards,
+                colors.green,
+                "stats-tile-review",
+            ),
+            (
+                "Total",
+                totals.total_cards,
+                colors.mauve,
+                "stats-tile-total",
+            ),
         ];
-        let mut cards = row().w_full().gap(SPACE_BLOCK).flex_wrap();
-        for (name, value, hue) in counts {
-            cards = cards.child(
+        let mut tiles =
+            el().w_full().auto_fit_columns(TILE_MIN_WIDTH).gap(16.0);
+        for (name, value, hue, key) in counts {
+            tiles = tiles.child(
                 col()
-                    .gap(SPACE_INLINE)
-                    .min_w(104.0)
-                    .grow(1.0)
+                    .key(key)
+                    .px(20.0)
+                    .py(16.0)
+                    .radius(14.0)
+                    .fill(colors.mantle)
                     .child(dot_label(hue, name, colors.subtext))
-                    .child(strong(value.to_string(), 20.0, colors.text)),
+                    .child(
+                        strong(value.to_string(), 28.0, colors.text).mt(6.0),
+                    ),
             );
         }
-        titled(colors, "Cards").child(cards)
+        card(colors, "stats-card-cards", "Cards", None, None).child(tiles)
     }
 }
 
@@ -815,25 +854,79 @@ fn strong(value: impl Into<String>, size: f32, ink: rune::Color) -> El {
 }
 
 fn header(colors: Palette) -> El {
-    col().child(strong("Statistics", 32.0, colors.text))
-}
-
-fn titled(colors: Palette, title: &str) -> El {
-    components::panel(colors).child(
-        text(title)
-            .font(TextStyle::new(16.0, 600.0))
+    col().key("stats-page-title").child(
+        text("Statistics")
+            .font(TextStyle::new(28.0, 700.0).tracking(-0.28))
             .color(colors.text),
     )
 }
 
-fn empty_chart(colors: Palette) -> El {
-    col()
-        .min_h(150.0)
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a card owns its key, heading, subtitle, and header side"
+)]
+fn card(
+    colors: Palette,
+    key: &'static str,
+    title: &str,
+    subtitle: Option<String>,
+    side: Option<El>,
+) -> El {
+    let mut heading = col().gap(6.0).child(
+        text(title)
+            .font(TextStyle::new(18.0, 600.0))
+            .color(colors.text),
+    );
+    if let Some(subtitle_text) = subtitle {
+        heading = heading.child(label(subtitle_text, 14.0, colors.subtext));
+    }
+    let mut header = row()
+        .w_full()
+        .gap(16.0)
+        .flex_wrap()
+        .justify_between()
         .items_center()
-        .justify_center()
-        .child(label(EMPTY_CHART_COPY, 14.0, colors.subtext))
+        .mb(20.0)
+        .child(heading);
+    if let Some(side_element) = side {
+        header = header.child(side_element);
+    }
+    col()
+        .key(key)
+        .w_full()
+        .px(CARD_PADDING_X)
+        .py(CARD_PADDING_Y)
+        .radius(20.0)
+        .fill(colors.base)
+        .border(1.0, colors.surface0)
+        .child(header)
 }
 
+fn activity_legend(colors: Palette) -> El {
+    let mut cells = row().items_center().gap(6.0).child(label(
+        "Less",
+        13.0,
+        colors.subtext,
+    ));
+    for (index, fill) in [
+        colors.surface0,
+        alpha(colors.mauve, 0.3),
+        alpha(colors.mauve, 0.5),
+        alpha(colors.mauve, 0.75),
+        colors.mauve,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        cells = cells.child(
+            el().key(format!("stats-legend-swatch-{index}"))
+                .size(14.0, 14.0)
+                .radius(4.0)
+                .fill(fill),
+        );
+    }
+    cells.child(label("More", 13.0, colors.subtext))
+}
 fn error_state(state: &AppState, error: &str) -> El {
     let colors = state.colors();
     col()
@@ -870,58 +963,49 @@ fn dot_label(hue: rune::Color, name: &str, ink: rune::Color) -> El {
         .items_center()
         .gap(SPACE_GROUP)
         .child(el().w(8.0).h(8.0).radius(4.0).fill(hue))
-        .child(label(name, 12.0, ink))
+        .child(label(name, 14.0, ink))
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "a metric names one value and its ink"
+    reason = "a metric needs its key, label, value, and ink"
 )]
-fn metric(colors: Palette, name: &str, value: String, hue: rune::Color) -> El {
+fn metric(
+    key: &'static str,
+    name: &str,
+    value: String,
+    hue: rune::Color,
+    colors: Palette,
+) -> El {
     col()
-        .gap(SPACE_INLINE)
-        .min_w(120.0)
-        .child(label(name, 12.0, colors.subtext))
-        .child(strong(value, 22.0, hue))
+        .key(key)
+        .child(label(name, 14.0, colors.subtext))
+        .child(strong(value, 28.0, hue).mt(2.0))
 }
 
 fn level_fill(colors: Palette, level: u8) -> rune::Color {
-    if level == 0 {
-        alpha(colors.surface1, 0.55)
-    } else {
-        blend(colors.surface1, colors.mauve, f32::from(level) / 4.0)
+    match level {
+        1 => alpha(colors.mauve, 0.3),
+        2 => alpha(colors.mauve, 0.5),
+        3 => alpha(colors.mauve, 0.75),
+        _ => colors.mauve,
     }
-}
-
-fn legend(colors: Palette) -> El {
-    let mut cells = row().items_center().gap(SPACE_INLINE).child(label(
-        "Less",
-        11.0,
-        colors.overlay,
-    ));
-    for level in 0..=4 {
-        cells = cells.child(
-            el().w(12.0)
-                .h(12.0)
-                .radius(3.0)
-                .fill(level_fill(colors, level)),
-        );
-    }
-    cells.child(label("More", 11.0, colors.overlay))
 }
 
 fn bar_height(value: usize, peak: usize) -> f32 {
     if peak == 0 || value == 0 {
-        return 6.0;
+        return FORECAST_MIN_BAR_HEIGHT;
     }
     let count = u16::try_from(value).unwrap_or(u16::MAX);
     let top = u16::try_from(peak).unwrap_or(u16::MAX);
-    20.0 + 100.0 * f32::from(count) / f32::from(top)
+    (FORECAST_PEAK_HEIGHT * f32::from(count) / f32::from(top))
+        .round()
+        .max(FORECAST_MIN_BAR_HEIGHT)
 }
 
 const fn bar_hue(value: usize, future: bool, colors: Palette) -> rune::Color {
     if value == 0 {
-        colors.surface1
+        colors.surface0
     } else if future {
         colors.green
     } else {
@@ -929,23 +1013,27 @@ const fn bar_hue(value: usize, future: bool, colors: Palette) -> rune::Color {
     }
 }
 
-const fn day_ink(
-    index: usize,
-    due_text: rune::Color,
-    colors: Palette,
-) -> rune::Color {
+const fn day_ink(index: usize, colors: Palette) -> rune::Color {
     if index == DAYS.saturating_sub(1) {
         colors.mauve
     } else if index == DAYS {
-        due_text
+        colors.green
     } else {
         colors.subtext
     }
 }
 
+fn forecast_divider(colors: Palette) -> El {
+    el().key("stats-forecast-divider")
+        .w(FORECAST_DIVIDER_WIDTH)
+        .h(FORECAST_HEIGHT)
+        .mx(FORECAST_DIVIDER_MARGIN)
+        .fill(colors.surface0)
+}
+
 #[expect(
     clippy::too_many_arguments,
-    reason = "one forecast bar needs its day and geometry"
+    reason = "one forecast bar needs its day, index, peak, and geometry"
 )]
 fn forecast_bar(
     colors: Palette,
@@ -954,40 +1042,32 @@ fn forecast_bar(
     peak: usize,
     bar_width: f32,
     text_size: f32,
-    due_text: rune::Color,
     collection_start: i64,
 ) -> El {
     let future = index >= DAYS;
     let count = if future { day.due } else { Some(day.reviews) };
     let value = count.unwrap_or_default();
     let name = weekday(day.day, collection_start);
-    let day_name = if bar_width < 20.0 {
-        name.chars().take(1).collect()
-    } else {
-        name.to_owned()
-    };
     col()
         .grow(1.0)
         .min_w(0.0)
         .items_center()
         .justify_end()
-        .gap(SPACE_GROUP)
-        .child(label(
-            forecast_value_label(count, bar_width),
-            text_size,
-            if count.is_none() {
-                colors.overlay
-            } else {
-                colors.text
-            },
-        ))
+        .gap(6.0)
         .child(
-            el().w(bar_width)
+            text(forecast_value_label(count, bar_width))
+                .font(TextStyle::new(text_size, 500.0))
+                .color(colors.text),
+        )
+        .child(
+            el().key(format!("stats-forecast-bar-{index}"))
+                .w(FORECAST_BAR_WIDTH)
+                .max_w(bar_width)
                 .h(bar_height(value, peak))
                 .radius(8.0)
                 .fill(bar_hue(value, future, colors)),
         )
-        .child(label(day_name, text_size, day_ink(index, due_text, colors)))
+        .child(label(name, text_size, day_ink(index, colors)))
 }
 
 fn wall_secs() -> i64 {
