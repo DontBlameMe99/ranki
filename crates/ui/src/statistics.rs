@@ -1095,7 +1095,7 @@ fn forecast_bar(
     let count = if future { day.due } else { Some(day.reviews) };
     let value = count.unwrap_or_default();
     let name = weekday(day.day, collection_start);
-    col()
+    let mut bar = col()
         .grow(1.0)
         .min_w(0.0)
         .items_center()
@@ -1115,8 +1115,11 @@ fn forecast_bar(
                 .h(bar_height(value, peak))
                 .radius(8.0)
                 .fill(bar_hue(value, future, colors)),
-        )
-        .child(label(name, text_size, day_ink(index, colors)))
+        );
+    if text_size >= 12.0 {
+        bar = bar.child(label(name, text_size, day_ink(index, colors)));
+    }
+    bar
 }
 
 fn wall_secs() -> i64 {

@@ -1389,7 +1389,7 @@ fn statistics_keys_are_unique() -> Result<(), String> {
 }
 
 #[test]
-fn statistics_phone_layout_scrolls_the_heatmap_and_keeps_full_weekdays()
+fn statistics_phone_layout_scrolls_the_heatmap_and_hides_weekdays()
 -> Result<(), String> {
     let f = statistics_fixture_at(1, (390.0, 844.0))?;
     for key in [
@@ -1420,15 +1420,10 @@ fn statistics_phone_layout_scrolls_the_heatmap_and_keeps_full_weekdays()
         .into_iter()
         .filter_map(|element| element.text)
         .collect();
-    for day in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] {
+    for day in ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] {
         assert!(
-            labels.iter().any(|label| label == day),
-            "forecast shows the full {day} label"
-        );
-        let initial = &day[..1];
-        assert!(
-            !labels.iter().any(|label| label == initial),
-            "forecast does not abbreviate {day} to {initial}"
+            !labels.iter().any(|label| label == day),
+            "compact forecast omits the {day} label"
         );
     }
     Ok(())
