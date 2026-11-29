@@ -3,22 +3,24 @@
 mod data;
 mod table;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use ranki_model::Id;
 use rune::{
-    Cx, El, Key, KeyEvent, PointerPress, ScrollSpec, TextEdit, TextStyle, Tx,
-    col, el, row, text, text_input,
+    Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, TextEdit,
+    TextStyle, Tx, col, el, row, text, text_input,
 };
 use rune_kit as kit;
 use rune_kit::ScrollBar;
 
 use self::{
     data::{
-        ACTION_WIDTH, BrowseEntry, BrowseHit, BrowserRow, DECK_COLUMN,
-        DUE_COLUMN, PREVIEW_WIDTH, STACKED_DETAIL_HEIGHT, TABLE_MIN_HEIGHT,
-        browse_expand_paths, build_browse_entries, load_rows, plain_text,
-        sort_browse_cards,
+        ACTION_WIDTH, BrowseEntry, BrowseHit, BrowserRow, CARD_HEIGHT,
+        DECK_COLUMN, DUE_COLUMN, PREVIEW_WIDTH, STACKED_DETAIL_HEIGHT,
+        TABLE_MIN_HEIGHT, browse_expand_paths, build_browse_entries,
+        ensure_card_loaded, load_visible_rows, plain_text, sort_browse_cards,
     },
     table::{card_row, cell, empty_state, group_row, meta},
 };
@@ -31,6 +33,8 @@ use crate::{
 };
 /// Delay between a search edit and running the query, in seconds.
 const DEBOUNCE: f64 = 0.120;
+/// Card rows loaded when a search first opens, before layout reports the viewport.
+const INITIAL_ROWS: usize = 64;
 
 #[derive(Clone, Debug)]
 struct CardMenu {
@@ -52,6 +56,10 @@ pub struct State {
     pub error: Option<String>,
     /// Bumped whenever a new query or a reload starts, so old results are dropped.
     pub generation: u64,
+    /// Bumped whenever the visible entry list is rebuilt.
+    pub revision: u64,
+    /// Entry range last reported by the virtual table.
+    pub visible: Range<usize>,
     pub loading: bool,
     /// Query and collection stamp behind the cached hits.
     pub query: Option<String>,
@@ -156,31 +164,25 @@ fn refresh_browse(state: &mut AppState) {
     }
     state.browse.hits = hits;
     state.browse.rows.clear();
-
-    let needed = state
-        .browse
-        .hits
-        .iter()
-        .map(|hit| hit.card_id)
-        .collect::<Vec<_>>();
-    let missing = load_rows(state, &needed);
+    state.browse.visible = 0..0;
+    rebuild_browse_entries(state);
+    state.browse.error = None;
+    let _ = load_visible_rows(state, 0..INITIAL_ROWS);
+    if let Some(id) = state.browse.selected {
+        let _ = ensure_card_loaded(state, id);
+    }
     if state.browse.generation != generation {
         return;
     }
-    rebuild_browse_entries(state);
     state.browse.query = Some(query);
     state.browse.modified = Some(state.collection_modified);
-    state.browse.error = if missing {
-        Some(String::from("Could not load some cards"))
-    } else {
-        None
-    };
     state.browse.loading = false;
 }
 
 fn rebuild_browse_entries(state: &mut AppState) {
     state.browse.entries =
         build_browse_entries(&state.browse.hits, &state.browse.expanded);
+    state.browse.revision = state.browse.revision.wrapping_add(1);
 }
 
 /// Keeps Up and Down selecting cards while the search field has focus.
@@ -307,6 +309,7 @@ impl State {
 
     #[expect(
         clippy::excessive_nesting,
+        clippy::too_many_lines,
         reason = "each table line is built from one grouped result entry"
     )]
     fn table(&self, state: &AppState, kit: &kit::Kit) -> El {
@@ -338,22 +341,64 @@ impl State {
             .clip_rounded(20.0)
             .scroll(ScrollSpec::default())
             .child(header);
-        for entry in &self.entries {
-            let line = match entry {
-                BrowseEntry::Group(group) => group_row(group, colors),
-                BrowseEntry::Card { row: index } => {
-                    let Some(id) = self.hits.get(*index).map(|hit| hit.card_id)
-                    else {
-                        continue;
+        let rows = col()
+            .key("browse-rows")
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                state.browse.entries.len(),
+                CARD_HEIGHT,
+                |app: &AppState, index| {
+                    let Some(entry) = app.browse.entries.get(index) else {
+                        return Cow::Borrowed("browse-row-missing");
                     };
-                    let Some(row) = self.rows.get(&id) else {
-                        continue;
+                    match entry {
+                        BrowseEntry::Group(group) => {
+                            Cow::Owned(format!("browse-group-{}", group.path))
+                        }
+                        BrowseEntry::Card { row } => Cow::Owned(format!(
+                            "browse-row-{}",
+                            app.browse
+                                .hits
+                                .get(*row)
+                                .map_or(0, |hit| hit.card_id)
+                        )),
+                    }
+                },
+                |app: &AppState, index| {
+                    let Some(entry) = app.browse.entries.get(index) else {
+                        return el();
                     };
-                    card_row(id, row, self.selected == Some(id), colors)
-                }
-            };
-            table.push_child(line);
-        }
+                    let colors = app.colors();
+                    match entry {
+                        BrowseEntry::Group(group) => group_row(group, colors),
+                        BrowseEntry::Card { row } => {
+                            let Some(id) = app
+                                .browse
+                                .hits
+                                .get(*row)
+                                .map(|hit| hit.card_id)
+                            else {
+                                return el();
+                            };
+                            let Some(row) = app.browse.rows.get(&id) else {
+                                return el().h(CARD_HEIGHT).w_full();
+                            };
+                            card_row(
+                                id,
+                                row,
+                                app.browse.selected == Some(id),
+                                colors,
+                            )
+                        }
+                    }
+                },
+            )
+            .virtual_rows_version(self.revision)
+            .on_visible_rows(|app: &mut AppState, range| {
+                load_visible_rows(app, range)
+            });
+        table.push_child(rows);
         if self.hits.is_empty() {
             table.push_child(empty_state(state, style, self.error.as_deref()));
         }
@@ -503,11 +548,14 @@ fn toggle_group(state: &mut AppState, path: &str) {
         let _ = state.browse.expanded.insert(path.to_owned());
     }
     rebuild_browse_entries(state);
+    let visible = state.browse.visible.clone();
+    let _ = load_visible_rows(state, visible);
 }
 
 fn select_card(state: &mut AppState, id: Id) {
     if state.browse.selected != Some(id) {
         state.browse.selected = Some(id);
+        let _ = ensure_card_loaded(state, id);
     }
 }
 
@@ -549,14 +597,14 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
             if state.view == View::Browse =>
         {
             let step = if action == UiAction::BrowseUp { -1 } else { 1 };
-            move_selection(state, step);
+            move_selection(state, step, tx);
         }
         _ => {}
     }
 }
 
 /// Moves the table selection by `step` card rows, skipping group rows.
-fn move_selection(state: &mut AppState, step: isize) {
+fn move_selection(state: &mut AppState, step: isize, tx: &mut Tx) {
     let cards = state
         .browse
         .entries
@@ -587,6 +635,7 @@ fn move_selection(state: &mut AppState, step: isize) {
     };
     if let Some(id) = cards.get(next) {
         select_card(state, *id);
+        tx.scroll_into_view_in("browse-rows", format!("browse-row-{id}"));
     }
 }
 

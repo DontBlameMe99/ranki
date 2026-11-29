@@ -1,6 +1,7 @@
 //! Search results, table grouping, and plain-text card labels.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use ranki_model::{BrowseCard, Card, CardQueue, Deck, Id, Note, NoteModel};
 
@@ -52,8 +53,11 @@ pub enum BrowseEntry {
     Card { row: usize },
 }
 
-/// Loads the rows needed by the current result set in one store call.
+/// Loads the requested cards and notes in one store call.
 pub(super) fn load_rows(state: &mut AppState, needed: &[Id]) -> bool {
+    if needed.is_empty() {
+        return false;
+    }
     let loaded = state.store.cards_with_notes(needed).unwrap_or_default();
     let decks = &state.decks;
     let models = &state.models;
@@ -63,11 +67,51 @@ pub(super) fn load_rows(state: &mut AppState, needed: &[Id]) -> bool {
             let _ = rows.insert(card.id, row);
         }
     }
-    state
-        .browse
-        .hits
-        .iter()
-        .any(|hit| !rows.contains_key(&hit.card_id))
+    needed.iter().any(|id| !rows.contains_key(id))
+}
+
+/// Loads card rows for the entries the virtual table shows, and remembers the
+/// range so expanding a deck can load the rows it reveals.
+pub(super) fn load_visible_rows(
+    state: &mut AppState,
+    range: Range<usize>,
+) -> bool {
+    state.browse.visible = range.clone();
+    let needed = {
+        let Some(entries) = state.browse.entries.get(range) else {
+            return false;
+        };
+        entries
+            .iter()
+            .filter_map(|entry| match entry {
+                BrowseEntry::Card { row } => {
+                    state.browse.hits.get(*row).map(|hit| hit.card_id)
+                }
+                BrowseEntry::Group(_) => None,
+            })
+            .filter(|id| !state.browse.rows.contains_key(id))
+            .collect::<Vec<_>>()
+    };
+    if needed.is_empty() {
+        return false;
+    }
+    let missing = load_rows(state, &needed);
+    if missing {
+        state.browse.error = Some(String::from("Could not load some cards"));
+    }
+    true
+}
+
+/// Loads one card when keyboard selection moves past the loaded window.
+pub(super) fn ensure_card_loaded(state: &mut AppState, id: Id) -> bool {
+    if state.browse.rows.contains_key(&id) {
+        return false;
+    }
+    let missing = load_rows(state, &[id]);
+    if missing {
+        state.browse.error = Some(String::from("Could not load some cards"));
+    }
+    true
 }
 
 /// Sorts by the note's sort field, then id, so the table order is stable.

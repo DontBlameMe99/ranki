@@ -2,6 +2,7 @@
 //! store assertions honest; `rune::Runtime` supplies frames, pointers and keys.
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use ranki_model::{Id, NewNote, Rating, Settings, StockModelKind, Store};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
@@ -480,6 +481,60 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
     f.rt.frame(STEP);
     assert_eq!(f.rt.state.browse.hits.len(), 1);
     assert_eq!(row_count(&f.rt, "browse-row-"), 1);
+    Ok(())
+}
+#[test]
+fn browse_builds_only_visible_rows_for_large_collections() -> Result<(), String>
+{
+    let mut f = seed(600, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.browse.hits.len(), 600);
+    assert_eq!(
+        f.rt.state.browse.error.as_deref(),
+        None,
+        "loaded rows are not an error"
+    );
+    let mounted = row_count(&f.rt, "browse-row-");
+    assert!(mounted < 120, "mounted card rows: {mounted}");
+    assert!(
+        f.rt.state.browse.rows.len() < 120,
+        "loaded card rows: {}",
+        f.rt.state.browse.rows.len()
+    );
+
+    let last =
+        f.rt.state
+            .browse
+            .hits
+            .last()
+            .map(|hit| hit.card_id)
+            .ok_or("no browse hits")?;
+    f.rt.update(|_, tx| tx.scroll_to_bottom_instant("browse-table"));
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.state.browse.rows.contains_key(&last),
+        "the last card was not loaded"
+    );
+    let mounted = row_count(&f.rt, "browse-row-");
+    assert!(mounted < 120, "mounted card rows at the end: {mounted}");
+    Ok(())
+}
+#[test]
+fn browse_ten_thousand_cards_stays_virtual() -> Result<(), String> {
+    let mut f = seed(10_000, no_save())?;
+    let start = Instant::now();
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let elapsed = start.elapsed();
+    assert_eq!(f.rt.state.browse.hits.len(), 10_000);
+    let mounted = row_count(&f.rt, "browse-row-");
+    let loaded = f.rt.state.browse.rows.len();
+    println!(
+        "10k browse open: {elapsed:?}, mounted {mounted}, loaded {loaded}"
+    );
+    assert!(mounted < 120, "mounted card rows: {mounted}");
+    assert!(loaded < 120, "loaded card rows: {loaded}");
     Ok(())
 }
 
