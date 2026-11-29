@@ -326,23 +326,10 @@ pub(super) fn update_preview(state: &mut AppState) {
         flags: 0,
         data: String::new(),
     };
-    let media_dir = state.options.paths.media_dir.clone();
-    let question = card_view::render(
-        &mut state.cards,
-        &model,
-        &note,
-        &card,
-        Side::Question,
-        &media_dir,
-    );
-    let answer = card_view::render(
-        &mut state.cards,
-        &model,
-        &note,
-        &card,
-        Side::Answer,
-        &media_dir,
-    );
+    let question =
+        card_view::render_preview(&model, &note, card.ordinal, Side::Question);
+    let answer =
+        card_view::render_preview(&model, &note, card.ordinal, Side::Answer);
     state.add.preview = Some(Preview { question, answer });
 }
 

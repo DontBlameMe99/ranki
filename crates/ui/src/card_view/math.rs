@@ -8,7 +8,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, VecDeque, hash_map::Entry},
     sync::{Arc, OnceLock},
 };
 
@@ -40,6 +40,40 @@ pub(super) struct CachedMath {
     width: f32,
     height: f32,
     baseline: f32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct PreparedMath {
+    entries: Arc<HashMap<MathKey, Option<CachedMath>>>,
+}
+
+#[derive(Default)]
+pub(super) struct MathPreparer {
+    entries: HashMap<MathKey, Option<CachedMath>>,
+}
+
+impl MathPreparer {
+    pub(super) fn prepare(&mut self, source: &str, kind: MathKind) {
+        let cache_key = key(source, kind, rounded_size(RASTER_SIZE));
+        if let Entry::Vacant(entry) = self.entries.entry(cache_key) {
+            let _ = entry.insert(prepare(source, kind));
+        }
+    }
+
+    pub(super) fn finish(self) -> PreparedMath {
+        PreparedMath {
+            entries: Arc::new(self.entries),
+        }
+    }
+}
+
+impl PreparedMath {
+    fn get(&self, source: &str, kind: MathKind) -> Option<CachedMath> {
+        self.entries
+            .get(&key(source, kind, rounded_size(RASTER_SIZE)))
+            .and_then(Option::as_ref)
+            .cloned()
+    }
 }
 
 #[derive(Default)]
@@ -154,34 +188,64 @@ fn render(source: &str, kind: MathKind, size_px: f32) -> Option<CachedMath> {
 #[must_use]
 pub(super) fn element(
     images: Option<&ImageCache>,
+    prepared: &PreparedMath,
     source: &str,
     kind: MathKind,
     color: RuneColor,
     size_px: f32,
 ) -> El {
-    let key = key(source, kind, rounded_size(RASTER_SIZE));
-    let cached = CACHE.with(|cache| cache.borrow().items.get(&key).cloned());
-    let Some(cached) = cached else {
-        return text(source.to_owned())
-            .font(TextStyle::new(size_px, 400.0).italic())
-            .color(color);
-    };
-    let Some(images) = images else {
-        return text(source.to_owned())
-            .font(TextStyle::new(size_px, 400.0).italic())
-            .color(color);
-    };
+    let cached = prepared.get(source, kind).or_else(|| {
+        CACHE.with(|cache| {
+            cache
+                .borrow()
+                .items
+                .get(&key(source, kind, rounded_size(RASTER_SIZE)))
+                .cloned()
+        })
+    });
+    cached
+        .and_then(|cached| image_element(images, &cached, color, size_px))
+        .unwrap_or_else(|| fallback_text(source, color, size_px))
+}
+
+#[cfg(test)]
+pub(super) fn prepared_element(
+    images: Option<&ImageCache>,
+    prepared: &PreparedMath,
+    source: &str,
+    kind: MathKind,
+    color: RuneColor,
+    size_px: f32,
+) -> Option<El> {
+    image_element(images, &prepared.get(source, kind)?, color, size_px)
+}
+
+fn image_element(
+    images: Option<&ImageCache>,
+    cached: &CachedMath,
+    color: RuneColor,
+    size_px: f32,
+) -> Option<El> {
+    let images = images?;
     let scale = size_px / RASTER_SIZE;
     let width = cached.width * scale;
     let height = cached.height * scale;
     let baseline = cached.baseline * scale;
     let offset = size_px * 0.3 + height * 0.5 - baseline;
     let pixels = images.load(Arc::clone(&cached.png)).pixels().clone();
-    rune::el()
-        .size(width, height)
-        .mt(offset)
-        .pixels_fit(&pixels, rune::SurfaceFit::Fit)
-        .pixels_tint(color)
+    Some(
+        rune::el()
+            .size(width, height)
+            .mt(offset)
+            .pixels_fit(&pixels, rune::SurfaceFit::Fit)
+            .pixels_tint(color),
+    )
+}
+
+fn fallback_text(source: &str, color: RuneColor, size_px: f32) -> El {
+    text(source.to_owned())
+        .font(TextStyle::new(size_px, 400.0).italic())
+        .color(color)
 }
 
 #[cfg(test)]
