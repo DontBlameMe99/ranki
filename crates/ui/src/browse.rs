@@ -7,8 +7,11 @@ mod table;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::{Arc, Mutex};
+use std::thread;
 
-use ranki_model::Id;
+use ranki_model::{BrowseCard, Id, Store};
+use ranki_storage::ReopeningCollection;
 use rune::{
     Align, Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec,
     TextEdit, TextStyle, Tx, col, el, row, text, text_input,
@@ -49,6 +52,20 @@ const DEBOUNCE: f64 = 0.120;
 const INITIAL_ROWS: usize = 64;
 /// Minimum table width needed for the desktop row columns and card indent.
 const MIN_WIDE_TABLE_WIDTH: f32 = 420.0;
+/// Follow-up wakes after a query starts. `tick` has no `Tx`, so these keep the
+/// window polling until the worker publishes its result.
+const RESULT_POLL_DELAYS: [f64; 3] = [0.06, 0.2, 0.6];
+
+pub type BrowseResult = Result<Vec<BrowseCard>, String>;
+
+pub struct QueryResult {
+    pub generation: u64,
+    pub query: String,
+    pub modified: i64,
+    pub result: BrowseResult,
+}
+
+type PendingResult = Arc<Mutex<Option<QueryResult>>>;
 
 #[derive(Clone, Debug)]
 struct CardMenu {
@@ -78,6 +95,12 @@ pub struct State {
     /// Query and collection stamp behind the cached hits.
     pub query: Option<String>,
     pub modified: Option<i64>,
+    /// Result published by the debounced worker query.
+    result: PendingResult,
+    /// Generation of the query in flight on a worker, if any.
+    in_flight: Option<u64>,
+    #[cfg(test)]
+    pub dispatches: usize,
     query_due: Option<f64>,
     menu: Option<CardMenu>,
 }
@@ -89,31 +112,41 @@ pub fn refresh(state: &mut AppState) {
     state.browse.search.focused = true;
 }
 
-/// Called from the app's poll loop. Runs a query once its debounce expires,
-/// or immediately after an explicit refresh invalidated the cache.
+/// Called from the app's poll loop. Commits a finished worker result and
+/// dispatches one query once its debounce expires.
 pub fn tick(state: &mut AppState, now: f64) -> bool {
-    if state.browse.query_due.is_some_and(|due| now < due) {
-        return false;
+    let changed = poll(state);
+    if state.view != View::Browse {
+        return changed;
     }
+    if state.browse.query_due.is_some_and(|due| now < due) {
+        return changed;
+    }
+    state.browse.query_due = None;
     let needs_query = state.browse.query.as_deref()
         != Some(state.browse.search.text.as_str())
         || state.browse.modified != Some(state.collection_modified);
     if !needs_query {
-        state.browse.query_due = None;
-        return false;
+        return changed;
     }
-    state.browse.query_due = None;
-    refresh_browse(state);
+    if state.browse.in_flight == Some(state.browse.generation) {
+        return changed;
+    }
+    dispatch_query(state);
     true
 }
 
 fn schedule_refresh(state: &mut AppState, tx: &mut Tx) {
     let due = state.clock + DEBOUNCE;
     state.browse.generation = state.browse.generation.wrapping_add(1);
+    state.browse.in_flight = None;
     state.browse.query_due = Some(due);
     state.browse.loading = true;
     state.browse.error = None;
     tx.wake_at(due);
+    for delay in RESULT_POLL_DELAYS {
+        tx.wake_at(due + delay);
+    }
 }
 
 fn refresh_browse(state: &mut AppState) {
@@ -126,13 +159,124 @@ fn refresh_browse(state: &mut AppState) {
         state.browse.loading = false;
         return;
     }
+    let result = state.store.browse_cards(&query).map_err(|e| e.to_string());
+    apply_query(
+        state,
+        generation,
+        QueryResult {
+            generation,
+            query,
+            modified: state.collection_modified,
+            result,
+        },
+    );
+}
+
+/// Starts one worker read on the debounced path. The store is opened inside the
+/// worker and dropped as soon as the call returns, so no connection is held
+/// while the window is idle.
+fn dispatch_query(state: &mut AppState) {
+    let generation = state.browse.generation;
+    let query = state.browse.search.text.clone();
+    let modified = state.collection_modified;
+    state.browse.in_flight = Some(generation);
+    #[cfg(test)]
+    {
+        state.browse.dispatches = state.browse.dispatches.saturating_add(1);
+    }
+    let slot = Arc::clone(&state.browse.result);
+    let collection = state.options.paths.collection.clone();
+    let worker_query = query.clone();
+    let spawned = thread::Builder::new()
+        .name(String::from("ranki-browse"))
+        .spawn(move || {
+            let store = ReopeningCollection::new(&collection);
+            let result = store
+                .browse_cards(&worker_query)
+                .map_err(|error| error.to_string());
+            publish(
+                &slot,
+                QueryResult {
+                    generation,
+                    query: worker_query,
+                    modified,
+                    result,
+                },
+            );
+        });
+    if spawned.is_err() {
+        state.browse.in_flight = None;
+        let result = state
+            .store
+            .browse_cards(&query)
+            .map_err(|error| error.to_string());
+        apply_query(
+            state,
+            generation,
+            QueryResult {
+                generation,
+                query,
+                modified,
+                result,
+            },
+        );
+    }
+}
+
+fn publish(slot: &PendingResult, payload: QueryResult) {
+    let Ok(mut guard) = slot.lock() else {
+        return;
+    };
+    let generation = payload.generation;
+    if guard
+        .as_ref()
+        .is_none_or(|current| current.generation <= generation)
+    {
+        *guard = Some(payload);
+    }
+}
+
+/// Commits a finished worker result on the UI thread, if it is still current.
+pub fn poll(state: &mut AppState) -> bool {
+    let received = state
+        .browse
+        .result
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take());
+    let Some(result) = received else {
+        return false;
+    };
+    let generation = result.generation;
+    if generation != state.browse.generation {
+        return false;
+    }
+    if state.browse.in_flight == Some(generation) {
+        state.browse.in_flight = None;
+    }
+    apply_query(state, generation, result);
+    true
+}
+
+#[cfg(test)]
+pub fn queue_result(state: &AppState, payload: QueryResult) {
+    publish(&state.browse.result, payload);
+}
+
+fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
+    let QueryResult {
+        query,
+        modified,
+        result,
+        ..
+    } = payload;
     let query_changed =
         state.browse.last_query.as_deref() != Some(query.as_str());
     if query_changed {
         state.browse.last_query = Some(query.clone());
     }
 
-    let mut matches = match state.store.browse_cards(&query) {
+    let mut matches = match result {
         Ok(found) => found,
         Err(error) => {
             state.browse.hits.clear();
@@ -189,7 +333,7 @@ fn refresh_browse(state: &mut AppState) {
         return;
     }
     state.browse.query = Some(query);
-    state.browse.modified = Some(state.collection_modified);
+    state.browse.modified = Some(modified);
     state.browse.loading = false;
 }
 
@@ -235,6 +379,10 @@ impl State {
         self.generation = self.generation.wrapping_add(1);
         self.loading = false;
         self.query_due = None;
+        self.in_flight = None;
+        if let Ok(mut guard) = self.result.lock() {
+            *guard = None;
+        }
     }
 
     #[expect(

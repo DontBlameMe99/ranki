@@ -23,7 +23,8 @@ use crate::{
         self, Confirmation, Launch, State, UiAction, View, dispatch,
         display_answer_key,
     },
-    browse, decks,
+    browse::{self, QueryResult},
+    decks,
     review::{self, Phase},
     theme,
 };
@@ -199,9 +200,11 @@ fn create_collection(count: usize) -> Result<Seed, String> {
 
 fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
     let (dir, store, deck, cards) = create_collection(count)?;
+    let mut options = Options::default();
+    options.paths.collection = dir.path().join("collection.anki2");
     let state = State::launch(Launch {
         store: Box::new(store),
-        options: Options::default(),
+        options,
         save_settings,
         sync_at_startup: false,
         startup_sync_result: Arc::new(Mutex::new(None)),
@@ -462,7 +465,7 @@ fn counting_seed(count: usize) -> Result<(Fixture, DeckCalls), String> {
     let rt = runtime(state);
     Ok((
         Fixture {
-            _dir: dir,
+            dir,
             rt,
             deck,
             cards,
@@ -957,13 +960,190 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
     click_key(&mut f.rt, "browse-search")?;
     text(&mut f.rt, "Question 1");
     assert_eq!(f.rt.state.browse.search.text, "Question 1");
-    let now = f.rt.state.clock + 1.0;
+    let mut hits = f.rt.state.browse.hits.len();
+    for _ in 0..40 {
+        let now = f.rt.state.clock + 0.05;
+        f.rt.update(|state, _| {
+            browse::tick(state, now);
+        });
+        f.rt.frame(0.05);
+        hits = f.rt.state.browse.hits.len();
+        if hits == 1 {
+            break;
+        }
+    }
+    assert_eq!(hits, 1, "the debounced query commits its result");
+    assert_eq!(row_count(&f.rt, "browse-row-"), 1);
+    Ok(())
+}
+
+#[test]
+fn browse_async_tick_commits_a_worker_result() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, tx| dispatch(state, UiAction::ClearBrowseSearch, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    let modified = f.rt.state.collection_modified;
+    let matches =
+        f.rt.state
+            .store
+            .browse_cards("Question 1")
+            .map_err(|error| error.to_string())?;
+    let card_id = matches[0].card_id;
+    assert!(f.rt.state.browse.loading, "the edit is shown as loading");
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation,
+            query: String::from("Question 1"),
+            modified,
+            result: Ok(matches),
+        },
+    );
+    let now = f.rt.state.clock;
     f.rt.update(|state, _| {
         browse::tick(state, now);
     });
-    f.rt.frame(STEP);
     assert_eq!(f.rt.state.browse.hits.len(), 1);
-    assert_eq!(row_count(&f.rt, "browse-row-"), 1);
+    assert_eq!(f.rt.state.browse.selected, Some(card_id));
+    assert!(f.rt.state.browse.rows.contains_key(&card_id));
+    assert_eq!(f.rt.state.browse.query.as_deref(), Some("Question 1"));
+    assert_eq!(f.rt.state.browse.modified, Some(modified));
+    assert!(!f.rt.state.browse.loading);
+    assert_eq!(f.rt.state.browse.error, None);
+    Ok(())
+}
+
+#[test]
+fn browse_async_tick_drops_a_stale_generation() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let original = f.rt.state.browse.hits.len();
+    f.rt.update(|state, tx| dispatch(state, UiAction::ClearBrowseSearch, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    let modified = f.rt.state.collection_modified;
+    let matches =
+        f.rt.state
+            .store
+            .browse_cards("Question 1")
+            .map_err(|error| error.to_string())?;
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation: generation.saturating_sub(1),
+            query: String::from("Question 1"),
+            modified,
+            result: Ok(matches.clone()),
+        },
+    );
+    let now = f.rt.state.clock;
+    f.rt.update(|state, _| {
+        browse::tick(state, now);
+    });
+    assert_eq!(
+        f.rt.state.browse.hits.len(),
+        original,
+        "stale result ignored"
+    );
+    assert!(f.rt.state.browse.loading, "the newer query still loads");
+
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation,
+            query: String::from("Question 1"),
+            modified,
+            result: Ok(matches),
+        },
+    );
+    f.rt.update(|state, _| {
+        browse::tick(state, now);
+    });
+    assert_eq!(f.rt.state.browse.hits.len(), 1);
+    assert!(!f.rt.state.browse.loading);
+    Ok(())
+}
+
+#[test]
+fn browse_async_tick_reports_a_worker_query_error() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    assert!(!f.rt.state.browse.expanded.is_empty());
+    f.rt.update(|state, tx| dispatch(state, UiAction::ClearBrowseSearch, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    let modified = f.rt.state.collection_modified;
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation,
+            query: String::from("Question 1"),
+            modified,
+            result: Err(String::from("collection unreadable")),
+        },
+    );
+    let now = f.rt.state.clock;
+    f.rt.update(|state, _| {
+        browse::tick(state, now);
+    });
+    assert_eq!(
+        f.rt.state.browse.error.as_deref(),
+        Some("Could not search cards: collection unreadable")
+    );
+    assert!(f.rt.state.browse.hits.is_empty());
+    assert!(f.rt.state.browse.entries.is_empty());
+    assert!(f.rt.state.browse.rows.is_empty());
+    assert!(f.rt.state.browse.expanded.is_empty());
+    assert_eq!(f.rt.state.browse.selected, None);
+    assert_eq!(f.rt.state.browse.query, None);
+    assert!(!f.rt.state.browse.loading);
+    Ok(())
+}
+
+#[test]
+fn browse_async_tick_dispatches_once_and_not_outside_browse()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let before = f.rt.state.browse.dispatches;
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let now = f.rt.state.clock + 1.0;
+    f.rt.update(|state, _| {
+        assert!(!browse::tick(state, now));
+    });
+    assert_eq!(f.rt.state.browse.dispatches, before, "no query off-screen");
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    assert_eq!(
+        f.rt.state.browse.dispatches, before,
+        "refresh stays synchronous"
+    );
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 0");
+    });
+    f.rt.update(|state, _| {
+        browse::tick(state, now);
+    });
+    f.rt.update(|state, _| {
+        browse::tick(state, now);
+    });
+    assert_eq!(f.rt.state.browse.dispatches, before + 1);
     Ok(())
 }
 #[test]
