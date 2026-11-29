@@ -52,7 +52,9 @@
 
         src = pkgs.lib.cleanSourceWith {
           src = ./.;
-          filter = craneLib.filterCargoSources;
+          filter = path: type:
+            craneLib.filterCargoSources path type
+            || (pkgs.lib.hasSuffix ".ttf" path && type == "regular");
         };
 
         guiLibs = pkgs.lib.makeLibraryPath [
