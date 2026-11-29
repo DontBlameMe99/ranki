@@ -80,6 +80,12 @@ pub static X: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></g>"#,
 };
 
+pub static X_THIN: Icon = Icon {
+    name: "icon-x-thin",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></g>"#,
+};
+
 pub static ARROW_LEFT: Icon = Icon {
     name: "icon-arrow-left",
     view: 24.0,
@@ -114,24 +120,6 @@ pub static LAYERS: Icon = Icon {
     name: "icon-layers",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></g>"#,
-};
-
-pub static CODE: Icon = Icon {
-    name: "icon-code",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></g>"#,
-};
-
-pub static MATH: Icon = Icon {
-    name: "icon-math",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 7V4H6l6 8-6 8h12v-3"/></g>"#,
-};
-
-pub static IMAGE: Icon = Icon {
-    name: "icon-image",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></g>"#,
 };
 
 pub static TEXT_COLOR: Icon = Icon {

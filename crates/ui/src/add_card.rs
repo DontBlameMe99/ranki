@@ -5,10 +5,13 @@ mod occlusion;
 mod style;
 mod widgets;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fs};
 
-use ranki_model::{Id, NoteModel, StockModelKind};
-use rune::{Cx, El, KeyEvent, TextEdit, Tx, col, el, row, text};
+use ranki_model::{
+    Id, NoteModel, StockModelKind,
+    occlusion::{MaskShape, NormalizedRect, OcclusionMask},
+};
+use rune::{Cx, El, KeyEvent, TextCase, TextEdit, Tx, col, el, row, text};
 use rune_kit as kit;
 
 use crate::{
@@ -29,6 +32,8 @@ use self::{
         note_tabs, preview_panel, tag_popup, tags_group,
     },
 };
+
+const SCENE_IMAGE: &str = "memory-hierarchy.png";
 
 /// State owned by the add/edit card form.
 #[expect(
@@ -143,8 +148,8 @@ impl State {
         let header = row()
             .key("add-header")
             .w_full()
-            .gap(s::PAGE_GAP)
             .items_center()
+            .gap(s::HEADER_GAP)
             .justify_between()
             .flex_wrap()
             .child(text(title).font(s::title()).color(colors.text))
@@ -165,22 +170,21 @@ impl State {
         page = page.child(
             col()
                 .w_full()
+                .gap(s::SECTION_GAP)
                 .child(
                     text("Card type")
                         .font(s::section())
-                        .color(colors.subtext)
-                        .mb(s::SECTION_GAP),
+                        .text_case(TextCase::Uppercase)
+                        .color(colors.subtext),
                 )
                 .child(note_cards(state, &kit, &tabs, content_width)),
         );
 
         if occlusion_mode {
             let lower_width = (content_width - s::LOWER_GAP) / 2.0;
-            let mut lower = if wide {
-                row().w_full().gap(s::LOWER_GAP).items_start()
-            } else {
-                col().w_full().gap(s::LOWER_GAP)
-            };
+            let field_width = if wide { lower_width } else { content_width };
+            let mut header = col().w(field_width).gap(s::LOWER_GAP);
+            let mut extra = col().w(field_width).gap(s::LOWER_GAP);
             for (index, field_name) in state
                 .models
                 .get(add.model_index)
@@ -190,26 +194,28 @@ impl State {
                 .enumerate()
                 .filter(|(index, _)| *index == 2 || *index == 3)
             {
-                lower = lower.child(
-                    col()
-                        .w(if wide { lower_width } else { content_width })
-                        .child(field_box(
-                            state,
-                            &kit,
-                            colors,
-                            index,
-                            &field_name,
-                        )),
-                );
+                let box_el = field_box(state, &kit, colors, index, &field_name);
+                if index == 2 {
+                    header = header.child(box_el);
+                } else {
+                    extra = extra.child(box_el);
+                }
             }
+            header = header.child(tags_group(state, &kit, colors));
             if let Some(error) = add.errors.get("fields") {
-                lower = lower.child(validation(error, colors));
+                extra = extra.child(validation(error, colors));
             }
-            lower = lower.child(
-                col()
-                    .w(if wide { lower_width } else { content_width })
-                    .child(tags_group(state, &kit, colors)),
-            );
+            let lower = if wide {
+                el().key("add-occlusion-lower")
+                    .w_full()
+                    .equal_columns(2)
+                    .gap(s::LOWER_GAP)
+                    .items_start()
+                    .child(header.grid_cell(0))
+                    .child(extra.grid_cell(1))
+            } else {
+                col().w_full().gap(s::LOWER_GAP).child(header).child(extra)
+            };
             let editor = occlusion_editor(state, &kit, style, colors);
             page = page.child(editor).child(lower);
         } else {
@@ -259,6 +265,7 @@ impl State {
             .key("add-scroll")
             .w_full()
             .h_full()
+            .fill(colors.mantle)
             .min_h(0.0)
             .scroll(rune::ScrollSpec::default())
             .px(if mobile { s::NARROW_X } else { s::PAGE_X })
@@ -399,6 +406,13 @@ pub fn seed_cloze_scene(state: &mut AppState) {
     {
         state.add.model_index = index;
     }
+    if let Some(deck) = state
+        .decks
+        .iter()
+        .find(|deck| deck.name.contains("spanish"))
+    {
+        state.add.deck_id = Some(deck.id);
+    }
     if let Some(field) = state.add.fields.first_mut() {
         field.replace_text(
             "In Spanish, 3 is written {{c1::tres}} and 4 is written {{c2::cuatro}}."
@@ -418,12 +432,52 @@ pub fn seed_occlusion_scene(state: &mut AppState) {
     {
         state.add.model_index = index;
     }
+    if let Some(deck) = state
+        .decks
+        .iter()
+        .find(|deck| deck.name.ends_with("electrical_engineering"))
+    {
+        let id = deck.id;
+        state.selected = Some(id);
+        state.add.deck_id = Some(id);
+    }
+    reset_fields(state);
     if let Some(field) = state.add.fields.get_mut(2) {
         field.replace_text("Shown above the image on every card".to_owned());
     }
     if let Some(field) = state.add.fields.get_mut(3) {
         field.replace_text("Notes shown after the answer".to_owned());
     }
+    let media_dir = &state.options.paths.media_dir;
+    if let Err(error) = fs::create_dir_all(media_dir) {
+        eprintln!("ranki: cannot create media directory: {error}");
+    } else {
+        let path = media_dir.join(SCENE_IMAGE);
+        if !path.exists()
+            && let Err(error) = fs::write(
+                &path,
+                include_bytes!("../assets/memory-hierarchy.png"),
+            )
+        {
+            eprintln!("ranki: cannot seed scene image: {error}");
+        }
+    }
+    let occlusion = &mut state.add.occlusion;
+    occlusion.image = Some(SCENE_IMAGE.to_owned());
+    occlusion.image_size = Some((720.0, 340.0));
+    occlusion.masks = [223.0, 393.0, 563.0]
+        .into_iter()
+        .map(|x| OcclusionMask {
+            shape: MaskShape::Rect,
+            rect: NormalizedRect {
+                left: x / 720.0,
+                top: 236.0 / 340.0,
+                width: 104.0 / 720.0,
+                height: 36.0 / 340.0,
+            },
+        })
+        .collect();
+    occlusion.selected = Some(1);
     state.add.tag_chips = vec!["hardware".to_owned()];
     update_preview(state);
 }

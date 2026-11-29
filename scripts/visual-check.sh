@@ -28,12 +28,13 @@ seed() {
   env XDG_CONFIG_HOME="$config" XDG_DATA_HOME="$data" "$bin" --no-sync "$@"
 }
 
-seed deck-create 'Visual Deck' >/dev/null
-deck_id="$(seed decks | awk -F '\t' '$2 == "Visual Deck" {print $1}')"
+seed deck-create 'rbbk::spanish' >/dev/null
+deck_id="$(seed decks | awk -F '\t' '$2 == "rbbk::spanish" {print $1}')"
 seed add-note --model Basic --deck "$deck_id" \
   --field 'Question?' --field 'Answer!' >/dev/null
 seed add-note --model Cloze --deck "$deck_id" \
   --field 'The {{c1::capital}} is Paris.' --field 'Remember it' >/dev/null
+seed deck-create 'rbbk::electrical_engineering' >/dev/null
 [[ -f "$data/ranki/collection.anki2" ]]
 
 snap() {
