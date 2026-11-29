@@ -1097,6 +1097,7 @@ fn forecast_bar(
     let name = weekday(day.day, collection_start);
     col()
         .grow(1.0)
+        .min_w(0.0)
         .items_center()
         .justify_end()
         .gap(6.0)
