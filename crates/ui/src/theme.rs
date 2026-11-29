@@ -402,8 +402,8 @@ pub fn queue_text(code: u8, theme: Theme) -> Color {
     }
 }
 
-pub const FONT_FAMILY: &str = "Liberation Sans";
-pub const MONO_FAMILY: &str = "monospace";
+pub const FONT_FAMILY: &str = "Inter";
+pub const MONO_FAMILY: &str = "JetBrains Mono";
 
 /// Spacing scale. The distance maps to the relation between the elements:
 /// inline parts of one control, siblings in a group, groups in a block,
