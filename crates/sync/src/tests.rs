@@ -2,7 +2,7 @@ use crate::{
     Credentials, MockResponse, MockTransport, ORIGINAL_SIZE_HEADER,
     RemoteStatus, RetryPolicy, SYNC_PLATFORM, SyncClient, SyncError,
     SyncMethod, SyncOutcome, SyncResponse, SyncState, SyncTransport,
-    client_version, meta_client_version, wire,
+    client_version, meta_client_version, set_host_key, wire,
 };
 use ranki_model::DeckSteps;
 use ranki_model::Store;
@@ -835,6 +835,158 @@ fn unchanged_collection_still_syncs_new_media() -> TestResult {
             SyncMethod::MediaBegin,
         ]
     );
+    Ok(())
+}
+
+/// Breaks only the card count, leaving collection metadata readable.
+fn poison_card_count(path: &Path) -> TestResult {
+    let connection = Connection::open(path)?;
+    connection.execute(
+        "CREATE INDEX ix_cards_nid ON cards(nid COLLATE nocase)",
+        [],
+    )?;
+    connection.execute("PRAGMA writable_schema = ON", [])?;
+    connection.execute(
+        "UPDATE sqlite_master SET sql = ?1 \
+         WHERE type = 'index' AND name = 'ix_cards_nid'",
+        params![
+            "CREATE INDEX ix_cards_nid ON cards(nid COLLATE no_such_collation)"
+        ],
+    )?;
+    connection.execute("PRAGMA writable_schema = OFF", [])?;
+    Ok(())
+}
+
+#[test]
+fn known_media_usn_skips_media_begin() -> TestResult {
+    let directory = TempDir::new()?;
+    let collection = directory.path().join("collection.anki2");
+    let media = directory.path().join("media");
+    let state_path = directory.path().join("sync.json");
+    make_collection(&collection, (100, 100, 1))?;
+    write_state(
+        &state_path,
+        &SyncState {
+            host_key: fixture_key(&directory),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_scm: Some(100),
+            ..SyncState::default()
+        },
+    )?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response_with_media((100, 100, false, now_secs()?), 1)?,
+        )
+        .with_response(SyncMethod::MediaBegin, media_begin(9)?)
+        .with_response(
+            SyncMethod::MediaChanges,
+            MockResponse::ok_json(&json!({
+                "data": [["known.png", 1, "b297e6188e634a5e3ec2d366d8ec7cf3564af58a"]],
+                "err": ""
+            }))?,
+        )
+        .with_response(
+            SyncMethod::MediaDownload,
+            MockResponse::ok_bytes(media_zip("known.png", b"flag bytes")?)?,
+        );
+    let mut client =
+        SyncClient::new(transport, &collection, &media, &state_path)?;
+
+    let status = client.status()?;
+    assert_eq!(status.media_usn, 1);
+    client.sync_media_with_usn(status.media_usn)?;
+
+    assert_eq!(fs::read(media.join("known.png"))?, b"flag bytes");
+    let methods: Vec<SyncMethod> = client
+        .transport()
+        .requests()
+        .iter()
+        .map(|request| request.method)
+        .collect();
+    assert_eq!(
+        methods,
+        [
+            SyncMethod::Meta,
+            SyncMethod::MediaChanges,
+            SyncMethod::MediaDownload
+        ]
+    );
+    assert_eq!(client.state().last_media_usn, 1);
+    Ok(())
+}
+
+#[test]
+fn synced_collection_skips_the_card_count() -> TestResult {
+    let directory = TempDir::new()?;
+    let collection = directory.path().join("collection.anki2");
+    let media = directory.path().join("media");
+    let state_path = directory.path().join("sync.json");
+    make_collection(&collection, (100, 100, 1))?;
+    poison_card_count(&collection)?;
+    write_state(
+        &state_path,
+        &SyncState {
+            host_key: fixture_key(&directory),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_scm: Some(100),
+            ..SyncState::default()
+        },
+    )?;
+    let transport = MockTransport::new().with_response(
+        SyncMethod::Meta,
+        meta_response((100, 100, false, now_secs()?))?,
+    );
+    let mut client =
+        SyncClient::new(transport, &collection, &media, &state_path)?;
+
+    assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
+    assert_eq!(client.transport().request_count(), 1);
+    Ok(())
+}
+
+#[test]
+fn first_sync_still_counts_cards() -> TestResult {
+    let directory = TempDir::new()?;
+    let collection = directory.path().join("collection.anki2");
+    let media = directory.path().join("media");
+    let state_path = directory.path().join("sync.json");
+    make_collection(&collection, (100, 100, 1))?;
+    poison_card_count(&collection)?;
+    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    let transport = MockTransport::new().with_response(
+        SyncMethod::Meta,
+        meta_response((100, 100, false, now_secs()?))?,
+    );
+    let mut client =
+        SyncClient::new(transport, &collection, &media, &state_path)?;
+
+    assert!(matches!(client.sync(None), Err(SyncError::Database(_))));
+    Ok(())
+}
+
+#[test]
+fn set_host_key_does_not_rewrite_an_unchanged_key() -> TestResult {
+    let directory = TempDir::new()?;
+    let state_path = directory.path().join("sync.json");
+    let state = SyncState {
+        host_key: "same-key".to_owned(),
+        last_mod: Some(42),
+        ..SyncState::default()
+    };
+    let mut text = serde_json::to_string(&state)?;
+    text.push('\n');
+    fs::write(&state_path, &text)?;
+
+    set_host_key(&state_path, "same-key")?;
+    assert_eq!(fs::read_to_string(&state_path)?, text);
+
+    set_host_key(&state_path, "new-key")?;
+    let updated = SyncState::load(&state_path)?;
+    assert_eq!(updated.host_key, "new-key");
+    assert_eq!(updated.last_mod, Some(42));
     Ok(())
 }
 

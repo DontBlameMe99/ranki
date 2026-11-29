@@ -160,6 +160,9 @@ fn restrict_permissions(_: &File) -> IoResult<()> {
 /// Returns an error when the state file cannot be read or written.
 pub fn set_host_key(path: &Path, key: &str) -> Result<()> {
     let mut state = SyncState::load(path)?;
+    if state.host_key == key {
+        return Ok(());
+    }
     key.clone_into(&mut state.host_key);
     state.save(path)
 }

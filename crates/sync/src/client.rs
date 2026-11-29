@@ -311,7 +311,7 @@ impl<T: SyncTransport> SyncClient<T> {
             return Err(SyncError::TooLarge);
         }
         if let Some(expected) = expected_local_mod
-            && read_local_info(&self.collection)?.mod_time != expected
+            && read_local_info(&self.collection, false)?.mod_time != expected
         {
             return Err(SyncError::Conflict(String::from(
                 "local collection changed during download",
@@ -359,6 +359,21 @@ impl<T: SyncTransport> SyncClient<T> {
     pub fn sync_media(&mut self) -> Result<()> {
         self.require_host_key()?;
         let server_usn = self.media_server_usn()?;
+        self.sync_media_with_usn(server_usn)
+    }
+
+    /// Refreshes local media with a server USN the caller already fetched.
+    ///
+    /// Pass [`RemoteStatus::media_usn`] from [`Self::status`] to avoid another
+    /// media begin request. Checkpoints and refills follow the same rules as
+    /// [`Self::sync_media`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a media request fails, a ZIP cannot be read, or
+    /// the state file cannot be written.
+    pub fn sync_media_with_usn(&mut self, server_usn: i32) -> Result<()> {
+        self.require_host_key()?;
         if server_usn <= 0 {
             return Ok(());
         }
@@ -653,9 +668,9 @@ impl<T: SyncTransport> SyncClient<T> {
 
     fn decide_and_sync(&mut self) -> Result<SyncOutcome> {
         let status = self.status()?;
-        let local = read_local_info(&self.collection)?;
-        self.expected_local_mod = Some(local.mod_time);
         let last_mod = self.state.last_mod;
+        let local = read_local_info(&self.collection, last_mod.is_none())?;
+        self.expected_local_mod = Some(local.mod_time);
         let last_scm = self.state.last_scm;
 
         let Some(last) = last_mod else {
@@ -776,7 +791,7 @@ impl<T: SyncTransport> SyncClient<T> {
             transaction.commit()?;
         }
         checkpoint(&connection)?;
-        let info = local_info(&connection)?;
+        let info = local_info(&connection, false)?;
         connection
             .close()
             .map_err(|(_, error)| SyncError::Database(error.to_string()))?;
@@ -1159,14 +1174,14 @@ fn checkpoint(connection: &Connection) -> Result<()> {
     Err(SyncError::Database("wal checkpoint was busy".to_owned()))
 }
 
-fn read_local_info(path: &Path) -> Result<LocalInfo> {
+fn read_local_info(path: &Path, count_cards: bool) -> Result<LocalInfo> {
     if !path.exists() {
         return Ok(LocalInfo::default());
     }
     let connection =
         Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     register_collations(&connection)?;
-    local_info(&connection)
+    local_info(&connection, count_cards)
 }
 
 fn register_collations(connection: &Connection) -> Result<()> {
@@ -1176,13 +1191,13 @@ fn register_collations(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn local_info(connection: &Connection) -> Result<LocalInfo> {
+fn local_info(connection: &Connection, count_cards: bool) -> Result<LocalInfo> {
     let (mod_time, scm, usn): (i64, i64, i32) = connection.query_row(
         "SELECT mod, scm, usn FROM col WHERE id = 1",
         [],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
-    let cards = if table_exists(connection, "cards")? {
+    let cards = if count_cards && table_exists(connection, "cards")? {
         let count: i64 =
             connection.query_row("SELECT count(*) FROM cards", [], |row| {
                 row.get(0)
@@ -1221,7 +1236,7 @@ fn validate_download(path: &Path) -> Result<LocalInfo> {
             "downloaded collection failed quick_check".to_owned(),
         ));
     }
-    let info = local_info(&connection)?;
+    let info = local_info(&connection, false)?;
     connection.execute("UPDATE col SET ls = mod WHERE id = 1", [])?;
     connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
         row.get::<_, i64>(0)
