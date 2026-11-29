@@ -1264,6 +1264,20 @@ pub trait Store {
     ///
     /// # Errors
     /// Returns [`StoreError`] if the collection cannot be read.
+    /// Keeps resources for a burst of related store calls.
+    ///
+    /// Stores that normally release their connection between calls may use
+    /// this to avoid repeated setup and durability work during a study session.
+    ///
+    /// # Errors
+    /// Returns an error when the store cannot start the burst.
+    fn begin_session(&self) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    /// Releases resources acquired by [`Self::begin_session`].
+    fn end_session(&self) {}
+
     fn collection_modified(&self) -> Result<i64, StoreError>;
 
     /// Returns the collection creation time in Unix seconds.
