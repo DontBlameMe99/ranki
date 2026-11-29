@@ -431,12 +431,15 @@ fn easy_days_card(state: &AppState, colors: Palette, compact: bool) -> El {
         "Saturday",
         "Sunday",
     ];
+    let compact_table_width =
+        (state.width - 16.0 * 2.0 - 28.0 * 2.0 - 2.0).max(0.0);
+    let compact_day_width = (compact_table_width - 96.0) / 7.0;
     let day_widths = if compact {
-        [68.52, 57.23, 69.86, 60.27, 54.08, 54.08, 59.97]
+        [compact_day_width; 7]
     } else {
         [90.17, 75.31, 91.95, 79.31, 71.17, 71.17, 78.91]
     };
-    let table_width = if compact { 520.0 } else { 654.0 };
+    let table_width = if compact { compact_table_width } else { 654.0 };
 
     let mut first = col()
         .w(96.0)
@@ -464,7 +467,7 @@ fn easy_days_card(state: &AppState, colors: Palette, compact: bool) -> El {
     let mut table = row()
         .role("table")
         .w(table_width)
-        .min_w(520.0)
+        .min_w(if compact { 0.0 } else { 520.0 })
         .items_start()
         .child(first);
     for (day, label) in DAYS.into_iter().enumerate() {
@@ -881,6 +884,11 @@ mod tests {
         let theme = by_key(&rt, "appearance-theme");
         near(theme.rect[0], 45.0, "phone theme x");
         near(theme.rect[3], 52.0, "phone theme height");
+        let sunday = by_key(&rt, "study-easy-6");
+        assert!(
+            sunday.rect[0] + sunday.rect[2] <= 390.0,
+            "all seven easy-day columns must fit on phone"
+        );
 
         Ok(())
     }
