@@ -48,6 +48,7 @@ struct DeckCalls {
     totals: Arc<AtomicUsize>,
     forecast: Arc<AtomicUsize>,
     browse: Arc<AtomicUsize>,
+    fail_rows: Arc<AtomicBool>,
 }
 
 impl DeckCalls {
@@ -84,6 +85,7 @@ struct CountingStore {
     inner: ranki_storage::Collection,
     calls: DeckCalls,
     sessions: SessionCalls,
+    fail_rows: Arc<AtomicBool>,
 }
 
 impl Store for CountingStore {
@@ -166,6 +168,9 @@ impl Store for CountingStore {
         &self,
         ids: &[Id],
     ) -> Result<Vec<CardWithNote>, StoreError> {
+        if self.fail_rows.load(Ordering::SeqCst) {
+            return Err(StoreError::Backend(String::from("rows unreadable")));
+        }
         self.inner.cards_with_notes(ids)
     }
 
@@ -342,6 +347,13 @@ fn row_count(rt: &Rt, prefix: &str) -> usize {
                     .is_some_and(|key| key.starts_with(prefix))
         })
         .count()
+}
+
+fn scroll_browse_to(rt: &mut Rt, row: usize) {
+    let row_f = f32::from(u16::try_from(row).unwrap_or(u16::MAX));
+    let y = row_f * 60.0 + 80.0;
+    rt.update(|_, tx| tx.scroll_to_y("browse-table", y));
+    rt.frame(STEP);
 }
 
 const EPS: f32 = 0.01;
@@ -522,6 +534,7 @@ fn counting_seed_with(
             inner: store,
             calls: calls.clone(),
             sessions: sessions.clone(),
+            fail_rows: Arc::clone(&calls.fail_rows),
         }),
         options: Options::default(),
         save_settings: no_save(),
@@ -1619,6 +1632,146 @@ fn assert_nested_browse_text_width(
 fn browse_keeps_narrow_row_text_readable() -> Result<(), String> {
     assert_nested_browse_text_width((390.0, 844.0), 358.0)?;
     assert_nested_browse_text_width((320.0, 640.0), 288.0)
+}
+
+#[test]
+fn browse_row_cache_evicts_old_rows_across_many_windows() -> Result<(), String>
+{
+    let mut f = seed(600, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+
+    for row in [80, 160, 240, 320, 400, 480, 560] {
+        scroll_browse_to(&mut f.rt, row);
+        let state = &f.rt.state;
+        assert!(
+            state.browse.rows.len() <= 80,
+            "cached rows at {row}: {}",
+            state.browse.rows.len()
+        );
+        assert!(
+            !state.browse.rows.contains_key(&ids[40]),
+            "row 40 survives the window at {row}"
+        );
+        // The seeded collection has one deck group before its cards.
+        let visible_ids = state
+            .browse
+            .visible
+            .clone()
+            .filter_map(|index| ids.get(index.checked_sub(1)?).copied())
+            .collect::<Vec<_>>();
+        assert!(!visible_ids.is_empty(), "no visible card row at {row}");
+        assert!(
+            visible_ids
+                .iter()
+                .all(|id| state.browse.rows.contains_key(id)),
+            "a visible row at {row} has no cached data"
+        );
+    }
+
+    for row in [320, 160, 20] {
+        scroll_browse_to(&mut f.rt, row);
+        let state = &f.rt.state;
+        assert!(
+            state.browse.rows.contains_key(&ids[row]),
+            "row {row} is missing after scrolling back"
+        );
+        assert!(
+            !state.browse.rows.contains_key(&ids[560]),
+            "row 560 survives scrolling back to {row}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn browse_row_cache_keeps_the_selected_card_and_its_preview()
+-> Result<(), String> {
+    let mut f = seed(600, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let first = f.rt.state.browse.hits[0].card_id;
+    assert_eq!(f.rt.state.browse.selected, Some(first));
+
+    scroll_browse_to(&mut f.rt, 400);
+    let state = &f.rt.state;
+    assert!(
+        state.browse.visible.start > 200,
+        "the table did not scroll away from the selection"
+    );
+    assert!(state.browse.rows.contains_key(&first));
+    assert!(
+        !state
+            .browse
+            .rows
+            .contains_key(&f.rt.state.browse.hits[100].card_id)
+    );
+    assert_eq!(state.browse.error, None);
+    let detail = by_key(&f.rt, &format!("browse-detail-{first}"));
+    text_in(&f.rt, "Question 0?", &detail);
+
+    press(&mut f.rt, Key::Down, Mods::default());
+    let moved = f.rt.state.browse.selected.ok_or("no card selected")?;
+    assert_ne!(moved, first, "Down did not move keyboard selection");
+    assert!(
+        f.rt.state.browse.rows.contains_key(&moved),
+        "the new keyboard selection was not loaded"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_row_cache_keeps_an_open_menu_card() -> Result<(), String> {
+    let mut f = seed(600, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let first = f.rt.state.browse.hits[0].card_id;
+    click_key(&mut f.rt, &format!("browse-menu-{first}"))?;
+    assert_eq!(f.rt.state.browse.menu_id(), Some(first));
+
+    scroll_browse_to(&mut f.rt, 400);
+    let state = &f.rt.state;
+    assert!(state.browse.visible.start > 200);
+    assert_eq!(state.browse.menu_id(), Some(first));
+    assert!(state.browse.rows.contains_key(&first));
+    assert!(
+        !state
+            .browse
+            .rows
+            .contains_key(&state.browse.hits[100].card_id)
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_row_cache_keeps_rows_when_a_window_fails_to_load()
+-> Result<(), String> {
+    let (mut f, calls, _sessions) = counting_seed(600)?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let first = f.rt.state.browse.hits[0].card_id;
+    let cached = f.rt.state.browse.rows.len();
+    calls.fail_rows.store(true, Ordering::SeqCst);
+
+    scroll_browse_to(&mut f.rt, 400);
+    let state = &f.rt.state;
+    assert_eq!(
+        state.browse.error.as_deref(),
+        Some("Could not load some cards")
+    );
+    assert!(
+        state.browse.rows.contains_key(&first),
+        "a failed load evicted cached rows"
+    );
+    assert_eq!(state.browse.rows.len(), cached);
+    Ok(())
 }
 
 #[test]

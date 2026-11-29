@@ -385,6 +385,11 @@ impl State {
         }
     }
 
+    #[cfg(test)]
+    pub fn menu_id(&self) -> Option<Id> {
+        self.menu.as_ref().map(|menu| menu.id)
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "the shell builds header, table, preview, and responsive body"
