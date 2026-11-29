@@ -1,7 +1,7 @@
 //! Controls and panels that make up the card form.
 use ranki_model::NoteModel;
 use rune::{
-    El, Key, KeyEvent, TextEdit, Tx, col, el, row, text, tok::TextStyle,
+    El, Key, KeyEvent, Spring, TextEdit, Tx, col, el, row, text, tok::TextStyle,
 };
 use rune_kit as kit;
 
@@ -124,10 +124,30 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
 
 pub(super) fn model_tabs(
     state: &AppState,
-    _kit: &kit::Kit,
     tabs: &[(String, usize)],
+    spring: Spring,
 ) -> El {
     let colors = state.colors();
+    let add = &state.add;
+    let [origin_x, origin_y] = add.note_tab_origin;
+    let selected_position = tabs
+        .iter()
+        .position(|(_, index)| *index == state.add.model_index);
+    let highlight = selected_position
+        .and_then(|position| add.note_tab_rects.get(position))
+        .copied()
+        .filter(|[_, _, w, h]| *w > 0.0 && *h > 0.0)
+        .map(|[x, y, w, h]| {
+            el().key("add-model-tab-highlight")
+                .animated_changes()
+                .absolute(x - origin_x, y - origin_y)
+                .size(w, h)
+                .radius(9.0)
+                .fill(theme::alpha(colors.mauve, 0.22))
+                .motion(spring)
+                .frame_motion(spring)
+                .a11y_hidden()
+        });
     let mut bar = row()
         .gap(theme::SPACE_INLINE)
         .padding(theme::SPACE_INLINE)
@@ -136,34 +156,32 @@ pub(super) fn model_tabs(
         .flex_wrap()
         .items_center()
         .role("radiogroup")
-        .label("Note type");
-    for (label, index) in tabs {
+        .label("Note type")
+        .on_layout_tx(|s: &mut AppState, [x, y, _, _], _| {
+            s.add.note_tab_origin = [x, y];
+        })
+        .children(highlight);
+    for (position, (label, index)) in tabs.iter().enumerate() {
         let index = *index;
-        let selected = index == state.add.model_index;
+        let selected = Some(position) == selected_position;
         let name = label.clone();
         bar = bar.child(
             row()
-                .key(format!("add-model-tab-{index}"))
+                .key(format!("add-model-tab-{position}"))
                 .h(32.0)
                 .px(theme::SPACE_RELATED)
                 .items_center()
                 .radius(9.0)
-                .fill(if selected {
-                    theme::alpha(colors.mauve, 0.22)
-                } else {
-                    rune::Color::TRANSPARENT
-                })
-                .color(if selected {
-                    colors.mauve
-                } else {
-                    colors.subtext
-                })
                 .role("radio")
                 .label(name.clone())
                 .cursor(rune::Cursor::Pointer)
                 .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
                     select_model(s, index);
-                    tx.instant();
+                    tx.motion(spring);
+                    tx.color_motion(rune::Spring::NONE);
+                })
+                .on_layout_tx(move |s: &mut AppState, rect, _| {
+                    record_tab_rect(s, position, rect);
                 })
                 .child(text(name).font(TextStyle::new(13.0, 600.0)).color(
                     if selected {
@@ -175,6 +193,16 @@ pub(super) fn model_tabs(
         );
     }
     bar
+}
+
+fn record_tab_rect(state: &mut AppState, position: usize, rect: [f32; 4]) {
+    let rects = &mut state.add.note_tab_rects;
+    if rects.len() <= position {
+        rects.resize(position.saturating_add(1), [0.0; 4]);
+    }
+    if let Some(slot) = rects.get_mut(position) {
+        *slot = rect;
+    }
 }
 
 /// One labelled note field with its formatting bar.

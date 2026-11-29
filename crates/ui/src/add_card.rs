@@ -38,6 +38,8 @@ use self::{
 pub struct State {
     pub deck_id: Option<Id>,
     pub model_index: usize,
+    note_tab_rects: Vec<[f32; 4]>,
+    note_tab_origin: [f32; 2],
     fields: Vec<TextEdit>,
     fallback_field: TextEdit,
     tags: TextEdit,
@@ -72,6 +74,8 @@ impl State {
         Self {
             deck_id: None,
             model_index: 0,
+            note_tab_rects: Vec::new(),
+            note_tab_origin: [0.0; 2],
             fields: Vec::new(),
             fallback_field: TextEdit::default(),
             tags: TextEdit::default(),
@@ -101,11 +105,18 @@ impl State {
         clippy::unused_self,
         reason = "one screen's layout reads top to bottom"
     )]
-    pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
+    pub fn view(&self, state: &AppState, cx: &Cx<AppState>) -> El {
         let theme = state.theme();
         let colors = state.colors();
         let style = theme::Style::new(colors, theme);
         let kit = state.kit();
+        let motion = theme::motion(
+            state
+                .options
+                .reduce_motion
+                .unwrap_or_else(|| cx.is_reduced_motion()),
+        );
+        let pill_spring = motion.with_duration(motion.duration * 0.5);
         let add = &state.add;
         let model = state.models.get(add.model_index);
         let occlusion_mode = model.is_some_and(NoteModel::is_image_occlusion);
@@ -148,6 +159,7 @@ impl State {
                 col()
                     .w_full()
                     .max_w(theme::ADD_CONTENT_WIDTH)
+                    .instant_changes()
                     .child(
                         text(title)
                             .font(TextStyle::new(28.0, 700.0))
@@ -159,14 +171,14 @@ impl State {
                             .w_full()
                             .gap(theme::SPACE_GROUP)
                             .child(deck_button(state, &kit))
-                            .child(model_tabs(state, &kit, &tabs))
+                            .child(model_tabs(state, &tabs, pill_spring))
                     } else {
                         row()
                             .w_full()
                             .gap(theme::SPACE_BLOCK)
                             .items_center()
                             .child(deck_button(state, &kit))
-                            .child(model_tabs(state, &kit, &tabs))
+                            .child(model_tabs(state, &tabs, pill_spring))
                     })
                     .children(
                         add.errors
@@ -233,7 +245,9 @@ impl State {
                         } else {
                             form = form.child(preview_panel(state, colors));
                         }
-                        el().mt(theme::SPACE_SECTION).child(form)
+                        el().mt(theme::SPACE_SECTION)
+                            .instant_changes()
+                            .child(form)
                     })
                     .child(footer(state, style, colors, add.edit.is_some())),
             )
@@ -319,6 +333,10 @@ fn focus_first_field(state: &mut AppState) {
 }
 /// Refreshes the cached options for the form and seeds its fields.
 pub fn refresh(state: &mut AppState) {
+    refresh_with(state, true);
+}
+
+fn refresh_with(state: &mut AppState, select_first: bool) {
     for kind in StockModelKind::ALL {
         if !state
             .models
@@ -329,7 +347,8 @@ pub fn refresh(state: &mut AppState) {
         }
     }
     // The form opens on the first tab, whichever list slot that model holds.
-    if state.add.edit.is_none()
+    if select_first
+        && state.add.edit.is_none()
         && let Some((_, index)) = widgets::note_tabs(&state.models).first()
     {
         state.add.model_index = *index;

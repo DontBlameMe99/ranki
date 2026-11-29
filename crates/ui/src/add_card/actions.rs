@@ -16,7 +16,7 @@ use crate::{
 };
 
 use super::{
-    ColorTarget, Occlusion, Preview, handle, refresh, widgets::wrap_markup,
+    ColorTarget, Occlusion, Preview, handle, refresh_with, widgets::wrap_markup,
 };
 
 const TAG_LIMIT: usize = 6;
@@ -196,9 +196,7 @@ pub(super) fn select_model(state: &mut AppState, index: usize) {
             {
                 state.add.model_index = found;
             }
-            reset_fields(state);
-            update_preview(state);
-            refresh(state);
+            refresh_with(state, false);
         }
         Err(error) => {
             state.add.errors.insert(
