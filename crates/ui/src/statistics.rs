@@ -26,9 +26,9 @@ const HEATMAP_DAYS: usize = HEATMAP_WEEKS * DAYS;
 const HEATMAP_CELL: f32 = 28.0;
 const HEATMAP_GAP: f32 = 6.0;
 const HEATMAP_GRID_WIDTH: f32 = 810.0;
-const HEATMAP_LABEL_WIDTH: f32 = 28.0;
-const CARD_PADDING_X: f32 = 28.0;
-const CARD_PADDING_Y: f32 = 24.0;
+const HEATMAP_LABEL_WIDTH: f32 = 25.56;
+const CARD_PADDING_X: f32 = 29.0;
+const CARD_PADDING_Y: f32 = 25.0;
 const STATS_WIDE_WIDTH: f32 = 960.0;
 const STATS_COMPACT_PAGE_X: f32 = 16.0;
 const FORECAST_HEIGHT: f32 = 240.0;
@@ -42,6 +42,8 @@ const KPI_MIN_WIDTH: f32 = 170.0;
 const HEATMAP_SIDE_GAP: f32 = 48.0;
 const HEATMAP_VIEWPORT_MAX: f32 =
     HEATMAP_LABEL_WIDTH + 10.0 + HEATMAP_GRID_WIDTH;
+const ACTIVITY_HEADER_FIT: f32 = 440.0;
+const FORECAST_HEADER_FIT: f32 = 532.0;
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /// One store read that fills the whole screen.
 #[derive(Clone, Debug, Default)]
@@ -418,6 +420,26 @@ fn month_label(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a month cell needs its week, day, and cell size"
+)]
+fn month_cell(
+    week: usize,
+    week_start: i64,
+    cell: f32,
+    collection_start: i64,
+) -> String {
+    if week == 0 {
+        return month_name(week_start, collection_start);
+    }
+    month_label(
+        week_start,
+        week_start.saturating_sub(7),
+        cell,
+        collection_start,
+    )
+}
 fn month_name(day: i64, collection_start: i64) -> String {
     timestamp_of(day, collection_start)
         .map_or_else(String::new, |date| date.format("%b").to_string())
@@ -475,6 +497,8 @@ impl State {
             .max(0.0);
         col()
             .w_full()
+            .max_w(1240.0)
+            .self_center()
             .h_full()
             .gap(SPACE_SECTION)
             .key("statistics-scroll")
@@ -507,10 +531,10 @@ impl State {
             "stats-card-activity",
             "Review activity",
             Some(activity_summary(HEATMAP_DAYS, total, peak)),
-            Some(if state.width <= STATS_WIDE_WIDTH {
+            Some(if width - 2.0 * CARD_PADDING_X < ACTIVITY_HEADER_FIT {
                 activity_legend(colors)
             } else {
-                activity_legend(colors).mt(-11.0)
+                activity_legend(colors).mt(4.0)
             }),
         );
         if let Some(error) = &self.error {
@@ -519,7 +543,7 @@ impl State {
         panel.child(
             row()
                 .w_full()
-                .gap(48.0)
+                .gap(HEATMAP_SIDE_GAP)
                 .flex_wrap()
                 .items_start()
                 .child(self.heatmap(colors, peak, width))
@@ -545,7 +569,10 @@ impl State {
         }
         let oldest = self.stats.days.first().map_or(0, |day| day.day);
         let today = self.stats.days.last().map_or(0, |day| day.day);
-        let start = heatmap_start(oldest, self.collection_start);
+        let this_sunday = heatmap_start(today, self.collection_start);
+        let start = this_sunday.saturating_sub(
+            i64::try_from((HEATMAP_WEEKS - 1) * DAYS).unwrap_or(0),
+        );
         let mut months = row()
             .w(HEATMAP_GRID_WIDTH)
             .h(16.0)
@@ -556,9 +583,9 @@ impl State {
             let week_start = start.saturating_add(
                 i64::try_from(week.saturating_mul(DAYS)).unwrap_or(0),
             );
-            let name = month_label(
+            let name = month_cell(
+                week,
                 week_start,
-                week_start.saturating_sub(7),
                 HEATMAP_CELL,
                 self.collection_start,
             );
@@ -575,13 +602,7 @@ impl State {
                 self.heatmap_column(colors, start, oldest, today, peak, week),
             );
         }
-        let inner = width - 2.0 * CARD_PADDING_X;
-        let beside = inner - HEATMAP_SIDE_GAP - KPI_MIN_WIDTH;
-        let viewport = if beside >= 280.0 {
-            beside.min(HEATMAP_VIEWPORT_MAX)
-        } else {
-            inner
-        };
+        let viewport = (width - 2.0 * CARD_PADDING_X).min(HEATMAP_VIEWPORT_MAX);
         row()
             .w(viewport)
             .min_w(0.0)
@@ -700,7 +721,7 @@ impl State {
         let millis = hovered.map_or(self.stats.millis_today, |day| day.millis);
         col()
             .gap(20.0)
-            .min_w(170.0)
+            .min_w(KPI_MIN_WIDTH)
             .pt(22.0)
             .child(metric(
                 "stats-kpi-streak",
@@ -780,7 +801,11 @@ impl State {
             "stats-card-forecast",
             "Forecast",
             Some(subtitle),
-            Some(if compact { legend } else { legend.mt(-11.0) }),
+            Some(if width - 2.0 * CARD_PADDING_X < FORECAST_HEADER_FIT {
+                legend
+            } else {
+                legend.mt(4.5)
+            }),
         )
         .child(bars)
     }
@@ -845,18 +870,34 @@ fn set_hover(state: &mut AppState, day: i64, inside: bool) {
     }
 }
 
+fn line_height(size: f32) -> f32 {
+    match size {
+        11.0 => 14.0,
+        12.0 => 15.0,
+        13.0 => 16.0,
+        14.0 => 17.0,
+        18.0 => 21.0,
+        28.0 => 34.0,
+        _ => size * 1.25,
+    }
+}
+
 fn label(value: impl Into<String>, size: f32, ink: rune::Color) -> El {
-    text(value).font(TextStyle::new(size, 400.0)).color(ink)
+    text(value)
+        .font(TextStyle::new(size, 400.0).lh(line_height(size)))
+        .color(ink)
 }
 
 fn strong(value: impl Into<String>, size: f32, ink: rune::Color) -> El {
-    text(value).font(TextStyle::new(size, 700.0)).color(ink)
+    text(value)
+        .font(TextStyle::new(size, 700.0).lh(line_height(size)))
+        .color(ink)
 }
 
 fn header(colors: Palette) -> El {
     col().key("stats-page-title").child(
         text("Statistics")
-            .font(TextStyle::new(28.0, 700.0).tracking(-0.28))
+            .font(TextStyle::new(28.0, 700.0).lh(34.0).tracking(-0.28))
             .color(colors.text),
     )
 }
@@ -874,7 +915,7 @@ fn card(
 ) -> El {
     let mut heading = col().gap(6.0).child(
         text(title)
-            .font(TextStyle::new(18.0, 600.0))
+            .font(TextStyle::new(18.0, 600.0).lh(21.0))
             .color(colors.text),
     );
     if let Some(subtitle_text) = subtitle {
@@ -885,7 +926,7 @@ fn card(
         .gap(16.0)
         .flex_wrap()
         .justify_between()
-        .items_center()
+        .items_start()
         .mb(20.0)
         .child(heading);
     if let Some(side_element) = side {
@@ -937,13 +978,13 @@ fn error_state(state: &AppState, error: &str) -> El {
         .gap(SPACE_GROUP)
         .child(
             text("Could not load review history")
-                .font(TextStyle::new(14.0, 600.0))
+                .font(TextStyle::new(14.0, 600.0).lh(17.0))
                 .color(colors.red),
         )
         .child(
             text(error)
                 .max_lines(3)
-                .font(TextStyle::new(12.0, 400.0))
+                .font(TextStyle::new(12.0, 400.0).lh(15.0))
                 .color(colors.subtext),
         )
         .child(
@@ -1050,19 +1091,20 @@ fn forecast_bar(
     let name = weekday(day.day, collection_start);
     col()
         .grow(1.0)
-        .min_w(0.0)
         .items_center()
         .justify_end()
         .gap(6.0)
         .child(
             text(forecast_value_label(count, bar_width))
-                .font(TextStyle::new(text_size, 500.0))
+                .font(
+                    TextStyle::new(text_size, 500.0).lh(line_height(text_size)),
+                )
                 .color(colors.text),
         )
         .child(
             el().key(format!("stats-forecast-bar-{index}"))
-                .w(FORECAST_BAR_WIDTH)
-                .max_w(bar_width)
+                .w_full()
+                .max_w(FORECAST_BAR_WIDTH)
                 .h(bar_height(value, peak))
                 .radius(8.0)
                 .fill(bar_hue(value, future, colors)),

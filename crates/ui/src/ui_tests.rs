@@ -1401,7 +1401,7 @@ fn statistics_phone_layout_scrolls_the_heatmap_and_keeps_full_weekdays()
         assert_close(card.rect[2], 358.0, &format!("{key} width"));
     }
     let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
-    assert_close(viewport.rect[2], 302.0, "heatmap viewport width");
+    assert_close(viewport.rect[2], 300.0, "heatmap viewport width");
     assert!(viewport.scroll_axes[0], "heatmap scrolls horizontally");
     let grid = stats_element(&f.rt, "statistics-heatmap-grid");
     assert_close(grid.rect[2], 810.0, "heatmap grid width");
