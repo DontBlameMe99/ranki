@@ -985,6 +985,50 @@ params![stamp.modified, stamp.scm, json],
         search::build(&tokens, &decks, &models, today, learn_cutoff)
     }
 
+    /// Chooses the smallest source that satisfies a card-id search.
+    fn card_source(
+        &self,
+        search: &search::SearchQuery,
+    ) -> Result<&'static str, StoreError> {
+        match search.source {
+            search::SearchSource::Notes => {
+                Ok("cards c JOIN notes n ON n.id = c.nid")
+            }
+            search::SearchSource::Deck if self.deck_is_broad(search)? => {
+                Ok("cards c NOT INDEXED")
+            }
+            search::SearchSource::Deck | search::SearchSource::Cards => {
+                Ok("cards c")
+            }
+        }
+    }
+
+    /// A broad deck filter is cheaper as a rowid scan than as an index lookup
+    /// followed by a sort. Counts are exact and use the deck index.
+    fn deck_is_broad(
+        &self,
+        search: &search::SearchQuery,
+    ) -> Result<bool, StoreError> {
+        let total = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM cards", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(backend)?;
+        if total == 0 {
+            return Ok(false);
+        }
+        let sql =
+            format!("SELECT COUNT(*) FROM cards c WHERE {}", search.clause);
+        let matched = self
+            .conn
+            .query_row(&sql, params_from_iter(search.params.clone()), |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(backend)?;
+        Ok(matched.saturating_mul(2) >= total)
+    }
+
     /// Returns up to `limit` matching card ids starting at `offset`.
     ///
     /// # Errors
@@ -1005,9 +1049,9 @@ params![stamp.modified, stamp.scm, json],
         let offset_value =
             i64::try_from(offset).map_err(|_| invalid("offset too large"))?;
         let search = self.search_query_timed(query)?;
+        let source = self.card_source(&search)?;
         let sql = format!(
-            "SELECT c.id FROM cards c JOIN notes n ON n.id = c.nid WHERE {} \
-             ORDER BY c.id LIMIT ? OFFSET ?",
+            "SELECT c.id FROM {source} WHERE {} ORDER BY c.id LIMIT ? OFFSET ?",
             search.clause
         );
         let mut parameters = search.params;
@@ -1436,8 +1480,9 @@ impl Store for Collection {
 
     fn find_cards(&self, query: &str) -> Result<Vec<Id>, StoreError> {
         let search = self.search_query_timed(query)?;
+        let source = self.card_source(&search)?;
         let sql = format!(
-            "SELECT c.id FROM cards c JOIN notes n ON n.id = c.nid WHERE {} ORDER BY c.id",
+            "SELECT c.id FROM {source} WHERE {} ORDER BY c.id",
             search.clause
         );
         let mut statement = self.conn.prepare(&sql).map_err(backend)?;
@@ -3476,6 +3521,37 @@ mod tests {
 
     use super::Collection;
 
+    #[test]
+    fn card_source_uses_rowid_scan_only_for_broad_deck_filters() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut collection = Collection::create(&path).unwrap();
+        collection
+            .add_note(&NewNote {
+                model_id: 1,
+                deck_id: 1,
+                fields: vec![String::from("front"), String::from("back")],
+                tags: Vec::new(),
+            })
+            .unwrap();
+
+        let deck = collection.search_query_timed("deck:Default").unwrap();
+        assert_eq!(
+            collection.card_source(&deck).unwrap(),
+            "cards c NOT INDEXED"
+        );
+        let due = collection.search_query_timed("is:due").unwrap();
+        assert_eq!(collection.card_source(&due).unwrap(), "cards c");
+        let mixed = collection
+            .search_query_timed("deck:Default is:due")
+            .unwrap();
+        assert_eq!(collection.card_source(&mixed).unwrap(), "cards c");
+        let field = collection.search_query_timed("front").unwrap();
+        assert_eq!(
+            collection.card_source(&field).unwrap(),
+            "cards c JOIN notes n ON n.id = c.nid"
+        );
+    }
     #[test]
     fn review_history_returns_logs_in_card_order() {
         let directory = tempfile::tempdir().unwrap();

@@ -775,6 +775,138 @@ fn find_cards_matches_deck_tag_and_model() {
 }
 
 #[test]
+fn find_cards_mixes_card_only_deck_and_state_filters_in_id_order() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let parent = store.create_deck("Study").expect("parent");
+    let child = store.create_deck("Study::Child").expect("child");
+    let other = store.create_deck("Other").expect("other");
+
+    let mut tagged = note(&["first", "answer"], &["keep"]);
+    tagged.deck_id = parent.id;
+    let tagged_ids = store.add_note(&tagged).expect("tagged note");
+    let mut nested = note(&["second", "answer"], &[]);
+    nested.deck_id = child.id;
+    let nested_ids = store.add_note(&nested).expect("child note");
+    let mut unrelated = note(&["third", "answer"], &[]);
+    unrelated.deck_id = other.id;
+    let unrelated_ids = store.add_note(&unrelated).expect("other note");
+
+    let conn = Connection::open(&path).expect("write connection");
+    conn.execute(
+        "UPDATE cards SET type = 2, queue = 2, due = 0 WHERE id = ?1",
+        [tagged_ids[0]],
+    )
+    .expect("mark review");
+    drop(conn);
+
+    let mut study = tagged_ids.clone();
+    study.extend(nested_ids.iter().copied());
+    study.sort_unstable();
+    assert_eq!(store.find_cards("deck:Study").expect("deck"), study);
+    assert_eq!(
+        store.find_cards("deck:Study is:new").expect("new"),
+        nested_ids
+    );
+    assert_eq!(
+        store.find_cards("deck:Study is:review").expect("review"),
+        tagged_ids
+    );
+    assert_eq!(
+        store.find_cards("deck:Study tag:keep").expect("tag"),
+        tagged_ids
+    );
+    assert_eq!(
+        store.find_cards("deck:Study note:Basic").expect("model"),
+        study
+    );
+    assert_eq!(
+        store.find_cards("deck:Study second").expect("field"),
+        nested_ids
+    );
+    assert_eq!(
+        store.find_cards("deck:Other").expect("other deck"),
+        unrelated_ids
+    );
+}
+
+#[test]
+fn find_cards_page_paginates_card_only_filters_in_id_order() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let deck = store.create_deck("Paged").expect("deck");
+    let mut ids = Vec::new();
+    for index in 0..6 {
+        let mut new_note = note(&[&format!("page {index}"), "answer"], &[]);
+        new_note.deck_id = deck.id;
+        ids.extend(store.add_note(&new_note).expect("add"));
+    }
+    ids.sort_unstable();
+
+    assert_eq!(
+        store
+            .find_cards_page("deck:Paged", 2, 1)
+            .expect("first page"),
+        ids[1..3]
+    );
+    assert_eq!(
+        store
+            .find_cards_page("deck:Paged", 2, 4)
+            .expect("last page"),
+        ids[4..6]
+    );
+    assert_eq!(
+        store
+            .find_cards_page("deck:Paged", 2, 6)
+            .expect("past last page"),
+        Vec::<i64>::new()
+    );
+    assert_eq!(
+        store
+            .find_cards_page("deck:Paged is:new", 2, 2)
+            .expect("mixed page"),
+        ids[2..4]
+    );
+}
+
+#[test]
+fn find_cards_keeps_selective_due_filters_card_only() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let due_ids = store
+        .add_note(&note(&["due", "answer"], &[]))
+        .expect("due note");
+    let new_ids = store
+        .add_note(&note(&["new", "answer"], &[]))
+        .expect("new note");
+    let conn = Connection::open(&path).expect("write connection");
+    conn.execute("UPDATE col SET crt = ?1 WHERE id = 1", [now_secs()])
+        .expect("pin creation day");
+    conn.execute(
+        "UPDATE cards SET type = 2, queue = 2, due = 0 WHERE id = ?1",
+        [due_ids[0]],
+    )
+    .expect("mark due");
+    drop(conn);
+
+    assert_eq!(store.find_cards("is:due").expect("due"), due_ids);
+    assert_eq!(
+        store.find_cards("deck:Default is:due").expect("deck due"),
+        due_ids
+    );
+    assert_eq!(
+        store.find_cards("deck:Default is:new").expect("deck new"),
+        new_ids
+    );
+    assert_eq!(
+        store
+            .find_cards("deck:Default tag:missing")
+            .expect("tag filter"),
+        [] as [i64; 0]
+    );
+}
+
+#[test]
 fn find_cards_does_not_interpret_sql_injection() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
