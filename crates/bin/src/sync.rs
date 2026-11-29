@@ -718,23 +718,25 @@ mod tests {
             username: Some(String::from("cli-user")),
             hkey_file: Some(key_path),
         };
+        let password = String::from("secret");
         let env = SyncEnv {
             username: Some(String::from("env-user")),
-            password: Some(String::from("secret")),
+            password: Some(password.clone()),
             hkey: Some(String::from("env-hkey")),
         };
         let auth = super::load_auth_with(&settings, &env, &cli, None).unwrap();
         assert_eq!(auth.host_key.as_deref(), Some("cli-hkey"));
-        assert_eq!(auth.login, Some(Credentials::new("cli-user", "secret")));
+        assert_eq!(auth.login, Some(Credentials::new("cli-user", password)));
     }
 
     #[test]
     fn environment_beats_config() {
         let mut settings = settings(Path::new("/tmp/ranki-env"));
         settings.sync.username = Some(String::from("config-user"));
+        let password = String::from("secret");
         let env = SyncEnv {
             username: Some(String::from("env-user")),
-            password: Some(String::from("secret")),
+            password: Some(password.clone()),
             hkey: Some(String::from("env-hkey")),
         };
         let auth = super::load_auth_with(
@@ -745,7 +747,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(auth.host_key.as_deref(), Some("env-hkey"));
-        assert_eq!(auth.login, Some(Credentials::new("env-user", "secret")));
+        assert_eq!(auth.login, Some(Credentials::new("env-user", password)));
     }
 
     #[test]
