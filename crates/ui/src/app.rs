@@ -1085,6 +1085,7 @@ pub const SCENES: &[Scene] = &[
     ("question", scene_question),
     ("answer", scene_answer),
     ("add", scene_add),
+    ("add-occlusion", scene_add_occlusion),
     ("statistics", scene_statistics),
     ("settings", scene_settings),
     ("help", scene_help),
@@ -1157,8 +1158,15 @@ fn scene_add(state: &mut State) {
     state.view = View::AddCard;
     select_first_deck(state);
     add_card::refresh(state);
+    add_card::seed_cloze_scene(state);
 }
 
+fn scene_add_occlusion(state: &mut State) {
+    state.view = View::AddCard;
+    select_first_deck(state);
+    add_card::refresh(state);
+    add_card::seed_occlusion_scene(state);
+}
 const fn scene_statistics(state: &mut State) {
     state.view = View::Statistics;
     state.pending_scene = Some(PendingScene::Statistics);

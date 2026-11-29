@@ -2,14 +2,17 @@
 
 mod actions;
 mod occlusion;
+mod scene_image;
+mod style;
 mod widgets;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fs};
 
-use ranki_model::{Id, NoteModel, StockModelKind};
-use rune::{
-    Cx, El, KeyEvent, TextEdit, Tx, col, el, row, text, tok::TextStyle,
+use ranki_model::{
+    Id, NoteModel, StockModelKind,
+    occlusion::{MaskShape, NormalizedRect, OcclusionMask},
 };
+use rune::{Cx, El, KeyEvent, TextCase, TextEdit, Tx, col, el, row, text};
 use rune_kit as kit;
 
 use crate::{
@@ -18,6 +21,7 @@ use crate::{
     theme,
 };
 
+use self::style as s;
 use self::{
     actions::{
         add_shortcuts, discard, reset_fields, save_note, update_preview,
@@ -25,10 +29,12 @@ use self::{
     },
     occlusion::{ColorTarget, Occlusion, occlusion_editor},
     widgets::{
-        color_popup, deck_button, deck_popup, field_box, footer, model_tabs,
+        color_popup, deck_button, deck_popup, field_box, footer, note_cards,
         note_tabs, preview_panel, tag_popup, tags_group,
     },
 };
+
+const SCENE_IMAGE: &str = "memory-hierarchy.png";
 
 /// State owned by the add/edit card form.
 #[expect(
@@ -38,8 +44,6 @@ use self::{
 pub struct State {
     pub deck_id: Option<Id>,
     pub model_index: usize,
-    note_tab_rects: Vec<[f32; 4]>,
-    note_tab_origin: [f32; 2],
     fields: Vec<TextEdit>,
     fallback_field: TextEdit,
     tags: TextEdit,
@@ -74,8 +78,6 @@ impl State {
         Self {
             deck_id: None,
             model_index: 0,
-            note_tab_rects: Vec::new(),
-            note_tab_origin: [0.0; 2],
             fields: Vec::new(),
             fallback_field: TextEdit::default(),
             tags: TextEdit::default(),
@@ -110,12 +112,23 @@ impl State {
         let colors = state.colors();
         let style = theme::Style::new(colors, theme);
         let kit = state.kit();
-        let pill_spring =
-            theme::SPRING.with_duration(theme::SPRING.duration * 0.5);
         let add = &state.add;
         let model = state.models.get(add.model_index);
         let occlusion_mode = model.is_some_and(NoteModel::is_image_occlusion);
-        let wide = !theme::is_mobile_width(state.width) && state.width >= 900.0;
+        let mobile = theme::is_mobile_width(state.width);
+        let nav_width = theme::nav_width(
+            state
+                .nav
+                .width
+                .or(state.options.ui_state.nav_width)
+                .unwrap_or(theme::NAV_WIDTH),
+        );
+        let content_width = if mobile {
+            state.width - 2.0 * s::NARROW_X
+        } else {
+            theme::page_width(state.width, nav_width)
+        };
+        let wide = !mobile && content_width >= s::NARROW_WIDTH;
         let tabs = note_tabs(&state.models);
         let title = add
             .edit
@@ -133,119 +146,142 @@ impl State {
                 }
             });
 
+        let header = row()
+            .key("add-header")
+            .w_full()
+            .items_center()
+            .gap(s::HEADER_GAP)
+            .justify_between()
+            .flex_wrap()
+            .child(text(title).font(s::title()).color(colors.text))
+            .child(deck_button(state, &kit));
+
+        let mut page = col()
+            .key("add-page")
+            .w_full()
+            .max_w(s::PAGE_MAX_WIDTH)
+            .gap(s::PAGE_GAP)
+            .child(header);
+        if let Some(error) = add.errors.get("deck") {
+            page = page.child(validation(error, colors));
+        }
+        if let Some(error) = add.errors.get("model") {
+            page = page.child(validation(error, colors));
+        }
+        page = page.child(
+            col()
+                .w_full()
+                .gap(s::SECTION_GAP)
+                .child(
+                    text("Card type")
+                        .font(s::section())
+                        .text_case(TextCase::Uppercase)
+                        .color(colors.subtext),
+                )
+                .child(note_cards(state, &kit, &tabs, content_width)),
+        );
+
+        if occlusion_mode {
+            let lower_width = (content_width - s::LOWER_GAP) / 2.0;
+            let field_width = if wide { lower_width } else { content_width };
+            let mut header = col().w(field_width).gap(s::LOWER_GAP);
+            let mut extra = col().w(field_width).gap(s::LOWER_GAP);
+            for (index, field_name) in state
+                .models
+                .get(add.model_index)
+                .map(|model| model.fields.clone())
+                .unwrap_or_default()
+                .into_iter()
+                .enumerate()
+                .filter(|(index, _)| *index == 2 || *index == 3)
+            {
+                let box_el = field_box(state, &kit, colors, index, &field_name);
+                if index == 2 {
+                    header = header.child(box_el);
+                } else {
+                    extra = extra.child(box_el);
+                }
+            }
+            header = header.child(tags_group(state, &kit, colors));
+            if let Some(error) = add.errors.get("fields") {
+                extra = extra.child(validation(error, colors));
+            }
+            let lower = if wide {
+                el().key("add-occlusion-lower")
+                    .w_full()
+                    .equal_columns(2)
+                    .gap(s::LOWER_GAP)
+                    .items_start()
+                    .child(header.grid_cell(0))
+                    .child(extra.grid_cell(1))
+            } else {
+                col().w_full().gap(s::LOWER_GAP).child(header).child(extra)
+            };
+            let editor = occlusion_editor(state, &kit, style, colors);
+            page = page.child(editor).child(lower);
+        } else {
+            let mut fields = col().w_full().min_w(0.0).gap(s::LOWER_GAP);
+            for (index, field_name) in state
+                .models
+                .get(add.model_index)
+                .map(|model| model.fields.clone())
+                .unwrap_or_default()
+                .into_iter()
+                .enumerate()
+            {
+                fields = fields.child(field_box(
+                    state,
+                    &kit,
+                    colors,
+                    index,
+                    &field_name,
+                ));
+            }
+            if let Some(error) = add.errors.get("fields") {
+                fields = fields.child(validation(error, colors));
+            }
+            let editor = col()
+                .key("add-form-column")
+                .gap(s::LOWER_GAP)
+                .child(fields)
+                .child(tags_group(state, &kit, colors));
+            let body = if wide {
+                row()
+                    .w_full()
+                    .gap(s::PAGE_GAP)
+                    .items_start()
+                    .child(editor.w(content_width - s::PREVIEW_W - s::PAGE_GAP))
+                    .child(preview_panel(state, colors).w(s::PREVIEW_W))
+            } else {
+                col()
+                    .w_full()
+                    .gap(s::PAGE_GAP)
+                    .child(editor.w_full())
+                    .child(preview_panel(state, colors).w_full())
+            };
+            page = page.child(body);
+        }
+
         col()
             .key("add-scroll")
             .w_full()
             .h_full()
+            .fill(colors.mantle)
             .min_h(0.0)
             .scroll(rune::ScrollSpec::default())
-            .px(theme::PAGE_X)
-            .pt(if theme::is_mobile_width(state.width) {
-                theme::SPACE_GUTTER + 2.0 * theme::SPACE_SECTION
+            .px(if mobile { s::NARROW_X } else { s::PAGE_X })
+            .pt(if mobile { s::NARROW_TOP } else { s::PAGE_TOP })
+            .pb(if mobile {
+                s::NARROW_BOTTOM
             } else {
-                theme::SPACE_GUTTER + theme::SPACE_SECTION
+                s::PAGE_BOTTOM
             })
             .on_key_preview(
                 |s: &mut AppState, event: &KeyEvent, tx: &mut Tx| {
                     add_shortcuts(s, event, tx)
                 },
             )
-            .child(
-                col()
-                    .w_full()
-                    .max_w(theme::ADD_CONTENT_WIDTH)
-                    .instant_changes()
-                    .child(
-                        text(title)
-                            .font(TextStyle::new(28.0, 700.0))
-                            .color(colors.text),
-                    )
-                    .child(el().h(theme::SPACE_BLOCK))
-                    .child(if theme::is_mobile_width(state.width) {
-                        col()
-                            .w_full()
-                            .gap(theme::SPACE_GROUP)
-                            .child(deck_button(state, &kit))
-                            .child(model_tabs(state, &tabs, pill_spring))
-                    } else {
-                        row()
-                            .w_full()
-                            .gap(theme::SPACE_BLOCK)
-                            .items_center()
-                            .child(deck_button(state, &kit))
-                            .child(model_tabs(state, &tabs, pill_spring))
-                    })
-                    .children(
-                        add.errors
-                            .get("deck")
-                            .map(|error| validation(error, colors)),
-                    )
-                    .children(
-                        add.errors
-                            .get("model")
-                            .map(|error| validation(error, colors)),
-                    )
-                    .child({
-                        let mut form = if wide && !occlusion_mode {
-                            row().w_full().gap(theme::ADD_GAP).items_start()
-                        } else {
-                            col().w_full().gap(theme::ADD_GAP)
-                        };
-                        let mut fields =
-                            col().w_full().min_w(0.0).gap(theme::SPACE_BLOCK);
-                        if occlusion_mode {
-                            fields = fields.child(occlusion_editor(
-                                state, &kit, style, colors,
-                            ));
-                        }
-                        for (index, field_name) in state
-                            .models
-                            .get(add.model_index)
-                            .map(|model| model.fields.clone())
-                            .unwrap_or_default()
-                            .into_iter()
-                            .enumerate()
-                            .filter(|(index, _)| !occlusion_mode || *index >= 2)
-                        {
-                            fields = fields.child(field_box(
-                                state,
-                                &kit,
-                                colors,
-                                index,
-                                &field_name,
-                            ));
-                        }
-                        if let Some(error) = add.errors.get("fields") {
-                            fields = fields.child(validation(error, colors));
-                        }
-                        let editor = if wide && !occlusion_mode {
-                            col()
-                                .key("add-form-column")
-                                .w(theme::ADD_FORM_WIDTH - 150.0)
-                                .gap(theme::SPACE_BLOCK)
-                        } else {
-                            col()
-                                .key("add-form-column")
-                                .w_full()
-                                .gap(theme::SPACE_BLOCK)
-                        }
-                        .child(fields)
-                        .child(tags_group(state, &kit, colors));
-                        form = form.child(editor);
-                        if wide && !occlusion_mode {
-                            form = form.child(
-                                preview_panel(state, colors)
-                                    .w(theme::PREVIEW_WIDTH),
-                            );
-                        } else {
-                            form = form.child(preview_panel(state, colors));
-                        }
-                        el().mt(theme::SPACE_SECTION)
-                            .instant_changes()
-                            .child(form)
-                    })
-                    .child(footer(state, style, colors, add.edit.is_some())),
-            )
+            .child(page.child(footer(state, style, colors, add.edit.is_some())))
     }
 
     /// Deck picker and color picker surfaces.
@@ -360,6 +396,88 @@ fn refresh_with(state: &mut AppState, select_first: bool) {
     reset_fields(state);
     update_preview(state);
     focus_first_field(state);
+}
+
+/// Seeds the cloze example used by the reference artboard and headless scene.
+pub fn seed_cloze_scene(state: &mut AppState) {
+    if let Some((index, _)) =
+        state.models.iter().enumerate().find(|(_, model)| {
+            StockModelKind::of(model) == Some(StockModelKind::Cloze)
+        })
+    {
+        state.add.model_index = index;
+    }
+    if let Some(deck) = state
+        .decks
+        .iter()
+        .find(|deck| deck.name.contains("spanish"))
+    {
+        state.add.deck_id = Some(deck.id);
+    }
+    if let Some(field) = state.add.fields.first_mut() {
+        field.replace_text(
+            "In Spanish, 3 is written {{c1::tres}} and 4 is written {{c2::cuatro}}."
+                .to_owned(),
+        );
+    }
+    state.add.tag_chips = vec!["numbers".to_owned()];
+    update_preview(state);
+}
+
+/// Seeds the image-occlusion example used by the reference artboard.
+pub fn seed_occlusion_scene(state: &mut AppState) {
+    if let Some((index, _)) =
+        state.models.iter().enumerate().find(|(_, model)| {
+            StockModelKind::of(model) == Some(StockModelKind::ImageOcclusion)
+        })
+    {
+        state.add.model_index = index;
+    }
+    if let Some(deck) = state
+        .decks
+        .iter()
+        .find(|deck| deck.name.ends_with("electrical_engineering"))
+    {
+        let id = deck.id;
+        state.selected = Some(id);
+        state.add.deck_id = Some(id);
+    }
+    reset_fields(state);
+    if let Some(field) = state.add.fields.get_mut(2) {
+        field.replace_text("Shown above the image on every card".to_owned());
+    }
+    if let Some(field) = state.add.fields.get_mut(3) {
+        field.replace_text("Notes shown after the answer".to_owned());
+    }
+    let media_dir = &state.options.paths.media_dir;
+    if let Err(error) = fs::create_dir_all(media_dir) {
+        eprintln!("ranki: cannot create media directory: {error}");
+    } else {
+        let path = media_dir.join(SCENE_IMAGE);
+        if !path.exists()
+            && let Err(error) = fs::write(&path, scene_image::BYTES)
+        {
+            eprintln!("ranki: cannot seed scene image: {error}");
+        }
+    }
+    let occlusion = &mut state.add.occlusion;
+    occlusion.image = Some(SCENE_IMAGE.to_owned());
+    occlusion.image_size = Some((720.0, 340.0));
+    occlusion.masks = [223.0, 393.0, 563.0]
+        .into_iter()
+        .map(|x| OcclusionMask {
+            shape: MaskShape::Rect,
+            rect: NormalizedRect {
+                left: x / 720.0,
+                top: 236.0 / 340.0,
+                width: 104.0 / 720.0,
+                height: 36.0 / 340.0,
+            },
+        })
+        .collect();
+    occlusion.selected = Some(1);
+    state.add.tag_chips = vec!["hardware".to_owned()];
+    update_preview(state);
 }
 /// Loads an existing note into the add/edit form.
 #[expect(

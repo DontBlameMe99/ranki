@@ -1102,7 +1102,11 @@ params![stamp.modified, stamp.scm, json],
                     .map_err(|_| invalid("card ordinal out of range"))?,
             );
         }
-        if expected != stored {
+        if !model.is_cloze()
+            && expected.iter().all(|ordinal| stored.contains(ordinal))
+        {
+            // Legacy rows for guarded templates stay valid during edits.
+        } else if expected != stored {
             return Err(invalid("editing would change the card set"));
         }
         drop(statement);

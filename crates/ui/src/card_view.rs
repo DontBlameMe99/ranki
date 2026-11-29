@@ -1362,7 +1362,7 @@ mod tests {
             Side::Question,
             Path::new(""),
         );
-        assert!(rendered.text.contains("[...]"), "cloze must be masked");
+        assert!(rendered.text.contains("[…]"), "cloze must be masked");
         assert!(
             rendered
                 .blocks

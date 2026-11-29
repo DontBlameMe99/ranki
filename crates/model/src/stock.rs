@@ -8,6 +8,10 @@ use crate::NoteModel;
 pub const ORIGINAL_STOCK_KIND_BASIC: i32 = 1;
 /// Anki's `originalStockKind` value for Basic (and reversed card).
 pub const ORIGINAL_STOCK_KIND_BASIC_AND_REVERSED: i32 = 2;
+/// Anki's `originalStockKind` value for Basic (optional reversed card).
+pub const ORIGINAL_STOCK_KIND_BASIC_OPTIONAL_REVERSED: i32 = 3;
+/// Anki's `originalStockKind` value for Basic (type in the answer).
+pub const ORIGINAL_STOCK_KIND_BASIC_TYPING: i32 = 4;
 /// Anki's `originalStockKind` value for Cloze.
 pub const ORIGINAL_STOCK_KIND_CLOZE: i32 = 5;
 /// Anki's `originalStockKind` value for Image Occlusion.
@@ -24,15 +28,19 @@ const IMAGE_OCCLUSION_AFMT: &str = "{{#Header}}<div>{{Header}}</div>{{/Header}}\
 pub enum StockModelKind {
     Basic,
     BasicAndReversed,
+    BasicOptionalReversed,
+    BasicTyping,
     Cloze,
     ImageOcclusion,
 }
 
 impl StockModelKind {
     /// Every stock type, in Anki's new-collection order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::Basic,
         Self::BasicAndReversed,
+        Self::BasicOptionalReversed,
+        Self::BasicTyping,
         Self::Cloze,
         Self::ImageOcclusion,
     ];
@@ -43,6 +51,8 @@ impl StockModelKind {
         match self {
             Self::Basic => "Basic",
             Self::BasicAndReversed => "Basic (and reversed card)",
+            Self::BasicOptionalReversed => "Basic (optional reversed card)",
+            Self::BasicTyping => "Basic (type in the answer)",
             Self::Cloze => "Cloze",
             Self::ImageOcclusion => "Image Occlusion",
         }
@@ -64,6 +74,10 @@ impl StockModelKind {
             Some(ORIGINAL_STOCK_KIND_BASIC_AND_REVERSED) => {
                 Some(Self::BasicAndReversed)
             }
+            Some(ORIGINAL_STOCK_KIND_BASIC_OPTIONAL_REVERSED) => {
+                Some(Self::BasicOptionalReversed)
+            }
+            Some(ORIGINAL_STOCK_KIND_BASIC_TYPING) => Some(Self::BasicTyping),
             Some(ORIGINAL_STOCK_KIND_CLOZE) => Some(Self::Cloze),
             Some(ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION) => {
                 Some(Self::ImageOcclusion)
@@ -78,6 +92,8 @@ impl StockModelKind {
         match self {
             Self::Basic => basic(),
             Self::BasicAndReversed => basic_and_reversed(),
+            Self::BasicOptionalReversed => basic_optional_reversed(),
+            Self::BasicTyping => basic_typing(),
             Self::Cloze => cloze(),
             Self::ImageOcclusion => image_occlusion(),
         }
@@ -136,6 +152,37 @@ fn basic_and_reversed() -> NoteModel {
     ));
     reversed.template_ordinals.push(1);
     reversed
+}
+
+fn basic_optional_reversed() -> NoteModel {
+    let mut model = basic();
+    model.name = String::from("Basic (optional reversed card)");
+    model.original_stock_kind =
+        Some(ORIGINAL_STOCK_KIND_BASIC_OPTIONAL_REVERSED);
+    model.fields.push(String::from("Add Reverse"));
+    model.field_tags.push(None);
+    model.templates.push(template(
+        1,
+        "Card 2",
+        "{{#Add Reverse}}{{Back}}{{/Add Reverse}}",
+        "{{FrontSide}}\n\n<hr id=answer>\n\n{{Front}}",
+    ));
+    model.template_ordinals.push(1);
+    model
+}
+
+fn basic_typing() -> NoteModel {
+    let mut model = basic();
+    model.name = String::from("Basic (type in the answer)");
+    model.original_stock_kind = Some(ORIGINAL_STOCK_KIND_BASIC_TYPING);
+    model.templates.clear();
+    model.templates.push(template(
+        0,
+        "Card 1",
+        "{{Front}}\n\n{{type:Back}}",
+        "{{FrontSide}}\n\n<hr id=answer>\n\n{{type:Back}}",
+    ));
+    model
 }
 
 fn cloze() -> NoteModel {
@@ -198,15 +245,18 @@ pub fn stock_models() -> Vec<NoteModel> {
 
 #[cfg(test)]
 mod tests {
-    use super::ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION;
     use super::StockModelKind;
     use super::stock_models;
+    use super::{
+        ORIGINAL_STOCK_KIND_BASIC_OPTIONAL_REVERSED,
+        ORIGINAL_STOCK_KIND_BASIC_TYPING, ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION,
+    };
     use crate::NoteKind;
 
     #[test]
     fn stock_models_match_anki_templates_and_ordinals() {
         let models = stock_models();
-        assert_eq!(models.len(), 4);
+        assert_eq!(models.len(), 6);
         assert_eq!(models[0].templates.len(), 1);
         assert_eq!(models[1].templates.len(), 2);
         assert_eq!(
@@ -217,17 +267,64 @@ mod tests {
                 .collect::<Vec<_>>(),
             [0, 1]
         );
-        assert_eq!(models[2].kind, NoteKind::Cloze);
-        assert_eq!(models[2].field_tags, [Some(0), Some(1)]);
+        assert_eq!(models[2].fields, ["Front", "Back", "Add Reverse"]);
+        assert_eq!(models[2].templates.len(), 2);
+        assert_eq!(models[2].template_ordinals, [0, 1]);
+        assert_eq!(
+            models[2].original_stock_kind,
+            Some(ORIGINAL_STOCK_KIND_BASIC_OPTIONAL_REVERSED)
+        );
+        assert!(
+            models[2].templates[1]
+                .question_format
+                .contains("{{#Add Reverse}}")
+        );
+        assert!(models[2].templates[1].answer_format.contains("{{Front}}"));
+        assert_eq!(models[3].fields, ["Front", "Back"]);
         assert_eq!(
             models[3].original_stock_kind,
-            Some(ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION)
+            Some(ORIGINAL_STOCK_KIND_BASIC_TYPING)
         );
-        assert_eq!(models[3].field_tags.len(), 5);
         assert!(
             models[3].templates[0]
+                .answer_format
+                .contains("{{type:Back}}")
+        );
+        assert_eq!(models[4].kind, NoteKind::Cloze);
+        assert_eq!(models[4].field_tags, [Some(0), Some(1)]);
+        assert_eq!(
+            models[5].original_stock_kind,
+            Some(ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION)
+        );
+        assert_eq!(models[5].field_tags.len(), 5);
+        assert!(
+            models[5].templates[0]
                 .question_format
                 .contains("{{cloze:Occlusion}}")
+        );
+    }
+
+    #[test]
+    fn optional_reversed_needs_the_add_reverse_field() {
+        let model = StockModelKind::BasicOptionalReversed.definition();
+        let plain = ["Front".to_owned(), "Back".to_owned(), String::new()];
+        let reversed =
+            ["Front".to_owned(), "Back".to_owned(), "yes".to_owned()];
+        assert_eq!(model.card_ordinals(&plain), [0]);
+        assert_eq!(model.card_ordinals(&reversed), [0, 1]);
+    }
+
+    #[test]
+    fn partial_conditional_does_not_suppress_a_card() {
+        let mut model = StockModelKind::Basic.definition();
+        model.fields = vec!["Front".to_owned(), "Hint".to_owned()];
+        if let Some(template) = model.templates.first_mut() {
+            template.question_format =
+                "{{Front}}{{#Hint}}{{Hint}}{{/Hint}}".to_owned();
+        }
+        assert_eq!(
+            model.card_ordinals(&["Question".to_owned(), String::new()]),
+            [0]
         );
     }
 

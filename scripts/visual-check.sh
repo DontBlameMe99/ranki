@@ -28,12 +28,13 @@ seed() {
   env XDG_CONFIG_HOME="$config" XDG_DATA_HOME="$data" "$bin" --no-sync "$@"
 }
 
-seed deck-create 'Visual Deck' >/dev/null
-deck_id="$(seed decks | awk -F '\t' '$2 == "Visual Deck" {print $1}')"
+seed deck-create 'rbbk::spanish' >/dev/null
+deck_id="$(seed decks | awk -F '\t' '$2 == "rbbk::spanish" {print $1}')"
 seed add-note --model Basic --deck "$deck_id" \
   --field 'Question?' --field 'Answer!' >/dev/null
 seed add-note --model Cloze --deck "$deck_id" \
   --field 'The {{c1::capital}} is Paris.' --field 'Remember it' >/dev/null
+seed deck-create 'rbbk::electrical_engineering' >/dev/null
 [[ -f "$data/ranki/collection.anki2" ]]
 
 snap() {
@@ -45,10 +46,10 @@ snap() {
     --theme dark --settle --scene "$scene" >"$dir/$name.log" 2>&1
 }
 
-for scene in decks browse question answer add statistics settings deck-options help toast confirm; do
+for scene in decks browse question answer add add-occlusion statistics settings deck-options help toast confirm; do
   snap "$scene" 1280x800 "$scene"
 done
-for scene in decks browse question answer add statistics settings deck-options toast; do
+for scene in decks browse question answer add add-occlusion statistics settings deck-options toast; do
   snap "phone-$scene" 390x844 "$scene"
 done
 

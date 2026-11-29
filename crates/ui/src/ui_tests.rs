@@ -13,7 +13,7 @@ use ranki_model::{
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::{
-    Options, SettingsSaver, ThemeChoice,
+    Options, SettingsSaver, ThemeChoice, add_card,
     app::{
         self, Confirmation, Launch, State, UiAction, View, dispatch,
         display_answer_key,
@@ -1633,6 +1633,260 @@ fn statistics_large_totals_are_grouped_in_subtitles() -> Result<(), String> {
             .iter()
             .any(|text| text == "168 days, 41,148 reviews, max 41,148/day"),
         "activity subtitle groups thousands, got {activity_texts:?}"
+    );
+    Ok(())
+}
+
+fn color_near(actual: rune::Color, expected: rune::Color) -> bool {
+    (actual.r - expected.r).abs() < 0.01
+        && (actual.g - expected.g).abs() < 0.01
+        && (actual.b - expected.b).abs() < 0.01
+        && (actual.a - expected.a).abs() < 0.01
+}
+
+fn element_by_key(rt: &Rt, key: &str) -> Result<rune::ElementInfo, String> {
+    rt.elements()
+        .into_iter()
+        .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+        .ok_or_else(|| format!("no element with key {key}"))
+}
+
+#[derive(Debug, PartialEq)]
+struct ModeStyle {
+    selected: bool,
+    fill: String,
+    border: String,
+    heading: String,
+}
+
+fn mode_style(rt: &Rt, title: &str) -> Result<ModeStyle, String> {
+    let elements = rt.elements();
+    let index = elements
+        .iter()
+        .position(|element| {
+            element.text.as_deref() == Some(title)
+                || element.label.as_deref() == Some(title)
+        })
+        .ok_or_else(|| format!("no mode button titled {title}"))?;
+    let heading = elements
+        .get(index)
+        .ok_or_else(|| format!("no mode button titled {title}"))?;
+    let mut button = heading;
+    let mut parent = heading.parent;
+    while let Some(index) = parent {
+        let Some(candidate) = elements.get(index) else {
+            break;
+        };
+        if candidate.role == "button"
+            || candidate.role == "radio"
+            || (candidate.fill.a > 0.0 && candidate.rect[3] <= 100.0)
+        {
+            button = candidate;
+            break;
+        }
+        parent = candidate.parent;
+    }
+    Ok(ModeStyle {
+        selected: button.item_selected,
+        fill: button.fill.hex(),
+        border: button
+            .border_color
+            .map_or_else(String::new, rune::Color::hex),
+        heading: heading
+            .text_color
+            .map_or_else(String::new, rune::Color::hex),
+    })
+}
+
+#[test]
+fn add_card_shows_five_supported_note_type_cards_in_reference_order()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+
+    let radios: Vec<_> =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| !element.exiting && element.role == "radio")
+            .collect();
+    let labels = [
+        "Basic",
+        "Basic + reversed",
+        "Optional reversed",
+        "Cloze",
+        "Image occlusion",
+    ];
+    assert_eq!(radios.len(), labels.len(), "one card per note type");
+    for (card, label) in radios.iter().zip(labels) {
+        assert_eq!(card.label.as_deref(), Some(label), "note type card order");
+        assert!(
+            card.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("add-model-tab-")),
+            "note type {label} keeps its tab key"
+        );
+        let first_height =
+            radios.first().map(|card| card.rect[3]).unwrap_or_default();
+        assert!(
+            near(card.rect[3], first_height),
+            "{label} card height matches the other cards: {} vs {first_height}",
+            card.rect[3]
+        );
+        assert!(
+            card.rect[3] + 1.0 >= 88.0,
+            "{label} card is at least 88 points tall: {}",
+            card.rect[3]
+        );
+        assert!(near(card.radius, 16.0), "{label} card radius");
+    }
+    Ok(())
+}
+
+#[test]
+fn add_card_geometry_and_styles_match_the_measurements() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+
+    let page = element_by_key(&f.rt, "add-page")?;
+    assert!(near(page.rect[0], 264.0), "page x: {}", page.rect[0]);
+    assert!(near(page.rect[2], 984.0), "page width: {}", page.rect[2]);
+
+    let header = element_by_key(&f.rt, "add-header")?;
+    assert!(near(header.rect[1], 40.0), "header y: {}", header.rect[1]);
+    assert!(
+        near(header.rect[3], 56.0),
+        "header height: {}",
+        header.rect[3]
+    );
+
+    let title =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.text.as_deref() == Some("New card"))
+            .ok_or("no New card title")?;
+    let style = title.text_style.ok_or("no title text style")?;
+    assert!(near(style.size, 28.0), "title size: {}", style.size);
+    assert!(near(style.weight, 700.0), "title weight: {}", style.weight);
+    assert!(
+        (style.tracking + 0.28).abs() < 0.02,
+        "title tracking: {}",
+        style.tracking
+    );
+
+    let preview = element_by_key(&f.rt, "add-preview")?;
+    assert!(
+        near(preview.rect[2], 400.0),
+        "preview width: {}",
+        preview.rect[2]
+    );
+    assert!(near(preview.radius, 20.0), "preview radius");
+    assert!(
+        color_near(preview.fill, theme::mocha().surface0),
+        "preview fill: {}",
+        preview.fill.hex()
+    );
+
+    let save = element_by_key(&f.rt, "add-save")?;
+    assert!(near(save.rect[3], 52.0), "save height: {}", save.rect[3]);
+    assert!(near(save.radius, 14.0), "save radius");
+    assert!(
+        color_near(save.fill, theme::mocha().mauve),
+        "save fill: {}",
+        save.fill.hex()
+    );
+    Ok(())
+}
+
+#[test]
+fn ctrl_shift_c_inserts_a_cloze_marker_into_the_focused_field()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_label(&mut f.rt, "Cloze")?;
+    f.rt.frame(STEP);
+    click_label(&mut f.rt, "Text")?;
+    text(&mut f.rt, "answer me");
+    assert_eq!(field_text(&f.rt, "Text").as_deref(), Some("answer me"));
+
+    press(
+        &mut f.rt,
+        Key::Command('c'),
+        Mods {
+            cmd: true,
+            ctrl: true,
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    let value = field_text(&f.rt, "Text").ok_or("no Text field")?;
+    assert!(
+        value.contains("{{c1::"),
+        "the shortcut inserts a cloze marker: {value}"
+    );
+    Ok(())
+}
+
+#[test]
+fn occlusion_modes_show_the_mockup_captions_and_switch() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| add_card::seed_occlusion_scene(state));
+    f.rt.frame(STEP);
+
+    let texts: Vec<String> =
+        f.rt.elements()
+            .into_iter()
+            .filter_map(|element| element.text)
+            .collect();
+    for caption in [
+        "Hide all, guess one",
+        "Every mask shows; one is revealed per card",
+        "Hide one, guess one",
+        "Only the mask being tested is shown",
+    ] {
+        assert!(
+            texts.iter().any(|text| text == caption),
+            "missing mode caption {caption}"
+        );
+    }
+
+    let before = mode_style(&f.rt, "Hide one, guess one")?;
+    let target =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.text.as_deref()
+                    == Some("Only the mask being tested is shown")
+                    || element.text.as_deref() == Some("Hide one, guess one")
+            })
+            .map(|element| element.rect)
+            .ok_or("no second mode button")?;
+    click_center(&mut f.rt, target);
+    f.rt.frame(STEP);
+    let after = mode_style(&f.rt, "Hide one, guess one")?;
+    assert_ne!(before, after, "the second mode becomes the selected one");
+    Ok(())
+}
+
+#[test]
+fn duplicate_stock_kind_models_stay_selectable() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| {
+        let mut model = StockModelKind::Basic.definition();
+        model.id = 999;
+        model.name = "Biology".to_owned();
+        state.models.push(model);
+        dispatch(state, UiAction::OpenAdd, tx);
+    });
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.elements().iter().any(|element| element.role == "radio"
+            && element.label.as_deref() == Some("Biology")),
+        "a renamed model with a duplicate stock kind keeps its tab"
     );
     Ok(())
 }

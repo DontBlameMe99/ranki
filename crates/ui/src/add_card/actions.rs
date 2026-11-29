@@ -3,8 +3,7 @@ use std::{collections::BTreeMap, mem::take, slice};
 
 use ranki_model::{
     Card, CardQueue, CardType, Deck, NewNote, Note, NoteModel, StockModelKind,
-    cloze_ordinals,
-    occlusion::{default_mask, image_occlusion_fields},
+    cloze_ordinals, occlusion::image_occlusion_fields,
 };
 use rune::{El, Key, KeyEvent, TextEdit, Tx, text, tok::TextStyle};
 
@@ -44,13 +43,29 @@ pub(super) fn add_shortcuts(
         {
             if event.mods.shift {
                 let index = state.add.occlusion.masks.len().saturating_sub(1);
-                if index < state.add.occlusion.masks.len() {
-                    let _ = state.add.occlusion.masks.remove(index);
-                }
-            } else if state.add.occlusion.image.is_some() {
-                let count = state.add.occlusion.masks.len();
-                state.add.occlusion.masks.push(default_mask(count));
+                state.add.occlusion.remove_mask(index);
+                state.add.errors.remove("masks");
+            } else {
+                state.add.occlusion.add_mask();
+                state.add.errors.remove("masks");
             }
+            tx.instant();
+            return true;
+        }
+        return false;
+    }
+    if event.is_command('c') && event.mods.shift {
+        let model = state.models.get(state.add.model_index);
+        let cloze = model.is_some_and(NoteModel::is_cloze)
+            && !model.is_some_and(NoteModel::is_image_occlusion);
+        if cloze {
+            let index = state
+                .add
+                .fields
+                .iter()
+                .position(|field| field.focused)
+                .unwrap_or(0);
+            wrap_markup(state, index, "{{c1::", "}}");
             tx.instant();
             return true;
         }
@@ -189,11 +204,10 @@ pub(super) fn select_model(state: &mut AppState, index: usize) {
     {
         Ok(installed) => {
             state.reload_collection();
-            if let Some(found) = state
-                .models
-                .iter()
-                .position(|item| item.name == installed.name)
-            {
+            if let Some(found) = state.models.iter().position(|item| {
+                item.name == installed.name
+                    && StockModelKind::of(item) == Some(kind)
+            }) {
                 state.add.model_index = found;
             }
             refresh_with(state, false);
@@ -466,13 +480,19 @@ fn draft_fields(state: &AppState, model: &NoteModel) -> Vec<String> {
                 .get(index)
                 .map_or_else(String::new, |field| field.text.clone())
         };
-        image_occlusion_fields(
+        let mut fields = image_occlusion_fields(
             &field(2),
             &field(3),
             &field(4),
             state.add.occlusion.image.as_deref().unwrap_or_default(),
             &state.add.occlusion.masks,
-        )
+        );
+        if state.add.occlusion.mode.hides_inactive()
+            && let Some(occlusion) = fields.first_mut()
+        {
+            *occlusion = occlusion.replace("}}", ":oi=1}}");
+        }
+        fields
     } else {
         state
             .add

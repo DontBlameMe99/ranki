@@ -515,11 +515,62 @@ impl NoteModel {
                     .get(position)
                     .copied()
                     .unwrap_or(template.ord);
-                unique_ordinal(declared, position, &mut used)
+                (template, unique_ordinal(declared, position, &mut used))
             })
+            .filter(|(template, _)| {
+                self.template_has_required_fields(template, fields)
+            })
+            .map(|(_, ordinal)| ordinal)
             .collect::<Vec<_>>();
         ordinals.sort_unstable();
         ordinals
+    }
+
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "template guards are parsed in one pass"
+    )]
+    /// True when every field guarded by `{{#Field}}` in a template has content.
+    ///
+    /// Anki uses these guards in the optional reversed stock type to skip the
+    /// reverse card until `Add Reverse` is filled.
+    fn template_has_required_fields(
+        &self,
+        template: &CardTemplate,
+        fields: &[String],
+    ) -> bool {
+        let format = template.question_format.trim();
+        for part in format.split("{{#").skip(1) {
+            let Some(end) = part.find("}}") else {
+                continue;
+            };
+            let Some(name) = part.get(..end).map(str::trim) else {
+                continue;
+            };
+            if name.is_empty() {
+                continue;
+            }
+            let close = format!("{{{{/{name}}}}}");
+            if format.starts_with(&format!("{{{{#{name}}}}}"))
+                && format.ends_with(&close)
+                && !self.field_filled(name, fields)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn field_filled(&self, name: &str, fields: &[String]) -> bool {
+        let index = self
+            .fields
+            .iter()
+            .position(|field| field.eq_ignore_ascii_case(name));
+        index.is_none_or(|position| {
+            fields
+                .get(position)
+                .is_some_and(|value| !value.trim().is_empty())
+        })
     }
 }
 fn unique_ordinal(

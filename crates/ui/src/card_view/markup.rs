@@ -1787,7 +1787,7 @@ pub(super) fn cloze_spans(
             ClozeKind::Inactive
         };
         let label = match kind {
-            ClozeKind::ActiveQuestion if hint.is_empty() => "[...]".to_owned(),
+            ClozeKind::ActiveQuestion if hint.is_empty() => "[…]".to_owned(),
             ClozeKind::ActiveQuestion => format!("[{hint}]"),
             ClozeKind::ActiveAnswer | ClozeKind::Inactive => answer.to_owned(),
             ClozeKind::Plain => answer.to_owned(),
