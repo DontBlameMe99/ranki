@@ -557,6 +557,32 @@ fn shortcuts_switch_between_decks_browse_add_and_settings() -> Result<(), String
 }
 
 #[test]
+fn switching_screens_does_not_fade() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.set_system_reduced_motion(false);
+    f.rt.key(KeyEvent {
+        key: Key::Text("b".to_owned()),
+        mods: Mods::default(),
+    });
+    f.rt.frame(0.0);
+
+    assert_eq!(f.rt.state.view, View::Browse);
+    let browse =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("browse-search"))
+            .ok_or("browse search did not mount")?;
+    assert_eq!(browse.opacity, 1.0, "the new screen appears at once");
+    assert!(
+        f.rt.elements()
+            .into_iter()
+            .all(|element| element.key.as_deref() != Some("decks-search")),
+        "the old screen leaves in the same frame"
+    );
+    Ok(())
+}
+
+#[test]
 fn creating_renaming_and_removing_a_deck_through_dialogs() -> Result<(), String>
 {
     let mut f = seed(1, no_save())?;

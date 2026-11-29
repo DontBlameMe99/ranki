@@ -354,7 +354,7 @@ pub(super) fn discard(state: &mut AppState) {
     clippy::excessive_nesting,
     reason = "one write and its validation"
 )]
-pub(super) fn save_note(state: &mut AppState) {
+pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
     if state.view != View::AddCard {
         return;
     }
@@ -406,6 +406,7 @@ pub(super) fn save_note(state: &mut AppState) {
                 state.record_local_write();
                 state.view = View::Browse;
                 state.persist_ui();
+                tx.instant();
                 state.toast(ToastKind::Success, "Card updated");
             }
             Err(error) => {
