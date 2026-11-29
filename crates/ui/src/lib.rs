@@ -38,6 +38,14 @@ pub type SettingsSaver =
 /// Settings for the window, shared with the command line.
 pub type Options = Settings;
 
+static FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/Inter-Regular.ttf"),
+    include_bytes!("../assets/Inter-Medium.ttf"),
+    include_bytes!("../assets/Inter-SemiBold.ttf"),
+    include_bytes!("../assets/Inter-Bold.ttf"),
+    include_bytes!("../assets/JetBrainsMono-Regular.ttf"),
+    include_bytes!("../assets/JetBrainsMono-Medium.ttf"),
+];
 /// Opens the native window and runs the Rune event loop.
 #[expect(
     clippy::too_many_arguments,
@@ -58,7 +66,7 @@ pub fn run(
         init: app::State::init,
         view: app::view,
         scenes: app::SCENES,
-        fonts: &[],
+        fonts: FONTS,
         families: (theme::FONT_FAMILY, theme::MONO_FAMILY),
         setup: Some(app::setup),
         poll: Some(app::poll),

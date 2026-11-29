@@ -10,10 +10,21 @@ use crate::{
 };
 
 /// A card surface and its one point rim.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a card is its palette, key, accessible name, and children"
+)]
 #[must_use]
-pub fn card(colors: Palette, key: &'static str, children: Vec<El>) -> El {
+pub fn card(
+    colors: Palette,
+    key: &'static str,
+    label: &'static str,
+    children: Vec<El>,
+) -> El {
     col()
         .key(key)
+        .role("region")
+        .label(label)
         .px(28.0)
         .pt(6.0)
         .pb(8.0)
@@ -44,7 +55,9 @@ pub fn card_header(
         .child(components::icon(icon, 22.0, colors.mauve))
         .child(
             rune::text(title)
-                .font(TextStyle::new(18.0, 700.0))
+                .role("heading")
+                .level(2)
+                .font(TextStyle::new(18.0, 700.0).lh(21.0))
                 .color(colors.text),
         );
     header.children(
@@ -72,12 +85,12 @@ pub fn setting_row(
         .gap(3.0)
         .child(
             rune::text(label)
-                .font(TextStyle::new(15.0, 600.0))
+                .font(TextStyle::new(15.0, 600.0).lh(19.0))
                 .color(colors.text),
         )
         .children(description.map(|copy| {
             rune::text(copy)
-                .font(TextStyle::new(13.0, 400.0).lh(19.0))
+                .font(TextStyle::new(13.0, 400.0).lh(18.85))
                 .color(colors.subtext)
                 .wrap()
                 .max_w(440.0)
@@ -95,9 +108,10 @@ pub fn subsection(colors: Palette, label: &'static str) -> El {
         .pb(4.0)
         .child(
             rune::text(label)
-                .font(TextStyle::new(13.0, 600.0).tracking(0.78))
+                .font(TextStyle::new(13.0, 600.0).tracking(0.78).lh(16.0))
                 .color(colors.mauve)
-                .text_case(rune::TextCase::Uppercase),
+                .text_case(rune::TextCase::Uppercase)
+                .mb(2.0),
         )
 }
 
@@ -115,7 +129,7 @@ pub fn plain_row(compact: bool, label: El, control: El, colors: Palette) -> El {
 #[must_use]
 pub fn note(text: &'static str, colors: Palette, top: f32) -> El {
     rune::text(text)
-        .font(TextStyle::new(13.0, 400.0).lh(19.0))
+        .font(TextStyle::new(13.0, 400.0).lh(18.85))
         .color(colors.subtext)
         .wrap()
         .mt(top)
@@ -142,12 +156,8 @@ pub fn segmented<S: 'static>(
     on_pick: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
     colors: Palette,
 ) -> El {
-    let mut group = row()
-        .key(key)
-        .role("radiogroup")
-        .label(label)
-        .focus_group()
-        .h(52.0)
+    let mut shell = row()
+        .h(51.245)
         .padding(3.0)
         .gap(2.0)
         .radius(12.0)
@@ -158,14 +168,12 @@ pub fn segmented<S: 'static>(
     for (index, choice) in choices.iter().copied().enumerate() {
         let picked = selected == Some(index);
         let pick = on_pick.clone();
-        group = group.child(
+        shell = shell.child(
             row()
                 .key(format!("{key}-{choice}"))
-                .role("radio")
+                .role("button")
                 .checked(picked)
                 .focusable(true)
-                .focus_selected(picked)
-                .position_in_set(index.saturating_add(1), choices.len())
                 .label(choice)
                 .h(44.0)
                 .px(18.0)
@@ -203,7 +211,12 @@ pub fn segmented<S: 'static>(
                 ),
         );
     }
-    group
+    el().key(key)
+        .role("group")
+        .label(label)
+        .focus_group()
+        .h(52.0)
+        .child(shell)
 }
 
 /// A value between two icon buttons.
@@ -216,49 +229,55 @@ pub fn stepper<S: 'static>(
     key: &'static str,
     value: String,
     unit: &'static str,
+    minus_label: &'static str,
+    plus_label: &'static str,
     minus: impl Fn(&mut S) + Clone + 'static,
     plus: impl Fn(&mut S) + Clone + 'static,
     colors: Palette,
 ) -> El {
-    row()
-        .key(key)
-        .h(52.0)
-        .padding(3.0)
-        .radius(12.0)
-        .items_center()
-        .fill(colors.mantle)
-        .border(1.0, colors.surface0)
-        .border_layout()
-        .child(step_button(
-            format!("{key}-minus"),
-            &icons::MINUS,
-            colors,
-            minus,
-        ))
-        .child(
-            row()
-                .min_w(72.0)
-                .h(44.0)
-                .items_center()
-                .justify_center()
-                .child(
-                    rune::text(value)
-                        .font(TextStyle::new(15.0, 600.0))
-                        .color(colors.text),
-                )
-                .child(
-                    rune::text(unit)
-                        .font(TextStyle::new(13.0, 400.0))
-                        .color(colors.subtext)
-                        .ml(3.0),
-                ),
-        )
-        .child(step_button(
-            format!("{key}-plus"),
-            &icons::PLUS,
-            colors,
-            plus,
-        ))
+    el().key(key).h(52.0).child(
+        row()
+            .h(51.245)
+            .padding(3.0)
+            .radius(12.0)
+            .items_center()
+            .fill(colors.mantle)
+            .border(1.0, colors.surface0)
+            .border_layout()
+            .child(step_button(
+                format!("{key}-minus"),
+                minus_label,
+                &icons::MINUS,
+                colors,
+                minus,
+            ))
+            .child(
+                row()
+                    .min_w(72.0)
+                    .h(44.0)
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        rune::text(value)
+                            .font(TextStyle::new(15.0, 600.0))
+                            .color(colors.text),
+                    )
+                    .child(
+                        rune::text(unit)
+                            .font(TextStyle::new(13.0, 400.0))
+                            .color(colors.subtext)
+                            .ml(3.0)
+                            .mt(2.0),
+                    ),
+            )
+            .child(step_button(
+                format!("{key}-plus"),
+                plus_label,
+                &icons::PLUS,
+                colors,
+                plus,
+            )),
+    )
 }
 
 /// A custom switch with a knob that slides between the track ends.
@@ -384,6 +403,7 @@ fn action_button<S: 'static>(
     on_press_tx: impl Fn(&mut S, &mut Tx) + Clone + 'static,
 ) -> El {
     let name = label.into();
+    let has_trailing = trailing.is_some();
     let mut button = row()
         .role("button")
         .key(key)
@@ -406,6 +426,9 @@ fn action_button<S: 'static>(
                 .color(ink),
         )
         .children(trailing);
+    if has_trailing {
+        button.set_justify_between();
+    }
     if let Some(width) = min_w {
         button.set_min_w(width);
     }
@@ -420,7 +443,7 @@ fn row_shell(compact: bool, label: El, control: El, colors: Palette) -> El {
     let shell = row()
         .items_center()
         .justify_between()
-        .gaps(if compact { 24.0 } else { 12.0 }, 24.0)
+        .gaps(24.0, 24.0)
         .py(14.0)
         .min_h(76.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
@@ -435,12 +458,14 @@ fn row_shell(compact: bool, label: El, control: El, colors: Palette) -> El {
 )]
 fn step_button<S: 'static>(
     key: String,
+    label: &'static str,
     glyph: &'static Icon,
     colors: Palette,
     action: impl Fn(&mut S) + 'static,
 ) -> El {
     el().key(key)
         .role("button")
+        .label(label)
         .w(44.0)
         .h(44.0)
         .radius(9.0)

@@ -6,7 +6,9 @@ mod study;
 
 use ranki_model::{Id, LeechAction};
 use rune::tok::TextStyle;
-use rune::{Align, Color, Cursor, Cx, El, Tx, col, edit_access, el, row, text};
+use rune::{
+    Align, Color, Cursor, Cx, El, HasPopup, Tx, col, edit_access, el, row, text,
+};
 use rune_kit as kit;
 
 use study::{
@@ -19,7 +21,7 @@ use crate::{
     ThemeChoice,
     app::{self, State as AppState, UiAction},
     components, icons, sync,
-    theme::{Palette, Style},
+    theme::{Palette, Style, parse_hex_color},
 };
 
 use widgets::{
@@ -27,6 +29,22 @@ use widgets::{
     subsection, switch,
 };
 
+fn settings_scroll_style(
+    kit: &kit::Kit,
+    colors: Palette,
+) -> kit::ScrollBarStyle {
+    let track = parse_hex_color("#fcfcfc").unwrap_or(colors.surface0);
+    let thumb = parse_hex_color("#8b8b8b").unwrap_or(colors.surface1);
+    kit::ScrollBarStyle::from_kit(kit)
+        .track(track)
+        .track_hover(track)
+        .thumb(thumb)
+        .thumb_hover(thumb)
+        .width(9.0)
+        .hover_width(9.0)
+        .track_inset(16.0)
+        .always_visible()
+}
 impl State {
     #[expect(
         clippy::too_many_lines,
@@ -52,6 +70,7 @@ impl State {
         let appearance = card(
             colors,
             "settings-appearance",
+            "Appearance",
             vec![
                 card_header(colors, &icons::SUN, "Appearance", None),
                 setting_row(
@@ -104,42 +123,65 @@ impl State {
         );
 
         let study = study_card(state, colors, compact);
-        let answer_keys = answer_keys_card(state, colors);
-        let easy_days = easy_days_card(state, colors);
+        let answer_keys = answer_keys_card(state, colors, compact);
+        let easy_days = easy_days_card(state, colors, compact);
 
-        kit::ScrollBar::scroll_bar(
-            col()
-                .key("settings-scroll")
-                .w_full()
-                .h_full()
-                .min_h(0.0)
-                .fill(colors.mantle)
-                .scroll(rune::ScrollSpec::default())
-                .child(
-                    col()
-                        .w_full()
-                        .max_w(760.0)
-                        .self_center()
-                        .px(if compact { 16.0 } else { 24.0 })
-                        .pt(if compact { 24.0 } else { 48.0 })
-                        .pb(if compact { 56.0 } else { 80.0 })
-                        .gap(24.0)
-                        .child(
-                            text("Settings")
-                                .font(
-                                    TextStyle::new(28.0, 700.0).tracking(-0.28),
+        col()
+            .w_full()
+            .h_full()
+            .child(kit::ScrollBar::scroll_bar_styled(
+                col()
+                    .key("settings-scroll")
+                    .w_full()
+                    .h_full()
+                    .min_h(0.0)
+                    .fill(colors.mantle)
+                    .scroll(rune::ScrollSpec::default())
+                    .child(
+                        col().w((state.width - 15.0).max(0.0)).child(
+                            col()
+                                .w_full()
+                                .max_w(760.0)
+                                .self_center()
+                                .px(if compact { 16.0 } else { 24.0 })
+                                .pt(if compact { 24.0 } else { 48.0 })
+                                .pb(if compact { 56.0 } else { 80.0 })
+                                .gap(24.0)
+                                .child(
+                                    text("Settings")
+                                        .role("heading")
+                                        .level(1)
+                                        .font(
+                                            TextStyle::new(28.0, 700.0)
+                                                .tracking(-0.28)
+                                                .lh(34.0),
+                                        )
+                                        .color(colors.text)
+                                        .mb(4.0),
                                 )
-                                .color(colors.text)
-                                .mb(4.0),
-                        )
-                        .child(appearance)
-                        .child(study)
-                        .child(answer_keys)
-                        .child(easy_days)
-                        .child(sync::view(state, cx)),
-                ),
-            &kit,
-        )
+                                .child(appearance)
+                                .child(study)
+                                .child(answer_keys)
+                                .child(easy_days)
+                                .child(sync::view(state, cx)),
+                        ),
+                    ),
+                settings_scroll_style(&kit, colors),
+            ))
+            .child(
+                text("▲")
+                    .font(TextStyle::new(8.0, 400.0))
+                    .color(parse_hex_color("#6f6f6f").unwrap_or(colors.subtext))
+                    .a11y_hidden()
+                    .absolute(state.width - 11.0, 6.0),
+            )
+            .child(
+                text("▼")
+                    .font(TextStyle::new(8.0, 400.0))
+                    .color(parse_hex_color("#6f6f6f").unwrap_or(colors.subtext))
+                    .a11y_hidden()
+                    .absolute(state.width - 11.0, state.height - 12.0),
+            )
     }
 }
 
@@ -176,15 +218,18 @@ fn study_card(state: &AppState, colors: Palette, compact: bool) -> El {
         .key("study-preset")
         .role("group")
         .label("Options preset")
-        .child(button(
-            "study-preset-select",
-            preset_name.to_owned(),
-            components::ButtonTone::Neutral,
-            style,
-            Some(components::icon(&icons::CHEVRON_DOWN, 16.0, colors.subtext)),
-            Some(200.0),
-            next,
-        ));
+        .child(
+            button(
+                "study-preset-select",
+                preset_name.to_owned(),
+                components::ButtonTone::Neutral,
+                style,
+                Some(components::icon(&icons::CHEVRON_DOWN, 16.0, colors.text)),
+                Some(200.0),
+                next,
+            )
+            .has_popup(HasPopup::Listbox),
+        );
 
     let leech_enabled = state.options.study.leech_enabled;
     let leech_control = switch(
@@ -200,6 +245,8 @@ fn study_card(state: &AppState, colors: Palette, compact: bool) -> El {
         "study-threshold",
         threshold.to_string(),
         "times",
+        "Decrease leech threshold",
+        "Increase leech threshold",
         move |s| set_leech_threshold(s, threshold.saturating_sub(1)),
         move |s| set_leech_threshold(s, threshold.saturating_add(1)),
         colors,
@@ -231,6 +278,8 @@ fn study_card(state: &AppState, colors: Palette, compact: bool) -> El {
         "study-rollover",
         rollover.to_string(),
         "h",
+        "Decrease hours",
+        "Increase hours",
         move |s| set_rollover(s, rollover.saturating_sub(1)),
         move |s| set_rollover(s, rollover.saturating_add(1)),
         colors,
@@ -239,6 +288,7 @@ fn study_card(state: &AppState, colors: Palette, compact: bool) -> El {
     card(
         colors,
         "settings-study",
+        "Study",
         vec![
             card_header(colors, &icons::BOOK_SETTINGS, "Study", None),
             setting_row(
@@ -288,15 +338,16 @@ fn study_card(state: &AppState, colors: Palette, compact: bool) -> El {
 
 #[expect(
     clippy::too_many_lines,
+    clippy::excessive_nesting,
     reason = "the answer-key card is one measured grid with four editors"
 )]
-fn answer_keys_card(state: &AppState, colors: Palette) -> El {
-    let mut keys = col()
-        .w_full()
-        .auto_fit_columns(130.0)
-        .gap(12.0)
-        .pt(6.0)
-        .pb(4.0);
+fn answer_keys_card(state: &AppState, colors: Palette, compact: bool) -> El {
+    let mut keys = if compact {
+        col().w(285.77).equal_columns(2)
+    } else {
+        col().w_full().equal_columns(4)
+    };
+    keys = keys.gap(12.0).pt(6.0).pb(4.0);
 
     for (slot, ((rating, label), dot_color)) in RATINGS
         .into_iter()
@@ -333,20 +384,18 @@ fn answer_keys_card(state: &AppState, colors: Palette) -> El {
             study::commit_answer_key(s, rating, &key);
         })
         .on_focus_change(move |s: &mut AppState, focused, _tx| {
-            if !focused {
-                let key = study::answer_field(s, slot).text.clone();
-                study::commit_answer_key(s, rating, &key);
+            if focused {
+                return;
             }
+            let key = study::answer_field(s, slot).text.clone();
+            study::commit_answer_key(s, rating, &key);
         })
         .grow(1.0)
+        .h(56.0)
         .shrink()
         .min_w(0.0);
         let input = el()
             .key(format!("study-answer-{slot}"))
-            .on_press_tx(move |_: &mut AppState, tx: &mut Tx| {
-                tx.focus(format!("study-answer-{slot}-input"), true);
-            })
-            .cursor(Cursor::Pointer)
             .w_full()
             .h(56.0)
             .fill(colors.mantle)
@@ -367,7 +416,7 @@ fn answer_keys_card(state: &AppState, colors: Palette) -> El {
                         .child(dot(dot_color, 0.0))
                         .child(
                             text(label)
-                                .font(TextStyle::new(13.0, 500.0))
+                                .font(TextStyle::new(13.0, 500.0).lh(16.0))
                                 .color(colors.subtext),
                         ),
                 )
@@ -378,6 +427,7 @@ fn answer_keys_card(state: &AppState, colors: Palette) -> El {
     card(
         colors,
         "settings-answer-keys",
+        "Answer keys",
         vec![
             card_header(colors, &icons::KEYBOARD, "Answer keys", None),
             keys,
@@ -395,7 +445,8 @@ fn answer_keys_card(state: &AppState, colors: Palette) -> El {
     clippy::excessive_nesting,
     reason = "the easy-days table is one measured grid with per-cell handlers"
 )]
-fn easy_days_card(state: &AppState, colors: Palette) -> El {
+fn easy_days_card(state: &AppState, colors: Palette, compact: bool) -> El {
+    let kit = state.kit();
     let default_days = [1.0_f32; 7];
     let stored = selected_preset(state)
         .map_or(&default_days[..], |candidate| {
@@ -403,23 +454,37 @@ fn easy_days_card(state: &AppState, colors: Palette) -> El {
         });
 
     let labels = ["Minimum", "Reduced", "Normal"];
+    let full_days = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+    let day_widths = if compact {
+        [68.52, 57.23, 69.86, 60.27, 54.08, 54.08, 59.97]
+    } else {
+        [90.17, 75.31, 91.95, 79.31, 71.17, 71.17, 78.91]
+    };
+    let table_width = if compact { 520.0 } else { 654.0 };
 
-    let mut first = col().w(96.0).pr(12.0).items_start().child(
-        col().h(28.5).items_start().child(
-            text("Load")
-                .font(TextStyle::new(13.0, 600.0))
-                .color(colors.subtext)
-                .a11y_hidden(),
-        ),
-    );
-    for label in labels {
+    let mut first = col()
+        .w(96.0)
+        .pr(12.0)
+        .items_start()
+        .child(el().h(28.5).role("columnheader").label("Load"));
+    for (index, label) in labels.into_iter().enumerate() {
         first = first.child(
             col()
+                .role("rowheader")
                 .w_full()
-                .h(47.0)
+                .h(if index == 2 { 46.5 } else { 47.0 })
                 .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
                 .border_layout()
                 .items_start()
+                .justify_center()
                 .child(
                     text(label)
                         .font(TextStyle::new(14.0, 500.0))
@@ -428,30 +493,41 @@ fn easy_days_card(state: &AppState, colors: Palette) -> El {
         );
     }
 
-    let mut table = row().w_full().min_w(520.0).items_start().child(first);
+    let mut table = row()
+        .role("table")
+        .w(table_width)
+        .min_w(520.0)
+        .items_start()
+        .child(first);
     for (day, label) in DAYS.into_iter().enumerate() {
         let value = stored.get(day).copied().unwrap_or(1.0);
+        let full_day = full_days.get(day).copied().unwrap_or(label);
         let mut column = col()
             .key(format!("study-easy-{day}"))
             .role("radiogroup")
             .label(label)
             .focus_group()
-            .grow(1.0)
-            .min_w(0.0)
+            .w(day_widths.get(day).copied().unwrap_or(60.0))
             .items_center()
             .child(
-                col().h(28.5).items_center().justify_center().child(
-                    text(label)
-                        .font(TextStyle::new(13.0, 600.0))
-                        .color(colors.subtext),
-                ),
+                col()
+                    .role("columnheader")
+                    .h(28.5)
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        text(label)
+                            .font(TextStyle::new(13.0, 600.0))
+                            .color(colors.subtext),
+                    ),
             );
 
         for (choice, choice_label) in labels.into_iter().enumerate() {
             column = column.child(
                 col()
+                    .role("cell")
                     .w_full()
-                    .h(47.0)
+                    .h(if choice == 2 { 46.5 } else { 47.0 })
                     .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
                     .border_layout()
                     .items_center()
@@ -462,7 +538,7 @@ fn easy_days_card(state: &AppState, colors: Palette) -> El {
                     })
                     .child(radio(
                         format!("study-easy-{day}-{choice}"),
-                        choice_label.to_owned(),
+                        format!("{full_day} {}", choice_label.to_lowercase()),
                         easy_day_choice(value) == choice,
                         move |s: &mut AppState, _tx| {
                             study::set_easy_amount(s, day, choice);
@@ -473,13 +549,13 @@ fn easy_days_card(state: &AppState, colors: Palette) -> El {
                     )),
             );
         }
-
         table = table.child(column);
     }
 
     card(
         colors,
         "settings-easy-days",
+        "Easy days",
         vec![
             card_header(colors, &icons::CALENDAR_DAYS, "Easy days", None),
             note(
@@ -487,7 +563,10 @@ fn easy_days_card(state: &AppState, colors: Palette) -> El {
                 colors,
                 0.0,
             ),
-            row().w_full().scroll_x().pb(4.0).child(table),
+            kit::ScrollBar::scroll_bar_styled(
+                row().w_full().scroll_x().pb(4.0).child(table),
+                settings_scroll_style(&kit, colors).horizontal(),
+            ),
         ],
     )
 }
@@ -505,7 +584,11 @@ fn radio(
     size: usize,
     colors: Palette,
 ) -> El {
-    el().key(key)
+    let rim = parse_hex_color("#7c7c7d").unwrap_or(colors.surface1);
+    let ring_color = parse_hex_color("#3b3b3b").unwrap_or(colors.crust);
+    let white = parse_hex_color("#ffffff").unwrap_or(colors.text);
+    let ring = el()
+        .key(key)
         .role("radio")
         .label(label)
         .checked(selected)
@@ -517,15 +600,25 @@ fn radio(
         .on_press_tx(on_press)
         .size(20.0, 20.0)
         .radius(10.0)
-        .fill(if selected {
-            colors.mauve
-        } else {
-            colors.mantle
-        })
-        .border(2.0, colors.mauve)
+        .fill(if selected { colors.mauve } else { white })
+        .border(
+            if selected { 0.0 } else { 1.0 },
+            if selected { colors.mauve } else { rim },
+        )
         .items_center()
-        .justify_center()
-        .child(el().size(8.0, 8.0).radius(4.0).fill(colors.crust))
+        .justify_center();
+    if selected {
+        ring.child(
+            el().size(16.0, 16.0)
+                .radius(8.0)
+                .fill(ring_color)
+                .items_center()
+                .justify_center()
+                .child(el().size(10.0, 10.0).radius(5.0).fill(colors.mauve)),
+        )
+    } else {
+        ring
+    }
 }
 
 fn without_border(el: El) -> El {
@@ -654,13 +747,20 @@ mod tests {
         let path = dir.path().join("collection.anki2");
         let store = ranki_storage::Collection::create(&path)
             .map_err(|error| error.to_string())?;
-        let state = State::launch(Launch {
+        let options = Options {
+            theme: crate::ThemeChoice::System,
+            reduce_motion: None,
+            ..Default::default()
+        };
+        let mut state = State::launch(Launch {
             store: Box::new(store),
-            options: Options::default(),
+            options,
             save_settings: Arc::new(|_| Ok(())),
             sync_at_startup: false,
             startup_sync_result: Arc::new(Mutex::new(None)),
         });
+        let _ = state.store.set_rollover(0);
+        state.settings.rollover = 0;
         let mut rt = Runtime::new(state, app::view, size, Env::new(true, 1.0));
         rt.poll = Some(app::poll);
         rt.frame(0.0);
@@ -696,19 +796,19 @@ mod tests {
         let rt = settings_runtime((1280.0, 800.0))?;
         let scroll = by_key(&rt, "settings-scroll");
         assert_eq!(scroll.fill.hex(), "#181825ff");
-        near(scroll.rect[2], 1048.0, "desktop scroll width");
+        near(scroll.rect[2], 1280.0, "desktop scroll width");
 
         let cards = [
-            ("settings-appearance", 111.0, 242.0),
-            ("settings-study", 377.0, 564.25),
-            ("settings-answer-keys", 965.25, 209.25),
-            ("settings-easy-days", 1198.5, 284.5),
-            ("settings-sync", 1507.0, 232.0),
+            ("settings-appearance", 110.0, 242.0),
+            ("settings-study", 376.0, 567.7),
+            ("settings-answer-keys", 967.7, 208.84),
+            ("settings-easy-days", 1200.55, 283.84),
+            ("settings-sync", 1508.39, 232.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
             let card = by_key(&rt, key);
-            near(card.rect[0], 400.0, key);
+            near(card.rect[0], 276.5, key);
             near(card.rect[1], y, key);
             near(card.rect[2], 712.0, key);
             near(card.rect[3], height, key);
@@ -729,7 +829,7 @@ mod tests {
             .elements()
             .into_iter()
             .filter(|element| {
-                element.role == "text"
+                element.role == "heading"
                     && element.text.as_deref() == Some("Settings")
             })
             .max_by(|left, right| {
@@ -761,10 +861,18 @@ mod tests {
         ] {
             let control = by_key(&rt, key);
             near(control.rect[3], 52.0, key);
-            near(control.radius, 12.0, key);
-            assert_eq!(control.fill.hex(), "#181825ff", "{key} fill");
+            let prefix = format!("{}/", control.path);
+            let shell = rt
+                .elements()
+                .into_iter()
+                .find(|element| {
+                    element.path.starts_with(&prefix)
+                        && (element.radius - 12.0).abs() <= 0.1
+                })
+                .unwrap_or_else(|| panic!("missing shell for {key}"));
+            assert_eq!(shell.fill.hex(), "#181825ff", "{key} fill");
             assert_eq!(
-                control.border_color.unwrap().hex(),
+                shell.border_color.unwrap().hex(),
                 "#313244ff",
                 "{key} border"
             );
@@ -792,14 +900,14 @@ mod tests {
         let rt = settings_runtime((390.0, 844.0))?;
         let appearance = by_key(&rt, "settings-appearance");
         near(appearance.rect[0], 16.0, "phone card x");
-        near(appearance.rect[2], 358.0, "phone card width");
+        near(appearance.rect[2], 343.0, "phone card width");
         near(appearance.rect[3], 349.84, "phone appearance height");
 
         let first = by_key(&rt, "study-answer-0");
         let second = by_key(&rt, "study-answer-1");
         near(first.rect[0], 45.0, "phone answer column 1");
-        near(second.rect[0], 201.0, "phone answer column 2");
-        near(first.rect[2], 144.0, "phone answer width");
+        near(second.rect[0], 193.5, "phone answer column 2");
+        near(first.rect[2], 136.5, "phone answer width");
         near(first.rect[3], 56.0, "phone answer height");
 
         let theme = by_key(&rt, "appearance-theme");

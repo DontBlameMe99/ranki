@@ -965,7 +965,7 @@ pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
         children
             .push(col().px(28.0).pb(8.0).child(status_line(error, colors.red)));
     }
-    widgets::card(colors, "settings-sync", children)
+    widgets::card(colors, "settings-sync", "AnkiWeb sync", children)
 }
 
 #[expect(
@@ -1014,7 +1014,7 @@ fn sync_body(
     );
     let last_label = row()
         .items_center()
-        .child(widgets::dot(colors.green, SPACE_GROUP))
+        .child(widgets::dot(colors.green, SPACE_GROUP).mt(3.0))
         .child(
             text(last)
                 .font(TextStyle::new(15.0, 600.0))
