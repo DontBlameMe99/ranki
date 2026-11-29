@@ -24,7 +24,9 @@ self: {
     validOrNull (value: builtins.elem value ["dark" "light" "system"]) (
       ui.theme or null
     )
-    && validOrNull (value: builtins.isFloat value && value >= 8.0 && value <= 40.0) (
+    && validOrNull (
+      value: (builtins.isFloat value || builtins.isInt value) && value >= 8.0 && value <= 40.0
+    ) (
       ui.font_size or null
     )
     && validOrNull (value: builtins.isInt value && value >= 1 && value <= 500) (
@@ -61,6 +63,18 @@ self: {
           // lib.optionalAttrs (auto != null) {auto_sync = auto;}
           // lib.optionalAttrs (key != null) {key_file = toString key;};
       };
+
+  # tomlFormat writes integers as integers; the Rust config reads font_size as an f32.
+  normalizeFont = settings: let
+    ui = settings.ui or {};
+  in
+    if builtins.isAttrs ui && builtins.isInt (ui.font_size or null)
+    then
+      settings
+      // {
+        ui = ui // {font_size = ui.font_size * 1.0;};
+      }
+    else settings;
 in {
   options.programs.ranki = {
     enable = lib.mkEnableOption "Ranki";
@@ -112,7 +126,9 @@ in {
 
     xdg.configFile."ranki/config.toml" = lib.mkIf hasConfig {
       source = tomlFormat.generate "ranki-config.toml" (
-        lib.filterAttrsRecursive (_: v: v != null) (normalizeSync cfg.settings)
+        lib.filterAttrsRecursive (_: v: v != null) (
+          normalizeFont (normalizeSync cfg.settings)
+        )
       );
       force = cfg.forceConfig;
     };

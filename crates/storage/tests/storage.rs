@@ -1,6 +1,7 @@
 #![expect(clippy::expect_used, reason = "test setup panics on failure")]
 //! Integration tests for the Anki-compatible collection store.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -108,6 +109,26 @@ fn read_only(path: &Path) -> Connection {
         .expect("read only")
 }
 
+fn file_hashes(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut hashes = BTreeMap::new();
+    for item in fs::read_dir(directory).expect("read dir") {
+        let entry = item.expect("entry");
+        if entry.file_type().expect("file type").is_file() {
+            let bytes = fs::read(entry.path()).expect("read file");
+            let _ = hashes.insert(
+                PathBuf::from(entry.file_name()),
+                Sha1::digest(&bytes).to_vec(),
+            );
+        }
+    }
+    hashes
+}
+
+fn wal_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().expect("collection name").to_os_string();
+    name.push("-wal");
+    path.with_file_name(name)
+}
 fn now_secs() -> i64 {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1318,6 +1339,179 @@ fn open_does_not_rewrite_existing_collection_json() {
     let parsed: Value = serde_json::from_str(&configuration).expect("JSON");
     assert_eq!(parsed["nextPos"], 77);
     assert_eq!(parsed["custom"], true);
+}
+
+#[test]
+fn open_read_only_reads_existing_collection_without_writing() {
+    let (directory, path) = fixture();
+    pin_v1_timing(&path);
+    let before = file_hashes(directory.path());
+
+    let store = Collection::open_read_only(&path).expect("open read only");
+    assert!(store.is_read_only());
+    assert_eq!(store.path(), path);
+    assert_ne!(store.deck_list().expect("deck list"), Vec::new());
+    assert_eq!(file_hashes(directory.path()), before);
+
+    store.close().expect("close");
+    assert_eq!(file_hashes(directory.path()), before);
+
+    let conn = read_only(&path);
+    let raw: String = conn
+        .query_row("SELECT conf FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("conf");
+    let configuration: Value = serde_json::from_str(&raw).expect("conf JSON");
+    assert_eq!(configuration["schedVer"], 1);
+}
+
+#[test]
+fn open_read_only_missing_collection_names_path_and_creates_nothing() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("missing.anki2");
+
+    let error = Collection::open_read_only(&path)
+        .err()
+        .expect("missing collection");
+    assert!(matches!(error, StoreError::NotFound(_)), "{error}");
+    assert!(error.to_string().contains(&path.display().to_string()));
+    assert!(!path.exists());
+    assert_eq!(fs::read_dir(directory.path()).expect("read dir").count(), 0);
+}
+
+#[test]
+fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
+    let (directory, path) = fixture();
+    let writer = Connection::open(&path).expect("write connection");
+    writer
+        .pragma_update(None, "journal_mode", "wal")
+        .expect("wal mode");
+    let created = 1_672_531_200_i64;
+    let card_id = 41_i64;
+    let log_id = 900_i64;
+    writer
+        .execute_batch(
+            "UPDATE col SET crt = 1672531200, conf = '{\"schedVer\":1,\"rollover\":4}' WHERE id = 1; \
+             INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, \
+             lapses, left, odue, odid, flags, data) VALUES (41, 1, 1, 0, 0, 0, 2, 1, 60, 1, 2500, \
+             1, 0, 1, 0, 0, 0, ''); \
+             INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) \
+             VALUES (900, 41, -1, 2, 1, 0, 2500, 100, 0);",
+        )
+        .expect("seed legacy rows");
+    let wal = wal_path(&path);
+    assert!(
+        wal.is_file() && fs::metadata(&wal).expect("wal metadata").len() > 0
+    );
+    let main_only = tempfile::tempdir().expect("tempdir");
+    let main_copy = main_only.path().join("main.anki2");
+    fs::copy(&path, &main_copy).expect("copy main database");
+    let main = Connection::open(&main_copy).expect("main only connection");
+    let uncheckpointed: i64 = main
+        .query_row(
+            "SELECT COUNT(*) FROM cards WHERE id = ?1",
+            [card_id],
+            |row| row.get(0),
+        )
+        .expect("main only query");
+    assert_eq!(uncheckpointed, 0, "legacy rows must be in the WAL");
+    let before = file_hashes(directory.path());
+
+    let store = Collection::open_read_only(&path).expect("open read only");
+    assert!(store.is_read_only());
+    assert_eq!(store.path(), path);
+    let card = store.card(card_id).expect("card").expect("card exists");
+    assert_eq!(card.card_type, CardType::Review);
+    assert_eq!(card.queue, CardQueue::Learning);
+    assert_eq!(card.factor, 2_500);
+    let log = store.revlog(log_id).expect("revlog").expect("log exists");
+    assert_eq!(log.ease, 2);
+    assert_eq!(
+        store.timing(1_685_412_000).expect("timing"),
+        ranki_model::Timing::v1(1_685_412_000, created)
+    );
+    assert_eq!(file_hashes(directory.path()), before);
+
+    store.close().expect("close");
+    assert_eq!(file_hashes(directory.path()), before);
+
+    let conn = read_only(&path);
+    let (card_type, queue): (i64, i64) = conn
+        .query_row(
+            "SELECT type, queue FROM cards WHERE id = ?1",
+            [card_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("raw card row");
+    assert_eq!((card_type, queue), (2, 1));
+    let ease: i64 = conn
+        .query_row("SELECT ease FROM revlog WHERE id = ?1", [log_id], |row| {
+            row.get(0)
+        })
+        .expect("raw revlog row");
+    assert_eq!(ease, 2);
+    let raw: String = conn
+        .query_row("SELECT conf FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("conf");
+    let configuration: Value = serde_json::from_str(&raw).expect("conf JSON");
+    assert_eq!(configuration["schedVer"], 1);
+}
+
+#[test]
+fn open_read_only_rejects_writes() {
+    let (directory, path) = fixture();
+    let before = file_hashes(directory.path());
+    let mut store = Collection::open_read_only(&path).expect("open read only");
+    assert!(store.is_read_only());
+
+    let error = store.write_rollover(9).expect_err("write rejected");
+    assert!(matches!(error, StoreError::Backend(_)), "{error}");
+    assert!(
+        error.to_string().to_lowercase().contains("readonly"),
+        "{error}"
+    );
+    assert_eq!(store.anki_config().expect("config").rollover, 4);
+
+    store.close().expect("close");
+    assert_eq!(file_hashes(directory.path()), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn open_read_only_works_with_read_only_file_and_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    if Command::new("id")
+        .arg("-u")
+        .output()
+        .ok()
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .and_then(|text| text.trim().parse::<u32>().ok())
+        .is_some_and(|uid| uid == 0)
+    {
+        eprintln!("skipping: root ignores read-only permissions");
+        return;
+    }
+
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("collection.anki2");
+    Collection::create(&path).expect("create");
+    let before = file_hashes(directory.path());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444))
+        .expect("make collection read only");
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o555))
+        .expect("make directory read only");
+
+    let store = Collection::open_read_only(&path).expect("open read only");
+    assert!(store.is_read_only());
+    assert_ne!(store.deck_list().expect("deck list"), Vec::new());
+    store.close().expect("close");
+
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o755))
+        .expect("restore directory");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644))
+        .expect("restore collection");
+    assert_eq!(file_hashes(directory.path()), before);
 }
 
 #[test]

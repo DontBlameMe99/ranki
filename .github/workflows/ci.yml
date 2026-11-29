@@ -35,6 +35,11 @@ jobs:
           .#checks.x86_64-linux.nextest
           --print-build-logs
 
+      - name: CLI-only check
+        run: |
+          nix develop --command cargo check -p ranki --no-default-features --features cli
+          nix develop --command cargo test -p ranki --no-default-features --features cli --bin ranki --test cli
+
       - name: Android target check
         run: |
           nix develop --command bash -lc \

@@ -25,6 +25,7 @@ use rusqlite::params_from_iter;
 use serde_json::Value;
 use tempfile::Builder;
 use tempfile::NamedTempFile;
+use tempfile::TempDir;
 use zip::CompressionMethod;
 use zip::ZipArchive;
 use zip::ZipWriter;
@@ -49,6 +50,56 @@ use crate::schema;
 const ZSTD_MAGIC: &[u8] = &[0x28, 0xB5, 0x2F, 0xFD];
 const DAY_MILLIS: i64 = 86_400_000;
 const FUTURE_ID_SLACK_MILLIS: i64 = DAY_MILLIS * 30;
+
+const PACKAGE_KIND_APKG: &str = ".ranki-apkg";
+const PACKAGE_KIND_COLPKG: &str = ".ranki-colpkg";
+
+/// Package kind recorded in the ZIP by `ranki-format`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackageKind {
+    Apkg,
+    Colpkg,
+    /// A valid package without a Ranki kind marker.
+    Unknown,
+}
+
+/// Detect an Anki package's kind from its ZIP contents.
+///
+/// The kind markers are written by this crate. Anki packages and older
+/// Ranki packages have no marker and return [`PackageKind::Unknown`].
+///
+/// # Errors
+///
+/// Returns an error when the package is unreadable, unsupported, or carries
+/// conflicting kind markers.
+pub fn detect_package_kind(package: &Path) -> Result<PackageKind, FormatError> {
+    let file = File::open(package).map_err(io_error(format!(
+        "cannot open package {}",
+        package.display()
+    )))?;
+    let mut archive = ZipArchive::new(file).map_err(zip_error(format!(
+        "malformed package {}",
+        package.display()
+    )))?;
+    let names = entry_names(&archive)?;
+    let version = read_version(&mut archive, &names)?;
+    let collection_name = version.collection_name();
+    if !names.contains(collection_name) {
+        return Err(FormatError::new(format!(
+            "package is missing {collection_name}"
+        )));
+    }
+    let apkg = names.contains(PACKAGE_KIND_APKG);
+    let colpkg = names.contains(PACKAGE_KIND_COLPKG);
+    match (apkg, colpkg) {
+        (true, false) => Ok(PackageKind::Apkg),
+        (false, true) => Ok(PackageKind::Colpkg),
+        (false, false) => Ok(PackageKind::Unknown),
+        (true, true) => Err(FormatError::new(
+            "package has conflicting apkg and colpkg markers",
+        )),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PackageVersion {
@@ -93,8 +144,16 @@ impl PackageVersion {
 }
 
 pub struct ApkgPackage {
-    pub collection: NamedTempFile,
+    _scratch: TempDir,
+    collection: PathBuf,
     pub media: Vec<MediaEntry>,
+}
+
+impl ApkgPackage {
+    /// Path to the collection extracted from the package.
+    pub fn path(&self) -> &Path {
+        &self.collection
+    }
 }
 
 pub fn read_apkg(
@@ -123,9 +182,14 @@ pub fn read_apkg(
         "collection",
     )?;
     let media = read_media_entries(&mut archive, &names, version)?;
-    let collection = write_temp_collection(&collection_bytes, scratch_dir)?;
+    let (scratch, collection) =
+        write_temp_collection(&collection_bytes, scratch_dir)?;
 
-    Ok(ApkgPackage { collection, media })
+    Ok(ApkgPackage {
+        _scratch: scratch,
+        collection,
+        media,
+    })
 }
 
 #[expect(
@@ -142,6 +206,7 @@ pub fn write_apkg_bytes_with_version(
     destination: &Path,
     version: PackageVersion,
     overwrite: bool,
+    kind: PackageKind,
 ) -> Result<(), FormatError> {
     schema::ensure_parent(destination)?;
     let parent = destination
@@ -164,6 +229,16 @@ pub fn write_apkg_bytes_with_version(
         &[0x08, version.meta_byte()],
         CompressionMethod::Stored,
     )?;
+    let kind_marker = match kind {
+        PackageKind::Apkg => PACKAGE_KIND_APKG,
+        PackageKind::Colpkg => PACKAGE_KIND_COLPKG,
+        PackageKind::Unknown => {
+            return Err(FormatError::new(
+                "cannot export an unknown package kind",
+            ));
+        }
+    };
+    write_entry(&mut writer, kind_marker, &[], CompressionMethod::Stored)?;
     let collection_bytes = if version.zstd() {
         encode_zstd(database)?
     } else {
@@ -776,17 +851,20 @@ pub fn maybe_decompress(bytes: Vec<u8>) -> Result<Vec<u8>, FormatError> {
 fn write_temp_collection(
     bytes: &[u8],
     scratch_dir: &Path,
-) -> Result<NamedTempFile, FormatError> {
-    let mut file = Builder::new()
+) -> Result<(TempDir, PathBuf), FormatError> {
+    let directory = Builder::new()
         .prefix(".ranki-import-")
-        .suffix(".anki2")
-        .tempfile_in(scratch_dir)
+        .tempdir_in(scratch_dir)
+        .map_err(io_error("cannot create temporary collection directory"))?;
+    let path = directory.path().join("collection.anki2");
+    let mut file = File::create(&path)
         .map_err(io_error("cannot create temporary collection"))?;
     file.write_all(bytes)
         .map_err(io_error("cannot write temporary collection"))?;
     file.flush()
         .map_err(io_error("cannot flush temporary collection"))?;
-    Ok(file)
+    drop(file);
+    Ok((directory, path))
 }
 
 pub fn collection_schema_version(

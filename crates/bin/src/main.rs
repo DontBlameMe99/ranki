@@ -9,15 +9,22 @@ mod mcp;
 mod optimize;
 mod sync;
 
+use clap::CommandFactory;
 use clap::Parser;
 use clap::Subcommand;
+use clap_complete::CompleteEnv;
+use clap_complete::aot::Shell;
+use clap_complete::aot::generate;
 use ranki_core::FsrsScheduler;
 use ranki_format::ExportOptions;
+use ranki_format::PackageKind;
 use ranki_format::UpdateCondition;
+use ranki_format::detect_package_kind;
 use ranki_format::export_apkg_with_options;
 use ranki_format::export_colpkg_with_options;
 use ranki_format::restore_colpkg;
 use ranki_math::FieldError;
+use ranki_model::CardQueue;
 use ranki_model::Id;
 use ranki_model::MathSyntax;
 use ranki_model::NewNote;
@@ -43,8 +50,12 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::fmt::Display;
 use std::fs;
+use std::fs::OpenOptions;
 use std::io;
+use std::io::IsTerminal;
 use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
@@ -150,7 +161,12 @@ impl Display for DeckRef {
     }
 }
 #[derive(Debug, Parser)]
-#[command(name = "ranki", version, about = "An Anki-compatible flashcard app")]
+#[command(
+    name = "ranki",
+    version,
+    propagate_version = true,
+    about = "Anki-compatible flashcard app"
+)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "mutually exclusive sync flags map directly onto CLI switches"
@@ -176,12 +192,15 @@ struct Cli {
         help_heading = "Global options"
     )]
     bench_collection: Option<PathBuf>,
+    /// Print machine-readable JSON Lines instead of text output.
+    #[arg(long, global = true, help_heading = "Output options")]
+    json: bool,
     /// Turn syncing with `AnkiWeb` on for this command.
     #[arg(
         long,
         global = true,
         conflicts_with = "no_sync",
-        help_heading = "Global options"
+        help_heading = "Sync options"
     )]
     sync: bool,
     /// Turn syncing with `AnkiWeb` off for this command.
@@ -189,7 +208,7 @@ struct Cli {
         long,
         global = true,
         conflicts_with = "sync",
-        help_heading = "Global options"
+        help_heading = "Sync options"
     )]
     no_sync: bool,
     /// Sync at startup and shutdown when sync is enabled.
@@ -197,7 +216,7 @@ struct Cli {
         long,
         global = true,
         conflicts_with = "no_sync_auto",
-        help_heading = "Global options"
+        help_heading = "Sync options"
     )]
     sync_auto: bool,
     /// Skip the automatic startup and shutdown sync.
@@ -205,7 +224,7 @@ struct Cli {
         long,
         global = true,
         conflicts_with = "sync_auto",
-        help_heading = "Global options"
+        help_heading = "Sync options"
     )]
     no_sync_auto: bool,
     /// Use this `AnkiWeb` username instead of the configured one.
@@ -213,7 +232,7 @@ struct Cli {
         long,
         global = true,
         value_name = "USER",
-        help_heading = "Global options"
+        help_heading = "Sync options"
     )]
     sync_username: Option<String>,
     /// Read the `AnkiWeb` host key from this file.
@@ -221,12 +240,9 @@ struct Cli {
         long,
         global = true,
         value_name = "PATH",
-        help_heading = "Global options"
+        help_heading = "Sync options"
     )]
     sync_hkey_file: Option<PathBuf>,
-    /// Emit machine-readable JSON for read commands.
-    #[arg(long, global = true, help_heading = "Global options")]
-    json: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -244,7 +260,10 @@ enum Command {
     /// List decks in the collection.
     Decks,
     /// Create a deck.
-    DeckCreate { name: String },
+    DeckCreate {
+        /// Deck name; use `::` for subdecks.
+        name: String,
+    },
     /// Rename a deck and its subdecks.
     DeckRename {
         #[arg(value_name = "ID_OR_NAME")]
@@ -261,6 +280,7 @@ enum Command {
     },
     /// Show cards that are due.
     Due {
+        /// Deck id or name; omit to show all decks.
         #[arg(long, value_name = "ID_OR_NAME")]
         deck: Option<DeckRef>,
         /// Maximum number of cards to show (default: 20).
@@ -289,15 +309,53 @@ enum Command {
         long: bool,
     },
     /// Inspect a card, its note, and its field values.
-    Show { card_id: Id },
+    Show {
+        /// Card id to inspect.
+        card_id: Id,
+    },
+    /// Inspect a card's stored state without writing to the collection.
+    CardInfo {
+        /// Card id to inspect.
+        card_id: Id,
+    },
+    /// Suspend a card so it is not due.
+    CardSuspend {
+        /// Card id to suspend.
+        card_id: Id,
+    },
+    /// Restore a suspended card to its normal queue.
+    CardUnsuspend {
+        /// Card id to unsuspend.
+        card_id: Id,
+    },
+    /// Move a card to another deck.
+    CardMove {
+        /// Card id to move.
+        card_id: Id,
+        /// Deck id or name for the card.
+        #[arg(long, value_name = "ID_OR_NAME")]
+        deck: DeckRef,
+    },
+    /// Delete one card and its note when no cards remain.
+    CardDelete {
+        /// Card id to delete.
+        card_id: Id,
+    },
+    /// Delete a note and all of its cards.
+    NoteDelete {
+        /// Note id to delete.
+        note_id: Id,
+    },
     /// Add a note and its cards.
     AddNote {
+        /// Note model id or name.
         #[arg(
             long = "model",
             visible_alias = "model-id",
             value_name = "ID_OR_NAME"
         )]
         model: ModelRef,
+        /// Deck id or name for the new cards.
         #[arg(
             long = "deck",
             visible_alias = "deck-id",
@@ -307,6 +365,7 @@ enum Command {
         /// Note fields in the model's field order; repeat once per field.
         #[arg(long = "field", value_name = "TEXT", allow_hyphen_values = true)]
         fields: Vec<String>,
+        /// Tag to add; repeat once per tag.
         #[arg(long = "tag", value_name = "TAG", allow_hyphen_values = true)]
         tags: Vec<String>,
     },
@@ -319,6 +378,7 @@ enum Command {
             .args(["fields", "tags", "clear_tags", "deck"])
     ))]
     NoteEdit {
+        /// Note id to edit.
         note_id: Id,
         /// Note fields in the model's field order; repeat once per field.
         #[arg(long = "field", value_name = "TEXT", allow_hyphen_values = true)]
@@ -345,6 +405,7 @@ enum Command {
     AddImageOcclusion {
         #[arg(long = "deck", value_name = "ID_OR_NAME")]
         deck: DeckRef,
+        /// Image file to read.
         #[arg(long, value_name = "PATH")]
         image: PathBuf,
         #[arg(
@@ -372,6 +433,7 @@ enum Command {
         back_extra: Option<String>,
         #[arg(long, value_name = "TEXT")]
         comments: Option<String>,
+        /// Tag to add; repeat once per tag.
         #[arg(long = "tag", value_name = "TAG")]
         tags: Vec<String>,
     },
@@ -379,18 +441,25 @@ enum Command {
     Models,
     /// Answer a card with 1-4 or again, hard, good, or easy.
     Answer {
+        /// Card id to answer.
         card_id: Id,
+        /// Rating as 1-4 or again, hard, good, easy.
         #[arg(value_parser = parse_rating)]
         rating: Rating,
     },
     /// Show card counts for a deck.
     Stats {
+        /// Deck id or name; omit to count all decks.
         #[arg(long, value_name = "ID_OR_NAME")]
         deck: Option<DeckRef>,
     },
     /// Import an Anki package into the collection.
     Import {
+        /// Anki `.apkg` or `.colpkg` package to read.
         package: PathBuf,
+        /// Confirm a colpkg restore; the previous collection is backed up automatically.
+        #[arg(long)]
+        yes: bool,
         /// Update matching notes: if-newer, always, or never.
         #[arg(
             long,
@@ -419,6 +488,7 @@ enum Command {
     },
     /// Export the collection as an Anki package.
     Export {
+        /// Destination `.apkg` path.
         package: PathBuf,
         /// Write a legacy package instead of the latest format.
         #[arg(long)]
@@ -438,6 +508,7 @@ enum Command {
     },
     /// Export the collection as an Anki colpkg.
     ExportColpkg {
+        /// Destination `.colpkg` path.
         package: PathBuf,
         /// Write a legacy package instead of the latest format.
         #[arg(long)]
@@ -459,6 +530,7 @@ enum Command {
     Check,
     /// Serve the AnkiConnect-compatible JSON-RPC API.
     Connect {
+        /// TCP port to listen on; use 0 to pick a free port.
         #[arg(long, default_value_t = 8765)]
         port: u16,
     },
@@ -479,6 +551,12 @@ enum Command {
     },
     /// Serve the Model Context Protocol over stdio.
     Mcp,
+    /// Print a shell completion script to stdout.
+    Completions {
+        /// Shell to generate completions for.
+        #[arg(value_enum)]
+        shell: Shell,
+    },
 }
 
 fn parse_update_condition(value: &str) -> Result<UpdateCondition, String> {
@@ -528,12 +606,26 @@ fn write_json(value: &Value) -> CliResult<()> {
     write_line(format_args!("{text}"))
 }
 
+const COMPLETION_ENV: &str = "_RANKI_COMPLETE";
 fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_writer(io::stderr)
         .without_time()
         .init();
+    if let Some(code) = complete_request() {
+        return code;
+    }
     let cli = Cli::parse();
+    if cli.command.is_none() && !io::stdout().is_terminal() {
+        return print_help_for_pipe();
+    }
+    if let Some(Command::Completions { shell }) = &cli.command {
+        if let Err(error) = write_completions(*shell, &mut io::stdout()) {
+            eprintln!("ranki: {error}");
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    }
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -541,6 +633,43 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn write_completions(
+    shell: Shell,
+    output: &mut dyn io::Write,
+) -> io::Result<()> {
+    let mut buffer = Vec::new();
+    let mut command = Cli::command();
+    let name = command.get_name().to_owned();
+    generate(shell, &mut command, name, &mut buffer);
+    match output.write_all(&buffer) {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        result => result,
+    }
+}
+
+fn complete_request() -> Option<ExitCode> {
+    env::var_os(COMPLETION_ENV)?;
+    let current_dir = env::current_dir().ok();
+    match CompleteEnv::with_factory(Cli::command)
+        .var(COMPLETION_ENV)
+        .try_complete(env::args_os(), current_dir.as_deref())
+    {
+        Ok(true) => Some(ExitCode::SUCCESS),
+        Ok(false) => None,
+        Err(error) => error.exit(),
+    }
+}
+
+fn print_help_for_pipe() -> ExitCode {
+    let mut command = Cli::command();
+    if let Err(error) = command.print_help() {
+        eprintln!("ranki: cannot print help: {error}");
+        return ExitCode::FAILURE;
+    }
+    println!();
+    ExitCode::SUCCESS
 }
 
 fn run(cli: Cli) -> CliResult<()> {
@@ -607,12 +736,21 @@ struct SyncRun {
     #[cfg(feature = "desktop")]
     defer_startup_sync: bool,
     restore_command: bool,
+    json: bool,
     warn_shutdown_sync: bool,
 }
 
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "CLI setup takes the injected transport, config, and paths"
+)]
+#[cfg_attr(
+    feature = "desktop",
+    expect(
+        clippy::excessive_nesting,
+        reason = "GUI defaults add one more nested branch"
+    )
 )]
 fn setup_sync_run(
     cli: Cli,
@@ -643,18 +781,44 @@ fn setup_sync_run(
         )));
     }
     let settings = config::resolve_settings(&cli, config, paths);
-    let manual_sync = matches!(&cli.command, Some(Command::Sync { .. }));
-    let (auth, auto_sync_enabled) =
-        sync::startup_credentials(&settings, manual_sync);
-    let auto_sync =
-        auto_sync_enabled && automatic_sync_allowed(cli.command.as_ref());
-
+    let json = cli.json;
+    let collection_path = settings.paths.collection.as_path();
     #[cfg(feature = "desktop")]
     let command = cli.command.unwrap_or(Command::Gui {
         rune_args: Vec::new(),
     });
     #[cfg(not(feature = "desktop"))]
     let command = cli.command.unwrap_or(Command::Decks);
+    let import_kind = if let Command::Import { package, yes, .. } = &command {
+        let kind = detect_package_kind(package)?;
+        match kind {
+            PackageKind::Colpkg if !yes => {
+                return Err(CliError::Message(format!(
+                    "import: replacing {} requires --yes; a backup of the previous collection is created automatically",
+                    collection_path.display()
+                )));
+            }
+            PackageKind::Unknown if has_colpkg_extension(package) => {
+                if *yes {
+                    PackageKind::Colpkg
+                } else {
+                    return Err(CliError::Message(format!(
+                        "import: cannot determine the kind of {}; use --yes to restore it as a colpkg backup",
+                        package.display()
+                    )));
+                }
+            }
+            PackageKind::Apkg | PackageKind::Colpkg | PackageKind::Unknown => {
+                kind
+            }
+        }
+    } else {
+        PackageKind::Unknown
+    };
+    let manual_sync = matches!(&command, Command::Sync { .. });
+    let (auth, auto_sync_enabled) =
+        sync::startup_credentials(&settings, manual_sync);
+    let auto_sync = auto_sync_enabled && automatic_sync_allowed(&command);
     #[cfg(feature = "desktop")]
     let defer_startup_sync = matches!(&command, Command::Gui { .. })
         && auth.is_none()
@@ -683,7 +847,7 @@ fn setup_sync_run(
     let warn_shutdown_sync = !matches!(&command, Command::Gui { .. });
     #[cfg(not(feature = "desktop"))]
     let warn_shutdown_sync = true;
-    let restore_command = matches!(&command, Command::Import { package, .. } if is_colpkg(package));
+    let restore_command = import_kind == PackageKind::Colpkg;
 
     Ok((
         command,
@@ -697,6 +861,7 @@ fn setup_sync_run(
             #[cfg(feature = "desktop")]
             defer_startup_sync,
             restore_command,
+            json,
             warn_shutdown_sync,
         },
     ))
@@ -735,6 +900,7 @@ fn dispatch_command(
         Command::Mcp => {
             mcp::serve(&run.settings.paths, scheduler, run.settings.math_syntax)
         }
+        Command::Completions { .. } => Ok(()),
         #[cfg(feature = "desktop")]
         Command::Gui { rune_args } => {
             // Rune reads its flags from the process argv; clap only absorbs them.
@@ -761,22 +927,24 @@ fn dispatch_command(
             merge_notetypes,
             no_scheduling,
             no_deck_configs,
+            ..
         } => {
-            let result = if is_colpkg(&package) {
+            let options = ranki_format::ImportOptions {
+                update_notes,
+                update_notetypes,
+                merge_notetypes,
+                with_scheduling: !no_scheduling,
+                with_deck_configs: !no_deck_configs,
+            };
+            let result = if run.restore_command {
                 restore_package(
                     collection_path,
                     media_dir,
                     &run.settings.paths.sync_state,
                     &package,
+                    json,
                 )
             } else {
-                let options = ranki_format::ImportOptions {
-                    update_notes,
-                    update_notetypes,
-                    merge_notetypes,
-                    with_scheduling: !no_scheduling,
-                    with_deck_configs: !no_deck_configs,
-                };
                 import_package(collection_path, media_dir, &package, options)
             };
             if result.is_ok() {
@@ -826,9 +994,10 @@ fn dispatch_command(
         Command::Connect { port } => {
             let collection = open_or_create(collection_path)?;
             drop(collection);
+            let server = connect::bind(port)?;
             connect::serve(
+                &server,
                 collection_path,
-                port,
                 media_dir,
                 &scheduler,
                 run.settings.math_syntax,
@@ -870,18 +1039,28 @@ fn dispatch_command(
             }
         }
         Command::Decks
-        | Command::DeckCreate { .. }
-        | Command::DeckRename { .. }
-        | Command::DeckRemove { .. }
         | Command::Due { .. }
         | Command::Search { .. }
         | Command::Show { .. }
+        | Command::CardInfo { .. }
+        | Command::Models
+        | Command::Stats { .. } => {
+            let mut collection = open_existing_read_only(collection_path)?;
+            run_store_command(
+                &mut collection,
+                command,
+                &scheduler,
+                media_dir,
+                run.settings.math_syntax,
+                run.json,
+            )
+        }
+        Command::DeckCreate { .. }
+        | Command::DeckRename { .. }
+        | Command::DeckRemove { .. }
         | Command::AddNote { .. }
         | Command::NoteEdit { .. }
-        | Command::AddImageOcclusion { .. }
-        | Command::Models
-        | Command::Answer { .. }
-        | Command::Stats { .. } => {
+        | Command::AddImageOcclusion { .. } => {
             let mut collection = open_or_create(collection_path)?;
             run_store_command(
                 &mut collection,
@@ -889,7 +1068,23 @@ fn dispatch_command(
                 &scheduler,
                 media_dir,
                 run.settings.math_syntax,
-                json,
+                run.json,
+            )
+        }
+        Command::CardSuspend { .. }
+        | Command::CardUnsuspend { .. }
+        | Command::CardMove { .. }
+        | Command::CardDelete { .. }
+        | Command::NoteDelete { .. }
+        | Command::Answer { .. } => {
+            let mut collection = open_existing(collection_path)?;
+            run_store_command(
+                &mut collection,
+                command,
+                &scheduler,
+                media_dir,
+                run.settings.math_syntax,
+                run.json,
             )
         }
     }
@@ -928,8 +1123,20 @@ fn finish_sync_run(
     result
 }
 
-const fn automatic_sync_allowed(command: Option<&Command>) -> bool {
-    !matches!(command, Some(Command::Mcp | Command::Check))
+const fn automatic_sync_allowed(command: &Command) -> bool {
+    !matches!(
+        command,
+        Command::Mcp
+            | Command::Check
+            | Command::Sync { status: true, .. }
+            | Command::Decks
+            | Command::Due { .. }
+            | Command::Search { .. }
+            | Command::Show { .. }
+            | Command::CardInfo { .. }
+            | Command::Models
+            | Command::Stats { .. }
+    )
 }
 
 #[expect(
@@ -1035,6 +1242,22 @@ fn run_store_command(
             long,
         } => print_search(collection, &query, limit, offset, long, json),
         Command::Show { card_id } => print_card(collection, card_id, json),
+        Command::CardInfo { card_id } => print_card(collection, card_id, json),
+        Command::CardSuspend { card_id } => {
+            suspend_card(collection, card_id, json)
+        }
+        Command::CardUnsuspend { card_id } => {
+            unsuspend_card(collection, card_id, json)
+        }
+        Command::CardMove { card_id, deck } => {
+            move_card(collection, card_id, &deck, json)
+        }
+        Command::CardDelete { card_id } => {
+            delete_card(collection, card_id, json)
+        }
+        Command::NoteDelete { note_id } => {
+            delete_note(collection, note_id, json)
+        }
         Command::AddNote {
             model,
             deck,
@@ -1107,7 +1330,8 @@ fn run_store_command(
         | Command::Check
         | Command::Connect { .. }
         | Command::Sync { .. }
-        | Command::Mcp => Ok(()),
+        | Command::Mcp
+        | Command::Completions { .. } => Ok(()),
     }
 }
 
@@ -1243,6 +1467,149 @@ fn print_fields(details: Option<&FieldDetails>) -> CliResult<()> {
     Ok(())
 }
 
+fn load_card(
+    collection: &Collection,
+    card_id: Id,
+) -> CliResult<ranki_model::Card> {
+    collection
+        .card(card_id)?
+        .ok_or_else(|| CliError::Message(format!("card not found: {card_id}")))
+}
+
+const fn unsuspend_queue(card: &ranki_model::Card) -> CardQueue {
+    match card.card_type {
+        ranki_model::CardType::New => CardQueue::New,
+        ranki_model::CardType::Learning | ranki_model::CardType::Relearning => {
+            if ranki_model::Timing::is_unix_due(card.due) {
+                CardQueue::Learning
+            } else {
+                CardQueue::DayLearning
+            }
+        }
+        ranki_model::CardType::Review => CardQueue::Review,
+    }
+}
+
+fn emit_status(json: bool, value: &Value, text: &str) -> CliResult<()> {
+    if json {
+        write_json(value)
+    } else {
+        write_line(format_args!("{text}"))
+    }
+}
+
+fn suspend_card(
+    collection: &mut Collection,
+    card_id: Id,
+    json: bool,
+) -> CliResult<()> {
+    let mut card = load_card(collection, card_id)?;
+    card.queue = CardQueue::Suspended;
+    collection.update_card(&card, now_secs()?)?;
+    emit_status(
+        json,
+        &json!({"action": "card-suspend", "card_id": card_id}),
+        &format!("suspended\t{card_id}"),
+    )
+}
+
+fn unsuspend_status(card_id: Id, unchanged: bool) -> (Value, String) {
+    if unchanged {
+        (
+            json!({"action": "card-unsuspend", "card_id": card_id, "unchanged": true}),
+            format!("unchanged\t{card_id}"),
+        )
+    } else {
+        (
+            json!({"action": "card-unsuspend", "card_id": card_id}),
+            format!("unsuspended\t{card_id}"),
+        )
+    }
+}
+
+fn unsuspend_card(
+    collection: &mut Collection,
+    card_id: Id,
+    json: bool,
+) -> CliResult<()> {
+    let card = load_card(collection, card_id)?;
+    let unchanged = card.queue != CardQueue::Suspended;
+    if !unchanged {
+        let mut card = card;
+        card.queue = unsuspend_queue(&card);
+        collection.update_card(&card, now_secs()?)?;
+    }
+    let (status, text) = unsuspend_status(card_id, unchanged);
+    emit_status(json, &status, &text)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "moving takes the card, target deck, and output mode"
+)]
+fn move_card(
+    collection: &mut Collection,
+    card_id: Id,
+    deck: &DeckRef,
+    json: bool,
+) -> CliResult<()> {
+    let deck_id = resolve_deck(collection, deck)?;
+    let mut card = load_card(collection, card_id)?;
+    if card.original_deck_id != 0 {
+        if card.original_due != 0 {
+            card.due = card.original_due;
+        }
+        card.original_due = 0;
+        if card.queue == CardQueue::Preview {
+            card.queue = unsuspend_queue(&card);
+        }
+    }
+    card.deck_id = deck_id;
+    card.original_deck_id = 0;
+    collection.update_card(&card, now_secs()?)?;
+    emit_status(
+        json,
+        &json!({"action": "card-move", "card_id": card_id, "deck_id": deck_id}),
+        &format!("moved\t{card_id}\t{deck_id}"),
+    )
+}
+
+fn delete_card(
+    collection: &mut Collection,
+    card_id: Id,
+    json: bool,
+) -> CliResult<()> {
+    load_card(collection, card_id)?;
+    collection.remove_card(card_id)?;
+    emit_status(
+        json,
+        &json!({"action": "card-delete", "card_id": card_id}),
+        &format!("deleted\t{card_id}"),
+    )
+}
+
+fn delete_note(
+    collection: &mut Collection,
+    note_id: Id,
+    json: bool,
+) -> CliResult<()> {
+    if collection.note(note_id)?.is_none() {
+        return Err(CliError::Message(format!("note not found: {note_id}")));
+    }
+    let card_ids = collection.card_ids_for_note(note_id)?;
+    if card_ids.is_empty() {
+        return Err(CliError::Message(format!("note has no cards: {note_id}")));
+    }
+    for id in card_ids {
+        collection.remove_card(id)?;
+    }
+    emit_status(
+        json,
+        &json!({"action": "note-delete", "note_id": note_id}),
+        &format!("deleted-note\t{note_id}"),
+    )
+}
+
 #[expect(
     clippy::too_many_arguments,
     clippy::fn_params_excessive_bools,
@@ -1340,9 +1707,7 @@ fn print_card(
     card_id: Id,
     json: bool,
 ) -> CliResult<()> {
-    let card = collection.card(card_id)?.ok_or_else(|| {
-        CliError::Message(format!("card not found: {card_id}"))
-    })?;
+    let card = load_card(collection, card_id)?;
     let note = collection.note(card.note_id)?.ok_or_else(|| {
         CliError::Message(format!("note not found: {}", card.note_id))
     })?;
@@ -1551,7 +1916,7 @@ fn print_model_line(id: &str, model: &ranki_model::NoteModel) -> CliResult<()> {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "answering needs the store, card, rating, and scheduler"
+    reason = "answering needs the store, card, rating, scheduler, and output mode"
 )]
 fn print_answer(
     collection: &mut Collection,
@@ -1692,7 +2057,7 @@ fn import_package(
     ))
 }
 
-fn is_colpkg(path: &Path) -> bool {
+fn has_colpkg_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("colpkg"))
@@ -1700,57 +2065,224 @@ fn is_colpkg(path: &Path) -> bool {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "collection, media, sync state, and package are separate inputs"
+    reason = "collection, media, sync state, package, and output mode are separate inputs"
 )]
 fn restore_package(
     path: &Path,
     media_dir: &Path,
     sync_state: &Path,
     package: &Path,
+    json: bool,
 ) -> CliResult<()> {
-    let report = restore_colpkg(package, path, media_dir)?;
+    restore_package_to(
+        &mut io::stdout().lock(),
+        path,
+        media_dir,
+        sync_state,
+        package,
+        json,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "collection, media, sync state, package, report writer, and output mode are separate inputs"
+)]
+fn restore_package_to(
+    output: &mut dyn Write,
+    path: &Path,
+    media_dir: &Path,
+    sync_state: &Path,
+    package: &Path,
+    json: bool,
+) -> CliResult<()> {
+    let staged_sync = stage_sync_state_invalidation(sync_state)?;
+    let report = match restore_colpkg(package, path, media_dir) {
+        Ok(report) => report,
+        Err(error) => {
+            if let Some(sync_state_file) = staged_sync {
+                sync_state_file.discard();
+            }
+            return Err(error.into());
+        }
+    };
     let backup = report.backup.clone();
-    match &backup {
-        Some(path) => write_line(format_args!(
-            "restored media={} backup={}",
-            report.media,
-            path.display()
-        )),
-        None => write_line(format_args!("restored media={}", report.media)),
-    }?;
-    if let Err(error) = invalidate_sync_state(sync_state) {
+    if let Some(sync_state_file) = staged_sync
+        && let Err(error) = commit_sync_state_invalidation(&sync_state_file)
+    {
         eprintln!(
             "ranki: restore committed; sync state could not be invalidated: {error}"
         );
-        if backup.is_some() {
-            eprintln!(
-                "ranki: do not retry the restore; the backup above holds the previous collection"
-            );
-        } else {
-            eprintln!(
-                "ranki: do not retry the restore; no previous collection was backed up"
-            );
-        }
+        warn_do_not_retry_restore(backup.as_deref());
         return Err(error);
+    }
+    let line = if json {
+        let status = if let Some(backup_path) = &backup {
+            json!({
+                "action": "import",
+                "media": report.media,
+                "backup": backup_path.display().to_string(),
+            })
+        } else {
+            json!({"action": "import", "media": report.media})
+        };
+        status.to_string()
+    } else if let Some(backup_path) = &backup {
+        format!(
+            "restored media={} backup={}",
+            report.media,
+            backup_path.display()
+        )
+    } else {
+        format!("restored media={}", report.media)
+    };
+    let written = writeln!(output, "{line}");
+    if let Err(error) = written {
+        eprintln!(
+            "ranki: restore committed; report could not be written: {error}"
+        );
+        warn_do_not_retry_restore(backup.as_deref());
     }
     Ok(())
 }
 
-fn invalidate_sync_state(path: &Path) -> CliResult<()> {
-    if !path.is_file() {
-        return Ok(());
+fn warn_do_not_retry_restore(backup: Option<&Path>) {
+    if let Some(path) = backup {
+        eprintln!(
+            "ranki: do not retry the restore; the backup is at {}",
+            path.display()
+        );
+    } else {
+        eprintln!(
+            "ranki: do not retry the restore; no previous collection was backed up"
+        );
     }
-    let bytes = fs::read(path)?;
+}
+
+struct StagedSyncState {
+    temporary: PathBuf,
+    path: PathBuf,
+}
+
+impl StagedSyncState {
+    fn discard(&self) {
+        let _ = fs::remove_file(&self.temporary);
+    }
+}
+
+#[cfg(unix)]
+fn open_sync_state_temp(
+    path: &Path,
+    permissions: Option<&fs::Permissions>,
+) -> io::Result<fs::File> {
+    let mode = permissions.map_or(0o600, |saved| saved.mode() & 0o7777);
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn open_sync_state_temp(
+    path: &Path,
+    _permissions: Option<&fs::Permissions>,
+) -> io::Result<fs::File> {
+    OpenOptions::new().write(true).create_new(true).open(path)
+}
+
+fn sync_state_preflight_error(
+    path: &Path,
+    error: impl fmt::Display,
+) -> CliError {
+    CliError::Message(format!(
+        "sync state preflight failed for {}: {error}",
+        path.display()
+    ))
+}
+
+fn stage_sync_state_invalidation(
+    path: &Path,
+) -> CliResult<Option<StagedSyncState>> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let bytes = fs::read(path)
+        .map_err(|error| sync_state_preflight_error(path, error))?;
     let Ok(mut state) = serde_json::from_slice::<serde_json::Value>(&bytes)
     else {
-        return Ok(());
+        return Ok(None);
     };
     if let Some(object) = state.as_object_mut() {
         let _ = object.insert("last_scm".to_owned(), serde_json::json!(0));
         let _ =
             object.insert("last_local_mod".to_owned(), serde_json::json!(0));
     }
-    fs::write(path, serde_json::to_string(&state)?)?;
+    let permissions = fs::metadata(path)
+        .map(|metadata| metadata.permissions())
+        .ok();
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let mut staged = None;
+    for attempt in 0..100_u32 {
+        let candidate = parent.join(format!(
+            ".ranki-sync-{}-{stamp}-{attempt}.tmp",
+            process::id()
+        ));
+        match open_sync_state_temp(&candidate, permissions.as_ref()) {
+            Ok(file) => {
+                staged = Some((candidate, file));
+                break;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(sync_state_preflight_error(path, error));
+            }
+        }
+    }
+    let Some((temporary, mut file)) = staged else {
+        return Err(CliError::Message(format!(
+            "sync state preflight failed for {}: cannot allocate a temporary file",
+            path.display()
+        )));
+    };
+    let result = (|| -> CliResult<()> {
+        let encoded = serde_json::to_vec(&state)
+            .map_err(|error| sync_state_preflight_error(path, error))?;
+        file.write_all(&encoded)
+            .map_err(|error| sync_state_preflight_error(path, error))?;
+        file.flush()
+            .map_err(|error| sync_state_preflight_error(path, error))?;
+        file.sync_all()
+            .map_err(|error| sync_state_preflight_error(path, error))?;
+        drop(file);
+        if let Some(saved_permissions) = permissions {
+            fs::set_permissions(&temporary, saved_permissions)
+                .map_err(|error| sync_state_preflight_error(path, error))?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(Some(StagedSyncState {
+        temporary,
+        path: path.to_owned(),
+    }))
+}
+
+fn commit_sync_state_invalidation(staged: &StagedSyncState) -> CliResult<()> {
+    if let Err(error) = fs::rename(&staged.temporary, &staged.path) {
+        staged.discard();
+        return Err(error.into());
+    }
     Ok(())
 }
 
@@ -1901,6 +2433,12 @@ fn run_deck_command(
         | Command::Due { .. }
         | Command::Search { .. }
         | Command::Show { .. }
+        | Command::CardInfo { .. }
+        | Command::CardSuspend { .. }
+        | Command::CardUnsuspend { .. }
+        | Command::CardMove { .. }
+        | Command::CardDelete { .. }
+        | Command::NoteDelete { .. }
         | Command::AddNote { .. }
         | Command::NoteEdit { .. }
         | Command::AddImageOcclusion { .. }
@@ -1913,7 +2451,8 @@ fn run_deck_command(
         | Command::Check
         | Command::Connect { .. }
         | Command::Sync { .. }
-        | Command::Mcp => {}
+        | Command::Mcp
+        | Command::Completions { .. } => {}
     }
     Ok(())
 }
@@ -2225,14 +2764,27 @@ fn add_image_occlusion(
     Ok(())
 }
 
+fn open_existing(path: &Path) -> CliResult<Collection> {
+    Collection::open(path).map_err(|error| {
+        CliError::Message(format!(
+            "cannot open collection {}: {error}",
+            path.display()
+        ))
+    })
+}
+
+fn open_existing_read_only(path: &Path) -> CliResult<Collection> {
+    Collection::open_read_only(path).map_err(|error| {
+        CliError::Message(format!(
+            "cannot open collection {}: {error}",
+            path.display()
+        ))
+    })
+}
+
 pub(crate) fn open_or_create(path: &Path) -> CliResult<Collection> {
     if path.exists() {
-        return Collection::open(path).map_err(|error| {
-            CliError::Message(format!(
-                "cannot open collection {}: {error}",
-                path.display()
-            ))
-        });
+        return open_existing(path);
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -2303,7 +2855,12 @@ fn check(path: &Path, json: bool) -> CliResult<()> {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsStr;
+    #[cfg(unix)]
+    use std::ffi::OsString;
     use std::fs;
+    use std::io;
+    #[cfg(unix)]
+    use std::os::unix::ffi::OsStringExt;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
@@ -2311,9 +2868,13 @@ mod tests {
     use std::time::SystemTime;
     use std::time::UNIX_EPOCH;
 
+    use clap::CommandFactory;
     use clap::Parser;
+    use clap_complete::aot::Shell;
+    use ranki_format::export_apkg;
     use ranki_format::export_colpkg;
     use ranki_model::NewNote;
+    use ranki_model::Rating;
     use ranki_model::Store as _;
     #[cfg(unix)]
     use ranki_model::config::parse as parse_config;
@@ -2325,11 +2886,22 @@ mod tests {
 
     use super::Cli;
     use super::Command;
+    use super::DeckRef;
+    use super::FieldDetails;
+    use super::card_json;
+    use super::delete_card;
+    use super::delete_note;
+    use super::model_json;
+    use super::move_card;
     use super::now_secs;
     use super::parse_rating;
     use super::run_with_sync;
     use super::should_startup_sync;
-    use ranki_model::Rating;
+    use super::suspend_card;
+    use super::unsuspend_card;
+    use super::unsuspend_queue;
+    use super::unsuspend_status;
+    use super::write_completions;
 
     fn uploaded() -> MockResponse {
         MockResponse::ok_bytes(b"OK".to_vec()).unwrap()
@@ -2349,6 +2921,596 @@ mod tests {
 
     fn parse(args: &[&str]) -> Cli {
         Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    struct BrokenPipeWriter;
+
+    impl io::Write for BrokenPipeWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct FailingWriter {
+        write_failed: bool,
+    }
+
+    impl io::Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            self.write_failed = true;
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn completions_ignore_broken_pipe() {
+        write_completions(Shell::Bash, &mut BrokenPipeWriter).unwrap();
+    }
+
+    #[test]
+    fn global_json_flag_parses_before_and_after_a_subcommand() {
+        assert!(!parse(&["ranki", "decks"]).json);
+        assert!(parse(&["ranki", "--json", "decks"]).json);
+        assert!(parse(&["ranki", "decks", "--json"]).json);
+        let help = Cli::command().render_help().to_string();
+        assert!(help.contains("Output options"), "{help}");
+        assert!(help.contains("--json"), "{help}");
+    }
+
+    #[test]
+    fn json_lines_escape_text_and_keep_read_command_shapes() {
+        let tricky = "quote \" slash \\ tab \t newline \n control \u{1}";
+        let details = FieldDetails {
+            fields: vec![("Front".to_owned(), tricky.to_owned())],
+            question: tricky.to_owned(),
+        };
+        let card = card_json(9, Some((2, 42)), Some(&details));
+        let line = serde_json::to_string(&card).unwrap();
+        for escaped in ["\\\"", "\\\\", "\\t", "\\n", "\\u0001"] {
+            assert!(line.contains(escaped), "{line}");
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(parsed["fields"]["Front"], tricky);
+        assert_eq!(parsed["question"], tricky);
+
+        let model = ranki_model::NoteModel {
+            name: "Basic".to_owned(),
+            fields: vec!["Front".to_owned(), "Back".to_owned()],
+            templates: vec![ranki_model::CardTemplate {
+                name: "Card 1".to_owned(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            model_json("1", &model),
+            serde_json::json!({
+                "id": "1",
+                "name": "Basic",
+                "fields": ["Front", "Back"],
+                "templates": ["Card 1"],
+            })
+        );
+    }
+
+    #[test]
+    fn card_management_commands_parse() {
+        assert!(matches!(
+            parse(&["ranki", "card-info", "7"]).command,
+            Some(Command::CardInfo { card_id: 7 })
+        ));
+        assert!(matches!(
+            parse(&["ranki", "card-suspend", "7"]).command,
+            Some(Command::CardSuspend { card_id: 7 })
+        ));
+        assert!(matches!(
+            parse(&["ranki", "card-unsuspend", "7"]).command,
+            Some(Command::CardUnsuspend { card_id: 7 })
+        ));
+        let cli = parse(&["ranki", "card-move", "7", "--deck", "Study"]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::CardMove {
+                card_id: 7,
+                deck: DeckRef::Name(ref name),
+            }) if name == "Study"
+        ));
+        assert!(matches!(
+            parse(&["ranki", "card-delete", "7"]).command,
+            Some(Command::CardDelete { card_id: 7 })
+        ));
+        assert!(matches!(
+            parse(&["ranki", "note-delete", "8"]).command,
+            Some(Command::NoteDelete { note_id: 8 })
+        ));
+    }
+
+    #[test]
+    fn failed_card_mutations_leave_the_collection_absent() {
+        let commands: &[&[&str]] = &[
+            &["ranki", "card-suspend", "7"],
+            &["ranki", "card-unsuspend", "7"],
+            &["ranki", "card-move", "7", "--deck", "Study"],
+            &["ranki", "card-delete", "7"],
+            &["ranki", "note-delete", "8"],
+        ];
+        for args in commands {
+            let directory = tempfile::tempdir().unwrap();
+            let paths = ranki_model::DataPaths::new(directory.path());
+            let mut config = ranki_model::Config::default();
+            let mut transport = MockTransport::new();
+            let error = run_with_sync(
+                parse(args),
+                &mut config,
+                &mut transport,
+                paths.clone(),
+            )
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("cannot open collection"),
+                "{error}"
+            );
+            assert!(!paths.collection.exists(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn numeric_deck_ref_falls_back_to_a_deck_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).unwrap();
+        let deck = store.create_deck("123").unwrap();
+        let parsed = "123".parse::<DeckRef>().unwrap();
+        assert_eq!(parsed, DeckRef::Id(123, "123".into()));
+        assert_eq!(super::resolve_deck(&store, &parsed).unwrap(), deck.id);
+    }
+
+    #[test]
+    fn unsuspend_restores_day_learning_queue() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).unwrap();
+        let _ = store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec!["front".to_owned(), "back".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap();
+        let card_id = store.find_cards("").unwrap()[0];
+
+        let template = store.card(card_id).unwrap().unwrap();
+        let unix_due = 1_700_000_000_i64;
+        let day_due = 20_i64;
+        let queue_for = |card_type, due| {
+            let mut card = template.clone();
+            card.card_type = card_type;
+            card.due = due;
+            unsuspend_queue(&card)
+        };
+        assert_eq!(
+            queue_for(ranki_model::CardType::New, day_due),
+            ranki_model::CardQueue::New
+        );
+        assert_eq!(
+            queue_for(ranki_model::CardType::Learning, unix_due),
+            ranki_model::CardQueue::Learning
+        );
+        assert_eq!(
+            queue_for(ranki_model::CardType::Learning, day_due),
+            ranki_model::CardQueue::DayLearning
+        );
+        assert_eq!(
+            queue_for(ranki_model::CardType::Relearning, unix_due),
+            ranki_model::CardQueue::Learning
+        );
+        assert_eq!(
+            queue_for(ranki_model::CardType::Relearning, day_due),
+            ranki_model::CardQueue::DayLearning
+        );
+        assert_eq!(
+            queue_for(ranki_model::CardType::Review, day_due),
+            ranki_model::CardQueue::Review
+        );
+
+        let mut card = store.card(card_id).unwrap().unwrap();
+        card.card_type = ranki_model::CardType::Learning;
+        card.queue = ranki_model::CardQueue::Suspended;
+        card.due = day_due;
+        store
+            .update_card(&card, super::now_secs().unwrap())
+            .unwrap();
+        unsuspend_card(&mut store, card_id, true).unwrap();
+        assert_eq!(
+            store.card(card_id).unwrap().unwrap().queue,
+            ranki_model::CardQueue::DayLearning
+        );
+    }
+
+    #[test]
+    fn card_mutations_update_queue_deck_and_delete_state() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).unwrap();
+        let _ = store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec!["front".to_owned(), "back".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap();
+        let card_id = store.find_cards("").unwrap()[0];
+        let note_id = store.card(card_id).unwrap().unwrap().note_id;
+
+        suspend_card(&mut store, card_id, true).unwrap();
+        assert_eq!(
+            store.card(card_id).unwrap().unwrap().queue,
+            ranki_model::CardQueue::Suspended
+        );
+        unsuspend_card(&mut store, card_id, true).unwrap();
+        assert_eq!(
+            store.card(card_id).unwrap().unwrap().queue,
+            ranki_model::CardQueue::New
+        );
+
+        let mut card = store.card(card_id).unwrap().unwrap();
+        card.original_deck_id = ranki_model::DEFAULT_DECK_ID;
+        store
+            .update_card(&card, super::now_secs().unwrap())
+            .unwrap();
+        let other = store.create_deck("Other").unwrap();
+        move_card(
+            &mut store,
+            card_id,
+            &DeckRef::Name("other".to_owned()),
+            true,
+        )
+        .unwrap();
+        assert_eq!(store.card(card_id).unwrap().unwrap().deck_id, other.id);
+
+        assert_eq!(store.card(card_id).unwrap().unwrap().original_deck_id, 0);
+        let card = store.card(card_id).unwrap().unwrap();
+        let due = card_json(card.id, Some((card.deck_id, card.due)), None);
+        assert_eq!(due["card_id"], card.id);
+        assert_eq!(due["deck_id"], card.deck_id);
+        assert_eq!(due["due"], card.due);
+
+        delete_card(&mut store, card_id, true).unwrap();
+        assert!(store.card(card_id).unwrap().is_none());
+        assert!(store.note(note_id).unwrap().is_none());
+    }
+
+    #[test]
+    fn unsuspend_card_preserves_non_suspended_queues() {
+        let (status, text) = unsuspend_status(7, true);
+        assert_eq!(
+            status,
+            serde_json::json!({
+                "action": "card-unsuspend",
+                "card_id": 7,
+                "unchanged": true
+            })
+        );
+        assert_eq!(text, "unchanged\t7");
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).unwrap();
+        store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec!["front".to_owned(), "back".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap();
+        let card_id = store.find_cards("").unwrap()[0];
+
+        for queue in [
+            ranki_model::CardQueue::New,
+            ranki_model::CardQueue::Learning,
+            ranki_model::CardQueue::Review,
+            ranki_model::CardQueue::DayLearning,
+            ranki_model::CardQueue::Preview,
+            ranki_model::CardQueue::Buried,
+            ranki_model::CardQueue::ManuallyBuried,
+        ] {
+            let mut card = store.card(card_id).unwrap().unwrap();
+            card.card_type = ranki_model::CardType::Review;
+            card.queue = queue;
+            card.due = 123;
+            store.update_card(&card, 9_000_000_000).unwrap();
+            let before = store.card(card_id).unwrap().unwrap();
+
+            unsuspend_card(&mut store, card_id, true).unwrap();
+
+            assert_eq!(
+                store.card(card_id).unwrap().unwrap(),
+                before,
+                "{queue:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn card_move_restores_original_due_only_for_filtered_cards() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).unwrap();
+        store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec!["front".to_owned(), "back".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap();
+        let card_id = store.find_cards("").unwrap()[0];
+        let home = store.create_deck("Home").unwrap();
+        let target = store.create_deck("Target").unwrap();
+
+        let mut card = store.card(card_id).unwrap().unwrap();
+        card.original_deck_id = home.id;
+        card.due = 7;
+        card.original_due = 4_321;
+        store
+            .update_card(&card, super::now_secs().unwrap())
+            .unwrap();
+
+        move_card(
+            &mut store,
+            card_id,
+            &DeckRef::Name("target".to_owned()),
+            true,
+        )
+        .unwrap();
+        let moved = store.card(card_id).unwrap().unwrap();
+        assert_eq!(moved.deck_id, target.id);
+        assert_eq!(moved.due, 4_321);
+        assert_eq!(moved.original_due, 0);
+        assert_eq!(moved.original_deck_id, 0);
+
+        let mut card = moved;
+        card.original_deck_id = 0;
+        card.due = 99;
+        card.original_due = 555;
+        store
+            .update_card(&card, super::now_secs().unwrap())
+            .unwrap();
+
+        move_card(&mut store, card_id, &DeckRef::Name("home".to_owned()), true)
+            .unwrap();
+        let moved = store.card(card_id).unwrap().unwrap();
+        assert_eq!(moved.deck_id, home.id);
+        assert_eq!(moved.due, 99);
+        assert_eq!(moved.original_due, 555);
+        assert_eq!(moved.original_deck_id, 0);
+
+        let mut card = moved;
+        card.original_deck_id = home.id;
+        card.due = 123;
+        card.original_due = 0;
+        store
+            .update_card(&card, super::now_secs().unwrap())
+            .unwrap();
+
+        move_card(
+            &mut store,
+            card_id,
+            &DeckRef::Name("target".to_owned()),
+            true,
+        )
+        .unwrap();
+        let moved = store.card(card_id).unwrap().unwrap();
+        assert_eq!(moved.deck_id, target.id);
+        assert_eq!(moved.due, 123);
+        assert_eq!(moved.original_due, 0);
+        assert_eq!(moved.original_deck_id, 0);
+    }
+
+    fn set_preview_card(
+        store: &mut Collection,
+        card_id: i64,
+        (original_deck_id, card_type, due): (i64, ranki_model::CardType, i64),
+    ) {
+        let mut card = store.card(card_id).unwrap().unwrap();
+        card.original_deck_id = original_deck_id;
+        card.card_type = card_type;
+        card.queue = ranki_model::CardQueue::Preview;
+        card.due = due;
+        card.original_due = 0;
+        store
+            .update_card(&card, super::now_secs().unwrap())
+            .unwrap();
+    }
+
+    #[test]
+    fn card_move_restores_study_queue_for_filtered_preview_cards() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).unwrap();
+        let _ = store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec!["front".to_owned(), "back".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap();
+        let card_id = store.find_cards("").unwrap()[0];
+        let home = store.create_deck("Home").unwrap();
+        let target = store.create_deck("Target").unwrap();
+
+        set_preview_card(
+            &mut store,
+            card_id,
+            (home.id, ranki_model::CardType::New, 17),
+        );
+        move_card(
+            &mut store,
+            card_id,
+            &DeckRef::Name("target".to_owned()),
+            true,
+        )
+        .unwrap();
+        let moved = store.card(card_id).unwrap().unwrap();
+        assert_eq!(moved.deck_id, target.id);
+        assert_eq!(moved.original_deck_id, 0);
+        assert_eq!(moved.queue, ranki_model::CardQueue::New);
+
+        let cases = [
+            (
+                ranki_model::CardType::Learning,
+                1_700_000_000_i64,
+                ranki_model::CardQueue::Learning,
+            ),
+            (
+                ranki_model::CardType::Learning,
+                17,
+                ranki_model::CardQueue::DayLearning,
+            ),
+            (
+                ranki_model::CardType::Review,
+                17,
+                ranki_model::CardQueue::Review,
+            ),
+        ];
+        for (card_type, due, expected) in cases {
+            set_preview_card(&mut store, card_id, (home.id, card_type, due));
+            move_card(
+                &mut store,
+                card_id,
+                &DeckRef::Name("target".to_owned()),
+                true,
+            )
+            .unwrap();
+            assert_eq!(
+                store.card(card_id).unwrap().unwrap().queue,
+                expected,
+                "{card_type:?} {due}"
+            );
+        }
+    }
+
+    #[test]
+    fn card_move_keeps_preview_queue_for_cards_in_their_home_deck() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).unwrap();
+        let _ = store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec!["front".to_owned(), "back".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap();
+        let card_id = store.find_cards("").unwrap()[0];
+        store.create_deck("Home").unwrap();
+
+        set_preview_card(
+            &mut store,
+            card_id,
+            (0, ranki_model::CardType::Review, 17),
+        );
+        move_card(&mut store, card_id, &DeckRef::Name("home".to_owned()), true)
+            .unwrap();
+        assert_eq!(
+            store.card(card_id).unwrap().unwrap().queue,
+            ranki_model::CardQueue::Preview
+        );
+    }
+
+    #[test]
+    fn note_delete_removes_only_the_requested_note() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).unwrap();
+        let target = store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec!["target".to_owned(), "answer".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap()[0];
+        let kept = store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec!["kept".to_owned(), "answer".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap()[0];
+        let target_note = store.card(target).unwrap().unwrap().note_id;
+        let kept_note = store.card(kept).unwrap().unwrap().note_id;
+
+        delete_note(&mut store, target_note, true).unwrap();
+
+        assert!(store.card(target).unwrap().is_none());
+        assert!(store.note(target_note).unwrap().is_none());
+        assert!(store.card(kept).unwrap().is_some());
+        assert!(store.note(kept_note).unwrap().is_some());
+    }
+    #[test]
+    fn note_delete_removes_every_card_of_a_multi_card_note() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).unwrap();
+        let model = store
+            .ensure_model(ranki_model::StockModelKind::BasicAndReversed)
+            .unwrap();
+        let target_ids = store
+            .add_note(&NewNote {
+                model_id: model.id,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec!["target".to_owned(), "answer".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap();
+        assert_eq!(target_ids.len(), 2);
+        let kept_ids = store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec!["kept".to_owned(), "answer".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap();
+        let target_note = store.card(target_ids[0]).unwrap().unwrap().note_id;
+        let kept_note = store.card(kept_ids[0]).unwrap().unwrap().note_id;
+
+        delete_note(&mut store, target_note, true).unwrap();
+
+        for id in target_ids {
+            assert!(store.card(id).unwrap().is_none());
+        }
+        assert!(store.note(target_note).unwrap().is_none());
+        assert_eq!(store.card_ids_for_note(kept_note).unwrap(), kept_ids);
+        assert!(store.note(kept_note).unwrap().is_some());
+    }
+
+    fn seeded_package_source(path: &Path) {
+        let mut store = Collection::create(path).unwrap();
+        store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec!["package front".to_owned(), "back".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap();
     }
 
     #[cfg(feature = "desktop")]
@@ -2402,7 +3564,7 @@ mod tests {
         let mut transport = MockTransport::new()
             .with_response(SyncMethod::Meta, response.clone())
             .with_response(SyncMethod::Meta, response);
-        let cli = parse(&["ranki", "decks"]);
+        let cli = parse(&["ranki", "deck-create", "Startup Deck"]);
         run_with_sync(cli, &mut config, &mut transport, paths).unwrap();
         assert_eq!(transport.request_count(), 2);
         assert_eq!(
@@ -2446,7 +3608,7 @@ mod tests {
             });
 
         run_with_sync(
-            parse(&["ranki", "decks"]),
+            parse(&["ranki", "deck-create", "Retry Deck"]),
             &mut config,
             &mut transport,
             paths,
@@ -2530,17 +3692,7 @@ mod tests {
         let paths = ranki_model::DataPaths::new(directory.path());
         assert!(crate::open_or_create(&paths.collection).is_ok());
         let source = directory.path().join("source.anki2");
-        {
-            let mut store = Collection::create(&source).unwrap();
-            store
-                .add_note(&NewNote {
-                    model_id: ranki_model::DEFAULT_MODEL_ID,
-                    deck_id: ranki_model::DEFAULT_DECK_ID,
-                    fields: vec!["restore me".to_owned(), "back".to_owned()],
-                    tags: Vec::new(),
-                })
-                .unwrap();
-        }
+        seeded_package_source(&source);
         let package = directory.path().join("backup.colpkg");
         export_colpkg(&source, &paths.media_dir, &package).unwrap();
         fs::write(
@@ -2578,7 +3730,8 @@ mod tests {
         let mut config = ranki_model::Config::default();
         config.sync.enabled = true;
         config.scheduler.auto_optimize = false;
-        let cli = parse(&["ranki", "import", package.to_str().unwrap()]);
+        let cli =
+            parse(&["ranki", "import", package.to_str().unwrap(), "--yes"]);
         run_with_sync(cli, &mut config, &mut transport, paths).unwrap();
         assert!(
             !transport
@@ -2595,7 +3748,7 @@ mod tests {
             MockTransport::new().with_response(SyncMethod::Meta, remote_meta());
         let mut next_config = config.clone();
         run_with_sync(
-            parse(&["ranki", "decks"]),
+            parse(&["ranki", "deck-create", "After Restore"]),
             &mut next_config,
             &mut next_transport,
             next_paths,
@@ -2609,6 +3762,136 @@ mod tests {
         );
     }
 
+    #[test]
+    fn colpkg_restore_requires_yes_from_package_contents() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let source = directory.path().join("source.anki2");
+        seeded_package_source(&source);
+        let package = directory.path().join("backup.colpkg");
+        export_colpkg(&source, &paths.media_dir, &package).unwrap();
+        assert_eq!(
+            super::detect_package_kind(&package).unwrap(),
+            super::PackageKind::Colpkg
+        );
+
+        let cli = parse(&["ranki", "import", package.to_str().unwrap()]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::Import { yes: false, .. })
+        ));
+        let mut config = ranki_model::Config::default();
+        let mut transport = MockTransport::new();
+        let message =
+            run_with_sync(cli, &mut config, &mut transport, paths.clone())
+                .unwrap_err()
+                .to_string();
+        assert!(message.contains("--yes"), "{message}");
+        assert!(
+            message.contains(&paths.collection.display().to_string()),
+            "{message}"
+        );
+        assert!(message.contains("backup"), "{message}");
+        assert!(!paths.collection.exists());
+    }
+
+    #[test]
+    fn renamed_colpkg_still_requires_yes() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let source = directory.path().join("source.anki2");
+        seeded_package_source(&source);
+        let package = directory.path().join("renamed.apkg");
+        export_colpkg(&source, &paths.media_dir, &package).unwrap();
+        assert!(!super::has_colpkg_extension(&package));
+        assert_eq!(
+            super::detect_package_kind(&package).unwrap(),
+            super::PackageKind::Colpkg
+        );
+
+        let cli = parse(&["ranki", "import", package.to_str().unwrap()]);
+        let mut config = ranki_model::Config::default();
+        let mut transport = MockTransport::new();
+        let error =
+            run_with_sync(cli, &mut config, &mut transport, paths.clone())
+                .unwrap_err();
+        assert!(error.to_string().contains("--yes"), "{error}");
+        assert!(!paths.collection.exists());
+    }
+
+    #[test]
+    fn apkg_named_colpkg_merges_from_detected_kind() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let source = directory.path().join("source.anki2");
+        seeded_package_source(&source);
+        let package = directory.path().join("merge.colpkg");
+        export_apkg(&source, &paths.media_dir, &package).unwrap();
+        assert!(super::has_colpkg_extension(&package));
+        assert_eq!(
+            super::detect_package_kind(&package).unwrap(),
+            super::PackageKind::Apkg
+        );
+
+        let cli = parse(&["ranki", "import", package.to_str().unwrap()]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::Import { yes: false, .. })
+        ));
+        let mut config = ranki_model::Config::default();
+        let mut transport = MockTransport::new();
+        run_with_sync(cli, &mut config, &mut transport, paths.clone()).unwrap();
+
+        let store = Collection::open(&paths.collection).unwrap();
+        assert_eq!(store.find_cards("package front").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn marker_free_colpkg_restores_with_yes() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let source = directory.path().join("source.anki2");
+        seeded_package_source(&source);
+        let marked = directory.path().join("marked.colpkg");
+        export_colpkg(&source, &paths.media_dir, &marked).unwrap();
+
+        let mut bytes = fs::read(&marked).unwrap();
+        let kind_name = b".ranki-colpkg";
+        let replacement = b"legacy-pkg!!!";
+        let positions: Vec<usize> = bytes
+            .windows(kind_name.len())
+            .enumerate()
+            .filter_map(|(index, window)| {
+                (window == kind_name).then_some(index)
+            })
+            .collect();
+        assert_eq!(positions.len(), 2);
+        for position in positions {
+            bytes[position..position + kind_name.len()]
+                .copy_from_slice(replacement);
+        }
+        let package = directory.path().join("old.colpkg");
+        fs::write(&package, bytes).unwrap();
+        assert_eq!(
+            super::detect_package_kind(&package).unwrap(),
+            super::PackageKind::Unknown
+        );
+
+        let cli = parse(&["ranki", "import", package.to_str().unwrap()]);
+        let mut config = ranki_model::Config::default();
+        let mut transport = MockTransport::new();
+        let error =
+            run_with_sync(cli, &mut config, &mut transport, paths.clone())
+                .unwrap_err();
+        assert!(error.to_string().contains("--yes"), "{error}");
+        assert!(!paths.collection.exists());
+
+        let cli =
+            parse(&["ranki", "import", package.to_str().unwrap(), "--yes"]);
+        run_with_sync(cli, &mut config, &mut transport, paths.clone()).unwrap();
+        let store = Collection::open(&paths.collection).unwrap();
+        assert_eq!(store.find_cards("package front").unwrap().len(), 1);
+    }
     #[test]
     fn sync_disabled_commands_never_use_the_transport() {
         let directory = tempfile::tempdir().unwrap();
@@ -2624,6 +3907,57 @@ mod tests {
         let cli = parse(&["ranki", "decks"]);
         run_with_sync(cli, &mut config, &mut transport, paths).unwrap();
         assert_eq!(transport.request_count(), 0);
+    }
+
+    #[test]
+    fn read_commands_reject_missing_collection_without_creating_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let mut transport = MockTransport::new();
+        for args in [
+            &["ranki", "decks"][..],
+            &["ranki", "due"],
+            &["ranki", "search", "front"],
+            &["ranki", "show", "1"],
+            &["ranki", "card-info", "1"],
+            &["ranki", "stats"],
+            &["ranki", "models"],
+        ] {
+            let mut config = ranki_model::Config::default();
+            let error = run_with_sync(
+                parse(args),
+                &mut config,
+                &mut transport,
+                paths.clone(),
+            )
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("cannot open collection"),
+                "{error}"
+            );
+            assert!(!paths.collection.exists());
+        }
+        assert_eq!(transport.request_count(), 0);
+    }
+
+    #[test]
+    fn answer_requires_an_existing_collection() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let mut config = ranki_model::Config::default();
+        let mut transport = MockTransport::new();
+        let error = run_with_sync(
+            parse(&["ranki", "answer", "1", "3"]),
+            &mut config,
+            &mut transport,
+            paths.clone(),
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("cannot open collection"),
+            "{error}"
+        );
+        assert!(!paths.collection.exists());
     }
 
     #[test]
@@ -2963,16 +4297,83 @@ mod tests {
     }
 
     #[test]
-    fn mcp_is_excluded_from_automatic_sync() {
-        assert!(!super::automatic_sync_allowed(Some(&Command::Mcp)));
-        assert!(super::automatic_sync_allowed(Some(&Command::Decks)));
-        assert!(super::automatic_sync_allowed(Some(&Command::Sync {
-            status: false,
-            full_upload: false,
-            full_download: false,
-            yes: false,
-        })));
-        assert!(super::automatic_sync_allowed(None));
+    fn sync_command_rejects_no_sync() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let mut config = ranki_model::Config::default();
+        let mut transport = MockTransport::new();
+        let cli = parse(&["ranki", "--no-sync", "sync"]);
+        let error =
+            run_with_sync(cli, &mut config, &mut transport, paths).unwrap_err();
+        assert!(error.to_string().contains("--no-sync"), "{error}");
+        assert_eq!(transport.request_count(), 0);
+    }
+
+    #[test]
+    fn automatic_sync_excludes_mcp_check_and_sync_status() {
+        assert!(!super::automatic_sync_allowed(&Command::Mcp));
+        assert!(!super::automatic_sync_allowed(&Command::Check));
+        assert!(!super::automatic_sync_allowed(
+            &parse(&["ranki", "sync", "--status"]).command.unwrap()
+        ));
+        assert!(super::automatic_sync_allowed(
+            &parse(&["ranki", "sync"]).command.unwrap()
+        ));
+        #[cfg(feature = "desktop")]
+        assert!(super::automatic_sync_allowed(&Command::Gui {
+            rune_args: Vec::new(),
+        }));
+    }
+
+    #[test]
+    fn automatic_sync_excludes_read_only_commands_and_keeps_mutating_commands()
+    {
+        let read_only: &[&[&str]] = &[
+            &["ranki", "decks"],
+            &["ranki", "due"],
+            &["ranki", "search", "front"],
+            &["ranki", "show", "1"],
+            &["ranki", "card-info", "1"],
+            &["ranki", "models"],
+            &["ranki", "stats"],
+        ];
+        for args in read_only {
+            let command = parse(args).command.expect("subcommand");
+            assert!(
+                !super::automatic_sync_allowed(&command),
+                "{}",
+                args.join(" ")
+            );
+        }
+
+        let allowed: &[&[&str]] = &[
+            &["ranki", "deck-create", "Study"],
+            &["ranki", "deck-rename", "1", "Renamed"],
+            &["ranki", "deck-remove", "1"],
+            &["ranki", "card-suspend", "1"],
+            &["ranki", "card-unsuspend", "1"],
+            &["ranki", "card-move", "1", "--deck", "Study"],
+            &["ranki", "card-delete", "1"],
+            &["ranki", "note-delete", "1"],
+            &[
+                "ranki", "add-note", "--model", "1", "--deck", "1", "--field",
+                "front", "--field", "back",
+            ],
+            &["ranki", "note-edit", "1", "--field", "front"],
+            &["ranki", "answer", "1", "good"],
+            &["ranki", "import", "backup.apkg"],
+            &["ranki", "export", "backup.apkg"],
+            &["ranki", "export-colpkg", "backup.colpkg"],
+            &["ranki", "connect"],
+        ];
+        for args in allowed {
+            let command = parse(args).command.expect("subcommand");
+            assert!(
+                super::automatic_sync_allowed(&command),
+                "{}",
+                args.join(" ")
+            );
+        }
     }
     #[cfg(unix)]
     #[test]
@@ -3000,7 +4401,7 @@ mod tests {
             .with_response(SyncMethod::Meta, response);
 
         run_with_sync(
-            parse(&["ranki", "decks"]),
+            parse(&["ranki", "deck-create", "Synced Deck"]),
             &mut config,
             &mut transport,
             paths.clone(),
@@ -3206,5 +4607,325 @@ mod tests {
         );
         assert_eq!(fields[1], "<img src=\"diagram.png\">");
         assert_eq!(fields[2], "\\(x^2\\)");
+    }
+    #[test]
+    fn staged_sync_state_invalidation_replaces_the_file_without_temporaries() {
+        let directory = tempfile::tempdir().unwrap();
+        let state_path = directory.path().join("ranki-sync.json");
+        fs::write(
+            &state_path,
+            serde_json::json!({
+                "last_scm": 42,
+                "last_local_mod": 7,
+                "kept": true
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let staged = super::stage_sync_state_invalidation(&state_path)
+            .unwrap()
+            .unwrap();
+        super::commit_sync_state_invalidation(&staged).unwrap();
+
+        let state: serde_json::Value =
+            serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+        assert_eq!(state["last_scm"], 0);
+        assert_eq!(state["last_local_mod"], 0);
+        assert_eq!(state["kept"], true);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn failed_restore_removes_staged_sync_state() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        fs::write(
+            &paths.sync_state,
+            serde_json::json!({"last_scm": 42, "kept": true}).to_string(),
+        )
+        .unwrap();
+        let package = directory.path().join("invalid.colpkg");
+        fs::write(&package, b"not a package").unwrap();
+        let mut output = io::sink();
+
+        assert!(
+            super::restore_package_to(
+                &mut output,
+                &paths.collection,
+                &paths.media_dir,
+                &paths.sync_state,
+                &package,
+                false,
+            )
+            .is_err()
+        );
+
+        let state: serde_json::Value =
+            serde_json::from_slice(&fs::read(&paths.sync_state).unwrap())
+                .unwrap();
+        assert_eq!(state["last_scm"], 42);
+        assert!(fs::read_dir(directory.path()).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".ranki-sync-")
+        }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sync_state_preflight_failure_leaves_collection_untouched() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        {
+            let mut store = Collection::create(&paths.collection).unwrap();
+            store
+                .add_note(&NewNote {
+                    model_id: ranki_model::DEFAULT_MODEL_ID,
+                    deck_id: ranki_model::DEFAULT_DECK_ID,
+                    fields: vec!["front".to_owned(), "back".to_owned()],
+                    tags: Vec::new(),
+                })
+                .unwrap();
+        }
+        let before = fs::read(&paths.collection).unwrap();
+        let source = directory.path().join("source.anki2");
+        seeded_package_source(&source);
+        let package = directory.path().join("backup.colpkg");
+        export_colpkg(&source, &paths.media_dir, &package).unwrap();
+        fs::write(
+            &paths.sync_state,
+            serde_json::json!({"last_scm": 42, "kept": true}).to_string(),
+        )
+        .unwrap();
+
+        let permissions = fs::metadata(directory.path()).unwrap().permissions();
+        fs::set_permissions(
+            directory.path(),
+            fs::Permissions::from_mode(0o500),
+        )
+        .unwrap();
+        let probe = directory.path().join(".ranki-preflight-probe");
+        if fs::write(&probe, b"").is_ok() {
+            let _ = fs::remove_file(&probe);
+            fs::set_permissions(directory.path(), permissions).unwrap();
+            return;
+        }
+        let mut output = io::sink();
+        let error = super::restore_package_to(
+            &mut output,
+            &paths.collection,
+            &paths.media_dir,
+            &paths.sync_state,
+            &package,
+            false,
+        )
+        .unwrap_err();
+        fs::set_permissions(directory.path(), permissions).unwrap();
+
+        assert!(matches!(
+            error,
+            super::CliError::Io(_) | super::CliError::Message(_)
+        ));
+        assert_eq!(fs::read(&paths.collection).unwrap(), before);
+        assert!(
+            !directory
+                .path()
+                .join("collection.pre-restore.anki2")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn colpkg_restore_invalidates_sync_state_when_report_write_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let source = directory.path().join("source.anki2");
+        seeded_package_source(&source);
+        let package = directory.path().join("backup.colpkg");
+        export_colpkg(&source, &paths.media_dir, &package).unwrap();
+        fs::write(
+            &paths.sync_state,
+            serde_json::json!({
+                "version": 1,
+                "last_scm": 42,
+                "last_local_mod": 7,
+                "kept": true
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut output = FailingWriter::default();
+
+        super::restore_package_to(
+            &mut output,
+            &paths.collection,
+            &paths.media_dir,
+            &paths.sync_state,
+            &package,
+            false,
+        )
+        .unwrap();
+        assert!(output.write_failed, "report write failure was not reached");
+
+        let state: serde_json::Value =
+            serde_json::from_slice(&fs::read(&paths.sync_state).unwrap())
+                .unwrap();
+        assert_eq!(state["last_scm"], 0);
+        assert_eq!(state["last_local_mod"], 0);
+        assert_eq!(state["kept"], true);
+        let store = Collection::open(&paths.collection).unwrap();
+        assert_eq!(store.find_cards("package front").unwrap().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_sync_state_temp_uses_source_permissions_before_writing() {
+        let directory = tempfile::tempdir().unwrap();
+        let state_path = directory.path().join("ranki-sync.json");
+        fs::write(&state_path, "{}").unwrap();
+        fs::set_permissions(&state_path, fs::Permissions::from_mode(0o400))
+            .unwrap();
+        let permissions = fs::metadata(&state_path).unwrap().permissions();
+
+        let staged_path = directory.path().join(".ranki-sync-test.tmp");
+        super::open_sync_state_temp(&staged_path, Some(&permissions)).unwrap();
+
+        let mode =
+            fs::metadata(&staged_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode & 0o004, 0, "staged sync state is world readable");
+        assert_eq!(mode, 0o400);
+    }
+
+    #[test]
+    fn colpkg_restore_json_reports_media_and_backup() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let source = directory.path().join("source.anki2");
+        seeded_package_source(&source);
+        let package = directory.path().join("backup.colpkg");
+        export_colpkg(&source, &paths.media_dir, &package).unwrap();
+        {
+            let mut store = Collection::create(&paths.collection).unwrap();
+            store
+                .add_note(&NewNote {
+                    model_id: ranki_model::DEFAULT_MODEL_ID,
+                    deck_id: ranki_model::DEFAULT_DECK_ID,
+                    fields: vec!["old front".to_owned(), "back".to_owned()],
+                    tags: Vec::new(),
+                })
+                .unwrap();
+        }
+
+        let mut output = Vec::new();
+        super::restore_package_to(
+            &mut output,
+            &paths.collection,
+            &paths.media_dir,
+            &paths.sync_state,
+            &package,
+            true,
+        )
+        .unwrap();
+        let rendered = String::from_utf8(output).unwrap();
+        assert_eq!(rendered.lines().count(), 1, "{rendered}");
+        let status: serde_json::Value =
+            serde_json::from_str(rendered.trim()).unwrap();
+        assert_eq!(status["action"], "import");
+        assert_eq!(status["media"], 0);
+        assert_eq!(
+            status["backup"],
+            paths
+                .collection
+                .with_extension("pre-restore.anki2")
+                .to_str()
+                .unwrap()
+        );
+
+        let mut text_output = Vec::new();
+        super::restore_package_to(
+            &mut text_output,
+            &paths.collection,
+            &paths.media_dir,
+            &paths.sync_state,
+            &package,
+            false,
+        )
+        .unwrap();
+        let text = String::from_utf8(text_output).unwrap();
+        assert!(text.starts_with("restored media=0 backup="), "{text}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn colpkg_restore_json_handles_non_utf8_backup_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut name = OsString::from("bad-");
+        name.push(OsString::from_vec(vec![0xff, 0xfe]));
+        let non_utf8 = directory.path().join(name);
+        fs::create_dir(&non_utf8).unwrap();
+        let paths = ranki_model::DataPaths::new(&non_utf8);
+        let source = non_utf8.join("source.anki2");
+        seeded_package_source(&source);
+        let package = non_utf8.join("backup.colpkg");
+        export_colpkg(&source, &paths.media_dir, &package).unwrap();
+        {
+            let mut store = Collection::create(&paths.collection).unwrap();
+            store
+                .add_note(&NewNote {
+                    model_id: ranki_model::DEFAULT_MODEL_ID,
+                    deck_id: ranki_model::DEFAULT_DECK_ID,
+                    fields: vec!["old front".to_owned(), "back".to_owned()],
+                    tags: Vec::new(),
+                })
+                .unwrap();
+        }
+
+        let mut output = Vec::new();
+        super::restore_package_to(
+            &mut output,
+            &paths.collection,
+            &paths.media_dir,
+            &paths.sync_state,
+            &package,
+            true,
+        )
+        .unwrap();
+        let rendered = String::from_utf8(output).unwrap();
+        let status: serde_json::Value =
+            serde_json::from_str(rendered.trim()).unwrap();
+        assert_eq!(status["action"], "import");
+        assert_eq!(status["media"], 0);
+        assert_eq!(
+            status["backup"],
+            paths
+                .collection
+                .with_extension("pre-restore.anki2")
+                .display()
+                .to_string()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sync_state_preflight_error_names_the_state_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let state_path = directory.path().join("ranki-sync.json");
+        fs::write(&state_path, "{}").unwrap();
+        fs::set_permissions(&state_path, fs::Permissions::from_mode(0o000))
+            .unwrap();
+        if fs::read(&state_path).is_ok() {
+            return;
+        }
+        let error = super::stage_sync_state_invalidation(&state_path)
+            .err()
+            .expect("expected sync state preflight failure")
+            .to_string();
+        assert!(error.contains("sync state"), "{error}");
+        assert!(error.contains(&state_path.display().to_string()), "{error}");
     }
 }

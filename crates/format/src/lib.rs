@@ -13,6 +13,8 @@ mod schema;
 mod text;
 
 pub use error::FormatError;
+pub use package::PackageKind;
+pub use package::detect_package_kind;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
@@ -201,9 +203,9 @@ pub fn import_apkg_with_options(
         .unwrap_or_else(|| Path::new("."));
     schema::ensure_parent(collection)?;
     let mut contents = package::read_apkg(imported_package, scratch_dir)?;
-    let source_crt = package_creation_time(contents.collection.path())?;
+    let source_crt = package_creation_time(contents.path())?;
     let reference_index = {
-        let connection = Connection::open(contents.collection.path())
+        let connection = Connection::open(contents.path())
             .map_err(error::db_error("cannot open package collection"))?;
         collection_reference_index(&connection)?
     };
@@ -217,14 +219,14 @@ pub fn import_apkg_with_options(
     )?;
     let media_count = contents.media.len();
     {
-        let connection = Connection::open(contents.collection.path())
+        let connection = Connection::open(contents.path())
             .map_err(error::db_error("cannot open package collection"))?;
         rewrite_note_media(&connection, copied.renames())?;
     }
 
     let mut connection =
         schema::open_or_create_for_import(collection, Some(source_crt))?;
-    let incoming = contents.collection.path().to_string_lossy().into_owned();
+    let incoming = contents.path().to_string_lossy().into_owned();
     connection
         .execute("ATTACH DATABASE ? AS incoming", params![incoming])
         .map_err(error::db_error("cannot open package collection"))?;
@@ -873,6 +875,7 @@ fn export_package(
         destination,
         version,
         options.overwrite,
+        PackageKind::Apkg,
     )
 }
 
@@ -1111,6 +1114,7 @@ pub fn export_colpkg_with_options(
         destination,
         version,
         options.overwrite,
+        PackageKind::Colpkg,
     )
 }
 
@@ -1147,14 +1151,14 @@ pub fn restore_colpkg(
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let contents = package::read_apkg(package, scratch_dir)?;
-    validate_restored_collection(contents.collection.path())?;
+    validate_restored_collection(contents.path())?;
     let copied = copy_media_with_db(
         media_dir,
         &media_db_path(media_dir),
         &contents.media,
     )?;
     {
-        let connection = Connection::open(contents.collection.path())
+        let connection = Connection::open(contents.path())
             .map_err(error::db_error("cannot open restored collection"))?;
         rewrite_note_media(&connection, copied.renames())?;
     }
@@ -1166,12 +1170,9 @@ pub fn restore_colpkg(
     } else {
         None
     };
-    contents.collection.persist(collection).map_err(|error| {
-        FormatError::with_source(
-            format!("cannot replace collection {}", collection.display()),
-            error.error,
-        )
-    })?;
+    fs::rename(contents.path(), collection).map_err(error::io_error(
+        format!("cannot replace collection {}", collection.display()),
+    ))?;
     copied.keep();
     Ok(RestoreReport {
         media: contents.media.len(),
