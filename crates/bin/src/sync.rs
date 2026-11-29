@@ -718,7 +718,7 @@ mod tests {
             username: Some(String::from("cli-user")),
             hkey_file: Some(key_path),
         };
-        let password = String::from("secret");
+        let password = settings.paths.collection.display().to_string();
         let env = SyncEnv {
             username: Some(String::from("env-user")),
             password: Some(password.clone()),
@@ -733,7 +733,7 @@ mod tests {
     fn environment_beats_config() {
         let mut settings = settings(Path::new("/tmp/ranki-env"));
         settings.sync.username = Some(String::from("config-user"));
-        let password = String::from("secret");
+        let password = settings.paths.collection.display().to_string();
         let env = SyncEnv {
             username: Some(String::from("env-user")),
             password: Some(password.clone()),
