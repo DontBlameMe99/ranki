@@ -447,7 +447,7 @@ impl State {
                 .font(text_style(big_size, 700.0).lh(big_size))
                 .color(colors.mauve),
         );
-        let due_label = text("Due today (all decks)")
+        let due_label = text("De today")
             .font(text_style(15.0, 400.0))
             .color(colors.subtext);
         let due_label = if compact {
@@ -471,7 +471,7 @@ impl State {
                 .cursor(rune::Cursor::Pointer)
                 .child(components::icon(&icons::DECK_PLAY, 18.0, colors.crust))
                 .child({
-                    let label = text("Study all")
+                    let label = text("Study")
                         .font(text_style(16.0, 600.0))
                         .color(colors.crust);
                     if compact {
