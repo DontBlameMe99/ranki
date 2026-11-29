@@ -205,6 +205,7 @@ pub(super) fn field_box(
                 add.fields.get(index).unwrap_or(&add.fallback_field),
             )
             .plain()
+            .wrap_anywhere()
             .width(None)
             .rows(2)
             .placeholder(name)
@@ -519,7 +520,7 @@ pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
             text(preview.question.text.clone())
                 .font(TextStyle::new(40.0, 400.0))
                 .color(colors.text)
-                .wrap()
+                .wrap_anywhere()
                 .w_full(),
         )
         .child(card_view::media_column(
@@ -534,7 +535,7 @@ pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
             text(preview.answer.text.clone())
                 .font(TextStyle::new(26.0, 700.0))
                 .color(colors.mauve)
-                .wrap()
+                .wrap_anywhere()
                 .w_full(),
         )
         .child(card_view::media_column(

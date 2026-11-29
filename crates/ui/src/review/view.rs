@@ -186,9 +186,10 @@ impl State {
             let kit = state.kit();
             let scroll = col()
                 .key("review-stage-scroll")
-                .grow(1.0)
-                .min_h(0.0)
                 .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
                 .scroll(ScrollSpec::default())
                 .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
                 .child(shifted_content);
@@ -198,6 +199,7 @@ impl State {
                 .h(stage_height)
                 .padding(theme::SPACE_GUTTER)
                 .radius(theme::STAGE_RADIUS)
+                .clip_rounded(theme::STAGE_RADIUS)
                 .fill(colors.surface0)
                 .transition(Transition::opacity())
                 .motion(spring)
