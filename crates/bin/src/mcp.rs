@@ -1570,6 +1570,7 @@ pub fn serve(paths: &DataPaths, scheduler: FsrsScheduler) -> CliResult<()> {
         ..paths.clone()
     };
     let runtime = Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .max_blocking_threads(MAX_BLOCKING_TOOLS)
         .build()
