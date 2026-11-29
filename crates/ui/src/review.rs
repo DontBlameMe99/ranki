@@ -244,6 +244,19 @@ fn begin_store_session(state: &mut AppState) -> Result<(), StoreError> {
     Ok(())
 }
 
+fn reopen_store_session(state: &mut AppState) -> bool {
+    match begin_store_session(state) {
+        Ok(()) => true,
+        Err(error) => {
+            state.toast(
+                ToastKind::Error,
+                format!("Could not reopen study session: {error}"),
+            );
+            false
+        }
+    }
+}
+
 /// Releases the store session once, when one is open.
 pub fn end_store_session(state: &mut AppState) {
     if !state.review.session_open {
@@ -674,11 +687,7 @@ pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
         return;
     };
     let was_summary = session_complete(state);
-    if was_summary && let Err(error) = begin_store_session(state) {
-        state.toast(
-            ToastKind::Error,
-            format!("Could not reopen study session: {error}"),
-        );
+    if was_summary && !reopen_store_session(state) {
         return;
     }
     match state.store.undo_review(&entry.card, entry.revlog_id) {
@@ -697,11 +706,7 @@ pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
                 state.review.session_dirty = false;
                 sync_after_session(state, tx);
             }
-            if was_summary && let Err(error) = begin_store_session(state) {
-                state.toast(
-                    ToastKind::Error,
-                    format!("Could not reopen study session: {error}"),
-                );
+            if was_summary && !reopen_store_session(state) {
                 return;
             }
             state.review.answered = state.review.answered.saturating_sub(1);

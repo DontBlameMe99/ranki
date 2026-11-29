@@ -540,6 +540,36 @@ fn assert_color(actual: Color, expected: &str, label: &str) {
         "{label} has the wrong color"
     );
 }
+
+fn large_decks_fixture() -> Result<Fixture, String> {
+    let mut f = seed(0, no_save())?;
+    for index in 0..400 {
+        let _ =
+            f.rt.state
+                .store
+                .create_deck(&format!("Aaa {index:04}"))
+                .map_err(|error| error.to_string())?;
+    }
+    for index in 0..10 {
+        let _ =
+            f.rt.state
+                .store
+                .create_deck(&format!("000 Parent::Child {index:02}"))
+                .map_err(|error| error.to_string())?;
+    }
+    let _ =
+        f.rt.state
+            .store
+            .create_deck("Zzz Parent")
+            .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| {
+        state.reload_collection();
+        decks::refresh(state);
+    });
+    f.rt.frame(STEP);
+    Ok(f)
+}
+
 fn start_review(f: &mut Fixture) {
     let deck = f.deck;
     f.rt.update(|state, tx| review::start(state, Some(deck), tx));
@@ -3194,5 +3224,69 @@ fn add_card_scroll_view_has_a_scroll_bar_and_bottom_padding()
         near(bottom, 436.0),
         "the save button keeps 64 points of bottom padding: {bottom}"
     );
+    Ok(())
+}
+
+#[test]
+fn decks_table_mounts_only_a_window_of_rows() -> Result<(), String> {
+    let mut f = large_decks_fixture()?;
+    let mounted = row_count(&f.rt, "deck-row-");
+    assert!(mounted > 0 && mounted < 120, "mounted deck rows: {mounted}");
+    assert!(f.rt.find("deck-row-000 Parent").is_some());
+    assert!(f.rt.find("deck-row-Zzz Parent").is_none());
+
+    f.rt.update(|_, tx| tx.scroll_to_bottom_instant("decks-scroll"));
+    f.rt.frame(STEP);
+    assert!(f.rt.find("deck-row-Zzz Parent").is_some());
+    let mounted = row_count(&f.rt, "deck-row-");
+    assert!(mounted < 120, "mounted deck rows at the end: {mounted}");
+    Ok(())
+}
+
+#[test]
+fn virtual_decks_search_keeps_deep_ancestors() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.state
+        .store
+        .create_deck("Parent::Child::Grand")
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| {
+        state.reload_collection();
+        decks::refresh(state);
+    });
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "decks-search")?;
+    text(&mut f.rt, "Grand");
+
+    assert_eq!(row_count(&f.rt, "deck-row-"), 3);
+    assert!(f.rt.find("deck-row-Parent").is_some());
+    assert!(f.rt.find("deck-row-Parent::Child").is_some());
+    assert!(f.rt.find("deck-row-Parent::Child::Grand").is_some());
+    Ok(())
+}
+
+#[test]
+fn virtual_decks_search_and_expansion_still_find_rows() -> Result<(), String> {
+    let mut f = large_decks_fixture()?;
+    click_key(&mut f.rt, "decks-search")?;
+    text(&mut f.rt, "CHILD 09");
+    assert_eq!(
+        row_count(&f.rt, "deck-row-"),
+        2,
+        "search keeps its ancestor"
+    );
+    assert!(f.rt.find("deck-row-000 Parent").is_some());
+    assert!(f.rt.find("deck-row-000 Parent::Child 09").is_some());
+
+    f.rt.update(|state, _| {
+        state.decks_ui.search.clear();
+        state.decks_ui.invalidate();
+    });
+    f.rt.frame(STEP);
+    assert!(f.rt.find("deck-row-000 Parent::Child 09").is_none());
+
+    click_key(&mut f.rt, "decks-chevron-000 Parent")?;
+    f.rt.frame(STEP);
+    assert!(f.rt.find("deck-row-000 Parent::Child 09").is_some());
     Ok(())
 }
