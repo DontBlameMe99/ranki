@@ -133,6 +133,7 @@ pub struct Collection {
     timing_config: OnceCell<TimingConfig>,
     timing_now: Cell<Option<(i64, Timing)>>,
     options_cache: RefCell<Option<OptionsCache>>,
+    preset_cache: RefCell<Option<PresetCache>>,
     tags_cache: RefCell<Option<TagsCache>>,
 }
 
@@ -146,17 +147,25 @@ struct TimingConfig {
 struct OptionsCache {
     modified: i64,
     decks: Vec<EffectiveDeck>,
+}
+
+struct PresetCache {
+    modified: i64,
     presets: Vec<DeckPreset>,
-    // Queue building tolerates unreadable presets; public reads report them.
-    presets_failed: bool,
 }
 
 struct TagsCache {
     modified: i64,
+    registry: Vec<String>,
     tags: Vec<String>,
 }
 
 type QueueOptions = (Vec<EffectiveDeck>, Vec<DeckPreset>);
+
+fn col_mod(conn: &Connection) -> Result<i64, StoreError> {
+    conn.query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+        .map_err(backend)
+}
 
 fn timing_config_from_conf(conf: &str) -> TimingConfig {
     let object: Json = serde_json::from_str(conf).unwrap_or(Json::Null);
@@ -429,6 +438,7 @@ impl Collection {
             timing_config: OnceCell::new(),
             timing_now: Cell::new(None),
             options_cache: RefCell::new(None),
+            preset_cache: RefCell::new(None),
             tags_cache: RefCell::new(None),
         })
     }
@@ -445,16 +455,7 @@ impl Collection {
     /// # Errors
     /// Returns an error when collection metadata cannot be read.
     pub fn presets(&self) -> Result<Vec<DeckPreset>, StoreError> {
-        let (_, presets) = self.queue_options()?;
-        if self
-            .options_cache
-            .borrow()
-            .as_ref()
-            .is_some_and(|cache| cache.presets_failed)
-        {
-            return options::presets(&self.conn);
-        }
-        Ok(presets)
+        self.cached_presets(col_mod(&self.conn)?)
     }
 
     /// Reads one deck preset by id.
@@ -478,12 +479,10 @@ impl Collection {
     /// Reads the deck and preset state used by the queue builder.
     ///
     /// The cache follows `col.mod`, so local writes and external commits both
-    /// invalidate it.
+    /// invalidate it. Presets use their own cache so unreadable decks do not
+    /// affect preset reads.
     pub(crate) fn queue_options(&self) -> Result<QueueOptions, StoreError> {
-        let modified: i64 = self
-            .conn
-            .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
-            .map_err(backend)?;
+        let modified = col_mod(&self.conn)?;
         if self
             .options_cache
             .borrow()
@@ -494,18 +493,40 @@ impl Collection {
             let Some(cached) = borrowed.as_ref() else {
                 return Err(invalid("options cache disappeared"));
             };
-            return Ok((cached.decks.clone(), cached.presets.clone()));
+            let presets = self.cached_presets(modified).unwrap_or_default();
+            return Ok((cached.decks.clone(), presets));
         }
         let decks = options::effective_decks(&self.conn)?;
-        let (presets, presets_failed) = options::presets(&self.conn)
-            .map_or_else(|_| (Vec::new(), true), |presets| (presets, false));
+        let presets = self.cached_presets(modified).unwrap_or_default();
         let _ = self.options_cache.borrow_mut().replace(OptionsCache {
             modified,
             decks: decks.clone(),
-            presets: presets.clone(),
-            presets_failed,
         });
         Ok((decks, presets))
+    }
+
+    fn cached_presets(
+        &self,
+        modified: i64,
+    ) -> Result<Vec<DeckPreset>, StoreError> {
+        if self
+            .preset_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cache| cache.modified == modified)
+        {
+            let borrowed = self.preset_cache.borrow();
+            let Some(cached) = borrowed.as_ref() else {
+                return Err(invalid("preset cache disappeared"));
+            };
+            return Ok(cached.presets.clone());
+        }
+        let presets = options::presets(&self.conn)?;
+        let _ = self.preset_cache.borrow_mut().replace(PresetCache {
+            modified,
+            presets: presets.clone(),
+        });
+        Ok(presets)
     }
 
     /// Writes one preset back to the active storage layout.
@@ -1475,25 +1496,21 @@ impl Store for Collection {
     }
 
     fn tags(&self) -> Result<Vec<String>, StoreError> {
-        let modified: i64 = self
-            .conn
-            .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
-            .map_err(backend)?;
-        if self
-            .tags_cache
-            .borrow()
-            .as_ref()
-            .is_some_and(|cache| cache.modified == modified)
-        {
+        let modified = col_mod(&self.conn)?;
+        let registry = tags::registry_names(&self.conn)?;
+        if self.tags_cache.borrow().as_ref().is_some_and(|cache| {
+            cache.modified == modified && cache.registry == registry
+        }) {
             let borrowed = self.tags_cache.borrow();
             let Some(cached) = borrowed.as_ref() else {
                 return Err(invalid("tags cache disappeared"));
             };
             return Ok(cached.tags.clone());
         }
-        let tags = tags::all(&self.conn)?;
+        let tags = tags::all_from_registry(&self.conn, &registry)?;
         let _ = self.tags_cache.borrow_mut().replace(TagsCache {
             modified,
+            registry,
             tags: tags.clone(),
         });
         Ok(tags)

@@ -5094,3 +5094,65 @@ fn reopening_cards_with_notes_batches_and_preserves_order() {
         assert_eq!(note.id, shared_first.note_id);
     }
 }
+
+#[test]
+fn public_canonify_refreshes_the_tag_cache_without_bumping_mod() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let _ = store
+        .add_note(&note(&["front", "back"], &["cached"]))
+        .expect("add note");
+    assert_eq!(store.tags().expect("tags"), ["cached"]);
+
+    let conn = Connection::open(&path).expect("tag writer");
+    let before: i64 = conn
+        .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("mod before");
+    assert_eq!(
+        ranki_storage::canonify_tags(&["Fresh".into()], &conn, 4)
+            .expect("canonify"),
+        ["Fresh"]
+    );
+    let after: i64 = conn
+        .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("mod after");
+    assert_eq!(after, before);
+    drop(conn);
+
+    assert_eq!(
+        store.tags().expect("tags after canonify"),
+        ["cached", "Fresh"]
+    );
+}
+
+#[test]
+fn public_canonify_batch_refreshes_the_tag_cache_with_table_registry() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let _ = store
+        .add_note(&note(&["front", "back"], &["cached"]))
+        .expect("add note");
+    assert_eq!(store.tags().expect("tags"), ["cached"]);
+
+    let conn = Connection::open(&path).expect("tag writer");
+    ranki_storage::register_collations(&conn).expect("collations");
+    conn.execute_batch(
+        "CREATE TABLE tags (
+             tag TEXT NOT NULL PRIMARY KEY COLLATE unicase,
+             usn INTEGER NOT NULL,
+             collapsed INTEGER NOT NULL
+         );",
+    )
+    .expect("tags table");
+    assert_eq!(
+        ranki_storage::canonify_tags_batch(&["Fresh::Leaf".into()], &conn, 4)
+            .expect("batch canonify"),
+        ["Fresh::Leaf"]
+    );
+    drop(conn);
+
+    assert_eq!(
+        store.tags().expect("tags after batch canonify"),
+        ["cached", "Fresh::Leaf"]
+    );
+}

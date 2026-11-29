@@ -97,16 +97,29 @@ pub fn canonify_batch(
     Ok(result)
 }
 
-/// Returns the registered tags, including tags found only on notes.
+/// Returns the registered tag names in a stable order.
 ///
 /// # Errors
 ///
-/// Returns an error when the tag registry or notes cannot be read.
-pub fn all(conn: &Connection) -> Result<Vec<String>, StoreError> {
+/// Returns an error when the tag registry cannot be read.
+pub fn registry_names(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    let mut names = Registry::open(conn)?.names();
+    names.sort_unstable();
+    Ok(names)
+}
+
+/// Returns the registered tags and tags found only on notes.
+///
+/// # Errors
+///
+/// Returns an error when the notes cannot be read.
+pub fn all_from_registry(
+    conn: &Connection,
+    registry: &[String],
+) -> Result<Vec<String>, StoreError> {
     let mut tags: HashSet<UniCase<String>> = HashSet::new();
-    let registry = Registry::open(conn)?;
-    for name in registry.names() {
-        tags.insert(UniCase::new(name));
+    for name in registry {
+        tags.insert(UniCase::new(name.clone()));
     }
     let mut statement =
         conn.prepare("SELECT tags FROM notes").map_err(backend)?;

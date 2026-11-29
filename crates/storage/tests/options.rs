@@ -1150,3 +1150,26 @@ fn malformed_presets_still_error_from_public_reads() {
     assert!(store.preset(1).is_err());
     assert!(store.max_taken_secs(1).is_err());
 }
+
+#[test]
+fn presets_read_when_decks_are_malformed() {
+    let (_directory, path) = fixture();
+    let store = Collection::open(&path).expect("open");
+    {
+        let conn = open(&path);
+        conn.execute(
+            "UPDATE col SET decks = ?1 WHERE id = 1",
+            params!["not json"],
+        )
+        .expect("corrupt decks");
+    }
+
+    let presets = store.presets().expect("presets");
+    assert_eq!(presets.len(), 1);
+    assert_eq!(presets[0].name, "Default");
+    assert_eq!(
+        store.preset(1).expect("preset").expect("found").name,
+        "Default"
+    );
+    assert!(store.effective_decks().is_err());
+}
