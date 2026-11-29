@@ -4,8 +4,8 @@ use std::{cell::RefCell, collections::HashMap, time::Duration};
 
 use ranki_model::Rating;
 use rune::{
-    Cx, Drag, El, Icon, Phase, ScrollSpec, TextStyle, Transition, Tween, Tx,
-    col, el, row, text,
+    Cx, Drag, El, Icon, Live, Phase, ScrollSpec, Spring, TextStyle, Transition,
+    Tween, Tx, col, el, row, text,
 };
 use rune_kit::{Dialog, ScrollBar, ScrollBarStyle};
 
@@ -22,8 +22,82 @@ use crate::{
 
 type ProgressCache = RefCell<HashMap<u64, Tween<[f32; 4]>>>;
 
+/// How far a rail word travels toward its icon as the rail compacts.
+const RAIL_WORD_TRAVEL: f32 = theme::SPACE_GUTTER;
+const RAIL_ICON_SIZE: f32 = 18.0;
+
+/// Offset that centres a box in a rail whose children stay left aligned.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the rail and the two paddings set the centre together"
+)]
+fn center_shift(width: f32, outer: f32, inner: f32, box_size: f32) -> f32 {
+    (width - 2.0 * (outer + inner) - box_size) * 0.5
+}
+
+/// Where an icon or the wordmark sits at this rail width.
+fn icon_offset(width: f32) -> [f32; 2] {
+    [
+        center_shift(
+            width,
+            theme::SPACE_RELATED,
+            theme::SPACE_RELATED,
+            RAIL_ICON_SIZE,
+        ),
+        0.0,
+    ]
+}
+
+fn mark_offset(width: f32) -> [f32; 2] {
+    [
+        center_shift(
+            width,
+            theme::SPACE_RELATED,
+            theme::SPACE_GROUP,
+            theme::BUTTON_HEIGHT + theme::SPACE_INLINE,
+        ),
+        0.0,
+    ]
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the binding needs its element, key, live sources, spring, and visibility"
+)]
+/// Words slide toward the icon and fade with it. Live bindings retarget on
+/// every width change, so a drag stays fluid even after it crosses the edge.
+fn rail_word(
+    mut word: El,
+    key: impl Into<String>,
+    nav: &State,
+    spring: Spring,
+    compact: bool,
+) -> El {
+    word = word
+        .key(key)
+        .live_opacity(nav.word_alpha.smooth(spring))
+        .live_offset(nav.word_offset.smooth(spring));
+    if compact {
+        word.a11y_hidden().inert()
+    } else {
+        word
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the binding needs its element, key, live source, and spring"
+)]
+fn rail_icon(
+    icon: El,
+    key: impl Into<String>,
+    nav: &State,
+    spring: Spring,
+) -> El {
+    icon.key(key).live_offset(nav.icon_offset.smooth(spring))
+}
+
 /// Width of the rail in points, remembered between runs.
-#[derive(Default)]
 pub struct State {
     pub width: Option<f32>,
     pub dragging: bool,
@@ -33,6 +107,26 @@ pub struct State {
     pub divider_tip: Option<[f32; 2]>,
     /// One countdown handle per visible toast, keyed by its sequence number.
     progress: ProgressCache,
+    icon_offset: Live<[f32; 2]>,
+    mark_offset: Live<[f32; 2]>,
+    word_offset: Live<[f32; 2]>,
+    word_alpha: Live<f32>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            width: None,
+            dragging: false,
+            expanded_width: None,
+            divider_tip: None,
+            progress: RefCell::new(HashMap::new()),
+            icon_offset: Live::new([0.0; 2]),
+            mark_offset: Live::new([0.0; 2]),
+            word_offset: Live::new([0.0; 2]),
+            word_alpha: Live::new(1.0),
+        }
+    }
 }
 
 impl State {
@@ -51,10 +145,28 @@ impl State {
             || self.width(state) < theme::NAV_COMPACT_WIDTH
     }
 
-    pub fn rail(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
-        let colors = state.colors();
+    /// Publishes the rail's motion targets. Live bindings spring to them on
+    /// the render thread, so a drag can retarget them without a new commit.
+    fn publish_motion(&self, state: &AppState) -> f32 {
         let width = theme::visible_nav_width(state.width, self.width(state));
         let compact = self.compact(state);
+        if compact {
+            self.icon_offset.set(icon_offset(width));
+            self.mark_offset.set(mark_offset(width));
+        } else {
+            self.icon_offset.set([0.0; 2]);
+            self.mark_offset.set([0.0; 2]);
+        }
+        let drift = if compact { -RAIL_WORD_TRAVEL } else { 0.0 };
+        self.word_offset.set([drift, 0.0]);
+        self.word_alpha.set(if compact { 0.0 } else { 1.0 });
+        width
+    }
+
+    pub fn rail(&self, state: &AppState, _cx: &Cx<AppState>) -> El {
+        let colors = state.colors();
+        let spring = theme::SPRING;
+        let width = self.publish_motion(state);
         let auto_compact = state.width < theme::NAV_AUTO_COMPACT_WIDTH;
         let mut rail = col()
             .key("nav-rail")
@@ -65,12 +177,12 @@ impl State {
             .pt(theme::SPACE_SECTION)
             .px(theme::SPACE_RELATED)
             .pb(theme::SPACE_SECTION)
-            .child(rail_header(state, compact))
-            .child(add_entry(state, compact))
+            .child(rail_header(state, self, spring))
+            .child(add_entry(state, self, spring))
             .child(el().h(theme::SPACE_RELATED));
 
         for item in NAV_ITEMS {
-            rail = rail.child(rail_item(state, item, compact));
+            rail = rail.child(rail_item(state, item, self, spring));
         }
 
         rail = rail.child(el().grow(1.0).min_h(0.0)).child(rail_item(
@@ -82,7 +194,8 @@ impl State {
                 view: View::Settings,
                 action: UiAction::OpenSettings,
             },
-            compact,
+            self,
+            spring,
         ));
 
         if auto_compact {
@@ -276,36 +389,41 @@ fn brand_mark(state: &AppState, size: f32) -> El {
         .pixels_fit(&image.pixels().clone(), rune::SurfaceFit::Fit)
 }
 
-fn rail_header(state: &AppState, compact: bool) -> El {
+fn rail_header(state: &AppState, nav: &State, spring: Spring) -> El {
     let colors = state.colors();
+    let compact = nav.compact(state);
     let mark_size = theme::BUTTON_HEIGHT + theme::SPACE_INLINE;
-    let mark = row()
+    let mut mark = row()
         .w(mark_size)
         .h(mark_size)
         .mb(theme::SPACE_INLINE)
         .items_center()
-        .justify_center();
-    let header = row()
+        .justify_center()
+        .key("nav-mark")
+        .live_offset(nav.mark_offset.smooth(spring));
+    if compact {
+        mark = mark.help("Ranki");
+    }
+    row()
         .px(theme::SPACE_GROUP)
         .pb(theme::SPACE_BLOCK)
         .gap(theme::SPACE_GROUP)
-        .items_center();
-    if compact {
-        header
-            .justify_center()
-            .help("Ranki")
-            .child(mark.child(brand_mark(state, 32.0)))
-    } else {
-        header.child(mark.child(brand_mark(state, 32.0))).child(
+        .items_center()
+        .child(mark.child(brand_mark(state, 32.0)))
+        .child(rail_word(
             text("Ranki")
                 .font(TextStyle::new(18.0, 700.0))
                 .color(colors.text),
-        )
-    }
+            "nav-wordmark",
+            nav,
+            spring,
+            compact,
+        ))
 }
 
-fn add_entry(state: &AppState, compact: bool) -> El {
+fn add_entry(state: &AppState, nav: &State, spring: Spring) -> El {
     let colors = state.colors();
+    let compact = nav.compact(state);
     let theme_kind = state.theme();
     let active = state.view == View::AddCard;
     let ink = if active {
@@ -347,21 +465,45 @@ fn add_entry(state: &AppState, compact: bool) -> El {
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             dispatch(state, UiAction::OpenAdd, tx);
         })
-        .child(components::icon(&icons::PLUS, 18.0, ink));
-
+        .child(rail_icon(
+            components::icon(&icons::PLUS, 18.0, ink),
+            "nav-add-icon",
+            nav,
+            spring,
+        ));
     if compact {
-        entry = entry.justify_center().help("Add card");
-    } else {
-        entry = entry
-            .child(text("Add card").color(ink))
-            .child(el().grow(1.0))
-            .child(components::keycap(colors, active, "A"));
+        entry = entry.help("Add card");
     }
     entry
+        .child(rail_word(
+            text("Add card").color(ink),
+            "nav-add-label",
+            nav,
+            spring,
+            compact,
+        ))
+        .child(el().grow(1.0))
+        .child(rail_word(
+            components::keycap(colors, active, "A"),
+            "nav-add-keycap",
+            nav,
+            spring,
+            compact,
+        ))
 }
 
-fn rail_item(state: &AppState, item: RailItem, compact: bool) -> El {
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the row needs its state, item, nav bindings, and motion"
+)]
+fn rail_item(
+    state: &AppState,
+    item: RailItem,
+    nav: &State,
+    spring: Spring,
+) -> El {
     let colors = state.colors();
+    let compact = nav.compact(state);
     let selected = state.view == item.view;
     let ink = if selected {
         colors.mauve
@@ -392,17 +534,31 @@ fn rail_item(state: &AppState, item: RailItem, compact: bool) -> El {
         .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
             dispatch(state, item.action.clone(), tx);
         })
-        .child(components::icon(item.glyph, 18.0, ink));
-
+        .child(rail_icon(
+            components::icon(item.glyph, 18.0, ink),
+            format!("nav-icon-{}", item.label),
+            nav,
+            spring,
+        ));
     if compact {
-        entry = entry.justify_center().help(item.label);
-    } else {
-        entry = entry
-            .child(text(item.label).color(ink))
-            .child(el().grow(1.0))
-            .child(components::keycap(colors, false, item.key));
+        entry = entry.help(item.label);
     }
     entry
+        .child(rail_word(
+            text(item.label).color(ink),
+            format!("nav-label-{}", item.label),
+            nav,
+            spring,
+            compact,
+        ))
+        .child(el().grow(1.0))
+        .child(rail_word(
+            components::keycap(colors, false, item.key),
+            format!("nav-keycap-{}", item.label),
+            nav,
+            spring,
+            compact,
+        ))
 }
 
 fn tab(state: &AppState, item: TabItem) -> El {

@@ -1318,6 +1318,69 @@ mod tests {
         assert!(tip.contains("Click to expand"), "{tip:?}");
     }
 
+    #[test]
+    fn rail_compaction_centers_icons_and_hides_faded_words() {
+        let (_dir, mut state) = seeded();
+        state.nav.width = Some(232.0);
+        state.options.reduce_motion = Some(true);
+        let mut rt = shell(state);
+        rt.frame(0.0);
+
+        let element = |rt: &rune::Runtime<State>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+        };
+        let center_x = |rt: &rune::Runtime<State>, key: &str| {
+            let info = element(rt, key);
+            info.rect[0] + info.rect[2] * 0.5
+        };
+        let has_key = |rt: &rune::Runtime<State>, key: &str| {
+            rt.accessibility_tree()
+                .nodes
+                .iter()
+                .any(|(_, node)| node.author_id() == Some(key))
+        };
+
+        assert!((center_x(&rt, "nav-icon-Decks") - 33.0).abs() < 0.01);
+        let label = element(&rt, "nav-add-label");
+        assert_eq!(label.opacity, 1.0);
+        assert!(!label.inert);
+        assert!(has_key(&rt, "nav-wordmark"));
+
+        rt.update(|state, _tx| state.nav.width = Some(162.0));
+        rt.frame(0.0);
+        assert!((center_x(&rt, "nav-icon-Decks") - 81.0).abs() < 0.01);
+        assert!((center_x(&rt, "nav-mark") - 81.0).abs() < 0.01);
+        advance(&mut rt, 0.2);
+        let label = element(&rt, "nav-add-label");
+        assert_eq!(label.opacity, 0.0);
+        assert!(label.inert);
+        assert!(element(&rt, "nav-add-keycap").inert);
+        assert!(!has_key(&rt, "nav-wordmark"));
+        for key in ["nav-add", "nav-Decks", "nav-Browse"] {
+            assert!(has_key(&rt, key), "compact rail keeps {key}");
+        }
+        let mark = rt
+            .accessibility_tree()
+            .nodes
+            .iter()
+            .find(|(_, node)| node.author_id() == Some("nav-mark"))
+            .and_then(|(_, node)| node.description())
+            .map(str::to_owned);
+        assert_eq!(mark.as_deref(), Some("Ranki"));
+
+        rt.update(|state, _tx| state.nav.width = Some(232.0));
+        rt.frame(0.0);
+        assert!((center_x(&rt, "nav-icon-Decks") - 33.0).abs() < 0.01);
+        advance(&mut rt, 0.2);
+        let label = element(&rt, "nav-add-label");
+        assert_eq!(label.opacity, 1.0);
+        assert!(!label.inert);
+        assert!(has_key(&rt, "nav-wordmark"));
+    }
+
     fn shell(state: State) -> rune::Runtime<State> {
         rune::Runtime::new(
             state,
