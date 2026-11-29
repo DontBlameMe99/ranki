@@ -264,10 +264,9 @@ pub fn stepper<S: 'static>(
                     )
                     .child(
                         rune::text(unit)
-                            .font(TextStyle::new(13.0, 400.0))
+                            .font(TextStyle::new(13.0, 400.0).lh(18.75))
                             .color(colors.subtext)
-                            .ml(3.0)
-                            .mt(2.0),
+                            .ml(3.0),
                     ),
             )
             .child(step_button(

@@ -357,6 +357,9 @@ fn answer_keys_card(state: &AppState, colors: Palette, compact: bool) -> El {
         })
         .grow(1.0)
         .h(56.0)
+        .center_y()
+        .align_y(Align::Center)
+        .mt(3.0)
         .shrink()
         .min_w(0.0);
         let input = el()
