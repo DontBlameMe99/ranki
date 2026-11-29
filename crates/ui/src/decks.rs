@@ -42,8 +42,33 @@ use crate::{
 };
 
 const FORECAST_DAYS: usize = 7;
-const ROW_ROOT_HEIGHT: f32 = 60.0;
-const ROW_CHILD_HEIGHT: f32 = 45.0;
+const COMPACT_WIDTH: f32 = 960.0;
+
+/// Mockup line heights for the sizes used by this screen. CSS `normal`
+/// resolves to these Inter metrics in the browser measurement, while Rune's
+/// default is 1.25 times the size.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "text sizes are positive integral values from this screen"
+)]
+fn text_style(size: f32, weight: f32) -> tok::TextStyle {
+    let line = match size.round() as u32 {
+        11 => 14.0,
+        12 => 15.0,
+        13 => 16.0,
+        14 => 17.0,
+        15 => 19.0,
+        16 => 20.0,
+        18 => 21.0,
+        24 => 29.0,
+        28 => 34.0,
+        56 => 56.0,
+        72 => 72.0,
+        _ => size * 1.25,
+    };
+    tok::TextStyle::new(size, weight).lh(line)
+}
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /// One explicit deck-table row, including virtual `A::B` parents.
@@ -206,29 +231,30 @@ impl State {
         let colors = state.colors();
         let style = Style::new(colors, state.theme());
         let kit = state.kit();
-        let mobile = theme::is_mobile_width(state.width);
-        let width = theme::page_width(
-            state.width,
-            state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH),
-        );
+        let compact = state.width <= COMPACT_WIDTH;
+        let nav_width =
+            state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH);
+        let width = theme::page_width(state.width, nav_width);
         let scroll = kit::ScrollBar::scroll_bar(
             col()
                 .key("decks-scroll")
                 .w_full()
                 .h_full()
                 .min_h(0.0)
+                .fill(colors.mantle)
                 .gap(theme::SPACE_SECTION)
-                .px(theme::PAGE_X)
-                .py(theme::PAGE_Y)
+                .px(if compact { 16.0 } else { theme::PAGE_X })
+                .pt(if compact { 24.0 } else { 40.0 })
+                .pb(if compact { 48.0 } else { 64.0 })
                 .scroll(ScrollSpec::default())
-                .child(el().on_layout_tx(|s: &mut AppState, _, _| {
+                .on_layout_tx(|s: &mut AppState, _, _| {
                     if s.decks_ui.stale {
                         refresh(s);
                     }
-                }))
-                .child(self.header(style, &kit, mobile))
-                .child(self.summary(state, style, mobile, width))
-                .child(self.table(state, style, width)),
+                })
+                .child(self.header(style, compact))
+                .child(self.summary(state, style, compact, width))
+                .child(self.table(state, style, compact)),
             &kit,
         );
         scroll
@@ -315,43 +341,69 @@ impl State {
         }
     }
 
-    fn header(&self, style: Style, _kit: &kit::Kit, mobile: bool) -> El {
+    fn header(&self, style: Style, compact: bool) -> El {
         let colors = style.colors;
-        let search_width = if mobile { 0.0 } else { 460.0 };
         let title = text("Decks")
-            .font(tok::TextStyle::new(32.0, 700.0))
+            .font(text_style(28.0, 700.0).lh(34.0).tracking(-0.28))
             .color(colors.text);
-        let search = components::search_shell(colors, search_width)
-            .child(components::icon(&icons::SEARCH, 18.0, colors.overlay))
+        let search = components::search_shell(colors, 0.0)
+            .max_w(100_000.0)
+            .fill(colors.base)
+            .border(1.0, colors.surface0)
+            .pl(44.0)
+            .pr(0.0)
+            .gap(0.0)
             .child(
-                rune::text_input(
-                    &self.search,
-                    tok::TextStyle::new(14.0, 400.0),
-                )
-                .key("decks-search")
-                .label("Search decks")
-                .single_line()
-                .grow(1.0)
-                .min_w(0.0)
-                .color(colors.text)
-                .placeholder(
-                    "Search decks",
-                    theme::placeholder_color(style.theme),
-                )
-                .caret(colors.text, theme::alpha(colors.mauve, 0.3))
-                .on_edit(|s: &mut AppState| &mut s.decks_ui.search),
+                components::icon(&icons::DECK_SEARCH, 18.0, colors.subtext)
+                    .absolute(14.0, 13.0),
             )
-            .child(components::keycap(colors, false, "/"));
+            .child(
+                rune::text_input(&self.search, text_style(15.0, 400.0))
+                    .key("decks-search")
+                    .label("Search decks")
+                    .single_line()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .pr(48.0)
+                    .color(colors.text)
+                    .placeholder(
+                        "Search decks",
+                        theme::placeholder_color(style.theme),
+                    )
+                    .caret(colors.text, theme::alpha(colors.mauve, 0.3))
+                    .focus_ring(2.0, 2.0, colors.mauve)
+                    .on_edit(|s: &mut AppState| &mut s.decks_ui.search),
+            )
+            .child(
+                row()
+                    .px(9.0)
+                    .py(4.0)
+                    .radius(6.0)
+                    .fill(colors.surface0)
+                    .font(text_style(12.0, 500.0))
+                    .color(colors.subtext)
+                    .pin(None, Some(10.0), Some(10.0), None)
+                    .child(
+                        text("/")
+                            .font(text_style(12.0, 500.0))
+                            .color(colors.subtext),
+                    ),
+            );
+        let search = if compact {
+            search.w_full().max_w(320.0)
+        } else {
+            search.w(320.0)
+        };
         let import = toolbar_button(
             style,
-            &icons::UPLOAD,
+            &icons::DECK_UPLOAD,
             "Import deck",
             "decks-import",
             import_deck,
         );
         let create = toolbar_button(
             style,
-            &icons::PLUS,
+            &icons::DECK_PLUS,
             "Create deck",
             "decks-create-button",
             |state: &mut AppState, _tx: &mut Tx| {
@@ -360,87 +412,84 @@ impl State {
                 state.decks_ui.create_error = None;
             },
         );
-        if mobile {
-            col()
-                .w_full()
-                .gap(theme::SPACE_BLOCK)
-                .child(title)
-                .child(row().w_full().child(search.w_full()))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(theme::SPACE_RELATED)
-                        .child(import)
-                        .child(create),
-                )
+        let actions = row()
+            .flex_wrap()
+            .items_center()
+            .gap(theme::SPACE_RELATED)
+            .min_w(0.0);
+        let actions = if compact {
+            actions.w_full().justify_start()
         } else {
-            row()
-                .w_full()
-                .flex_wrap()
-                .items_end()
-                .justify_between()
-                .gap(theme::SPACE_BLOCK)
-                .child(title)
-                .child(
-                    row()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_end()
-                        .gap(theme::SPACE_RELATED)
-                        .min_w(0.0)
-                        .child(search)
-                        .child(import)
-                        .child(create),
-                )
-        }
+            actions.justify_end()
+        };
+        row()
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(theme::SPACE_BLOCK)
+            .child(title)
+            .child(actions.child(search).child(import).child(create))
     }
 
     fn summary(
         &self,
         state: &AppState,
         style: Style,
-        mobile: bool,
+        compact: bool,
         width: f32,
     ) -> El {
         let colors = style.colors;
         let due = due_total(self.totals);
-        let big = col()
-            .gap(theme::SPACE_INLINE)
-            .child(
-                text("Due today (all decks)")
-                    .font(tok::TextStyle::new(13.0, 400.0))
-                    .color(colors.subtext),
-            )
-            .child(
-                text(due.to_string())
-                    .font(tok::TextStyle::new(64.0, 700.0).lh(68.0))
-                    .color(colors.mauve),
-            );
+        let big_size = if compact { 56.0 } else { 72.0 };
+        let big = col().mt(8.0).child(
+            text(due.to_string())
+                .font(text_style(big_size, 700.0).lh(big_size))
+                .color(colors.mauve),
+        );
+        let due_label = text("Due today (all decks)")
+            .font(text_style(15.0, 400.0))
+            .color(colors.subtext);
+        let due_label = if compact {
+            due_label.wrap().max_w(110.0)
+        } else {
+            due_label
+        };
         let study_all = components::interaction(
             components::tone_shades(ButtonTone::Primary, style),
             row()
                 .key("decks-study-all")
-                .h(52.0)
+                .h(56.0)
                 .items_center()
                 .justify_center()
                 .gap(theme::SPACE_GROUP)
-                .px(theme::SPACE_SECTION)
-                .radius(26.0)
+                .px(29.0)
+                .radius(28.0)
                 .fill(colors.mauve)
-                .color(style.ink())
-                .font(tok::TextStyle::new(16.0, 600.0))
+                .font(text_style(16.0, 600.0))
+                .color(colors.crust)
                 .cursor(rune::Cursor::Pointer)
-                .child(components::icon(&icons::PLAY, 18.0, style.ink()))
-                .child(text("Study all").color(style.ink())),
+                .child(components::icon(&icons::DECK_PLAY, 18.0, colors.crust))
+                .child({
+                    let label = text("Study all")
+                        .font(text_style(16.0, 600.0))
+                        .color(colors.crust);
+                    if compact {
+                        label.wrap().max_w(40.0)
+                    } else {
+                        label
+                    }
+                }),
         )
+        .border(1.0, colors.mauve)
+        .focus_ring(2.0, 2.0, colors.mauve)
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             study(state, None, tx)
         });
         let queues = row()
             .w_full()
             .gap(theme::SPACE_BLOCK)
-            .pt(theme::SPACE_BLOCK)
-            .mt(theme::SPACE_BLOCK)
+            .pt(21.0)
             .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface1)
             .child(queue_stat(
                 colors,
@@ -462,42 +511,36 @@ impl State {
             ));
         let due_panel = col()
             .grow(1.0)
-            .min_w(280.0)
-            .gap(theme::SPACE_BLOCK)
-            .padding(theme::SPACE_SECTION)
-            .radius(24.0)
+            .min_w(0.0)
+            .gap(24.0)
+            .padding(25.0)
+            .radius(20.0)
             .fill(colors.surface0)
-            .child(if mobile {
-                col()
-                    .w_full()
-                    .items_start()
-                    .gap(theme::SPACE_BLOCK)
-                    .child(big)
-                    .child(study_all)
-            } else {
+            .border(1.0, colors.surface0)
+            .child(
                 row()
                     .w_full()
-                    .flex_wrap()
                     .items_end()
                     .justify_between()
                     .gap(theme::SPACE_BLOCK)
-                    .child(big)
-                    .child(study_all)
-            })
+                    .child(col().child(due_label).child(big))
+                    .child(study_all),
+            )
             .child(queues);
         let forecast_panel = self.forecast_panel(state);
-        if mobile {
+        if compact {
             col()
                 .w_full()
                 .gap(theme::SPACE_SECTION)
                 .child(due_panel)
-                .child(forecast_panel)
+                .child(forecast_panel.w_full())
         } else {
             row()
                 .w_full()
                 .gap(theme::SPACE_SECTION)
+                .items_stretch()
                 .child(due_panel)
-                .child(forecast_panel.max_w(width.min(320.0)))
+                .child(forecast_panel.w(width.min(380.0)))
         }
     }
 
@@ -507,12 +550,7 @@ impl State {
             .forecast
             .iter()
             .fold(0usize, |sum, count| sum.saturating_add(*count));
-        let peak = self.forecast.iter().copied().max().unwrap_or(0);
-        let mut bars = row()
-            .w_full()
-            .grow(1.0)
-            .gap(theme::SPACE_GROUP)
-            .mt(theme::SPACE_BLOCK);
+        let mut bars = row().w_full().h(168.0).items_end().gap(10.0);
         for (index, count) in self.forecast.iter().enumerate() {
             let day = self
                 .today
@@ -525,47 +563,38 @@ impl State {
                     .and_then(|index| WEEKDAYS.get(index))
                     .copied()
                     .unwrap_or("Sun");
-            let ink = if *count == 0 {
-                colors.overlay
-            } else {
-                colors.text
-            };
             bars = bars.child(
                 col()
                     .grow(1.0)
                     .min_w(0.0)
                     .items_center()
                     .justify_end()
-                    .gap(theme::SPACE_GROUP)
+                    .gap(6.0)
                     .child(
                         text(count.to_string())
-                            .font(tok::TextStyle::new(11.0, 600.0))
-                            .color(ink),
+                            .font(text_style(12.0, 600.0))
+                            .color(colors.text),
                     )
                     .child(
                         el().w_full()
-                            .h(forecast_height(*count, peak))
-                            .radius(8.0)
-                            .fill(if *count == 0 {
-                                colors.surface1
-                            } else {
-                                colors.mauve
-                            }),
+                            .h(forecast_height(*count))
+                            .radius(6.0)
+                            .fill(colors.mauve),
                     )
-                    .child(
-                        text(weekday)
-                            .font(tok::TextStyle::new(10.0, 400.0))
-                            .color(if index == 0 {
-                                colors.mauve
-                            } else {
-                                colors.subtext
-                            }),
-                    ),
+                    .child(text(weekday).font(text_style(12.0, 400.0)).color(
+                        if index == 0 {
+                            colors.mauve
+                        } else {
+                            colors.subtext
+                        },
+                    )),
             );
         }
-        components::panel(colors)
-            .w_full()
-            .gap(0.0)
+        col()
+            .padding(25.0)
+            .radius(20.0)
+            .fill(colors.base)
+            .border(1.0, colors.surface0)
             .child(
                 row()
                     .w_full()
@@ -573,80 +602,72 @@ impl State {
                     .justify_between()
                     .child(
                         text("Next 7 days")
-                            .font(tok::TextStyle::new(14.0, 600.0))
+                            .font(text_style(18.0, 600.0))
                             .color(colors.text),
                     )
                     .child(
                         row()
-                            .px(theme::SPACE_RELATED)
-                            .py(theme::SPACE_INLINE)
-                            .radius(10.0)
+                            .px(12.0)
+                            .py(4.0)
+                            .radius(12.0)
                             .fill(colors.surface0)
                             .child(
                                 text(format!("{total} due"))
-                                    .font(tok::TextStyle::new(12.0, 600.0))
+                                    .font(text_style(13.0, 600.0))
                                     .color(colors.mauve),
                             ),
                     ),
             )
             .child(if self.forecast.is_empty() {
-                row().grow(1.0).items_center().justify_center().child(
-                    text("7-day forecast unavailable")
-                        .font(tok::TextStyle::new(12.0, 400.0))
-                        .color(colors.overlay),
-                )
+                row()
+                    .h(168.0)
+                    .mt(20.0)
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        text("7-day forecast unavailable")
+                            .font(text_style(12.0, 400.0))
+                            .color(colors.overlay),
+                    )
             } else {
-                bars
+                bars.mt(20.0)
             })
     }
 
-    fn table(&self, state: &AppState, style: Style, width: f32) -> El {
+    fn table(&self, state: &AppState, style: Style, compact: bool) -> El {
         let colors = style.colors;
         let rows = self.visible_rows(state);
         if rows.is_empty() {
             return empty(state, style);
         }
-        let columns = Columns::for_width(width);
+        let columns = Columns::for_width(compact);
         let header = row()
             .w_full()
+            .min_h(48.0)
             .items_center()
-            .px(theme::SPACE_SECTION)
-            .py(theme::SPACE_RELATED)
+            .pl(16.0)
+            .pr(12.0)
+            .gap(8.0)
+            .fill(colors.crust)
             .child(
-                text("DECK")
-                    .font(tok::TextStyle::new(12.0, 600.0))
-                    .color(colors.subtext)
-                    .grow(1.0),
-            );
-        let header = if columns.new {
-            header
-                .child(header_cell("NEW", theme::queue_text(0, state.theme())))
-        } else {
-            header
-        };
-        let header = if columns.learning {
-            header.child(header_cell(
-                "LEARNING",
-                theme::queue_text(1, state.theme()),
-            ))
-        } else {
-            header
-        };
-        let header = if columns.review {
-            header.child(header_cell(
-                "REVIEW",
-                theme::queue_text(2, state.theme()),
-            ))
-        } else {
-            header
-        };
-        let header = header.child(el().w(theme::ACTION_COLUMN_WIDTH));
+                row().h(48.0).grow(1.0).min_w(0.0).child(
+                    text("DECK")
+                        .font(text_style(12.0, 600.0).tracking(0.72))
+                        .color(colors.subtext)
+                        .absolute(60.0, 16.5),
+                ),
+            )
+            .child(header_cell("NEW", colors.blue, columns.new))
+            .child(header_cell("LEARNING", colors.red, columns.learning))
+            .child(header_cell("REVIEW", colors.green, columns.review))
+            .child(el().w(columns.action));
         let mut table = col()
             .key("decks-table")
             .w_full()
             .radius(20.0)
-            .fill(colors.mantle)
+            .fill(colors.base)
             .border(1.0, colors.surface0)
+            .padding(1.0)
             .clip_rounded(20.0)
             .child(header);
         for deck_row in &rows {
@@ -665,104 +686,109 @@ impl State {
         let colors = style.colors;
         let selected = deck_row.id.is_some_and(|id| state.selected == Some(id));
         let has_due = due_total(deck_row.stats) > 0;
-        let indent = theme::SPACE_SECTION
-            * f32::from(u16::try_from(deck_row.depth).unwrap_or(u16::MAX));
+        let depth = deck_row.depth;
+        let indent = if depth > 0 && !columns.compact {
+            44.0 + 24.0
+                * f32::from(
+                    u16::try_from(depth.saturating_sub(1)).unwrap_or(u16::MAX),
+                )
+        } else {
+            0.0
+        };
         let mut name = row()
             .items_center()
             .gap(theme::SPACE_RELATED)
             .pl(indent)
             .grow(1.0)
             .min_w(0.0);
-        if deck_row.depth > 0 {
-            name = name.child(el().w(2.0).h(28.0).fill(colors.surface1));
-        }
         if deck_row.has_children {
             let path = deck_row.path.clone();
             name = name.child(
                 el().key(format!("decks-chevron-{}", deck_row.path))
-                    .w(24.0)
-                    .h(24.0)
+                    .w(44.0)
+                    .h(44.0)
                     .items_center()
                     .justify_center()
-                    .radius(6.0)
+                    .radius(10.0)
+                    .fill(theme::alpha(colors.text, 0.0))
                     .hover_fill(colors.surface0)
-                    .press_fill(colors.surface1)
+                    .focus_ring(2.0, 2.0, colors.mauve)
                     .cursor(rune::Cursor::Pointer)
                     .child(components::icon(
                         if deck_row.expanded {
-                            &icons::CHEVRON_DOWN
+                            &icons::DECK_CHEVRON_DOWN
                         } else {
-                            &icons::CHEVRON_RIGHT
+                            &icons::DECK_CHEVRON_RIGHT
                         },
                         18.0,
-                        colors.overlay,
+                        colors.subtext,
                     ))
                     .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
                         toggle_deck(state, path.clone())
                     }),
             );
-        } else {
-            name = name.child(el().w(24.0));
+        } else if depth == 0 {
+            name = name.child(el().w(44.0));
         }
         let label = text(&deck_row.name)
-            .font(tok::TextStyle::new(
-                if deck_row.depth == 0 { 15.0 } else { 14.5 },
-                if deck_row.depth == 0 { 600.0 } else { 500.0 },
-            ))
+            .font(text_style(15.0, if depth == 0 { 600.0 } else { 500.0 }))
             .color(colors.text)
             .truncate();
-        let label = if deck_row.depth > 0 && deck_row.has_children {
+        let label = if columns.compact && depth > 0 {
+            label.max_w(24.0)
+        } else {
+            label
+        };
+        let meta = || {
+            text(&deck_row.meta)
+                .font(text_style(13.0, 400.0))
+                .color(colors.subtext)
+        };
+        let label = if depth > 0 && deck_row.has_children {
             row()
                 .items_center()
                 .gap(theme::SPACE_GROUP)
                 .min_w(0.0)
+                .w_full()
                 .child(label)
-                .child(
-                    text(&deck_row.meta)
-                        .font(tok::TextStyle::new(12.0, 400.0))
-                        .color(colors.subtext),
-                )
+                .child(meta())
         } else {
             row().items_center().min_w(0.0).child(label)
         };
-        name = if deck_row.depth == 0 {
-            name.child(components::icon_tile(
+        name = if depth == 0 {
+            name.child(deck_tile(
                 deck_hue(&deck_row.path, colors),
                 if deck_row.has_children {
-                    &icons::LAYERS
+                    &icons::DECK_LAYERS
                 } else {
-                    &icons::BOOK
+                    &icons::DECK_BOOK
                 },
             ))
-            .child(
-                col().gap(2.0).min_w(0.0).child(label).child(
-                    text(&deck_row.meta)
-                        .font(tok::TextStyle::new(12.5, 400.0))
-                        .color(colors.subtext),
-                ),
-            )
+            .child(col().gap(2.0).min_w(0.0).child(label).child(meta()))
         } else {
             name.child(label)
         };
         let row_id = deck_row.id;
+        let fill = if selected {
+            colors.surface0
+        } else if depth > 0 {
+            colors.mantle
+        } else if deck_row.has_children && deck_row.expanded {
+            colors.surface0
+        } else {
+            colors.base
+        };
         let mut line = row()
             .key(format!("deck-row-{}", deck_row.path))
             .w_full()
-            .h(if deck_row.depth == 0 {
-                ROW_ROOT_HEIGHT
-            } else {
-                ROW_CHILD_HEIGHT
-            })
+            .min_h(if depth == 0 { 68.0 } else { 56.0 })
             .items_center()
-            .px(theme::SPACE_SECTION)
+            .pt(1.0)
+            .pl(16.0)
+            .pr(12.0)
+            .gap(8.0)
             .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
-            .fill(if selected {
-                colors.surface0
-            } else {
-                colors.mantle
-            })
-            .hover_fill(theme::blend(colors.surface0, colors.surface1, 0.5))
-            .press_fill(theme::blend(colors.surface0, colors.surface1, 0.7))
+            .fill(fill)
             .cursor(rune::Cursor::Pointer)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                 if let Some(id) = row_id {
@@ -780,35 +806,41 @@ impl State {
                         });
                     }
                 },
-            )
-            .child(name);
-        if columns.new {
-            line = line.child(count_cell(
-                deck_row.stats.new_cards,
-                theme::queue_text(0, state.theme()),
-                colors,
-            ));
+            );
+        if depth > 0 {
+            line = line.child(
+                el().pin(Some(34.0), Some(0.0), None, Some(0.0))
+                    .w(2.0)
+                    .fill(colors.surface0),
+            );
         }
-        if columns.learning {
-            line = line.child(count_cell(
-                deck_row.stats.learning_cards,
-                theme::queue_text(1, state.theme()),
-                colors,
-            ));
-        }
-        if columns.review {
-            line = line.child(count_cell(
-                deck_row.stats.review_cards,
-                theme::queue_text(2, state.theme()),
-                colors,
-            ));
-        }
+        line = line.child(name);
+        line = line.child(count_cell(
+            deck_row.stats.new_cards,
+            colors.blue,
+            columns.new,
+            false,
+            colors,
+        ));
+        line = line.child(count_cell(
+            deck_row.stats.learning_cards,
+            colors.red,
+            columns.learning,
+            false,
+            colors,
+        ));
+        line = line.child(count_cell(
+            deck_row.stats.review_cards,
+            colors.green,
+            columns.review,
+            true,
+            colors,
+        ));
         let mut actions = row()
-            .w(theme::ACTION_COLUMN_WIDTH)
+            .w(columns.action)
             .items_center()
             .justify_end()
-            .gap(theme::SPACE_GROUP)
-            .shrink();
+            .gap(4.0);
         if let Some(id) = deck_row.id {
             if has_due {
                 actions = actions.child(
@@ -816,17 +848,23 @@ impl State {
                         components::tone_shades(ButtonTone::Primary, style),
                         row()
                             .key(format!("decks-study-{}", deck_row.path))
-                            .h(30.0)
+                            .h(44.0)
                             .items_center()
                             .justify_center()
-                            .px(theme::SPACE_RELATED)
-                            .radius(9.0)
+                            .px(19.0)
+                            .radius(12.0)
                             .fill(colors.mauve)
-                            .font(tok::TextStyle::new(13.0, 600.0))
-                            .color(style.ink())
+                            .font(text_style(14.0, 600.0))
+                            .color(colors.crust)
                             .cursor(rune::Cursor::Pointer)
-                            .child(text("Study").color(style.ink())),
+                            .child(
+                                text("Study")
+                                    .font(text_style(14.0, 600.0))
+                                    .color(colors.crust),
+                            ),
                     )
+                    .border(1.0, colors.mauve)
+                    .focus_ring(2.0, 2.0, colors.mauve)
                     .on_press_tx(
                         move |state: &mut AppState, tx: &mut Tx| {
                             study(state, Some(id), tx)
@@ -839,29 +877,37 @@ impl State {
             actions = actions.child(
                 row()
                     .key(key)
-                    .w(30.0)
-                    .h(30.0)
+                    .w(44.0)
+                    .shrink()
+                    .h(44.0)
                     .items_center()
                     .justify_center()
-                    .radius(8.0)
+                    .radius(10.0)
                     .fill(if is_open {
                         theme::alpha(colors.mauve, 0.16)
                     } else {
                         theme::alpha(colors.text, 0.0)
                     })
                     .focus_ring(2.0, 2.0, colors.mauve)
-                    .hover_fill(theme::alpha(colors.mauve, 0.12))
-                    .press_fill(theme::alpha(colors.mauve, 0.22))
+                    .hover_fill(colors.surface0)
+                    .press_fill(theme::blend(
+                        colors.surface0,
+                        colors.surface1,
+                        0.5,
+                    ))
                     .cursor(rune::Cursor::Pointer)
-                    .child(components::icon(&icons::MORE, 18.0, colors.overlay))
+                    .child(
+                        text("•••")
+                            .font(text_style(11.0, 400.0).tracking(2.0))
+                            .color(colors.subtext),
+                    )
                     .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                         let at = tx.press_point().map(|press| press.window());
                         state.decks_ui.menu = Some(MenuState { id, at });
                     }),
             );
         }
-        let line = line.child(actions);
-        line
+        line.child(actions)
     }
 
     fn visible_rows(&self, state: &AppState) -> Vec<DeckRow> {
@@ -902,17 +948,31 @@ impl State {
 
 #[derive(Clone, Copy)]
 struct Columns {
-    new: bool,
-    learning: bool,
-    review: bool,
+    new: f32,
+    learning: f32,
+    review: f32,
+    compact: bool,
+    action: f32,
 }
 
 impl Columns {
-    fn for_width(width: f32) -> Self {
-        Self {
-            new: width >= 420.0,
-            learning: width >= 580.0,
-            review: width >= 580.0,
+    fn for_width(compact: bool) -> Self {
+        if compact {
+            Self {
+                new: 44.0,
+                learning: 56.0,
+                review: 52.0,
+                compact: true,
+                action: theme::ACTION_COLUMN_WIDTH,
+            }
+        } else {
+            Self {
+                new: theme::COUNT_COLUMN_WIDTH,
+                learning: 88.0,
+                review: theme::COUNT_COLUMN_WIDTH,
+                compact: false,
+                action: theme::ACTION_COLUMN_WIDTH + 48.0,
+            }
         }
     }
 }
@@ -924,24 +984,40 @@ fn toolbar_button(
     key: &'static str,
     handler: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
+    let colors = style.colors;
     components::interaction(
         components::tone_shades(ButtonTone::Neutral, style),
         row()
             .key(key)
-            .h(theme::BUTTON_HEIGHT)
+            .h(44.0)
             .items_center()
             .justify_center()
-            .gap(theme::SPACE_GROUP)
-            .px(theme::BUTTON_PADDING_X)
-            .radius(theme::BUTTON_RADIUS)
-            .fill(style.colors.surface0)
-            .font(tok::TextStyle::new(theme::BUTTON_TEXT_SIZE, 600.0))
-            .color(style.colors.text)
+            .gap(8.0)
+            .px(19.0)
+            .radius(12.0)
+            .fill(colors.surface0)
+            .font(text_style(14.0, 500.0))
+            .color(colors.text)
             .cursor(rune::Cursor::Pointer)
-            .child(components::icon(glyph, 18.0, style.colors.text))
-            .child(text(label).color(style.colors.text)),
+            .child(components::icon(glyph, 18.0, colors.text))
+            .child(
+                text(label).font(text_style(14.0, 500.0)).color(colors.text),
+            ),
     )
+    .border(1.0, colors.surface0)
+    .focus_ring(2.0, 2.0, colors.mauve)
     .on_press_tx(handler)
+}
+
+fn deck_tile(hue: rune::Color, glyph: &'static rune::Icon) -> El {
+    row()
+        .w(40.0)
+        .h(40.0)
+        .items_center()
+        .justify_center()
+        .radius(12.0)
+        .fill(theme::alpha(hue, 0.16))
+        .child(components::icon(glyph, 18.0, hue))
 }
 
 fn queue_stat(
@@ -952,37 +1028,49 @@ fn queue_stat(
 ) -> El {
     col()
         .grow(1.0)
-        .gap(theme::SPACE_INLINE)
+        .gap(4.0)
         .child(
             row()
                 .items_center()
-                .gap(theme::SPACE_GROUP)
+                .gap(8.0)
                 .child(el().size(8.0, 8.0).radius(4.0).fill(color))
                 .child(
                     text(label)
-                        .font(tok::TextStyle::new(12.0, 400.0))
+                        .font(text_style(14.0, 400.0))
                         .color(colors.subtext),
                 ),
         )
         .child(
             text(value.to_string())
-                .font(tok::TextStyle::new(20.0, 600.0))
+                .font(text_style(24.0, 700.0))
                 .color(colors.text),
         )
 }
 
-fn header_cell(label: &'static str, color: rune::Color) -> El {
-    row().w(theme::COUNT_COLUMN_WIDTH).justify_center().child(
+fn header_cell(label: &'static str, color: rune::Color, width: f32) -> El {
+    row().w(width).justify_center().child(
         text(label)
-            .font(tok::TextStyle::new(12.0, 600.0))
+            .font(text_style(12.0, 600.0).tracking(0.72))
             .color(color),
     )
 }
-
-fn count_cell(value: usize, color: rune::Color, colors: theme::Palette) -> El {
-    row().w(theme::COUNT_COLUMN_WIDTH).justify_center().child(
+fn count_cell(
+    value: usize,
+    color: rune::Color,
+    width: f32,
+    review: bool,
+    colors: theme::Palette,
+) -> El {
+    let weight = if value == 0 {
+        600.0
+    } else if review {
+        700.0
+    } else {
+        600.0
+    };
+    row().w(width).justify_center().child(
         text(value.to_string())
-            .font(tok::TextStyle::new(15.0, 600.0))
+            .font(text_style(15.0, weight))
             .color(if value == 0 { colors.overlay } else { color }),
     )
 }
@@ -1001,7 +1089,7 @@ fn empty(state: &AppState, style: Style) -> El {
     let action = if state.decks.is_empty() {
         toolbar_button(
             style,
-            &icons::PLUS,
+            &icons::DECK_PLUS,
             label,
             "decks-empty-action",
             |state: &mut AppState, _tx| {
@@ -1024,16 +1112,12 @@ fn empty(state: &AppState, style: Style) -> El {
         .justify_center()
         .gap(theme::SPACE_GROUP)
         .radius(20.0)
-        .fill(colors.mantle)
+        .fill(colors.base)
         .border(1.0, colors.surface0)
-        .child(
-            text(title)
-                .font(tok::TextStyle::new(24.0, 700.0))
-                .color(colors.text),
-        )
+        .child(text(title).font(text_style(24.0, 700.0)).color(colors.text))
         .child(
             text(detail)
-                .font(tok::TextStyle::new(14.0, 400.0))
+                .font(text_style(14.0, 400.0))
                 .color(colors.subtext),
         )
         .child(action.mt(theme::SPACE_RELATED))
@@ -1078,7 +1162,7 @@ fn dialog<F, C, S>(
     if let Some(error) = error {
         body = body.child(
             text(error)
-                .font(tok::TextStyle::new(12.0, 400.0))
+                .font(text_style(12.0, 400.0))
                 .color(state.colors().red),
         );
     }
@@ -1667,13 +1751,8 @@ const fn due_total(stats: DeckStats) -> usize {
     clippy::cast_precision_loss,
     reason = "forecast bar heights fit in f32"
 )]
-fn forecast_height(count: usize, peak: usize) -> f32 {
-    if count == 0 || peak == 0 {
-        return 6.0;
-    }
-    let count = count as f32;
-    let peak = peak as f32;
-    18.0 + (count / peak) * 42.0
+fn forecast_height(count: usize) -> f32 {
+    count.saturating_mul(6).min(126) as f32
 }
 
 fn contains_lowercase(haystack: &str, needle: &str) -> bool {

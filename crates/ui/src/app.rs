@@ -7,7 +7,9 @@ use std::{
 };
 
 use ranki_core::FsrsScheduler;
-use ranki_model::{Deck, Id, NoteModel, Rating, Store, UiState, UiView};
+use ranki_model::{
+    Deck, DeckStats, Id, NoteModel, Rating, Store, UiState, UiView,
+};
 use ranki_sync::SyncOutcome;
 use rune::{Cx, El, Key, KeyEvent, Mods, Tx, col, row};
 use rune_kit as kit;
@@ -977,8 +979,45 @@ pub const SCENES: &[Scene] = &[
 
 fn scene_decks(state: &mut State) {
     state.view = View::Decks;
-    select_first_deck(state);
-    decks::refresh(state);
+
+    let stat = |counts: [usize; 4]| DeckStats {
+        new_cards: counts[0],
+        learning_cards: counts[1],
+        review_cards: counts[2],
+        total_cards: counts[3],
+    };
+    let fixture = [
+        (1, "WorldFlags", stat([0, 0, 14, 204])),
+        (2, "personal", stat([0, 0, 0, 2])),
+        (3, "rbbk", stat([0, 0, 1, 166])),
+        (4, "rbbk::databases", stat([0, 0, 0, 20])),
+        (5, "rbbk::electrical_engineering", stat([0, 0, 1, 24])),
+        (6, "rbbk::german", stat([0, 0, 0, 22])),
+        (7, "rbbk::mathematics", stat([0, 0, 0, 25])),
+        (
+            8,
+            "rbbk::operating_systems_and_networking",
+            stat([0, 0, 0, 21]),
+        ),
+        (9, "rbbk::software_engineering", stat([0, 0, 0, 26])),
+        (10, "rbbk::spanish", stat([0, 0, 0, 28])),
+    ];
+    state.decks = fixture
+        .iter()
+        .map(|(id, name, _)| Deck {
+            id: *id,
+            name: (*name).to_owned(),
+            description: String::new(),
+        })
+        .collect();
+    state.decks_ui.stats = fixture.iter().map(|(_, _, stats)| *stats).collect();
+    state.decks_ui.totals = stat([0, 0, 15, 372]);
+    state.decks_ui.forecast = vec![15, 12, 9, 9, 6, 7, 7];
+    state.decks_ui.collection_start = 3 * 86_400;
+    state.decks_ui.today = 0;
+    state.decks_ui.stale = false;
+    state.expanded.insert(String::from("rbbk"));
+    state.selected = None;
 }
 
 fn scene_browse(state: &mut State) {

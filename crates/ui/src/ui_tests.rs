@@ -1,11 +1,15 @@
 //! Behavior tests for the headless Rune UI. Real SQLite collections keep the
 //! store assertions honest; `rune::Runtime` supplies frames, pointers and keys.
 
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::{
+    sync::{Arc, Mutex},
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
 
-use ranki_model::{Id, NewNote, Rating, Settings, StockModelKind, Store};
-use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use ranki_model::{
+    CardQueue, CardType, Id, NewNote, Rating, Settings, StockModelKind, Store,
+};
+use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::{
     Options, SettingsSaver, ThemeChoice,
@@ -13,7 +17,7 @@ use crate::{
         self, Confirmation, Launch, State, UiAction, View, dispatch,
         display_answer_key,
     },
-    browse,
+    browse, decks,
     review::{self, Phase},
 };
 
@@ -138,6 +142,146 @@ fn row_count(rt: &Rt, prefix: &str) -> usize {
                     .is_some_and(|key| key.starts_with(prefix))
         })
         .count()
+}
+
+const EPS: f32 = 0.01;
+
+fn near(actual: f32, expected: f32) -> bool {
+    (actual - expected).abs() <= EPS
+}
+
+fn assert_near(actual: f32, expected: f32, what: &str) {
+    assert!(
+        near(actual, expected),
+        "{what}: expected {expected}, got {actual}"
+    );
+}
+
+fn by_key(rt: &Rt, key: &str) -> ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element with key {key}"))
+}
+
+fn text_element(rt: &Rt, value: &str) -> ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.role == "text"
+                && element.text.as_deref() == Some(value)
+        })
+        .unwrap_or_else(|| panic!("no text element {value:?}"))
+}
+
+fn contains(outer: [f32; 4], inner: [f32; 4]) -> bool {
+    let x = inner[0] + inner[2] * 0.5;
+    let y = inner[1] + inner[3] * 0.5;
+    x >= outer[0]
+        && x <= outer[0] + outer[2]
+        && y >= outer[1]
+        && y <= outer[1] + outer[3]
+}
+
+fn text_in(rt: &Rt, value: &str, container: &ElementInfo) -> ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.role == "text"
+                && element.text.as_deref() == Some(value)
+                && contains(container.rect, element.rect)
+        })
+        .unwrap_or_else(|| panic!("no text {value:?} in {:?}", container.key))
+}
+
+fn count_in(rt: &Rt, row: &ElementInfo, value: &str) -> ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.role == "text"
+                && element.text.as_deref() == Some(value)
+                && element
+                    .text_style
+                    .as_ref()
+                    .is_some_and(|style| near(style.size, 15.0))
+                && contains(row.rect, element.rect)
+        })
+        .unwrap_or_else(|| panic!("no count {value:?} in {:?}", row.key))
+}
+
+fn style(element: &ElementInfo) -> &rune::ResolvedTextStyle {
+    element
+        .text_style
+        .as_ref()
+        .unwrap_or_else(|| panic!("no text style on {:?}", element.text))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one assertion helper reports the four parts of a text style"
+)]
+fn assert_type(element: &ElementInfo, size: f32, weight: f32, what: &str) {
+    let resolved = style(element);
+    assert!(
+        near(resolved.size, size),
+        "{what} size: expected {size}, got {}",
+        resolved.size
+    );
+    assert!(
+        near(resolved.weight, weight),
+        "{what} weight: expected {weight}, got {}",
+        resolved.weight
+    );
+}
+
+fn assert_tracking(element: &ElementInfo, tracking: f32, what: &str) {
+    assert!(
+        near(style(element).tracking, tracking),
+        "{what} tracking: expected {tracking}, got {}",
+        style(element).tracking
+    );
+}
+
+fn decks_fixture() -> Result<Fixture, String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.state
+        .store
+        .create_deck("Parent::Child")
+        .map_err(|error| error.to_string())?;
+
+    let seeded =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    let mut review = seeded;
+    review.card_type = CardType::Review;
+    review.queue = CardQueue::Review;
+    review.due = 0;
+    review.interval = 1;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_secs()
+        .try_into()
+        .map_err(|_| "current time does not fit in i64")?;
+    f.rt.state
+        .store
+        .update_card(&review, now)
+        .map_err(|error| error.to_string())?;
+
+    f.rt.update(|state, _| {
+        state.options.theme = ThemeChoice::Dark;
+        state.expanded.insert("Parent".to_owned());
+        state.reload_collection();
+        decks::refresh(state);
+    });
+    f.rt.frame(0.05);
+    Ok(f)
 }
 
 fn start_review(f: &mut Fixture) {
@@ -621,5 +765,224 @@ fn opening_statistics_fills_the_collection_totals() -> Result<(), String> {
             .collect();
     assert!(texts.iter().any(|value| value == "Total"));
     assert!(texts.iter().any(|value| value == "3"));
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one test walks the header and summary in layout order"
+)]
+fn decks_header_and_summary_match_the_redesign() -> Result<(), String> {
+    let f = decks_fixture()?;
+    let colors = f.rt.state.colors();
+
+    let title =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.role == "text"
+                    && element.text.as_deref() == Some("Decks")
+                    && element
+                        .text_style
+                        .as_ref()
+                        .is_some_and(|style| near(style.size, 28.0))
+            })
+            .ok_or("no Decks header title")?;
+    assert_type(&title, 28.0, 700.0, "header title");
+    assert_tracking(&title, -0.28, "header title");
+
+    for (key, label) in [
+        ("decks-import", "Import deck"),
+        ("decks-create-button", "Create deck"),
+    ] {
+        let button = by_key(&f.rt, key);
+        assert_near(button.rect[3], 44.0, &format!("{key} height"));
+        assert_near(button.radius, 12.0, &format!("{key} radius"));
+        assert_eq!(button.fill, colors.surface0, "{key} fill");
+        assert_eq!(button.border_color, Some(colors.surface0), "{key} border");
+        assert_type(&text_in(&f.rt, label, &button), 14.0, 500.0, label);
+    }
+
+    let search = by_key(&f.rt, "decks-search");
+    let shell_path = search
+        .path
+        .rsplit_once('/')
+        .map(|(path, _)| path.to_owned())
+        .ok_or("no search shell path")?;
+    let shell =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.path == shell_path)
+            .ok_or("no search shell")?;
+    assert!(
+        near(shell.inset[0], 44.0),
+        "search shell left inset: {:?}",
+        shell.inset
+    );
+    assert!(
+        near(search.inset[2], 48.0),
+        "search right inset: {:?}",
+        search.inset
+    );
+
+    let study_all = by_key(&f.rt, "decks-study-all");
+    assert_near(study_all.rect[3], 56.0, "study all height");
+    assert_near(study_all.radius, 28.0, "study all radius");
+    assert_eq!(study_all.fill, colors.mauve, "study all fill");
+    assert_type(
+        &text_in(&f.rt, "Study all", &study_all),
+        16.0,
+        600.0,
+        "Study all label",
+    );
+
+    assert_type(
+        &text_element(&f.rt, "Due today (all decks)"),
+        15.0,
+        400.0,
+        "due label",
+    );
+    let totals = f.rt.state.decks_ui.totals;
+    let due = totals.new_cards + totals.learning_cards + totals.review_cards;
+    let due_text = due.to_string();
+    let big =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.role == "text"
+                    && element.text.as_deref() == Some(due_text.as_str())
+                    && element
+                        .text_style
+                        .as_ref()
+                        .is_some_and(|style| near(style.size, 72.0))
+            })
+            .ok_or("no big due count")?;
+    assert_type(&big, 72.0, 700.0, "big due count");
+    assert!(
+        near(style(&big).line_height, 72.0),
+        "big due count line height: expected 72, got {}",
+        style(&big).line_height
+    );
+
+    assert_type(
+        &text_element(&f.rt, "Next 7 days"),
+        18.0,
+        600.0,
+        "forecast title",
+    );
+    let pill_text =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.ends_with(" due"))
+            })
+            .ok_or("no forecast pill text")?;
+    assert_type(&pill_text, 13.0, 600.0, "forecast pill");
+    let pill =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                near(element.radius, 12.0)
+                    && element.fill == colors.surface0
+                    && contains(element.rect, pill_text.rect)
+            })
+            .ok_or("no forecast pill")?;
+    assert_near(pill.radius, 12.0, "forecast pill radius");
+    assert_eq!(pill.fill, colors.surface0, "forecast pill fill");
+    Ok(())
+}
+
+#[test]
+fn decks_table_and_rows_match_the_redesign() -> Result<(), String> {
+    let f = decks_fixture()?;
+    let colors = f.rt.state.colors();
+
+    let table = by_key(&f.rt, "decks-table");
+    assert_eq!(table.fill, colors.base, "table fill");
+    assert_near(table.radius, 20.0, "table radius");
+
+    let new_header = text_element(&f.rt, "NEW");
+    assert_tracking(&new_header, 0.72, "NEW header");
+    let header =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.fill == colors.crust
+                    && near(element.rect[3], 48.0)
+                    && contains(element.rect, new_header.rect)
+            })
+            .ok_or("no table header row")?;
+    assert_eq!(header.fill, colors.crust, "header row fill");
+    assert_near(header.rect[3], 48.0, "header row height");
+
+    let root = by_key(&f.rt, "deck-row-Seeded");
+    assert_near(root.rect[3], 68.0, "root row height");
+    let tile =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                near(element.rect[2], 40.0)
+                    && near(element.rect[3], 40.0)
+                    && near(element.radius, 12.0)
+                    && contains(root.rect, element.rect)
+            })
+            .ok_or("no root deck tile")?;
+    assert_near(tile.rect[2], 40.0, "root tile width");
+    assert_near(tile.rect[3], 40.0, "root tile height");
+    assert_near(tile.radius, 12.0, "root tile radius");
+
+    let study = by_key(&f.rt, "decks-study-Seeded");
+    assert!(contains(root.rect, study.rect), "Study button in root row");
+    assert_near(study.rect[3], 44.0, "Study button height");
+    assert_near(study.radius, 12.0, "Study button radius");
+    assert_eq!(study.fill, colors.mauve, "Study button fill");
+
+    let menu =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.key.as_deref().is_some_and(|key| {
+                    key.starts_with("decks-menu-") && key.ends_with("-trigger")
+                }) && contains(root.rect, element.rect)
+            })
+            .ok_or("no root deck menu trigger")?;
+    assert_near(menu.rect[2], 44.0, "menu trigger width");
+    assert_near(menu.rect[3], 44.0, "menu trigger height");
+    assert_near(menu.radius, 10.0, "menu trigger radius");
+    let dots = text_in(&f.rt, "•••", &menu);
+    assert_eq!(dots.text.as_deref(), Some("•••"));
+    assert_type(&dots, 11.0, 400.0, "menu dots");
+    assert_tracking(&dots, 2.0, "menu dots");
+
+    let child = by_key(&f.rt, "deck-row-Parent::Child");
+    assert_near(child.rect[3], 56.0, "child row height");
+    assert_eq!(child.fill, colors.mantle, "child row fill");
+
+    let parent = by_key(&f.rt, "deck-row-Parent");
+    assert!(f.rt.state.expanded.contains("Parent"));
+    assert_eq!(parent.fill, colors.surface0, "expanded parent row fill");
+    Ok(())
+}
+
+#[test]
+fn deck_count_cells_track_due_state() -> Result<(), String> {
+    let f = decks_fixture()?;
+    let colors = f.rt.state.colors();
+
+    let positive = count_in(&f.rt, &by_key(&f.rt, "deck-row-Seeded"), "1");
+    assert_type(&positive, 15.0, 700.0, "positive review count");
+    assert_eq!(
+        positive.text_color,
+        Some(colors.green),
+        "positive count ink"
+    );
+
+    let zero = count_in(&f.rt, &by_key(&f.rt, "deck-row-Parent::Child"), "0");
+    assert_type(&zero, 15.0, 600.0, "zero count");
+    assert_eq!(zero.text_color, Some(colors.overlay), "zero count ink");
     Ok(())
 }
