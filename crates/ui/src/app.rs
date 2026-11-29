@@ -291,6 +291,7 @@ impl State {
 
     /// Switches screens, persisting the choice.
     pub fn goto(&mut self, view: View, tx: &mut Tx) {
+        tx.instant();
         if view == View::Review {
             review::tick(self, self.clock);
         }

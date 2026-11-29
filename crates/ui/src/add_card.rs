@@ -410,7 +410,7 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
 )]
 pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
     match action {
-        UiAction::SaveNote => save_note(state),
+        UiAction::SaveNote => save_note(state, tx),
         UiAction::CancelAdd => {
             discard(state);
             state.view = if state.previous_view == View::AddCard {
