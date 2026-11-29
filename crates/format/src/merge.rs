@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::hash::Hash;
+use std::rc::Rc;
 
 use ranki_model::DeckKind;
 use ranki_model::DeckPreset;
@@ -487,7 +489,7 @@ fn read_metadata(
     metadata.model_mtimes = metadata
         .models
         .iter()
-        .map(|model| (model.id, model_mtime(model)))
+        .map(|model| (model.id, raw_stamps(model.raw_json.as_deref()).1))
         .collect();
     Ok(metadata)
 }
@@ -1073,17 +1075,164 @@ fn ensure_parents(
     Ok(())
 }
 
-fn schema_key(
-    model: &NoteModel,
-) -> (i32, Vec<String>, Vec<(String, String)>, String, u16) {
-    (
-        model.kind.code(),
-        model
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct SchemaKey {
+    kind: i32,
+    fields: Vec<String>,
+    templates: Vec<(String, String)>,
+    css: String,
+    sort_field: u16,
+}
+
+#[derive(Clone, Debug)]
+struct ModelIdentity {
+    schema: Rc<SchemaKey>,
+    original_id: Option<i64>,
+    ascii_name: String,
+    ascii_fields: Vec<String>,
+    mtime: i64,
+}
+
+#[derive(Default)]
+struct ModelIndex {
+    ids: HashMap<i64, BTreeSet<usize>>,
+    original_ids: HashMap<i64, BTreeSet<usize>>,
+    schemas: HashMap<Rc<SchemaKey>, BTreeSet<usize>>,
+    names: HashMap<String, BTreeSet<usize>>,
+}
+
+impl ModelIndex {
+    fn build(models: &[NoteModel]) -> (Vec<ModelIdentity>, Self) {
+        let identities: Vec<ModelIdentity> =
+            models.iter().map(model_identity).collect();
+        let mut index = Self::default();
+        for (position, model) in models.iter().enumerate() {
+            index.insert(position, model.id, &identities[position]);
+        }
+        (identities, index)
+    }
+
+    fn insert(
+        &mut self,
+        position: usize,
+        model_id: i64,
+        identity: &ModelIdentity,
+    ) {
+        let _ = self.ids.entry(model_id).or_default().insert(position);
+        if let Some(original) = identity.original_id {
+            let _ = self
+                .original_ids
+                .entry(original)
+                .or_default()
+                .insert(position);
+        }
+        let _ = self
+            .schemas
+            .entry(Rc::clone(&identity.schema))
+            .or_default()
+            .insert(position);
+        let _ = self
+            .names
+            .entry(identity.ascii_name.clone())
+            .or_default()
+            .insert(position);
+    }
+
+    fn remove(
+        &mut self,
+        position: usize,
+        model_id: i64,
+        identity: &ModelIdentity,
+    ) {
+        remove_position(&mut self.ids, &model_id, position);
+        if let Some(original) = identity.original_id {
+            remove_position(&mut self.original_ids, &original, position);
+        }
+        remove_position(&mut self.schemas, &identity.schema, position);
+        remove_position(&mut self.names, &identity.ascii_name, position);
+    }
+
+    fn first_id(&self, id: i64) -> Option<usize> {
+        self.ids.get(&id)?.iter().next().copied()
+    }
+
+    fn first_original_with_schema(
+        &self,
+        original: i64,
+        schema: &SchemaKey,
+    ) -> Option<usize> {
+        let by_original = self.original_ids.get(&original)?;
+        let by_schema = self.schemas.get(schema)?;
+        by_original.intersection(by_schema).next().copied()
+    }
+
+    fn first_id_with_schema(
+        &self,
+        id: i64,
+        schema: &SchemaKey,
+    ) -> Option<usize> {
+        let by_id = self.ids.get(&id)?;
+        let by_schema = self.schemas.get(schema)?;
+        by_id.intersection(by_schema).next().copied()
+    }
+
+    fn first_same_name(
+        &self,
+        name: &str,
+        schema: &SchemaKey,
+        fields: &[String],
+        identities: &[ModelIdentity],
+    ) -> Option<usize> {
+        self.names.get(name)?.iter().copied().find(|position| {
+            let identity = &identities[*position];
+            identity.schema.kind == schema.kind
+                && identity.ascii_fields == fields
+        })
+    }
+
+    fn first_original_or_id(&self, id: i64) -> Option<usize> {
+        let by_original = self.original_ids.get(&id);
+        let by_id = self.ids.get(&id);
+        match (by_original, by_id) {
+            (Some(original), Some(id)) => {
+                original.iter().chain(id.iter()).min().copied()
+            }
+            (Some(positions), None) | (None, Some(positions)) => {
+                positions.iter().next().copied()
+            }
+            (None, None) => None,
+        }
+    }
+}
+
+fn remove_position<K: Eq + Hash>(
+    map: &mut HashMap<K, BTreeSet<usize>>,
+    key: &K,
+    position: usize,
+) {
+    let mut empty = false;
+    if let Some(positions) = map.get_mut(key) {
+        let _ = positions.remove(&position);
+        empty = positions.is_empty();
+    }
+    if empty {
+        let _ = map.remove(key);
+    }
+}
+
+fn ascii_lower(text: &str) -> String {
+    text.chars().map(|ch| ch.to_ascii_lowercase()).collect()
+}
+
+fn schema_key(model: &NoteModel) -> SchemaKey {
+    SchemaKey {
+        kind: model.kind.code(),
+        fields: model
             .fields
             .iter()
             .map(|field| field.to_lowercase())
             .collect(),
-        model
+        templates: model
             .templates
             .iter()
             .map(|template| {
@@ -1093,75 +1242,76 @@ fn schema_key(
                 )
             })
             .collect(),
-        model.css.clone(),
-        model.sort_field_index,
-    )
+        css: model.css.clone(),
+        sort_field: model.sort_field_index,
+    }
 }
 
-fn model_mtime(model: &NoteModel) -> i64 {
-    model
-        .raw_json
-        .as_deref()
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|value| value.get("mod").and_then(Value::as_i64))
-        .unwrap_or_default()
+fn raw_stamps(raw: Option<&str>) -> (Option<i64>, i64) {
+    let Some(value) =
+        raw.and_then(|text| serde_json::from_str::<Value>(text).ok())
+    else {
+        return (None, 0);
+    };
+    let original = value
+        .get("originalId")
+        .and_then(Value::as_i64)
+        .filter(|id| *id > 0);
+    let mtime = value.get("mod").and_then(Value::as_i64).unwrap_or_default();
+    (original, mtime)
 }
 
-fn original_id(model: &NoteModel) -> Option<i64> {
-    model
-        .raw_json
-        .as_deref()
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|value| {
-            value
-                .get("originalId")
-                .and_then(Value::as_i64)
-                .filter(|id| *id > 0)
-        })
-}
-
-fn same_names(model: &NoteModel, other: &NoteModel) -> bool {
-    model.name.eq_ignore_ascii_case(&other.name)
-        && model.kind == other.kind
-        && model.fields.len() == other.fields.len()
-        && model
+fn model_identity(model: &NoteModel) -> ModelIdentity {
+    let (original_id, mtime) = raw_stamps(model.raw_json.as_deref());
+    ModelIdentity {
+        schema: Rc::new(schema_key(model)),
+        original_id,
+        ascii_name: ascii_lower(&model.name),
+        ascii_fields: model
             .fields
             .iter()
-            .zip(other.fields.iter())
-            .all(|(left, right)| left.eq_ignore_ascii_case(right))
+            .map(|field| ascii_lower(field))
+            .collect(),
+        mtime,
+    }
+}
+
+fn same_names_identity(left: &ModelIdentity, right: &ModelIdentity) -> bool {
+    left.ascii_name == right.ascii_name
+        && left.schema.kind == right.schema.kind
+        && left.ascii_fields == right.ascii_fields
 }
 
 fn find_model_match(
-    destination: &[NoteModel],
+    index: &ModelIndex,
+    identities: &[ModelIdentity],
     source: &NoteModel,
+    source_identity: &ModelIdentity,
     original: i64,
     merge_notetypes: bool,
 ) -> Option<usize> {
-    let direct = destination.iter().position(|model| model.id == source.id);
-    let sibling = destination.iter().position(|model| {
-        original_id(model) == Some(original)
-            && schema_key(model) == schema_key(source)
+    let direct = index.first_id(source.id);
+    let direct_match = direct.is_some_and(|position| {
+        let target = &identities[position];
+        same_names_identity(target, source_identity)
+            || target.schema == source_identity.schema
     });
-    let former_id = destination.iter().position(|model| {
-        model.id == original && schema_key(model) == schema_key(source)
-    });
-    let same_name = destination
-        .iter()
-        .position(|model| same_names(model, source));
-    if direct.is_some_and(|position| {
-        same_names(&destination[position], source)
-            || schema_key(&destination[position]) == schema_key(source)
-    }) {
+    if direct_match {
         direct
     } else if source.kind != NoteKind::Cloze {
+        let sibling =
+            index.first_original_with_schema(original, &source_identity.schema);
+        let former_id =
+            index.first_id_with_schema(original, &source_identity.schema);
+        let same_name = index.first_same_name(
+            &source_identity.ascii_name,
+            &source_identity.schema,
+            &source_identity.ascii_fields,
+            identities,
+        );
         sibling.or(former_id).or(same_name).or_else(|| {
             if merge_notetypes {
-                direct.or_else(|| {
-                    destination.iter().position(|model| {
-                        original_id(model) == Some(original)
-                            || model.id == original
-                    })
-                })
+                direct.or_else(|| index.first_original_or_id(original))
             } else {
                 None
             }
@@ -1173,7 +1323,10 @@ fn find_model_match(
 
 fn insert_new_model(
     destination: &mut Vec<NoteModel>,
+    identities: &mut Vec<ModelIdentity>,
+    index: &mut ModelIndex,
     source: &NoteModel,
+    source_identity: &ModelIdentity,
     original: i64,
     used: &mut HashSet<i64>,
     effective_mtimes: &mut BTreeMap<i64, i64>,
@@ -1193,9 +1346,9 @@ fn insert_new_model(
     added.id = id;
     set_original_id(&mut added, original);
     if state.unique_names {
-        added.name = unique_model_name(destination, &added.name);
+        added.name = unique_model_name(index, &added.name);
     }
-    let accepted = model_mtime(source);
+    let accepted = source_identity.mtime;
     let _ = effective_mtimes.insert(id, accepted);
     let _ = state.accepted_mtimes.insert(id, accepted);
     record_template_blobs(
@@ -1206,13 +1359,16 @@ fn insert_new_model(
         source_blobs,
     );
     let _ = state.changed_models.insert(id);
-    destination.push(added);
+    push_model(destination, identities, index, added);
     Ok(id)
 }
 
 fn merge_matching_model(
     destination: &mut Vec<NoteModel>,
+    identities: &mut Vec<ModelIdentity>,
+    index: &mut ModelIndex,
     source: &NoteModel,
+    source_identity: &ModelIdentity,
     original: i64,
     position: usize,
     mapping: &mut BTreeMap<i64, i64>,
@@ -1224,13 +1380,16 @@ fn merge_matching_model(
     let target_id = destination[position].id;
     let _ = mapping.insert(source.id, target_id);
     let compatible = templates_match(&destination[position], source)
-        && (schema_key(&destination[position]) == schema_key(source)
-            || same_names(&destination[position], source));
+        && (identities[position].schema == source_identity.schema
+            || same_names_identity(&identities[position], source_identity));
     let kind_conflict = destination[position].kind != source.kind;
     if kind_conflict || (!compatible && !state.options.merge_notetypes) {
         let id = insert_new_model(
             destination,
+            identities,
+            index,
             source,
+            source_identity,
             original,
             used,
             effective_mtimes,
@@ -1242,13 +1401,14 @@ fn merge_matching_model(
         return Ok(());
     }
 
+    let accepted = source_identity.mtime;
     let will_update = should_update(
         state.options.update_notetypes,
         effective_mtimes
             .get(&target_id)
             .copied()
             .unwrap_or_default(),
-        model_mtime(source),
+        accepted,
     );
     let (template_map, committed) = if compatible {
         if will_update {
@@ -1279,13 +1439,13 @@ fn merge_matching_model(
             (existing_templates(&destination[position], source), None)
         }
     };
-    if let Some(updated) = committed {
-        destination[position] = updated;
+    let _ = state.template_maps.insert(source.id, template_map.clone());
+    if let Some(mut updated) = committed {
+        set_model_mtime(&mut updated, accepted);
+        replace_model(destination, identities, index, position, updated);
         let _ = state.changed_models.insert(target_id);
-        let accepted = model_mtime(source);
         let _ = effective_mtimes.insert(target_id, accepted);
         let _ = state.accepted_mtimes.insert(target_id, accepted);
-        set_model_mtime(&mut destination[position], accepted);
         record_template_blobs(
             state,
             source.id,
@@ -1308,6 +1468,7 @@ fn finalize_model_maps(
     destination: &[NoteModel],
     incoming: &[NoteModel],
     mapping: &BTreeMap<i64, i64>,
+    index: &ModelIndex,
     state: &mut MergeState,
 ) {
     let sources: BTreeMap<i64, &NoteModel> =
@@ -1316,11 +1477,10 @@ fn finalize_model_maps(
         let Some(source) = sources.get(source_id) else {
             continue;
         };
-        let Some(target) =
-            destination.iter().find(|model| model.id == *target_id)
-        else {
+        let Some(position) = index.first_id(*target_id) else {
             continue;
         };
+        let target = &destination[position];
         let _ = state
             .field_maps
             .insert(*source_id, final_field_map(target, source));
@@ -1346,15 +1506,22 @@ fn merge_models(
 ) -> Result<BTreeMap<i64, i64>, FormatError> {
     let mut mapping = BTreeMap::new();
     let mut used: HashSet<i64> =
-        destination.iter().map(|preset| preset.id).collect();
+        destination.iter().map(|model| model.id).collect();
     let mut effective_mtimes = target_mtimes.clone();
+    let (mut identities, mut index) = ModelIndex::build(destination);
+
     for incoming_model in incoming {
         let mut source = incoming_model.clone();
-        remap_model_decks(&mut source, deck_map);
-        let original = original_id(&source).unwrap_or(source.id);
+        if !deck_map.is_empty() {
+            remap_model_decks(&mut source, deck_map);
+        }
+        let source_identity = model_identity(&source);
+        let original = source_identity.original_id.unwrap_or(source.id);
         let position = find_model_match(
-            destination,
+            &index,
+            &identities,
             &source,
+            &source_identity,
             original,
             state.options.merge_notetypes,
         );
@@ -1364,7 +1531,10 @@ fn merge_models(
         if let Some(position) = position {
             merge_matching_model(
                 destination,
+                &mut identities,
+                &mut index,
                 &source,
+                &source_identity,
                 original,
                 position,
                 &mut mapping,
@@ -1386,7 +1556,10 @@ fn merge_models(
                     });
             let id = insert_new_model(
                 destination,
+                &mut identities,
+                &mut index,
                 &source,
+                &source_identity,
                 original,
                 &mut used,
                 &mut effective_mtimes,
@@ -1397,8 +1570,38 @@ fn merge_models(
             let _ = mapping.insert(source.id, id);
         }
     }
-    finalize_model_maps(destination, incoming, &mapping, state);
+    finalize_model_maps(destination, incoming, &mapping, &index, state);
     Ok(mapping)
+}
+
+fn push_model(
+    destination: &mut Vec<NoteModel>,
+    identities: &mut Vec<ModelIdentity>,
+    index: &mut ModelIndex,
+    model: NoteModel,
+) {
+    let position = destination.len();
+    let identity = model_identity(&model);
+    index.insert(position, model.id, &identity);
+    identities.push(identity);
+    destination.push(model);
+}
+
+fn replace_model(
+    destination: &mut [NoteModel],
+    identities: &mut [ModelIdentity],
+    index: &mut ModelIndex,
+    position: usize,
+    model: NoteModel,
+) {
+    let old_id = destination[position].id;
+    let old_identity = identities[position].clone();
+    let new_identity = model_identity(&model);
+    index.remove(position, old_id, &old_identity);
+    destination[position] = model;
+    let new_id = destination[position].id;
+    identities[position] = new_identity.clone();
+    index.insert(position, new_id, &new_identity);
 }
 
 fn final_field_map(target: &NoteModel, source: &NoteModel) -> FieldMap {
@@ -1477,19 +1680,14 @@ fn remap_model_decks(model: &mut NoteModel, deck_map: &BTreeMap<i64, i64>) {
     model.raw_json = serde_json::to_string(&entry).ok();
 }
 
-fn unique_model_name(models: &[NoteModel], name: &str) -> String {
-    if !models
-        .iter()
-        .any(|model| model.name.eq_ignore_ascii_case(name))
-    {
+fn unique_model_name(index: &ModelIndex, name: &str) -> String {
+    let key = ascii_lower(name);
+    if !index.names.contains_key(&key) {
         return name.to_owned();
     }
     for suffix in 2_u32..u32::MAX {
         let candidate = format!("{name} {suffix}");
-        if !models
-            .iter()
-            .any(|model| model.name.eq_ignore_ascii_case(&candidate))
-        {
+        if !index.names.contains_key(&ascii_lower(&candidate)) {
             return candidate;
         }
     }
@@ -2378,7 +2576,7 @@ fn write_models(
                     .copied()
                     .unwrap_or(state.now_secs)
             } else {
-                model_mtime(model)
+                raw_stamps(model.raw_json.as_deref()).1
             },
             state.usn,
         )
@@ -2629,6 +2827,7 @@ fn append_varint(bytes: &mut Vec<u8>, mut value: u64) {
 mod tests {
     use std::collections::BTreeMap;
 
+    use serde_json::Value;
     use serde_json::json;
 
     use super::append_varint;
@@ -2711,5 +2910,204 @@ mod tests {
         .unwrap();
         assert_eq!(mapping.get(&1), Some(&50));
         assert_eq!(destination.len(), 1);
+    }
+    fn model_json(id: i64, name: &str, original_id: Option<i64>) -> Value {
+        let mut model = json!({
+            "id": id,
+            "name": name,
+            "type": 0,
+            "mod": 0,
+            "usn": 0,
+            "sortf": 0,
+            "did": 1,
+            "flds": [{"name": "Front", "ord": 0}, {"name": "Back", "ord": 1}],
+            "tmpls": [{"name": "Card 1", "ord": 0, "qfmt": "{{Front}}"}],
+            "css": "",
+        });
+        if let Some(original) = original_id {
+            let object = model.as_object_mut().unwrap();
+            let _ = object.insert("originalId".to_owned(), json!(original));
+        }
+        model
+    }
+
+    fn with_css(mut model: Value, css: &str) -> Value {
+        let object = model.as_object_mut().unwrap();
+        let _ = object.insert("css".to_owned(), json!(css));
+        model
+    }
+
+    fn with_mod(mut model: Value, mtime: i64) -> Value {
+        let object = model.as_object_mut().unwrap();
+        let _ = object.insert("mod".to_owned(), json!(mtime));
+        model
+    }
+
+    fn note_models(values: &[Value]) -> Vec<ranki_model::NoteModel> {
+        let mut entries = serde_json::Map::new();
+        for value in values {
+            let id = value["id"].as_i64().unwrap();
+            let _ = entries.insert(id.to_string(), value.clone());
+        }
+        ranki_storage::models_from_json(&Value::Object(entries).to_string())
+            .unwrap()
+    }
+
+    fn run_merge(
+        destination: &mut Vec<ranki_model::NoteModel>,
+        incoming: &[ranki_model::NoteModel],
+        options: ImportOptions,
+    ) -> BTreeMap<i64, i64> {
+        let mut state = MergeState::new_for_test(options);
+        merge_models(
+            destination,
+            incoming,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &SourceBlobs::default(),
+            &mut state,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn model_merge_prefers_sibling_over_former_id_and_same_name() {
+        let mut destination = note_models(&[
+            model_json(10, "Sibling", Some(5)),
+            model_json(5, "Former", None),
+            with_css(model_json(6, "Copy", None), "different"),
+        ]);
+        let incoming =
+            note_models(&[with_mod(model_json(1, "Copy", Some(5)), 10)]);
+        let mapping =
+            run_merge(&mut destination, &incoming, ImportOptions::default());
+        assert_eq!(mapping.get(&1), Some(&10));
+        assert_eq!(destination.len(), 3);
+    }
+
+    #[test]
+    fn model_merge_prefers_former_id_over_same_name() {
+        let mut destination = note_models(&[
+            model_json(5, "Former", None),
+            with_css(model_json(6, "Copy", None), "different"),
+        ]);
+        let incoming =
+            note_models(&[with_mod(model_json(1, "Copy", Some(5)), 10)]);
+        let mapping =
+            run_merge(&mut destination, &incoming, ImportOptions::default());
+        assert_eq!(mapping.get(&1), Some(&5));
+        assert_eq!(destination.len(), 2);
+    }
+
+    #[test]
+    fn model_merge_prefers_same_name_over_merge_fallback() {
+        let mut destination = note_models(&[
+            with_css(model_json(9, "Other", Some(42)), "a"),
+            with_css(model_json(6, "Copy", None), "b"),
+        ]);
+        let incoming = note_models(&[with_mod(
+            with_css(model_json(1, "Copy", Some(42)), "c"),
+            10,
+        )]);
+        let options = ImportOptions {
+            merge_notetypes: true,
+            ..ImportOptions::default()
+        };
+        let mapping = run_merge(&mut destination, &incoming, options);
+        assert_eq!(mapping.get(&1), Some(&6));
+        assert_eq!(destination.len(), 2);
+    }
+
+    #[test]
+    fn model_merge_direct_match_is_only_a_merge_fallback() {
+        let mut destination =
+            note_models(&[with_css(model_json(1, "Other", None), "target")]);
+        let incoming = note_models(&[with_mod(
+            with_css(model_json(1, "Copy", None), "source"),
+            10,
+        )]);
+        let strict =
+            run_merge(&mut destination, &incoming, ImportOptions::default());
+        assert_eq!(strict.get(&1), Some(&1000));
+        assert_eq!(destination.len(), 2);
+
+        let mut destination =
+            note_models(&[with_css(model_json(1, "Other", None), "target")]);
+        let options = ImportOptions {
+            merge_notetypes: true,
+            ..ImportOptions::default()
+        };
+        let merged = run_merge(&mut destination, &incoming, options);
+        assert_eq!(merged.get(&1), Some(&1));
+        assert_eq!(destination.len(), 1);
+    }
+
+    #[test]
+    fn model_merge_falls_back_to_original_id_and_former_id() {
+        let incoming =
+            note_models(&[with_mod(model_json(1, "Copy", Some(42)), 10)]);
+        let options = ImportOptions {
+            merge_notetypes: true,
+            ..ImportOptions::default()
+        };
+
+        let mut destination =
+            note_models(&[with_css(model_json(9, "Other", Some(42)), "a")]);
+        let by_original = run_merge(&mut destination, &incoming, options);
+        assert_eq!(by_original.get(&1), Some(&9));
+
+        let mut destination =
+            note_models(&[with_css(model_json(42, "Other", None), "a")]);
+        let by_id = run_merge(&mut destination, &incoming, options);
+        assert_eq!(by_id.get(&1), Some(&42));
+    }
+
+    #[test]
+    fn model_merge_does_not_fallback_for_cloze_models() {
+        let mut destination =
+            note_models(&[with_css(model_json(42, "Other", None), "a")]);
+        let mut cloze = model_json(1, "Cloze", Some(42));
+        let object = cloze.as_object_mut().unwrap();
+        let _ = object.insert("type".to_owned(), json!(1));
+        let incoming = note_models(&[with_mod(cloze, 10)]);
+        let options = ImportOptions {
+            merge_notetypes: true,
+            ..ImportOptions::default()
+        };
+        let mapping = run_merge(&mut destination, &incoming, options);
+        assert_eq!(mapping.get(&1), Some(&1));
+        assert_eq!(destination.len(), 2);
+    }
+
+    #[test]
+    fn model_merge_indexes_added_and_updated_models() {
+        let incoming = note_models(&[
+            model_json(1, "Twin", Some(77)),
+            model_json(2, "Twin", Some(77)),
+            with_mod(model_json(3, "Twin", Some(77)), 10),
+            model_json(4, "Twin", Some(77)),
+        ]);
+        let mut destination = Vec::new();
+        let mapping =
+            run_merge(&mut destination, &incoming, ImportOptions::default());
+        assert_eq!(mapping.len(), 4);
+        assert_eq!(mapping.get(&1), Some(&1));
+        assert_eq!(mapping.get(&2), Some(&1));
+        assert_eq!(mapping.get(&3), Some(&1));
+        assert_eq!(mapping.get(&4), Some(&1));
+        assert_eq!(destination.len(), 1);
+    }
+
+    #[test]
+    fn model_merge_handles_many_unique_models() {
+        let values = (1..=1000)
+            .map(|id| model_json(id, &format!("Model {id}"), None))
+            .collect::<Vec<_>>();
+        let incoming = note_models(&values);
+        let mut destination = Vec::new();
+        let mapping =
+            run_merge(&mut destination, &incoming, ImportOptions::default());
+        assert_eq!(mapping.len(), 1000);
+        assert_eq!(destination.len(), 1000);
     }
 }
