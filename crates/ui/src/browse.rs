@@ -10,8 +10,8 @@ use std::ops::Range;
 
 use ranki_model::Id;
 use rune::{
-    Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, TextEdit,
-    TextStyle, Tx, col, el, row, text, text_input,
+    Align, Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec,
+    TextEdit, TextStyle, Tx, col, el, row, text, text_input,
 };
 use rune_kit as kit;
 use rune_kit::ScrollBar;
@@ -352,6 +352,7 @@ impl State {
                 .key("browse-search-input")
                 .label("Search decks and cards")
                 .single_line()
+                .align_y(Align::Center)
                 .grow(1.0)
                 .min_w(0.0)
                 .pl(SEARCH_TEXT_X)
