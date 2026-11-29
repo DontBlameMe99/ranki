@@ -3846,6 +3846,81 @@ fn caller_timestamp_does_not_persist_rollover_state() {
 }
 
 #[test]
+fn multi_deck_review_order_keeps_each_deck_budget() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    let first = store.create_deck("A").expect("first deck");
+    let second = store.create_deck("B").expect("second deck");
+    let mut preset = store.presets().expect("presets")[0].clone();
+    preset.reviews_per_day = 2;
+    preset.review_order = 2;
+    store.write_preset(&preset).expect("write preset");
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        for id in 20..23 {
+            insert_queue_card(&conn, id, id, first.id, 2, 2, 0);
+        }
+        for id in 30..33 {
+            insert_queue_card(&conn, id, id, second.id, 2, 2, 0);
+        }
+    }
+    let cards = store.due_cards(None, 10, now).expect("due cards");
+    assert_eq!(cards.len(), 4, "both children use their full budget");
+    let last_first = cards
+        .iter()
+        .rposition(|card| card.deck_id == first.id)
+        .expect("first child cards");
+    let first_second = cards
+        .iter()
+        .position(|card| card.deck_id == second.id)
+        .expect("second child cards");
+    assert!(last_first < first_second, "deck rank still leads the order");
+    assert_eq!(
+        cards.iter().filter(|card| card.deck_id == first.id).count(),
+        2
+    );
+    assert_eq!(
+        cards
+            .iter()
+            .filter(|card| card.deck_id == second.id)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn rollover_restores_buried_queues_by_card_type() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        insert_queue_card(&conn, 10, 10, 1, 0, -2, 0);
+        insert_queue_card(&conn, 11, 11, 1, 2, -3, 0);
+        insert_queue_card(&conn, 12, 12, 1, 1, -2, now + 100);
+        insert_queue_card(&conn, 13, 13, 1, 3, -3, 1);
+        conn.execute(
+            "UPDATE col SET crt = ?1 WHERE id = 1",
+            rusqlite::params![now.saturating_sub(86_400 * 2)],
+        )
+        .expect("roll over a day");
+    }
+    let store = Collection::open(&path).expect("reopen after rollover");
+    let _ = store.due_cards(None, 20, now).expect("due");
+    let conn = read_only(&path);
+    let queue = |id: i64| -> i64 {
+        conn.query_row("SELECT queue FROM cards WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .expect("queue")
+    };
+    assert_eq!(queue(10), 0, "buried new card");
+    assert_eq!(queue(11), 2, "buried review card");
+    assert_eq!(queue(12), 1, "future learning card stays intraday");
+    assert_eq!(queue(13), 3, "past relearning card becomes day learning");
+}
+
+#[test]
 fn ancestor_decks_contribute_limits_not_cards() {
     let (_directory, path) = fixture();
     let now = now_secs();
