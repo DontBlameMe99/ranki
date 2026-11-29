@@ -452,12 +452,17 @@ pub fn setup(state: &mut State, waker: rune::Waker) {
 /// The app's view: the shell around the visible screen.
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     state.system_dark.set(cx.system_dark());
+    let reduce_motion = state
+        .options
+        .reduce_motion
+        .unwrap_or_else(|| cx.system_reduced_motion());
+    cx.reduced_motion(reduce_motion);
     let colors = state.colors();
     let screen = match state.view {
         View::Decks => state.decks_ui.view(state, cx),
         View::Browse => state.browse.view(state, cx),
         View::Review => state.review.view(state, cx),
-        View::AddCard => state.add.view(state, cx),
+        View::AddCard => state.add.view(state),
         View::Settings => state.settings.view(state, cx),
         View::Statistics => state.statistics.view(state, cx),
     };
@@ -511,7 +516,7 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
         layer.push(dialog);
     }
     if !state.toasts.is_empty() {
-        layer.push(nav::toasts(state, cx));
+        layer.push(nav::toasts(state));
     }
     layer
 }
