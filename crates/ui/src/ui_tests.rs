@@ -24,7 +24,7 @@ use crate::{
         display_answer_key,
     },
     browse::{self, QueryResult},
-    decks,
+    decks, nav,
     review::{self, Phase},
     theme,
 };
@@ -285,6 +285,39 @@ fn runtime_at(state: State, viewport: (f32, f32)) -> Rt {
     rt.on_key = Some(app::on_key);
     rt.frame(0.0);
     rt
+}
+
+fn toast_view(state: &State, cx: &mut rune::Cx<State>) -> rune::El {
+    nav::toasts(state, cx)
+}
+
+/// A runtime that draws only the toast stack, so any animating frame comes
+/// from the toast itself rather than another screen.
+fn toast_runtime(
+    reduce_motion: bool,
+) -> Result<(tempfile::TempDir, Rt), String> {
+    let (dir, store, _, _) = create_collection(0)?;
+    let options = Options {
+        reduce_motion: Some(reduce_motion),
+        ..Options::default()
+    };
+    let state = State::launch(Launch {
+        store: Box::new(store),
+        options,
+        save_settings: no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+    });
+    let mut rt =
+        Runtime::new(state, toast_view, (1280.0, 800.0), Env::new(true, 1.0));
+    rt.poll = Some(app::poll);
+    rt.frame(0.0);
+    rt.update(|state, _tx| {
+        state.toast(app::ToastKind::Success, "Saved");
+    });
+    rt.frame(0.05);
+    rt.settle_all();
+    Ok((dir, rt))
 }
 
 fn no_save() -> SettingsSaver {
@@ -2793,6 +2826,37 @@ fn statistics_large_totals_are_grouped_in_subtitles() -> Result<(), String> {
             .iter()
             .any(|text| text == "168 days, 41,148 reviews, max 41,148/day"),
         "activity subtitle groups thousands, got {activity_texts:?}"
+    );
+
+    Ok(())
+}
+
+#[test]
+fn reduced_motion_toast_needs_no_continuous_frames() -> Result<(), String> {
+    let (_dir, mut reduced) = toast_runtime(true)?;
+    let mut animating_frames = 0;
+    for _ in 0..60 {
+        animating_frames += usize::from(reduced.frame(1.0 / 60.0));
+        assert!(
+            reduced
+                .elements()
+                .iter()
+                .any(|element| element.key.as_deref() == Some("toast-card-1")
+                    && !element.exiting),
+            "the toast stays visible while frames are counted"
+        );
+    }
+    assert_eq!(
+        animating_frames, 0,
+        "a static countdown must not request animating frames"
+    );
+
+    let (_dir, mut normal) = toast_runtime(false)?;
+    let animating_frames: usize =
+        (0..10).map(|_| usize::from(normal.frame(1.0 / 60.0))).sum();
+    assert_eq!(
+        animating_frames, 10,
+        "normal motion still animates the countdown"
     );
     Ok(())
 }

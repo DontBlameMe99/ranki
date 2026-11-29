@@ -525,7 +525,7 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
         layer.push(dialog);
     }
     if !state.toasts.is_empty() {
-        layer.push(nav::toasts(state));
+        layer.push(nav::toasts(state, cx));
     }
     layer
 }

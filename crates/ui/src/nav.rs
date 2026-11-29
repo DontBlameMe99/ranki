@@ -904,13 +904,20 @@ static ERROR: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></g>"#,
 };
 
-pub fn toasts(state: &AppState) -> El {
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "the overlay contract passes a mutable context to every overlay"
+)]
+pub fn toasts(state: &AppState, cx: &mut Cx<AppState>) -> El {
+    let reduce_motion = state
+        .options
+        .reduce_motion
+        .unwrap_or_else(|| cx.system_reduced_motion());
+    let spring = theme::SPRING;
     let layout = ToastLayout::new(state);
-    let cards = state
-        .toasts
-        .iter()
-        .enumerate()
-        .map(|(index, toast)| toast_card(state, toast, index, &layout));
+    let cards = state.toasts.iter().enumerate().map(|(index, toast)| {
+        toast_card(state, toast, index, &layout, reduce_motion, spring)
+    });
     el().key("toast-stack")
         .pin(None, None, Some(16.0), Some(layout.bottom))
         .w(layout.width)
@@ -996,13 +1003,16 @@ impl ToastLayout {
 /// Draws one card, with its tone icon, message, dismiss button, and countdown.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a card needs state, its toast, its index, the stack layout, and countdown"
+    clippy::too_many_lines,
+    reason = "a card needs state, its toast, its index, the stack layout, and motion"
 )]
 fn toast_card(
     state: &AppState,
     toast: &Toast,
     index: usize,
     layout: &ToastLayout,
+    reduce_motion: bool,
+    spring: rune::Spring,
 ) -> El {
     let colors = state.colors();
     let (hue, glyph) = match toast.kind {
@@ -1015,7 +1025,21 @@ fn toast_card(
     let offset = layout.offsets.get(index).copied().unwrap_or(0.0);
     let height = toast_height(&toast.text, layout.width);
     let progress_width = (width - 22.0).max(0.0);
-    let tween = progress_tween(state, seq, progress_width);
+    let (bar_width, tween) = if reduce_motion {
+        let left =
+            ((toast.expires - state.clock) / TOAST_LIFETIME).clamp(0.0, 1.0);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the remaining fraction is clamped to 0..=1"
+        )]
+        let fraction = left as f32;
+        (progress_width * fraction, None)
+    } else {
+        (
+            progress_width,
+            Some(progress_tween(state, seq, progress_width)),
+        )
+    };
     let dismiss = icon_button(
         format!("toast-dismiss-{seq}"),
         &icons::X,
@@ -1039,10 +1063,13 @@ fn toast_card(
         .fill(colors.surface0)
         .border(1.0, colors.surface1)
         .clip_rounded(10.0)
-        .motion(theme::SPRING)
-        .transition(
-            Transition::offset(0.0, 12.0).combined(Transition::opacity()),
-        )
+        .motion(spring)
+        .transition(if reduce_motion {
+            Transition::none()
+        } else {
+            Transition::offset(0.0, 12.0).combined(Transition::opacity())
+        })
+        .transition_motion(spring, spring)
         .child(
             row()
                 .w_full()
@@ -1063,36 +1090,60 @@ fn toast_card(
                 )
                 .child(dismiss),
         )
-        .child(toast_progress(seq, progress_width, hue, &tween));
-    el().key(format!("toast-{seq}"))
+        .child(toast_progress(
+            seq,
+            progress_width,
+            bar_width,
+            hue,
+            tween.as_ref(),
+        ));
+    let card_wrapper = el()
+        .key(format!("toast-{seq}"))
         .pin(None, None, Some(0.0), Some(offset))
-        .w(width)
+        .w(width);
+    let settled_wrapper = if reduce_motion {
+        card_wrapper.instant_changes()
+    } else {
+        card_wrapper
+    };
+    settled_wrapper
+        .transition(if reduce_motion {
+            Transition::none()
+        } else {
+            Transition::opacity()
+        })
+        .transition_motion(spring, spring)
         .child(body)
 }
 
 /// The dim track and the tone-colored countdown that drains over its lifetime.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the bar needs its identity, width, tone, and countdown"
+    reason = "the bar needs its identity, track, fill, tone, and countdown"
 )]
 fn toast_progress(
     seq: u64,
-    width: f32,
+    track_width: f32,
+    bar_width: f32,
     hue: rune::Color,
-    tween: &Tween<[f32; 4]>,
+    tween: Option<&Tween<[f32; 4]>>,
 ) -> El {
-    el().w(width)
+    let fill = el()
+        .key(format!("toast-progress-{seq}"))
+        .size(bar_width, 3.0)
+        .fill(hue);
+    let presented_fill = if let Some(live) = tween {
+        fill.live_rect(live)
+    } else {
+        fill
+    };
+    el().w(track_width)
         .h(3.0)
         .mx(11.0)
         .radius(3.0)
         .fill(theme::alpha(hue, 0.18))
         .clip_rounded(3.0)
-        .child(
-            el().key(format!("toast-progress-{seq}"))
-                .size(width, 3.0)
-                .fill(hue)
-                .live_rect(tween),
-        )
+        .child(presented_fill)
 }
 
 /// Keeps one countdown per visible message so the bar does not restart when
