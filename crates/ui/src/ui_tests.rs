@@ -10,7 +10,7 @@ use std::{
 use ranki_model::{
     CardQueue, CardType, Id, NewNote, Rating, Settings, StockModelKind, Store,
 };
-use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
+use rune::{Color, ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::{
     Options, SettingsSaver, ThemeChoice, add_card,
@@ -76,8 +76,11 @@ fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
 }
 
 fn runtime(state: State) -> Rt {
-    let mut rt =
-        Runtime::new(state, app::view, (1280.0, 800.0), Env::new(true, 1.0));
+    runtime_at(state, (1280.0, 800.0))
+}
+
+fn runtime_at(state: State, viewport: (f32, f32)) -> Rt {
+    let mut rt = Runtime::new(state, app::view, viewport, Env::new(true, 1.0));
     rt.poll = Some(app::poll);
     rt.on_key = Some(app::on_key);
     rt.frame(0.0);
@@ -286,6 +289,17 @@ fn decks_fixture() -> Result<Fixture, String> {
     Ok(f)
 }
 
+fn assert_exact_close(actual: f32, expected: f32, label: &str) {
+    assert_near(actual, expected, label);
+}
+
+fn assert_color(actual: Color, expected: &str, label: &str) {
+    assert_eq!(
+        actual.hex(),
+        format!("{expected}ff"),
+        "{label} has the wrong color"
+    );
+}
 fn start_review(f: &mut Fixture) {
     let deck = f.deck;
     f.rt.update(|state, tx| review::start(state, Some(deck), tx));
@@ -742,6 +756,13 @@ fn browse_builds_only_visible_rows_for_large_collections() -> Result<(), String>
             .ok_or("no browse hits")?;
     f.rt.update(|_, tx| tx.scroll_to_bottom_instant("browse-table"));
     f.rt.frame(STEP);
+    let table = by_key(&f.rt, "browse-table");
+    let header = by_key(&f.rt, "browse-header");
+    assert_close(
+        header.rect[1],
+        table.rect[1],
+        "sticky header y after scroll",
+    );
     assert!(
         f.rt.state.browse.rows.contains_key(&last),
         "the last card was not loaded"
@@ -766,6 +787,288 @@ fn browse_ten_thousand_cards_stays_virtual() -> Result<(), String> {
     assert!(mounted < 120, "mounted card rows: {mounted}");
     assert!(loaded < 120, "loaded card rows: {loaded}");
     Ok(())
+}
+
+#[test]
+fn browse_style_matches_the_design_tokens() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+
+    let title = by_key(&f.rt, "browse-title");
+    let title_style =
+        title.text_style.ok_or("browse-title has no text style")?;
+    assert_exact_close(title_style.size, 28.0, "title size");
+    assert_exact_close(title_style.weight, 700.0, "title weight");
+    assert_exact_close(title_style.tracking, -0.28, "title tracking");
+
+    let search = by_key(&f.rt, "browse-search");
+    assert_exact_close(search.rect[3], 48.0, "search height");
+    assert_exact_close(search.radius, 14.0, "search radius");
+    assert_color(search.fill, "#1e1e2e", "search fill");
+
+    let table = by_key(&f.rt, "browse-table");
+    assert_color(table.fill, "#1e1e2e", "table fill");
+    assert_exact_close(table.radius, 20.0, "table radius");
+    let border = table.border_color.ok_or("browse-table has no border")?;
+    assert_color(border, "#313244", "table border");
+
+    let header = by_key(&f.rt, "browse-header");
+    assert_color(header.fill, "#11111b", "header fill");
+    assert_exact_close(header.rect[3], 44.0, "header height");
+
+    let group =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("browse-group-"))
+            })
+            .ok_or("no browse group row")?;
+    assert_exact_close(group.rect[3], 60.0, "group row height");
+
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    let selected = f.rt.state.browse.selected.ok_or("no selected card")?;
+    let question = by_key(&f.rt, &format!("browse-question-{selected}"));
+    let question_style = question
+        .text_style
+        .ok_or("browse-question has no text style")?;
+    assert_exact_close(question_style.size, 14.0, "question size");
+    assert_exact_close(question_style.weight, 400.0, "question weight");
+    assert_exact_close(
+        question_style.line_height,
+        19.6,
+        "question line height",
+    );
+
+    let selected_due = by_key(&f.rt, &format!("browse-due-{selected}"));
+    let selected_color = selected_due
+        .text_color
+        .ok_or("selected due has no text color")?;
+    assert_color(selected_color, "#cba6f7", "selected due");
+    let other = ids
+        .iter()
+        .copied()
+        .find(|id| *id != selected)
+        .ok_or("no unselected card")?;
+    let other_due = by_key(&f.rt, &format!("browse-due-{other}"));
+    let other_color = other_due
+        .text_color
+        .ok_or("unselected due has no text color")?;
+    assert_color(other_color, "#cdd6f4", "unselected due");
+    Ok(())
+}
+
+#[test]
+fn browse_shows_every_matching_card_without_a_footer() -> Result<(), String> {
+    let count = 32;
+    let mut f = seed(count, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.browse.hits.len(), count);
+    assert_eq!(
+        f.rt.state.browse.entries.len(),
+        count + 1,
+        "one group plus every matching card"
+    );
+    assert!(row_count(&f.rt, "browse-row-") <= count);
+    assert!(row_count(&f.rt, "browse-question-") <= count);
+    let last =
+        f.rt.state
+            .browse
+            .hits
+            .last()
+            .map(|hit| hit.card_id)
+            .ok_or("no browse hits")?;
+    f.rt.update(|_, tx| tx.scroll_to_bottom_instant("browse-table"));
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.state.browse.rows.contains_key(&last),
+        "the last card is not reachable by scrolling"
+    );
+    for element in f.rt.elements() {
+        if let Some(value) = element.text {
+            assert!(
+                !value.contains("Showing"),
+                "browse still shows a count footer: {value}"
+            );
+            assert!(
+                !value.contains("Show all"),
+                "browse still offers a limited view: {value}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn browse_question_keeps_the_full_text() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let question = format!("Long question {}", "x".repeat(240));
+    assert!(question.len() > 200);
+    let cards =
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id,
+                deck_id: f.deck,
+                fields: vec![question.clone(), String::from("Answer")],
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    let card_id = *cards.first().ok_or("new note has no card")?;
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+
+    let element = by_key(&f.rt, &format!("browse-question-{card_id}"));
+    assert_eq!(element.text.as_deref(), Some(question.as_str()));
+    let preview = by_key(&f.rt, "browse-preview-front");
+    assert!(preview.wrap, "long preview text wraps");
+    Ok(())
+}
+
+#[test]
+fn browse_header_stacks_and_table_fills_mobile_width() -> Result<(), String> {
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+
+    let search = by_key(&rt, "browse-search");
+    let title = by_key(&rt, "browse-title");
+    let table = by_key(&rt, "browse-table");
+    assert!(
+        search.rect[2] <= 358.0 + EPS,
+        "mobile search is wider than the page: {}",
+        search.rect[2]
+    );
+    assert!(
+        search.rect[1] >= title.rect[1] + title.rect[3],
+        "search is not below the title: title bottom {}, search top {}",
+        title.rect[1] + title.rect[3],
+        search.rect[1]
+    );
+    assert_exact_close(table.rect[2], 358.0, "mobile table width");
+    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let preview = by_key(&rt, &format!("browse-detail-{selected}"));
+    assert!(
+        preview.rect[3] > 220.0,
+        "stacked preview sizes to its content: {}",
+        preview.rect[3]
+    );
+    assert!(
+        preview.rect[3] <= 716.0 + EPS,
+        "stacked preview stays within the viewport: {}",
+        preview.rect[3]
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_uses_the_saved_nav_width() -> Result<(), String> {
+    let f = seed(2, no_save())?;
+    let mut state = f.rt.state;
+    state.options.ui_state.nav_width = Some(280.0);
+    let mut rt = runtime_at(state, (1280.0, 800.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+
+    let table = by_key(&rt, "browse-table");
+    assert_exact_close(table.rect[0], 312.0, "table x with 280pt rail");
+    assert_exact_close(table.rect[2], 572.0, "table width with 280pt rail");
+    Ok(())
+}
+
+fn assert_nested_browse_text_width(
+    viewport: (f32, f32),
+    table_width: f32,
+) -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let _ =
+        f.rt.state
+            .store
+            .create_deck("Narrow")
+            .map_err(|error| error.to_string())?;
+    let child =
+        f.rt.state
+            .store
+            .create_deck("Narrow::Child")
+            .map_err(|error| error.to_string())?;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id,
+            deck_id: child.id,
+            fields: vec![
+                String::from("Nested question?"),
+                String::from("Answer"),
+            ],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+
+    let mut rt = runtime_at(f.rt.state, viewport);
+    rt.update(|state, tx| {
+        state.reload_collection();
+        state.goto(View::Browse, tx);
+    });
+    rt.frame(STEP);
+    assert_close(
+        by_key(&rt, "browse-table").rect[2],
+        table_width,
+        "nested browse table width",
+    );
+    click_key(&mut rt, "browse-group-Narrow")?;
+    rt.frame(STEP);
+    let name = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            element.key.as_deref() == Some("browse-group-name-Narrow::Child")
+        })
+        .ok_or("nested deck name is not mounted")?;
+    assert!(name.rect[2] > 0.0, "nested deck name has no width");
+    let question = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            element
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("browse-question-"))
+        })
+        .ok_or("card question is not mounted")?;
+    assert!(question.rect[2] > 0.0, "card question has no width");
+    Ok(())
+}
+
+#[test]
+fn browse_keeps_narrow_row_text_readable() -> Result<(), String> {
+    assert_nested_browse_text_width((390.0, 844.0), 358.0)?;
+    assert_nested_browse_text_width((320.0, 640.0), 288.0)
 }
 
 #[test]

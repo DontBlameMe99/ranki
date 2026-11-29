@@ -191,19 +191,6 @@ pub fn icon(icon: &'static Icon, size: f32, color: Color) -> El {
     rune::icon(icon, size).color(color)
 }
 
-/// A 36 point tinted tile holding a hue-colored icon.
-#[must_use]
-pub fn icon_tile(hue: Color, glyph: &'static Icon) -> El {
-    row()
-        .items_center()
-        .justify_center()
-        .w(36.0)
-        .h(36.0)
-        .radius(10.0)
-        .fill(alpha(hue, 0.16))
-        .child(icon(glyph, 18.0, hue))
-}
-
 /// The search bar shell: 44 pt, rounded, flat `surface0` fill. Add the
 /// leading icon, the `text_input` and an optional trailing keycap.
 #[must_use]

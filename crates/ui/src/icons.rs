@@ -14,22 +14,10 @@ pub static UPLOAD: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m-5 5 5-5 5 5"/><path d="M4 16v3h16v-3"/></g>"#,
 };
 
-pub static SEARCH: Icon = Icon {
-    name: "icon-search",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></g>"#,
-};
-
 pub static CHEVRON_DOWN: Icon = Icon {
     name: "icon-chevron-down",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></g>"#,
-};
-
-pub static CHEVRON_RIGHT: Icon = Icon {
-    name: "icon-chevron-right",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></g>"#,
 };
 
 pub static GRID: Icon = Icon {
@@ -60,12 +48,6 @@ pub static PLAY: Icon = Icon {
     name: "icon-play",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 4 13 8-13 8V4z"/></g>"#,
-};
-
-pub static MORE: Icon = Icon {
-    name: "icon-more",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></g>"#,
 };
 
 pub static CHECK: Icon = Icon {
@@ -108,12 +90,6 @@ pub static UNDO: Icon = Icon {
     name: "icon-undo",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M3 13a9 9 0 1 0 3-7"/></g>"#,
-};
-
-pub static LAYERS: Icon = Icon {
-    name: "icon-layers",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></g>"#,
 };
 
 pub static TEXT_COLOR: Icon = Icon {

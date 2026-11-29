@@ -1,40 +1,54 @@
 //! Browse screen: card table, search, and the card detail panel.
 
 mod data;
+mod icons;
+mod metrics;
 mod table;
-
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use ranki_model::Id;
 use rune::{
-    Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, TextEdit,
-    TextStyle, Tx, col, el, row, text, text_input,
+    Align, Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec,
+    TextEdit, TextStyle, Tx, col, el, row, text, text_input,
 };
 use rune_kit as kit;
 use rune_kit::ScrollBar;
 
 use self::{
     data::{
-        ACTION_WIDTH, BrowseEntry, BrowseHit, BrowserRow, CARD_HEIGHT,
-        DECK_COLUMN, DUE_COLUMN, PREVIEW_WIDTH, STACKED_DETAIL_HEIGHT,
-        TABLE_MIN_HEIGHT, browse_expand_paths, build_browse_entries,
-        ensure_card_loaded, load_visible_rows, plain_text, sort_browse_cards,
+        BrowseEntry, BrowseHit, BrowserRow, browse_expand_paths,
+        build_browse_entries, ensure_card_loaded, load_visible_rows,
+        plain_text, sort_browse_cards,
     },
-    table::{card_row, cell, empty_state, group_row, meta},
+    metrics::{
+        FIELD_PAD_X, FIELD_PAD_Y, GRID_GAP, HEADER_GAP, PAGE_GAP,
+        PAGE_MAX_WIDTH, PAGE_PAD_BOTTOM_DESKTOP, PAGE_PAD_BOTTOM_MOBILE,
+        PAGE_PAD_TOP_DESKTOP, PAGE_PAD_TOP_MOBILE, PAGE_PAD_X_DESKTOP,
+        PAGE_PAD_X_MOBILE, PANEL_RADIUS, PREVIEW_GAP, PREVIEW_KV_GAP,
+        PREVIEW_PAD, PREVIEW_STICKY_TOP, PREVIEW_WIDTH, ROW_MIN_HEIGHT,
+        SEARCH_HEIGHT, SEARCH_ICON_X, SEARCH_RADIUS, SEARCH_TEXT_X,
+        SEARCH_WIDTH, TABLE_MIN_HEIGHT, TITLE_SIZE, TITLE_TRACKING, columns,
+        is_wide,
+    },
+    table::{card_row, empty_state, group_row, header_row},
 };
 use crate::{
     add_card,
     app::View,
     app::{Confirmation, State as AppState, ToastKind, UiAction},
-    card_view, components, icons,
+    browse::icons::SEARCH,
+    card_view, components,
+    icons::{PENCIL, TRASH},
     theme::{self, Style},
 };
 /// Delay between a search edit and running the query, in seconds.
 const DEBOUNCE: f64 = 0.120;
 /// Card rows loaded when a search first opens, before layout reports the viewport.
 const INITIAL_ROWS: usize = 64;
+/// Minimum table width needed for the desktop row columns and card indent.
+const MIN_WIDE_TABLE_WIDTH: f32 = 420.0;
 
 #[derive(Clone, Debug)]
 struct CardMenu {
@@ -204,6 +218,16 @@ fn navigation_keys(
     handle(state, action, tx);
     true
 }
+fn content_width(state: &AppState, pad_x: f32) -> f32 {
+    let nav_width = theme::nav_width(
+        state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH),
+    );
+    (state.width
+        - theme::visible_nav_width(state.width, nav_width)
+        - 2.0 * pad_x)
+        .max(0.0)
+}
+
 impl State {
     pub fn mark_stale(&mut self) {
         self.query = None;
@@ -213,35 +237,57 @@ impl State {
         self.query_due = None;
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the shell builds header, table, preview, and responsive body"
+    )]
     pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
         let colors = state.colors();
         let appearance = state.theme();
         let kit = state.kit();
-        let wide = theme::page_width(state.width, theme::NAV_WIDTH) >= 900.0;
-        let gap = if theme::is_mobile_width(state.width) {
-            theme::SPACE_RELATED
+        let mobile = theme::is_mobile_width(state.width);
+        let pad_x = if mobile {
+            PAGE_PAD_X_MOBILE
         } else {
-            theme::SPACE_SECTION
+            PAGE_PAD_X_DESKTOP
         };
-        let header = row()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .gap(theme::SPACE_BLOCK)
-            .child(
-                text("Browse")
-                    .font(TextStyle::new(32.0, 700.0))
-                    .color(colors.text),
-            )
-            .child(self.search_field(state, appearance));
-        let table = self.table(state, &kit);
-        let detail = self.detail(state, wide);
+        let content_width = content_width(state, pad_x);
+        let header_inline = content_width >= SEARCH_WIDTH + HEADER_GAP + 100.0;
+        let table_width = content_width - PREVIEW_WIDTH - GRID_GAP;
+        let wide = is_wide(state.width) && table_width >= MIN_WIDE_TABLE_WIDTH;
+        let header_height = if header_inline {
+            SEARCH_HEIGHT
+        } else {
+            35.0 + HEADER_GAP + SEARCH_HEIGHT
+        };
+        let table_columns = if wide {
+            columns(state.width)
+        } else {
+            columns(0.0)
+        };
+        let title = Self::title(colors);
+        let search = self.search_field(state, appearance, content_width);
+        let header = if header_inline {
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap(HEADER_GAP)
+                .child(title)
+                .child(search)
+        } else {
+            col().w_full().gap(HEADER_GAP).child(title).child(search)
+        };
+        let table = self.table(state, &kit, table_columns);
+        let detail = self.detail(state, wide, header_height);
         let body = if wide {
             row()
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .gap(gap)
+                .min_w(0.0)
+                .gap(GRID_GAP)
+                .items_start()
                 .child(table)
                 .child(detail)
         } else {
@@ -249,62 +295,96 @@ impl State {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .gap(gap)
+                .min_w(0.0)
+                .gap(GRID_GAP)
                 .child(table)
                 .child(detail)
         };
         col()
+            .key("browse-page")
             .w_full()
             .h_full()
-            .fill(colors.base)
-            .px(theme::PAGE_X)
-            .py(theme::PAGE_Y)
-            .gap(gap)
+            .fill(colors.mantle)
+            .px(pad_x)
+            .pt(if mobile {
+                PAGE_PAD_TOP_MOBILE
+            } else {
+                PAGE_PAD_TOP_DESKTOP
+            })
+            .pb(if mobile {
+                PAGE_PAD_BOTTOM_MOBILE
+            } else {
+                PAGE_PAD_BOTTOM_DESKTOP
+            })
+            .gap(PAGE_GAP)
+            .items_center()
             .on_key_preview(navigation_keys)
-            .child(header)
-            .child(body)
+            .child(
+                col()
+                    .w_full()
+                    .max_w(PAGE_MAX_WIDTH - 2.0 * PAGE_PAD_X_DESKTOP)
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .min_w(0.0)
+                    .gap(PAGE_GAP)
+                    .child(header)
+                    .child(body),
+            )
     }
 
-    fn search_field(&self, state: &AppState, appearance: theme::Theme) -> El {
+    fn title(colors: theme::Palette) -> El {
+        text("Browse")
+            .key("browse-title")
+            .font(TextStyle::new(TITLE_SIZE, 700.0).tracking(TITLE_TRACKING))
+            .color(colors.text)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the search field needs state, appearance, and measured width"
+    )]
+    fn search_field(
+        &self,
+        state: &AppState,
+        appearance: theme::Theme,
+        content_width: f32,
+    ) -> El {
         let colors = state.colors();
-        let width = if theme::is_mobile_width(state.width) {
-            180.0
-        } else {
-            (state.width - 180.0).clamp(180.0, 460.0)
-        };
-        let pending = self.loading.then(|| {
-            text("Searching...")
-                .font(TextStyle::new(12.0, 400.0))
-                .color(colors.subtext)
-        });
-        row()
+        let width = SEARCH_WIDTH.min(content_width);
+        let mut shell = row()
             .key("browse-search")
-            .h(44.0)
+            .h(SEARCH_HEIGHT)
             .w(width)
-            .max_w(460.0)
-            .px(theme::SPACE_RELATED)
-            .gap(theme::SPACE_GROUP)
+            .max_w(SEARCH_WIDTH)
             .items_center()
-            .radius(12.0)
-            .fill(colors.surface0)
-            .child(components::icon(&icons::SEARCH, 18.0, colors.overlay))
+            .radius(SEARCH_RADIUS)
+            .fill(colors.base)
+            .border(1.0, colors.surface0)
+            .focus_ring(2.0, 2.0, colors.mauve)
             .child(
-                text_input(&self.search, TextStyle::new(14.0, 400.0))
-                    .key("browse-search-input")
-                    .label("Search cards")
-                    .single_line()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .color(colors.text)
-                    .placeholder(
-                        "Search name, tag",
-                        theme::placeholder_color(appearance),
-                    )
-                    .caret(colors.text, theme::alpha(colors.mauve, 0.3))
-                    .on_edit(|state: &mut AppState| &mut state.browse.search)
-                    .on_input_change(schedule_refresh),
-            )
-            .children(pending)
+                el().absolute(SEARCH_ICON_X, (SEARCH_HEIGHT - 18.0) / 2.0)
+                    .child(components::icon(&SEARCH, 18.0, colors.subtext)),
+            );
+        shell = shell.child(
+            text_input(&self.search, TextStyle::new(15.0, 400.0))
+                .key("browse-search-input")
+                .label("Search decks and cards")
+                .single_line()
+                .align_y(Align::Center)
+                .grow(1.0)
+                .min_w(0.0)
+                .pl(SEARCH_TEXT_X)
+                .pr(16.0)
+                .color(colors.text)
+                .placeholder(
+                    "Search name, tag",
+                    theme::placeholder_color(appearance),
+                )
+                .caret(colors.text, theme::alpha(colors.mauve, 0.3))
+                .on_edit(|state: &mut AppState| &mut state.browse.search)
+                .on_input_change(schedule_refresh),
+        );
+        shell
     }
 
     #[expect(
@@ -312,42 +392,39 @@ impl State {
         clippy::too_many_lines,
         reason = "each table line is built from one grouped result entry"
     )]
-    fn table(&self, state: &AppState, kit: &kit::Kit) -> El {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the table needs the precomputed column widths"
+    )]
+    fn table(
+        &self,
+        state: &AppState,
+        kit: &kit::Kit,
+        columns: (f32, f32, f32),
+    ) -> El {
         let style = Style::new(state.colors(), state.theme());
         let colors = style.colors;
-        let header = row()
-            .key("browse-header")
-            .sticky_top(0.0)
-            .h(34.0)
-            .w_full()
-            .px(theme::SPACE_BLOCK)
-            .gap(theme::SPACE_GROUP)
-            .items_center()
-            .fill(colors.mantle)
-            .border_sides([0.0, 0.0, 1.0, 0.0], colors.surface0)
-            .child(cell("QUESTION", None, colors))
-            .child(cell("DECK", Some(DECK_COLUMN), colors))
-            .child(cell("DUE", Some(DUE_COLUMN), colors))
-            .child(el().w(ACTION_WIDTH));
         let mut table = col()
             .key("browse-table")
             .w_full()
             .grow(1.0)
             .h_full()
             .min_h(TABLE_MIN_HEIGHT)
-            .radius(20.0)
-            .fill(colors.mantle)
+            .min_w(0.0)
+            .radius(PANEL_RADIUS)
+            .fill(colors.base)
             .border(1.0, colors.surface0)
-            .clip_rounded(20.0)
+            .clip_rounded(PANEL_RADIUS)
             .scroll(ScrollSpec::default())
-            .child(header);
+            .child(header_row(columns, colors));
+        let line_columns = columns;
         let rows = col()
             .key("browse-rows")
             .w_full()
             .growth(GrowthSpec::default())
             .virtual_rows(
                 state.browse.entries.len(),
-                CARD_HEIGHT,
+                ROW_MIN_HEIGHT,
                 |app: &AppState, index| {
                     let Some(entry) = app.browse.entries.get(index) else {
                         return Cow::Borrowed("browse-row-missing");
@@ -365,13 +442,15 @@ impl State {
                         )),
                     }
                 },
-                |app: &AppState, index| {
+                move |app: &AppState, index| {
                     let Some(entry) = app.browse.entries.get(index) else {
                         return el();
                     };
                     let colors = app.colors();
                     match entry {
-                        BrowseEntry::Group(group) => group_row(group, colors),
+                        BrowseEntry::Group(group) => {
+                            group_row(group, line_columns, colors)
+                        }
                         BrowseEntry::Card { row } => {
                             let Some(id) = app
                                 .browse
@@ -382,12 +461,13 @@ impl State {
                                 return el();
                             };
                             let Some(row) = app.browse.rows.get(&id) else {
-                                return el().h(CARD_HEIGHT).w_full();
+                                return el().h(ROW_MIN_HEIGHT).w_full();
                             };
                             card_row(
                                 id,
                                 row,
                                 app.browse.selected == Some(id),
+                                line_columns,
                                 colors,
                             )
                         }
@@ -405,7 +485,15 @@ impl State {
         table.scroll_bar_styled(kit::ScrollBarStyle::from_kit(kit))
     }
 
-    fn detail(&self, state: &AppState, side: bool) -> El {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one preview panel builds the breadcrumb, key values, and fields"
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the preview needs the measured header height"
+    )]
+    fn detail(&self, state: &AppState, wide: bool, header_height: f32) -> El {
         let colors = state.colors();
         let kit = state.kit();
         let detail_key = self
@@ -413,17 +501,34 @@ impl State {
             .map_or_else(String::new, |id| format!("-{id}"));
         let mut detail = col()
             .key(format!("browse-detail{detail_key}"))
-            .w(if side { PREVIEW_WIDTH } else { 0.0 })
+            .w(if wide { PREVIEW_WIDTH } else { 0.0 })
             .min_w(0.0)
-            .h(if side { 0.0 } else { STACKED_DETAIL_HEIGHT })
-            .gap(theme::SPACE_BLOCK)
-            .padding(theme::SPACE_SECTION)
-            .radius(20.0)
-            .fill(colors.mantle)
-            .border(1.0, colors.surface0)
+            .gap(PREVIEW_GAP)
+            .padding(PREVIEW_PAD)
+            .radius(PANEL_RADIUS)
+            .fill(colors.base)
+            .border(1.0, colors.surface0);
+        let available_height = if wide {
+            state.height
+                - PAGE_PAD_TOP_DESKTOP
+                - PAGE_PAD_BOTTOM_DESKTOP
+                - header_height
+                - PAGE_GAP
+        } else {
+            state.height
+                - PAGE_PAD_TOP_MOBILE
+                - PAGE_PAD_BOTTOM_MOBILE
+                - theme::MOBILE_NAV_HEIGHT
+                - header_height
+                - PAGE_GAP
+                - GRID_GAP
+                - TABLE_MIN_HEIGHT
+        };
+        detail = detail
+            .max_h(available_height.max(0.0))
             .scroll(ScrollSpec::default());
-        if side {
-            detail = detail.h_full();
+        if wide {
+            detail = detail.sticky_top(PREVIEW_STICKY_TOP);
         } else {
             detail = detail.w_full();
         }
@@ -438,29 +543,72 @@ impl State {
             return detail
                 .scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit));
         };
-        let Some(row) = self.rows.get(&id) else {
+        let Some(card) = self.rows.get(&id) else {
             return detail
                 .scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit));
         };
         detail.push_child(
             text("Card preview")
-                .font(TextStyle::new(16.0, 600.0))
+                .key("browse-preview-title")
+                .font(TextStyle::new(18.0, 600.0))
                 .color(colors.text),
         );
-        detail.push_child(meta("Deck", &row.deck, colors));
-        detail.push_child(meta("Note type", &row.model, colors));
+        let path = self
+            .hits
+            .iter()
+            .find(|hit| hit.card_id == id)
+            .map_or(card.deck.as_str(), |hit| hit.deck_path.as_str());
+        let mut crumb = row()
+            .key("browse-preview-crumb")
+            .w_full()
+            .gap(theme::SPACE_GROUP)
+            .items_center();
+        for (index, segment) in path.split("::").enumerate() {
+            crumb = crumb.child(crumb_text(segment, index == 0, colors));
+        }
+        detail.push_child(crumb);
+        detail.push_child(
+            row()
+                .w_full()
+                .gap(PREVIEW_KV_GAP)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(detail_label("Note type", colors))
+                        .child(
+                            text(card.model.clone())
+                                .key("browse-preview-note-type")
+                                .font(TextStyle::new(15.0, 400.0))
+                                .color(colors.text),
+                        ),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(detail_label("Due", colors))
+                        .child(
+                            text(card.due.clone())
+                                .key("browse-preview-due")
+                                .font(TextStyle::new(15.0, 400.0))
+                                .color(colors.text),
+                        ),
+                ),
+        );
         let labels: &[String] = state
             .models
             .iter()
-            .find(|model| model.id == row.note.model_id)
+            .find(|model| model.id == card.note.model_id)
             .map_or(&[], |model| model.fields.as_slice());
-        detail = labels.iter().zip(row.note.fields.iter()).fold(
-            detail,
-            |panel, (label, value)| {
-                panel.child(field_preview(state, label, value, colors))
-            },
-        );
-        detail.push_child(components::divider(colors.surface0));
+        for (index, (label, value)) in
+            labels.iter().zip(card.note.fields.iter()).enumerate()
+        {
+            let source = card.source.as_deref().filter(|_| index == 0);
+            detail = detail.child(field_preview(
+                state, index, label, value, source, colors,
+            ));
+        }
         detail.scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit))
     }
 
@@ -487,7 +635,7 @@ impl State {
             .item(
                 kit::MenuItem::new("Edit")
                     .key("browse-edit")
-                    .icon(&icons::PENCIL)
+                    .icon(&PENCIL)
                     .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
                         state.browse.menu = None;
                         add_card::edit_note(state, id, note_id, tx);
@@ -497,7 +645,7 @@ impl State {
             .item(
                 kit::MenuItem::new("Remove")
                     .key("browse-remove")
-                    .icon(&icons::TRASH)
+                    .icon(&TRASH)
                     .danger(true)
                     .on_select_tx(move |state: &mut AppState, _tx: &mut Tx| {
                         state.browse.menu = None;
@@ -516,31 +664,91 @@ impl State {
 /// the card shows.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a field preview is its label, value, and the palette"
+    reason = "a field preview needs its index, label, value, and palette"
 )]
 fn field_preview(
     state: &AppState,
+    index: usize,
     label: &str,
     value: &str,
+    source_tag: Option<&str>,
     colors: theme::Palette,
 ) -> El {
-    let mut block = col().w_full().gap(theme::SPACE_GROUP).child(meta(
-        label,
-        &plain_text(value),
-        colors,
-    ));
-    let refs = card_view::media_refs(value);
-    if refs.is_empty() {
-        return block;
+    let key = if index == 0 {
+        "browse-preview-front".to_owned()
+    } else if index == 1 {
+        "browse-preview-back".to_owned()
+    } else {
+        format!("browse-preview-field-{index}")
+    };
+    let (size, weight, ink, line_height) = if index == 1 {
+        (20.0, 600.0, colors.mauve, 30.0)
+    } else {
+        (15.0, 400.0, colors.text, 22.5)
+    };
+    let mut content = plain_text(value);
+    if let Some(tag) = source_tag {
+        content.push_str(" (");
+        content.push_str(tag);
+        content.push(')');
     }
-    block = block.child(card_view::media_column(
-        state,
-        &refs,
-        colors,
-        180.0,
-        PREVIEW_WIDTH - 2.0 * theme::SPACE_SECTION,
-    ));
-    block
+    let rendered_value = text(content)
+        .key(key)
+        .font(TextStyle::new(size, weight).lh(line_height))
+        .color(ink)
+        .wrap()
+        .w_full();
+    let mut field_box = col()
+        .w_full()
+        .gap(theme::SPACE_RELATED)
+        .px(FIELD_PAD_X)
+        .py(FIELD_PAD_Y)
+        .radius(12.0)
+        .fill(colors.mantle)
+        .border(1.0, colors.surface0)
+        .child(rendered_value);
+    let refs = card_view::media_refs(value);
+    if !refs.is_empty() {
+        let media_width =
+            PREVIEW_WIDTH - 2.0 * PREVIEW_PAD - 2.0 * FIELD_PAD_X - 2.0;
+        field_box = field_box.child(card_view::media_column(
+            state,
+            &refs,
+            colors,
+            180.0,
+            media_width,
+        ));
+    }
+    col()
+        .w_full()
+        .child(detail_label(label, colors))
+        .child(field_box)
+}
+
+fn detail_label(label: &str, colors: theme::Palette) -> El {
+    text(label.to_owned())
+        .font(TextStyle::new(12.0, 600.0).tracking(0.72))
+        .text_case(rune::TextCase::Uppercase)
+        .color(colors.subtext)
+        .mb(6.0)
+}
+
+fn crumb_text(segment: &str, first: bool, colors: theme::Palette) -> El {
+    let mut crumb = row().gap(theme::SPACE_GROUP).items_center();
+    if !first {
+        crumb = crumb.child(
+            text("›")
+                .font(TextStyle::new(14.0, 400.0))
+                .color(colors.subtext),
+        );
+    }
+    crumb.child(
+        text(segment.to_owned())
+            .font(TextStyle::new(14.0, 600.0))
+            .color(colors.mauve)
+            .truncate()
+            .min_w(0.0),
+    )
 }
 
 fn toggle_group(state: &mut AppState, path: &str) {
@@ -564,12 +772,14 @@ fn open_card_menu(state: &mut AppState, id: Id, at: PointerPress) {
         state.browse.menu = None;
         return;
     }
-    let Some((note_id, front)) = state
-        .browse
-        .rows
-        .get(&id)
-        .map(|row| (row.note.id, row.preview.clone()))
-    else {
+    let Some((note_id, front)) = state.browse.rows.get(&id).map(|row| {
+        let full = &row.preview;
+        let mut front = full.chars().take(157).collect::<String>();
+        if full.chars().count() > 157 {
+            front.push_str("...");
+        }
+        (row.note.id, front)
+    }) else {
         return;
     };
     state.browse.selected = Some(id);

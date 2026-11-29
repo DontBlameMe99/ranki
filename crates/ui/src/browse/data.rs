@@ -3,18 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use ranki_model::{BrowseCard, Card, CardQueue, Deck, Id, Note, NoteModel};
+use ranki_model::{BrowseCard, Card, CardQueue, Id, Note, NoteModel};
 
 use crate::{app::State as AppState, card_view, theme};
-
-pub(super) const GROUP_HEIGHT: f32 = 48.0;
-pub(super) const CARD_HEIGHT: f32 = 52.0;
-pub(super) const TABLE_MIN_HEIGHT: f32 = 140.0;
-pub(super) const ACTION_WIDTH: f32 = 30.0;
-pub(super) const DECK_COLUMN: f32 = 105.0;
-pub(super) const DUE_COLUMN: f32 = 50.0;
-pub(super) const PREVIEW_WIDTH: f32 = 320.0;
-pub(super) const STACKED_DETAIL_HEIGHT: f32 = 220.0;
 
 /// One search match, before its card and note are read.
 #[derive(Clone, Debug)]
@@ -29,6 +20,8 @@ pub struct BrowserRow {
     pub note: Note,
     pub deck: String,
     pub preview: String,
+    pub question: String,
+    pub source: Option<String>,
     pub due: String,
     pub model: String,
 }
@@ -43,6 +36,7 @@ pub struct BrowseGroup {
     pub path: String,
     pub count: usize,
     pub has_children: bool,
+    pub subdecks: usize,
     pub expanded: bool,
 }
 
@@ -59,11 +53,19 @@ pub(super) fn load_rows(state: &mut AppState, needed: &[Id]) -> bool {
         return false;
     }
     let loaded = state.store.cards_with_notes(needed).unwrap_or_default();
-    let decks = &state.decks;
-    let models = &state.models;
+    let deck_names = state
+        .decks
+        .iter()
+        .map(|deck| (deck.id, deck.name.as_str()))
+        .collect::<HashMap<_, _>>();
+    let models = state
+        .models
+        .iter()
+        .map(|model| (model.id, model))
+        .collect::<HashMap<_, _>>();
     let rows = &mut state.browse.rows;
     for (card, note) in loaded {
-        if let Some(row) = browser_row(&card, &note, decks, models) {
+        if let Some(row) = browser_row(&card, &note, &deck_names, &models) {
             let _ = rows.insert(card.id, row);
         }
     }
@@ -113,7 +115,6 @@ pub(super) fn ensure_card_loaded(state: &mut AppState, id: Id) -> bool {
     }
     true
 }
-
 /// Sorts by the note's sort field, then id, so the table order is stable.
 pub(super) fn sort_browse_cards(cards: &mut [BrowseCard]) {
     cards.sort_by(|left, right| {
@@ -196,6 +197,7 @@ pub(super) fn build_browse_entries(
             path: path.clone(),
             count: counts.get(path.as_str()).copied().unwrap_or(0),
             has_children,
+            subdecks: children.get(&path).map_or(0, Vec::len),
             expanded: open,
         }));
         if !open {
@@ -214,28 +216,27 @@ pub(super) fn build_browse_entries(
 /// Builds the row both the table and the detail panel read from.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a row is built from one card, note, and cached name list"
+    reason = "a row is built from one card, note, and two cached lookup maps"
 )]
 pub(super) fn browser_row(
     card: &Card,
     note: &Note,
-    decks: &[Deck],
-    models: &[NoteModel],
+    decks: &HashMap<Id, &str>,
+    models: &HashMap<Id, &NoteModel>,
 ) -> Option<BrowserRow> {
-    let model = models.iter().find(|model| model.id == note.model_id)?;
-    let deck = decks
-        .iter()
-        .find(|deck| deck.id == card.deck_id)
-        .map_or_else(
-            || format!("Deck {}", card.deck_id),
-            |deck| deck.name.clone(),
-        );
-    let front = front_text(model, note, card.ordinal);
-    let preview = preview_line(&front);
+    let model = *models.get(&note.model_id)?;
+    let deck = decks.get(&card.deck_id).map_or_else(
+        || format!("Deck {}", card.deck_id),
+        |name| (*name).to_owned(),
+    );
+    let question = front_text(model, note, card.ordinal);
+    let source = note.tags.iter().find(|tag| !tag.trim().is_empty()).cloned();
     Some(BrowserRow {
         note: note.clone(),
         deck,
-        preview,
+        preview: question.clone(),
+        question,
+        source,
         due: due_label(card),
         model: model.name.clone(),
     })
@@ -294,7 +295,7 @@ fn cloze_text(raw: &str, active: u16) -> String {
     out
 }
 
-/// Strips markup and collapses whitespace so card fields fit one table line.
+/// Strips markup and collapses whitespace in card text.
 pub(super) fn plain_text(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut in_tag = false;
@@ -315,17 +316,6 @@ pub(super) fn plain_text(raw: &str) -> String {
         .join(" ")
 }
 
-/// Flattens rendered card text into a single bounded table cell.
-fn preview_line(text: &str) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= 120 {
-        return flat;
-    }
-    let mut short = flat.chars().take(117).collect::<String>();
-    short.push_str("...");
-    short
-}
-
 /// Short status of a card in the browser table.
 fn due_label(card: &Card) -> String {
     match card.queue {
@@ -337,5 +327,154 @@ fn due_label(card: &Card) -> String {
         CardQueue::New | CardQueue::Learning | CardQueue::DayLearning => {
             String::from("Today")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BrowseEntry, BrowseHit, browser_row, build_browse_entries};
+    use ranki_model::{
+        Card, CardQueue, CardType, Id, Note, NoteKind, NoteModel,
+    };
+    use std::collections::{HashMap, HashSet};
+
+    fn card(deck_id: Id, ordinal: u16) -> Card {
+        Card {
+            id: 1,
+            note_id: 2,
+            deck_id,
+            ordinal,
+            modified: 0,
+            usn: 0,
+            card_type: CardType::New,
+            queue: CardQueue::New,
+            due: 0,
+            interval: 0,
+            factor: 2500,
+            reps: 0,
+            lapses: 0,
+            left: 0,
+            original_due: 0,
+            original_deck_id: 0,
+            flags: 0,
+            data: String::new(),
+        }
+    }
+
+    fn note(model_id: Id, fields: Vec<String>, tags: Vec<String>) -> Note {
+        Note {
+            id: 2,
+            guid: String::new(),
+            model_id,
+            modified: 0,
+            usn: 0,
+            tags,
+            fields,
+            sort_field: String::new(),
+            checksum: 0,
+            flags: 0,
+            data: String::new(),
+        }
+    }
+
+    #[test]
+    fn browser_row_keeps_the_full_question_and_first_tag() {
+        let model = NoteModel {
+            id: 10,
+            name: "Basic".into(),
+            ..NoteModel::default()
+        };
+        let question = "long word ".repeat(30).trim_end().to_owned();
+        let note = note(
+            10,
+            vec![question.clone()],
+            vec![String::new(), "  ".into(), "spanish".into(), "later".into()],
+        );
+        let decks = HashMap::<Id, &str>::from([(7, "rbbk::spanish")]);
+        let models = HashMap::<Id, &NoteModel>::from([(10, &model)]);
+        let row =
+            browser_row(&card(7, 0), &note, &decks, &models).expect("row");
+        assert_eq!(row.preview, question);
+        assert_eq!(row.question, question);
+        assert_eq!(row.source.as_deref(), Some("spanish"));
+        assert_eq!(row.deck, "rbbk::spanish");
+        assert_eq!(row.model, "Basic");
+    }
+
+    #[test]
+    fn browser_row_keeps_cloze_and_image_fallbacks() {
+        let cloze = NoteModel {
+            id: 11,
+            name: "Cloze".into(),
+            kind: NoteKind::Cloze,
+            ..NoteModel::default()
+        };
+        let models = HashMap::<Id, &NoteModel>::from([(11, &cloze)]);
+        let decks = HashMap::<Id, &str>::new();
+        let cloze_note =
+            note(11, vec!["{{c1::Hola}} world".into()], Vec::new());
+        let row = browser_row(&card(9, 0), &cloze_note, &decks, &models)
+            .expect("row");
+        assert_eq!(row.question, "[...] world");
+        let image_note =
+            note(11, vec![r#"<img src="flag.png">"#.into()], Vec::new());
+        let row = browser_row(&card(9, 1), &image_note, &decks, &models)
+            .expect("row");
+        assert_eq!(row.question, "flag.png");
+        assert_eq!(row.source, None);
+        assert_eq!(row.deck, "Deck 9");
+    }
+
+    #[test]
+    fn groups_count_immediate_subdecks() {
+        let hits = vec![
+            BrowseHit {
+                card_id: 1,
+                deck_path: "rbbk::spanish".into(),
+            },
+            BrowseHit {
+                card_id: 2,
+                deck_path: "rbbk::german".into(),
+            },
+            BrowseHit {
+                card_id: 3,
+                deck_path: "other".into(),
+            },
+        ];
+        let expanded = HashSet::from([
+            "rbbk".to_owned(),
+            "rbbk::spanish".to_owned(),
+            "rbbk::german".to_owned(),
+        ]);
+        let entries = build_browse_entries(&hits, &expanded);
+        let rbbk = entries
+            .iter()
+            .find_map(|entry| match entry {
+                BrowseEntry::Group(group) if group.path == "rbbk" => {
+                    Some(group)
+                }
+                BrowseEntry::Group(_) | BrowseEntry::Card { .. } => None,
+            })
+            .expect("rbbk group");
+        assert_eq!(rbbk.subdecks, 2);
+        assert_eq!(rbbk.count, 2);
+        assert!(rbbk.expanded);
+        let leaf = entries
+            .iter()
+            .find_map(|entry| match entry {
+                BrowseEntry::Group(group) if group.path == "rbbk::spanish" => {
+                    Some(group)
+                }
+                BrowseEntry::Group(_) | BrowseEntry::Card { .. } => None,
+            })
+            .expect("spanish group");
+        assert_eq!(leaf.subdecks, 0);
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| matches!(entry, BrowseEntry::Card { .. }))
+                .count(),
+            2
+        );
     }
 }

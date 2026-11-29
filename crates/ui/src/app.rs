@@ -492,8 +492,9 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let layer = overlays(state, cx);
     kit::root(
         body.key("root").on_layout_tx(
-            |s: &mut State, [_x, _y, width, _h], _tx| {
+            |s: &mut State, [_x, _y, width, height], _tx| {
                 s.width = width;
+                s.height = height;
             },
         ),
         layer,
