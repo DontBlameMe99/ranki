@@ -1,6 +1,6 @@
 //! Study screen: top bar, card stage, controls, and the session summary.
 
-use rune::{Cx, El, ScrollSpec, TextStyle, Transition, col, text};
+use rune::{Curve, Cx, El, ScrollSpec, TextStyle, Transition, col, text};
 use rune_kit::{ScrollBar as _, ScrollBarStyle};
 
 use crate::{
@@ -162,8 +162,16 @@ impl State {
                         .color(colors.mauve)
                         .child(card_view::view(state, &sized, cx))
                 });
-                let answer_group =
-                    col().key("review-answer").w_full().items_center().child(
+                let answer_group = col()
+                    .key("review-answer")
+                    .transition(Transition::opacity())
+                    .transition_motion(
+                        Curve::ease_in_out(0.12),
+                        Curve::ease_in_out(0.12),
+                    )
+                    .w_full()
+                    .items_center()
+                    .child(
                         col()
                             .key(format!(
                                 "review-answer-{card_id}-{}",
@@ -172,11 +180,6 @@ impl State {
                             .w_full()
                             .items_center()
                             .gap(theme::SPACE_SECTION)
-                            .transition(
-                                Transition::opacity()
-                                    .combined(Transition::offset(0.0, 12.0)),
-                            )
-                            .motion(spring)
                             .child(widgets::separator(colors))
                             .children(answer),
                     );
