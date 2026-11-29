@@ -320,7 +320,7 @@ fn every_stock_kind_installs_once_and_persists() {
     }
     ids.sort_unstable();
     ids.dedup();
-    assert_eq!(ids.len(), 4);
+    assert_eq!(ids.len(), 6);
     let names = store
         .models()
         .expect("models")

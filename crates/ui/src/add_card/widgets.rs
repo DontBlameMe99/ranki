@@ -1,16 +1,20 @@
 //! Controls and panels that make up the card form.
-use ranki_model::NoteModel;
+use ranki_model::{NoteModel, StockModelKind};
 use rune::{
-    El, Key, KeyEvent, Spring, TextEdit, Tx, col, el, row, text, tok::TextStyle,
+    Color, El, Icon, Key, KeyEvent, Span, TextEdit, Tx, col, el, rich, row,
+    text,
+    tok::{Family, TextStyle},
 };
 use rune_kit as kit;
 
 use crate::{
     app::{State as AppState, UiAction},
-    card_view, components, icons,
+    card_view::{self, TextRun},
+    components, icons,
     theme::{self, Palette},
 };
 
+use super::style as s;
 use super::{
     ColorTarget, State,
     actions::{
@@ -20,54 +24,160 @@ use super::{
     handle,
     occlusion::upload_image,
 };
+
+const fn text_style(size: f32, weight: f32) -> TextStyle {
+    TextStyle::new(size, weight).family(Family::Named("Inter, Liberation Sans"))
+}
+
 /// Distinct note-type tabs, preferring installed genanki models.
 pub(super) fn note_tabs(models: &[NoteModel]) -> Vec<(String, usize)> {
-    let order = ["Basic", "Reversed", "Cloze", "Image Occlusion"];
-    let mut tabs: Vec<(String, usize)> = Vec::new();
+    let mut tabs: Vec<(String, usize)> = StockModelKind::ALL
+        .iter()
+        .filter_map(|kind| {
+            let (index, _) = models
+                .iter()
+                .enumerate()
+                .find(|(_, model)| StockModelKind::of(model) == Some(*kind))?;
+            Some((note_title(*kind).to_owned(), index))
+        })
+        .collect();
     for (index, model) in models.iter().enumerate() {
-        let label = note_name(model);
-        let rank = tab_rank(model);
-        match tabs.iter_mut().find(|(name, _)| *name == label) {
-            Some((_, chosen))
-                if models
-                    .get(*chosen)
-                    .is_none_or(|existing| rank < tab_rank(existing)) =>
-            {
-                *chosen = index;
-            }
-            Some(_) => {}
-            None => tabs.push((label, index)),
+        if StockModelKind::of(model).is_none()
+            && !tabs.iter().any(|(_, chosen)| *chosen == index)
+        {
+            tabs.push((model.name.clone(), index));
         }
     }
-    tabs.sort_by_key(|(label, _)| {
-        order
-            .iter()
-            .position(|name| name == label)
-            .unwrap_or(order.len())
-    });
     tabs
 }
 
-fn note_name(model: &NoteModel) -> String {
-    let name = model.name.to_lowercase();
-    if model.is_image_occlusion() || name.contains("occlusion") {
-        "Image Occlusion".to_owned()
-    } else if name.contains("cloze") {
-        "Cloze".to_owned()
-    } else if name.contains("reversed") {
-        "Reversed".to_owned()
-    } else if name.starts_with("basic") {
-        "Basic".to_owned()
-    } else {
-        model.name.clone()
+const fn note_title(kind: StockModelKind) -> &'static str {
+    match kind {
+        StockModelKind::Basic => "Basic",
+        StockModelKind::BasicAndReversed => "Basic + reversed",
+        StockModelKind::BasicOptionalReversed => "Optional reversed",
+        StockModelKind::BasicTyping => "Type the answer",
+        StockModelKind::Cloze => "Cloze",
+        StockModelKind::ImageOcclusion => "Image occlusion",
     }
 }
 
-fn tab_rank(model: &NoteModel) -> (bool, bool) {
-    (
-        model.id == 0,
-        !model.name.to_ascii_lowercase().contains("genanki"),
-    )
+const fn note_caption(kind: StockModelKind) -> &'static str {
+    match kind {
+        StockModelKind::Basic => "Front on one side, answer on the other",
+        StockModelKind::BasicAndReversed => {
+            "Creates two cards, one in each direction"
+        }
+        StockModelKind::BasicOptionalReversed => {
+            "Adds the reverse card only when you ask"
+        }
+        StockModelKind::BasicTyping => "Type it in and get it checked",
+        StockModelKind::Cloze => "Hide words inside a sentence",
+        StockModelKind::ImageOcclusion => "Mask parts of an image to recall",
+    }
+}
+
+fn note_icon(kind: StockModelKind) -> &'static Icon {
+    match kind {
+        StockModelKind::Basic => &icons::CARD_BASIC,
+        StockModelKind::BasicAndReversed => &icons::CARD_BASIC_REVERSED,
+        StockModelKind::BasicOptionalReversed => &icons::CARD_OPTIONAL_REVERSED,
+        StockModelKind::BasicTyping => &icons::CARD_TYPE_ANSWER,
+        StockModelKind::Cloze => &icons::CARD_CLOZE,
+        StockModelKind::ImageOcclusion => &icons::CARD_OCCLUSION,
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the card grid view contract includes content width"
+)]
+pub(super) fn note_cards(
+    state: &AppState,
+    _kit: &kit::Kit,
+    tabs: &[(String, usize)],
+    content_width: f32,
+) -> El {
+    let colors = state.colors();
+    let wide = content_width >= s::NARROW_WIDTH;
+    let columns = if wide {
+        6.0
+    } else if content_width >= 3.0 * s::TYPE_MIN_W + 2.0 * s::TYPE_GAP {
+        3.0
+    } else if content_width >= 2.0 * s::TYPE_MIN_W + s::TYPE_GAP {
+        2.0
+    } else {
+        1.0
+    };
+    let width = (content_width - s::TYPE_GAP * (columns - 1.0)) / columns;
+    let min_width = if wide { width } else { s::TYPE_MIN_W };
+    let mut bar = row()
+        .key("add-types")
+        .w_full()
+        .gap(s::TYPE_GAP)
+        .flex_wrap()
+        .items_start()
+        .role("radiogroup")
+        .label("Note type");
+    for (label, index) in tabs {
+        let index = *index;
+        let selected = index == state.add.model_index;
+        let kind = state.models.get(index).and_then(StockModelKind::of);
+        let (icon, caption) = kind.map_or((&icons::CARD_BASIC, ""), |stock| {
+            (note_icon(stock), note_caption(stock))
+        });
+        let ink = if selected { colors.mauve } else { colors.text };
+        let mut card = col()
+            .key(format!("add-model-tab-{index}"))
+            .w(width)
+            .min_w(min_width)
+            .min_h(s::TYPE_MIN_H)
+            .gap(6.0)
+            .padding(s::TYPE_PAD)
+            .radius(s::TYPE_RADIUS)
+            .border(
+                1.0,
+                if selected {
+                    colors.mauve
+                } else {
+                    colors.surface0
+                },
+            )
+            .fill(if selected {
+                theme::alpha(colors.mauve, 0.12)
+            } else {
+                colors.base
+            })
+            .role("radio")
+            .label(label.clone())
+            .cursor(rune::Cursor::Pointer)
+            .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                select_model(s, index);
+                tx.instant();
+            });
+        if !selected {
+            card = card.hover_border(colors.surface1);
+        }
+        bar = bar.child(
+            card.child(components::icon(
+                icon,
+                20.0,
+                if selected {
+                    colors.mauve
+                } else {
+                    colors.subtext
+                },
+            ))
+            .child(text(label.clone()).font(s::type_title()).color(ink))
+            .child(
+                text(caption.to_owned())
+                    .font(s::type_caption())
+                    .color(colors.subtext)
+                    .wrap_anywhere(),
+            ),
+        );
+    }
+    bar
 }
 
 pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
@@ -80,129 +190,42 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
             || "Choose a deck".to_owned(),
             |deck| deck.name.replace("::", "  ›  "),
         );
-    col()
-        .gap(theme::SPACE_INLINE)
-        .w((state.width - 2.0 * theme::PAGE_X).min(340.0))
-        .max_w(340.0)
-        .padding(theme::SPACE_RELATED)
-        .radius(14.0)
+    row()
+        .key("add-deck-picker")
+        .role("button")
+        .label("Choose a deck")
+        .min_w(s::DECK_MIN_W)
+        .min_h(s::DECK_MIN_H)
+        .px(s::DECK_PAD_X)
+        .py(s::DECK_PAD_Y)
+        .gap(16.0)
+        .items_center()
+        .justify_between()
+        .radius(s::DECK_RADIUS)
         .fill(colors.surface0)
+        .cursor(rune::Cursor::Pointer)
         .on_layout_tx(|s: &mut AppState, rect, _| {
             s.add.deck_anchor = rect;
         })
+        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            s.add.deck_picker = !s.add.deck_picker;
+            s.add.deck_filter.replace_text(String::new());
+            tx.instant();
+        })
         .child(
-            text("DECK")
-                .font(TextStyle::new(11.0, 500.0))
-                .color(colors.subtext),
-        )
-        .child(
-            row()
-                .key("add-deck-picker")
-                .role("button")
-                .label("Choose a deck")
-                .gap(theme::SPACE_GROUP)
-                .items_center()
-                .cursor(rune::Cursor::Pointer)
-                .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-                    s.add.deck_picker = !s.add.deck_picker;
-                    s.add.deck_filter.replace_text(String::new());
-                    tx.instant();
-                })
+            col()
+                .gap(2.0)
+                .child(
+                    text("DECK").font(s::deck_eyebrow()).color(colors.subtext),
+                )
                 .child(
                     text(name)
-                        .font(TextStyle::new(14.0, 600.0))
+                        .font(s::mode_title())
                         .color(colors.text)
                         .truncate(),
-                )
-                .child(components::icon(
-                    &icons::CHEVRON_DOWN,
-                    16.0,
-                    colors.subtext,
-                )),
+                ),
         )
-}
-
-pub(super) fn model_tabs(
-    state: &AppState,
-    tabs: &[(String, usize)],
-    spring: Spring,
-) -> El {
-    let colors = state.colors();
-    let add = &state.add;
-    let [origin_x, origin_y] = add.note_tab_origin;
-    let selected_position = tabs
-        .iter()
-        .position(|(_, index)| *index == state.add.model_index);
-    let highlight = selected_position
-        .and_then(|position| add.note_tab_rects.get(position))
-        .copied()
-        .filter(|[_, _, w, h]| *w > 0.0 && *h > 0.0)
-        .map(|[x, y, w, h]| {
-            el().key("add-model-tab-highlight")
-                .animated_changes()
-                .absolute(x - origin_x, y - origin_y)
-                .size(w, h)
-                .radius(9.0)
-                .fill(theme::alpha(colors.mauve, 0.22))
-                .motion(spring)
-                .frame_motion(spring)
-                .a11y_hidden()
-        });
-    let mut bar = row()
-        .gap(theme::SPACE_INLINE)
-        .padding(theme::SPACE_INLINE)
-        .radius(12.0)
-        .fill(colors.surface0)
-        .flex_wrap()
-        .items_center()
-        .role("radiogroup")
-        .label("Note type")
-        .on_layout_tx(|s: &mut AppState, [x, y, _, _], _| {
-            s.add.note_tab_origin = [x, y];
-        })
-        .children(highlight);
-    for (position, (label, index)) in tabs.iter().enumerate() {
-        let index = *index;
-        let selected = Some(position) == selected_position;
-        let name = label.clone();
-        bar = bar.child(
-            row()
-                .key(format!("add-model-tab-{position}"))
-                .h(32.0)
-                .px(theme::SPACE_RELATED)
-                .items_center()
-                .radius(9.0)
-                .role("radio")
-                .label(name.clone())
-                .cursor(rune::Cursor::Pointer)
-                .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
-                    select_model(s, index);
-                    tx.motion(spring);
-                    tx.color_motion(rune::Spring::NONE);
-                })
-                .on_layout_tx(move |s: &mut AppState, rect, _| {
-                    record_tab_rect(s, position, rect);
-                })
-                .child(text(name).font(TextStyle::new(13.0, 600.0)).color(
-                    if selected {
-                        colors.mauve
-                    } else {
-                        colors.subtext
-                    },
-                )),
-        );
-    }
-    bar
-}
-
-fn record_tab_rect(state: &mut AppState, position: usize, rect: [f32; 4]) {
-    let rects = &mut state.add.note_tab_rects;
-    if rects.len() <= position {
-        rects.resize(position.saturating_add(1), [0.0; 4]);
-    }
-    if let Some(slot) = rects.get_mut(position) {
-        *slot = rect;
-    }
+        .child(components::icon(&icons::CHEVRON_THIN, 20.0, colors.subtext))
 }
 
 /// One labelled note field with its formatting bar.
@@ -220,13 +243,33 @@ pub(super) fn field_box(
     let add = &state.add;
     let invalid = add.errors.contains_key("fields")
         || add.errors.contains_key(&format!("field:{index}"));
+    let cloze = state
+        .models
+        .get(add.model_index)
+        .is_some_and(NoteModel::is_cloze);
+    let hint = if index == 0 && cloze {
+        Some("Wrap a word in {{c1::…}}")
+    } else if name.eq_ignore_ascii_case("Back Extra") {
+        Some("Optional")
+    } else {
+        None
+    };
+    let mut field_kit = kit.clone();
+    field_kit.metrics.text_area = Some(rune_kit::TextAreaMetrics {
+        style: s::field_text(),
+        padding: s::FIELD_PAD,
+    });
+    let min_height = if name.eq_ignore_ascii_case("Back Extra") {
+        s::BACK_MIN_H
+    } else {
+        s::FIELD_MIN_H
+    };
     let mut box_el = col()
         .key(format!("add-field-{index}"))
-        .gap(theme::SPACE_INLINE)
-        .px(theme::SPACE_BLOCK)
-        .py(theme::SPACE_RELATED)
-        .radius(16.0)
-        .border(1.0, if invalid { colors.red } else { colors.surface1 })
+        .min_h(min_height)
+        .radius(s::EDITOR_RADIUS)
+        .clip_rounded(s::EDITOR_RADIUS)
+        .border(1.0, if invalid { colors.red } else { colors.surface0 })
         .fill(colors.base)
         .child(
             kit::TextArea::new(
@@ -243,20 +286,29 @@ pub(super) fn field_box(
                 s.add.errors.clear();
                 update_preview(s);
             })
-            .build(kit),
+            .build(&field_kit),
         );
     if index == 0 {
-        box_el = box_el.child(toolbar(state, kit, colors, index));
+        box_el = box_el.child(toolbar(state, colors, index));
     }
     if let Some(error) = add.errors.get(&format!("field:{index}")) {
         box_el = box_el.child(validation(error, colors));
     }
     col()
-        .gap(theme::SPACE_GROUP)
+        .gap(8.0)
         .child(
-            text(name)
-                .font(TextStyle::new(13.0, 600.0))
-                .color(colors.subtext),
+            row()
+                .w_full()
+                .gap(8.0)
+                .justify_between()
+                .flex_wrap()
+                .items_center()
+                .child(text(name).font(s::field_label()).color(colors.subtext))
+                .children(hint.map(|value| {
+                    text(value.to_owned())
+                        .font(text_style(13.0, 400.0))
+                        .color(colors.subtext)
+                })),
         )
         .child(box_el)
 }
@@ -283,24 +335,15 @@ pub(super) fn wrap_markup(
 }
 
 /// Formatting buttons that wrap the current selection in Anki markup.
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "toolbar identity, palette, and one ordered set of formatting buttons"
-)]
-fn toolbar(
-    state: &AppState,
-    _kit: &kit::Kit,
-    colors: Palette,
-    index: usize,
-) -> El {
-    let style = theme::Style::new(colors, state.theme());
+fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
     let mut row_el = row()
-        .mt(theme::SPACE_RELATED)
-        .py(theme::SPACE_GROUP)
-        .border_sides([0.0, 0.0, 1.0, 0.0], colors.surface1)
+        .py(s::TOOLBAR_PAD_Y)
+        .px(s::TOOLBAR_PAD_X)
+        .gap(s::TOOLBAR_GAP)
         .flex_wrap()
-        .gap(theme::SPACE_INLINE);
+        .items_center()
+        .fill(colors.mantle)
+        .border_sides([0.0, 0.0, 1.0, 0.0], colors.surface0);
     for (label, tip, open, close) in [
         ("B", "Bold", "<b>", "</b>"),
         ("I", "Italic", "<i>", "</i>"),
@@ -314,18 +357,14 @@ fn toolbar(
             _ => None,
         };
         row_el = row_el.child(tool_button(
-            style,
             colors,
             label,
             tip,
             glyph,
-            move |s, _| {
-                wrap_markup(s, index, open, close);
-            },
+            move |s, _| wrap_markup(s, index, open, close),
         ));
     }
     row_el = row_el.child(tool_button(
-        style,
         colors,
         "Image",
         "Insert image",
@@ -348,7 +387,6 @@ fn toolbar(
     ] {
         row_el = row_el.child(
             tool_button(
-                style,
                 colors,
                 label,
                 tip,
@@ -373,17 +411,9 @@ fn toolbar(
         .get(state.add.model_index)
         .is_some_and(NoteModel::is_cloze)
     {
-        for number in 1..=3 {
-            let (open, close) = (format!("{{{{c{number}::"), "}}".to_owned());
-            row_el = row_el.child(tool_button(
-                style,
-                colors,
-                &format!("New c{number}"),
-                format!("Insert cloze {number}"),
-                None,
-                move |s, _| wrap_markup(s, index, &open, &close),
-            ));
-        }
+        row_el = row_el
+            .child(el().grow(1.0))
+            .child(cloze_button(colors, index));
     }
     row_el
 }
@@ -399,29 +429,118 @@ fn set_color_anchor(state: &mut AppState, slot: usize, rect: [f32; 4]) {
     reason = "one button's visual and handler"
 )]
 fn tool_button(
-    style: theme::Style,
     colors: Palette,
     label: &str,
     tip: impl Into<String>,
-    glyph: Option<&'static rune::Icon>,
+    glyph: Option<&'static Icon>,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
     let content = glyph.map_or_else(
-        || text(label.to_owned()),
-        |icon| components::icon(icon, 16.0, colors.subtext),
+        || {
+            text(label.to_owned())
+                .font(s::toolbar_button())
+                .color(colors.text)
+        },
+        |icon| components::icon(icon, 16.0, colors.text),
     );
     components::interaction(
-        components::tone_shades(components::ButtonTone::Neutral, style),
+        components::Shades {
+            border: colors.surface0,
+            fill: Color::TRANSPARENT,
+            ink: colors.text,
+            hover: theme::blend(colors.surface0, colors.surface1, 0.5),
+            press: colors.surface1,
+            focus: colors.mauve,
+        },
         row()
-            .h(30.0)
-            .px(theme::SPACE_RELATED)
-            .radius(8.0)
+            .min_w(s::TOOLBAR_BUTTON_H)
+            .min_h(s::TOOLBAR_BUTTON_H)
+            .px(10.0)
+            .radius(s::TOOLBAR_RADIUS)
+            .border(1.0, colors.surface0)
+            .fill(Color::TRANSPARENT)
+            .color(colors.text)
             .items_center()
             .justify_center()
+            .gap(6.0)
             .help(tip.into())
             .on_press_tx(on_press)
             .child(content),
     )
+}
+
+fn cloze_button(colors: Palette, index: usize) -> El {
+    components::interaction(
+        components::Shades {
+            border: colors.mauve,
+            fill: colors.mauve,
+            ink: colors.crust,
+            hover: colors.mauve,
+            press: colors.mauve,
+            focus: colors.crust,
+        },
+        row()
+            .min_w(s::TOOLBAR_BUTTON_H)
+            .min_h(s::TOOLBAR_BUTTON_H)
+            .px(10.0)
+            .radius(s::TOOLBAR_RADIUS)
+            .border(1.0, colors.mauve)
+            .fill(colors.mauve)
+            .color(colors.crust)
+            .items_center()
+            .justify_center()
+            .gap(6.0)
+            .help("Cloze")
+            .cursor(rune::Cursor::Pointer)
+            .on_press_tx(move |s: &mut AppState, _tx: &mut Tx| {
+                wrap_markup(s, index, "{{c1::", "}}");
+            })
+            .child(text("Cloze").font(s::toolbar_button()).color(colors.crust))
+            .child(accent_keycap(colors, "Ctrl+Shift+C")),
+    )
+}
+
+fn accent_keycap(colors: Palette, label: impl Into<String>) -> El {
+    row()
+        .px(8.0)
+        .py(3.0)
+        .radius(6.0)
+        .fill(theme::alpha(colors.crust, 0.18))
+        .color(colors.crust)
+        .child(text(label.into()).font(s::keycap()).color(colors.crust))
+}
+
+fn tag_chip(tag: &str, index: usize, colors: Palette) -> El {
+    let remove = row()
+        .size(28.0, 28.0)
+        .radius(8.0)
+        .items_center()
+        .justify_center()
+        .role("button")
+        .label(format!("Remove {tag}"))
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(move |s: &mut AppState, _| {
+            let _ = s.add.tag_chips.remove(index);
+        })
+        .child(
+            text("×")
+                .font(text_style(16.0, 400.0))
+                .color(colors.subtext),
+        );
+    row()
+        .min_h(s::CHIP_H)
+        .px(6.0)
+        .pl(12.0)
+        .gap(6.0)
+        .items_center()
+        .radius(s::CHIP_RADIUS)
+        .fill(colors.surface0)
+        .child(
+            text(tag.to_owned())
+                .font(text_style(14.0, 400.0))
+                .color(colors.text),
+        )
+        .child(remove)
 }
 
 /// Tag chips and the entry field.
@@ -433,28 +552,7 @@ pub(super) fn tags_group(
     let add = &state.add;
     let mut chips = row().flex_wrap().gap(theme::SPACE_GROUP).items_center();
     for (index, tag) in add.tag_chips.iter().enumerate() {
-        chips = chips.child(
-            row()
-                .gap(theme::SPACE_INLINE)
-                .px(10.0)
-                .py(4.0)
-                .radius(8.0)
-                .fill(colors.surface0)
-                .child(
-                    text(tag.clone())
-                        .font(TextStyle::new(12.0, 500.0))
-                        .color(colors.text),
-                )
-                .child(
-                    text("×")
-                        .color(colors.overlay)
-                        .role("button")
-                        .label(format!("Remove {tag}"))
-                        .on_press_tx(move |s: &mut AppState, _| {
-                            let _ = s.add.tag_chips.remove(index);
-                        }),
-                ),
-        );
+        chips = chips.child(tag_chip(tag, index, colors));
     }
     let tags_input = col()
         .key("add-tags-input")
@@ -464,7 +562,10 @@ pub(super) fn tags_group(
         .w(140.0)
         .child(
             kit::TextInput::new(&add.tags)
+                .plain()
                 .width(None)
+                .text_style(text_style(15.0, 400.0))
+                .height(s::CHIP_H)
                 .placeholder("Add a tag")
                 .label("Tags")
                 .on_edit(|s: &mut AppState| &mut s.add.tags)
@@ -475,30 +576,29 @@ pub(super) fn tags_group(
                 .on_key(|s: &mut AppState, event: &KeyEvent, _tx: &mut Tx| {
                     tag_key(s, event)
                 })
-                .build(kit),
+                .build(kit)
+                .min_w(120.0)
+                .fill(Color::TRANSPARENT),
         );
     let tags_row = chips.child(
         row()
-            .min_w(140.0)
-            .gap(theme::SPACE_GROUP)
+            .min_w(120.0)
+            .gap(8.0)
             .items_center()
-            .child(components::icon(&icons::TAG, 14.0, colors.mauve))
+            .child(components::icon(&icons::TAG_THIN, 18.0, colors.mauve))
             .child(tags_input),
     );
     col()
-        .gap(theme::SPACE_GROUP)
-        .child(
-            text("Tags")
-                .font(TextStyle::new(13.0, 600.0))
-                .color(colors.subtext),
-        )
+        .gap(8.0)
+        .child(text("Tags").font(s::field_label()).color(colors.subtext))
         .child(
             col()
-                .min_h(46.0)
-                .px(theme::SPACE_RELATED)
-                .py(theme::SPACE_GROUP)
-                .radius(12.0)
-                .border(1.0, colors.surface1)
+                .min_h(s::TAG_MIN_H)
+                .px(s::TAG_PAD_X)
+                .py(s::TAG_PAD_Y)
+                .radius(16.0)
+                .border(1.0, colors.surface0)
+                .fill(colors.base)
                 .child(tags_row),
         )
         .children(
@@ -570,30 +670,62 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
 }
 
 pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
+    let fields: Vec<String> = state
+        .add
+        .fields
+        .iter()
+        .map(|field| field.text.clone())
+        .collect();
+    let cards = state
+        .models
+        .get(state.add.model_index)
+        .map_or(0, |model| model.card_ordinals(&fields).len());
     let panel = col()
-        .gap(theme::SPACE_BLOCK)
-        .padding(theme::SPACE_SECTION)
-        .min_h(300.0)
-        .radius(24.0)
-        .fill(colors.surface0);
-    let Some(preview) = state.add.preview.as_ref() else {
-        return panel
-            .items_center()
-            .justify_center()
-            .child(text("Preview appears as you type").color(colors.overlay));
-    };
-    let max_width = theme::PREVIEW_WIDTH - 2.0 * theme::SPACE_SECTION;
-    panel
-        .items_center()
-        .justify_center()
-        .gap(theme::SPACE_GROUP)
+        .key("add-preview")
+        .gap(s::PREVIEW_GAP)
+        .padding(s::PREVIEW_PAD)
+        .radius(s::PREVIEW_RADIUS)
+        .fill(colors.surface0)
         .child(
-            text(preview.question.text.clone())
-                .font(TextStyle::new(40.0, 400.0))
-                .color(colors.text)
-                .wrap_anywhere()
-                .w_full(),
-        )
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .justify_between()
+                .child(
+                    text("Preview")
+                        .font(s::preview_heading())
+                        .color(colors.text),
+                )
+                .child(
+                    text(format!(
+                        "{cards} {}",
+                        if cards == 1 { "card" } else { "cards" }
+                    ))
+                    .font(s::footer_muted())
+                    .color(colors.subtext),
+                ),
+        );
+    let Some(preview) = state.add.preview.as_ref() else {
+        return panel.items_center().justify_center().child(
+            text("Preview appears as you type")
+                .font(s::footer_muted())
+                .color(colors.subtext),
+        );
+    };
+    let max_width = s::PREVIEW_W - 2.0 * s::PREVIEW_PAD;
+    let mut question_spans =
+        run_spans(&preview.question.text, &preview.question.runs);
+    for span in bracket_spans(&preview.question.text, colors.mauve) {
+        question_spans.push(span);
+    }
+    question_spans.sort_by_key(|span| span.start);
+    panel
+        .child(preview_body(
+            &preview.question.text,
+            question_spans,
+            colors.text,
+        ))
         .child(card_view::media_column(
             state,
             &preview.question.media,
@@ -601,14 +733,16 @@ pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
             120.0,
             max_width,
         ))
-        .child(el().w_full().h(1.0).fill(colors.surface1))
-        .child(
-            text(preview.answer.text.clone())
-                .font(TextStyle::new(26.0, 700.0))
-                .color(colors.mauve)
-                .wrap_anywhere()
-                .w_full(),
-        )
+        .child(components::divider(colors.surface1))
+        .child(preview_body(
+            &preview.answer.text,
+            answer_spans(
+                &preview.question.text,
+                &preview.answer.text,
+                colors.mauve,
+            ),
+            colors.text,
+        ))
         .child(card_view::media_column(
             state,
             &preview.answer.media,
@@ -616,6 +750,102 @@ pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
             120.0,
             max_width,
         ))
+}
+
+fn preview_body(content: &str, spans: Vec<Span>, base: Color) -> El {
+    rich(content.to_owned(), spans)
+        .font(s::preview_body())
+        .color(base)
+        .wrap_anywhere()
+        .w_full()
+}
+
+fn run_spans(content: &str, runs: &[TextRun]) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut cursor = 0usize;
+    for run in runs {
+        let start = cursor;
+        cursor = cursor.saturating_add(run.text.len());
+        if start >= content.len() {
+            break;
+        }
+        if let Some(color) = run.foreground {
+            spans
+                .push(Span::new(start, cursor.min(content.len())).color(color));
+        }
+    }
+    spans
+}
+
+fn bracket_spans(content: &str, ink: Color) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(relative) =
+        content.get(cursor..).and_then(|rest| rest.find('['))
+    {
+        let open = cursor.saturating_add(relative);
+        let Some(close) = content
+            .get(open..)
+            .and_then(|rest| rest.find(']'))
+            .map(|at| open.saturating_add(at).saturating_add(1))
+        else {
+            break;
+        };
+        spans.push(Span::new(open, close).color(ink).weight(600.0));
+        cursor = close;
+    }
+    spans
+}
+
+fn answer_spans(question: &str, answer: &str, ink: Color) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut q = 0usize;
+    let mut a = 0usize;
+    while let Some(relative) = question.get(q..).and_then(|rest| rest.find('['))
+    {
+        let open = q.saturating_add(relative);
+        let Some(close) = question
+            .get(open..)
+            .and_then(|rest| rest.find(']'))
+            .map(|at| open.saturating_add(at).saturating_add(1))
+        else {
+            break;
+        };
+        let before = question.get(q..open).unwrap_or("");
+        a = after_text(answer, before, a);
+        let next = question
+            .get(close..)
+            .and_then(|rest| rest.find('['))
+            .map_or(question.len(), |at| close.saturating_add(at));
+        let after = question.get(close..next).unwrap_or("");
+        let end = if after.is_empty() {
+            answer.len()
+        } else {
+            find_text(answer, after, a).unwrap_or(answer.len())
+        };
+        if a < end {
+            spans.push(Span::new(a, end).color(ink).weight(700.0));
+        }
+        a = end;
+        q = next;
+    }
+    spans
+}
+
+fn find_text(haystack: &str, needle: &str, from: usize) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(from);
+    }
+    haystack
+        .get(from..)
+        .and_then(|rest| rest.find(needle))
+        .map(|at| from.saturating_add(at))
+}
+
+fn after_text(haystack: &str, needle: &str, from: usize) -> usize {
+    find_text(haystack, needle, from).map_or(from, |at| {
+        at.saturating_add(needle.len()).min(haystack.len())
+    })
 }
 
 #[expect(clippy::too_many_arguments, reason = "footer style and label state")]
@@ -626,11 +856,11 @@ pub(super) fn footer(
     editing: bool,
 ) -> El {
     row()
-        .mt(theme::SPACE_SECTION)
-        .mb(theme::SPACE_SECTION)
-        .pt(theme::SPACE_BLOCK)
-        .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface1)
+        .pt(s::FOOTER_PAD_TOP)
+        .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
         .w_full()
+        .gap(16.0)
+        .flex_wrap()
         .items_center()
         .child(el().grow(1.0))
         .child(components::interaction(
@@ -639,23 +869,24 @@ pub(super) fn footer(
                 .key("add-save")
                 .role("button")
                 .label("Add card")
-                .h(48.0)
-                .px(theme::SPACE_SECTION)
-                .gap(theme::SPACE_GROUP)
+                .min_h(s::PRIMARY_H)
+                .px(s::PRIMARY_PAD_X)
+                .gap(8.0)
                 .items_center()
-                .radius(14.0)
+                .radius(s::PRIMARY_RADIUS)
                 .fill(colors.mauve)
                 .color(style.ink())
                 .cursor(rune::Cursor::Pointer)
                 .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
                     handle(s, UiAction::SaveNote, tx);
                 })
-                .child(components::icon(&icons::PLUS, 18.0, style.ink()))
+                .child(components::icon(&icons::PLUS_THIN, 20.0, style.ink()))
                 .child(
                     text(if editing { "Save" } else { "Add card" })
+                        .font(s::type_title())
                         .color(style.ink()),
                 )
-                .child(components::keycap(colors, true, "Ctrl+Enter")),
+                .child(accent_keycap(colors, "Ctrl+Enter")),
         ))
 }
 

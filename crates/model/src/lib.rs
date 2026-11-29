@@ -509,6 +509,9 @@ impl NoteModel {
             .templates
             .iter()
             .enumerate()
+            .filter(|(_, template)| {
+                self.template_has_required_fields(template, fields)
+            })
             .map(|(position, template)| {
                 let declared = self
                     .template_ordinals
@@ -520,6 +523,35 @@ impl NoteModel {
             .collect::<Vec<_>>();
         ordinals.sort_unstable();
         ordinals
+    }
+
+    /// True when every field guarded by `{{#Field}}` in a template has content.
+    ///
+    /// Anki uses these guards in the optional reversed stock type to skip the
+    /// reverse card until `Add Reverse` is filled.
+    fn template_has_required_fields(
+        &self,
+        template: &CardTemplate,
+        fields: &[String],
+    ) -> bool {
+        template
+            .question_format
+            .split("{{#")
+            .skip(1)
+            .filter_map(|part| part.find("}}").and_then(|end| part.get(..end)))
+            .all(|name| self.field_filled(name.trim(), fields))
+    }
+
+    fn field_filled(&self, name: &str, fields: &[String]) -> bool {
+        let index = self
+            .fields
+            .iter()
+            .position(|field| field.eq_ignore_ascii_case(name));
+        index.is_none_or(|position| {
+            fields
+                .get(position)
+                .is_some_and(|value| !value.trim().is_empty())
+        })
     }
 }
 fn unique_ordinal(

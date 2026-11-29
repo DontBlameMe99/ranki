@@ -456,14 +456,6 @@ pub const PAGE_Y: f32 = SPACE_GUTTER;
 pub const COUNT_COLUMN_WIDTH: f32 = 72.0;
 /// Reserved width of the deck table action column, so rows never shift.
 pub const ACTION_COLUMN_WIDTH: f32 = 120.0;
-/// Form column cap for the add-card screen.
-pub const ADD_FORM_WIDTH: f32 = 720.0;
-/// Preview rail width on the add-card screen.
-pub const PREVIEW_WIDTH: f32 = 380.0;
-/// Gap between the add-card form and its preview rail.
-pub const ADD_GAP: f32 = SPACE_GUTTER;
-/// Full add-card content width: form plus gap plus preview rail.
-pub const ADD_CONTENT_WIDTH: f32 = ADD_FORM_WIDTH + ADD_GAP + PREVIEW_WIDTH;
 
 /// Clamps a dragged sidebar width to the rail's allowed range.
 #[must_use]
@@ -546,8 +538,8 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        ADD_GAP, BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_RADIUS,
-        BUTTON_TEXT_SIZE, MOBILE_NAV_HEIGHT, MOBILE_TOUCH_TARGET, MOBILE_WIDTH,
+        BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_RADIUS, BUTTON_TEXT_SIZE,
+        MOBILE_NAV_HEIGHT, MOBILE_TOUCH_TARGET, MOBILE_WIDTH,
         MOTION_PROGRESS_MS, MOTION_QUICK_MS, NAV_AUTO_COMPACT_WIDTH,
         NAV_COMPACT_WIDTH, NAV_WIDTH, NAV_WIDTH_MAX, NAV_WIDTH_MIN, PAGE_X,
         PAGE_Y, PROGRESS_HEIGHT, PROGRESS_WIDTH, RATING_GAP, SPACE_BLOCK,
@@ -693,7 +685,7 @@ mod tests {
                 .zip(steps.iter().skip(1))
                 .all(|(near, far)| near < far)
         );
-        for spacing in [PAGE_X, PAGE_Y, STAGE_PADDING, RATING_GAP, ADD_GAP] {
+        for spacing in [PAGE_X, PAGE_Y, STAGE_PADDING, RATING_GAP] {
             assert!(steps.contains(&spacing), "{spacing} is off the scale");
         }
     }

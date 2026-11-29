@@ -230,3 +230,75 @@ pub static REFRESH_CW: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 0 0-14-5.3L4 9"/><path d="M4 4v5h5"/><path d="M4 12a8 8 0 0 0 14 5.3L20 15"/><path d="M20 20v-5h-5"/></g>"#,
 };
+
+pub static CLOCK: Icon = Icon {
+    name: "icon-clock",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></g>"#,
+};
+
+pub static CARD_BASIC: Icon = Icon {
+    name: "icon-card-basic",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 12h6"/></g>"#,
+};
+
+pub static CARD_BASIC_REVERSED: Icon = Icon {
+    name: "icon-card-basic-reversed",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h12l-3-3M17 17H5l3 3"/></g>"#,
+};
+
+pub static CARD_OPTIONAL_REVERSED: Icon = Icon {
+    name: "icon-card-optional-reversed",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h12l-3-3M17 17H5l3 3" stroke-dasharray="2 3"/></g>"#,
+};
+
+pub static CARD_TYPE_ANSWER: Icon = Icon {
+    name: "icon-card-type-answer",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M7 14h10M7 10h.01M11 10h.01M15 10h.01"/></g>"#,
+};
+
+pub static CARD_CLOZE: Icon = Icon {
+    name: "icon-card-cloze",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4H5v16h3M16 4h3v16h-3M9 12h6"/></g>"#,
+};
+
+pub static CARD_OCCLUSION: Icon = Icon {
+    name: "icon-card-occlusion",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="m20 16-5-5-8 8"/></g>"#,
+};
+
+pub static TAG_THIN: Icon = Icon {
+    name: "icon-tag-thin",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1"/></g>"#,
+};
+
+pub static CHEVRON_THIN: Icon = Icon {
+    name: "icon-chevron-thin",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></g>"#,
+};
+
+pub static PLUS_THIN: Icon = Icon {
+    name: "icon-plus-thin",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></g>"#,
+};
+
+pub static X_THIN: Icon = Icon {
+    name: "icon-x-thin",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></g>"#,
+};
+
+pub static TOOL_IMAGE: Icon = Icon {
+    name: "icon-tool-image",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="m20 16-5-5-8 8"/></g>"#,
+};

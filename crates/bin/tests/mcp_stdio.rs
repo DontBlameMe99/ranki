@@ -392,7 +392,7 @@ fn stdio_discovers_models_and_accepts_names() {
     );
     assert!(models["models"][0]["id"].is_i64());
     assert!(models["models"][0]["fields"].is_array());
-    assert_eq!(models["stock_models"].as_array().unwrap().len(), 4);
+    assert_eq!(models["stock_models"].as_array().unwrap().len(), 6);
     assert!(models["stock_models"][0]["id"].is_null());
 
     let deck =
