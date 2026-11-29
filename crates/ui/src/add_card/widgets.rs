@@ -63,21 +63,6 @@ const fn note_title(kind: StockModelKind) -> &'static str {
     }
 }
 
-const fn note_caption(kind: StockModelKind) -> &'static str {
-    match kind {
-        StockModelKind::Basic => "Front on one side, answer on the other",
-        StockModelKind::BasicAndReversed => {
-            "Creates two cards, one in each direction"
-        }
-        StockModelKind::BasicOptionalReversed => {
-            "Adds the reverse card only when you ask"
-        }
-        StockModelKind::BasicTyping => "Type it in and get it checked",
-        StockModelKind::Cloze => "Hide words inside a sentence",
-        StockModelKind::ImageOcclusion => "Mask parts of an image to recall",
-    }
-}
-
 fn note_icon(kind: StockModelKind) -> &'static Icon {
     match kind {
         StockModelKind::Basic => &icons::CARD_BASIC,
@@ -91,7 +76,6 @@ fn note_icon(kind: StockModelKind) -> &'static Icon {
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "the card grid view contract includes content width"
 )]
 pub(super) fn note_cards(
@@ -125,16 +109,14 @@ pub(super) fn note_cards(
         let index = *index;
         let selected = index == state.add.model_index;
         let kind = state.models.get(index).and_then(StockModelKind::of);
-        let (icon, caption) = kind.map_or((&icons::CARD_BASIC, ""), |stock| {
-            (note_icon(stock), note_caption(stock))
-        });
+        let icon = kind.map_or(&icons::CARD_BASIC, note_icon);
         let ink = if selected { colors.mauve } else { colors.text };
         let mut card = col()
             .key(format!("add-model-tab-{index}"))
             .w(width)
             .min_w(min_width)
-            .min_h(s::TYPE_MIN_H)
-            .h(if wide { 138.0 } else { s::TYPE_MIN_H })
+            .min_h(s::TYPE_CARD_H)
+            .h(s::TYPE_CARD_H)
             .gap(6.0)
             .padding(s::TYPE_PAD)
             .radius(s::TYPE_RADIUS)
@@ -171,13 +153,7 @@ pub(super) fn note_cards(
                     colors.subtext
                 },
             ))
-            .child(text(label.clone()).font(s::type_title()).color(ink))
-            .child(
-                text(caption.to_owned())
-                    .font(s::type_caption())
-                    .color(colors.subtext)
-                    .wrap_anywhere(),
-            ),
+            .child(text(label.clone()).font(s::type_title()).color(ink)),
         );
     }
     bar
@@ -296,6 +272,7 @@ pub(super) fn field_box(
         },
         padding: s::FIELD_PAD,
     });
+    field_kit.metrics.text_area_min_height = Some(0.0);
     if occlusion_field {
         field_kit.c.text_base = colors.subtext;
     }
@@ -312,7 +289,7 @@ pub(super) fn field_box(
     .plain()
     .wrap_anywhere()
     .width(None)
-    .rows(usize::from(!back_extra))
+    .rows(2)
     .placeholder(placeholder.to_owned())
     .label(display_name.to_owned())
     .on_edit(move |s: &mut AppState| field_at(&mut s.add, index))
@@ -328,24 +305,20 @@ pub(super) fn field_box(
     if occlusion_field {
         editor_el = editor_el.color(colors.subtext);
     }
+    let outline = if invalid {
+        colors.red
+    } else if focused {
+        colors.mauve
+    } else {
+        colors.surface0
+    };
     let mut box_el = col()
         .key(format!("add-field-{index}"))
         .min_h(min_height)
         .radius(s::EDITOR_RADIUS)
         .clip_rounded(s::EDITOR_RADIUS)
-        .border(
-            1.0,
-            if invalid {
-                colors.red
-            } else if focused {
-                colors.mauve
-            } else {
-                colors.surface0
-            },
-        )
-        .fill(colors.base)
-        .focus_ring_for("input", 1.0, -1.0, colors.mauve)
-        .focus_ring_radius(s::EDITOR_RADIUS);
+        .border(1.0, outline)
+        .fill(colors.base);
     if index == 0 {
         box_el = box_el.child(toolbar(state, colors, index));
     }
@@ -353,6 +326,14 @@ pub(super) fn field_box(
     if let Some(error) = add.errors.get(&format!("field:{index}")) {
         box_el = box_el.child(validation(error, colors));
     }
+    box_el = box_el.child(
+        el().absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .radius(s::EDITOR_RADIUS)
+            .border(1.0, outline)
+            .a11y_hidden(),
+    );
     col()
         .gap(8.0)
         .child(

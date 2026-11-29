@@ -27,6 +27,7 @@ pub const SECTION_GAP: f32 = 12.0;
 pub const TYPE_GAP: f32 = 12.0;
 pub const TYPE_MIN_W: f32 = 180.0;
 pub const TYPE_MIN_H: f32 = 112.0;
+pub const TYPE_CARD_H: f32 = 88.0;
 pub const TYPE_PAD: f32 = 16.0;
 pub const TYPE_RADIUS: f32 = 16.0;
 pub const EDITOR_RADIUS: f32 = 16.0;

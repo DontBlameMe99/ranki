@@ -1734,8 +1734,8 @@ fn add_card_shows_five_supported_note_type_cards_in_reference_order()
             card.rect[3]
         );
         assert!(
-            card.rect[3] + 1.0 >= 112.0,
-            "{label} card is at least 112 points tall: {}",
+            card.rect[3] + 1.0 >= 88.0,
+            "{label} card is at least 88 points tall: {}",
             card.rect[3]
         );
         assert!(near(card.radius, 16.0), "{label} card radius");

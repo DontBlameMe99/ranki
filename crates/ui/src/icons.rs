@@ -110,12 +110,6 @@ pub static UNDO: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M3 13a9 9 0 1 0 3-7"/></g>"#,
 };
 
-pub static TAG: Icon = Icon {
-    name: "icon-tag",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4 12 22l-9-9V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1"/></g>"#,
-};
-
 pub static LAYERS: Icon = Icon {
     name: "icon-layers",
     view: 24.0,
@@ -219,12 +213,6 @@ pub static REFRESH_CW: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 0 0-14-5.3L4 9"/><path d="M4 4v5h5"/><path d="M4 12a8 8 0 0 0 14 5.3L20 15"/><path d="M20 20v-5h-5"/></g>"#,
 };
 
-pub static CLOCK: Icon = Icon {
-    name: "icon-clock",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></g>"#,
-};
-
 pub static CARD_BASIC: Icon = Icon {
     name: "icon-card-basic",
     view: 24.0,
@@ -277,12 +265,6 @@ pub static PLUS_THIN: Icon = Icon {
     name: "icon-plus-thin",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></g>"#,
-};
-
-pub static X_THIN: Icon = Icon {
-    name: "icon-x-thin",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></g>"#,
 };
 
 pub static TOOL_IMAGE: Icon = Icon {
