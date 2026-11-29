@@ -87,6 +87,9 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
         .padding(theme::SPACE_RELATED)
         .radius(14.0)
         .fill(colors.surface0)
+        .on_layout_tx(|s: &mut AppState, rect, _| {
+            s.add.deck_anchor = rect;
+        })
         .child(
             text("DECK")
                 .font(TextStyle::new(11.0, 500.0))
@@ -100,9 +103,6 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
                 .gap(theme::SPACE_GROUP)
                 .items_center()
                 .cursor(rune::Cursor::Pointer)
-                .on_layout_tx(|s: &mut AppState, rect, _| {
-                    s.add.deck_anchor = rect;
-                })
                 .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
                     s.add.deck_picker = !s.add.deck_picker;
                     s.add.deck_filter.replace_text(String::new());
@@ -315,7 +315,11 @@ fn toolbar(
                 },
             )
             .on_layout_tx(move |s: &mut AppState, rect, _| {
-                s.add.color_anchor = rect;
+                let slot = match target {
+                    ColorTarget::Text => 0,
+                    ColorTarget::Background => 1,
+                };
+                set_color_anchor(s, slot, rect);
             }),
         );
     }
@@ -336,6 +340,12 @@ fn toolbar(
         }
     }
     row_el
+}
+
+fn set_color_anchor(state: &mut AppState, slot: usize, rect: [f32; 4]) {
+    if let Some(anchor) = state.add.color_anchors.get_mut(slot) {
+        *anchor = rect;
+    }
 }
 
 #[expect(
@@ -367,20 +377,13 @@ fn tool_button(
     )
 }
 
-/// Tag chips, the entry field, and its suggestion popup.
-#[expect(
-    clippy::too_many_lines,
-    clippy::excessive_nesting,
-    reason = "chips, input, and suggestions form one control"
-)]
+/// Tag chips and the entry field.
 pub(super) fn tags_group(
     state: &AppState,
     kit: &kit::Kit,
     colors: Palette,
 ) -> El {
     let add = &state.add;
-    let suggestions = tag_suggestions(state);
-    let selected = add.tag_suggestion.min(suggestions.len().saturating_sub(1));
     let mut chips = row().flex_wrap().gap(theme::SPACE_GROUP).items_center();
     for (index, tag) in add.tag_chips.iter().enumerate() {
         chips = chips.child(
@@ -406,75 +409,35 @@ pub(super) fn tags_group(
                 ),
         );
     }
-    let mut tags_row = chips.child(
+    let tags_input = col()
+        .key("add-tags-input")
+        .on_layout_tx(|s: &mut AppState, rect, _| {
+            s.add.tag_anchor = rect;
+        })
+        .w(140.0)
+        .child(
+            kit::TextInput::new(&add.tags)
+                .width(None)
+                .placeholder("Add a tag")
+                .label("Tags")
+                .on_edit(|s: &mut AppState| &mut s.add.tags)
+                .on_change(|s: &mut AppState, _| {
+                    sync_tags(s);
+                    s.add.errors.clear();
+                })
+                .on_key(|s: &mut AppState, event: &KeyEvent, _tx: &mut Tx| {
+                    tag_key(s, event)
+                })
+                .build(kit),
+        );
+    let tags_row = chips.child(
         row()
             .min_w(140.0)
             .gap(theme::SPACE_GROUP)
             .items_center()
             .child(components::icon(&icons::TAG, 14.0, colors.mauve))
-            .child(
-                kit::TextInput::new(&add.tags)
-                    .width(None)
-                    .placeholder("Add a tag")
-                    .label("Tags")
-                    .on_edit(|s: &mut AppState| &mut s.add.tags)
-                    .on_change(|s: &mut AppState, _| {
-                        sync_tags(s);
-                        s.add.errors.clear();
-                    })
-                    .on_key(
-                        |s: &mut AppState, event: &KeyEvent, _tx: &mut Tx| {
-                            tag_key(s, event)
-                        },
-                    )
-                    .build(kit),
-            ),
+            .child(tags_input),
     );
-    if !suggestions.is_empty() {
-        let mut list = col().gap(theme::SPACE_INLINE);
-        for (index, tag) in suggestions.iter().enumerate() {
-            let label = tag.clone();
-            list = list.child(
-                row()
-                    .h(32.0)
-                    .px(theme::SPACE_RELATED)
-                    .items_center()
-                    .radius(8.0)
-                    .fill(if index == selected {
-                        theme::alpha(colors.mauve, 0.2)
-                    } else {
-                        colors.base
-                    })
-                    .color(if index == selected {
-                        colors.mauve
-                    } else {
-                        colors.text
-                    })
-                    .role("button")
-                    .label(label.clone())
-                    .on_press_tx(move |s: &mut AppState, _| {
-                        choose_tag(s, index);
-                    })
-                    .child(text(label).color(if index == selected {
-                        colors.mauve
-                    } else {
-                        colors.text
-                    })),
-            );
-        }
-        tags_row = tags_row.child(
-            el().absolute(0.0, 52.0)
-                .w(280.0)
-                .on_background_press_tx(|s: &mut AppState, _tx: &mut Tx| {
-                    s.add.tag_suggestions_dismissed = true;
-                })
-                .padding(theme::SPACE_INLINE)
-                .radius(12.0)
-                .border(1.0, colors.surface1)
-                .fill(colors.mantle)
-                .child(list),
-        );
-    }
     col()
         .gap(theme::SPACE_GROUP)
         .child(
@@ -496,6 +459,67 @@ pub(super) fn tags_group(
                 .get("tags")
                 .map(|error| validation(error, colors)),
         )
+}
+
+/// Suggestions for the tag being typed, anchored to the tag input.
+pub(super) fn tag_popup(state: &AppState) -> Option<El> {
+    let suggestions = tag_suggestions(state);
+    if suggestions.is_empty() {
+        return None;
+    }
+    let colors = state.colors();
+    let selected = state
+        .add
+        .tag_suggestion
+        .min(suggestions.len().saturating_sub(1));
+    let mut list = col().gap(theme::SPACE_INLINE);
+    for (index, tag) in suggestions.iter().enumerate() {
+        let label = tag.clone();
+        list = list.child(
+            row()
+                .h(32.0)
+                .px(theme::SPACE_RELATED)
+                .items_center()
+                .radius(8.0)
+                .fill(if index == selected {
+                    theme::alpha(colors.mauve, 0.2)
+                } else {
+                    colors.base
+                })
+                .color(if index == selected {
+                    colors.mauve
+                } else {
+                    colors.text
+                })
+                .role("button")
+                .label(label.clone())
+                .on_press_tx(move |s: &mut AppState, _| {
+                    choose_tag(s, index);
+                })
+                .child(text(label).color(if index == selected {
+                    colors.mauve
+                } else {
+                    colors.text
+                })),
+        );
+    }
+    let [anchor_x, y, _w, h] = state.add.tag_anchor;
+    let width = 280.0;
+    let x = anchor_x.min(state.width - theme::PAGE_X - width).max(0.0);
+    Some(
+        col()
+            .key("add-tag-popup")
+            .absolute(x, y + h + theme::SPACE_GROUP)
+            .w(width)
+            .padding(theme::SPACE_INLINE)
+            .radius(12.0)
+            .border(1.0, colors.surface1)
+            .fill(colors.mantle)
+            .on_background_press_tx(|s: &mut AppState, _tx: &mut Tx| {
+                s.add.tag_suggestions_dismissed = true;
+            })
+            .child(list),
+    )
 }
 
 pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
@@ -640,9 +664,11 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
         );
     }
     let [x, y, w, h] = state.add.deck_anchor;
-    el().key("add-deck-popup")
+    col()
+        .key("add-deck-popup")
         .absolute(x, y + h + theme::SPACE_INLINE)
         .w(w.max(320.0))
+        .gap(theme::SPACE_INLINE)
         .padding(theme::SPACE_RELATED)
         .radius(16.0)
         .border(1.0, colors.surface1)
@@ -702,10 +728,22 @@ pub(super) fn color_popup(
                 ),
         );
     }
-    let [x, y, _w, h] = state.add.color_anchor;
-    el().key("add-color-popup")
+    let slot = match target {
+        ColorTarget::Text => 0,
+        ColorTarget::Background => 1,
+    };
+    let [anchor_x, y, _w, h] = state
+        .add
+        .color_anchors
+        .get(slot)
+        .copied()
+        .unwrap_or_default();
+    let width = 300.0;
+    let x = anchor_x.min(state.width - width).max(0.0);
+    col()
+        .key("add-color-popup")
         .absolute(x, y + h)
-        .w(300.0)
+        .w(width)
         .padding(theme::SPACE_RELATED)
         .gap(theme::SPACE_GROUP)
         .radius(16.0)
@@ -720,6 +758,8 @@ pub(super) fn color_popup(
         .child(grid)
         .child(
             row()
+                .w_full()
+                .min_w(0.0)
                 .pt(theme::SPACE_GROUP)
                 .gap(theme::SPACE_INLINE)
                 .items_center()
@@ -747,7 +787,9 @@ pub(super) fn color_popup(
                                 }
                             },
                         )
-                        .build(kit),
+                        .build(kit)
+                        .grow(1.0)
+                        .min_w(0.0),
                 )
                 .child(
                     components::button(
