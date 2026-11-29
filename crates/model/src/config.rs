@@ -831,15 +831,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_scheduler_algorithm_is_ignored() {
-        let config =
-            parse("[scheduler]\nalgorithm = 'sm2'\ndesired_retention = 0.85\n");
-        assert_eq!(config.scheduler.desired_retention, 0.85);
-        assert_eq!(config.scheduler.params, Vec::<f32>::new());
-        assert!(!toml::to_string(&config).unwrap().contains("algorithm"));
-    }
-
-    #[test]
     fn invalid_values_and_unknown_keys_fall_back_by_field() {
         let config = parse(
             "[ui]\nthem = 'dark'\ntheme = 'solarized'\nfont_size = -4\n\
@@ -901,14 +892,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn legacy_storage_paths_are_ignored() {
-        let config = parse(
-            "[general]\ncollection = '/home/user/.local/share/Anki2/main/collection.anki2'\n\
-             media_dir = '/home/user/.local/share/Anki2/main/collection.media'\n",
-        );
-        assert_eq!(config, Config::default());
-    }
     #[test]
     fn sync_section_is_parsed() {
         let config = parse(

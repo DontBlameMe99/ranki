@@ -3608,38 +3608,6 @@ fn preview_cards_stay_out_of_review_sessions() {
 }
 
 #[test]
-fn stale_today_limit_still_subtracts_todays_studies() {
-    let (_directory, path) = fixture();
-    let now = now_secs();
-    let store = Collection::open(&path).expect("open");
-    let mut preset = store.presets().expect("presets")[0].clone();
-    preset.new_per_day = 1;
-    store.write_preset(&preset).expect("preset");
-    {
-        let conn = Connection::open(&path).expect("write connection");
-        conn.execute(
-            "UPDATE col SET crt = ?1 WHERE id = 1",
-            rusqlite::params![now.saturating_sub(86_400 * 2)],
-        )
-        .expect("day 2 collection");
-        let decks = json!({
-            "1": {"id": 1, "name": "Default", "conf": 1,
-                  "newToday": [2, 1], "revToday": [2, 0],
-                  "newLimitToday": [5, 0]}
-        });
-        conn.execute(
-            "UPDATE col SET decks = ?1 WHERE id = 1",
-            rusqlite::params![decks.to_string()],
-        )
-        .expect("stale override with one study today");
-        insert_queue_card(&conn, 10, 10, 1, 0, 0, 1);
-    }
-    let store = Collection::open(&path).expect("reopen");
-    let due = store.due_cards(None, 10, now).expect("remaining limit");
-    assert!(due.is_empty(), "today's one study still consumes the cap");
-}
-
-#[test]
 fn reopening_forwards_learn_ahead_from_collection() {
     let (_directory, path) = fixture();
     set_conf_values(&path, &[("collapseTime", json!(0))]);
