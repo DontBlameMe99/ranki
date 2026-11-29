@@ -33,12 +33,16 @@ use ranki_storage::ReopeningCollection;
 use ranki_sync::SyncError;
 use ranki_sync::SyncOutcome;
 use ranki_sync::SyncTransport;
+use serde_json::Value;
+use serde_json::json;
+use std::collections::HashMap;
 use std::env;
 use std::ffi::OsStr;
 use std::fmt;
 use std::fmt::Display;
 use std::fs;
 use std::io;
+use std::io::Write;
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
@@ -112,8 +116,16 @@ impl Display for ModelRef {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum DeckRef {
-    Id(Id),
+    Id(Id, String),
     Name(String),
+}
+
+impl DeckRef {
+    fn original(&self) -> &str {
+        match self {
+            Self::Id(_, original) | Self::Name(original) => original,
+        }
+    }
 }
 
 impl FromStr for DeckRef {
@@ -123,18 +135,16 @@ impl FromStr for DeckRef {
         if value.trim().is_empty() {
             return Err("deck cannot be empty".to_owned());
         }
-        Ok(value
-            .parse::<Id>()
-            .map_or_else(|_| Self::Name(value.to_owned()), Self::Id))
+        Ok(value.parse::<Id>().map_or_else(
+            |_| Self::Name(value.to_owned()),
+            |id| Self::Id(id, value.to_owned()),
+        ))
     }
 }
 
 impl Display for DeckRef {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Id(id) => write!(formatter, "{id}"),
-            Self::Name(name) => write!(formatter, "{name}"),
-        }
+        write!(formatter, "{}", self.original())
     }
 }
 #[derive(Debug, Parser)]
@@ -144,6 +154,15 @@ impl Display for DeckRef {
     reason = "mutually exclusive sync flags map directly onto CLI switches"
 )]
 struct Cli {
+    /// Use this directory for the collection and sync state instead of the
+    /// environment or desktop defaults.
+    #[arg(
+        long,
+        global = true,
+        value_name = "DIR",
+        help_heading = "Global options"
+    )]
+    data_dir: Option<PathBuf>,
     /// The benchmark harness is shared with older commits that require this
     /// flag, so it parses here. It must name the collection inside the data
     /// directory and never selects storage.
@@ -151,27 +170,61 @@ struct Cli {
         long = "collection",
         global = true,
         hide = true,
-        value_name = "PATH"
+        value_name = "PATH",
+        help_heading = "Global options"
     )]
     bench_collection: Option<PathBuf>,
     /// Turn syncing with `AnkiWeb` on for this command.
-    #[arg(long, global = true, conflicts_with = "no_sync")]
+    #[arg(
+        long,
+        global = true,
+        conflicts_with = "no_sync",
+        help_heading = "Global options"
+    )]
     sync: bool,
     /// Turn syncing with `AnkiWeb` off for this command.
-    #[arg(long, global = true, conflicts_with = "sync")]
+    #[arg(
+        long,
+        global = true,
+        conflicts_with = "sync",
+        help_heading = "Global options"
+    )]
     no_sync: bool,
     /// Sync at startup and shutdown when sync is enabled.
-    #[arg(long, global = true, conflicts_with = "no_sync_auto")]
+    #[arg(
+        long,
+        global = true,
+        conflicts_with = "no_sync_auto",
+        help_heading = "Global options"
+    )]
     sync_auto: bool,
     /// Skip the automatic startup and shutdown sync.
-    #[arg(long, global = true, conflicts_with = "sync_auto")]
+    #[arg(
+        long,
+        global = true,
+        conflicts_with = "sync_auto",
+        help_heading = "Global options"
+    )]
     no_sync_auto: bool,
     /// Use this `AnkiWeb` username instead of the configured one.
-    #[arg(long, global = true, value_name = "USER")]
+    #[arg(
+        long,
+        global = true,
+        value_name = "USER",
+        help_heading = "Global options"
+    )]
     sync_username: Option<String>,
     /// Read the `AnkiWeb` host key from this file.
-    #[arg(long, global = true, value_name = "PATH")]
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        help_heading = "Global options"
+    )]
     sync_hkey_file: Option<PathBuf>,
+    /// Emit machine-readable JSON for read commands.
+    #[arg(long, global = true, help_heading = "Global options")]
+    json: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -191,10 +244,15 @@ enum Command {
     /// Create a deck.
     DeckCreate { name: String },
     /// Rename a deck and its subdecks.
-    DeckRename { id: Id, name: String },
+    DeckRename {
+        #[arg(value_name = "ID_OR_NAME")]
+        deck: DeckRef,
+        name: String,
+    },
     /// Remove a deck and its subdecks.
     DeckRemove {
-        id: Id,
+        #[arg(value_name = "ID_OR_NAME")]
+        deck: DeckRef,
         /// Remove decks that contain cards.
         #[arg(long)]
         force: bool,
@@ -204,15 +262,29 @@ enum Command {
         #[arg(long, value_name = "ID_OR_NAME")]
         deck: Option<DeckRef>,
         /// Maximum number of cards to show (default: 20).
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = parse_limit)]
         limit: Option<usize>,
+        /// Include each card's note fields.
+        #[arg(long)]
+        long: bool,
     },
     /// Find cards with an Anki-style query.
     Search {
         /// Supports `deck:`, `tag:`, `note:`, `is:`, quoted text, and `*`.
         ///
-        /// Prints one card id per line in search order.
+        /// Prints one card id per line in search order. Use `--limit` and
+        /// `--offset` to page through results, and `--long` to include fields.
+        #[arg(allow_hyphen_values = true)]
         query: String,
+        /// Maximum number of cards to return when paging.
+        #[arg(long, value_name = "N", value_parser = parse_limit)]
+        limit: Option<usize>,
+        /// Number of matching cards to skip.
+        #[arg(long, value_name = "N")]
+        offset: Option<usize>,
+        /// Include each card's note fields.
+        #[arg(long)]
+        long: bool,
     },
     /// Inspect a card, its note, and its field values.
     Show { card_id: Id },
@@ -231,20 +303,31 @@ enum Command {
         )]
         deck: DeckRef,
         /// Note fields in the model's field order; repeat once per field.
-        #[arg(long = "field", value_name = "TEXT")]
+        #[arg(long = "field", value_name = "TEXT", allow_hyphen_values = true)]
         fields: Vec<String>,
-        #[arg(long = "tag", value_name = "TAG")]
+        #[arg(long = "tag", value_name = "TAG", allow_hyphen_values = true)]
         tags: Vec<String>,
     },
 
     /// Edit a note's fields, tags, and deck in place.
+    #[command(group(
+        clap::ArgGroup::new("note_edit")
+            .required(true)
+            .multiple(true)
+            .args(["fields", "tags", "clear_tags", "deck"])
+    ))]
     NoteEdit {
         note_id: Id,
         /// Note fields in the model's field order; repeat once per field.
-        #[arg(long = "field", value_name = "TEXT", required = true)]
+        #[arg(long = "field", value_name = "TEXT", allow_hyphen_values = true)]
         fields: Vec<String>,
         /// Replace all tags; repeat once per tag.
-        #[arg(long = "tag", value_name = "TAG", conflicts_with = "clear_tags")]
+        #[arg(
+            long = "tag",
+            value_name = "TAG",
+            conflicts_with = "clear_tags",
+            allow_hyphen_values = true
+        )]
         tags: Vec<String>,
         /// Remove all tags.
         #[arg(long)]
@@ -258,8 +341,8 @@ enum Command {
     },
     /// Add a built-in Image Occlusion note from an image and cloze markers.
     AddImageOcclusion {
-        #[arg(long = "deck", value_name = "ID")]
-        deck_id: Id,
+        #[arg(long = "deck", value_name = "ID_OR_NAME")]
+        deck: DeckRef,
         #[arg(long, value_name = "PATH")]
         image: PathBuf,
         #[arg(
@@ -418,6 +501,31 @@ fn invalid_rating(value: &str) -> String {
     )
 }
 
+fn parse_limit(value: &str) -> Result<usize, String> {
+    let limit = value
+        .parse::<usize>()
+        .map_err(|_| format!("invalid limit '{value}'"))?;
+    if limit == 0 {
+        return Err(String::from("limit must be at least 1"));
+    }
+    Ok(limit)
+}
+
+fn write_line(args: fmt::Arguments<'_>) -> CliResult<()> {
+    writeln!(io::stdout().lock(), "{args}")?;
+    Ok(())
+}
+
+fn write_stdout(text: &str) -> CliResult<()> {
+    write!(io::stdout().lock(), "{text}")?;
+    Ok(())
+}
+
+fn write_json(value: &Value) -> CliResult<()> {
+    let text = serde_json::to_string(value)?;
+    write_line(format_args!("{text}"))
+}
+
 fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_writer(io::stderr)
@@ -436,17 +544,22 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> CliResult<()> {
     let mut config = config::load();
     let mut transport = sync::lazy_http_transport(&config);
-    let data_dir = config::data_dir_path(
-        env::var_os("RANKI_DATA_DIR").as_deref(),
-        env::var_os("XDG_DATA_HOME").as_deref(),
-        env::var_os("HOME").as_deref(),
-    )
-    .ok_or_else(|| {
-        CliError::Message(
+    let data_dir = cli
+        .data_dir
+        .clone()
+        .or_else(|| {
+            config::data_dir_path(
+                env::var_os("RANKI_DATA_DIR").as_deref(),
+                env::var_os("XDG_DATA_HOME").as_deref(),
+                env::var_os("HOME").as_deref(),
+            )
+        })
+        .ok_or_else(|| {
+            CliError::Message(
             "cannot resolve Ranki's data directory; set RANKI_DATA_DIR or HOME"
                 .into(),
         )
-    })?;
+        })?;
     let paths = ranki_model::DataPaths::new(data_dir);
     if let Some(requested) = cli.bench_collection.as_deref()
         && requested != paths.collection
@@ -470,8 +583,9 @@ fn run_with_sync(
     transport: &mut dyn SyncTransport,
     paths: ranki_model::DataPaths,
 ) -> CliResult<()> {
+    let json = cli.json;
     let (command, mut run) = setup_sync_run(cli, config, transport, paths)?;
-    let result = dispatch_command(command, &mut run, config, transport);
+    let result = dispatch_command(command, &mut run, config, transport, json);
     finish_sync_run(run, transport, result)
 }
 
@@ -502,6 +616,11 @@ fn setup_sync_run(
     transport: &mut dyn SyncTransport,
     paths: ranki_model::DataPaths,
 ) -> CliResult<(Command, SyncRun)> {
+    if cli.no_sync && matches!(&cli.command, Some(Command::Sync { .. })) {
+        return Err(CliError::Message(String::from(
+            "sync: --no-sync cannot be combined with the sync command",
+        )));
+    }
     if matches!(
         &cli.command,
         Some(
@@ -603,6 +722,7 @@ fn dispatch_command(
     run: &mut SyncRun,
     config: &mut config::Config,
     transport: &mut dyn SyncTransport,
+    json: bool,
 ) -> CliResult<()> {
     let scheduler = ranki_core::from_settings(&run.settings);
     let collection_path = run.settings.paths.collection.as_path();
@@ -696,11 +816,10 @@ fn dispatch_command(
                 overwrite: force,
             },
         ),
-        Command::Check => check(collection_path),
+        Command::Check => check(collection_path, json),
         Command::Connect { port } => {
             let collection = open_or_create(collection_path)?;
             drop(collection);
-            eprintln!("listening on 127.0.0.1:{port}");
             connect::serve(collection_path, port, media_dir, &scheduler)
         }
         Command::Sync {
@@ -727,9 +846,16 @@ fn dispatch_command(
             if result.is_ok() && mode != sync::SyncMode::Status {
                 maybe_optimize(config, &run.settings);
             }
-            result
-                .map(|text| println!("{text}"))
-                .map_err(|error| CliError::Message(format!("sync: {error}")))
+            let report = result
+                .map_err(|error| CliError::Message(format!("sync: {error}")))?;
+            if json
+                && mode == sync::SyncMode::Status
+                && let Some(value) = report.json.as_ref()
+            {
+                write_json(value)
+            } else {
+                write_line(format_args!("{report}"))
+            }
         }
         Command::Decks
         | Command::DeckCreate { .. }
@@ -745,7 +871,13 @@ fn dispatch_command(
         | Command::Answer { .. }
         | Command::Stats { .. } => {
             let mut collection = open_or_create(collection_path)?;
-            run_store_command(&mut collection, command, &scheduler, media_dir)
+            run_store_command(
+                &mut collection,
+                command,
+                &scheduler,
+                media_dir,
+                json,
+            )
         }
     }
 }
@@ -784,7 +916,7 @@ fn finish_sync_run(
 }
 
 const fn automatic_sync_allowed(command: Option<&Command>) -> bool {
-    !matches!(command, Some(Command::Mcp))
+    !matches!(command, Some(Command::Mcp | Command::Check))
 }
 
 #[expect(
@@ -851,6 +983,7 @@ fn maybe_optimize(config: &mut config::Config, settings: &config::Settings) {
 
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "store dispatch takes injected test seams"
 )]
 fn run_store_command(
@@ -858,22 +991,36 @@ fn run_store_command(
     command: Command,
     scheduler: &FsrsScheduler,
     media_dir: &Path,
+    json: bool,
 ) -> CliResult<()> {
     match command {
         Command::Decks => {
-            for deck in collection.decks()? {
-                println!("{}\t{}", deck.id, deck.name);
+            let decks = collection.decks()?;
+            if json {
+                let rows = decks
+                    .iter()
+                    .map(|deck| json!({"id": deck.id, "name": deck.name}))
+                    .collect::<Vec<_>>();
+                return write_json(&json!({"decks": rows}));
+            }
+            for deck in decks {
+                write_line(format_args!("{}\t{}", deck.id, deck.name))?;
             }
             Ok(())
         }
         Command::DeckCreate { .. }
         | Command::DeckRename { .. }
         | Command::DeckRemove { .. } => run_deck_command(collection, command),
-        Command::Due { deck, limit } => {
-            print_due(collection, deck.as_ref(), limit)
+        Command::Due { deck, limit, long } => {
+            print_due(collection, deck.as_ref(), limit, long, json)
         }
-        Command::Search { query } => print_search(collection, &query),
-        Command::Show { card_id } => print_card(collection, card_id),
+        Command::Search {
+            query,
+            limit,
+            offset,
+            long,
+        } => print_search(collection, &query, limit, offset, long, json),
+        Command::Show { card_id } => print_card(collection, card_id, json),
         Command::AddNote {
             model,
             deck,
@@ -882,7 +1029,7 @@ fn run_store_command(
         } => {
             let note = build_note(collection, &model, &deck, fields, tags)?;
             for id in collection.add_note(&note)? {
-                println!("{id}");
+                write_line(format_args!("{id}"))?;
             }
             Ok(())
         }
@@ -903,7 +1050,7 @@ fn run_store_command(
             expected_modified,
         ),
         Command::AddImageOcclusion {
-            deck_id,
+            deck,
             image,
             occlusions,
             rects,
@@ -912,23 +1059,26 @@ fn run_store_command(
             back_extra,
             comments,
             tags,
-        } => add_image_occlusion(
-            collection,
-            media_dir,
-            deck_id,
-            &image,
-            &occlusions,
-            &shapes(&rects, &ellipses),
-            header.as_deref(),
-            back_extra.as_deref(),
-            comments.as_deref(),
-            &tags,
-        ),
-        Command::Models => print_models(collection),
-        Command::Answer { card_id, rating } => {
-            print_answer(collection, card_id, rating, scheduler)
+        } => {
+            let deck_id = resolve_deck(collection, &deck)?;
+            add_image_occlusion(
+                collection,
+                media_dir,
+                deck_id,
+                &image,
+                &occlusions,
+                &shapes(&rects, &ellipses),
+                header.as_deref(),
+                back_extra.as_deref(),
+                comments.as_deref(),
+                &tags,
+            )
         }
-        Command::Stats { deck } => print_stats(collection, deck.as_ref()),
+        Command::Models => print_models(collection, json),
+        Command::Answer { card_id, rating } => {
+            print_answer(collection, card_id, rating, scheduler, json)
+        }
+        Command::Stats { deck } => print_stats(collection, deck.as_ref(), json),
         #[cfg(feature = "desktop")]
         Command::Gui { .. } => Ok(()),
         Command::Import { .. }
@@ -978,30 +1128,165 @@ fn build_note(
     })
 }
 
+struct FieldDetails {
+    fields: Vec<(String, String)>,
+    question: String,
+}
+
+fn field_details(
+    collection: &Collection,
+    ids: &[Id],
+) -> CliResult<HashMap<Id, FieldDetails>> {
+    let models = collection.models()?;
+    let mut details = HashMap::new();
+    for (card, note) in collection.cards_with_notes(ids)? {
+        let model = models
+            .iter()
+            .find(|model| model.id == note.model_id)
+            .ok_or_else(|| {
+                CliError::Message(format!("model not found: {}", note.model_id))
+            })?;
+        let fields = model
+            .fields
+            .iter()
+            .zip(&note.fields)
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        let question = note.fields.first().cloned().unwrap_or_default();
+        details.insert(card.id, FieldDetails { fields, question });
+    }
+    Ok(details)
+}
+
+fn card_json(
+    card_id: Id,
+    schedule: Option<(Id, i64)>,
+    details: Option<&FieldDetails>,
+) -> Value {
+    let mut object = serde_json::Map::new();
+    object.insert("card_id".to_owned(), json!(card_id));
+    if let Some((deck_id, due)) = schedule {
+        object.insert("deck_id".to_owned(), json!(deck_id));
+        object.insert("due".to_owned(), json!(due));
+    }
+    if let Some(loaded) = details {
+        let fields = loaded
+            .fields
+            .iter()
+            .map(|(name, value)| (name.clone(), json!(value)))
+            .collect::<serde_json::Map<String, Value>>();
+        object.insert("fields".to_owned(), Value::Object(fields));
+        object.insert("question".to_owned(), json!(loaded.question));
+    }
+    Value::Object(object)
+}
+
+fn print_fields(details: Option<&FieldDetails>) -> CliResult<()> {
+    if let Some(loaded) = details {
+        for (name, value) in &loaded.fields {
+            write_line(format_args!("field\t{name}\t{value}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::fn_params_excessive_bools,
+    reason = "due output takes selection, paging, and output-format switches"
+)]
 fn print_due(
     collection: &Collection,
     deck: Option<&DeckRef>,
     limit: Option<usize>,
+    long: bool,
+    json: bool,
 ) -> CliResult<()> {
     let deck_id = deck
         .map(|selected| resolve_deck(collection, selected))
         .transpose()?;
     let cards =
         collection.due_cards(deck_id, limit.unwrap_or(20), now_secs()?)?;
-    for card in cards {
-        println!("{}\t{}\t{}", card.id, card.deck_id, card.due);
+    let ids = cards.iter().map(|card| card.id).collect::<Vec<_>>();
+    let details = if long {
+        Some(field_details(collection, &ids)?)
+    } else {
+        None
+    };
+    if json {
+        let rows = cards
+            .iter()
+            .map(|card| {
+                card_json(
+                    card.id,
+                    Some((card.deck_id, card.due)),
+                    details.as_ref().and_then(|all| all.get(&card.id)),
+                )
+            })
+            .collect::<Vec<_>>();
+        return write_json(&json!({"cards": rows}));
+    }
+    for card in &cards {
+        write_line(format_args!(
+            "{}\t{}\t{}",
+            card.id, card.deck_id, card.due
+        ))?;
+        print_fields(details.as_ref().and_then(|all| all.get(&card.id)))?;
     }
     Ok(())
 }
 
-fn print_search(collection: &Collection, query: &str) -> CliResult<()> {
-    for id in collection.find_cards(query)? {
-        println!("{id}");
+#[expect(
+    clippy::too_many_arguments,
+    clippy::fn_params_excessive_bools,
+    reason = "search output takes paging and output-format switches"
+)]
+fn print_search(
+    collection: &Collection,
+    query: &str,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    long: bool,
+    json: bool,
+) -> CliResult<()> {
+    let ids = match (limit, offset) {
+        (None, None) => collection.find_cards(query)?,
+        _ => collection.find_cards_page(
+            query,
+            limit.unwrap_or(20),
+            offset.unwrap_or(0),
+        )?,
+    };
+    let details = if long {
+        Some(field_details(collection, &ids)?)
+    } else {
+        None
+    };
+    if json {
+        let rows = ids
+            .iter()
+            .map(|id| {
+                card_json(
+                    *id,
+                    None,
+                    details.as_ref().and_then(|all| all.get(id)),
+                )
+            })
+            .collect::<Vec<_>>();
+        return write_json(&json!({"cards": rows}));
+    }
+    for id in &ids {
+        write_line(format_args!("{id}"))?;
+        print_fields(details.as_ref().and_then(|all| all.get(id)))?;
     }
     Ok(())
 }
 
-fn print_card(collection: &Collection, card_id: Id) -> CliResult<()> {
+fn print_card(
+    collection: &Collection,
+    card_id: Id,
+    json: bool,
+) -> CliResult<()> {
     let card = collection.card(card_id)?.ok_or_else(|| {
         CliError::Message(format!("card not found: {card_id}"))
     })?;
@@ -1016,17 +1301,42 @@ fn print_card(collection: &Collection, card_id: Id) -> CliResult<()> {
         .ok_or_else(|| {
             CliError::Message(format!("model not found: {}", note.model_id))
         })?;
-    println!(
+    if json {
+        let fields = model
+            .fields
+            .iter()
+            .zip(&note.fields)
+            .map(|(name, value)| (name.clone(), json!(value)))
+            .collect::<serde_json::Map<String, Value>>();
+        return write_json(&json!({
+            "card": {
+                "card_id": card.id,
+                "note_id": card.note_id,
+                "deck_id": card.deck_id,
+                "ordinal": card.ordinal,
+                "due": card.due
+            },
+            "deck": {"id": deck.id, "name": deck.name},
+            "note": {
+                "id": note.id,
+                "model_id": note.model_id,
+                "model": model.name,
+                "modified": note.modified
+            },
+            "fields": fields
+        }));
+    }
+    write_line(format_args!(
         "card\t{}\tnote\t{}\tdeck\t{}\tordinal\t{}\tdue\t{}",
         card.id, card.note_id, card.deck_id, card.ordinal, card.due
-    );
-    println!("deck\t{}\t{}", deck.id, deck.name);
-    println!(
+    ))?;
+    write_line(format_args!("deck\t{}\t{}", deck.id, deck.name))?;
+    write_line(format_args!(
         "note\t{}\tmodel\t{}\t{}\tmodified\t{}",
         note.id, model.id, model.name, note.modified
-    );
+    ))?;
     for (name, value) in model.fields.iter().zip(&note.fields) {
-        println!("field\t{name}\t{value}");
+        write_line(format_args!("field\t{name}\t{value}"))?;
     }
     Ok(())
 }
@@ -1048,7 +1358,9 @@ fn print_note_edit(
         CliError::Message(format!("note not found: {note_id}"))
     })?;
     validate_note_edit(collection, &note, &fields, expected_modified)?;
-    note.fields = fields;
+    if !fields.is_empty() {
+        note.fields = fields;
+    }
     if clear_tags {
         note.tags.clear();
     } else if !tags.is_empty() {
@@ -1065,7 +1377,7 @@ fn print_note_edit(
         .ok_or_else(|| {
             CliError::Message(format!("note not found: {note_id}"))
         })?;
-    println!("edited\t{note_id}\t{modified}");
+    write_line(format_args!("edited\t{note_id}\t{modified}"))?;
     Ok(())
 }
 
@@ -1094,7 +1406,7 @@ fn validate_note_edit(
             note.model_id
         )));
     };
-    if fields.len() != model.fields.len() {
+    if !fields.is_empty() && fields.len() != model.fields.len() {
         return Err(CliError::Message(format!(
             "{} fields for {}; expected {} in order: {}",
             fields.len(),
@@ -1103,7 +1415,7 @@ fn validate_note_edit(
             model.fields.join(", ")
         )));
     }
-    if fields.first().is_none_or(|field| field.trim().is_empty()) {
+    if fields.first().is_some_and(|field| field.trim().is_empty()) {
         return Err(CliError::Message(String::from(
             "first field must not be empty",
         )));
@@ -1111,10 +1423,24 @@ fn validate_note_edit(
     Ok(())
 }
 
-fn print_models(collection: &Collection) -> CliResult<()> {
+fn model_json(id: &str, model: &ranki_model::NoteModel) -> Value {
+    json!({
+        "id": id,
+        "name": model.name,
+        "fields": model.fields,
+        "templates": model.templates.iter().map(|template| &template.name).collect::<Vec<_>>()
+    })
+}
+
+fn print_models(collection: &Collection, json: bool) -> CliResult<()> {
     let models = collection.models()?;
+    let mut rows = Vec::new();
     for model in &models {
-        print_model_line(&model.id.to_string(), model);
+        if json {
+            rows.push(model_json(&model.id.to_string(), model));
+        } else {
+            print_model_line(&model.id.to_string(), model)?;
+        }
     }
     let installed_names: Vec<String> = models
         .iter()
@@ -1132,25 +1458,35 @@ fn print_models(collection: &Collection) -> CliResult<()> {
             continue;
         }
         let model = kind.definition();
-        print_model_line("stock", &model);
+        if json {
+            rows.push(model_json("stock", &model));
+        } else {
+            print_model_line("stock", &model)?;
+        }
+    }
+    if json {
+        return write_json(&json!({"models": rows}));
     }
     Ok(())
 }
 
-fn print_model_line(id: &str, model: &ranki_model::NoteModel) {
-    print!(
+fn print_model_line(id: &str, model: &ranki_model::NoteModel) -> CliResult<()> {
+    let mut line = format!(
         "{id}\t{}\t{}\t{}",
         model.name,
         model.fields.len(),
         model.templates.len()
     );
     for field in &model.fields {
-        print!("\t{field}");
+        line.push('\t');
+        line.push_str(field);
     }
     for template in &model.templates {
-        print!("\t{}", template.name);
+        line.push('\t');
+        line.push_str(&template.name);
     }
-    println!();
+    line.push('\n');
+    write_stdout(&line)
 }
 
 #[expect(
@@ -1162,29 +1498,46 @@ fn print_answer(
     card_id: Id,
     rating: Rating,
     scheduler: &FsrsScheduler,
+    json: bool,
 ) -> CliResult<()> {
     let decision =
         answer_card(collection, card_id, rating, now_secs()?, scheduler, 0)?;
-    println!("{}\t{}", card_id, decision.card.due);
-    Ok(())
+    if json {
+        return write_json(&json!({
+            "card_id": card_id,
+            "due": decision.card.due,
+            "interval": decision.revlog.interval,
+            "factor": decision.card.factor,
+            "ease": decision.revlog.ease
+        }));
+    }
+    write_line(format_args!("{}\t{}", card_id, decision.card.due))
 }
 
 fn print_stats(
     collection: &Collection,
     deck: Option<&DeckRef>,
+    json: bool,
 ) -> CliResult<()> {
     let deck_id = deck
         .map(|selected| resolve_deck(collection, selected))
         .transpose()?;
     let stats = collection.stats(deck_id, now_secs()?)?;
-    println!(
+    if json {
+        return write_json(&json!({
+            "new": stats.new_cards,
+            "learning": stats.learning_cards,
+            "review": stats.review_cards,
+            "total": stats.total_cards
+        }));
+    }
+    write_line(format_args!(
         "new={} learning={} review={} total={}",
         stats.new_cards,
         stats.learning_cards,
         stats.review_cards,
         stats.total_cards
-    );
-    Ok(())
+    ))
 }
 
 #[cfg(feature = "desktop")]
@@ -1266,7 +1619,7 @@ fn import_package(
     let report = ranki_format::import_apkg_with_options(
         package, path, media_dir, options,
     )?;
-    println!(
+    write_line(format_args!(
         "imported notes={} (new={} updated={} duplicate={} conflicting={}) cards={} media={}",
         report.notes,
         report.note_outcomes.new,
@@ -1275,8 +1628,7 @@ fn import_package(
         report.note_outcomes.conflicting,
         report.cards,
         report.media
-    );
-    Ok(())
+    ))
 }
 
 fn is_colpkg(path: &Path) -> bool {
@@ -1298,13 +1650,13 @@ fn restore_package(
     let report = restore_colpkg(package, path, media_dir)?;
     let backup = report.backup.clone();
     match &backup {
-        Some(path) => println!(
+        Some(path) => write_line(format_args!(
             "restored media={} backup={}",
             report.media,
             path.display()
-        ),
-        None => println!("restored media={}", report.media),
-    }
+        )),
+        None => write_line(format_args!("restored media={}", report.media)),
+    }?;
     if let Err(error) = invalidate_sync_state(sync_state) {
         eprintln!(
             "ranki: restore committed; sync state could not be invalidated: {error}"
@@ -1377,8 +1729,7 @@ fn export_with_checkpoint(
         }
         return Err(CliError::Message(error.to_string()));
     }
-    println!("exported\t{}", package.display());
-    Ok(())
+    write_line(format_args!("exported\t{}", package.display()))
 }
 
 fn existing_export_error(package: &Path) -> CliError {
@@ -1466,17 +1817,22 @@ fn run_deck_command(
     match command {
         Command::DeckCreate { name } => {
             let deck = collection.create_deck(&name)?;
-            println!("created\t{}\t{}", deck.id, deck.name);
+            write_line(format_args!("created\t{}\t{}", deck.id, deck.name))?;
         }
-        Command::DeckRename { id, name } => {
-            let deck = collection.rename_deck(id, &name)?;
-            println!("renamed\t{}\t{}", deck.id, deck.name);
+        Command::DeckRename { deck, name } => {
+            let deck_id = resolve_deck(collection, &deck)?;
+            let renamed = collection.rename_deck(deck_id, &name)?;
+            write_line(format_args!(
+                "renamed\t{}\t{}",
+                renamed.id, renamed.name
+            ))?;
         }
-        Command::DeckRemove { id, force } => {
-            let deck = deck_by_id(collection, id)?;
+        Command::DeckRemove { deck, force } => {
+            let deck_id = resolve_deck(collection, &deck)?;
+            let deck = deck_by_id(collection, deck_id)?;
             require_force(collection, &deck, force)?;
-            collection.remove_deck(id)?;
-            println!("removed\t{}\t{}", deck.id, deck.name);
+            collection.remove_deck(deck_id)?;
+            write_line(format_args!("removed\t{}\t{}", deck.id, deck.name))?;
         }
         #[cfg(feature = "desktop")]
         Command::Gui { .. } => {}
@@ -1528,7 +1884,7 @@ fn deck_by_id(collection: &Collection, id: Id) -> CliResult<ranki_model::Deck> {
 
 fn resolve_deck(collection: &Collection, deck: &DeckRef) -> CliResult<Id> {
     let id = match deck {
-        DeckRef::Id(id) => *id,
+        DeckRef::Id(id, _) => *id,
         DeckRef::Name(name) => collection
             .deck_list()?
             .into_iter()
@@ -1538,10 +1894,24 @@ fn resolve_deck(collection: &Collection, deck: &DeckRef) -> CliResult<Id> {
                 CliError::Message(format!("deck not found: {deck}"))
             })?,
     };
-    if collection.deck_subtree(id)?.is_empty() {
-        return Err(CliError::Message(format!("deck not found: {deck}")));
+    if !collection.deck_subtree(id)?.is_empty() {
+        return Ok(id);
     }
-    Ok(id)
+    if let DeckRef::Id(_, original) = deck {
+        let named = collection
+            .deck_list()?
+            .into_iter()
+            .find(|entry| entry.name.eq_ignore_ascii_case(original));
+        if let Some(entry) = named {
+            return Ok(entry.id);
+        }
+    }
+    Err(match deck {
+        DeckRef::Id(id, _) => CliError::Message(format!("deck {id} not found")),
+        DeckRef::Name(_) => {
+            CliError::Message(format!("deck not found: {deck}"))
+        }
+    })
 }
 
 fn resolve_model(
@@ -1774,16 +2144,20 @@ fn add_image_occlusion(
         fs::copy(&staged, &reserved)?;
         let ids = collection.add_note(&note)?;
         let _ = fs::remove_file(&staged);
-        for id in ids {
-            println!("{id}");
-        }
-        Ok(())
+        Ok(ids)
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(&staged);
-        let _ = fs::remove_file(&reserved);
+    let ids = match result {
+        Ok(ids) => ids,
+        Err(error) => {
+            let _ = fs::remove_file(&staged);
+            let _ = fs::remove_file(&reserved);
+            return Err(error);
+        }
+    };
+    for id in ids {
+        write_line(format_args!("{id}"))?;
     }
-    result
+    Ok(())
 }
 
 pub(crate) fn open_or_create(path: &Path) -> CliResult<Collection> {
@@ -1847,7 +2221,7 @@ pub(crate) fn answer_card<S: Store>(
     Ok(decision)
 }
 
-fn check(path: &Path) -> CliResult<()> {
+fn check(path: &Path, json: bool) -> CliResult<()> {
     let collection = open_or_create(path)?;
     collection.decks()?;
     collection.models()?;
@@ -1855,8 +2229,10 @@ fn check(path: &Path) -> CliResult<()> {
     collection.collection_modified()?;
     collection.checkpoint()?;
     collection.close()?;
-    println!("ok");
-    Ok(())
+    if json {
+        return write_json(&json!({"ok": true}));
+    }
+    write_line(format_args!("ok"))
 }
 
 #[cfg(test)]
@@ -2229,7 +2605,7 @@ mod tests {
             panic!("wrong command");
         };
         assert_eq!(model, 1);
-        assert_eq!(deck, super::DeckRef::Id(2));
+        assert_eq!(deck, super::DeckRef::Id(2, "2".into()));
         assert_eq!(fields, ["front", "back"]);
         assert_eq!(tags, ["one", "two"]);
     }
@@ -2386,8 +2762,9 @@ mod tests {
         assert!(matches!(
             cli.command,
             Some(Command::Due {
-                deck: Some(super::DeckRef::Id(7)),
-                limit: Some(5)
+                deck: Some(super::DeckRef::Id(7, _)),
+                limit: Some(5),
+                ..
             })
         ));
     }

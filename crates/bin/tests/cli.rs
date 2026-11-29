@@ -1,6 +1,11 @@
 //! End-to-end coverage through the built binary.
 
-#![expect(clippy::unwrap_used, reason = "test assertions")]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::assert_is_empty,
+    reason = "test assertions"
+)]
 
 use std::fs;
 use std::io::BufRead;
@@ -18,6 +23,7 @@ use ranki_model::Card;
 use ranki_model::Note;
 use ranki_model::Store;
 use ranki_storage::Collection;
+use serde_json::Value;
 use tempfile::TempDir;
 
 struct Isolated {
@@ -82,6 +88,20 @@ fn media_names(dir: &Path) -> Vec<String> {
         .collect::<Vec<_>>();
     names.sort();
     names
+}
+
+fn json_output(output: &str) -> Value {
+    serde_json::from_str(output)
+        .unwrap_or_else(|error| panic!("invalid JSON: {output}\n{error}"))
+}
+
+fn json_card(value: &Value, card_id: i64) -> &Value {
+    value["cards"]
+        .as_array()
+        .unwrap_or_else(|| panic!("cards array missing: {value}"))
+        .iter()
+        .find(|card| card["card_id"].as_i64() == Some(card_id))
+        .unwrap_or_else(|| panic!("card {card_id} missing: {value}"))
 }
 
 #[test]
@@ -753,6 +773,36 @@ fn image_occlusion_failures_clean_up_staged_and_reserved_media() {
     assert!(media_names(&media).is_empty(), "{:?}", media_names(&media));
 }
 
+#[cfg(unix)]
+#[test]
+fn image_occlusion_stdout_failure_keeps_committed_media() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    app.run(&["decks"]);
+    let image = dir.path().join("diagram.png");
+    fs::write(&image, b"fake png").unwrap();
+    let media = app.media();
+
+    let full = fs::File::options().write(true).open("/dev/full").unwrap();
+    let output = app
+        .command()
+        .args([
+            "add-image-occlusion",
+            "--deck",
+            "1",
+            "--image",
+            image.to_str().unwrap(),
+            "--rect",
+            "0.1,0.1,0.2,0.2",
+        ])
+        .stdout(Stdio::from(full))
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "command unexpectedly succeeded");
+    assert_eq!(fs::read(media.join("diagram.png")).unwrap(), b"fake png");
+    assert!(app.run(&["stats"]).contains("total=1"));
+}
+
 #[test]
 fn image_occlusion_keeps_an_existing_media_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -1176,6 +1226,242 @@ fn unknown_deck_names_fail_instead_of_empty_results() {
         assert!(stderr.contains("deck not found: Nope"), "{stderr}");
     }
     assert!(app.run(&["stats"]).contains("total=0"));
+}
+
+#[test]
+fn numeric_deck_names_work_when_no_deck_id_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let created = app.run(&["deck-create", "123"]);
+    let deck_id: i64 =
+        created.trim().split('\t').nth(1).unwrap().parse().unwrap();
+
+    let card_id = app
+        .run(&[
+            "add-note",
+            "--model",
+            "Basic",
+            "--deck",
+            "123",
+            "--field",
+            "numeric deck front",
+            "--field",
+            "answer",
+        ])
+        .trim()
+        .parse::<i64>()
+        .unwrap();
+    assert!(card_id > 0);
+
+    let stats = app.run(&["stats", "--deck", "123"]);
+    assert!(stats.contains("total=1"), "{stats}");
+    let by_id = app.run(&["stats", "--deck", &deck_id.to_string()]);
+    assert!(by_id.contains("total=1"), "{by_id}");
+}
+
+#[test]
+fn decks_json_includes_default_deck() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+
+    let value = json_output(&app.run(&["decks", "--json"]));
+    let decks = value["decks"].as_array().unwrap();
+    let default = decks
+        .iter()
+        .find(|deck| deck["name"].as_str() == Some("Default"))
+        .unwrap_or_else(|| panic!("Default deck missing: {value}"));
+    assert_eq!(default["id"].as_i64(), Some(1));
+}
+
+#[test]
+fn json_cards_include_due_search_and_long_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let card_id = add_basic_note(&app, "json front", "json back", &[]);
+
+    let due = json_output(&app.run(&["due", "--json"]));
+    assert!(due.is_object(), "{due}");
+    let due_card = json_card(&due, card_id);
+    assert!(due_card["deck_id"].is_number(), "{due}");
+    assert!(due_card["due"].is_number(), "{due}");
+
+    let search = json_output(&app.run(&["search", "--json", "deck:Default"]));
+    assert!(search.is_object(), "{search}");
+    json_card(&search, card_id);
+
+    for args in [
+        &["due", "--long", "--json"][..],
+        &["search", "--long", "--json", "deck:Default"][..],
+    ] {
+        let value = json_output(&app.run(args));
+        let card = json_card(&value, card_id);
+        let fields = card["fields"]
+            .as_object()
+            .unwrap_or_else(|| panic!("fields object missing: {value}"));
+        assert!(fields.contains_key("Front"), "{value}");
+        assert!(fields.contains_key("Back"), "{value}");
+        assert!(
+            card["question"]
+                .as_str()
+                .is_some_and(|question| !question.is_empty()),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn show_json_includes_card_deck_note_and_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let card_id = add_basic_note(&app, "shown front", "shown back", &[]);
+
+    let shown =
+        json_output(&app.run(&["show", &card_id.to_string(), "--json"]));
+    for key in ["card", "deck", "note", "fields"] {
+        assert!(shown[key].is_object(), "{key} missing: {shown}");
+    }
+    assert_eq!(shown["card"]["card_id"].as_i64(), Some(card_id));
+    let fields = shown["fields"].as_object().unwrap();
+    assert!(fields.contains_key("Front"), "{shown}");
+    assert!(fields.contains_key("Back"), "{shown}");
+}
+
+#[test]
+fn stats_and_models_json_have_expected_shapes() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    add_basic_note(&app, "stats front", "stats back", &[]);
+
+    let stats = json_output(&app.run(&["stats", "--json"]));
+    assert!(stats.is_object(), "{stats}");
+    for key in ["new", "learning", "review", "total"] {
+        assert!(stats[key].is_number(), "{key} missing: {stats}");
+    }
+    assert_eq!(stats["total"].as_i64(), Some(1));
+
+    let value = json_output(&app.run(&["models", "--json"]));
+    let models = value["models"].as_array().unwrap();
+    let basic = models
+        .iter()
+        .find(|model| model["name"].as_str() == Some("Basic"))
+        .unwrap_or_else(|| panic!("Basic model missing: {value}"));
+    assert_eq!(basic["id"].as_str(), Some("1"));
+    let fields = basic["fields"].as_array().unwrap();
+    assert_eq!(fields.len(), 2, "{value}");
+    assert_eq!(fields[0].as_str(), Some("Front"));
+    assert_eq!(fields[1].as_str(), Some("Back"));
+    assert!(!basic["templates"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn answer_json_reports_updated_card_schedule() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let card_id = add_basic_note(&app, "answer front", "answer back", &[]);
+
+    let answer = json_output(&app.run(&[
+        "answer",
+        &card_id.to_string(),
+        "good",
+        "--json",
+    ]));
+    assert_eq!(answer["card_id"].as_i64(), Some(card_id));
+    for key in ["due", "interval", "factor"] {
+        assert!(answer[key].is_number(), "{key} missing: {answer}");
+    }
+    assert!(answer.get("ease").is_some(), "{answer}");
+}
+
+#[test]
+fn deck_names_work_for_rename_remove_and_image_occlusion() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let created = app.run(&["deck-create", "Temporary"]);
+    assert!(created.contains("Temporary"), "{created}");
+
+    let image = dir.path().join("diagram.png");
+    fs::write(&image, b"fake png").unwrap();
+    let added = app.run(&[
+        "add-image-occlusion",
+        "--deck",
+        "Default",
+        "--image",
+        image.to_str().unwrap(),
+        "--rect",
+        "0.1,0.1,0.2,0.2",
+    ]);
+    assert!(added.trim().parse::<i64>().unwrap() > 0, "{added}");
+    assert_eq!(media_names(&app.media()), ["diagram.png"]);
+
+    let renamed = app.run(&["deck-rename", "Temporary", "Renamed Deck"]);
+    assert!(renamed.contains("Renamed Deck"), "{renamed}");
+    let decks = app.run(&["decks"]);
+    assert!(decks.contains("Renamed Deck"), "{decks}");
+    assert!(!decks.contains("Temporary"), "{decks}");
+
+    let removed = app.run(&["deck-remove", "Renamed Deck"]);
+    assert!(removed.contains("Renamed Deck"), "{removed}");
+    assert!(!app.run(&["decks"]).contains("Renamed Deck"));
+}
+
+#[test]
+fn note_edit_with_a_tag_preserves_fields_and_rejects_single_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let card_id = add_basic_note(&app, "tagged front", "tagged back", &[]);
+    let (note, _) = stored_note_and_card(&app, card_id);
+    let note_id = note.id.to_string();
+
+    let edited = app.run(&["note-edit", &note_id, "--tag", "one"]);
+    assert!(edited.starts_with("edited\t"), "{edited}");
+    let (after, _) = stored_note_and_card(&app, card_id);
+    assert_eq!(after.fields, ["tagged front", "tagged back"]);
+    assert_eq!(after.tags, ["one"]);
+
+    let stderr = app.failure(&["note-edit", &note_id, "--field", "only"]);
+    assert!(
+        stderr.contains("1 fields for Basic; expected 2 in order: Front, Back"),
+        "{stderr}"
+    );
+    let (unchanged, _) = stored_note_and_card(&app, card_id);
+    assert_eq!(unchanged.fields, ["tagged front", "tagged back"]);
+}
+
+#[test]
+fn due_rejects_zero_limit_as_usage_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+
+    let output = app
+        .command()
+        .args(["due", "--limit", "0"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("invalid value"), "{stderr}");
+    assert!(stderr.contains("limit"), "{stderr}");
+}
+
+#[test]
+fn search_accepts_a_leading_hyphen_query() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let card_id = add_basic_note(&app, "-foo literal query", "answer", &[]);
+
+    assert_eq!(app.run(&["search", "-foo"]).trim(), card_id.to_string());
+}
+
+#[test]
+fn global_data_dir_creates_collection_in_custom_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let custom = dir.path().join("custom-data");
+
+    let decks = app.run(&["--data-dir", custom.to_str().unwrap(), "decks"]);
+    assert!(decks.contains("Default"), "{decks}");
+    assert!(custom.join("collection.anki2").is_file());
+    assert!(!app.collection().exists());
 }
 
 #[expect(

@@ -1450,7 +1450,13 @@ pub fn collection_path(paths: &DataPaths) -> CliResult<PathBuf> {
     })
 }
 
+fn ensure_collection(paths: &DataPaths) -> CliResult<()> {
+    drop(crate::open_or_create(&paths.collection)?);
+    Ok(())
+}
+
 pub fn serve(paths: &DataPaths, scheduler: FsrsScheduler) -> CliResult<()> {
+    ensure_collection(paths)?;
     let path = collection_path(paths)?;
     let resolved_paths = DataPaths {
         collection: path.clone(),
@@ -2284,6 +2290,16 @@ mod tests {
             ..paths
         };
         assert!(super::collection_path(&missing).is_err());
+    }
+
+    #[test]
+    fn ensure_collection_creates_a_missing_collection() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+
+        assert!(!paths.collection.exists());
+        super::ensure_collection(&paths).unwrap();
+        assert!(paths.collection.is_file());
     }
 
     #[cfg(unix)]

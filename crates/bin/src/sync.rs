@@ -14,6 +14,8 @@ use std::path::Path;
 use std::time::Duration;
 use thiserror::Error;
 
+use crate::config::CliSyncOverrides;
+use crate::config::cli_sync_overrides;
 use ranki_model::Config;
 use ranki_model::Settings;
 use ranki_model::{read_sync_key, valid_sync_key};
@@ -29,6 +31,7 @@ use ranki_sync::SyncResponse;
 use ranki_sync::SyncState;
 use ranki_sync::SyncTransport;
 use ranki_sync::TransportConfig;
+
 #[cfg(test)]
 use std::sync::Arc;
 #[cfg(test)]
@@ -204,26 +207,44 @@ pub(super) fn load_auth(
     settings: &Settings,
     env: &SyncEnv,
 ) -> Option<SyncAuth> {
+    let overrides = cli_sync_overrides();
     let file_key = settings.sync.hkey_file.as_deref().and_then(read_sync_key);
-    load_auth_with(settings, env, file_key)
+    load_auth_with(settings, env, &overrides, file_key)
+}
+
+fn effective_key_file<'a>(
+    settings: &'a Settings,
+    cli: &'a CliSyncOverrides,
+) -> Option<&'a Path> {
+    cli.hkey_file
+        .as_deref()
+        .or(settings.sync.hkey_file.as_deref())
 }
 
 fn configured_key_unusable(settings: &Settings) -> bool {
-    let Some(path) = settings.sync.hkey_file.as_deref() else {
+    let cli = cli_sync_overrides();
+    let Some(path) = effective_key_file(settings, &cli) else {
         return false;
     };
     read_sync_key(path).is_none()
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "settings, environment, CLI overrides and file key stay explicit"
+)]
 fn load_auth_with(
     settings: &Settings,
     env: &SyncEnv,
+    cli: &CliSyncOverrides,
     file_key: Option<String>,
 ) -> Option<SyncAuth> {
-    let host_key = env.hkey.clone().or(file_key);
-    let username = env
+    let cli_file_key = cli.hkey_file.as_deref().and_then(read_sync_key);
+    let host_key = cli_file_key.or_else(|| env.hkey.clone()).or(file_key);
+    let username = cli
         .username
         .clone()
+        .or_else(|| env.username.clone())
         .or_else(|| settings.sync.username.clone())
         .and_then(non_empty);
     let login = match (username, env.password.clone().and_then(non_empty)) {
@@ -240,8 +261,8 @@ fn load_auth_with(
 ///
 /// Disabled sync and ordinary commands never read the environment or the
 /// state file. Auto sync is enabled only with credentials, stored or supplied.
-/// A configured key file that cannot be read turns auto sync off instead of
-/// falling back to an older key from the state file.
+/// An unusable key file turns auto sync off unless a CLI or environment host
+/// key supplies credentials.
 pub(super) fn startup_credentials(
     settings: &Settings,
     manual: bool,
@@ -263,12 +284,21 @@ where
     F: FnOnce() -> SyncEnv,
     G: FnOnce() -> bool,
 {
+    let cli = cli_sync_overrides();
     let file_key = settings.sync.hkey_file.as_deref().and_then(read_sync_key);
-    let key_file_invalid =
-        settings.sync.hkey_file.is_some() && file_key.is_none();
+    let key_file = effective_key_file(settings, &cli);
     let enabled = settings.sync.enabled && settings.sync.auto;
+    let sync_env = (enabled || manual).then(env);
+    let cli_file_key = cli.hkey_file.as_deref().and_then(read_sync_key);
+    let env_key = sync_env
+        .as_ref()
+        .and_then(|values| values.hkey.as_deref())
+        .is_some_and(valid_sync_key);
+    let key_file_invalid = cli_file_key.is_none()
+        && !env_key
+        && key_file.is_some_and(|path| read_sync_key(path).is_none());
     let auto_enabled = enabled && !key_file_invalid;
-    if let Some(path) = settings.sync.hkey_file.as_deref()
+    if let Some(path) = key_file
         && key_file_invalid
         && enabled
         && !manual
@@ -281,7 +311,9 @@ where
     if !manual && !auto_enabled {
         return (None, false);
     }
-    let auth = load_auth_with(settings, &env(), file_key);
+    let auth = sync_env
+        .as_ref()
+        .and_then(|values| load_auth_with(settings, values, &cli, file_key));
     let automatic = auto_enabled
         && !manual
         && (auth.is_some() || (!key_file_invalid && stored_key()));
@@ -330,6 +362,7 @@ pub(super) enum ManualSyncError {
 pub(super) struct ManualSyncReport {
     pub text: String,
     pub media_error: Option<SyncError>,
+    pub json: Option<serde_json::Value>,
 }
 
 impl fmt::Display for ManualSyncReport {
@@ -404,6 +437,12 @@ pub(super) fn manual_sync<T: SyncTransport>(
                     info.mod_time, info.schema_mod_time, info.usn, info.empty
                 ),
                 media_error: None,
+                json: Some(serde_json::json!({
+                    "remote_mod": info.mod_time,
+                    "scm": info.schema_mod_time,
+                    "usn": info.usn,
+                    "empty": info.empty
+                })),
             })
         }
         SyncMode::FullUpload => {
@@ -411,6 +450,7 @@ pub(super) fn manual_sync<T: SyncTransport>(
             Ok(ManualSyncReport {
                 text: String::from("uploaded"),
                 media_error: client.sync_media().err(),
+                json: None,
             })
         }
         SyncMode::FullDownload => {
@@ -418,6 +458,7 @@ pub(super) fn manual_sync<T: SyncTransport>(
             Ok(ManualSyncReport {
                 text: String::from("downloaded"),
                 media_error: client.sync_media().err(),
+                json: None,
             })
         }
         SyncMode::Safe => {
@@ -438,6 +479,7 @@ pub(super) fn manual_sync<T: SyncTransport>(
             Ok(ManualSyncReport {
                 text: outcome_text(&outcome),
                 media_error: refresh_media(&mut client, &outcome).err(),
+                json: None,
             })
         }
     }
@@ -526,6 +568,7 @@ mod tests {
     use std::time::UNIX_EPOCH;
 
     use ranki_model::NewNote;
+    use ranki_sync::Credentials;
     use ranki_sync::MockResponse;
     use ranki_sync::MockTransport;
     use ranki_sync::RetryPolicy;
@@ -545,6 +588,7 @@ mod tests {
     use super::manual_sync;
     use super::outcome_text;
     use super::sync_once;
+    use crate::config::CliSyncOverrides;
     use ranki_model::Store;
 
     fn settings(path: &Path) -> ranki_model::Settings {
@@ -660,6 +704,52 @@ mod tests {
         assert!(load_auth(&settings, &env).unwrap().login.is_some());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn cli_overrides_beat_environment() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut settings = settings(directory.path());
+        settings.sync.username = Some(String::from("config-user"));
+        let key_path = directory.path().join("cli-hkey");
+        fs::write(&key_path, "cli-hkey\n").unwrap();
+        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600))
+            .unwrap();
+        let cli = CliSyncOverrides {
+            username: Some(String::from("cli-user")),
+            hkey_file: Some(key_path),
+        };
+        let password = settings.paths.collection.display().to_string();
+        let env = SyncEnv {
+            username: Some(String::from("env-user")),
+            password: Some(password.clone()),
+            hkey: Some(String::from("env-hkey")),
+        };
+        let auth = super::load_auth_with(&settings, &env, &cli, None).unwrap();
+        assert_eq!(auth.host_key.as_deref(), Some("cli-hkey"));
+        assert_eq!(auth.login, Some(Credentials::new("cli-user", password)));
+    }
+
+    #[test]
+    fn environment_beats_config() {
+        let mut settings = settings(Path::new("/tmp/ranki-env"));
+        settings.sync.username = Some(String::from("config-user"));
+        let password = settings.paths.collection.display().to_string();
+        let env = SyncEnv {
+            username: Some(String::from("env-user")),
+            password: Some(password.clone()),
+            hkey: Some(String::from("env-hkey")),
+        };
+        let auth = super::load_auth_with(
+            &settings,
+            &env,
+            &CliSyncOverrides::default(),
+            Some(String::from("config-hkey")),
+        )
+        .unwrap();
+        assert_eq!(auth.host_key.as_deref(), Some("env-hkey"));
+        assert_eq!(auth.login, Some(Credentials::new("env-user", password)));
+    }
+
     #[test]
     fn no_credentials_are_skipped() {
         let template = settings(Path::new("/tmp/ranki-env"));
@@ -737,6 +827,45 @@ mod tests {
                 hkey: None,
             },
             || true,
+        );
+        assert!(auth.is_none());
+        assert!(!automatic);
+    }
+
+    #[test]
+    fn environment_key_keeps_auto_sync_with_unusable_config_key_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut settings = settings(directory.path());
+        settings.sync.enabled = true;
+        settings.sync.auto = true;
+        settings.sync.hkey_file = Some(directory.path().join("missing-hkey"));
+
+        let (auth, automatic) = credentials_for(
+            &settings,
+            false,
+            || SyncEnv {
+                username: None,
+                password: None,
+                hkey: Some(String::from("env-hkey")),
+            },
+            || false,
+        );
+        assert!(
+            auth.as_ref()
+                .is_some_and(|credentials| credentials.host_key.as_deref()
+                    == Some("env-hkey"))
+        );
+        assert!(automatic);
+
+        let (auth, automatic) = credentials_for(
+            &settings,
+            false,
+            || SyncEnv {
+                username: None,
+                password: None,
+                hkey: None,
+            },
+            || false,
         );
         assert!(auth.is_none());
         assert!(!automatic);
@@ -875,6 +1004,15 @@ mod tests {
         )
         .unwrap();
         assert!(report.text.starts_with("remote mod=1700000000000"));
+        assert_eq!(
+            report.json,
+            Some(serde_json::json!({
+                "remote_mod": 1_700_000_000_000_i64,
+                "scm": 1_700_000_000_000_i64,
+                "usn": 7,
+                "empty": false
+            }))
+        );
         assert_eq!(transport.request_count(), 1);
     }
 
