@@ -157,17 +157,6 @@ pub fn write_apkg_bytes_with_version(
             parent.display()
         )))?;
     let dummy = dummy_collection()?;
-    let prepared = media_files
-        .iter()
-        .map(|media| {
-            let bytes = fs::read(&media.path).map_err(io_error(format!(
-                "cannot read media file {}",
-                media.path.display()
-            )))?;
-            Ok((media.name.clone(), bytes))
-        })
-        .collect::<Result<Vec<(String, Vec<u8>)>, FormatError>>()?;
-
     let mut writer = ZipWriter::new(BufWriter::new(temp.as_file_mut()));
     write_entry(
         &mut writer,
@@ -197,26 +186,25 @@ pub fn write_apkg_bytes_with_version(
         &dummy,
         CompressionMethod::Stored,
     )?;
-    for (index, (name, bytes)) in prepared.iter().enumerate() {
-        let _ = name;
-        let encoded = if version.zstd() {
-            encode_zstd(bytes)?
+    let mut media_mapping = MediaMappingBuilder::new(version);
+    for (index, media) in media_files.iter().enumerate() {
+        let bytes = read_media_bytes(media, version)?;
+        media_mapping.push(media, &bytes)?;
+        let name = index.to_string();
+        if version.zstd() {
+            let encoded = encode_zstd(&bytes)?;
+            drop(bytes);
+            write_entry(
+                &mut writer,
+                &name,
+                &encoded,
+                CompressionMethod::Stored,
+            )?;
         } else {
-            bytes.clone()
-        };
-        write_entry(
-            &mut writer,
-            &index.to_string(),
-            &encoded,
-            CompressionMethod::Stored,
-        )?;
+            write_entry(&mut writer, &name, &bytes, CompressionMethod::Stored)?;
+        }
     }
-    let mapping = if version.protobuf_media_map() {
-        encode_media_entries(&prepared)?
-    } else {
-        serde_json::to_vec(&legacy_media_mapping(&prepared))
-            .map_err(json_error("cannot encode media mapping"))?
-    };
+    let mapping = media_mapping.finish()?;
     let encoded_mapping = if version.zstd() {
         encode_zstd(&mapping)?
     } else {
@@ -688,32 +676,75 @@ fn invalid_media_mapping() -> FormatError {
     FormatError::new("invalid media mapping in package")
 }
 
-fn legacy_media_mapping(
-    media_files: &[(String, Vec<u8>)],
-) -> BTreeMap<String, String> {
-    media_files
+fn legacy_media_mapping(names: &[String]) -> BTreeMap<String, String> {
+    names
         .iter()
         .enumerate()
-        .map(|(index, (name, _))| (index.to_string(), name.clone()))
+        .map(|(index, name)| (index.to_string(), name.clone()))
         .collect()
 }
 
-fn encode_media_entries(
-    media_files: &[(String, Vec<u8>)],
+fn media_too_large() -> FormatError {
+    FormatError::new("media file is too large for a package")
+}
+
+fn read_media_bytes(
+    media: &MediaFile,
+    version: PackageVersion,
 ) -> Result<Vec<u8>, FormatError> {
-    let mut bytes = Vec::new();
-    for (name, data) in media_files {
-        let hash = sha1_bytes(data);
-        let size = u32::try_from(data.len()).map_err(|_| {
-            FormatError::new("media file is too large for a package")
-        })?;
-        let mut entry = Vec::new();
-        append_bytes_field(&mut entry, 1, name.as_bytes());
-        append_varint_field(&mut entry, 2, u64::from(size));
-        append_bytes_field(&mut entry, 3, &hash);
-        append_bytes_field(&mut bytes, 1, &entry);
+    let context = format!("cannot read media file {}", media.path.display());
+    if version.protobuf_media_map() {
+        let metadata =
+            fs::metadata(&media.path).map_err(io_error(context.clone()))?;
+        if metadata.len() > u64::from(u32::MAX) {
+            return Err(media_too_large());
+        }
     }
-    Ok(bytes)
+    fs::read(&media.path).map_err(io_error(context))
+}
+
+struct MediaMappingBuilder {
+    version: PackageVersion,
+    names: Vec<String>,
+    protobuf: Vec<u8>,
+}
+
+impl MediaMappingBuilder {
+    const fn new(version: PackageVersion) -> Self {
+        Self {
+            version,
+            names: Vec::new(),
+            protobuf: Vec::new(),
+        }
+    }
+
+    fn push(
+        &mut self,
+        media: &MediaFile,
+        bytes: &[u8],
+    ) -> Result<(), FormatError> {
+        if self.version.protobuf_media_map() {
+            let size =
+                u32::try_from(bytes.len()).map_err(|_| media_too_large())?;
+            let mut entry = Vec::new();
+            append_bytes_field(&mut entry, 1, media.name.as_bytes());
+            append_varint_field(&mut entry, 2, u64::from(size));
+            append_bytes_field(&mut entry, 3, &sha1_bytes(bytes));
+            append_bytes_field(&mut self.protobuf, 1, &entry);
+        } else {
+            self.names.push(media.name.clone());
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Vec<u8>, FormatError> {
+        if self.version.protobuf_media_map() {
+            Ok(self.protobuf)
+        } else {
+            serde_json::to_vec(&legacy_media_mapping(&self.names))
+                .map_err(json_error("cannot encode media mapping"))
+        }
+    }
 }
 
 fn encode_zstd(bytes: &[u8]) -> Result<Vec<u8>, FormatError> {

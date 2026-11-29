@@ -490,6 +490,136 @@ fn schema18_export_has_latest_envelope() {
 }
 
 #[test]
+fn legacy_export_writes_json_mapping_for_multiple_media_files() {
+    let fixture = Fixture::new("<img src=alpha.png> <img src=beta.png> front");
+    fs::write(fixture.media.join("alpha.png"), b"first").unwrap();
+    fs::write(fixture.media.join("beta.png"), b"second").unwrap();
+    let package = fixture.dir.path().join("legacy-multiple.apkg");
+    export_apkg_with_options(
+        &fixture.collection,
+        &fixture.media,
+        &package,
+        ExportOptions::default(),
+    )
+    .unwrap();
+
+    assert_eq!(zip_bytes(&package, "0"), b"first");
+    assert_eq!(zip_bytes(&package, "1"), b"second");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&zip_bytes(
+            &package, "media"
+        ))
+        .unwrap(),
+        serde_json::json!({"0": "alpha.png", "1": "beta.png"})
+    );
+    let names: Vec<String> = {
+        let archive =
+            zip::ZipArchive::new(fs::File::open(&package).unwrap()).unwrap();
+        archive
+            .file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect()
+    };
+    assert_eq!(
+        names,
+        [
+            "meta",
+            "collection.anki21",
+            "collection.anki2",
+            "0",
+            "1",
+            "media"
+        ]
+    );
+}
+
+#[test]
+fn latest_export_writes_protobuf_mapping_for_multiple_media_files() {
+    let fixture = Fixture::new("<img src=alpha.png> <img src=beta.png> front");
+    fs::write(fixture.media.join("alpha.png"), b"first").unwrap();
+    fs::write(fixture.media.join("beta.png"), b"second").unwrap();
+    {
+        let connection = Connection::open(&fixture.collection).unwrap();
+        connection
+            .execute("UPDATE col SET ver = 18 WHERE id = 1", [])
+            .unwrap();
+    }
+    let package = fixture.dir.path().join("latest-multiple.apkg");
+    export_apkg_with_options(
+        &fixture.collection,
+        &fixture.media,
+        &package,
+        ExportOptions::default(),
+    )
+    .unwrap();
+
+    let mapping = decode_all(zip_bytes(&package, "media").as_slice()).unwrap();
+    assert_eq!(
+        mapping,
+        media_map(&[
+            ("alpha.png", b"first".as_slice()),
+            ("beta.png", b"second".as_slice())
+        ])
+    );
+    assert_eq!(
+        decode_all(zip_bytes(&package, "0").as_slice()).unwrap(),
+        b"first"
+    );
+    assert_eq!(
+        decode_all(zip_bytes(&package, "1").as_slice()).unwrap(),
+        b"second"
+    );
+    let names: Vec<String> = {
+        let archive =
+            zip::ZipArchive::new(fs::File::open(&package).unwrap()).unwrap();
+        archive
+            .file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect()
+    };
+    assert_eq!(
+        names,
+        [
+            "meta",
+            "collection.anki21b",
+            "collection.anki2",
+            "0",
+            "1",
+            "media"
+        ]
+    );
+}
+
+#[test]
+fn latest_export_rejects_oversized_media() {
+    let fixture = Fixture::new("<img src=huge.bin> front");
+    let oversized = fs::File::create(fixture.media.join("huge.bin")).unwrap();
+    oversized.set_len(u64::from(u32::MAX) + 1).unwrap();
+    drop(oversized);
+    {
+        let connection = Connection::open(&fixture.collection).unwrap();
+        connection
+            .execute("UPDATE col SET ver = 18 WHERE id = 1", [])
+            .unwrap();
+    }
+    let package = fixture.dir.path().join("oversized.apkg");
+    let error = export_apkg_with_options(
+        &fixture.collection,
+        &fixture.media,
+        &package,
+        ExportOptions::default(),
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("media file is too large for a package"),
+        "{error}"
+    );
+    assert!(!package.exists());
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "the export option assertions are clearer together"
