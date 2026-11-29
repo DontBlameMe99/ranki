@@ -2814,6 +2814,104 @@ fn card_updates_write_state_without_a_manual_log() {
 }
 
 #[test]
+fn update_cards_commits_every_card_in_one_call() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let first = store.add_note(&note(&["First", "A"], &[])).expect("first");
+    let second = store
+        .add_note(&note(&["Second", "B"], &[]))
+        .expect("second");
+    let mut cards: Vec<Card> = first
+        .iter()
+        .chain(second.iter())
+        .map(|id| store.card(*id).expect("card").expect("card present"))
+        .collect();
+    let now = now_secs() + 10;
+    for card in &mut cards {
+        card.queue = CardQueue::Suspended;
+    }
+    store.update_cards(&cards, now).expect("batch");
+
+    for card in cards {
+        let stored = store.card(card.id).expect("card").expect("card present");
+        assert_eq!(stored.queue, CardQueue::Suspended);
+        assert_eq!(stored.modified, now);
+        assert_eq!(stored.usn, -1);
+    }
+}
+
+#[test]
+fn update_cards_keeps_writes_before_a_stale_card() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let first = store.add_note(&note(&["First", "A"], &[])).expect("first")[0];
+    let second = store
+        .add_note(&note(&["Second", "B"], &[]))
+        .expect("second")[0];
+    let now = now_secs() + 10;
+    let mut first_card =
+        store.card(first).expect("card").expect("card present");
+    first_card.queue = CardQueue::Suspended;
+    let mut second_card =
+        store.card(second).expect("card").expect("card present");
+    store
+        .update_card(&second_card, now - 5)
+        .expect("age second");
+    second_card.queue = CardQueue::Suspended;
+
+    let error = store
+        .update_cards(&[first_card, second_card], now)
+        .expect_err("stale card");
+    assert!(matches!(error, StoreError::InvalidData(_)));
+
+    let stored_first = store.card(first).expect("card").expect("card present");
+    assert_eq!(stored_first.queue, CardQueue::Suspended);
+    assert_eq!(stored_first.modified, now);
+    let stored_second =
+        store.card(second).expect("card").expect("card present");
+    assert_eq!(stored_second.queue, CardQueue::New);
+    assert_eq!(stored_second.modified, now - 5);
+}
+
+#[test]
+fn update_cards_bumps_metadata_for_each_card() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let ids = store
+        .add_note(&note(&["First", "A"], &[]))
+        .expect("first note");
+    let more = store
+        .add_note(&note(&["Second", "B"], &[]))
+        .expect("second note");
+    let cards: Vec<Card> = ids
+        .iter()
+        .chain(more.iter())
+        .map(|id| store.card(*id).expect("card").expect("card present"))
+        .collect();
+    let stamps = |path: &Path| -> (i64, i64) {
+        let conn = read_only(path);
+        conn.query_row("SELECT mod, scm FROM col WHERE id = 1", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("stamps")
+    };
+    let before = stamps(&path);
+    let now = now_secs() + 10;
+    store.update_cards(&cards, now).expect("batch");
+    let after = stamps(&path);
+
+    assert!(
+        after.0 >= before.0 + i64::try_from(cards.len()).expect("card count")
+    );
+    assert_eq!(after.1, before.1);
+    for card in cards {
+        let stored = store.card(card.id).expect("card").expect("card present");
+        assert_eq!(stored.modified, now);
+        assert_eq!(stored.usn, -1);
+    }
+}
+
+#[test]
 fn scheduler_v2_collections_use_rollover_timing() {
     let (_directory, path) = fixture();
     let now = 1_700_000_000_i64;

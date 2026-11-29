@@ -1215,6 +1215,34 @@ params![stamp.modified, stamp.scm, json],
         }
         transaction.commit().map_err(backend)
     }
+
+    /// Updates every card in one transaction. Each card uses a savepoint, so a
+    /// failed stale or modification check keeps writes made for earlier cards
+    /// and returns that error.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first card error. Cards before it stay committed.
+    pub fn update_cards(
+        &mut self,
+        cards: &[Card],
+        now_secs: i64,
+    ) -> Result<(), StoreError> {
+        let mut transaction = self.conn.transaction().map_err(backend)?;
+        for card in cards {
+            let mut savepoint = transaction.savepoint().map_err(backend)?;
+            match write_card(&savepoint, card, now_secs) {
+                Ok(()) => savepoint.commit().map_err(backend)?,
+                Err(error) => {
+                    savepoint.rollback().map_err(backend)?;
+                    savepoint.finish().map_err(backend)?;
+                    transaction.commit().map_err(backend)?;
+                    return Err(error);
+                }
+            }
+        }
+        transaction.commit().map_err(backend)
+    }
 }
 
 fn clamped_retention(value: f32) -> f32 {
@@ -1765,14 +1793,8 @@ impl Store for Collection {
         now_secs: i64,
     ) -> Result<(), StoreError> {
         let transaction = self.conn.transaction().map_err(backend)?;
-        let current = card_revision(&transaction, card.id)?;
-        if current != Some((card.modified, card.usn)) {
-            return Err(invalid("card changed since it was loaded"));
-        }
-        let usn = update_col(&transaction, false)?;
-        write_card_row(&transaction, card, now_secs, usn)?;
-        transaction.commit().map_err(backend)?;
-        Ok(())
+        write_card(&transaction, card, now_secs)?;
+        transaction.commit().map_err(backend)
     }
 
     fn undo_review(
@@ -3115,6 +3137,20 @@ fn update_col(conn: &Connection, bump_scm: bool) -> Result<i32, StoreError> {
     )
     .map_err(backend)?;
     Ok(stamp.usn)
+}
+
+fn write_card(
+    conn: &Connection,
+    card: &Card,
+    now_secs: i64,
+) -> Result<(), StoreError> {
+    let current = card_revision(conn, card.id)?;
+    if current != Some((card.modified, card.usn)) {
+        return Err(invalid("card changed since it was loaded"));
+    }
+    let usn = update_col(conn, false)?;
+    write_card_row(conn, card, now_secs, usn)?;
+    Ok(())
 }
 
 /// Collection stamps that every write bumps.
