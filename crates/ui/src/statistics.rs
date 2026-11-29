@@ -602,7 +602,13 @@ impl State {
                 self.heatmap_column(colors, start, oldest, today, peak, week),
             );
         }
-        let viewport = (width - 2.0 * CARD_PADDING_X).min(HEATMAP_VIEWPORT_MAX);
+        let inner = width - 2.0 * CARD_PADDING_X;
+        let beside = inner - HEATMAP_SIDE_GAP - KPI_MIN_WIDTH;
+        let viewport = if beside >= 280.0 {
+            beside.min(HEATMAP_VIEWPORT_MAX)
+        } else {
+            inner.min(HEATMAP_VIEWPORT_MAX)
+        };
         row()
             .w(viewport)
             .min_w(0.0)

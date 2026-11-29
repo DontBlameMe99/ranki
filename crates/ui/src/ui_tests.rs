@@ -1308,6 +1308,24 @@ fn statistics_kpis_are_keyed_in_vertical_order() -> Result<(), String> {
     assert_eq!(ys.len(), 3);
     assert!(ys[0] + STAT_TOLERANCE < ys[1], "streak above accuracy");
     assert!(ys[1] + STAT_TOLERANCE < ys[2], "accuracy above time");
+
+    let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
+    let grid = stats_element(&f.rt, "statistics-heatmap-grid");
+    let streak = stats_element(&f.rt, "stats-kpi-streak");
+    assert!(
+        streak.rect[0] > viewport.rect[0] + viewport.rect[2],
+        "desktop KPIs sit to the right of the heatmap"
+    );
+    assert_close(
+        streak.rect[1],
+        grid.rect[1],
+        "desktop KPI top aligns with the heatmap",
+    );
+    assert_close(
+        stats_element(&f.rt, "stats-card-forecast").rect[1],
+        494.0,
+        "desktop forecast starts on screen",
+    );
     Ok(())
 }
 
