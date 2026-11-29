@@ -2193,3 +2193,58 @@ fn duplicate_stock_kind_models_stay_selectable() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn genanki_note_types_do_not_add_extra_tabs() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| {
+        let mut model = StockModelKind::BasicAndReversed.definition();
+        model.id = 999;
+        model.name = "Basic (and reversed card) (genanki)".to_owned();
+        model.original_stock_kind = None;
+        state.models.push(model);
+        let mut stale = StockModelKind::BasicAndReversed.definition();
+        stale.id = 1000;
+        stale.original_stock_kind = Some(1);
+        state.models.push(stale);
+        dispatch(state, UiAction::OpenAdd, tx);
+    });
+    f.rt.frame(STEP);
+
+    let radios: Vec<_> =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| !element.exiting && element.role == "radio")
+            .collect();
+    let labels = [
+        "Basic",
+        "Basic + reversed",
+        "Optional reversed",
+        "Cloze",
+        "Image occlusion",
+    ];
+    assert_eq!(radios.len(), labels.len(), "no raw genanki tab");
+    for (card, label) in radios.iter().zip(labels) {
+        assert_eq!(card.label.as_deref(), Some(label));
+    }
+    assert!(
+        radios
+            .iter()
+            .all(|card| !card.label.as_deref().is_some_and(|label| label
+                .to_ascii_lowercase()
+                .contains("genanki"))),
+        "note type labels stay generic"
+    );
+    let reversed = radios
+        .iter()
+        .find(|card| card.label.as_deref() == Some("Basic + reversed"))
+        .ok_or("no reversed card tab")?;
+    click_center(&mut f.rt, reversed.rect);
+    f.rt.frame(STEP);
+    let selected = f.rt.state.add.model_index;
+    assert_eq!(
+        f.rt.state.models[selected].id, 999,
+        "the installed genanki model is selected"
+    );
+    Ok(())
+}

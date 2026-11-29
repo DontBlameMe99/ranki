@@ -38,18 +38,26 @@ pub(super) fn note_tabs(models: &[NoteModel]) -> Vec<(String, usize)> {
             let (index, _) = models
                 .iter()
                 .enumerate()
-                .find(|(_, model)| StockModelKind::of(model) == Some(*kind))?;
+                .filter(|(_, model)| StockModelKind::of(model) == Some(*kind))
+                .min_by_key(|(_, model)| tab_rank(model))?;
             Some((note_title(*kind).to_owned(), index))
         })
         .collect();
     for (index, model) in models.iter().enumerate() {
-        if StockModelKind::of(model) != Some(StockModelKind::BasicTyping)
+        if StockModelKind::from_name(&model.name).is_none()
             && !tabs.iter().any(|(_, chosen)| *chosen == index)
         {
             tabs.push((model.name.clone(), index));
         }
     }
     tabs
+}
+
+fn tab_rank(model: &NoteModel) -> (bool, bool) {
+    (
+        model.id == 0,
+        !model.name.to_ascii_lowercase().contains("genanki"),
+    )
 }
 
 const fn note_title(kind: StockModelKind) -> &'static str {
