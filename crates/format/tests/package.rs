@@ -1755,3 +1755,39 @@ fn failed_restore_cleans_up_the_extracted_collection_and_media() {
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
 }
+
+#[test]
+fn failed_import_still_creates_standard_indexes() {
+    let fixture = Fixture::new("front");
+    let invalid = fixture.dir.path().join("invalid.anki2");
+    fs::copy(&fixture.collection, &invalid).unwrap();
+    {
+        let connection = Connection::open(&invalid).unwrap();
+        connection.execute("UPDATE notes SET id = -1", []).unwrap();
+    }
+    let package = fixture.dir.path().join("invalid-import.apkg");
+    write_zip(
+        &package,
+        &[
+            ("collection.anki21b", zstd(&fs::read(&invalid).unwrap())),
+            ("media", zstd(&media_map(&[]))),
+            ("meta", vec![0x08, 3]),
+        ],
+    );
+    let target = fixture.dir.path().join("failed-import.anki2");
+    let media = fixture.dir.path().join("failed-import.media");
+
+    let error = import_apkg(&package, &target, &media).unwrap_err();
+    assert!(error.to_string().contains("invalid note record"), "{error}");
+
+    let connection = Connection::open(target).unwrap();
+    let count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master \
+             WHERE type = 'index' AND name = 'ix_notes_csum'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+}

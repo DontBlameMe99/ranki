@@ -231,10 +231,12 @@ pub fn import_apkg_with_options(
 
     let result =
         merge::merge_collection(&mut connection, &[], media_count, options);
+    let indexes = schema::ensure_standard_indexes(&connection);
     let detach = connection
         .execute_batch("DETACH DATABASE incoming")
         .map_err(error::db_error("cannot close package collection"));
     let report = result?;
+    indexes?;
     copied.keep();
     detach?;
     Ok(report)
