@@ -1,7 +1,6 @@
 //! Shared widgets: buttons, keycaps, panels, icons, and the kit theme.
 
-use rune::tok::TextStyle;
-use rune::{Color, El, Icon, col, el, row, text};
+use rune::{Color, El, HelpLook, Icon, TextStyle, col, el, row, text};
 use rune_kit as kit;
 
 use crate::theme::{
@@ -49,6 +48,31 @@ pub fn kit(colors: Palette, _theme: Theme) -> kit::Kit {
         title: Some(TextStyle::new(20.0, 700.0)),
     });
     kit
+}
+
+/// Seconds the pointer rests before the first tooltip appears.
+pub const TOOLTIP_DELAY: f64 = 0.25;
+/// Seconds after a tooltip closes during which moving to another shows it at once.
+pub const TOOLTIP_SWITCH_DELAY: f64 = 0.5;
+
+/// Shared tooltip look. The first hover waits, moving between help targets does
+/// not, and tooltips appear and disappear without a fade.
+#[must_use]
+pub fn tooltip_look(colors: Palette, theme: Theme) -> HelpLook {
+    HelpLook::system(theme == Theme::Dark)
+        .fill(colors.mantle)
+        .ink(colors.text)
+        .ring(1.0, colors.surface1)
+        .radius(10.0)
+        .padding(SPACE_GROUP, SPACE_INLINE)
+        .font(TextStyle::new(13.0, 500.0).lh(18.0))
+        .max_width(Some(260.0))
+        .gap(SPACE_RELATED)
+        .margin(SPACE_INLINE)
+        .row_gap(2.0)
+        .delay(TOOLTIP_DELAY)
+        .skip_delay(TOOLTIP_SWITCH_DELAY)
+        .fade(0.0, 0.0, 1.0)
 }
 
 /// Visual weight of an action button.

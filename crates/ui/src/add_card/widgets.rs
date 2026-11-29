@@ -283,7 +283,11 @@ pub(super) fn wrap_markup(
 }
 
 /// Formatting buttons that wrap the current selection in Anki markup.
-#[expect(clippy::too_many_arguments, reason = "toolbar identity and palette")]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "toolbar identity, palette, and one ordered set of formatting buttons"
+)]
 fn toolbar(
     state: &AppState,
     _kit: &kit::Kit,
@@ -297,12 +301,12 @@ fn toolbar(
         .border_sides([0.0, 0.0, 1.0, 0.0], colors.surface1)
         .flex_wrap()
         .gap(theme::SPACE_INLINE);
-    for (label, open, close) in [
-        ("B", "<b>", "</b>"),
-        ("I", "<i>", "</i>"),
-        ("U", "<u>", "</u>"),
-        ("Code", "<pre><code>", "</code></pre>"),
-        ("Math", "\\(", "\\)"),
+    for (label, tip, open, close) in [
+        ("B", "Bold", "<b>", "</b>"),
+        ("I", "Italic", "<i>", "</i>"),
+        ("U", "Underline", "<u>", "</u>"),
+        ("Code", "Code block", "<pre><code>", "</code></pre>"),
+        ("Math", "Inline math", "\\(", "\\)"),
     ] {
         let glyph = match label {
             "Code" => Some(&icons::CODE),
@@ -313,6 +317,7 @@ fn toolbar(
             style,
             colors,
             label,
+            tip,
             glyph,
             move |s, _| {
                 wrap_markup(s, index, open, close);
@@ -323,18 +328,30 @@ fn toolbar(
         style,
         colors,
         "Image",
+        "Insert image",
         Some(&icons::IMAGE),
         move |s: &mut AppState, tx: &mut Tx| upload_image(s, index, tx, false),
     ));
-    for (label, glyph, target) in [
-        ("Text color", &icons::TEXT_COLOR, ColorTarget::Text),
-        ("Highlight", &icons::HIGHLIGHT, ColorTarget::Background),
+    for (label, tip, glyph, target) in [
+        (
+            "Text color",
+            "Change text color",
+            &icons::TEXT_COLOR,
+            ColorTarget::Text,
+        ),
+        (
+            "Highlight",
+            "Highlight text",
+            &icons::HIGHLIGHT,
+            ColorTarget::Background,
+        ),
     ] {
         row_el = row_el.child(
             tool_button(
                 style,
                 colors,
                 label,
+                tip,
                 Some(glyph),
                 move |s: &mut AppState, tx: &mut Tx| {
                     s.add.color_picker = Some((target, index));
@@ -362,6 +379,7 @@ fn toolbar(
                 style,
                 colors,
                 &format!("New c{number}"),
+                format!("Insert cloze {number}"),
                 None,
                 move |s, _| wrap_markup(s, index, &open, &close),
             ));
@@ -384,6 +402,7 @@ fn tool_button(
     style: theme::Style,
     colors: Palette,
     label: &str,
+    tip: impl Into<String>,
     glyph: Option<&'static rune::Icon>,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
@@ -399,7 +418,7 @@ fn tool_button(
             .radius(8.0)
             .items_center()
             .justify_center()
-            .help(label.to_owned())
+            .help(tip.into())
             .on_press_tx(on_press)
             .child(content),
     )

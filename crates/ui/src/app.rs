@@ -458,6 +458,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .unwrap_or_else(|| cx.system_reduced_motion());
     cx.reduced_motion(reduce_motion);
     let colors = state.colors();
+    cx.help_look(components::tooltip_look(colors, state.theme()));
     let screen = match state.view {
         View::Decks => state.decks_ui.view(state, cx),
         View::Browse => state.browse.view(state, cx),
@@ -1093,7 +1094,11 @@ fn select_first_deck(state: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::{Launch, State, View, dispatch, view};
-    use crate::decks;
+    use crate::{
+        components::{TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY},
+        decks,
+        theme::NAV_WIDTH_MIN,
+    };
     use ranki_model::{NewNote, StockModelKind, Store};
     use std::sync::{Arc, Mutex};
 
@@ -1157,5 +1162,143 @@ mod tests {
         rt.frame(0.0);
         assert_eq!(rt.state.view, View::Browse);
         assert_eq!(rt.state.decks.len(), 1);
+    }
+
+    #[test]
+    fn a_tooltip_waits_for_the_rest_then_hides_at_once() {
+        let (_dir, state) = seeded();
+        let mut rt = shell(state);
+        rt.frame(0.0);
+        let divider = rt.find("nav-divider").expect("resize divider");
+        rt.pointer_move(divider.0, divider.1);
+        advance(&mut rt, 0.2);
+        assert!(rt.help_tooltip().is_none(), "no tooltip during the wait");
+        advance(&mut rt, 0.1);
+        let (text, rect) = rt.help_tooltip().expect("tooltip after 250ms");
+        let tip = text.to_owned();
+        assert!(
+            rect[1] > divider.1 && rect[1] - divider.1 < 20.0,
+            "the tooltip sits just below the cursor: {rect:?} at {divider:?}"
+        );
+        assert!(
+            (rect[0] + rect[2] * 0.5 - divider.0).abs() < 4.0,
+            "the tooltip is centred on the cursor: {rect:?} at {divider:?}"
+        );
+        assert!(tip.contains("Drag to resize"), "{tip:?}");
+        assert!(tip.contains("Click to collapse"), "{tip:?}");
+
+        rt.pointer_move(800.0, 400.0);
+        rt.frame(0.0);
+        assert!(rt.help_tooltip().is_none(), "the tooltip hides at once");
+    }
+
+    #[test]
+    fn a_second_tooltip_opens_at_once_but_the_delay_returns_after_a_break() {
+        let (_dir, state) = seeded();
+        let id = state.decks[0].id;
+        let mut rt = shell(state);
+        rt.frame(0.0);
+        let divider = rt.find("nav-divider").expect("resize divider");
+        rt.pointer_move(divider.0, divider.1);
+        advance(&mut rt, 0.3);
+        assert!(rt.help_tooltip().is_some());
+
+        let menu = rt
+            .find(&format!("decks-menu-{id}-trigger"))
+            .expect("deck menu");
+        rt.pointer_move(menu.0, menu.1);
+        rt.frame(0.0);
+        let tip = rt
+            .help_tooltip()
+            .map(|(text, _)| text.to_owned())
+            .expect("the next tooltip opens without waiting");
+        assert!(tip.contains("Click to manage deck"), "{tip:?}");
+
+        rt.pointer_move(800.0, 400.0);
+        advance(&mut rt, TOOLTIP_SWITCH_DELAY + 0.05);
+        rt.pointer_move(divider.0, divider.1);
+        rt.frame(0.0);
+        assert!(
+            rt.help_tooltip().is_none(),
+            "the grace period is over, so the wait applies again"
+        );
+        advance(&mut rt, TOOLTIP_DELAY + 0.02);
+        assert!(
+            rt.help_tooltip().is_some(),
+            "the tooltip returns after the wait"
+        );
+    }
+
+    fn advance(rt: &mut rune::Runtime<State>, seconds: f64) {
+        let step = 1.0 / 60.0;
+        let mut left = seconds;
+        while left > 0.0 {
+            let dt = left.min(step);
+            rt.frame(dt);
+            left -= dt;
+        }
+    }
+    #[test]
+    fn the_divider_tooltip_follows_the_pointer_between_positions() {
+        let (_dir, state) = seeded();
+        let mut rt = shell(state);
+        rt.frame(0.0);
+        let divider = rt.find("nav-divider").expect("resize divider");
+        rt.pointer_move(divider.0, 300.0);
+        advance(&mut rt, 0.3);
+        let (_, first) =
+            rt.help_tooltip().expect("tooltip at the first position");
+
+        rt.pointer_move(divider.0, 600.0);
+        rt.frame(0.0);
+        let (_, second) = rt
+            .help_tooltip()
+            .expect("the tooltip stays open and follows the pointer");
+        assert!(
+            second[1] > 600.0 && second[1] - 600.0 < 20.0,
+            "the tooltip moved with the cursor: {first:?} then {second:?}"
+        );
+    }
+
+    #[test]
+    fn formatting_buttons_explain_their_marks() {
+        let (_dir, mut state) = seeded();
+        state.view = View::AddCard;
+        super::add_card::refresh(&mut state);
+        let mut rt = shell(state);
+        rt.frame(0.0);
+        let help: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|element| element.help)
+            .collect();
+        assert!(help.iter().any(|text| text == "Bold"), "{help:?}");
+        assert!(help.iter().any(|text| text == "Italic"), "{help:?}");
+        assert!(!help.iter().any(|text| text == "B"), "{help:?}");
+    }
+
+    #[test]
+    fn a_collapsed_rail_offers_to_expand() {
+        let (_dir, mut state) = seeded();
+        state.nav.width = Some(NAV_WIDTH_MIN);
+        let mut rt = shell(state);
+        rt.frame(0.0);
+        let divider = rt.find("nav-divider").expect("resize divider");
+        rt.pointer_move(divider.0, divider.1);
+        advance(&mut rt, 0.3);
+        let tip = rt
+            .help_tooltip()
+            .map(|(text, _)| text.to_owned())
+            .expect("tooltip on the collapsed divider");
+        assert!(tip.contains("Click to expand"), "{tip:?}");
+    }
+
+    fn shell(state: State) -> rune::Runtime<State> {
+        rune::Runtime::new(
+            state,
+            view,
+            (1280.0, 800.0),
+            rune::Env::new(true, 1.0),
+        )
     }
 }

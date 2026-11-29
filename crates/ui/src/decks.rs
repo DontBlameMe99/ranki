@@ -714,6 +714,17 @@ impl State {
                     .hover_fill(colors.surface0)
                     .focus_ring(2.0, 2.0, colors.mauve)
                     .cursor(rune::Cursor::Pointer)
+                    .role("button")
+                    .label(if deck_row.expanded {
+                        "Collapse deck"
+                    } else {
+                        "Expand deck"
+                    })
+                    .help(if deck_row.expanded {
+                        "Click to collapse"
+                    } else {
+                        "Click to expand"
+                    })
                     .child(components::icon(
                         if deck_row.expanded {
                             &icons::DECK_CHEVRON_DOWN
@@ -896,6 +907,9 @@ impl State {
                         0.5,
                     ))
                     .cursor(rune::Cursor::Pointer)
+                    .role("button")
+                    .label("Deck actions")
+                    .help("Click to manage deck")
                     .child(
                         text("•••")
                             .font(text_style(11.0, 400.0).tracking(2.0))

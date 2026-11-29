@@ -144,7 +144,7 @@ pub(super) fn card_row(
                 .cursor(rune::Cursor::Pointer)
                 .role("button")
                 .label("Card actions")
-                .help("Card actions")
+                .help("Click to manage card")
                 .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                     let at = tx.press_point().map_or(
                         PointerPress {
