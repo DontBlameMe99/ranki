@@ -29,22 +29,6 @@ use widgets::{
     subsection, switch,
 };
 
-fn settings_scroll_style(
-    kit: &kit::Kit,
-    colors: Palette,
-) -> kit::ScrollBarStyle {
-    let track = parse_hex_color("#fcfcfc").unwrap_or(colors.surface0);
-    let thumb = parse_hex_color("#8b8b8b").unwrap_or(colors.surface1);
-    kit::ScrollBarStyle::from_kit(kit)
-        .track(track)
-        .track_hover(track)
-        .thumb(thumb)
-        .thumb_hover(thumb)
-        .width(9.0)
-        .hover_width(9.0)
-        .track_inset(16.0)
-        .always_visible()
-}
 impl State {
     #[expect(
         clippy::too_many_lines,
@@ -126,62 +110,43 @@ impl State {
         let answer_keys = answer_keys_card(state, colors, compact);
         let easy_days = easy_days_card(state, colors, compact);
 
-        col()
-            .w_full()
-            .h_full()
-            .child(kit::ScrollBar::scroll_bar_styled(
-                col()
-                    .key("settings-scroll")
-                    .w_full()
-                    .h_full()
-                    .min_h(0.0)
-                    .fill(colors.mantle)
-                    .scroll(rune::ScrollSpec::default())
-                    .child(
-                        col().w((state.width - 15.0).max(0.0)).child(
-                            col()
-                                .w_full()
-                                .max_w(760.0)
-                                .self_center()
-                                .px(if compact { 16.0 } else { 24.0 })
-                                .pt(if compact { 24.0 } else { 48.0 })
-                                .pb(if compact { 56.0 } else { 80.0 })
-                                .gap(24.0)
-                                .child(
-                                    text("Settings")
-                                        .role("heading")
-                                        .level(1)
-                                        .font(
-                                            TextStyle::new(28.0, 700.0)
-                                                .tracking(-0.28)
-                                                .lh(34.0),
-                                        )
-                                        .color(colors.text)
-                                        .mb(4.0),
+        kit::ScrollBar::scroll_bar_styled(
+            col()
+                .key("settings-scroll")
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .fill(colors.mantle)
+                .scroll(rune::ScrollSpec::default())
+                .child(
+                    col()
+                        .w_full()
+                        .max_w(760.0)
+                        .self_center()
+                        .px(if compact { 16.0 } else { 24.0 })
+                        .pt(if compact { 24.0 } else { 48.0 })
+                        .pb(if compact { 56.0 } else { 80.0 })
+                        .gap(24.0)
+                        .child(
+                            text("Settings")
+                                .role("heading")
+                                .level(1)
+                                .font(
+                                    TextStyle::new(28.0, 700.0)
+                                        .tracking(-0.28)
+                                        .lh(34.0),
                                 )
-                                .child(appearance)
-                                .child(study)
-                                .child(answer_keys)
-                                .child(easy_days)
-                                .child(sync::view(state, cx)),
-                        ),
-                    ),
-                settings_scroll_style(&kit, colors),
-            ))
-            .child(
-                text("▲")
-                    .font(TextStyle::new(8.0, 400.0))
-                    .color(parse_hex_color("#6f6f6f").unwrap_or(colors.subtext))
-                    .a11y_hidden()
-                    .absolute(state.width - 11.0, 6.0),
-            )
-            .child(
-                text("▼")
-                    .font(TextStyle::new(8.0, 400.0))
-                    .color(parse_hex_color("#6f6f6f").unwrap_or(colors.subtext))
-                    .a11y_hidden()
-                    .absolute(state.width - 11.0, state.height - 12.0),
-            )
+                                .color(colors.text)
+                                .mb(4.0),
+                        )
+                        .child(appearance)
+                        .child(study)
+                        .child(answer_keys)
+                        .child(easy_days)
+                        .child(sync::view(state, cx)),
+                ),
+            kit::ScrollBarStyle::from_kit(&kit),
+        )
     }
 }
 
@@ -343,7 +308,7 @@ fn study_card(state: &AppState, colors: Palette, compact: bool) -> El {
 )]
 fn answer_keys_card(state: &AppState, colors: Palette, compact: bool) -> El {
     let mut keys = if compact {
-        col().w(285.77).equal_columns(2)
+        col().w_full().equal_columns(2)
     } else {
         col().w_full().equal_columns(4)
     };
@@ -565,7 +530,7 @@ fn easy_days_card(state: &AppState, colors: Palette, compact: bool) -> El {
             ),
             kit::ScrollBar::scroll_bar_styled(
                 row().w_full().scroll_x().pb(4.0).child(table),
-                settings_scroll_style(&kit, colors).horizontal(),
+                kit::ScrollBarStyle::from_kit(&kit).horizontal(),
             ),
         ],
     )
@@ -808,7 +773,7 @@ mod tests {
         let mut previous_bottom = None;
         for (key, y, height) in cards {
             let card = by_key(&rt, key);
-            near(card.rect[0], 276.5, key);
+            near(card.rect[0], 284.0, key);
             near(card.rect[1], y, key);
             near(card.rect[2], 712.0, key);
             near(card.rect[3], height, key);
@@ -900,14 +865,14 @@ mod tests {
         let rt = settings_runtime((390.0, 844.0))?;
         let appearance = by_key(&rt, "settings-appearance");
         near(appearance.rect[0], 16.0, "phone card x");
-        near(appearance.rect[2], 343.0, "phone card width");
+        near(appearance.rect[2], 358.0, "phone card width");
         near(appearance.rect[3], 349.84, "phone appearance height");
 
         let first = by_key(&rt, "study-answer-0");
         let second = by_key(&rt, "study-answer-1");
         near(first.rect[0], 45.0, "phone answer column 1");
-        near(second.rect[0], 193.5, "phone answer column 2");
-        near(first.rect[2], 136.5, "phone answer width");
+        near(second.rect[0], 201.0, "phone answer column 2");
+        near(first.rect[2], 144.0, "phone answer width");
         near(first.rect[3], 56.0, "phone answer height");
 
         let theme = by_key(&rt, "appearance-theme");
