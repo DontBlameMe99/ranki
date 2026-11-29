@@ -464,10 +464,11 @@ pub fn render_preview(
             ..Rendered::default()
         };
     };
-    let (text, _, _) =
+    let (text, runs, _) =
         content(&rendered_source, model.is_cloze(), ordinal, side, None);
     Rendered {
         text,
+        runs,
         media: media_refs(&rendered_source),
         side,
         ..Rendered::default()
@@ -1560,6 +1561,28 @@ mod tests {
                 assert_eq!(preview.text, full.text, "{name} {side:?} text");
                 assert_eq!(preview.media, full.media, "{name} {side:?} media");
             }
+        }
+    }
+
+    #[test]
+    fn preview_runs_keep_colored_markup() {
+        let model = model(&["Front"], "{{Front}}", "{{Front}}", false);
+        let fields = ["<span style=\"color:#ff0000\">Red</span> tail"];
+        for side in [Side::Question, Side::Answer] {
+            let full = render(
+                &mut Cache::new(),
+                &model,
+                &note(&fields),
+                &card(0),
+                side,
+                Path::new(""),
+            );
+            let preview = render_preview(&model, &note(&fields), 0, side);
+            assert_eq!(preview.runs, full.runs, "{side:?} runs");
+            assert!(
+                preview.runs.iter().any(|run| run.foreground.is_some()),
+                "{side:?} must keep the foreground color"
+            );
         }
     }
 
