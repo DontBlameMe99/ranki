@@ -1068,6 +1068,110 @@ fn deck_count_cells_track_due_state() -> Result<(), String> {
     Ok(())
 }
 
+fn decks_fixture_with_long_nested_deck() -> Result<Fixture, String> {
+    let mut f = decks_fixture()?;
+    let long_deck =
+        f.rt.state
+            .store
+            .create_deck("Parent::this_is_a_very_long_nested_deck_name")
+            .map_err(|error| error.to_string())?;
+    let mut card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    card.deck_id = long_deck.id;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_secs()
+        .try_into()
+        .map_err(|_| "current time does not fit in i64")?;
+    f.rt.state
+        .store
+        .update_card(&card, now)
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| {
+        state.reload_collection();
+        decks::refresh(state);
+    });
+    Ok(f)
+}
+
+#[test]
+fn decks_phone_table_hides_queue_columns() -> Result<(), String> {
+    let mut f = decks_fixture_with_long_nested_deck()?;
+    let state = f.rt.state;
+    f.rt = runtime_at_size(state, (390.0, 844.0));
+    f.rt.frame(0.05);
+
+    let table = by_key(&f.rt, "decks-table");
+    let _ = text_in(&f.rt, "DECK", &table);
+    let header_texts: Vec<String> =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| {
+                !element.exiting
+                    && contains(table.rect, element.rect)
+                    && element.role == "text"
+            })
+            .filter_map(|element| element.text)
+            .collect();
+    for label in ["NEW", "LEARNING", "REVIEW"] {
+        assert!(
+            !header_texts.iter().any(|text| text == label),
+            "compact table shows {label} header"
+        );
+    }
+
+    for row in f.rt.elements().into_iter().filter(|element| {
+        !element.exiting
+            && element
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("deck-row-"))
+    }) {
+        let texts: Vec<String> =
+            f.rt.elements()
+                .into_iter()
+                .filter(|element| {
+                    !element.exiting
+                        && contains(row.rect, element.rect)
+                        && element.role == "text"
+                })
+                .filter_map(|element| element.text)
+                .collect();
+        assert!(
+            !texts.iter().any(|text| text == "0" || text == "1"),
+            "compact card row {:?} shows queue counts: {texts:?}",
+            row.key
+        );
+    }
+    let study = by_key(
+        &f.rt,
+        "decks-study-Parent::this_is_a_very_long_nested_deck_name",
+    );
+    let name =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element.role == "text"
+                    && element.text.as_deref().is_some_and(|text| {
+                        text.starts_with("this_is_a_very_long")
+                    })
+            })
+            .ok_or("no long nested deck label")?;
+    assert!(
+        name.rect[0] + name.rect[2] <= study.rect[0] + 1.0,
+        "long nested name ends at {}, study starts at {}",
+        name.rect[0] + name.rect[2],
+        study.rect[0]
+    );
+    Ok(())
+}
+
 fn progress_is_moving(
     setting: Option<bool>,
     system: bool,
