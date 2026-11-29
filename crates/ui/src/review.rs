@@ -692,7 +692,8 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
 /// Reverses the last grade and restores the card that was on the stage.
 #[expect(
     clippy::excessive_nesting,
-    reason = "undo restores the previous stage and queue in one step"
+    clippy::too_many_lines,
+    reason = "undo restores the previous stage, queue, and store session in one step"
 )]
 pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
     if state.view != View::Review {
