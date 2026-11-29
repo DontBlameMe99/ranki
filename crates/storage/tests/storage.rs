@@ -5,6 +5,8 @@ use std::env;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::mpsc;
+use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 use std::time::SystemTime;
@@ -30,6 +32,7 @@ use ranki_model::Rating;
 use ranki_model::RevLog;
 use ranki_model::RevLogKind;
 use ranki_model::ReviewDecision;
+use ranki_model::StockModelKind;
 use ranki_model::Store;
 use ranki_model::StoreError;
 use ranki_model::UndoReviewContext;
@@ -4676,4 +4679,245 @@ fn filtered_cards_use_home_deck_fsrs_preset() {
     assert_eq!(scheduler.params(), &home_params);
     assert_ne!(scheduler.params(), &filtered_params);
     assert_eq!(scheduler.preset().maximum_interval, 42);
+}
+
+fn wal_ready(path: &Path) {
+    let connection = Connection::open(path).expect("wal setup");
+    connection
+        .pragma_update(None, "journal_mode", "wal")
+        .expect("wal mode");
+}
+
+fn anki_exclusive_open(path: &Path) -> rusqlite::Result<()> {
+    let connection = Connection::open(path)?;
+    connection.busy_timeout(Duration::ZERO)?;
+    connection.pragma_update(None, "locking_mode", "exclusive")?;
+    connection.pragma_update(None, "journal_mode", "wal")?;
+    Ok(())
+}
+
+fn wait_for_anki_exclusive(path: &Path) {
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(5))
+        .expect("deadline");
+    loop {
+        if anki_exclusive_open(path).is_ok() {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Anki never regained exclusive access"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn reopening_session_holds_one_connection_until_it_ends() {
+    let (_directory, path) = fixture();
+    wal_ready(&path);
+    let store = ReopeningCollection::new(&path);
+
+    store.begin_session().expect("session");
+    assert!(anki_exclusive_open(&path).is_err());
+    store.begin_session().expect("idempotent session");
+    assert!(anki_exclusive_open(&path).is_err());
+
+    store.end_session();
+    wait_for_anki_exclusive(&path);
+}
+
+#[test]
+fn reopening_session_routes_reads_writes_and_modified_stamp() {
+    let (_directory, path) = fixture();
+    let mut store = ReopeningCollection::new(&path);
+    store.begin_session().expect("session");
+    let before = store.collection_modified().expect("stamp before");
+
+    let deck = store.create_deck("Session deck").expect("create deck");
+    assert!(
+        store
+            .decks()
+            .expect("decks")
+            .iter()
+            .any(|stored| stored.name == deck.name)
+    );
+    let ids = store
+        .add_note(&note(&["session front", "back"], &["session"]))
+        .expect("add note");
+    let card = store.card(ids[0]).expect("card").expect("exists");
+    let saved = store.note(card.note_id).expect("note").expect("exists");
+    assert_eq!(saved.fields, ["session front", "back"]);
+    let after = store.collection_modified().expect("stamp after");
+    assert!(after >= before);
+
+    let external = Connection::open(&path).expect("external read");
+    let committed: i64 = external
+        .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("committed stamp");
+    assert_eq!(committed, after);
+    drop(external);
+    store.end_session();
+}
+
+#[test]
+fn session_modified_stamp_uses_the_held_connection() {
+    let (_directory, path) = fixture();
+    wal_ready(&path);
+    let store = ReopeningCollection::new(&path);
+    store.begin_session().expect("session");
+    let external = Connection::open(&path).expect("external lock");
+    external.busy_timeout(Duration::ZERO).expect("busy timeout");
+    external
+        .execute_batch("BEGIN EXCLUSIVE")
+        .expect("external write lock");
+
+    assert!(
+        store.collection_modified().is_ok(),
+        "session reads must use the held connection"
+    );
+    drop(external);
+    store.end_session();
+}
+
+#[test]
+fn end_session_releases_on_a_background_thread() {
+    let (_directory, path) = fixture();
+    wal_ready(&path);
+    let store = ReopeningCollection::new(&path);
+    store.begin_session().expect("session");
+
+    let lock_path = path.clone();
+    let (locked_tx, locked_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let locker = thread::spawn(move || {
+        let connection = Connection::open(&lock_path).expect("external lock");
+        connection
+            .busy_timeout(Duration::ZERO)
+            .expect("busy timeout");
+        connection
+            .execute_batch("BEGIN EXCLUSIVE")
+            .expect("write lock");
+        locked_tx.send(()).expect("lock held");
+        let _ = release_rx.recv_timeout(Duration::from_secs(2));
+        connection.execute_batch("COMMIT").expect("commit");
+    });
+    locked_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("lock ready");
+
+    let started = Instant::now();
+    store.end_session();
+    assert!(
+        started.elapsed() < Duration::from_millis(250),
+        "end_session waited for the checkpoint"
+    );
+
+    let _ = release_tx.send(());
+    locker.join().expect("lock released");
+    drop(store);
+    wait_for_anki_exclusive(&path);
+}
+
+#[test]
+fn dropping_store_joins_background_session_release() {
+    let (_directory, path) = fixture();
+    wal_ready(&path);
+    {
+        let store = ReopeningCollection::new(&path);
+        store.begin_session().expect("session");
+        store.end_session();
+    }
+    wait_for_anki_exclusive(&path);
+}
+
+#[test]
+fn a_new_session_can_start_while_an_old_one_is_closing() {
+    let (_directory, path) = fixture();
+    wal_ready(&path);
+    let mut store = ReopeningCollection::new(&path);
+    for _ in 0..4 {
+        store.begin_session().expect("session");
+        assert!(store.decks().is_ok());
+        store.end_session();
+    }
+    store.begin_session().expect("new session");
+    let deck = store.create_deck("After cycling").expect("write");
+    assert_eq!(deck.name, "After cycling");
+    store.end_session();
+    drop(store);
+    wait_for_anki_exclusive(&path);
+}
+
+#[test]
+fn reopening_cards_with_notes_batches_and_preserves_order() {
+    let (_directory, path) = fixture();
+    let mut collection = Collection::open(&path).expect("open");
+    let model = collection
+        .ensure_model(StockModelKind::BasicAndReversed)
+        .expect("two-card model");
+    let shared = collection
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: 1,
+            fields: vec![String::from("shared front"), String::from("back")],
+            tags: Vec::new(),
+        })
+        .expect("shared note");
+    let other = collection
+        .add_note(&note(&["other front", "back"], &[]))
+        .expect("other note");
+    let orphan = collection
+        .add_note(&note(&["orphan front", "back"], &[]))
+        .expect("orphan note");
+    assert_eq!(shared.len(), 2, "two-card note");
+    let shared_first = collection
+        .card(shared[0])
+        .expect("first card")
+        .expect("exists");
+    let shared_second = collection
+        .card(shared[1])
+        .expect("second card")
+        .expect("exists");
+    assert_eq!(shared_first.note_id, shared_second.note_id);
+    let other_card = collection
+        .card(other[0])
+        .expect("other card")
+        .expect("exists");
+    let orphan_card = collection
+        .card(orphan[0])
+        .expect("orphan card")
+        .expect("exists");
+    drop(collection);
+
+    let connection = Connection::open(&path).expect("write connection");
+    connection
+        .execute("DELETE FROM notes WHERE id = ?1", [orphan_card.note_id])
+        .expect("delete note");
+    drop(connection);
+
+    let store = ReopeningCollection::new(&path);
+    let missing = shared_first.id.saturating_add(100_000);
+    let loaded = store
+        .cards_with_notes(&[
+            other_card.id,
+            missing,
+            shared_second.id,
+            shared_first.id,
+            shared_first.id,
+            orphan_card.id,
+        ])
+        .expect("batch load");
+    assert_eq!(
+        loaded.iter().map(|(card, _)| card.id).collect::<Vec<_>>(),
+        [
+            other_card.id,
+            shared_second.id,
+            shared_first.id,
+            shared_first.id,
+        ]
+    );
+    for (_, note) in &loaded[1..] {
+        assert_eq!(note.id, shared_first.note_id);
+    }
 }

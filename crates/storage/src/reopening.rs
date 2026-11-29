@@ -3,10 +3,14 @@
 //! Anki opens its collection with an exclusive lock and WAL journaling. A
 //! connection held open by another process keeps a WAL read lock and makes
 //! Anki fail with `DBError: Anki already open, or media currently syncing`.
-//! [`ReopeningCollection`] opens the file for one store call at a time, so
-//! Anki can take the file while the store is idle.
+//! [`ReopeningCollection`] opens the file for one store call at a time by
+//! default, so Anki can take the file while the store is idle. A session keeps
+//! one connection for a burst of related calls and releases it in the
+//! background afterwards.
 
 use crate::Collection;
+use crate::records::card_from_row;
+use crate::records::note_from_row;
 use ranki_model::AddNoteOptions;
 use ranki_model::AnkiConfig;
 use ranki_model::AppliedReview;
@@ -34,15 +38,34 @@ use ranki_model::Timing;
 use ranki_model::UndoReviewContext;
 use rusqlite::Connection;
 use rusqlite::OpenFlags;
+use rusqlite::params_from_iter;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::collections::HashSet;
+use std::fmt;
 use std::path::Path;
 use std::path::PathBuf;
+use std::thread;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
-/// Store backed by a collection file, with no connection held between calls.
-#[derive(Debug)]
+/// Store backed by a collection file, with no connection held between calls
+/// unless a session is active.
 pub struct ReopeningCollection {
     path: PathBuf,
+    session: RefCell<Option<Collection>>,
+    closing: RefCell<Vec<JoinHandle<()>>>,
+}
+
+impl fmt::Debug for ReopeningCollection {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ReopeningCollection")
+            .field("path", &self.path)
+            .field("session", &self.session.borrow().is_some())
+            .field("closing", &self.closing.borrow().len())
+            .finish()
+    }
 }
 
 impl ReopeningCollection {
@@ -51,6 +74,40 @@ impl ReopeningCollection {
     pub fn new(path: &Path) -> Self {
         Self {
             path: path.to_path_buf(),
+            session: RefCell::new(None),
+            closing: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn release(collection: Collection) -> Option<JoinHandle<()>> {
+        thread::Builder::new()
+            .name(String::from("ranki-store-close"))
+            .spawn(move || drop(collection))
+            .ok()
+    }
+
+    fn release_in_background(&self, collection: Collection) {
+        if let Some(handle) = Self::release(collection) {
+            self.closing.borrow_mut().push(handle);
+        }
+    }
+
+    fn join_closing(&self) {
+        for handle in self.closing.borrow_mut().drain(..) {
+            let _ = handle.join();
+        }
+    }
+
+    fn open_session(&self) -> Result<Collection, StoreError> {
+        match Collection::open(&self.path) {
+            Ok(collection) => Ok(collection),
+            Err(error) => {
+                if self.closing.borrow().is_empty() {
+                    return Err(error);
+                }
+                self.join_closing();
+                Collection::open(&self.path)
+            }
         }
     }
 
@@ -60,6 +117,9 @@ impl ReopeningCollection {
         &self,
         call: impl FnOnce(&Collection) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
+        if let Some(collection) = self.session.borrow_mut().as_mut() {
+            return call(collection);
+        }
         let collection = Collection::open(&self.path)?;
         let result = call(&collection);
         drop(collection);
@@ -70,10 +130,22 @@ impl ReopeningCollection {
         &self,
         call: impl FnOnce(&mut Collection) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
+        if let Some(collection) = self.session.borrow_mut().as_mut() {
+            return call(collection);
+        }
         let mut collection = Collection::open(&self.path)?;
         let result = call(&mut collection);
         drop(collection);
         result
+    }
+}
+
+impl Drop for ReopeningCollection {
+    fn drop(&mut self) {
+        if let Some(collection) = self.session.get_mut().take() {
+            self.release_in_background(collection);
+        }
+        self.join_closing();
     }
 }
 
@@ -131,23 +203,72 @@ impl Store for ReopeningCollection {
         ids: &[Id],
     ) -> Result<Vec<CardWithNote>, StoreError> {
         self.read(|store| {
-            let mut notes: HashMap<Id, Option<Note>> = HashMap::new();
+            let unique_ids: HashSet<Id> = ids.iter().copied().collect();
+            if unique_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let placeholders = (1..=unique_ids.len())
+                .map(|_| "?")
+                .collect::<Vec<_>>()
+                .join(", ");
+            let card_sql = format!(
+                "SELECT id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, \
+                 left, odue, odid, flags, data FROM cards WHERE id IN ({placeholders})"
+            );
+            let mut cards = HashMap::with_capacity(unique_ids.len());
+            {
+                let mut statement =
+                    store.conn.prepare(&card_sql).map_err(crate::backend)?;
+                let rows = statement
+                    .query_map(
+                        params_from_iter(unique_ids.iter().copied()),
+                        card_from_row,
+                    )
+                    .map_err(crate::backend)?;
+                for row in rows {
+                    let card = row.map_err(crate::backend)?;
+                    let _ = cards.insert(card.id, card);
+                }
+            }
+            if cards.is_empty() {
+                return Ok(Vec::new());
+            }
+
+            let note_ids: HashSet<Id> =
+                cards.values().map(|card| card.note_id).collect();
+            let placeholders = (1..=note_ids.len())
+                .map(|_| "?")
+                .collect::<Vec<_>>()
+                .join(", ");
+            let note_sql = format!(
+                "SELECT id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data \
+                 FROM notes WHERE id IN ({placeholders})"
+            );
+            let mut notes = HashMap::with_capacity(note_ids.len());
+            {
+                let mut statement =
+                    store.conn.prepare(&note_sql).map_err(crate::backend)?;
+                let rows = statement
+                    .query_map(
+                        params_from_iter(note_ids.iter().copied()),
+                        note_from_row,
+                    )
+                    .map_err(crate::backend)?;
+                for row in rows {
+                    let note = row.map_err(crate::backend)?;
+                    let _ = notes.insert(note.id, note);
+                }
+            }
+
             let mut loaded = Vec::with_capacity(ids.len());
             for id in ids {
-                let Some(card) = Store::card(store, *id)? else {
+                let Some(card) = cards.get(id) else {
                     continue;
                 };
-                let cached_note = if let Some(note) = notes.get(&card.note_id) {
-                    note.clone()
-                } else {
-                    let stored_note = Store::note(store, card.note_id)?;
-                    let _ = notes.insert(card.note_id, stored_note.clone());
-                    stored_note
-                };
-                let Some(note) = cached_note else {
+                let Some(note) = notes.get(&card.note_id) else {
                     continue;
                 };
-                loaded.push((card, note));
+                loaded.push((card.clone(), note.clone()));
             }
             Ok(loaded)
         })
@@ -181,13 +302,32 @@ impl Store for ReopeningCollection {
             -> Result<bool, StoreError>;
     }
 
-    /// Reads the stamp with a fail-fast connection so the one-second UI poll
-    /// cannot wait on Anki's exclusive lock.
+    fn begin_session(&self) -> Result<(), StoreError> {
+        if self.session.borrow().is_some() {
+            return Ok(());
+        }
+        let collection = self.open_session()?;
+        let _ = self.session.borrow_mut().replace(collection);
+        Ok(())
+    }
+
+    fn end_session(&self) {
+        if let Some(collection) = self.session.borrow_mut().take() {
+            self.release_in_background(collection);
+        }
+    }
+
+    /// Reads the stamp through the session connection when one is active.
+    /// Without a session, a fail-fast read keeps the one-second UI poll from
+    /// waiting on Anki's exclusive lock.
     ///
     /// # Errors
     ///
     /// Returns an error when the collection cannot be read.
     fn collection_modified(&self) -> Result<i64, StoreError> {
+        if let Some(collection) = self.session.borrow_mut().as_mut() {
+            return collection.collection_modified();
+        }
         let connection = Connection::open_with_flags(
             &self.path,
             OpenFlags::SQLITE_OPEN_READ_ONLY,
