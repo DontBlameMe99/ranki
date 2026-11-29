@@ -561,37 +561,6 @@ fn returning_to_a_fresh_decks_screen_keeps_its_counts() -> Result<(), String> {
     Ok(())
 }
 
-#[test]
-#[ignore = "manual timing probe for a 100k-card collection"]
-fn deck_refresh_timing_on_a_large_collection() -> Result<(), String> {
-    let (_dir, store, _, _) = create_collection(100_000)?;
-    let mut state = State::launch(Launch {
-        store: Box::new(store),
-        options: Options::default(),
-        save_settings: no_save(),
-        sync_at_startup: false,
-        startup_sync_result: Arc::new(Mutex::new(None)),
-    });
-
-    let mut refresh_ms = 0.0;
-    for _ in 0..5 {
-        let start = Instant::now();
-        decks::refresh(&mut state);
-        refresh_ms += start.elapsed().as_secs_f64() * 1000.0;
-    }
-    let start = Instant::now();
-    for _ in 0..5 {
-        state.decks_ui.mark_stale();
-    }
-    let invalidate = start.elapsed();
-
-    println!(
-        "100k cards: refresh {:.2} ms/call, invalidate {:.4} ms/call",
-        refresh_ms / 5.0,
-        invalidate.as_secs_f64() * 200.0
-    );
-    Ok(())
-}
 
 #[test]
 fn space_and_enter_reveal_and_number_keys_grade_cards() -> Result<(), String> {
