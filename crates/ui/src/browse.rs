@@ -52,9 +52,8 @@ const DEBOUNCE: f64 = 0.120;
 const INITIAL_ROWS: usize = 64;
 /// Minimum table width needed for the desktop row columns and card indent.
 const MIN_WIDE_TABLE_WIDTH: f32 = 420.0;
-/// Follow-up wakes after a query starts. `tick` has no `Tx`, so these keep the
-/// window polling until the worker publishes its result.
-const RESULT_POLL_DELAYS: [f64; 3] = [0.06, 0.2, 0.6];
+/// How often a visible Browse screen asks to be woken while a query is in flight.
+const IN_FLIGHT_POLL_SECONDS: f64 = 0.05;
 
 pub type BrowseResult = Result<Vec<BrowseCard>, String>;
 
@@ -112,28 +111,30 @@ pub fn refresh(state: &mut AppState) {
     state.browse.search.focused = true;
 }
 
-/// Called from the app's poll loop. Commits a finished worker result and
-/// dispatches one query once its debounce expires.
-pub fn tick(state: &mut AppState, now: f64) -> bool {
-    let changed = poll(state);
+/// Called from the app's poll loop. Commits a finished worker result, dispatches
+/// one query once its debounce expires, and keeps asking for wakes while that
+/// query is in flight.
+pub fn tick(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if state.view != View::Browse {
-        return changed;
+        return false;
     }
-    if state.browse.query_due.is_some_and(|due| now < due) {
-        return changed;
-    }
-    state.browse.query_due = None;
-    let needs_query = state.browse.query.as_deref()
-        != Some(state.browse.search.text.as_str())
-        || state.browse.modified != Some(state.collection_modified);
-    if !needs_query {
-        return changed;
+    let mut changed = poll(state);
+    if state.browse.query_due.is_none_or(|due| now >= due) {
+        state.browse.query_due = None;
+        let needs_query = state.browse.query.as_deref()
+            != Some(state.browse.search.text.as_str())
+            || state.browse.modified != Some(state.collection_modified);
+        if needs_query
+            && state.browse.in_flight != Some(state.browse.generation)
+        {
+            dispatch_query(state);
+            changed = true;
+        }
     }
     if state.browse.in_flight == Some(state.browse.generation) {
-        return changed;
+        tx.wake_at(now + IN_FLIGHT_POLL_SECONDS);
     }
-    dispatch_query(state);
-    true
+    changed
 }
 
 fn schedule_refresh(state: &mut AppState, tx: &mut Tx) {
@@ -144,9 +145,6 @@ fn schedule_refresh(state: &mut AppState, tx: &mut Tx) {
     state.browse.loading = true;
     state.browse.error = None;
     tx.wake_at(due);
-    for delay in RESULT_POLL_DELAYS {
-        tx.wake_at(due + delay);
-    }
 }
 
 fn refresh_browse(state: &mut AppState) {

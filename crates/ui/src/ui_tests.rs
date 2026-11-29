@@ -1237,8 +1237,8 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
     let mut hits = f.rt.state.browse.hits.len();
     for _ in 0..40 {
         let now = f.rt.state.clock + 0.05;
-        f.rt.update(|state, _| {
-            browse::tick(state, now);
+        f.rt.update(|state, tx| {
+            browse::tick(state, now, tx);
         });
         f.rt.frame(0.05);
         hits = f.rt.state.browse.hits.len();
@@ -1279,8 +1279,8 @@ fn browse_async_tick_commits_a_worker_result() -> Result<(), String> {
         },
     );
     let now = f.rt.state.clock;
-    f.rt.update(|state, _| {
-        browse::tick(state, now);
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
     });
     assert_eq!(f.rt.state.browse.hits.len(), 1);
     assert_eq!(f.rt.state.browse.selected, Some(card_id));
@@ -1319,8 +1319,8 @@ fn browse_async_tick_drops_a_stale_generation() -> Result<(), String> {
         },
     );
     let now = f.rt.state.clock;
-    f.rt.update(|state, _| {
-        browse::tick(state, now);
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
     });
     assert_eq!(
         f.rt.state.browse.hits.len(),
@@ -1338,8 +1338,8 @@ fn browse_async_tick_drops_a_stale_generation() -> Result<(), String> {
             result: Ok(matches),
         },
     );
-    f.rt.update(|state, _| {
-        browse::tick(state, now);
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
     });
     assert_eq!(f.rt.state.browse.hits.len(), 1);
     assert!(!f.rt.state.browse.loading);
@@ -1368,8 +1368,8 @@ fn browse_async_tick_reports_a_worker_query_error() -> Result<(), String> {
         },
     );
     let now = f.rt.state.clock;
-    f.rt.update(|state, _| {
-        browse::tick(state, now);
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
     });
     assert_eq!(
         f.rt.state.browse.error.as_deref(),
@@ -1397,8 +1397,8 @@ fn browse_async_tick_dispatches_once_and_not_outside_browse()
         state.browse.search = rune::TextEdit::new("Question 1");
     });
     let now = f.rt.state.clock + 1.0;
-    f.rt.update(|state, _| {
-        assert!(!browse::tick(state, now));
+    f.rt.update(|state, tx| {
+        assert!(!browse::tick(state, now, tx));
     });
     assert_eq!(f.rt.state.browse.dispatches, before, "no query off-screen");
 
@@ -1411,13 +1411,89 @@ fn browse_async_tick_dispatches_once_and_not_outside_browse()
     f.rt.update(|state, _| {
         state.browse.search = rune::TextEdit::new("Question 0");
     });
-    f.rt.update(|state, _| {
-        browse::tick(state, now);
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
     });
-    f.rt.update(|state, _| {
-        browse::tick(state, now);
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
     });
     assert_eq!(f.rt.state.browse.dispatches, before + 1);
+    Ok(())
+}
+#[test]
+fn browse_hidden_screen_does_not_commit_worker_result() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let original = f.rt.state.browse.hits.len();
+    f.rt.update(|state, tx| dispatch(state, UiAction::ClearBrowseSearch, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    let modified = f.rt.state.collection_modified;
+    let matches =
+        f.rt.state
+            .store
+            .browse_cards("Question 1")
+            .map_err(|error| error.to_string())?;
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation,
+            query: String::from("Question 1"),
+            modified,
+            result: Ok(matches),
+        },
+    );
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    let now = f.rt.state.clock + 1.0;
+    f.rt.update(|state, tx| {
+        assert!(!browse::tick(state, now, tx));
+    });
+    assert_eq!(
+        f.rt.state.browse.hits.len(),
+        original,
+        "a hidden screen does not commit the result"
+    );
+    assert!(f.rt.state.browse.loading, "the result stays pending");
+    Ok(())
+}
+
+#[test]
+fn browse_in_flight_query_keeps_requesting_wakes() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    f.rt.frame(0.0);
+    assert_eq!(f.rt.state.browse.dispatches, 1);
+    let first =
+        f.rt.wake_deadline()
+            .expect("a dispatched query arms a wake");
+
+    f.rt.update(|state, _| {
+        browse::queue_result(
+            state,
+            QueryResult {
+                generation: generation.wrapping_add(1),
+                query: String::from("Question 1"),
+                modified: state.collection_modified,
+                result: Ok(Vec::new()),
+            },
+        );
+    });
+    f.rt.frame(0.5);
+    assert_eq!(f.rt.state.browse.dispatches, 1, "no duplicate dispatch");
+    let next = f.rt.wake_deadline().expect("in-flight query keeps waking");
+    assert!(next > first, "wake re-armed: {first} -> {next}");
+    assert!(
+        next <= f.rt.state.clock + 0.1,
+        "wake follows the current poll: {next}"
+    );
     Ok(())
 }
 #[test]

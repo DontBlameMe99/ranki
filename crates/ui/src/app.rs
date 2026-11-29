@@ -1077,7 +1077,7 @@ fn poll_toast_expiry(state: &mut State, now: f64, tx: &mut Tx) -> bool {
 fn poll_subsystems(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     changed |= state.view == View::Review && review::tick(state, now);
-    changed |= browse::tick(state, now);
+    changed |= browse::tick(state, now, tx);
     changed |= sync::poll(state, now, tx);
     changed |= decks::poll(state);
     changed |= statistics::poll_with_tx(state, tx);
