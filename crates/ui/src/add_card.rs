@@ -13,7 +13,7 @@ use ranki_model::{
     occlusion::{MaskShape, NormalizedRect, OcclusionMask},
 };
 use rune::{Cx, El, KeyEvent, TextCase, TextEdit, Tx, col, el, row, text};
-use rune_kit as kit;
+use rune_kit::{self as kit, ScrollBar, ScrollBarStyle};
 
 use crate::{
     app::{State as AppState, ToastKind, UiAction, View},
@@ -161,6 +161,11 @@ impl State {
             .w_full()
             .max_w(s::PAGE_MAX_WIDTH)
             .gap(s::PAGE_GAP)
+            .pb(if mobile {
+                s::NARROW_BOTTOM
+            } else {
+                s::PAGE_BOTTOM
+            })
             .child(header);
         if let Some(error) = add.errors.get("deck") {
             page = page.child(validation(error, colors));
@@ -271,17 +276,13 @@ impl State {
             .scroll(rune::ScrollSpec::default())
             .px(if mobile { s::NARROW_X } else { s::PAGE_X })
             .pt(if mobile { s::NARROW_TOP } else { s::PAGE_TOP })
-            .pb(if mobile {
-                s::NARROW_BOTTOM
-            } else {
-                s::PAGE_BOTTOM
-            })
             .on_key_preview(
                 |s: &mut AppState, event: &KeyEvent, tx: &mut Tx| {
                     add_shortcuts(s, event, tx)
                 },
             )
             .child(page.child(footer(state, style, colors, add.edit.is_some())))
+            .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
     }
 
     /// Deck picker and color picker surfaces.
