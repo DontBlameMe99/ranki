@@ -449,16 +449,14 @@ fn model_field_names(
         .ok_or_else(|| format!("model not found: {requested}"))?;
     Ok(json!(model.fields))
 }
+struct NoteRequest<'a> {
+    note: &'a Value,
+    deck_name: &'a str,
+    model_name: &'a str,
+    fields: &'a Map<String, Value>,
+}
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "addNote validates fields and coordinates staged media with the store"
-)]
-fn add_note(
-    store: &mut Collection,
-    media_dir: &Path,
-    params: &Value,
-) -> Result<Value, RpcError> {
+fn parse_note_request(params: &Value) -> Result<NoteRequest<'_>, RpcError> {
     let note = member(params, "note")?;
     let deck_name = member(note, "deckName")?
         .as_str()
@@ -469,6 +467,42 @@ fn add_note(
     let fields = member(note, "fields")?
         .as_object()
         .ok_or("invalid parameter: fields")?;
+    Ok(NoteRequest {
+        note,
+        deck_name,
+        model_name,
+        fields,
+    })
+}
+
+fn ordered_fields(
+    fields: &Map<String, Value>,
+    field_names: &[String],
+) -> Vec<String> {
+    field_names
+        .iter()
+        .map(|name| {
+            fields
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .and_then(|(_, value)| value.as_str())
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
+fn add_note(
+    store: &mut Collection,
+    media_dir: &Path,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let NoteRequest {
+        note,
+        deck_name,
+        model_name,
+        fields,
+    } = parse_note_request(params)?;
 
     let decks = store.deck_list()?;
     let models = store.models()?;
@@ -486,18 +520,7 @@ fn add_note(
             return Err(format!("unknown field: {key}").into());
         }
     }
-    let mut ordered: Vec<String> = model
-        .fields
-        .iter()
-        .map(|name| {
-            fields
-                .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case(name))
-                .and_then(|(_, value)| value.as_str())
-                .unwrap_or_default()
-                .to_owned()
-        })
-        .collect();
+    let mut ordered = ordered_fields(fields, &model.fields);
     let options = note_options(note, &decks, deck.id)?;
     let media = prepare_media(note, &model.fields)?;
     apply_media(&media, &mut ordered);
@@ -544,6 +567,18 @@ fn add_note(
     Ok(note_id.map_or(Value::Null, |id| json!(id)))
 }
 
+fn bool_option(
+    object: &Map<String, Value>,
+    key: &str,
+    invalid: &str,
+) -> Result<Option<bool>, RpcError> {
+    match object.get(key) {
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        Some(_) => Err(invalid.into()),
+        None => Ok(None),
+    }
+}
+
 fn note_options(
     note: &Value,
     decks: &[Deck],
@@ -553,15 +588,12 @@ fn note_options(
         return Ok(AddNoteOptions::default());
     };
     let object = options.as_object().ok_or("invalid parameter: options")?;
-    let allow_duplicate = match object.get("allowDuplicate") {
-        Some(Value::Bool(value)) => *value,
-        Some(_) => {
-            return Err(
-                "option parameter \"allowDuplicate\" must be boolean".into()
-            );
-        }
-        None => false,
-    };
+    let allow_duplicate = bool_option(
+        object,
+        "allowDuplicate",
+        "option parameter \"allowDuplicate\" must be boolean",
+    )?
+    .unwrap_or(false);
     let mut duplicate_scope = DuplicateScope::new_collection();
     if object
         .get("duplicateScope")
@@ -589,27 +621,19 @@ fn note_options(
                 );
             }
         }
-        match scoped_options.get("checkChildren") {
-            Some(Value::Bool(value)) => duplicate_scope.check_children = *value,
-            Some(_) => {
-                return Err(
-                    "option parameter \"duplicateScopeOptions.checkChildren\" must be boolean"
-                        .into(),
-                );
-            }
-            None => {}
+        if let Some(value) = bool_option(
+            scoped_options,
+            "checkChildren",
+            "option parameter \"duplicateScopeOptions.checkChildren\" must be boolean",
+        )? {
+            duplicate_scope.check_children = value;
         }
-        match scoped_options.get("checkAllModels") {
-            Some(Value::Bool(value)) => {
-                duplicate_scope.check_all_models = *value;
-            }
-            Some(_) => {
-                return Err(
-                    "option parameter \"duplicateScopeOptions.checkAllModels\" must be boolean"
-                        .into(),
-                );
-            }
-            None => {}
+        if let Some(value) = bool_option(
+            scoped_options,
+            "checkAllModels",
+            "option parameter \"duplicateScopeOptions.checkAllModels\" must be boolean",
+        )? {
+            duplicate_scope.check_all_models = value;
         }
     }
     Ok(AddNoteOptions {
@@ -623,6 +647,23 @@ struct MediaAttachment {
     bytes: Vec<u8>,
     marker: String,
     field_indices: Vec<usize>,
+}
+
+fn field_indices(
+    targets: &[Value],
+    field_names: &[String],
+) -> Result<Vec<usize>, RpcError> {
+    let mut indices = Vec::new();
+    for target in targets {
+        let name = target.as_str().ok_or("invalid parameter: media field")?;
+        if let Some(index) = field_names
+            .iter()
+            .position(|field| field.eq_ignore_ascii_case(name))
+        {
+            indices.push(index);
+        }
+    }
+    Ok(indices)
 }
 
 #[expect(
@@ -674,17 +715,7 @@ fn prepare_media(
             } else {
                 format!("[sound:{safe_filename}]")
             };
-            let mut field_indices = Vec::new();
-            for target in targets {
-                let name =
-                    target.as_str().ok_or("invalid parameter: media field")?;
-                if let Some(index) = field_names
-                    .iter()
-                    .position(|field| field.eq_ignore_ascii_case(name))
-                {
-                    field_indices.push(index);
-                }
-            }
+            let field_indices = field_indices(targets, field_names)?;
             attachments.push(MediaAttachment {
                 filename: safe_filename,
                 bytes,
@@ -1921,6 +1952,24 @@ mod tests {
         );
         assert!(!dir.path().join("collection.media").exists());
         assert_eq!(store.find_cards("").unwrap(), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn duplicate_scope_options_read_nested_boolean_flags() {
+        let note = json!({
+            "options": {
+                "checkChildren": "ignored",
+                "checkAllModels": 3,
+                "duplicateScopeOptions": {
+                    "checkChildren": true,
+                    "checkAllModels": true
+                }
+            }
+        });
+
+        let options = super::note_options(&note, &[], 1).unwrap();
+        assert!(options.duplicate_scope.check_children);
+        assert!(options.duplicate_scope.check_all_models);
     }
 
     #[test]

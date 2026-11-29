@@ -116,6 +116,14 @@ pub const SEARCH_SYNTAX: &str = "deck:, tag:, note:, is:new/learn/review/due/sus
 const HOME_DECK_SQL: &str = "CASE WHEN c.odid != 0 THEN c.odid ELSE c.did END";
 const TRUE_DUE_SQL: &str = "CASE WHEN c.odid != 0 THEN c.odue ELSE c.due END";
 
+pub(crate) const fn home_deck(deck_id: Id, original_deck_id: Id) -> Id {
+    if original_deck_id == 0 {
+        deck_id
+    } else {
+        original_deck_id
+    }
+}
+
 /// An Anki collection backed by a SQLite file.
 pub struct Collection {
     conn: Connection,
@@ -731,14 +739,7 @@ params![stamp.modified, stamp.scm, json],
     ) -> Result<AppliedReview, StoreError> {
         let today = self.timing(anki::now_secs()?)?.days_elapsed;
         let transaction = self.conn.transaction().map_err(backend)?;
-        let current: Option<(i64, i32)> = transaction
-            .query_row(
-                "SELECT mod, usn FROM cards WHERE id = ?1",
-                [decision.card.id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(backend)?;
+        let current = card_revision(&transaction, decision.card.id)?;
         if current != Some((decision.expected_modified, decision.expected_usn))
         {
             return Err(invalid("card changed since it was loaded"));
@@ -788,34 +789,7 @@ params![stamp.modified, stamp.scm, json],
                 params![revlog_id, before.id],
             )
             .map_err(backend)?;
-        let updated = transaction
-            .execute(
-                "UPDATE cards SET did = ?1, mod = ?2, usn = ?3, type = ?4, queue = ?5, due = ?6, \
-                 ivl = ?7, factor = ?8, reps = ?9, lapses = ?10, left = ?11, odue = ?12, odid = \
-                 ?13, flags = ?14, data = ?15 WHERE id = ?16",
-                params![
-                    before.deck_id,
-                    before.modified,
-                    usn,
-                    before.card_type.code(),
-                    before.queue.code(),
-                    before.due,
-                    before.interval,
-                    before.factor,
-                    before.reps,
-                    before.lapses,
-                    before.left,
-                    before.original_due,
-                    before.original_deck_id,
-                    before.flags,
-                    before.data,
-                    before.id,
-                ],
-            )
-            .map_err(backend)?;
-        if updated == 0 {
-            return Err(StoreError::NotFound(format!("card {}", before.id)));
-        }
+        write_card_row(&transaction, before, before.modified, usn)?;
         let mut statement = transaction
             .prepare(
                 "SELECT id, type, due FROM cards WHERE nid = ?1 AND queue = -2 AND id != ?2 AND mod = ?3",
@@ -850,11 +824,7 @@ params![stamp.modified, stamp.scm, json],
                 )
                 .map_err(backend)?;
         }
-        let home = if before.original_deck_id == 0 {
-            before.deck_id
-        } else {
-            before.original_deck_id
-        };
+        let home = home_deck(before.deck_id, before.original_deck_id);
         let (new_delta, review_delta) = match before.queue {
             CardQueue::New => (-1_i64, 0_i64),
             CardQueue::Review | CardQueue::DayLearning => (0, -1),
@@ -1257,10 +1227,6 @@ impl Store for Collection {
         (&*self).write_preset(preset)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one transaction creates the whole deck hierarchy"
-    )]
     fn create_deck(&mut self, name: &str) -> Result<Deck, StoreError> {
         let requested = validate_deck_name(name)?;
         let decks = self.deck_list()?;
@@ -1318,23 +1284,15 @@ impl Store for Collection {
             }
             created.push((id, deck_name.clone()));
         }
-        if modern {
-            transaction
-                .execute(
-                    "UPDATE col SET mod = ?1, scm = ?2 WHERE id = 1",
-                    params![stamp.modified, stamp.scm],
-                )
-                .map_err(backend)?;
+        let decks_json = if modern {
+            None
         } else {
-            let decks_json = serde_json::to_string(&json_decks)
-                .map_err(|error| invalid(error.to_string()))?;
-            transaction
-                .execute(
-                    "UPDATE col SET mod = ?1, scm = ?2, decks = ?3 WHERE id = 1",
-                    params![stamp.modified, stamp.scm, decks_json],
-                )
-                .map_err(backend)?;
-        }
+            Some(
+                serde_json::to_string(&json_decks)
+                    .map_err(|error| invalid(error.to_string()))?,
+            )
+        };
+        write_col_metadata(&transaction, &stamp, decks_json.as_deref())?;
         transaction.commit().map_err(backend)?;
         let (id, name) = created.pop().ok_or_else(|| {
             StoreError::InvalidData("deck hierarchy already exists".into())
@@ -1712,46 +1670,12 @@ impl Store for Collection {
         now_secs: i64,
     ) -> Result<(), StoreError> {
         let transaction = self.conn.transaction().map_err(backend)?;
-        let current: Option<(i64, i32)> = transaction
-            .query_row(
-                "SELECT mod, usn FROM cards WHERE id = ?1",
-                [card.id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(backend)?;
+        let current = card_revision(&transaction, card.id)?;
         if current != Some((card.modified, card.usn)) {
             return Err(invalid("card changed since it was loaded"));
         }
         let usn = update_col(&transaction, false)?;
-        let updated = transaction
-            .execute(
-                "UPDATE cards SET did = ?1, mod = ?2, usn = ?3, type = ?4, queue = ?5, due = ?6, \
-                 ivl = ?7, factor = ?8, reps = ?9, lapses = ?10, left = ?11, odue = ?12, odid = \
-                 ?13, flags = ?14, data = ?15 WHERE id = ?16",
-                params![
-                    card.deck_id,
-                    now_secs,
-                    usn,
-                    card.card_type.code(),
-                    card.queue.code(),
-                    card.due,
-                    card.interval,
-                    card.factor,
-                    card.reps,
-                    card.lapses,
-                    card.left,
-                    card.original_due,
-                    card.original_deck_id,
-                    card.flags,
-                    card.data,
-                    card.id,
-                ],
-            )
-            .map_err(backend)?;
-        if updated == 0 {
-            return Err(StoreError::NotFound(format!("card {}", card.id)));
-        }
+        write_card_row(&transaction, card, now_secs, usn)?;
         transaction.commit().map_err(backend)?;
         Ok(())
     }
@@ -2786,6 +2710,62 @@ fn stamp_from(stamps: &Stamps) -> Result<ColStamp, StoreError> {
     })
 }
 
+type CardRevision = (i64, i32);
+
+fn card_revision(
+    conn: &Connection,
+    card_id: Id,
+) -> Result<Option<CardRevision>, StoreError> {
+    conn.query_row(
+        "SELECT mod, usn FROM cards WHERE id = ?1",
+        [card_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+    .map_err(backend)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a card write needs its connection, card, stamp and sync revision"
+)]
+fn write_card_row(
+    conn: &Connection,
+    card: &Card,
+    modified: i64,
+    usn: i32,
+) -> Result<(), StoreError> {
+    let updated = conn
+        .execute(
+            "UPDATE cards SET did = ?1, mod = ?2, usn = ?3, type = ?4, queue = ?5, due = ?6, \
+             ivl = ?7, factor = ?8, reps = ?9, lapses = ?10, left = ?11, odue = ?12, odid = \
+             ?13, flags = ?14, data = ?15 WHERE id = ?16",
+            params![
+                card.deck_id,
+                modified,
+                usn,
+                card.card_type.code(),
+                card.queue.code(),
+                card.due,
+                card.interval,
+                card.factor,
+                card.reps,
+                card.lapses,
+                card.left,
+                card.original_due,
+                card.original_deck_id,
+                card.flags,
+                card.data,
+                card.id,
+            ],
+        )
+        .map_err(backend)?;
+    if updated == 0 {
+        return Err(StoreError::NotFound(format!("card {}", card.id)));
+    }
+    Ok(())
+}
+
 fn write_col_metadata(
     conn: &Connection,
     stamp: &ColStamp,
@@ -3137,11 +3117,7 @@ fn bury_siblings_after_answer(
     from_queue: CardQueue,
     usn: i32,
 ) -> Result<(), StoreError> {
-    let home = if decision.card.original_deck_id == 0 {
-        decision.card.deck_id
-    } else {
-        decision.card.original_deck_id
-    };
+    let home = home_deck(decision.card.deck_id, decision.card.original_deck_id);
     let home_preset = options::effective_decks(conn)?
         .into_iter()
         .find(|deck| deck.id == home)
@@ -3196,7 +3172,6 @@ fn bury_siblings_after_answer(
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "a review write needs the transaction, stamp, decision, day and note effects"
 )]
 /// Writes one scheduled card and its review log entry inside `transaction`.
@@ -3219,40 +3194,10 @@ fn write_review(
     let (from_queue, home) = previous.map_or(
         (CardQueue::New, card.deck_id),
         |(queue, did, odid)| {
-            (
-                CardQueue::from_code(queue),
-                if odid == 0 { did } else { odid },
-            )
+            (CardQueue::from_code(queue), home_deck(did, odid))
         },
     );
-    let updated = transaction
-        .execute(
-            "UPDATE cards SET did = ?1, mod = ?2, usn = ?3, type = ?4, queue = ?5, due = ?6, \
-             ivl = ?7, factor = ?8, reps = ?9, lapses = ?10, left = ?11, odue = ?12, odid = \
-             ?13, flags = ?14, data = ?15 WHERE id = ?16",
-            params![
-                card.deck_id,
-                card.modified,
-                usn,
-                card.card_type.code(),
-                card.queue.code(),
-                card.due,
-                card.interval,
-                card.factor,
-                card.reps,
-                card.lapses,
-                card.left,
-                card.original_due,
-                card.original_deck_id,
-                card.flags,
-                card.data,
-                card.id,
-            ],
-        )
-        .map_err(backend)?;
-    if updated == 0 {
-        return Err(StoreError::NotFound(format!("card {}", card.id)));
-    }
+    write_card_row(transaction, card, card.modified, usn)?;
     let log = &decision.revlog;
     let log_id = fresh_revlog_id(transaction, log.id)?;
     transaction

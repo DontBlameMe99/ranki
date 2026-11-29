@@ -165,21 +165,13 @@ pub fn parse_template(template: &str) -> Vec<TemplateNode> {
                     push_node(
                         &mut stack,
                         &mut roots,
-                        TemplateNode::Conditional {
-                            key: owner,
-                            negated,
-                            children,
-                        },
+                        conditional_node(owner, negated, children),
                     );
                 } else {
                     push_node(
                         &mut stack,
                         &mut roots,
-                        TemplateNode::Conditional {
-                            key: owner,
-                            negated,
-                            children,
-                        },
+                        conditional_node(owner, negated, children),
                     );
                     if let Some((outer, outer_negated, outer_children)) =
                         stack.pop()
@@ -221,11 +213,7 @@ pub fn parse_template(template: &str) -> Vec<TemplateNode> {
         push_node(
             &mut stack,
             &mut roots,
-            TemplateNode::Conditional {
-                key,
-                negated,
-                children,
-            },
+            conditional_node(key, negated, children),
         );
     }
     roots
@@ -240,6 +228,18 @@ fn push_node(
         children.push(node);
     } else {
         roots.push(node);
+    }
+}
+
+fn conditional_node(
+    key: String,
+    negated: bool,
+    children: Vec<TemplateNode>,
+) -> TemplateNode {
+    TemplateNode::Conditional {
+        key,
+        negated,
+        children,
     }
 }
 
@@ -514,6 +514,16 @@ impl<'a> RunMap<'a> {
         self.runs.get(*index)
     }
 
+    fn styled_run(text: &str, source: &TextRun) -> TextRun {
+        TextRun {
+            text: text.to_owned(),
+            foreground: source.foreground,
+            background: source.background,
+            math: false,
+            ..Default::default()
+        }
+    }
+
     fn push_slice(&self, start: usize, end: usize, output: &mut Vec<TextRun>) {
         for &(from, to, index) in &self.bounds {
             if to <= start || from >= end {
@@ -527,13 +537,7 @@ impl<'a> RunMap<'a> {
             if let Some(text) = run.text.get(from_offset..to_offset)
                 && !text.is_empty()
             {
-                output.push(TextRun {
-                    text: text.to_owned(),
-                    foreground: run.foreground,
-                    background: run.background,
-                    math: false,
-                    ..Default::default()
-                });
+                output.push(Self::styled_run(text, run));
             }
         }
     }
@@ -558,13 +562,7 @@ impl<'a> RunMap<'a> {
             if let Some(text) = label.get(label_from..label_to)
                 && !text.is_empty()
             {
-                output.push(TextRun {
-                    text: text.to_owned(),
-                    foreground: run.foreground,
-                    background: run.background,
-                    math: false,
-                    ..Default::default()
-                });
+                output.push(Self::styled_run(text, run));
             }
         }
     }

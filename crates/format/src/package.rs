@@ -901,39 +901,40 @@ fn json_column(
     Ok(raw.and_then(|text| serde_json::from_str::<Value>(&text).ok()))
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "normalization planning mirrors the fixed write logic"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "the two export choices map directly onto CLI flags"
-)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "connection, three export choices, and filtering mode are separate inputs"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the plan mirrors all normalization writes in one place"
-)]
-fn plan_normalization(
-    connection: &Connection,
-    with_scheduling: bool,
-    with_deck_configs: bool,
-    prune: bool,
-    preserve_filtered: bool,
-) -> Result<NormalizationPlan, FormatError> {
-    let mut plan = NormalizationPlan::default();
+fn canonical_tags(tags: &str) -> String {
+    let kept = tags
+        .split_whitespace()
+        .filter(|tag| {
+            !tag.eq_ignore_ascii_case("marked")
+                && !tag.eq_ignore_ascii_case("leech")
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    if kept.is_empty() {
+        String::new()
+    } else {
+        format!(" {kept} ")
+    }
+}
+
+fn plan_orphan_records(connection: &Connection) -> Result<usize, FormatError> {
+    let mut count: usize = 0;
     for sql in [
         "SELECT EXISTS(SELECT 1 FROM graves)",
         "SELECT EXISTS(SELECT 1 FROM cards WHERE nid NOT IN (SELECT id FROM notes))",
         "SELECT EXISTS(SELECT 1 FROM revlog WHERE cid NOT IN (SELECT id FROM cards))",
     ] {
         if exists(connection, sql)? {
-            plan.add(1);
+            count = count.saturating_add(1);
         }
     }
+    Ok(count)
+}
+
+fn plan_scheduling_reset(
+    connection: &Connection,
+    with_scheduling: bool,
+) -> Result<usize, FormatError> {
     if !with_scheduling
         && exists(
             connection,
@@ -948,36 +949,31 @@ fn plan_normalization(
                     ))",
         )?
     {
-        plan.add(1);
+        Ok(1)
+    } else {
+        Ok(0)
     }
-    {
-        let mut statement = connection
-            .prepare("SELECT tags FROM notes")
-            .map_err(db_error("cannot plan export normalization"))?;
-        let tags = statement
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(db_error("cannot plan export normalization"))?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(db_error("cannot plan export normalization"))?;
-        if tags.iter().any(|value| {
-            let kept = value
-                .split_whitespace()
-                .filter(|tag| {
-                    !tag.eq_ignore_ascii_case("marked")
-                        && !tag.eq_ignore_ascii_case("leech")
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-            let canonical = if kept.is_empty() {
-                String::new()
-            } else {
-                format!(" {kept} ")
-            };
-            canonical != *value
-        }) {
-            plan.add(1);
-        }
+}
+
+fn plan_tag_canonicalization(
+    connection: &Connection,
+) -> Result<usize, FormatError> {
+    let mut statement = connection
+        .prepare("SELECT tags FROM notes")
+        .map_err(db_error("cannot plan export normalization"))?;
+    let tags = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(db_error("cannot plan export normalization"))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(db_error("cannot plan export normalization"))?;
+    if tags.iter().any(|value| canonical_tags(value) != *value) {
+        Ok(1)
+    } else {
+        Ok(0)
     }
+}
+
+fn plan_negative_usn(connection: &Connection) -> Result<usize, FormatError> {
     if exists(
         connection,
         "SELECT EXISTS(SELECT 1 FROM notes WHERE usn < 0)
@@ -985,9 +981,27 @@ fn plan_normalization(
             OR EXISTS(SELECT 1 FROM revlog WHERE usn < 0)
             OR EXISTS(SELECT 1 FROM graves WHERE usn < 0)",
     )? {
-        plan.add(1);
+        Ok(1)
+    } else {
+        Ok(0)
     }
-    let used_decks = ids_from(connection, "SELECT DISTINCT did FROM cards")?;
+}
+
+#[expect(
+    clippy::excessive_nesting,
+    clippy::fn_params_excessive_bools,
+    clippy::too_many_arguments,
+    reason = "normalization planning mirrors the fixed write logic"
+)]
+fn plan_deck_updates(
+    connection: &Connection,
+    with_scheduling: bool,
+    with_deck_configs: bool,
+    prune: bool,
+    preserve_filtered: bool,
+    used_decks: &BTreeSet<i64>,
+) -> Result<usize, FormatError> {
+    let mut count: usize = 0;
     if let Some(Value::Object(object)) = json_column(connection, "decks")? {
         for (_, deck) in &object {
             if !with_scheduling
@@ -997,18 +1011,18 @@ fn plan_normalization(
                         deck.get(*key) != Some(&serde_json::json!([0, 0]))
                     })
             {
-                plan.add(1);
+                count = count.saturating_add(1);
             }
             let filtered = deck
                 .get("dyn")
                 .is_some_and(|value| value.as_i64().unwrap_or_default() != 0);
             if !preserve_filtered && filtered {
-                plan.add(1);
+                count = count.saturating_add(1);
             }
             if !with_deck_configs
                 && deck.get("conf").and_then(conf_id) != Some(1)
             {
-                plan.add(1);
+                count = count.saturating_add(1);
             }
         }
         if prune && with_deck_configs {
@@ -1026,61 +1040,108 @@ fn plan_normalization(
                 .filter_map(|key| key.parse::<i64>().ok())
                 .collect::<BTreeSet<_>>();
             if configured != expected {
-                plan.add(1);
+                count = count.saturating_add(1);
             }
         }
+    }
+    Ok(count)
+}
+
+fn plan_deck_config_default(
+    connection: &Connection,
+    with_deck_configs: bool,
+) -> Result<usize, FormatError> {
+    if with_deck_configs {
+        return Ok(0);
     }
     let default_config = ranki_storage::schema11_default_deck_config(0);
-    if !with_deck_configs {
-        let expected = serde_json::json!({"1": default_config});
-        if json_column(connection, "dconf")?.as_ref() != Some(&expected) {
-            plan.add(1);
+    let expected = serde_json::json!({"1": default_config});
+    if json_column(connection, "dconf")?.as_ref() == Some(&expected) {
+        Ok(0)
+    } else {
+        Ok(1)
+    }
+}
+
+#[expect(
+    clippy::excessive_nesting,
+    reason = "normalization planning mirrors the fixed write logic"
+)]
+fn plan_pruned_metadata(
+    connection: &Connection,
+    used_decks: &BTreeSet<i64>,
+) -> Result<usize, FormatError> {
+    let mut count: usize = 0;
+    let used_models = ids_from(connection, "SELECT DISTINCT mid FROM notes")?;
+    for (key, expected) in [("models", &used_models), ("decks", used_decks)] {
+        if let Some(Value::Object(object)) = json_column(connection, key)? {
+            let keys = object
+                .keys()
+                .filter_map(|key| key.parse::<i64>().ok())
+                .collect::<BTreeSet<_>>();
+            if keys != *expected {
+                count = count.saturating_add(1);
+            }
         }
     }
+    for (table, ids) in [("notetypes", &used_models), ("decks", used_decks)] {
+        if !table_exists(connection, table)? {
+            continue;
+        }
+        let dirty = if ids.is_empty() {
+            exists(
+                connection,
+                &format!("SELECT EXISTS(SELECT 1 FROM {table})"),
+            )?
+        } else {
+            let mut statement = connection
+                .prepare(&format!(
+                    "SELECT EXISTS(SELECT 1 FROM {table} WHERE id NOT IN ({}))",
+                    placeholders(ids.len())
+                ))
+                .map_err(db_error("cannot plan export normalization"))?;
+            statement
+                .query_row(params_from_iter(ids.iter().copied()), |row| {
+                    row.get::<_, bool>(0)
+                })
+                .map_err(db_error("cannot plan export normalization"))?
+        };
+        if dirty {
+            count = count.saturating_add(1);
+        }
+    }
+    Ok(count)
+}
+
+#[expect(
+    clippy::fn_params_excessive_bools,
+    clippy::too_many_arguments,
+    reason = "the two export choices map directly onto CLI flags"
+)]
+fn plan_normalization(
+    connection: &Connection,
+    with_scheduling: bool,
+    with_deck_configs: bool,
+    prune: bool,
+    preserve_filtered: bool,
+) -> Result<NormalizationPlan, FormatError> {
+    let mut plan = NormalizationPlan::default();
+    plan.add(plan_orphan_records(connection)?);
+    plan.add(plan_scheduling_reset(connection, with_scheduling)?);
+    plan.add(plan_tag_canonicalization(connection)?);
+    plan.add(plan_negative_usn(connection)?);
+    let used_decks = ids_from(connection, "SELECT DISTINCT did FROM cards")?;
+    plan.add(plan_deck_updates(
+        connection,
+        with_scheduling,
+        with_deck_configs,
+        prune,
+        preserve_filtered,
+        &used_decks,
+    )?);
+    plan.add(plan_deck_config_default(connection, with_deck_configs)?);
     if prune {
-        let used_models =
-            ids_from(connection, "SELECT DISTINCT mid FROM notes")?;
-        for (key, expected) in
-            [("models", &used_models), ("decks", &used_decks)]
-        {
-            if let Some(Value::Object(object)) = json_column(connection, key)? {
-                let keys = object
-                    .keys()
-                    .filter_map(|key| key.parse::<i64>().ok())
-                    .collect::<BTreeSet<_>>();
-                if keys != *expected {
-                    plan.add(1);
-                }
-            }
-        }
-        for (table, ids) in
-            [("notetypes", &used_models), ("decks", &used_decks)]
-        {
-            if !table_exists(connection, table)? {
-                continue;
-            }
-            let dirty = if ids.is_empty() {
-                exists(
-                    connection,
-                    &format!("SELECT EXISTS(SELECT 1 FROM {table})"),
-                )?
-            } else {
-                let mut statement = connection
-                    .prepare(&format!(
-                        "SELECT EXISTS(SELECT 1 FROM {table} WHERE id NOT IN ({}))",
-                        placeholders(ids.len())
-                    ))
-                    .map_err(db_error("cannot plan export normalization"))?;
-                statement
-                    .query_row(params_from_iter(ids.iter().copied()), |row| {
-                        row.get::<_, bool>(0)
-                    })
-                    .map_err(db_error("cannot plan export normalization"))?
-            };
-            if dirty {
-                plan.add(1);
-            }
-        }
+        plan.add(plan_pruned_metadata(connection, &used_decks)?);
     }
     Ok(plan)
 }
@@ -1190,19 +1251,7 @@ fn remove_system_tags(connection: &Connection) -> Result<(), FormatError> {
         .prepare("UPDATE notes SET tags = ?1 WHERE id = ?2")
         .map_err(db_error("cannot write exported tags"))?;
     for (id, tags) in rows {
-        let kept = tags
-            .split_whitespace()
-            .filter(|tag| {
-                !tag.eq_ignore_ascii_case("marked")
-                    && !tag.eq_ignore_ascii_case("leech")
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        let normalized_tags = if kept.is_empty() {
-            String::new()
-        } else {
-            format!(" {kept} ")
-        };
+        let normalized_tags = canonical_tags(&tags);
         if normalized_tags != tags {
             update
                 .execute(params![normalized_tags, id])

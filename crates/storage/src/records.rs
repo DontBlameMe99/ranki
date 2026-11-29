@@ -617,7 +617,7 @@ fn add_templates(
     Ok(())
 }
 
-fn raw_entry(model: &NoteModel) -> Option<Json> {
+fn parsed_raw_entry(model: &NoteModel) -> Option<Json> {
     model
         .raw_json
         .as_deref()
@@ -658,7 +658,7 @@ fn put_other(bytes: &mut Vec<u8>, entry: &Json, key: &str) {
 }
 
 fn put_reqs(bytes: &mut Vec<u8>, model: &NoteModel) {
-    let Some(reqs) = raw_entry(model)
+    let Some(reqs) = parsed_raw_entry(model)
         .and_then(|entry| entry.get("req").and_then(Json::as_array).cloned())
     else {
         return;
@@ -698,7 +698,7 @@ pub(crate) fn notetype_config_for(model: &NoteModel) -> Vec<u8> {
     );
     put_varint_u64(&mut bytes, 2, u64::from(model.sort_field_index));
     anki::put_bytes(&mut bytes, 3, model.css.as_bytes());
-    if let Some(entry) = raw_entry(model) {
+    if let Some(entry) = parsed_raw_entry(model) {
         put_string(&mut bytes, 5, json_string(&entry, "latexPre"));
         put_string(&mut bytes, 6, json_string(&entry, "latexPost"));
         if json_bool(&entry, "latexSvg") || json_bool(&entry, "latexsvg") {
@@ -728,7 +728,7 @@ pub(crate) fn field_config_for(
     tag: Option<u32>,
 ) -> Vec<u8> {
     let mut bytes = Vec::new();
-    if let Some(entry) = raw_entry(model)
+    if let Some(entry) = parsed_raw_entry(model)
         .as_ref()
         .and_then(|entry| entry.get("flds"))
         .and_then(Json::as_array)
@@ -761,7 +761,7 @@ pub(crate) fn field_config_for(
         put_other(&mut bytes, entry, "_rankiOther");
     }
     if let Some(tag) = tag.or_else(|| {
-        raw_entry(model)
+        parsed_raw_entry(model)
             .as_ref()
             .and_then(|entry| entry.get("flds"))
             .and_then(Json::as_array)
@@ -784,7 +784,7 @@ pub(crate) fn template_config_for(
     let mut bytes = Vec::new();
     anki::put_bytes(&mut bytes, 1, question.as_bytes());
     anki::put_bytes(&mut bytes, 2, answer.as_bytes());
-    if let Some(entry) = raw_entry(model)
+    if let Some(entry) = parsed_raw_entry(model)
         .as_ref()
         .and_then(|entry| entry.get("tmpls"))
         .and_then(Json::as_array)
@@ -815,11 +815,8 @@ pub(crate) fn template_config_for(
 pub fn models_to_json(models: &[NoteModel]) -> Json {
     let mut map = Map::new();
     for model in models {
-        let mut entry = model
-            .raw_json
-            .as_deref()
-            .and_then(|json| serde_json::from_str(json).ok())
-            .unwrap_or_else(|| model_entry(model));
+        let mut entry =
+            parsed_raw_entry(model).unwrap_or_else(|| model_entry(model));
         overlay_model(&mut entry, model);
         let _ = map.insert(model.id.to_string(), entry);
     }
@@ -832,15 +829,8 @@ fn model_entry(model: &NoteModel) -> Json {
         .iter()
         .enumerate()
         .map(|(ord, name)| {
-            json!({
-                "name": name,
-                "ord": ord,
-                "sticky": false,
-                "rtl": false,
-                "font": "Arial",
-                "size": 20,
-                "tag": model.field_tags.get(ord).copied().flatten(),
-            })
+            let tag = model.field_tags.get(ord).copied().flatten();
+            default_field_json(name, ord, tag)
         })
         .collect::<Vec<_>>();
     let templates = model
@@ -878,6 +868,18 @@ fn model_entry(model: &NoteModel) -> Json {
     })
 }
 
+fn default_field_json(name: &str, ord: usize, tag: Option<u32>) -> Json {
+    json!({
+        "name": name,
+        "ord": ord,
+        "sticky": false,
+        "rtl": false,
+        "font": "Arial",
+        "size": 20,
+        "tag": tag,
+    })
+}
+
 /// Updates the known keys in an existing schema-11 model entry. Every other
 /// key, including field and template settings, is left exactly as stored.
 fn overlay_model(entry: &mut Json, model: &NoteModel) {
@@ -906,15 +908,7 @@ fn overlay_model(entry: &mut Json, model: &NoteModel) {
             for (ord, name) in model.fields.iter().enumerate() {
                 let tag = model.field_tags.get(ord).copied().flatten();
                 if fields.len() <= ord {
-                    fields.push(json!({
-                        "name": name,
-                        "ord": ord,
-                        "sticky": false,
-                        "rtl": false,
-                        "font": "Arial",
-                        "size": 20,
-                        "tag": tag,
-                    }));
+                    fields.push(default_field_json(name, ord, tag));
                 } else if let Some(field) =
                     fields.get_mut(ord).and_then(Json::as_object_mut)
                 {

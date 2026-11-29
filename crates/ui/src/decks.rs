@@ -407,9 +407,7 @@ impl State {
             "Create deck",
             "decks-create-button",
             |state: &mut AppState, _tx: &mut Tx| {
-                state.decks_ui.create_open = true;
-                state.decks_ui.create_edit = TextEdit::new("");
-                state.decks_ui.create_error = None;
+                open_create(state);
             },
         );
         let actions = row()
@@ -687,106 +685,8 @@ impl State {
         columns: Columns,
     ) -> El {
         let colors = style.colors;
-        let selected = deck_row.id.is_some_and(|id| state.selected == Some(id));
-        let has_due = due_total(deck_row.stats) > 0;
         let depth = deck_row.depth;
-        let indent = if depth > 0 && !columns.compact {
-            44.0 + 24.0
-                * f32::from(
-                    u16::try_from(depth.saturating_sub(1)).unwrap_or(u16::MAX),
-                )
-        } else {
-            0.0
-        };
-        let mut name = row()
-            .items_center()
-            .gap(theme::SPACE_RELATED)
-            .pl(indent)
-            .grow(1.0)
-            .min_w(0.0);
-        if deck_row.has_children {
-            let path = deck_row.path.clone();
-            name = name.child(
-                el().key(format!("decks-chevron-{}", deck_row.path))
-                    .w(44.0)
-                    .h(44.0)
-                    .items_center()
-                    .justify_center()
-                    .radius(10.0)
-                    .fill(theme::alpha(colors.text, 0.0))
-                    .hover_fill(colors.surface0)
-                    .focus_ring(2.0, 2.0, colors.mauve)
-                    .cursor(rune::Cursor::Pointer)
-                    .role("button")
-                    .label(if deck_row.expanded {
-                        "Collapse deck"
-                    } else {
-                        "Expand deck"
-                    })
-                    .help(if deck_row.expanded {
-                        "Click to collapse"
-                    } else {
-                        "Click to expand"
-                    })
-                    .child(components::icon(
-                        if deck_row.expanded {
-                            &icons::DECK_CHEVRON_DOWN
-                        } else {
-                            &icons::DECK_CHEVRON_RIGHT
-                        },
-                        18.0,
-                        colors.subtext,
-                    ))
-                    .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-                        toggle_deck(state, path.clone())
-                    }),
-            );
-        } else if depth == 0 {
-            name = name.child(el().w(44.0));
-        }
-        let label = text(&deck_row.name)
-            .font(text_style(15.0, if depth == 0 { 600.0 } else { 500.0 }))
-            .color(colors.text)
-            .truncate();
-        let meta = || {
-            text(&deck_row.meta)
-                .font(text_style(13.0, 400.0))
-                .color(colors.subtext)
-        };
-        let label = if depth > 0 && deck_row.has_children {
-            row()
-                .items_center()
-                .gap(theme::SPACE_GROUP)
-                .min_w(0.0)
-                .w_full()
-                .child(label)
-                .child(meta())
-        } else {
-            row().items_center().min_w(0.0).w_full().child(label)
-        };
-        name = if depth == 0 {
-            name.child(deck_tile(
-                deck_hue(&deck_row.path, colors),
-                if deck_row.has_children {
-                    &icons::DECK_LAYERS
-                } else {
-                    &icons::DECK_BOOK
-                },
-            ))
-            .child(col().gap(2.0).min_w(0.0).child(label).child(meta()))
-        } else {
-            name.child(label)
-        };
         let row_id = deck_row.id;
-        let fill = if selected {
-            colors.surface0
-        } else if depth > 0 {
-            colors.mantle
-        } else if deck_row.has_children && deck_row.expanded {
-            colors.surface0
-        } else {
-            colors.base
-        };
         let mut line = row()
             .key(format!("deck-row-{}", deck_row.path))
             .w_full()
@@ -797,7 +697,7 @@ impl State {
             .pr(12.0)
             .gap(8.0)
             .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
-            .fill(fill)
+            .fill(row_fill(state, deck_row, colors))
             .cursor(rune::Cursor::Pointer)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                 if let Some(id) = row_id {
@@ -823,7 +723,7 @@ impl State {
                     .fill(colors.surface0),
             );
         }
-        line = line.child(name);
+        line = line.child(name_cell(style, deck_row, columns));
         if !columns.compact {
             line = line
                 .child(count_cell(
@@ -848,81 +748,7 @@ impl State {
                     colors,
                 ));
         }
-        let mut actions = row()
-            .w(columns.action)
-            .items_center()
-            .justify_end()
-            .gap(4.0);
-        if let Some(id) = deck_row.id {
-            if has_due {
-                actions = actions.child(
-                    components::interaction(
-                        components::tone_shades(ButtonTone::Primary, style),
-                        row()
-                            .key(format!("decks-study-{}", deck_row.path))
-                            .h(44.0)
-                            .items_center()
-                            .justify_center()
-                            .px(19.0)
-                            .radius(12.0)
-                            .fill(colors.mauve)
-                            .font(text_style(14.0, 600.0))
-                            .color(colors.crust)
-                            .cursor(rune::Cursor::Pointer)
-                            .child(
-                                text("Study")
-                                    .font(text_style(14.0, 600.0))
-                                    .color(colors.crust),
-                            ),
-                    )
-                    .border(1.0, colors.mauve)
-                    .focus_ring(2.0, 2.0, colors.mauve)
-                    .on_press_tx(
-                        move |state: &mut AppState, tx: &mut Tx| {
-                            study(state, Some(id), tx)
-                        },
-                    ),
-                );
-            }
-            let is_open = self.menu.is_some_and(|menu| menu.id == id);
-            let key = format!("decks-menu-{id}-trigger");
-            actions = actions.child(
-                row()
-                    .key(key)
-                    .w(44.0)
-                    .shrink()
-                    .h(44.0)
-                    .items_center()
-                    .justify_center()
-                    .radius(10.0)
-                    .fill(if is_open {
-                        theme::alpha(colors.mauve, 0.16)
-                    } else {
-                        theme::alpha(colors.text, 0.0)
-                    })
-                    .focus_ring(2.0, 2.0, colors.mauve)
-                    .hover_fill(colors.surface0)
-                    .press_fill(theme::blend(
-                        colors.surface0,
-                        colors.surface1,
-                        0.5,
-                    ))
-                    .cursor(rune::Cursor::Pointer)
-                    .role("button")
-                    .label("Deck actions")
-                    .help("Click to manage deck")
-                    .child(
-                        text("•••")
-                            .font(text_style(11.0, 400.0).tracking(2.0))
-                            .color(colors.subtext),
-                    )
-                    .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                        let at = tx.press_point().map(|press| press.window());
-                        state.decks_ui.menu = Some(MenuState { id, at });
-                    }),
-            );
-        }
-        line.child(actions)
+        line.child(row_actions(self.menu, style, deck_row, columns))
     }
 
     fn visible_rows(&self, state: &AppState) -> Vec<DeckRow> {
@@ -959,6 +785,203 @@ impl State {
             .cloned()
             .collect()
     }
+}
+
+fn open_create(state: &mut AppState) {
+    state.decks_ui.create_open = true;
+    state.decks_ui.create_edit = TextEdit::new("");
+    state.decks_ui.create_error = None;
+}
+
+fn name_cell(style: Style, deck_row: &DeckRow, columns: Columns) -> El {
+    let colors = style.colors;
+    let depth = deck_row.depth;
+    let indent = if depth > 0 && !columns.compact {
+        44.0 + 24.0
+            * f32::from(
+                u16::try_from(depth.saturating_sub(1)).unwrap_or(u16::MAX),
+            )
+    } else {
+        0.0
+    };
+    let mut name = row()
+        .items_center()
+        .gap(theme::SPACE_RELATED)
+        .pl(indent)
+        .grow(1.0)
+        .min_w(0.0);
+    if deck_row.has_children {
+        let path = deck_row.path.clone();
+        name = name.child(
+            el().key(format!("decks-chevron-{}", deck_row.path))
+                .w(44.0)
+                .h(44.0)
+                .items_center()
+                .justify_center()
+                .radius(10.0)
+                .fill(theme::alpha(colors.text, 0.0))
+                .hover_fill(colors.surface0)
+                .focus_ring(2.0, 2.0, colors.mauve)
+                .cursor(rune::Cursor::Pointer)
+                .role("button")
+                .label(if deck_row.expanded {
+                    "Collapse deck"
+                } else {
+                    "Expand deck"
+                })
+                .help(if deck_row.expanded {
+                    "Click to collapse"
+                } else {
+                    "Click to expand"
+                })
+                .child(components::icon(
+                    if deck_row.expanded {
+                        &icons::DECK_CHEVRON_DOWN
+                    } else {
+                        &icons::DECK_CHEVRON_RIGHT
+                    },
+                    18.0,
+                    colors.subtext,
+                ))
+                .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
+                    toggle_deck(state, path.clone())
+                }),
+        );
+    } else if depth == 0 {
+        name = name.child(el().w(44.0));
+    }
+    let label = text(&deck_row.name)
+        .font(text_style(15.0, if depth == 0 { 600.0 } else { 500.0 }))
+        .color(colors.text)
+        .truncate();
+    let meta = || {
+        text(&deck_row.meta)
+            .font(text_style(13.0, 400.0))
+            .color(colors.subtext)
+    };
+    let label = if depth > 0 && deck_row.has_children {
+        row()
+            .items_center()
+            .gap(theme::SPACE_GROUP)
+            .min_w(0.0)
+            .w_full()
+            .child(label)
+            .child(meta())
+    } else {
+        row().items_center().min_w(0.0).w_full().child(label)
+    };
+    if depth == 0 {
+        name.child(deck_tile(
+            deck_hue(&deck_row.path, colors),
+            if deck_row.has_children {
+                &icons::DECK_LAYERS
+            } else {
+                &icons::DECK_BOOK
+            },
+        ))
+        .child(col().gap(2.0).min_w(0.0).child(label).child(meta()))
+    } else {
+        name.child(label)
+    }
+}
+
+fn row_fill(
+    state: &AppState,
+    deck_row: &DeckRow,
+    colors: theme::Palette,
+) -> rune::Color {
+    let selected = deck_row.id.is_some_and(|id| state.selected == Some(id));
+    let depth = deck_row.depth;
+    if selected {
+        colors.surface0
+    } else if depth > 0 {
+        colors.mantle
+    } else if deck_row.has_children && deck_row.expanded {
+        colors.surface0
+    } else {
+        colors.base
+    }
+}
+
+fn row_actions(
+    menu: Option<MenuState>,
+    style: Style,
+    deck_row: &DeckRow,
+    columns: Columns,
+) -> El {
+    let colors = style.colors;
+    let has_due = due_total(deck_row.stats) > 0;
+    let mut actions = row()
+        .w(columns.action)
+        .items_center()
+        .justify_end()
+        .gap(4.0);
+    if let Some(id) = deck_row.id {
+        if has_due {
+            actions = actions.child(
+                components::interaction(
+                    components::tone_shades(ButtonTone::Primary, style),
+                    row()
+                        .key(format!("decks-study-{}", deck_row.path))
+                        .h(44.0)
+                        .items_center()
+                        .justify_center()
+                        .px(19.0)
+                        .radius(12.0)
+                        .fill(colors.mauve)
+                        .font(text_style(14.0, 600.0))
+                        .color(colors.crust)
+                        .cursor(rune::Cursor::Pointer)
+                        .child(
+                            text("Study")
+                                .font(text_style(14.0, 600.0))
+                                .color(colors.crust),
+                        ),
+                )
+                .border(1.0, colors.mauve)
+                .focus_ring(2.0, 2.0, colors.mauve)
+                .on_press_tx(
+                    move |state: &mut AppState, tx: &mut Tx| {
+                        study(state, Some(id), tx)
+                    },
+                ),
+            );
+        }
+        let is_open = menu.is_some_and(|menu| menu.id == id);
+        let key = format!("decks-menu-{id}-trigger");
+        actions = actions.child(
+            row()
+                .key(key)
+                .w(44.0)
+                .shrink()
+                .h(44.0)
+                .items_center()
+                .justify_center()
+                .radius(10.0)
+                .fill(if is_open {
+                    theme::alpha(colors.mauve, 0.16)
+                } else {
+                    theme::alpha(colors.text, 0.0)
+                })
+                .focus_ring(2.0, 2.0, colors.mauve)
+                .hover_fill(colors.surface0)
+                .press_fill(theme::blend(colors.surface0, colors.surface1, 0.5))
+                .cursor(rune::Cursor::Pointer)
+                .role("button")
+                .label("Deck actions")
+                .help("Click to manage deck")
+                .child(
+                    text("•••")
+                        .font(text_style(11.0, 400.0).tracking(2.0))
+                        .color(colors.subtext),
+                )
+                .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                    let at = tx.press_point().map(|press| press.window());
+                    state.decks_ui.menu = Some(MenuState { id, at });
+                }),
+        );
+    }
+    actions
 }
 
 #[derive(Clone, Copy)]
@@ -1108,9 +1131,7 @@ fn empty(state: &AppState, style: Style) -> El {
             label,
             "decks-empty-action",
             |state: &mut AppState, _tx| {
-                state.decks_ui.create_open = true;
-                state.decks_ui.create_edit = TextEdit::new("");
-                state.decks_ui.create_error = None;
+                open_create(state);
             },
         )
     } else {
@@ -1563,9 +1584,7 @@ fn study(state: &mut AppState, id: Option<Id>, tx: &mut Tx) {
 pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
     match action {
         UiAction::CreateDeck => {
-            state.decks_ui.create_open = true;
-            state.decks_ui.create_edit = TextEdit::new("");
-            state.decks_ui.create_error = None;
+            open_create(state);
         }
         UiAction::FocusDeckSearch => {
             tx.focus("decks-search", true);
@@ -1607,6 +1626,12 @@ fn build_rows(
     stats: &[DeckStats],
     expanded: &HashSet<String>,
 ) -> Vec<DeckRow> {
+    let mut tree = collect_nodes(decks, stats);
+    roll_up_totals(&mut tree.nodes, &tree.positions);
+    flatten_rows(&tree, expanded)
+}
+
+fn collect_nodes<'a>(decks: &'a [Deck], stats: &[DeckStats]) -> DeckTree<'a> {
     let mut nodes = Vec::<Node>::new();
     let mut positions = HashMap::<String, usize>::new();
     for (deck, stat) in decks.iter().zip(stats.iter()) {
@@ -1664,6 +1689,22 @@ fn build_rows(
             None => roots.push(position),
         }
     }
+    DeckTree {
+        nodes,
+        positions,
+        children,
+        roots,
+    }
+}
+
+struct DeckTree<'a> {
+    nodes: Vec<Node<'a>>,
+    positions: HashMap<String, usize>,
+    children: Vec<Vec<usize>>,
+    roots: Vec<usize>,
+}
+
+fn roll_up_totals(nodes: &mut [Node<'_>], positions: &HashMap<String, usize>) {
     for position in (0..nodes.len()).rev() {
         let total = nodes.get(position).map_or(DeckStats::default(), |node| {
             if node.deck.is_some() {
@@ -1683,25 +1724,34 @@ fn build_rows(
             add_stats(&mut node.total, total);
         }
     }
+}
+
+fn flatten_rows(
+    tree: &DeckTree<'_>,
+    expanded: &HashSet<String>,
+) -> Vec<DeckRow> {
     let mut rows = Vec::new();
-    let mut stack = roots
+    let mut stack = tree
+        .roots
         .iter()
         .rev()
         .map(|position| (*position, 0usize))
         .collect::<Vec<_>>();
     while let Some((position, depth)) = stack.pop() {
-        let Some(node) = nodes.get(position) else {
+        let Some(node) = tree.nodes.get(position) else {
             continue;
         };
-        let has_children =
-            children.get(position).is_some_and(|list| !list.is_empty());
+        let has_children = tree
+            .children
+            .get(position)
+            .is_some_and(|list| !list.is_empty());
         let name = node
             .path
             .rsplit("::")
             .next()
             .unwrap_or(&node.path)
             .to_owned();
-        let child_count = children.get(position).map_or(0, Vec::len);
+        let child_count = tree.children.get(position).map_or(0, Vec::len);
         rows.push(DeckRow {
             id: node.deck.map(|deck| deck.id),
             path: node.path.clone(),
@@ -1713,7 +1763,7 @@ fn build_rows(
             meta: deck_meta(child_count, node.total.total_cards),
         });
         if expanded.contains(&node.path)
-            && let Some(list) = children.get(position)
+            && let Some(list) = tree.children.get(position)
         {
             for child in list.iter().rev() {
                 stack.push((*child, depth.saturating_add(1)));

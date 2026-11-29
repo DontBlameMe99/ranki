@@ -24,6 +24,7 @@ use serde_json::json;
 use crate::anki;
 use crate::backend;
 use crate::fnv_hash;
+use crate::home_deck;
 use crate::options;
 use crate::records;
 use crate::records::card_from_row;
@@ -31,6 +32,11 @@ use ranki_model::DEFAULT_DECK_ID;
 
 const DEFAULT_LEARN_AHEAD_SECS: i64 = 1200;
 const UNIX_DUE_THRESHOLD: i64 = 1_000_000_000;
+
+const CARD_COLUMNS: &str = concat!(
+    "SELECT c.id, c.nid, c.did, c.ord, c.mod, c.usn, c.type, c.queue, c.due, c.ivl, ",
+    "c.factor, c.reps, c.lapses, c.left, c.odue, c.odid, c.flags, c.data FROM cards c ",
+);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LimitKind {
@@ -240,16 +246,11 @@ impl Gather<'_> {
         self.root.is_some_and(|id| self.limits.reached(id, kind))
     }
 
-    const fn home_deck(card: &Card) -> Id {
-        if card.original_deck_id == 0 {
-            card.deck_id
-        } else {
-            card.original_deck_id
-        }
-    }
-
     fn note_seen(&mut self, card: &Card) {
-        let rule = BuryRule::of(Self::home_deck(card), &self.presets);
+        let rule = BuryRule::of(
+            home_deck(card.deck_id, card.original_deck_id),
+            &self.presets,
+        );
         let entry = self.seen_notes.entry(card.note_id).or_insert(rule);
         entry.merge(rule);
     }
@@ -266,9 +267,7 @@ impl Gather<'_> {
 
     fn gather_intraday(&mut self, cutoff: i64) -> Result<(), StoreError> {
         let sql = format!(
-            "SELECT c.id, c.nid, c.did, c.ord, c.mod, c.usn, c.type, c.queue, c.due, c.ivl, \
-             c.factor, c.reps, c.lapses, c.left, c.odue, c.odid, c.flags, c.data FROM cards c \
-             WHERE c.queue = 1 AND c.due <= ? AND {} ORDER BY (c.reps = 0), c.due, c.id",
+            "{CARD_COLUMNS}WHERE c.queue = 1 AND c.due <= ? AND {} ORDER BY (c.reps = 0), c.due, c.id",
             self.filter
         );
         let mut parameters = vec![SqlValue::Integer(cutoff)];
@@ -300,9 +299,7 @@ impl Gather<'_> {
             return Ok(());
         }
         let sql = format!(
-            "SELECT c.id, c.nid, c.did, c.ord, c.mod, c.usn, c.type, c.queue, c.due, c.ivl, \
-             c.factor, c.reps, c.lapses, c.left, c.odue, c.odid, c.flags, c.data FROM cards c \
-             WHERE c.queue = ? AND c.due <= ? AND {} ORDER BY {}",
+            "{CARD_COLUMNS}WHERE c.queue = ? AND c.due <= ? AND {} ORDER BY {}",
             self.filter, order
         );
         let mut parameters =
@@ -397,9 +394,7 @@ impl Gather<'_> {
             format!("c.did = {deck_id}")
         };
         let sql = format!(
-            "SELECT c.id, c.nid, c.did, c.ord, c.mod, c.usn, c.type, c.queue, c.due, c.ivl, \
-             c.factor, c.reps, c.lapses, c.left, c.odue, c.odid, c.flags, c.data FROM cards c \
-             WHERE c.queue = 0 AND {filter} ORDER BY {order}"
+            "{CARD_COLUMNS}WHERE c.queue = 0 AND {filter} ORDER BY {order}"
         );
         let mut parameters = Vec::new();
         if deck_id == 0 {

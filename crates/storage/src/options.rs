@@ -672,6 +672,14 @@ fn day_limit(bytes: &[u8], studied: u32) -> DayLimit {
     }
 }
 
+fn missing_day_limit(studied: u32, day: u32) -> DayLimit {
+    DayLimit {
+        limit: None,
+        today: studied,
+        day,
+    }
+}
+
 /// `newLimitToday` and `reviewLimitToday` are `[limit, day]`, not counts.
 fn json_day_limit(
     entry: Option<&Json>,
@@ -816,20 +824,18 @@ pub fn deck_from_proto(
             new_today: if let Some(bytes) = anki::protobuf_bytes(normal, 9) {
                 day_limit(&bytes, u32_from_i32(deck.common.new_studied))
             } else {
-                DayLimit {
-                    limit: None,
-                    today: u32_from_i32(deck.common.new_studied),
-                    day: deck.common.last_day_studied,
-                }
+                missing_day_limit(
+                    u32_from_i32(deck.common.new_studied),
+                    deck.common.last_day_studied,
+                )
             },
             review_today: if let Some(bytes) = anki::protobuf_bytes(normal, 8) {
                 day_limit(&bytes, u32_from_i32(deck.common.review_studied))
             } else {
-                DayLimit {
-                    limit: None,
-                    today: u32_from_i32(deck.common.review_studied),
-                    day: deck.common.last_day_studied,
-                }
+                missing_day_limit(
+                    u32_from_i32(deck.common.review_studied),
+                    deck.common.last_day_studied,
+                )
             },
         };
     }

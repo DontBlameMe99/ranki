@@ -6,6 +6,8 @@ use super::{
     interval_days_for_stability, raw_interval_days_for_stability,
 };
 
+use crate::fsrs::RATINGS;
+
 const NOW: i64 = 1_700_000_000;
 
 const COLLECTION_START: i64 = 1_685_412_000;
@@ -777,14 +779,13 @@ fn assert_batch_matches_singles(
     scheduler: &FsrsScheduler,
     now: i64,
 ) {
-    let ratings = [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy];
     let batch = scheduler.preview_all(card, now, COLLECTION_START);
     assert_eq!(
         batch,
         scheduler.preview_all(card, now, COLLECTION_START),
         "batch preview is not stable"
     );
-    for (rating, preview) in ratings.into_iter().zip(batch) {
+    for (rating, preview) in RATINGS.into_iter().zip(batch) {
         assert_eq!(
             preview,
             scheduler.preview(card, rating, now, COLLECTION_START),
