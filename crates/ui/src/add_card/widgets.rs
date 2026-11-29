@@ -780,20 +780,27 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
     }
     let [anchor_x, y, _w, h] = state.add.tag_anchor;
     let width = 280.0;
-    let x = anchor_x.min(state.width - theme::PAGE_X - width).max(0.0);
+    let x = anchor_x
+        .min(
+            state.width
+                - theme::page_padding(theme::compact_content(state.width)).0
+                - width,
+        )
+        .max(0.0);
     Some(
-        col()
-            .key("add-tag-popup")
-            .absolute(x, y + h + theme::SPACE_GROUP)
-            .w(width)
-            .padding(theme::SPACE_INLINE)
-            .radius(12.0)
-            .border(1.0, colors.surface1)
-            .fill(colors.mantle)
-            .on_background_press_tx(|s: &mut AppState, _tx: &mut Tx| {
-                s.add.tag_suggestions_dismissed = true;
-            })
-            .child(list),
+        components::popup(
+            colors,
+            "add-tag-popup",
+            x,
+            y + h + theme::SPACE_GROUP,
+            width,
+        )
+        .padding(theme::SPACE_INLINE)
+        .radius(12.0)
+        .on_background_press_tx(|s: &mut AppState, _tx: &mut Tx| {
+            s.add.tag_suggestions_dismissed = true;
+        })
+        .child(list),
     )
 }
 #[expect(
@@ -1060,7 +1067,7 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
                     .key(format!("add-deck-{index}"))
                     .role("button")
                     .label(name.clone())
-                    .h(38.0)
+                    .h(theme::COMPACT_BUTTON_HEIGHT)
                     .px(theme::SPACE_RELATED)
                     .gap(theme::SPACE_GROUP)
                     .items_center()
@@ -1090,25 +1097,26 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
         );
     }
     let [x, y, w, h] = state.add.deck_anchor;
-    col()
-        .key("add-deck-popup")
-        .absolute(x, y + h + theme::SPACE_INLINE)
-        .w(w.max(320.0))
-        .gap(theme::SPACE_INLINE)
-        .padding(theme::SPACE_RELATED)
-        .radius(16.0)
-        .border(1.0, colors.surface1)
-        .fill(colors.mantle)
-        .shadow(4.0, 16.0, colors.crust)
-        .child(
-            kit::TextInput::new(&state.add.deck_filter)
-                .width(None)
-                .placeholder("Search decks")
-                .label("Search decks")
-                .on_edit(|s: &mut AppState| &mut s.add.deck_filter)
-                .build(kit),
-        )
-        .child(list)
+    components::popup(
+        colors,
+        "add-deck-popup",
+        x,
+        y + h + theme::SPACE_INLINE,
+        w.max(320.0),
+    )
+    .gap(theme::SPACE_INLINE)
+    .padding(theme::SPACE_RELATED)
+    .radius(16.0)
+    .shadow(4.0, 16.0, colors.crust)
+    .child(
+        kit::TextInput::new(&state.add.deck_filter)
+            .width(None)
+            .placeholder("Search decks")
+            .label("Search decks")
+            .on_edit(|s: &mut AppState| &mut s.add.deck_filter)
+            .build(kit),
+    )
+    .child(list)
 }
 
 /// Swatch grid and hex entry for card markup colors.
@@ -1166,15 +1174,10 @@ pub(super) fn color_popup(
         .unwrap_or_default();
     let width = 300.0;
     let x = anchor_x.min(state.width - width).max(0.0);
-    col()
-        .key("add-color-popup")
-        .absolute(x, y + h)
-        .w(width)
+    components::popup(colors, "add-color-popup", x, y + h, width)
         .padding(theme::SPACE_RELATED)
         .gap(theme::SPACE_GROUP)
         .radius(16.0)
-        .border(1.0, colors.surface1)
-        .fill(colors.mantle)
         .shadow(4.0, 16.0, colors.crust)
         .child(
             text(target.label())
@@ -1223,9 +1226,9 @@ pub(super) fn color_popup(
                         components::ButtonTone::Primary,
                         "Apply",
                     )
-                    .h(30.0)
+                    .h(theme::COMPACT_BUTTON_HEIGHT)
                     .px(theme::SPACE_RELATED)
-                    .radius(8.0)
+                    .radius(theme::CONTROL_RADIUS)
                     .on_press_tx(
                         move |s: &mut AppState, tx: &mut Tx| {
                             let value = s.add.color_hex.text.clone();

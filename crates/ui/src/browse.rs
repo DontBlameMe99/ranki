@@ -245,12 +245,9 @@ impl State {
         let colors = state.colors();
         let appearance = state.theme();
         let kit = state.kit();
+        let compact = theme::compact_content(state.width);
+        let (pad_x, pt, pb) = theme::page_padding(compact);
         let mobile = theme::is_mobile_width(state.width);
-        let pad_x = if mobile {
-            PAGE_PAD_X_MOBILE
-        } else {
-            PAGE_PAD_X_DESKTOP
-        };
         let content_width = content_width(state, pad_x);
         let header_inline = content_width >= SEARCH_WIDTH + HEADER_GAP + 100.0;
         let table_width = content_width - PREVIEW_WIDTH - GRID_GAP;
@@ -306,23 +303,23 @@ impl State {
             .h_full()
             .fill(colors.mantle)
             .px(pad_x)
-            .pt(if mobile {
-                PAGE_PAD_TOP_MOBILE
-            } else {
-                PAGE_PAD_TOP_DESKTOP
-            })
-            .pb(if mobile {
-                PAGE_PAD_BOTTOM_MOBILE
-            } else {
-                PAGE_PAD_BOTTOM_DESKTOP
-            })
+            .pt(pt)
+            .pb(pb)
             .gap(PAGE_GAP)
             .items_center()
             .on_key_preview(navigation_keys)
             .child(
                 col()
                     .w_full()
-                    .max_w(PAGE_MAX_WIDTH - 2.0 * PAGE_PAD_X_DESKTOP)
+                    .max_w(
+                        PAGE_MAX_WIDTH
+                            - 2.0
+                                * (if mobile {
+                                    PAGE_PAD_X_MOBILE
+                                } else {
+                                    PAGE_PAD_X_DESKTOP
+                                }),
+                    )
                     .grow(1.0)
                     .min_h(0.0)
                     .min_w(0.0)
@@ -333,7 +330,7 @@ impl State {
     }
 
     fn title(colors: theme::Palette) -> El {
-        text("Browse")
+        components::page_title("Browse", colors.text)
             .key("browse-title")
             .font(TextStyle::new(TITLE_SIZE, 700.0).tracking(TITLE_TRACKING))
             .color(colors.text)
@@ -351,11 +348,13 @@ impl State {
     ) -> El {
         let colors = state.colors();
         let width = SEARCH_WIDTH.min(content_width);
-        let mut shell = row()
+        let mut shell = components::search_shell(colors, width)
             .key("browse-search")
             .h(SEARCH_HEIGHT)
             .w(width)
             .max_w(SEARCH_WIDTH)
+            .px(0.0)
+            .gap(0.0)
             .items_center()
             .radius(SEARCH_RADIUS)
             .fill(colors.base)
@@ -366,7 +365,7 @@ impl State {
                     .child(components::icon(&SEARCH, 18.0, colors.subtext)),
             );
         shell = shell.child(
-            text_input(&self.search, TextStyle::new(15.0, 400.0))
+            text_input(&self.search, theme::text_style(15.0, 400.0))
                 .key("browse-search-input")
                 .label("Search decks and cards")
                 .single_line()
@@ -411,10 +410,10 @@ impl State {
             .h_full()
             .min_h(TABLE_MIN_HEIGHT)
             .min_w(0.0)
-            .radius(PANEL_RADIUS)
+            .radius(theme::PANEL_RADIUS)
             .fill(colors.base)
             .border(1.0, colors.surface0)
-            .clip_rounded(PANEL_RADIUS)
+            .clip_rounded(theme::PANEL_RADIUS)
             .scroll(ScrollSpec::default())
             .child(header_row(columns, colors));
         let line_columns = columns;
@@ -504,7 +503,7 @@ impl State {
             .w(if wide { PREVIEW_WIDTH } else { 0.0 })
             .min_w(0.0)
             .gap(PREVIEW_GAP)
-            .padding(PREVIEW_PAD)
+            .padding(theme::PANEL_PADDING)
             .radius(PANEL_RADIUS)
             .fill(colors.base)
             .border(1.0, colors.surface0);
@@ -536,7 +535,7 @@ impl State {
             detail.push_child(
                 col().grow(1.0).center().child(
                     text("Select a card to preview it")
-                        .font(TextStyle::new(13.0, 400.0))
+                        .font(theme::TEXT_CAPTION)
                         .color(colors.subtext),
                 ),
             );
@@ -550,7 +549,7 @@ impl State {
         detail.push_child(
             text("Card preview")
                 .key("browse-preview-title")
-                .font(TextStyle::new(18.0, 600.0))
+                .font(theme::text_style(18.0, 600.0))
                 .color(colors.text),
         );
         let path = self

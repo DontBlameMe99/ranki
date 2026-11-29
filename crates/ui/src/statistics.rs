@@ -5,7 +5,6 @@ use chrono::DateTime;
 use chrono::{Datelike, NaiveDate};
 use ranki_model::{DeckStats, RevLog, RevLogKind, Store, Timing};
 use ranki_storage::ReopeningCollection;
-use rune::tok::TextStyle;
 use rune::{Cx, El, ScrollSpec, Tx, col, el, row, text};
 use std::str::from_utf8;
 use std::sync::{Arc, Mutex};
@@ -29,8 +28,6 @@ const HEATMAP_GRID_WIDTH: f32 = 810.0;
 const HEATMAP_LABEL_WIDTH: f32 = 25.56;
 const CARD_PADDING_X: f32 = 29.0;
 const CARD_PADDING_Y: f32 = 25.0;
-const STATS_WIDE_WIDTH: f32 = 960.0;
-const STATS_COMPACT_PAGE_X: f32 = 16.0;
 const FORECAST_HEIGHT: f32 = 240.0;
 const FORECAST_PEAK_HEIGHT: f32 = 170.0;
 const FORECAST_MIN_BAR_HEIGHT: f32 = 6.0;
@@ -483,12 +480,8 @@ impl State {
 
     pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
         let colors = state.colors();
-        let compact = state.width <= STATS_WIDE_WIDTH;
-        let (page_x, page_top, page_bottom) = if compact {
-            (STATS_COMPACT_PAGE_X, 24.0, 48.0)
-        } else {
-            (32.0, 40.0, 64.0)
-        };
+        let compact = theme::compact_content(state.width);
+        let (page_x, page_top, page_bottom) = theme::page_padding(compact);
         let nav_width =
             state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH);
         let content_width = (state.width
@@ -758,7 +751,7 @@ impl State {
     )]
     fn forecast(&self, state: &AppState, width: f32) -> El {
         let colors = state.colors();
-        let compact = state.width <= STATS_WIDE_WIDTH;
+        let compact = theme::compact_content(state.width);
         let (bar_width, gap, _column) = forecast_geometry(width, compact);
         let days = forecast_days(&self.stats, &self.forecast);
         let peak = days
@@ -876,36 +869,18 @@ fn set_hover(state: &mut AppState, day: i64, inside: bool) {
     }
 }
 
-fn line_height(size: f32) -> f32 {
-    match size {
-        11.0 => 14.0,
-        12.0 => 15.0,
-        13.0 => 16.0,
-        14.0 => 17.0,
-        18.0 => 21.0,
-        28.0 => 34.0,
-        _ => size * 1.25,
-    }
-}
-
 fn label(value: impl Into<String>, size: f32, ink: rune::Color) -> El {
-    text(value)
-        .font(TextStyle::new(size, 400.0).lh(line_height(size)))
-        .color(ink)
+    text(value).font(theme::text_style(size, 400.0)).color(ink)
 }
 
 fn strong(value: impl Into<String>, size: f32, ink: rune::Color) -> El {
-    text(value)
-        .font(TextStyle::new(size, 700.0).lh(line_height(size)))
-        .color(ink)
+    text(value).font(theme::text_style(size, 700.0)).color(ink)
 }
 
 fn header(colors: Palette) -> El {
-    col().key("stats-page-title").child(
-        text("Statistics")
-            .font(TextStyle::new(28.0, 700.0).lh(34.0).tracking(-0.28))
-            .color(colors.text),
-    )
+    col()
+        .key("stats-page-title")
+        .child(components::page_title("Statistics", colors.text))
 }
 
 #[expect(
@@ -921,7 +896,7 @@ fn card(
 ) -> El {
     let mut heading = col().gap(6.0).child(
         text(title)
-            .font(TextStyle::new(18.0, 600.0).lh(21.0))
+            .font(theme::text_style(18.0, 600.0))
             .color(colors.text),
     );
     if let Some(subtitle_text) = subtitle {
@@ -943,7 +918,7 @@ fn card(
         .w_full()
         .px(CARD_PADDING_X)
         .py(CARD_PADDING_Y)
-        .radius(20.0)
+        .radius(theme::PANEL_RADIUS)
         .fill(colors.base)
         .border(1.0, colors.surface0)
         .child(header)
@@ -984,13 +959,13 @@ fn error_state(state: &AppState, error: &str) -> El {
         .gap(SPACE_GROUP)
         .child(
             text("Could not load review history")
-                .font(TextStyle::new(14.0, 600.0).lh(17.0))
+                .font(theme::text_style(14.0, 600.0))
                 .color(colors.red),
         )
         .child(
             text(error)
                 .max_lines(3)
-                .font(TextStyle::new(12.0, 400.0).lh(15.0))
+                .font(theme::text_style(12.0, 400.0))
                 .color(colors.subtext),
         )
         .child(
@@ -1103,9 +1078,7 @@ fn forecast_bar(
         .gap(6.0)
         .child(
             text(forecast_value_label(count, bar_width))
-                .font(
-                    TextStyle::new(text_size, 500.0).lh(line_height(text_size)),
-                )
+                .font(theme::text_style(text_size, 500.0))
                 .color(colors.text),
         )
         .child(

@@ -2,8 +2,7 @@
 
 use ranki_model::{DeckSettings, Id, format_steps, parse_steps};
 use rune::{
-    Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, el, row,
-    text,
+    Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, row, text,
 };
 use rune_kit::{self as kit, ScrollBar};
 
@@ -124,22 +123,12 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     }
     panel = panel.child(footer(style));
 
-    Some(
-        col()
-            .key("deck-options-layer")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .center()
-            .child(
-                el().key("deck-options-backdrop")
-                    .absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .fill(theme::alpha(colors.crust, 0.7)),
-            )
-            .child(panel),
-    )
+    let backdrop = components::modal_scrim("deck-options-backdrop", colors);
+    Some(components::modal_layer(
+        "deck-options-layer",
+        backdrop,
+        panel,
+    ))
 }
 
 fn body(ui: &State, kit: &kit::Kit, colors: theme::Palette) -> El {
@@ -246,23 +235,34 @@ fn footer(style: Style) -> El {
         .justify_end()
         .gap(theme::SPACE_RELATED)
         .child(
-            components::button(
+            components::dialog_button(
                 style,
                 ButtonTone::Neutral,
+                "deck-options-copy",
                 "Copy preset for this deck",
+                None,
             )
-            .key("deck-options-copy")
             .on_press_tx(|app: &mut AppState, _tx: &mut Tx| copy_preset(app)),
         )
         .child(
-            components::button(style, ButtonTone::Neutral, "Cancel")
-                .key("deck-options-cancel")
-                .on_press_tx(|app: &mut AppState, _tx: &mut Tx| close(app)),
+            components::dialog_button(
+                style,
+                ButtonTone::Neutral,
+                "deck-options-cancel",
+                "Cancel",
+                None,
+            )
+            .on_press_tx(|app: &mut AppState, _tx: &mut Tx| close(app)),
         )
         .child(
-            components::button(style, ButtonTone::Primary, "Save")
-                .key("deck-options-save")
-                .on_press_tx(|app: &mut AppState, _tx: &mut Tx| save(app)),
+            components::dialog_button(
+                style,
+                ButtonTone::Primary,
+                "deck-options-save",
+                "Save",
+                None,
+            )
+            .on_press_tx(|app: &mut AppState, _tx: &mut Tx| save(app)),
         )
 }
 

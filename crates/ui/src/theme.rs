@@ -1,11 +1,13 @@
 //! Catppuccin palette and layout tokens for the Rune UI.
+//!
+//! The shared vocabulary lands before every screen adopts it.
 
 use std::sync::LazyLock;
 
 use ranki_model::ThemeChoice;
 use rune::Color;
 use rune::color::{hex, srgb_decode, srgb_encode};
-use rune::tok::motion;
+use rune::tok::{TextStyle, motion};
 
 /// Dark Catppuccin Mocha, the palette used by the mockups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -405,6 +407,35 @@ pub fn queue_text(code: u8, theme: Theme) -> Color {
 pub const FONT_FAMILY: &str = "Inter";
 pub const MONO_FAMILY: &str = "JetBrains Mono";
 
+/// Shared text roles. The line heights follow the Inter metrics used by the
+/// mockups, so screens can drop their private per-size maps.
+pub const TEXT_HEADING: TextStyle =
+    TextStyle::new(28.0, 700.0).lh(34.0).tracking(-0.28);
+pub const TEXT_SECTION: TextStyle = TextStyle::new(18.0, 700.0).lh(21.0);
+pub const TEXT_LABEL: TextStyle = TextStyle::new(15.0, 600.0).lh(19.0);
+pub const TEXT_CAPTION: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
+pub const TEXT_OVERLINE: TextStyle = TextStyle::new(11.0, 700.0).tracking(1.0);
+
+/// Applies the shared line-height scale to a size and weight pair.
+#[must_use]
+pub fn text_style(size: f32, weight: f32) -> TextStyle {
+    let line = match size {
+        11.0 => 14.0,
+        12.0 => 15.0,
+        13.0 => 16.0,
+        14.0 => 17.0,
+        15.0 => 19.0,
+        16.0 => 20.0,
+        18.0 => 21.0,
+        24.0 => 29.0,
+        28.0 => 34.0,
+        56.0 => 56.0,
+        72.0 => 72.0,
+        _ => size * 1.25,
+    };
+    TextStyle::new(size, weight).lh(line)
+}
+
 /// Spacing scale. The distance maps to the relation between the elements:
 /// inline parts of one control, siblings in a group, groups in a block,
 /// blocks in a panel, panels in a page, and page edges. Every step is a
@@ -422,6 +453,14 @@ pub const BUTTON_HEIGHT: f32 = 44.0;
 pub const BUTTON_RADIUS: f32 = 12.0;
 pub const BUTTON_PADDING_X: f32 = SPACE_BLOCK;
 pub const BUTTON_TEXT_SIZE: f32 = 14.0;
+
+/// Shapes shared by panels, previews, and controls across screens.
+pub const PANEL_RADIUS: f32 = 20.0;
+pub const PANEL_PADDING: f32 = SPACE_SECTION;
+pub const CONTROL_RADIUS: f32 = BUTTON_RADIUS;
+
+/// Compact actions sit below the standard button.
+pub const COMPACT_BUTTON_HEIGHT: f32 = 36.0;
 
 /// Sidebar width. Dragging the rail's divider picks any width between the
 /// icon-only minimum and the maximum, which is about a fifth wider.
@@ -451,6 +490,9 @@ pub const RATING_GAP: f32 = SPACE_RELATED;
 pub const PROGRESS_WIDTH: f32 = 420.0;
 pub const PROGRESS_HEIGHT: f32 = 6.0;
 pub const PAGE_X: f32 = SPACE_GUTTER;
+/// Page content switches to its compact layout at or below this width.
+/// Navigation and review use their own breakpoints.
+pub const CONTENT_COMPACT_WIDTH: f32 = 960.0;
 /// Fixed width of one queue-count column in the deck table.
 pub const COUNT_COLUMN_WIDTH: f32 = 72.0;
 /// Reserved width of the deck table action column, so rows never shift.
@@ -460,6 +502,22 @@ pub const ACTION_COLUMN_WIDTH: f32 = 120.0;
 #[must_use]
 pub const fn nav_width(width: f32) -> f32 {
     width.clamp(NAV_WIDTH_MIN, NAV_WIDTH_MAX)
+}
+
+/// Horizontal, top, and bottom page padding for one layout density.
+#[must_use]
+pub const fn page_padding(compact: bool) -> (f32, f32, f32) {
+    if compact {
+        (SPACE_BLOCK, SPACE_SECTION, 2.0 * SPACE_SECTION)
+    } else {
+        (PAGE_X, 40.0, 64.0)
+    }
+}
+
+/// True when page content uses the compact layout at this width.
+#[must_use]
+pub const fn compact_content(width: f32) -> bool {
+    width <= CONTENT_COMPACT_WIDTH
 }
 
 /// True when a window is narrow enough to use the bottom navigation bar.
@@ -538,16 +596,20 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 mod tests {
     use super::{
         BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_RADIUS, BUTTON_TEXT_SIZE,
+        COMPACT_BUTTON_HEIGHT, CONTENT_COMPACT_WIDTH, CONTROL_RADIUS,
         MOBILE_NAV_HEIGHT, MOBILE_TOUCH_TARGET, MOBILE_WIDTH,
         MOTION_PROGRESS_MS, MOTION_QUICK_MS, NAV_AUTO_COMPACT_WIDTH,
         NAV_COMPACT_WIDTH, NAV_WIDTH, NAV_WIDTH_MAX, NAV_WIDTH_MIN, PAGE_X,
-        PROGRESS_HEIGHT, PROGRESS_WIDTH, RATING_GAP, SPACE_BLOCK, SPACE_GROUP,
-        SPACE_GUTTER, SPACE_INLINE, SPACE_RELATED, SPACE_SECTION, STAGE_HEIGHT,
-        STAGE_PADDING, STAGE_RADIUS, STAGE_WIDTH, Theme, accent_hover,
-        accent_press, alpha, blend, card_colors, contrast, h, interval_label,
-        is_mobile_width, keycap_ink, latte, mocha, nav_width, page_width,
-        palette, parse_hex_color, placeholder_color, rating_fill, rating_label,
-        resolve_theme, stage_width, visible_nav_width,
+        PANEL_PADDING, PANEL_RADIUS, PROGRESS_HEIGHT, PROGRESS_WIDTH,
+        RATING_GAP, SPACE_BLOCK, SPACE_GROUP, SPACE_GUTTER, SPACE_INLINE,
+        SPACE_RELATED, SPACE_SECTION, STAGE_HEIGHT, STAGE_PADDING,
+        STAGE_RADIUS, STAGE_WIDTH, TEXT_CAPTION, TEXT_HEADING, TEXT_LABEL,
+        TEXT_OVERLINE, TEXT_SECTION, Theme, accent_hover, accent_press, alpha,
+        blend, card_colors, compact_content, contrast, h, interval_label,
+        is_mobile_width, keycap_ink, latte, mocha, nav_width, page_padding,
+        page_width, palette, parse_hex_color, placeholder_color, rating_fill,
+        rating_label, resolve_theme, stage_width, text_style,
+        visible_nav_width,
     };
     use crate::ThemeChoice;
 
@@ -607,6 +669,67 @@ mod tests {
         assert_eq!(STAGE_RADIUS, 32.0);
         assert_eq!(PROGRESS_WIDTH, 420.0);
         assert_eq!(PROGRESS_HEIGHT, 6.0);
+    }
+
+    #[test]
+    fn text_roles_match_the_shared_metrics() {
+        assert_eq!(TEXT_HEADING.size, 28.0);
+        assert_eq!(TEXT_HEADING.weight, 700.0);
+        assert_eq!(TEXT_HEADING.line_height, 34.0);
+        assert_eq!(TEXT_HEADING.tracking, -0.28);
+        assert_eq!(TEXT_SECTION.size, 18.0);
+        assert_eq!(TEXT_SECTION.line_height, 21.0);
+        assert_eq!(TEXT_LABEL.size, 15.0);
+        assert_eq!(TEXT_LABEL.line_height, 19.0);
+        assert_eq!(TEXT_CAPTION.size, 13.0);
+        assert_eq!(TEXT_CAPTION.line_height, 16.0);
+        assert_eq!(TEXT_OVERLINE.size, 11.0);
+        assert_eq!(TEXT_OVERLINE.weight, 700.0);
+        assert_eq!(TEXT_OVERLINE.tracking, 1.0);
+    }
+
+    #[test]
+    fn text_style_covers_the_shared_line_height_scale() {
+        assert_eq!(text_style(13.0, 400.0), TEXT_CAPTION);
+        assert_eq!(text_style(15.0, 600.0), TEXT_LABEL);
+        assert_eq!(text_style(18.0, 700.0), TEXT_SECTION);
+        assert_eq!(text_style(28.0, 700.0).tracking(-0.28), TEXT_HEADING);
+        assert_eq!(text_style(11.0, 700.0).line_height, 14.0);
+        assert_eq!(text_style(12.0, 400.0).line_height, 15.0);
+        assert_eq!(text_style(14.0, 400.0).size, 14.0);
+        assert_eq!(text_style(14.0, 400.0).line_height, 17.0);
+        assert_eq!(text_style(24.0, 700.0).line_height, 29.0);
+        assert_eq!(text_style(20.0, 400.0).line_height, 25.0);
+    }
+
+    #[test]
+    fn page_padding_uses_the_dominant_screen_edges() {
+        assert_eq!(page_padding(false), (PAGE_X, 40.0, 64.0));
+        assert_eq!(page_padding(true), (SPACE_BLOCK, 24.0, 48.0));
+    }
+
+    #[test]
+    fn content_compaction_has_its_own_breakpoint() {
+        assert_eq!(CONTENT_COMPACT_WIDTH, 960.0);
+        assert!(compact_content(390.0));
+        assert!(compact_content(CONTENT_COMPACT_WIDTH));
+        assert!(!compact_content(CONTENT_COMPACT_WIDTH + 0.1));
+    }
+
+    #[test]
+    fn shared_surface_and_control_tokens_stay_on_the_grid() {
+        assert_eq!(PANEL_RADIUS, 20.0);
+        assert_eq!(PANEL_PADDING, SPACE_SECTION);
+        assert_eq!(CONTROL_RADIUS, BUTTON_RADIUS);
+        assert_eq!(COMPACT_BUTTON_HEIGHT, 36.0);
+        for value in [
+            PANEL_RADIUS,
+            PANEL_PADDING,
+            CONTROL_RADIUS,
+            COMPACT_BUTTON_HEIGHT,
+        ] {
+            assert_eq!(value % 4.0, 0.0);
+        }
     }
 
     #[test]

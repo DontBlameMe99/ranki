@@ -14,18 +14,20 @@ use ranki_sync::{
     SyncError, SyncOutcome, SyncState, TransportConfig, clear_host_key,
     set_host_key,
 };
-use rune::tok::TextStyle;
 use rune::{Color, Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::{
     app::{self, State as AppState, ToastKind, UiAction, View},
     browse,
-    components::ButtonTone,
+    components::{self, ButtonTone},
     icons,
     settings::widgets,
     statistics,
-    theme::{self, Palette, SPACE_BLOCK, SPACE_GROUP, SPACE_RELATED, Style},
+    theme::{
+        self, Palette, SPACE_BLOCK, SPACE_GROUP, SPACE_RELATED, Style,
+        TEXT_CAPTION, TEXT_LABEL, text_style,
+    },
 };
 
 /// Reads the local sync state without changing it.
@@ -948,14 +950,19 @@ pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
             None,
             |s: &mut AppState, _tx: &mut Tx| sign_out(s),
         );
-        widgets::card_header(
+        components::card_header(
             colors,
             &icons::REFRESH_CW,
             "AnkiWeb sync",
             Some(sign_out_button),
         )
     } else {
-        widgets::card_header(colors, &icons::REFRESH_CW, "AnkiWeb sync", None)
+        components::card_header(
+            colors,
+            &icons::REFRESH_CW,
+            "AnkiWeb sync",
+            None,
+        )
     };
 
     let mut children = vec![header, sync_body(state, style, &kit, compact)];
@@ -1014,12 +1021,8 @@ fn sync_body(
     );
     let last_label = row()
         .items_center()
-        .child(widgets::dot(colors.green, SPACE_GROUP).mt(3.0))
-        .child(
-            text(last)
-                .font(TextStyle::new(15.0, 600.0))
-                .color(colors.text),
-        );
+        .child(components::status_dot(colors.green, SPACE_GROUP).mt(3.0))
+        .child(text(last).font(TEXT_LABEL).color(colors.text));
     let sync_now = widgets::button(
         "sync-now",
         "Sync now",
@@ -1060,10 +1063,7 @@ fn now_secs() -> i64 {
 }
 
 fn status_line(message: impl Into<String>, color: Color) -> El {
-    text(message)
-        .font(TextStyle::new(13.0, 400.0).lh(19.0))
-        .color(color)
-        .wrap()
+    text(message).font(TEXT_CAPTION).color(color).wrap()
 }
 
 #[expect(
@@ -1120,10 +1120,10 @@ fn activity_pill(
         .key("sync-panel-activity")
         .items_center()
         .gap(SPACE_GROUP)
-        .child(widgets::dot(colors.mauve, 0.0))
+        .child(components::status_dot(colors.mauve, 0.0))
         .child(
             text(activity_text(activity, media))
-                .font(TextStyle::new(13.0, 400.0))
+                .font(TEXT_CAPTION)
                 .color(colors.text),
         )
 }
@@ -1133,10 +1133,10 @@ fn conflict_body(reason: &str, style: Style) -> El {
     let heading = row()
         .items_center()
         .gap(SPACE_GROUP)
-        .child(widgets::dot(colors.peach, 0.0))
+        .child(components::status_dot(colors.peach, 0.0))
         .child(
             text("Sync conflict")
-                .font(TextStyle::new(14.0, 600.0))
+                .font(text_style(14.0, 600.0))
                 .color(colors.text),
         );
     let keep_remote = widgets::button(
