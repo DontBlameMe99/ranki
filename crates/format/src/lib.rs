@@ -16,7 +16,6 @@ pub use error::FormatError;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
-use std::io::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -29,7 +28,6 @@ use rusqlite::params;
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
 use serde_json::Value;
-use tempfile::Builder;
 use tempfile::NamedTempFile;
 
 use crate::media::MediaRename;
@@ -876,23 +874,7 @@ fn export_package(
 }
 
 fn deck_snapshot(collection: &Path) -> Result<NamedTempFile, FormatError> {
-    let bytes = package::snapshot_collection(collection)?;
-    let parent = collection
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut snapshot = Builder::new()
-        .prefix(".ranki-deck-")
-        .suffix(".anki2")
-        .tempfile_in(parent)
-        .map_err(error::io_error("cannot create deck export snapshot"))?;
-    snapshot
-        .write_all(&bytes)
-        .map_err(error::io_error("cannot write deck export snapshot"))?;
-    snapshot
-        .flush()
-        .map_err(error::io_error("cannot flush deck export snapshot"))?;
-    Ok(snapshot)
+    package::snapshot_collection(collection)
 }
 
 fn deck_subtree(path: &Path, deck_id: Id) -> Result<Vec<Id>, FormatError> {
@@ -1181,25 +1163,7 @@ pub fn restore_colpkg(
     } else {
         None
     };
-    let parent = collection
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut temporary = Builder::new()
-        .prefix(".ranki-restore-")
-        .suffix(".anki2")
-        .tempfile_in(parent)
-        .map_err(error::io_error("cannot create restored collection"))?;
-    temporary
-        .write_all(
-            &fs::read(contents.collection.path())
-                .map_err(error::io_error("cannot read restored collection"))?,
-        )
-        .map_err(error::io_error("cannot write restored collection"))?;
-    temporary
-        .flush()
-        .map_err(error::io_error("cannot flush restored collection"))?;
-    temporary.persist(collection).map_err(|error| {
+    contents.collection.persist(collection).map_err(|error| {
         FormatError::with_source(
             format!("cannot replace collection {}", collection.display()),
             error.error,
@@ -1302,9 +1266,12 @@ fn require_columns(
 #[cfg(test)]
 mod tests {
     use super::ReferenceIndex;
+    use super::deck_snapshot;
     use super::is_remote_reference;
+    use super::package;
     use super::percent_encode;
     use super::sanitize_filename;
+    use rusqlite::Connection;
 
     fn strings(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
@@ -1455,5 +1422,26 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn deck_snapshot_reuses_the_package_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let collection = dir.path().join("source.anki2");
+        let _store = ranki_storage::Collection::create(&collection).unwrap();
+
+        let snapshot = deck_snapshot(&collection).unwrap();
+        let name = snapshot.path().file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with(".ranki-export-"), "{name}");
+        assert!(name.ends_with(".anki2"), "{name}");
+
+        let connection = Connection::open(snapshot.path()).unwrap();
+        let version: i64 = connection
+            .query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            version,
+            package::collection_schema_version(&collection).unwrap()
+        );
     }
 }

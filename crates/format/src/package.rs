@@ -1603,7 +1603,9 @@ pub fn backup_collection(
         .map_err(db_error("cannot back up collection"))
 }
 
-pub fn snapshot_collection(collection: &Path) -> Result<Vec<u8>, FormatError> {
+pub fn snapshot_collection(
+    collection: &Path,
+) -> Result<NamedTempFile, FormatError> {
     if !collection.is_file() {
         return Err(FormatError::new(format!(
             "collection does not exist: {}",
@@ -1661,8 +1663,7 @@ pub fn snapshot_collection(collection: &Path) -> Result<Vec<u8>, FormatError> {
             .map_err(db_error("cannot commit collection snapshot"))?;
     }
     drop(snapshot_db);
-    fs::read(snapshot.path())
-        .map_err(io_error("cannot read collection snapshot"))
+    Ok(snapshot)
 }
 
 fn normalize_pending_usns(conn: &Connection) -> Result<(), FormatError> {

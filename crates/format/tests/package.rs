@@ -1674,3 +1674,84 @@ fn numeric_string_preset_ids_are_retained() {
     .unwrap();
     assert!(configs.get("9").is_some());
 }
+
+#[test]
+fn restore_replaces_collection_from_extracted_snapshot() {
+    let fixture = Fixture::new("<img src=photo.png> front");
+    fs::write(fixture.media.join("photo.png"), b"image").unwrap();
+    let package = fixture.dir.path().join("replace.colpkg");
+    export_colpkg(&fixture.collection, &fixture.media, &package).unwrap();
+
+    let target = fixture.dir.path().join("replace.anki2");
+    {
+        let mut store = Collection::create(&target).unwrap();
+        store
+            .add_note(&NewNote {
+                model_id: 1,
+                deck_id: 1,
+                fields: vec!["old front".to_owned(), "old back".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap();
+    }
+    let destination_media = fixture.dir.path().join("replace.media");
+    fs::create_dir_all(&destination_media).unwrap();
+    fs::write(destination_media.join("photo.png"), b"old").unwrap();
+
+    let report = restore_colpkg(&package, &target, &destination_media).unwrap();
+    let hashed = hashed_name("photo.png", b"image");
+    let (fields, _, _) = note_row(&target);
+    assert!(fields.contains(&hashed), "{fields}");
+    assert!(!fields.contains("old front"), "{fields}");
+    assert_eq!(fs::read(destination_media.join(&hashed)).unwrap(), b"image");
+
+    let backup = report.backup.expect("restore should back up the old file");
+    let (backup_fields, _, _) = note_row(&backup);
+    assert!(backup_fields.contains("old front"), "{backup_fields}");
+
+    let leftovers: Vec<_> = fs::read_dir(fixture.dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|entry| {
+            let name = entry.to_string_lossy();
+            (name.starts_with(".ranki-restore-")
+                || name.starts_with(".ranki-import-"))
+                && name.ends_with(".anki2")
+        })
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn failed_restore_cleans_up_the_extracted_collection_and_media() {
+    let fixture = Fixture::new("<img src=photo.png> front");
+    fs::write(fixture.media.join("photo.png"), b"image").unwrap();
+    let package = fixture.dir.path().join("failed.colpkg");
+    export_colpkg(&fixture.collection, &fixture.media, &package).unwrap();
+
+    let target = fixture.dir.path().join("target.anki2");
+    fs::create_dir_all(&target).unwrap();
+    let media = fixture.dir.path().join("failed.media");
+    fs::create_dir_all(&media).unwrap();
+
+    let error = restore_colpkg(&package, &target, &media).unwrap_err();
+    assert!(
+        error.to_string().contains("cannot replace collection"),
+        "{error}"
+    );
+    assert!(target.is_dir());
+    assert!(!media.join("photo.png").exists());
+
+    let leftovers: Vec<_> = fs::read_dir(fixture.dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|entry| {
+            let name = entry.to_string_lossy();
+            ((name.starts_with(".ranki-restore-")
+                || name.starts_with(".ranki-import-"))
+                && name.ends_with(".anki2"))
+                || name.contains("pre-restore")
+        })
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
