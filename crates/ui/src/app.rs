@@ -1264,6 +1264,26 @@ mod tests {
             "the tooltip moved with the cursor: {first:?} then {second:?}"
         );
     }
+    #[test]
+    fn the_divider_tooltip_stays_hit_testable_between_physical_pixels() {
+        for offset in [0.1, 0.3, 0.5, 0.7, 0.9] {
+            let (_dir, state) = seeded();
+            let mut rt = rune::Runtime::new(
+                state,
+                view,
+                (1280.0, 800.0),
+                rune::Env::new(true, 2.0),
+            );
+            rt.frame(0.0);
+            let divider = rt.find("nav-divider").expect("resize divider");
+            rt.pointer_move(divider.0 + offset, 300.0 + offset);
+            advance(&mut rt, TOOLTIP_DELAY + 0.05);
+            assert!(
+                rt.help_tooltip().is_some(),
+                "the tooltip anchor still contains the pointer at offset {offset}"
+            );
+        }
+    }
 
     #[test]
     fn formatting_buttons_explain_their_marks() {

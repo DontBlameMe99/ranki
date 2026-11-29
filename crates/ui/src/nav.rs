@@ -459,9 +459,10 @@ fn divider_tooltip(state: &AppState, layer: &mut Vec<El>) {
     };
     layer.push(
         el().key("nav-divider-tip")
-            .absolute(x, y)
-            .w(1.0)
-            .h(1.0)
+            // Rounding a one-point anchor can move it off the pointer.
+            .absolute(x - 1.0, y - 1.0)
+            .w(2.0)
+            .h(2.0)
             .motion(rune::Spring::NONE)
             .help("Drag to resize")
             .help_row(action),
