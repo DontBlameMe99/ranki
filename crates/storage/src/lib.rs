@@ -80,6 +80,7 @@ use ranki_model::CardQueue;
 use ranki_model::CardType;
 use ranki_model::DEFAULT_DECK_ID;
 use ranki_model::Deck;
+use ranki_model::DeckFsrsConfig;
 use ranki_model::DeckSettings;
 use ranki_model::DeckStats;
 use ranki_model::DeckSteps;
@@ -1227,6 +1228,24 @@ impl Store for Collection {
 
     fn deck_presets(&self) -> Result<Vec<DeckPreset>, StoreError> {
         self.presets()
+    }
+
+    fn deck_fsrs_config(
+        &self,
+        deck_id: Id,
+    ) -> Result<Option<DeckFsrsConfig>, StoreError> {
+        let decks = self.effective_decks()?;
+        let Some(deck) = decks.iter().find(|deck| deck.id == deck_id) else {
+            return Ok(None);
+        };
+        let Some(preset) = self.preset(deck.preset_id)? else {
+            return Ok(None);
+        };
+        Ok(Some(DeckFsrsConfig {
+            params: preset.fsrs_params().to_vec(),
+            maximum_interval: i32::try_from(preset.maximum_interval)
+                .unwrap_or(i32::MAX),
+        }))
     }
 
     #[expect(

@@ -11,7 +11,10 @@ use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
 use chrono::TimeZone;
+use ranki_core::FsrsParams;
+use ranki_core::FsrsPreset;
 use ranki_core::FsrsScheduler;
+use ranki_core::scheduler_for_card;
 use ranki_model::AddNoteOptions;
 use ranki_model::AppliedReview;
 use ranki_model::ApplyReviewOptions;
@@ -4181,4 +4184,187 @@ fn set_rollover_persists_in_schema18_config_table() {
         )
         .expect("other keys");
     assert_eq!(count, 1);
+}
+
+#[test]
+fn scheduler_uses_anki_preset_fsrs_params_and_maximum_interval() {
+    let (_directory, path) = fixture();
+    let store = Collection::open(&path).expect("open");
+    let mut preset = store
+        .presets()
+        .expect("presets")
+        .into_iter()
+        .next()
+        .expect("default preset");
+    preset.fsrs_params_6 = vec![100.0; 19];
+    preset.maximum_interval = 42;
+    store.write_preset(&preset).expect("write preset");
+
+    let card = Card {
+        id: 7,
+        note_id: 3,
+        deck_id: preset.id,
+        ordinal: 0,
+        modified: 1_700_000_000,
+        usn: -1,
+        card_type: CardType::Review,
+        queue: CardQueue::Review,
+        due: 0,
+        interval: 1,
+        factor: 2_500,
+        reps: 5,
+        lapses: 0,
+        left: 0,
+        original_due: 0,
+        original_deck_id: 0,
+        flags: 0,
+        data: String::new(),
+    };
+    let base = FsrsScheduler::new(FsrsPreset {
+        enable_fuzzing: false,
+        ..FsrsPreset::default()
+    });
+    let expected_params =
+        FsrsParams::from_slice(&preset.fsrs_params_6).expect("preset params");
+    let expected = base
+        .clone()
+        .with_params(expected_params.clone())
+        .with_maximum_interval(42);
+    let tuned = scheduler_for_card(&base, &store, &card);
+
+    assert_eq!(tuned.params(), &expected_params);
+    assert_eq!(tuned.preset().maximum_interval, 42);
+    assert_eq!(
+        tuned
+            .schedule(&card, Rating::Good, 1_700_000_000, 1_685_412_000)
+            .card,
+        expected
+            .schedule(&card, Rating::Good, 1_700_000_000, 1_685_412_000)
+            .card
+    );
+    assert_ne!(
+        tuned
+            .schedule(&card, Rating::Good, 1_700_000_000, 1_685_412_000)
+            .card
+            .interval,
+        base.schedule(&card, Rating::Good, 1_700_000_000, 1_685_412_000)
+            .card
+            .interval
+    );
+}
+
+#[test]
+fn empty_preset_params_use_anki_defaults() {
+    let (_directory, path) = fixture();
+    let store = Collection::open(&path).expect("open");
+    let mut preset = store
+        .presets()
+        .expect("presets")
+        .into_iter()
+        .next()
+        .expect("default preset");
+    preset.fsrs_params_4.clear();
+    preset.fsrs_params_5.clear();
+    preset.fsrs_params_6.clear();
+    store.write_preset(&preset).expect("write preset");
+
+    let card = Card {
+        id: 7,
+        note_id: 3,
+        deck_id: preset.id,
+        ordinal: 0,
+        modified: 1_700_000_000,
+        usn: -1,
+        card_type: CardType::Review,
+        queue: CardQueue::Review,
+        due: 0,
+        interval: 1,
+        factor: 2_500,
+        reps: 5,
+        lapses: 0,
+        left: 0,
+        original_due: 0,
+        original_deck_id: 0,
+        flags: 0,
+        data: String::new(),
+    };
+    let local = FsrsScheduler::new(FsrsPreset::default()).with_params(
+        FsrsParams::from_slice(&[100.0; 21]).expect("local params"),
+    );
+    let scheduler = scheduler_for_card(&local, &store, &card);
+    assert_eq!(scheduler.params(), &FsrsParams::default());
+}
+
+#[test]
+fn filtered_cards_use_home_deck_fsrs_preset() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let home = store.create_deck("Home").expect("home deck");
+    let filtered = store.create_deck("Filtered").expect("filtered deck");
+    store
+        .make_deck_preset_exclusive(home.id)
+        .expect("home preset");
+    store
+        .make_deck_preset_exclusive(filtered.id)
+        .expect("filtered preset");
+    let decks = store.effective_decks().expect("decks");
+    let home_preset_id = decks
+        .iter()
+        .find(|deck| deck.id == home.id)
+        .expect("home entry")
+        .preset_id;
+    let filtered_preset_id = decks
+        .iter()
+        .find(|deck| deck.id == filtered.id)
+        .expect("filtered entry")
+        .preset_id;
+    assert_ne!(home_preset_id, filtered_preset_id);
+
+    let mut home_preset = store
+        .preset(home_preset_id)
+        .expect("read home preset")
+        .expect("home preset found");
+    home_preset.fsrs_params_6 = vec![100.0; 19];
+    home_preset.maximum_interval = 42;
+    store.write_preset(&home_preset).expect("write home preset");
+    let mut filtered_preset = store
+        .preset(filtered_preset_id)
+        .expect("read filtered preset")
+        .expect("filtered preset found");
+    filtered_preset.fsrs_params_6 = vec![0.001; 19];
+    filtered_preset.maximum_interval = 7;
+    store
+        .write_preset(&filtered_preset)
+        .expect("write filtered preset");
+
+    let card = Card {
+        id: 7,
+        note_id: 3,
+        deck_id: filtered.id,
+        ordinal: 0,
+        modified: 1_700_000_000,
+        usn: -1,
+        card_type: CardType::Review,
+        queue: CardQueue::Review,
+        due: 0,
+        interval: 1,
+        factor: 2_500,
+        reps: 5,
+        lapses: 0,
+        left: 0,
+        original_due: 0,
+        original_deck_id: home.id,
+        flags: 0,
+        data: String::new(),
+    };
+    let scheduler =
+        scheduler_for_card(&FsrsScheduler::default(), &store, &card);
+    let home_params = FsrsParams::from_slice(&home_preset.fsrs_params_6)
+        .expect("home params");
+    let filtered_params =
+        FsrsParams::from_slice(&filtered_preset.fsrs_params_6)
+            .expect("filtered params");
+    assert_eq!(scheduler.params(), &home_params);
+    assert_ne!(scheduler.params(), &filtered_params);
+    assert_eq!(scheduler.preset().maximum_interval, 42);
 }

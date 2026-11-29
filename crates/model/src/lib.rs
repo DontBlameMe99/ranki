@@ -256,6 +256,13 @@ pub struct DeckSteps {
     pub relearning: Vec<u32>,
 }
 
+/// FSRS model settings from an Anki deck preset.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeckFsrsConfig {
+    pub params: Vec<f32>,
+    pub maximum_interval: i32,
+}
+
 impl Default for DeckSteps {
     fn default() -> Self {
         Self {
@@ -819,6 +826,20 @@ pub trait Store {
         Err(StoreError::Unsupported(
             "deck steps are not supported by this store".to_owned(),
         ))
+    }
+
+    /// Returns the FSRS parameters and maximum interval of a deck's preset.
+    ///
+    /// A preset without saved weights uses Anki's default parameters. Stores
+    /// without preset metadata return `None`, so callers keep their own model.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection metadata cannot be read.
+    fn deck_fsrs_config(
+        &self,
+        _deck_id: Id,
+    ) -> Result<Option<DeckFsrsConfig>, StoreError> {
+        Ok(None)
     }
 
     /// Returns the answer-time cap of the preset used by a deck.

@@ -15,6 +15,7 @@ use ranki_model::BrowseCard;
 use ranki_model::Card;
 use ranki_model::CardWithNote;
 use ranki_model::Deck;
+use ranki_model::DeckFsrsConfig;
 use ranki_model::DeckPreset;
 use ranki_model::DeckSettings;
 use ranki_model::DeckStats;
@@ -106,6 +107,8 @@ impl Store for ReopeningCollection {
             -> Result<Vec<Card>, StoreError>;
         card(id: Id) -> Result<Option<Card>, StoreError>;
         deck_steps(deck_id: Id) -> Result<DeckSteps, StoreError>;
+        deck_fsrs_config(deck_id: Id)
+            -> Result<Option<DeckFsrsConfig>, StoreError>;
         note(id: Id) -> Result<Option<Note>, StoreError>;
         browse_cards(query: &str) -> Result<Vec<BrowseCard>, StoreError>;
         review_history() -> Result<Vec<RevLog>, StoreError>;

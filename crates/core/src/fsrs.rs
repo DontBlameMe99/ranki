@@ -371,6 +371,13 @@ impl FsrsScheduler {
         self.preset.max_taken_secs = secs;
         self
     }
+
+    /// Applies the deck preset's maximum review interval in days.
+    #[must_use]
+    pub const fn with_maximum_interval(mut self, days: i32) -> Self {
+        self.preset.maximum_interval = if days > 1 { days } else { 1 };
+        self
+    }
     #[expect(
         clippy::too_many_arguments,
         reason = "Anki's button minimum needs the card state and both bounds"
