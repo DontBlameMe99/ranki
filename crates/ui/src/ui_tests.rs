@@ -36,6 +36,14 @@ struct Fixture {
 }
 
 fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
+    seed_at(count, save_settings, 1280.0)
+}
+
+fn seed_at(
+    count: usize,
+    save_settings: SettingsSaver,
+    width: f32,
+) -> Result<Fixture, String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let path = dir.path().join("collection.anki2");
     let mut store = ranki_storage::Collection::create(&path)
@@ -66,7 +74,7 @@ fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
         sync_at_startup: false,
         startup_sync_result: Arc::new(Mutex::new(None)),
     });
-    let rt = runtime(state);
+    let rt = runtime_at(state, width);
     Ok(Fixture {
         dir,
         rt,
@@ -75,9 +83,9 @@ fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
     })
 }
 
-fn runtime(state: State) -> Rt {
+fn runtime_at(state: State, width: f32) -> Rt {
     let mut rt =
-        Runtime::new(state, app::view, (1280.0, 800.0), Env::new(true, 1.0));
+        Runtime::new(state, app::view, (width, 800.0), Env::new(true, 1.0));
     rt.poll = Some(app::poll);
     rt.on_key = Some(app::on_key);
     rt.frame(0.0);
@@ -1530,5 +1538,42 @@ fn statistics_large_totals_are_grouped_in_subtitles() -> Result<(), String> {
             .any(|text| text == "168 days, 41,148 reviews, max 41,148/day"),
         "activity subtitle groups thousands, got {activity_texts:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn narrow_desktop_headers_keep_their_controls_on_screen() -> Result<(), String>
+{
+    let mut f = seed_at(1, no_save(), 900.0)?;
+    f.rt.update(|state, _| state.width = 900.0);
+    f.rt.frame(0.0);
+    assert_eq!(f.rt.state.width, 900.0);
+
+    for key in ["decks-import", "decks-create-button"] {
+        let rect =
+            f.rt.elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .map(|element| element.rect)
+                .ok_or_else(|| format!("no element with key {key}"))?;
+        assert!(rect[0] + rect[2] <= 900.0, "{key} is cut off: {rect:?}");
+    }
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    for key in [
+        "add-model-tab-0",
+        "add-model-tab-1",
+        "add-model-tab-2",
+        "add-model-tab-3",
+    ] {
+        let rect =
+            f.rt.elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .map(|element| element.rect)
+                .ok_or_else(|| format!("no element with key {key}"))?;
+        assert!(rect[0] + rect[2] <= 900.0, "{key} is cut off: {rect:?}");
+    }
     Ok(())
 }

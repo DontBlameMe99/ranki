@@ -154,6 +154,7 @@ pub(super) fn model_tabs(
         .radius(12.0)
         .fill(colors.surface0)
         .flex_wrap()
+        .shrink()
         .items_center()
         .role("radiogroup")
         .label("Note type")
