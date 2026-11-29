@@ -26,7 +26,7 @@ use self::{
     occlusion::{ColorTarget, Occlusion, occlusion_editor},
     widgets::{
         color_popup, deck_button, deck_popup, field_box, footer, model_tabs,
-        note_tabs, preview_panel, tags_group,
+        note_tabs, preview_panel, tag_popup, tags_group,
     },
 };
 
@@ -45,13 +45,14 @@ pub struct State {
     known_tags: Vec<String>,
     tag_suggestion: usize,
     tag_suggestions_dismissed: bool,
+    tag_anchor: [f32; 4],
     errors: BTreeMap<String, String>,
     deck_filter: TextEdit,
     deck_picker: bool,
     deck_anchor: [f32; 4],
     color_hex: TextEdit,
     color_picker: Option<(ColorTarget, usize)>,
-    color_anchor: [f32; 4],
+    color_anchors: [[f32; 4]; 2],
     occlusion: Occlusion,
     preview: Option<Preview>,
     edit: Option<(Id, Id)>,
@@ -78,13 +79,14 @@ impl State {
             known_tags: Vec::new(),
             tag_suggestion: 0,
             tag_suggestions_dismissed: false,
+            tag_anchor: [0.0; 4],
             errors: BTreeMap::new(),
             deck_filter: TextEdit::default(),
             deck_picker: false,
             deck_anchor: [0.0; 4],
             color_hex: TextEdit::default(),
             color_picker: None,
-            color_anchor: [0.0; 4],
+            color_anchors: [[0.0; 4]; 2],
             occlusion: Occlusion::default(),
             preview: None,
             edit: None,
@@ -251,6 +253,11 @@ impl State {
         layer: &mut Vec<El>,
         kit: &kit::Kit,
     ) {
+        if state.view == View::AddCard
+            && let Some(popup) = tag_popup(state)
+        {
+            layer.push(popup);
+        }
         if state.add.deck_picker || state.add.color_picker.is_some() {
             layer.push(
                 el().key("add-popup-scrim")
