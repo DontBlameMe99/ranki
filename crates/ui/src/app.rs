@@ -292,6 +292,9 @@ impl State {
     /// Switches screens, persisting the choice.
     pub fn goto(&mut self, view: View, tx: &mut Tx) {
         tx.instant();
+        if view != View::Review && self.view == View::Review {
+            review::end_store_session(self);
+        }
         if view == View::Review {
             review::tick(self, self.clock);
         }
@@ -432,6 +435,7 @@ fn confirmed_reload(state: &mut State, tx: &mut Tx) {
         );
         return;
     }
+    review::end_store_session(state);
     add_card::handle(state, UiAction::CancelAdd, tx);
     state.deck_options = deck_options::State::default();
     state.review = review::State::default();

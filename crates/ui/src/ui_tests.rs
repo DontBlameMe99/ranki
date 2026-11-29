@@ -20,7 +20,7 @@ use rune::{Color, ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 use crate::{
     Options, SettingsSaver, ThemeChoice, add_card,
     app::{
-        self, Confirmation, Launch, State, UiAction, View, dispatch,
+        self, Confirmation, Launch, State, ToastKind, UiAction, View, dispatch,
         display_answer_key,
     },
     browse::{self, QueryResult},
@@ -59,12 +59,42 @@ impl DeckCalls {
     }
 }
 
+#[derive(Clone, Default)]
+struct SessionCalls {
+    begins: Arc<AtomicUsize>,
+    ends: Arc<AtomicUsize>,
+}
+
+impl SessionCalls {
+    fn begins(&self) -> usize {
+        self.begins.load(Ordering::SeqCst)
+    }
+
+    fn ends(&self) -> usize {
+        self.ends.load(Ordering::SeqCst)
+    }
+}
+
 struct CountingStore {
     inner: ranki_storage::Collection,
     calls: DeckCalls,
+    sessions: SessionCalls,
+    fail_begin: bool,
 }
 
 impl Store for CountingStore {
+    fn begin_session(&self) -> Result<(), StoreError> {
+        self.sessions.begins.fetch_add(1, Ordering::SeqCst);
+        if self.fail_begin {
+            return Err(StoreError::Backend(String::from("session is locked")));
+        }
+        Ok(())
+    }
+
+    fn end_session(&self) {
+        self.sessions.ends.fetch_add(1, Ordering::SeqCst);
+    }
+
     fn decks(&self) -> Result<Vec<Deck>, StoreError> {
         self.inner.decks()
     }
@@ -108,6 +138,14 @@ impl Store for CountingStore {
 
     fn last_review_secs(&self, card_id: Id) -> Result<Option<i64>, StoreError> {
         self.inner.last_review_secs(card_id)
+    }
+
+    fn undo_review(
+        &mut self,
+        before: &Card,
+        revlog_id: Id,
+    ) -> Result<bool, StoreError> {
+        self.inner.undo_review(before, revlog_id)
     }
 
     fn card(&self, id: Id) -> Result<Option<Card>, StoreError> {
@@ -449,13 +487,19 @@ fn start_review(f: &mut Fixture) {
     f.rt.frame(STEP);
 }
 
-fn counting_seed(count: usize) -> Result<(Fixture, DeckCalls), String> {
+fn counting_seed(
+    count: usize,
+    fail_begin: bool,
+) -> Result<(Fixture, DeckCalls, SessionCalls), String> {
     let (dir, store, deck, cards) = create_collection(count)?;
     let calls = DeckCalls::default();
+    let sessions = SessionCalls::default();
     let state = State::launch(Launch {
         store: Box::new(CountingStore {
             inner: store,
             calls: calls.clone(),
+            sessions: sessions.clone(),
+            fail_begin,
         }),
         options: Options::default(),
         save_settings: no_save(),
@@ -471,12 +515,13 @@ fn counting_seed(count: usize) -> Result<(Fixture, DeckCalls), String> {
             cards,
         },
         calls,
+        sessions,
     ))
 }
 
 #[test]
 fn grading_invalidates_deck_stats_until_decks_is_shown() -> Result<(), String> {
-    let (mut f, calls) = counting_seed(4)?;
+    let (mut f, calls, _sessions) = counting_seed(4, false)?;
     start_review(&mut f);
     let totals = calls.totals();
     let forecast = calls.forecast();
@@ -503,7 +548,7 @@ fn grading_invalidates_deck_stats_until_decks_is_shown() -> Result<(), String> {
 
 #[test]
 fn returning_to_a_fresh_decks_screen_keeps_its_counts() -> Result<(), String> {
-    let (mut f, calls) = counting_seed(1)?;
+    let (mut f, calls, _sessions) = counting_seed(1, false)?;
     f.rt.frame(0.05);
     let totals = calls.totals();
     assert!(!f.rt.state.decks_ui.stale);
@@ -777,6 +822,102 @@ fn ctrl_z_restores_the_graded_card_and_counters() -> Result<(), String> {
         f.rt.state.review.current.as_ref().map(|card| card.id),
         Some(card_id)
     );
+    Ok(())
+}
+
+#[test]
+fn study_session_opens_once_and_grades_reuse_it() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed(2, false)?;
+    let deck = f.deck;
+    f.rt.update(|state, tx| {
+        review::start(state, Some(deck), tx);
+        review::start(state, Some(deck), tx);
+    });
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.view, View::Review);
+    assert_eq!(sessions.begins(), 1, "repeated starts reuse the session");
+    assert_eq!(sessions.ends(), 0);
+
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("1".into()), Mods::default());
+    assert_eq!(f.rt.state.review.answered, 1);
+    assert_eq!(f.rt.state.review.pending.len(), 1);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0, "a learning repeat keeps the session");
+    Ok(())
+}
+
+#[test]
+fn summary_and_end_release_the_store_session() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed(1, false)?;
+    start_review(&mut f);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0);
+
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(f.rt.state.review.answered, 1);
+    assert!(f.rt.state.review.current.is_none());
+    assert_eq!(sessions.ends(), 1, "the summary releases the session");
+    assert!(!f.rt.state.review.session_open);
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::EndSession, tx));
+    assert_eq!(f.rt.state.view, View::Decks);
+    assert_eq!(sessions.ends(), 1, "end does not release it twice");
+    Ok(())
+}
+
+#[test]
+fn undo_from_summary_reopens_the_store_session() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed(1, false)?;
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 1);
+
+    press(&mut f.rt, Key::Command('z'), Mods::default());
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(f.cards[0])
+    );
+    assert!(f.rt.state.review.session_open);
+    assert_eq!(sessions.begins(), 2);
+    assert_eq!(sessions.ends(), 1);
+    Ok(())
+}
+
+#[test]
+fn failed_begin_keeps_the_app_out_of_review() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed(1, true)?;
+    let deck = f.deck;
+    f.rt.update(|state, tx| review::start(state, Some(deck), tx));
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.view, View::Decks);
+    assert!(!f.rt.state.review.session_open);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0);
+    assert!(f.rt.state.toasts.iter().any(|toast| {
+        toast.kind == ToastKind::Error
+            && toast.text.contains("Could not open study session")
+    }));
+    Ok(())
+}
+
+#[test]
+fn confirmed_reload_releases_the_store_session() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed(1, false)?;
+    start_review(&mut f);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0);
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::Reload, tx));
+    assert!(f.rt.state.confirmation.is_some());
+    f.rt.update(|state, tx| dispatch(state, UiAction::Confirm, tx));
+    assert_eq!(f.rt.state.view, View::Decks);
+    assert_eq!(sessions.ends(), 1);
     Ok(())
 }
 

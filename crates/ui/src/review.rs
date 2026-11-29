@@ -6,7 +6,8 @@ use std::{
 };
 
 use ranki_model::{
-    Card, CardQueue, CardType, DeckStats, DeckSteps, Id, Note, Rating, Timing,
+    Card, CardQueue, CardType, DeckStats, DeckSteps, Id, Note, Rating,
+    StoreError, Timing,
 };
 use rune::Tx;
 
@@ -78,6 +79,8 @@ pub struct State {
     pub previews: [i32; 4],
     pub animation_seq: u64,
     pub session_dirty: bool,
+    /// Whether `begin_session` is active and `end_session` is still owed.
+    pub session_open: bool,
     pub steps: DeckSteps,
     pub more_due: bool,
     pub load_errors: usize,
@@ -231,6 +234,24 @@ fn sync_after_session(state: &mut AppState, tx: &mut Tx) {
     }
 }
 
+fn begin_store_session(state: &mut AppState) -> Result<(), StoreError> {
+    if state.review.session_open {
+        return Ok(());
+    }
+    state.store.begin_session()?;
+    state.review.session_open = true;
+    Ok(())
+}
+
+/// Releases the store session once, when one is open.
+pub fn end_store_session(state: &mut AppState) {
+    if !state.review.session_open {
+        return;
+    }
+    state.review.session_open = false;
+    state.store.end_session();
+}
+
 fn timing(state: &AppState, now: i64) -> Timing {
     state.store.timing(now).unwrap_or_else(|_| {
         Timing::v1(now, state.store.collection_created().unwrap_or(0))
@@ -240,8 +261,17 @@ fn timing(state: &AppState, now: i64) -> Timing {
 /// Starts a session for one deck, or every deck when `deck` is `None`.
 pub fn start(state: &mut AppState, deck: Option<Id>, tx: &mut Tx) {
     let scope_all = deck.is_none();
+    if let Err(error) = begin_store_session(state) {
+        state.toast(
+            ToastKind::Error,
+            format!("Could not open study session: {error}"),
+        );
+        return;
+    }
+    let session_open = state.review.session_open;
     state.review = State {
         scope_all,
+        session_open,
         ..State::default()
     };
     if let Some(id) = deck
@@ -342,6 +372,7 @@ pub fn next_deck(state: &mut AppState, tx: &mut Tx) {
 
 /// Leaves the study screen and clears everything owned by the session.
 pub fn end(state: &mut AppState, tx: &mut Tx) {
+    end_store_session(state);
     state.review.queue.clear();
     state.review.pending.clear();
     state.review.current = None;
@@ -624,6 +655,7 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     ensure_current(state);
     if session_complete(state) {
         state.review.session_dirty = true;
+        end_store_session(state);
         sync_after_session(state, tx);
     }
 }
@@ -640,6 +672,7 @@ pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
     let Some(entry) = state.review.last_grade.clone() else {
         return;
     };
+    let was_summary = session_complete(state);
     match state.store.undo_review(&entry.card, entry.revlog_id) {
         Ok(false) => {
             state.review.last_grade = None;
@@ -652,6 +685,13 @@ pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
             if state.review.session_dirty {
                 state.review.session_dirty = false;
                 sync_after_session(state, tx);
+            }
+            if was_summary && let Err(error) = begin_store_session(state) {
+                state.toast(
+                    ToastKind::Error,
+                    format!("Could not reopen study session: {error}"),
+                );
+                return;
             }
             state.review.answered = state.review.answered.saturating_sub(1);
             if entry.rating == Rating::Again {
