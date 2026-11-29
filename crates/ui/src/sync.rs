@@ -1,16 +1,18 @@
 //! `AnkiWeb` sync: sign-in, progress, conflicts, and the state file.
 
 use std::{
+    env,
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use ranki_model::DataPaths;
+use ranki_model::{DataPaths, read_sync_key, valid_sync_key};
 use ranki_sync::{
     Credentials, HttpTransport, MediaProgress, MediaProgressFn, SyncClient,
-    SyncOutcome, SyncState, TransportConfig, clear_host_key,
+    SyncError, SyncOutcome, SyncState, TransportConfig, clear_host_key,
+    set_host_key,
 };
 use rune::tok::TextStyle;
 use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
@@ -172,6 +174,8 @@ pub struct State {
     pub username: TextEdit,
     pub password: TextEdit,
     pub signed_in: bool,
+    /// Set when a configured key file cannot supply a usable key.
+    pub auto_disabled: bool,
     pub running: Option<SyncActivity>,
     pub media: Option<MediaProgress>,
     pub conflict: Option<String>,
@@ -199,6 +203,7 @@ impl State {
             username: TextEdit::new(""),
             password: TextEdit::new(""),
             signed_in: false,
+            auto_disabled: false,
             running: None,
             media: None,
             conflict: None,
@@ -243,12 +248,48 @@ fn initialize(state: &mut AppState) {
     if state.sync.initialized {
         return;
     }
+    let file_key = state
+        .options
+        .sync
+        .hkey_file
+        .as_deref()
+        .and_then(read_sync_key);
+    let key_file_invalid =
+        state.options.sync.hkey_file.is_some() && file_key.is_none();
+    let configured = env::var("RANKI_SYNC_HKEY")
+        .ok()
+        .and_then(|key| valid_sync_key(&key).then_some(key))
+        .or(file_key);
+    let has_configured = configured.is_some();
+    let mut key_usable = !key_file_invalid;
+    state.sync.auto_disabled = key_file_invalid;
+    if let Some(key) = configured
+        && let Err(error) = set_host_key(&state.options.paths.sync_state, &key)
+    {
+        key_usable = false;
+        state.sync.auto_disabled = true;
+        state.sync.error =
+            Some(format!("Cannot use the configured sync key: {error}"));
+    }
     let stored = read_state(&state.options.paths.sync_state);
-    state.sync.signed_in = stored
-        .as_ref()
-        .is_some_and(|entry| !entry.host_key.is_empty());
+    state.sync.signed_in = key_usable
+        && (has_configured
+            || stored
+                .as_ref()
+                .is_some_and(|entry| !entry.host_key.is_empty()));
     state.sync.last_success = stored.and_then(|entry| entry.last_success);
     state.sync.initialized = true;
+}
+
+fn reject_key(state: &mut AppState) {
+    state.sync.auto_disabled = true;
+    state.sync.error =
+        Some(String::from("Auto sync is off: AnkiWeb rejected the key"));
+    if let Ok(mut guard) = state.startup_sync_result.lock() {
+        *guard = Some(SyncOutcome::RetryLater {
+            reason: SyncError::Auth.to_string(),
+        });
+    }
 }
 
 #[expect(
@@ -453,13 +494,15 @@ fn spawn_job(state: &mut AppState, job: Job, tx: &mut Tx) {
 /// Starts the sync the window performs when it opens.
 pub fn start(state: &mut AppState, tx: &mut Tx) {
     initialize(state);
-    if should_auto_sync(
-        state.options.sync.enabled,
-        state.options.sync.auto,
-        state.sync.signed_in,
-        state.sync.busy(),
-        state.sync.conflict.is_some(),
-    ) {
+    if !state.sync.auto_disabled
+        && should_auto_sync(
+            state.options.sync.enabled,
+            state.options.sync.auto,
+            state.sync.signed_in,
+            state.sync.busy(),
+            state.sync.conflict.is_some(),
+        )
+    {
         spawn_job(
             state,
             Job::Sync {
@@ -499,7 +542,11 @@ pub fn adopt_startup(state: &mut AppState) {
         }
         SyncOutcome::Conflict { reason } => state.sync.conflict = Some(reason),
         SyncOutcome::RetryLater { reason } => {
-            state.sync.error = Some(sync_error(&reason));
+            if reason == SyncError::Auth.to_string() {
+                reject_key(state);
+            } else {
+                state.sync.error = Some(sync_error(&reason));
+            }
         }
         SyncOutcome::NoChanges
         | SyncOutcome::Uploaded
@@ -549,6 +596,7 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
                 return;
             }
             state.sync.signed_in = true;
+            state.sync.auto_disabled = false;
             state.options.sync.enabled = true;
             state.options.sync.username = Some(username);
             state.sync.password.clear();
@@ -578,6 +626,9 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
             Err(error) => {
                 let message = media_sync_error(&error);
                 state.sync.error = Some(message.clone());
+                if error == SyncError::Auth.to_string() {
+                    reject_key(state);
+                }
                 state.toast(ToastKind::Error, message);
             }
         },
@@ -612,6 +663,13 @@ fn apply_outcome(
         Ok(SyncOutcome::RetryLater { reason }) => Some(sync_error(reason)),
         Ok(_) => None,
     };
+    if result
+        .as_ref()
+        .err()
+        .is_some_and(|error| *error == SyncError::Auth.to_string())
+    {
+        reject_key(state);
+    }
     if result.as_ref().is_ok_and(SyncOutcome::is_settled)
         && let Some(stamp) = read_state(&state.options.paths.sync_state)
             .and_then(|s| s.last_success)
@@ -774,7 +832,7 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
 }
 
 fn toggle_auto_sync(state: &mut AppState) {
-    if state.sync.busy() || !state.sync.signed_in {
+    if state.sync.busy() || !state.sync.signed_in || state.sync.auto_disabled {
         return;
     }
     let previous = state.options.sync.auto;
@@ -797,6 +855,7 @@ fn sign_out(state: &mut AppState) {
         return;
     }
     state.sync.signed_in = false;
+    state.sync.auto_disabled = false;
     state.sync.error = None;
     state.options.sync.enabled = false;
     state.options.sync.username = None;
@@ -951,12 +1010,14 @@ fn sync_body(state: &AppState, style: Style, kit: &kit::Kit) -> El {
                 .items_center()
                 .gap(SPACE_RELATED)
                 .child(
-                    kit::Switch::new(state.options.sync.auto)
-                        .label("Auto sync")
-                        .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
-                            app::dispatch(s, UiAction::ToggleAutoSync, tx);
-                        })
-                        .build(kit),
+                    kit::Switch::new(
+                        state.options.sync.auto && !sync.auto_disabled,
+                    )
+                    .label("Auto sync")
+                    .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
+                        app::dispatch(s, UiAction::ToggleAutoSync, tx);
+                    })
+                    .build(kit),
                 )
                 .child(
                     components::button(style, ButtonTone::Neutral, "Sync now")
@@ -1111,4 +1172,132 @@ fn capitalized(reason: &str) -> String {
     characters.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(characters).collect()
     })
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+    use std::sync::{Arc, Mutex};
+
+    use ranki_model::{DataPaths, Settings, SyncSettings};
+    use ranki_storage::Collection;
+
+    use super::{adopt_startup, apply_outcome, initialize, read_state};
+    use crate::app::{Launch, State as AppState};
+    use ranki_sync::{SyncError, SyncOutcome};
+    use rune::Tx;
+
+    fn state(root: &Path) -> AppState {
+        let store = Collection::create(&root.join("collection.anki2"))
+            .expect("test collection");
+        AppState::launch(Launch {
+            store: Box::new(store),
+            options: Settings {
+                paths: DataPaths::new(root),
+                sync: SyncSettings {
+                    enabled: true,
+                    auto: true,
+                    ..SyncSettings::default()
+                },
+                ..Settings::default()
+            },
+            save_settings: Arc::new(|_| Ok(())),
+            sync_at_startup: false,
+            startup_sync_result: Arc::new(Mutex::new(None)),
+        })
+    }
+
+    #[test]
+    fn configured_key_file_signs_the_window_in() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("hkey");
+        fs::write(&path, "file-key").expect("write key");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+            .expect("private key");
+        let mut state = state(directory.path());
+        state.options.sync.hkey_file = Some(path);
+
+        initialize(&mut state);
+
+        assert!(state.sync.signed_in);
+        assert!(!state.sync.auto_disabled);
+        assert_eq!(
+            read_state(&state.options.paths.sync_state)
+                .expect("sync state")
+                .host_key,
+            "file-key"
+        );
+    }
+
+    #[test]
+    fn invalid_key_file_disables_auto_sync_without_a_stored_key_fallback() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("hkey");
+        fs::write(&path, "two lines\nsecond").expect("write key");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+            .expect("private key");
+        let mut state = state(directory.path());
+        ranki_sync::set_host_key(&state.options.paths.sync_state, "old-key")
+            .expect("stored key");
+        state.options.sync.hkey_file = Some(path);
+
+        initialize(&mut state);
+
+        assert!(!state.sync.signed_in);
+        assert!(state.sync.auto_disabled);
+        assert_eq!(
+            read_state(&state.options.paths.sync_state)
+                .expect("sync state")
+                .host_key,
+            "old-key"
+        );
+    }
+
+    #[test]
+    fn auth_rejection_marks_the_result_for_the_command_line() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut state = state(directory.path());
+        state.sync.signed_in = true;
+        let mut tx = Tx::default();
+
+        apply_outcome(
+            &mut state,
+            &Err(SyncError::Auth.to_string()),
+            true,
+            true,
+            None,
+            &mut tx,
+        );
+
+        assert!(state.sync.auto_disabled);
+        let startup = state
+            .startup_sync_result
+            .lock()
+            .expect("startup result lock");
+        assert!(matches!(*startup, Some(SyncOutcome::RetryLater { .. })));
+    }
+
+    #[test]
+    fn adopted_auth_failure_disables_auto_sync() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut state = state(directory.path());
+        *state.startup_sync_result.lock().expect("startup lock") =
+            Some(SyncOutcome::RetryLater {
+                reason: SyncError::Auth.to_string(),
+            });
+
+        adopt_startup(&mut state);
+
+        assert!(state.sync.auto_disabled);
+        assert!(
+            state
+                .sync
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("Auto sync is off"))
+        );
+    }
 }

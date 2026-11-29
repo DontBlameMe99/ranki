@@ -30,6 +30,7 @@ use ranki_model::parse_image_occlusion_field;
 use ranki_storage::Collection;
 #[cfg(feature = "desktop")]
 use ranki_storage::ReopeningCollection;
+use ranki_sync::SyncError;
 use ranki_sync::SyncOutcome;
 use ranki_sync::SyncTransport;
 use std::env;
@@ -517,16 +518,22 @@ fn run_with_sync(
     #[cfg(not(feature = "desktop"))]
     let defer_startup_sync = false;
 
-    let mut startup_sync = if should_startup_sync(auto_sync, defer_startup_sync)
-    {
-        sync_once_and_warn(transport, &settings, auth.as_ref(), true)
-    } else {
-        None
-    };
+    let startup_sync_result = Arc::new(Mutex::new(None::<SyncOutcome>));
+    let (mut startup_sync, startup_auth_failed) =
+        if should_startup_sync(auto_sync, defer_startup_sync) {
+            sync_once_and_warn(transport, &settings, auth.as_ref(), true)
+        } else {
+            (None, false)
+        };
+    if startup_auth_failed && let Ok(mut guard) = startup_sync_result.lock() {
+        *guard = Some(SyncOutcome::RetryLater {
+            reason: SyncError::Auth.to_string(),
+        });
+    }
+    let shutdown_allowed = auto_sync && !startup_auth_failed;
     if startup_sync.is_some() {
         maybe_optimize(config, &settings);
     }
-    let startup_sync_result = Arc::new(Mutex::new(None::<SyncOutcome>));
     #[cfg(feature = "desktop")]
     let mut final_settings = settings.clone();
     #[cfg(not(feature = "desktop"))]
@@ -677,10 +684,12 @@ fn run_with_sync(
             run_store_command(&mut collection, command, &scheduler, media_dir)
         }
     };
-    if defer_startup_sync && let Ok(guard) = startup_sync_result.lock() {
+    if let Ok(guard) = startup_sync_result.lock()
+        && guard.is_some()
+    {
         startup_sync.clone_from(&guard);
     }
-    let (shutdown_auth, shutdown_sync) = if auto_sync
+    let (shutdown_auth, shutdown_sync) = if shutdown_allowed
         && !restore_command
         && final_settings.sync.enabled
         && final_settings.sync.auto
@@ -716,19 +725,20 @@ fn sync_once_and_warn(
     settings: &config::Settings,
     auth: Option<&sync::SyncAuth>,
     warn: bool,
-) -> Option<SyncOutcome> {
+) -> (Option<SyncOutcome>, bool) {
     match sync::sync_once(sync::TransportRef(transport), settings, auth) {
         Ok(outcome) => {
             if warn {
                 sync::warn_outcome(&outcome);
             }
-            Some(outcome)
+            (Some(outcome), false)
         }
         Err(error) => {
+            let auth_failed = matches!(error, SyncError::Auth);
             if warn {
                 eprintln!("ranki: sync: {error}");
             }
-            None
+            (None, auth_failed)
         }
     }
 }
@@ -2431,7 +2441,7 @@ mod tests {
         fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600))
             .unwrap();
         let mut config = ranki_model::Config::default();
-        config.sync.hkey_file = Some(key_file.to_string_lossy().into_owned());
+        config.sync.key_file = Some(key_file.to_string_lossy().into_owned());
         let paths = ranki_model::DataPaths::new(directory.path());
         let cli = parse(&["ranki", "sync", "--status"]);
         let now = i64::try_from(

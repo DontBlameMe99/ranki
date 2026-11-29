@@ -319,7 +319,7 @@ mod tests {
     fn sync_cli_flags_override_config() {
         let mut config = Config::default();
         config.sync.enabled = true;
-        config.sync.auto = true;
+        config.sync.auto_sync = true;
         config.sync.username = Some(String::from("config-user"));
         let settings = resolve_settings(
             &cli(&[

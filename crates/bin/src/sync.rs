@@ -10,14 +10,13 @@
 use std::env;
 use std::fmt;
 use std::fs;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 use thiserror::Error;
 
 use ranki_model::Config;
 use ranki_model::Settings;
+use ranki_model::{read_sync_key, valid_sync_key};
 use ranki_sync::Credentials;
 use ranki_sync::HttpTransport;
 #[cfg(test)]
@@ -34,9 +33,6 @@ use ranki_sync::TransportConfig;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
-
-#[cfg(unix)]
-const PRIVATE_BITS: u32 = 0o077;
 
 /// Credentials loaded for one process. Passwords are only held for login.
 pub(super) struct SyncAuth {
@@ -152,14 +148,15 @@ impl<T: SyncTransport> SyncTransport for LazyTransport<T> {
         self.retry_policy
     }
 }
-
 /// Reads the credential environment variables without ever echoing them.
 #[must_use]
 pub(super) fn read_env() -> SyncEnv {
     SyncEnv {
         username: env::var("RANKI_SYNC_USERNAME").ok().and_then(non_empty),
         password: env::var("RANKI_SYNC_PASSWORD").ok().and_then(non_empty),
-        hkey: env::var("RANKI_SYNC_HKEY").ok().and_then(non_empty),
+        hkey: env::var("RANKI_SYNC_HKEY")
+            .ok()
+            .and_then(|key| valid_sync_key(&key).then_some(key)),
     }
 }
 
@@ -176,15 +173,30 @@ pub(super) fn has_stored_key(settings: &Settings) -> bool {
         .is_some_and(|state| !state.host_key.is_empty())
 }
 
+#[cfg(test)]
 /// Chooses a stored host key or a one-time username and password login.
 #[must_use]
 pub(super) fn load_auth(
     settings: &Settings,
     env: &SyncEnv,
 ) -> Option<SyncAuth> {
-    let host_key = env.hkey.clone().or_else(|| {
-        settings.sync.hkey_file.as_deref().and_then(read_hkey_file)
-    });
+    let file_key = settings.sync.hkey_file.as_deref().and_then(read_sync_key);
+    load_auth_with(settings, env, file_key)
+}
+
+fn configured_key_unusable(settings: &Settings) -> bool {
+    let Some(path) = settings.sync.hkey_file.as_deref() else {
+        return false;
+    };
+    read_sync_key(path).is_none()
+}
+
+fn load_auth_with(
+    settings: &Settings,
+    env: &SyncEnv,
+    file_key: Option<String>,
+) -> Option<SyncAuth> {
+    let host_key = env.hkey.clone().or(file_key);
     let username = env
         .username
         .clone()
@@ -204,6 +216,8 @@ pub(super) fn load_auth(
 ///
 /// Disabled sync and ordinary commands never read the environment or the
 /// state file. Auto sync is enabled only with credentials, stored or supplied.
+/// A configured key file that cannot be read turns auto sync off instead of
+/// falling back to an older key from the state file.
 pub(super) fn startup_credentials(
     settings: &Settings,
     manual: bool,
@@ -225,12 +239,28 @@ where
     F: FnOnce() -> SyncEnv,
     G: FnOnce() -> bool,
 {
-    let auto_enabled = settings.sync.enabled && settings.sync.auto;
+    let file_key = settings.sync.hkey_file.as_deref().and_then(read_sync_key);
+    let key_file_invalid =
+        settings.sync.hkey_file.is_some() && file_key.is_none();
+    let enabled = settings.sync.enabled && settings.sync.auto;
+    let auto_enabled = enabled && !key_file_invalid;
+    if let Some(path) = settings.sync.hkey_file.as_deref()
+        && key_file_invalid
+        && enabled
+        && !manual
+    {
+        eprintln!(
+            "ranki: sync: ignoring unusable key file {}; auto sync is off",
+            path.display()
+        );
+    }
     if !manual && !auto_enabled {
         return (None, false);
     }
-    let auth = load_auth(settings, &env());
-    let automatic = auto_enabled && !manual && (auth.is_some() || stored_key());
+    let auth = load_auth_with(settings, &env(), file_key);
+    let automatic = auto_enabled
+        && !manual
+        && (auth.is_some() || (!key_file_invalid && stored_key()));
     (auth, automatic)
 }
 
@@ -377,7 +407,11 @@ pub(super) fn manual_sync<T: SyncTransport>(
     auth: Option<&SyncAuth>,
     mode: SyncMode,
 ) -> Result<ManualSyncReport, ManualSyncError> {
-    if auth.is_none() && !has_stored_key(settings) {
+    let has_host_key =
+        auth.is_some_and(|credentials| credentials.host_key.is_some());
+    if (configured_key_unusable(settings) && !has_host_key)
+        || (auth.is_none() && !has_stored_key(settings))
+    {
         return Err(ManualSyncError::NoCredentials);
     }
     let mut client = build_client(transport, settings, auth)?;
@@ -480,22 +514,6 @@ pub(super) fn outcome_text(outcome: &SyncOutcome) -> String {
 
 fn non_empty(value: String) -> Option<String> {
     (!value.trim().is_empty()).then_some(value)
-}
-
-fn read_hkey_file(path: &Path) -> Option<String> {
-    #[cfg(unix)]
-    {
-        let mode = fs::metadata(path).ok()?.permissions().mode();
-        if mode & PRIVATE_BITS != 0 {
-            eprintln!(
-                "ranki: sync: ignoring {}; host-key files must be mode 0600",
-                path.display()
-            );
-            return None;
-        }
-    }
-    let text = fs::read_to_string(path).ok()?;
-    non_empty(text.trim().to_owned())
 }
 
 #[cfg(test)]
@@ -760,6 +778,50 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn invalid_key_file_turns_auto_sync_off() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut settings = settings(directory.path());
+        let path = directory.path().join("hkey");
+        fs::write(&path, "not a key\nsecond line\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        settings.sync.hkey_file = Some(path);
+
+        let (auth, automatic) = credentials_for(
+            &settings,
+            false,
+            || SyncEnv {
+                username: None,
+                password: None,
+                hkey: None,
+            },
+            || true,
+        );
+        assert!(auth.is_none());
+        assert!(!automatic);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_key_file_turns_auto_sync_off() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut settings = settings(directory.path());
+        settings.sync.hkey_file = Some(directory.path().join("missing"));
+
+        let (auth, automatic) = credentials_for(
+            &settings,
+            false,
+            || SyncEnv {
+                username: None,
+                password: None,
+                hkey: None,
+            },
+            || true,
+        );
+        assert!(auth.is_none());
+        assert!(!automatic);
+    }
     #[test]
     fn mock_login_caches_only_the_host_key() {
         let directory = tempfile::tempdir().unwrap();
@@ -1184,6 +1246,64 @@ mod tests {
         .unwrap();
         assert!(report.text.starts_with("remote mod=1700000000000"));
         assert!(report.media_error.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalid_key_file_blocks_manual_fallback_to_stored_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut settings = settings(directory.path());
+        seed_state(&settings);
+        let path = directory.path().join("hkey");
+        fs::write(&path, "two lines\nsecond").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        settings.sync.hkey_file = Some(path);
+        let mut transport = MockTransport::new();
+
+        let error = manual_sync(
+            TransportRef(&mut transport),
+            &settings,
+            None,
+            SyncMode::Status,
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, ManualSyncError::NoCredentials));
+        assert_eq!(transport.request_count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalid_key_file_rejects_login_only_manual_sync() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut settings = settings(directory.path());
+        seed_state(&settings);
+        let path = directory.path().join("hkey");
+        fs::write(&path, "two lines\nsecond").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        settings.sync.hkey_file = Some(path);
+        let auth = load_auth(
+            &settings,
+            &SyncEnv {
+                username: Some(String::from("alice")),
+                password: Some(String::from("secret")),
+                hkey: None,
+            },
+        )
+        .unwrap();
+        assert!(auth.host_key.is_none());
+        let mut transport = MockTransport::new();
+
+        let error = manual_sync(
+            TransportRef(&mut transport),
+            &settings,
+            Some(&auth),
+            SyncMode::Status,
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, ManualSyncError::NoCredentials));
+        assert_eq!(transport.request_count(), 0);
     }
 
     #[test]

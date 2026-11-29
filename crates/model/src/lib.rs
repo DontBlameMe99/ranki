@@ -17,7 +17,8 @@ pub use cloze::cloze_ordinal;
 pub use cloze::cloze_ordinals;
 pub use config::{
     Config, DataPaths, SchedulerConfig, Settings, StudyConfig, SyncConfig,
-    SyncSettings, ThemeChoice, UiConfig, UiState, UiView,
+    SyncSettings, ThemeChoice, UiConfig, UiState, UiView, read_sync_key,
+    valid_sync_key,
 };
 pub use id::next_id;
 pub use image_occlusion::parse_image_occlusion_field;

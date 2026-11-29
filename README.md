@@ -106,10 +106,24 @@ again = "1"
 hard = "2"
 good = "3"
 easy = "4"
+[sync]
+auto_sync = true # enables sync; explicit enabled = false wins
+key_file = "/run/agenix/anki/sync-key"
 ```
 
 Local study preferences live in `[study]`. An empty answer key disables that
-shortcut.
+shortcut. Anki's Home Manager names work here too:
+
+```nix
+programs.ranki.settings.sync = {
+  autoSync = true;
+  keyFile = config.age.secrets."anki/sync-key".path;
+};
+```
+
+The module writes `auto_sync` and `key_file` to the TOML. Usable keys are one
+private file with one short printable line. An empty, unreadable, or malformed key
+file turns auto sync off instead of using an older key from the sync state.
 
 The GUI keeps window state in `ui-state.toml` next to `config.toml`: the active
 screen, sidebar width, expanded decks, selected deck, search queries, and theme
@@ -213,13 +227,18 @@ AnkiWeb sync is optional. In the review window, open Settings and sign in with
 your AnkiWeb username and password. Use **Sign out** in the same panel to stop
 syncing. Ranki stores only the resulting host key in `ranki-sync.json` in its app data
 directory, with mode `0600` on Unix. The password is discarded after login. Ranki
-syncs after each completed study session, at launch, and at exit.
+syncs after each completed study session, at launch, and at exit. A configured key
+file is authoritative: if it is missing, unreadable, or malformed, auto sync stays off
+for that run and no older key from `ranki-sync.json` is used. AnkiWeb rejecting a key
+also turns auto sync off for the session.
 
 Sync flags are global, so they work on any command. `--sync` and `--no-sync` turn syncing
 on or off for one run. `--sync-auto` and `--no-sync-auto` control startup and shutdown
 sync. `--sync-username USER` overrides the configured username and `--sync-hkey-file PATH`
 reads the host key from a file. Persistent settings live in the `[sync]` section of
-`config.toml`: `enabled`, `auto`, `username`, `hkey_file`, `retries`, and `backoff_ms`.
+`config.toml`: `enabled`, `auto_sync`, `username`, `key_file`, `retries`, and `backoff_ms`.
+The old `auto` and `hkey_file` names still work. `auto_sync = true` enables sync by
+itself; an explicit `enabled = false` wins.
 
 Command-line sync accepts a host key or a one-time login without putting a
 password in the process arguments:
