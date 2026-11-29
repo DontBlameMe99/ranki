@@ -19,6 +19,7 @@ use crate::{
     },
     browse, decks,
     review::{self, Phase},
+    theme,
 };
 
 type Rt = Runtime<State>;
@@ -532,6 +533,64 @@ fn escape_ends_the_study_session_on_decks() -> Result<(), String> {
     assert_eq!(f.rt.state.view, View::Decks);
     assert!(f.rt.state.review.current.is_none());
     assert!(f.rt.state.review.queue.is_empty());
+    Ok(())
+}
+
+#[test]
+fn clicking_the_nav_divider_toggles_the_rail_width() -> Result<(), String> {
+    let f = seed(0, no_save())?;
+    let mut rt = f.rt;
+    let rail_width = |rt: &Rt| {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("nav-rail"))
+            .map(|element| element.rect[2])
+            .ok_or_else(|| "no nav rail".to_owned())
+    };
+
+    assert_eq!(rt.state.options.ui_state.nav_width, None);
+    click_key(&mut rt, "nav-divider")?;
+    assert_eq!(
+        rt.state.options.ui_state.nav_width,
+        Some(theme::NAV_WIDTH_MIN)
+    );
+    rt.frame(1.0);
+    assert_eq!(rail_width(&rt)?, theme::NAV_WIDTH_MIN);
+    click_key(&mut rt, "nav-divider")?;
+    assert_eq!(rt.state.options.ui_state.nav_width, Some(theme::NAV_WIDTH));
+    rt.frame(1.0);
+    assert_eq!(rail_width(&rt)?, theme::NAV_WIDTH);
+
+    let (x, y) = rt.find("nav-divider").ok_or("no nav divider")?;
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 24.0, y);
+    rt.pointer_up(x + 24.0, y);
+    rt.frame(1.0);
+    assert_eq!(rail_width(&rt)?, theme::NAV_WIDTH + 24.0);
+
+    let wide = theme::NAV_WIDTH + 24.0;
+    let (x, y) = rt.find("nav-divider").ok_or("no nav divider")?;
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + theme::NAV_WIDTH_MIN - wide, y);
+    rt.pointer_up(x + theme::NAV_WIDTH_MIN - wide, y);
+    rt.frame(1.0);
+    assert_eq!(
+        rt.state.options.ui_state.nav_width,
+        Some(theme::NAV_WIDTH_MIN)
+    );
+    click_key(&mut rt, "nav-divider")?;
+    assert_eq!(rt.state.options.ui_state.nav_width, Some(wide));
+    rt.frame(1.0);
+    assert_eq!(rail_width(&rt)?, wide);
+
+    // Four points of travel stays inside Rune's click slop.
+    let (x, y) = rt.find("nav-divider").ok_or("no nav divider")?;
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 4.0, y);
+    rt.pointer_up(x + 4.0, y);
+    rt.frame(1.0);
+    assert_eq!(rt.state.options.ui_state.nav_width, Some(wide));
+    assert_eq!(rail_width(&rt)?, wide);
     Ok(())
 }
 
