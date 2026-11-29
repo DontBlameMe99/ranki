@@ -979,26 +979,6 @@ pub const SCENES: &[Scene] = &[
 
 fn scene_decks(state: &mut State) {
     state.view = View::Decks;
-    for deck in state.decks.clone() {
-        let _ = state.store.remove_deck(deck.id);
-    }
-    let _ = state.store.create_deck("WorldFlags");
-    let _ = state.store.create_deck("personal");
-    for child in [
-        "databases",
-        "electrical_engineering",
-        "german",
-        "mathematics",
-        "operating_systems_and_networking",
-        "software_engineering",
-        "spanish",
-    ] {
-        let _ = state.store.create_deck(&format!("rbbk::{child}"));
-    }
-    state.reload_collection();
-    state.expanded.insert(String::from("rbbk"));
-    state.selected = None;
-    decks::refresh(state);
 
     let stat = |counts: [usize; 4]| DeckStats {
         new_cards: counts[0],
@@ -1006,27 +986,38 @@ fn scene_decks(state: &mut State) {
         review_cards: counts[2],
         total_cards: counts[3],
     };
-    state.decks_ui.stats = state
-        .decks
+    let fixture = [
+        (1, "WorldFlags", stat([0, 0, 14, 204])),
+        (2, "personal", stat([0, 0, 0, 2])),
+        (3, "rbbk", stat([0, 0, 1, 166])),
+        (4, "rbbk::databases", stat([0, 0, 0, 20])),
+        (5, "rbbk::electrical_engineering", stat([0, 0, 1, 24])),
+        (6, "rbbk::german", stat([0, 0, 0, 22])),
+        (7, "rbbk::mathematics", stat([0, 0, 0, 25])),
+        (
+            8,
+            "rbbk::operating_systems_and_networking",
+            stat([0, 0, 0, 21]),
+        ),
+        (9, "rbbk::software_engineering", stat([0, 0, 0, 26])),
+        (10, "rbbk::spanish", stat([0, 0, 0, 28])),
+    ];
+    state.decks = fixture
         .iter()
-        .map(|deck| match deck.name.as_str() {
-            "WorldFlags" => stat([0, 0, 14, 204]),
-            "personal" => stat([0, 0, 0, 2]),
-            "rbbk" => stat([0, 0, 1, 166]),
-            "rbbk::databases" => stat([0, 0, 0, 20]),
-            "rbbk::electrical_engineering" => stat([0, 0, 1, 24]),
-            "rbbk::german" => stat([0, 0, 0, 22]),
-            "rbbk::mathematics" => stat([0, 0, 0, 25]),
-            "rbbk::operating_systems_and_networking" => stat([0, 0, 0, 21]),
-            "rbbk::software_engineering" => stat([0, 0, 0, 26]),
-            "rbbk::spanish" => stat([0, 0, 0, 28]),
-            _ => DeckStats::default(),
+        .map(|(id, name, _)| Deck {
+            id: *id,
+            name: (*name).to_owned(),
+            description: String::new(),
         })
         .collect();
+    state.decks_ui.stats = fixture.iter().map(|(_, _, stats)| *stats).collect();
     state.decks_ui.totals = stat([0, 0, 15, 372]);
     state.decks_ui.forecast = vec![15, 12, 9, 9, 6, 7, 7];
     state.decks_ui.collection_start = 3 * 86_400;
     state.decks_ui.today = 0;
+    state.decks_ui.stale = false;
+    state.expanded.insert(String::from("rbbk"));
+    state.selected = None;
 }
 
 fn scene_browse(state: &mut State) {

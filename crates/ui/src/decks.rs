@@ -1752,7 +1752,7 @@ const fn due_total(stats: DeckStats) -> usize {
     reason = "forecast bar heights fit in f32"
 )]
 fn forecast_height(count: usize) -> f32 {
-    count.saturating_mul(6).min(168) as f32
+    count.saturating_mul(6).min(126) as f32
 }
 
 fn contains_lowercase(haystack: &str, needle: &str) -> bool {
