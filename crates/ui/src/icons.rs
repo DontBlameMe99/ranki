@@ -157,3 +157,53 @@ pub static MINUS: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></g>"#,
 };
+
+pub static DECK_BOOK: Icon = Icon {
+    name: "icon-deck-book",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2zM5 18a2 2 0 0 1 2-2h12"/></g>"#,
+};
+
+pub static DECK_LAYERS: Icon = Icon {
+    name: "icon-deck-layers",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5"/></g>"#,
+};
+
+pub static DECK_PLAY: Icon = Icon {
+    name: "icon-deck-play",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4.5v15l12-7.5z"/></g>"#,
+};
+
+pub static DECK_SEARCH: Icon = Icon {
+    name: "icon-deck-search",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></g>"#,
+};
+
+pub static DECK_UPLOAD: Icon = Icon {
+    name: "icon-deck-upload",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7 9l5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></g>"#,
+};
+
+pub static DECK_PLUS: Icon = Icon {
+    name: "icon-deck-plus",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></g>"#,
+};
+
+pub static DECK_CHEVRON_DOWN: Icon = Icon {
+    name: "icon-deck-chevron-down",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></g>"#,
+};
+
+pub static DECK_CHEVRON_RIGHT: Icon = Icon {
+    name: "icon-deck-chevron-right",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></g>"#,
+};
+
+const _: [&Icon; 2] = [&UPLOAD, &PLAY];
