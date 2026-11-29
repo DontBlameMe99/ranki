@@ -3,7 +3,9 @@
 use ranki_model::{DeckPreset, Id, LeechAction, Rating};
 use rune::TextEdit;
 
-use crate::app::{self, EXTERNAL_CHANGE_MESSAGE, State as AppState, ToastKind};
+use crate::app::{
+    self, EXTERNAL_CHANGE_MESSAGE, State as AppState, ToastKind, is_single_key,
+};
 
 pub const RATINGS: [(Rating, &str); 4] = [
     (Rating::Again, "Again"),
@@ -235,9 +237,19 @@ pub fn set_rollover(state: &mut AppState, hour: u8) {
     }
 }
 
-/// Saves one answer key, rejecting keys already used by another rating.
+/// Whether a key can be saved and matched.
+fn usable_key(key: &str) -> bool {
+    key.is_empty()
+        || (key.chars().count() <= MAX_KEY_CHARS && is_single_key(key))
+}
+
+/// Saves one answer key while its field is being edited.
 pub fn set_answer_key(state: &mut AppState, rating: Rating, key: &str) {
-    let saved_key = key.trim().chars().take(MAX_KEY_CHARS).collect::<String>();
+    let trimmed = key.trim();
+    if !usable_key(trimmed) {
+        return;
+    }
+    let saved_key = trimmed.to_owned();
     let slot = index(rating);
     let previous = state.options.study.answer_key(rating).to_owned();
     let taken = !saved_key.is_empty()
@@ -265,6 +277,18 @@ pub fn set_answer_key(state: &mut AppState, rating: Rating, key: &str) {
     persist_options(state);
 }
 
+/// Rejects a draft answer key when its field is committed.
+pub fn commit_answer_key(state: &mut AppState, rating: Rating, key: &str) {
+    let trimmed = key.trim();
+    if usable_key(trimmed) {
+        return;
+    }
+    let slot = index(rating);
+    let previous = state.options.study.answer_key(rating).to_owned();
+    state.toast(ToastKind::Error, "Use one key, with optional modifiers.");
+    *answer_field_mut(state, slot) = TextEdit::new(previous);
+}
+
 /// The segment index for a stored easy-day percentage.
 #[must_use]
 pub const fn easy_day_choice(value: f32) -> usize {
@@ -282,10 +306,12 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use ranki_model::{LeechAction, Rating, StockModelKind, Store};
+    use rune::TextEdit;
 
     use super::{
-        refresh, select_preset, select_preset_at, set_answer_key, set_easy_day,
-        set_leech_action, set_leech_enabled, set_leech_threshold, set_rollover,
+        commit_answer_key, refresh, select_preset, select_preset_at,
+        set_answer_key, set_easy_day, set_leech_action, set_leech_enabled,
+        set_leech_threshold, set_rollover,
     };
     use crate::app::{Launch, State};
 
@@ -353,6 +379,71 @@ mod tests {
             state.toasts.iter().any(|toast| toast.text
                 == "That key is already used by another answer")
         );
+    }
+
+    #[test]
+    fn an_answer_key_must_be_one_key() {
+        let (_dir, mut state) = seeded();
+        refresh(&mut state);
+
+        state.settings.answer_fields[0] = TextEdit::new("1a");
+        set_answer_key(&mut state, Rating::Again, "1a");
+        assert_eq!(state.options.study.answer_key(Rating::Again), "1");
+        assert_eq!(state.settings.answer_fields[0].text, "1a");
+        assert!(state.toasts.is_empty());
+
+        commit_answer_key(&mut state, Rating::Again, "1a");
+        assert_eq!(state.settings.answer_fields[0].text, "1");
+        assert!(state.toasts.iter().any(|toast| {
+            toast.text == "Use one key, with optional modifiers."
+        }));
+
+        let long = "control+shift+option+pageup";
+        state.settings.answer_fields[0] = TextEdit::new(long);
+        set_answer_key(&mut state, Rating::Again, long);
+        assert_eq!(state.options.study.answer_key(Rating::Again), "1");
+        commit_answer_key(&mut state, Rating::Again, long);
+        assert_eq!(state.settings.answer_fields[0].text, "1");
+
+        set_answer_key(&mut state, Rating::Again, "ctrl+shift+a");
+        assert_eq!(
+            state.options.study.answer_key(Rating::Again),
+            "ctrl+shift+a"
+        );
+        set_answer_key(&mut state, Rating::Again, "esc");
+        assert_eq!(state.options.study.answer_key(Rating::Again), "esc");
+    }
+
+    #[test]
+    fn typing_a_modified_key_keeps_the_draft_until_it_is_complete() {
+        let (_dir, mut state) = seeded();
+        refresh(&mut state);
+
+        for key in [
+            "c",
+            "ct",
+            "ctr",
+            "ctrl",
+            "ctrl+",
+            "ctrl+s",
+            "ctrl+sh",
+            "ctrl+shi",
+            "ctrl+shift",
+            "ctrl+shift+",
+            "ctrl+shift+a",
+        ] {
+            state.settings.answer_fields[0] = TextEdit::new(key);
+            set_answer_key(&mut state, Rating::Again, key);
+            assert_eq!(state.settings.answer_fields[0].text, key);
+        }
+        assert_eq!(
+            state.options.study.answer_key(Rating::Again),
+            "ctrl+shift+a"
+        );
+
+        commit_answer_key(&mut state, Rating::Again, "ctrl+shift+a");
+        assert_eq!(state.settings.answer_fields[0].text, "ctrl+shift+a");
+        assert!(state.toasts.is_empty());
     }
 
     #[test]
