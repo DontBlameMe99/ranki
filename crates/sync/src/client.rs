@@ -243,7 +243,10 @@ impl<T: SyncTransport> SyncClient<T> {
         let response = self.send(SyncMethod::Meta, &body)?;
         let bytes = wire::decode(&response)?;
         let meta: MetaWire = serde_json::from_slice(&bytes)?;
-        let message = meta.msg.clone();
+        let message = meta
+            .msg
+            .clone()
+            .filter(|message| !message.trim().is_empty());
         if !meta.flags.cont.is_on() {
             return Err(SyncError::ServerMessage(
                 message.unwrap_or_else(|| "server stopped sync".to_owned()),

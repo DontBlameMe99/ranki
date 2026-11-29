@@ -179,15 +179,16 @@ pub(super) fn meta(
 ) -> El {
     row()
         .w_full()
-        .justify_between()
         .gap(theme::SPACE_RELATED)
         .child(
-            text(label)
-                .font(TextStyle::new(12.0, 400.0))
-                .color(colors.subtext),
+            row().w(96.0).shrink().min_w(0.0).child(
+                text(label)
+                    .font(TextStyle::new(12.0, 400.0))
+                    .color(colors.subtext),
+            ),
         )
         .child(
-            row().grow(1.0).min_w(0.0).justify_end().child(
+            row().grow(1.0).min_w(0.0).child(
                 text(value.to_owned())
                     .font(TextStyle::new(12.0, 400.0))
                     .color(colors.text)

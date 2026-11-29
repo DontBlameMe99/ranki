@@ -713,6 +713,9 @@ pub fn view(
         32.0
     };
     let height = image_height(300.0);
+    let media_width = (state.width
+        - 2.0 * (crate::theme::PAGE_X + crate::theme::STAGE_PADDING))
+        .clamp(0.0, 520.0);
     let answer = rendered.side == Side::Answer;
     let base = if answer { colors.mauve } else { colors.text };
     let mut body = col().w_full().items_center().gap(SPACE_GROUP).color(base);
@@ -720,7 +723,13 @@ pub fn view(
         && !rendered.masks.is_empty()
     {
         body = body.child(occlusion_media(
-            state, rendered, image, colors, height, answer,
+            state,
+            rendered,
+            image,
+            colors,
+            height,
+            media_width,
+            answer,
         ));
     }
     let rest = rendered
@@ -730,7 +739,8 @@ pub fn view(
         .cloned()
         .collect::<Vec<_>>();
     if !rest.is_empty() {
-        body = body.child(media_column(state, &rest, colors, height));
+        body =
+            body.child(media_column(state, &rest, colors, height, media_width));
     }
     if rendered.blocks.is_empty() {
         for line in text_lines(rendered) {
@@ -943,6 +953,7 @@ fn media_image(
     media_dir: &Path,
     name: &str,
     height: f32,
+    max_width: f32,
     colors: Palette,
 ) -> El {
     let Some(path) = media_path(media_dir, name) else {
@@ -954,8 +965,8 @@ fn media_image(
     // Pending images paint nothing and the decode wake repaints them, so the
     // pixels handle is attached before it resolves.
     let pixels = images.file(path, height, 1.0).pixels().clone();
-    el().h(height)
-        .max_w(520.0)
+    el().w(max_width.clamp(0.0, 520.0))
+        .h(height)
         .pixels_fit(&pixels, SurfaceFit::Fit)
 }
 
@@ -974,6 +985,7 @@ pub fn media_column(
     refs: &[MediaRef],
     colors: Palette,
     height: f32,
+    max_width: f32,
 ) -> El {
     let mut column = col().items_center().gap(SPACE_GROUP);
     for media in refs {
@@ -983,6 +995,7 @@ pub fn media_column(
                 &state.options.paths.media_dir,
                 &media.name,
                 height,
+                max_width,
                 colors,
             ),
             MediaKind::Sound => row()
@@ -1009,6 +1022,7 @@ fn occlusion_media(
     image: &MediaRef,
     colors: Palette,
     height: f32,
+    max_width: f32,
     answer: bool,
 ) -> El {
     let media_dir = &state.options.paths.media_dir;
@@ -1031,10 +1045,10 @@ fn occlusion_media(
             })
     });
     let (width, fitted) =
-        natural.map_or((520.0, height), |(natural_w, natural_h)| {
+        natural.map_or((max_width, height), |(natural_w, natural_h)| {
             let natural_w = natural_w.max(1.0);
             let natural_h = natural_h.max(1.0);
-            let scale = (520.0 / natural_w).min(height / natural_h);
+            let scale = (max_width / natural_w).min(height / natural_h);
             (natural_w * scale, natural_h * scale)
         });
     let picture = loaded

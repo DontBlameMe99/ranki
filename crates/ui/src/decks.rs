@@ -679,29 +679,27 @@ impl State {
         if deck_row.has_children {
             let path = deck_row.path.clone();
             name = name.child(
-                components::interaction(
-                    components::tone_shades(ButtonTone::Neutral, style),
-                    el().key(format!("decks-chevron-{}", deck_row.path))
-                        .w(24.0)
-                        .h(24.0)
-                        .items_center()
-                        .justify_center()
-                        .cursor(rune::Cursor::Pointer),
-                )
-                .child(components::icon(
-                    if deck_row.expanded {
-                        &icons::CHEVRON_DOWN
-                    } else {
-                        &icons::CHEVRON_RIGHT
-                    },
-                    18.0,
-                    colors.overlay,
-                ))
-                .on_press_tx(
-                    move |state: &mut AppState, _tx: &mut Tx| {
+                el().key(format!("decks-chevron-{}", deck_row.path))
+                    .w(24.0)
+                    .h(24.0)
+                    .items_center()
+                    .justify_center()
+                    .radius(6.0)
+                    .hover_fill(colors.surface0)
+                    .press_fill(colors.surface1)
+                    .cursor(rune::Cursor::Pointer)
+                    .child(components::icon(
+                        if deck_row.expanded {
+                            &icons::CHEVRON_DOWN
+                        } else {
+                            &icons::CHEVRON_RIGHT
+                        },
+                        18.0,
+                        colors.overlay,
+                    ))
+                    .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
                         toggle_deck(state, path.clone())
-                    },
-                ),
+                    }),
             );
         } else {
             name = name.child(el().w(24.0));
@@ -1059,10 +1057,11 @@ fn dialog<F, C, S>(
     S: Fn(&mut AppState) + Clone + 'static,
 {
     let on_close = close.clone();
-    let mut builder = kit::Dialog::new(key, title)
-        .open(true)
-        .fit()
-        .on_close(on_close)
+    let mut body = col()
+        .w_full()
+        .padding(crate::theme::SPACE_SECTION)
+        .pt(0.0)
+        .gap(crate::theme::SPACE_BLOCK)
         .child(
             kit::Field::new()
                 .label("Name")
@@ -1077,7 +1076,7 @@ fn dialog<F, C, S>(
                 .build(kit),
         );
     if let Some(error) = error {
-        builder = builder.child(
+        body = body.child(
             text(error)
                 .font(tok::TextStyle::new(12.0, 400.0))
                 .color(state.colors().red),
@@ -1087,11 +1086,11 @@ fn dialog<F, C, S>(
     let cancel_key = format!("{key}-cancel");
     let commit = submit;
     let cancel = close.clone();
-    builder = builder.child(
+    body = body.child(
         row()
             .w_full()
             .justify_end()
-            .gap(theme::SPACE_RELATED)
+            .gap(crate::theme::SPACE_RELATED)
             .child(
                 components::button(
                     state_colors(state),
@@ -1115,7 +1114,13 @@ fn dialog<F, C, S>(
                 ),
             ),
     );
-    builder.build(kit, layer);
+    kit::Dialog::new(key, title)
+        .width(420.0)
+        .fit()
+        .open(true)
+        .on_close(on_close)
+        .child(body)
+        .build(kit, layer);
 }
 
 fn state_colors(state: &AppState) -> Style {

@@ -157,7 +157,7 @@ pub(super) fn topbar(
     let sized_end = if topbar_compact {
         end_button.w(120.0)
     } else {
-        end_button
+        end_button.w_fit()
     };
 
     row()

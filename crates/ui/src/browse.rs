@@ -363,8 +363,11 @@ impl State {
     fn detail(&self, state: &AppState, side: bool) -> El {
         let colors = state.colors();
         let kit = state.kit();
+        let detail_key = self
+            .selected
+            .map_or_else(String::new, |id| format!("-{id}"));
         let mut detail = col()
-            .key("browse-detail")
+            .key(format!("browse-detail{detail_key}"))
             .w(if side { PREVIEW_WIDTH } else { 0.0 })
             .min_w(0.0)
             .h(if side { 0.0 } else { STACKED_DETAIL_HEIGHT })
@@ -485,7 +488,13 @@ fn field_preview(
     if refs.is_empty() {
         return block;
     }
-    block = block.child(card_view::media_column(state, &refs, colors, 180.0));
+    block = block.child(card_view::media_column(
+        state,
+        &refs,
+        colors,
+        180.0,
+        PREVIEW_WIDTH - 2.0 * theme::SPACE_SECTION,
+    ));
     block
 }
 

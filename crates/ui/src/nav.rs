@@ -7,7 +7,7 @@ use rune::{
     Cx, Drag, El, Icon, Phase, ScrollSpec, TextStyle, Transition, Tween, Tx,
     col, el, row, text,
 };
-use rune_kit::{Dialog, DialogMetrics, ScrollBar, ScrollBarStyle};
+use rune_kit::{Dialog, ScrollBar, ScrollBarStyle};
 
 use crate::{
     app::{
@@ -437,13 +437,7 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
     };
 
     let colors = state.colors();
-    let mut kit = state.kit();
-    kit.c.scrim = theme::alpha(colors.crust, 0.7);
-    kit.metrics.dialog = Some(DialogMetrics {
-        radius: 24.0,
-        padding: 24.0,
-        title: Some(TextStyle::new(20.0, 700.0)),
-    });
+    let kit = state.kit();
     let style = theme::Style::new(colors, state.theme());
     let cancel = components::button(style, ButtonTone::Neutral, "Cancel")
         .key("confirm-cancel")

@@ -41,6 +41,13 @@ pub fn kit(colors: Palette, _theme: Theme) -> kit::Kit {
     kit.c.bg_accent = colors.mauve;
     kit.c.text_accent = colors.mauve;
     kit.c.icon_accent = colors.mauve;
+    kit.c.scrim = alpha(colors.crust, 0.7);
+    // Every dialog in the app shares one shape, title and scrim.
+    kit.metrics.dialog = Some(kit::DialogMetrics {
+        radius: 24.0,
+        padding: SPACE_SECTION,
+        title: Some(TextStyle::new(20.0, 700.0)),
+    });
     kit
 }
 

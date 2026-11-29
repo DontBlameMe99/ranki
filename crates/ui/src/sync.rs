@@ -936,25 +936,11 @@ fn sync_body(state: &AppState, style: Style, kit: &kit::Kit) -> El {
     if let Some(reason) = sync.conflict.as_deref() {
         return conflict_card(reason, style);
     }
-    let note = if state.options.sync.enabled && state.options.sync.auto {
-        "Changes sync to AnkiWeb automatically."
-    } else {
-        "Use Sync now to send changes."
-    };
-    let username = state.options.sync.username.as_deref().unwrap_or("AnkiWeb");
-    let mut detail = col()
-        .grow(1.0)
-        .min_w(160.0)
-        .gap(SPACE_GROUP)
-        .child(status_line(format!("Signed in as {username}"), colors))
-        .child(status_line(note, colors));
-    if let Some(timestamp) = sync
-        .last_success
-        .map(|stamp| relative_time(now_secs(), stamp))
-    {
-        detail = detail
-            .child(status_line(format!("Last synced {timestamp}"), colors));
-    }
+    let last = sync.last_success.map_or_else(
+        || String::from("Not synced yet"),
+        |stamp| format!("Last synced {}", relative_time(now_secs(), stamp)),
+    );
+    let detail = status_line(last, colors).grow(1.0).min_w(160.0);
     row()
         .items_center()
         .justify_between()

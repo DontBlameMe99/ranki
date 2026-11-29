@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use ranki_model::{BrowseCard, Card, CardQueue, Deck, Id, Note, NoteModel};
 
-use crate::{app::State as AppState, theme};
+use crate::{app::State as AppState, card_view, theme};
 
 pub(super) const GROUP_HEIGHT: f32 = 48.0;
 pub(super) const CARD_HEIGHT: f32 = 52.0;
@@ -206,7 +206,15 @@ fn front_text(model: &NoteModel, note: &Note, ordinal: u16) -> String {
     } else {
         raw.to_owned()
     };
-    plain_text(&text)
+    let plain = plain_text(&text);
+    if !plain.trim().is_empty() {
+        return plain;
+    }
+    // An image-only front names the picture instead of showing a blank row.
+    card_view::media_refs(&text)
+        .into_iter()
+        .next()
+        .map_or(plain, |media| media.name)
 }
 
 fn cloze_text(raw: &str, active: u16) -> String {

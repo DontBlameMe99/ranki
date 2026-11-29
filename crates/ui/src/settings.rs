@@ -4,7 +4,7 @@ mod study;
 
 use ranki_model::{Id, LeechAction};
 use rune::tok::TextStyle;
-use rune::{Cx, El, Tx, col, edit_access, row, text};
+use rune::{Cx, El, Tx, col, edit_access, el, row, text};
 use rune_kit as kit;
 
 use study::{
@@ -383,27 +383,62 @@ fn stepper(
     minus: impl Fn(&mut AppState) + Clone + 'static,
     plus: impl Fn(&mut AppState) + Clone + 'static,
 ) -> El {
+    let colors = style.colors;
+    let shades =
+        components::tone_shades(components::ButtonTone::Neutral, style);
     row()
         .key(key)
+        .w_fit()
         .items_center()
+        .justify_end()
         .gap(SPACE_INLINE)
+        .child(step_button(
+            format!("{key}-minus"),
+            &icons::MINUS,
+            shades,
+            colors,
+            minus,
+        ))
         .child(
-            components::button(style, components::ButtonTone::Neutral, "−")
-                .key(format!("{key}-minus"))
-                .on_press(move |s| minus(s)),
+            row().w(40.0).h(44.0).items_center().justify_center().child(
+                text(value)
+                    .font(TextStyle::new(14.0, 600.0))
+                    .color(colors.text),
+            ),
         )
-        .child(
-            text(value)
-                .font(TextStyle::new(14.0, 600.0))
-                .color(style.colors.text)
-                .min_w(32.0)
-                .center(),
-        )
-        .child(
-            components::button(style, components::ButtonTone::Neutral, "+")
-                .key(format!("{key}-plus"))
-                .on_press(move |s| plus(s)),
-        )
+        .child(step_button(
+            format!("{key}-plus"),
+            &icons::PLUS,
+            shades,
+            colors,
+            plus,
+        ))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a stepper button is its key, glyph, shades, ink, and handler"
+)]
+fn step_button(
+    key: String,
+    glyph: &'static rune::Icon,
+    shades: components::Shades,
+    colors: Palette,
+    action: impl Fn(&mut AppState) + Clone + 'static,
+) -> El {
+    components::interaction(
+        shades,
+        el().key(key)
+            .w(44.0)
+            .h(44.0)
+            .items_center()
+            .justify_center()
+            .radius(12.0)
+            .fill(shades.fill)
+            .cursor(rune::Cursor::Pointer)
+            .child(components::icon(glyph, 16.0, colors.text)),
+    )
+    .on_press(action)
 }
 
 fn section_title(label: &'static str, colors: Palette) -> El {
