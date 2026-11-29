@@ -1539,14 +1539,11 @@ impl rmcp::ServerHandler for RankiMcp {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let router = Self::tool_router();
-        let Some(route) = router.map.get(request.name.as_ref()).cloned() else {
-            return Err(invalid("tool not found"));
-        };
         if needs_blocking(request.name.as_ref()) {
             let job = move |server: &Self| {
                 let call = ToolCallContext::new(server, request, context);
                 Handle::current()
-                    .block_on((route.call)(call))
+                    .block_on(router.call(call))
                     .map_err(ToolError::Protocol)
             };
             match self.run_blocking(job).await {
@@ -1555,7 +1552,7 @@ impl rmcp::ServerHandler for RankiMcp {
             }
         } else {
             let call = ToolCallContext::new(self, request, context);
-            match (route.call)(call).await {
+            match router.call(call).await {
                 Ok(result) => Ok(result),
                 Err(error) => {
                     ToolError::Protocol(error).into_call_tool_result()
