@@ -230,6 +230,7 @@ fn sync_after_session(state: &mut AppState, tx: &mut Tx) {
         && state.options.sync.auto
         && state.sync.signed_in
     {
+        end_store_session(state);
         sync::handle(state, UiAction::SyncNow, tx);
     }
 }
@@ -673,8 +674,18 @@ pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
         return;
     };
     let was_summary = session_complete(state);
+    if was_summary && let Err(error) = begin_store_session(state) {
+        state.toast(
+            ToastKind::Error,
+            format!("Could not reopen study session: {error}"),
+        );
+        return;
+    }
     match state.store.undo_review(&entry.card, entry.revlog_id) {
         Ok(false) => {
+            if was_summary {
+                end_store_session(state);
+            }
             state.review.last_grade = None;
             state.toast(ToastKind::Error, "That review is already gone");
         }
@@ -736,6 +747,9 @@ pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
                 (state.review.studied - entry.spent).max(0.0);
         }
         Err(error) => {
+            if was_summary {
+                end_store_session(state);
+            }
             state.toast(ToastKind::Error, format!("Could not undo: {error}"));
         }
     }
