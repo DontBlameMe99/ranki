@@ -32,6 +32,7 @@ CREATE TABLE notetypes (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE unicase,
     mtime_secs INTEGER NOT NULL, usn INTEGER NOT NULL, config BLOB NOT NULL
 );
+CREATE UNIQUE INDEX idx_notetypes_name ON notetypes (name);
 CREATE TABLE fields (
     ntid INTEGER NOT NULL, ord INTEGER NOT NULL, name TEXT NOT NULL COLLATE unicase,
     config BLOB NOT NULL, PRIMARY KEY (ntid, ord)
@@ -615,4 +616,29 @@ fn editing_a_note_with_legacy_conditional_cards_preserves_them() {
         .update_note_checked(&note, None, None)
         .expect("edit keeps legacy card rows");
     assert_eq!(ordinals(&store, &ids), [0, 1]);
+}
+
+#[test]
+fn stock_install_reuses_a_canonical_name_with_stale_stock_metadata() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("stale-stock.anki2");
+    let conn = schema18(&path);
+    let mut config = pb_varint(1, 1);
+    config.extend(pb_varint(9, 1));
+    insert_model(
+        &conn,
+        42,
+        StockModelKind::BasicAndReversed.name(),
+        config,
+        &[("Front", Vec::new()), ("Back", Vec::new())],
+        &[("Card 1", Vec::new()), ("Card 2", Vec::new())],
+    );
+    drop(conn);
+
+    let mut store = Collection::open(&path).expect("open");
+    let model = store
+        .ensure_model(StockModelKind::BasicAndReversed)
+        .expect("reuse existing name");
+    assert_eq!(model.id, 42);
+    assert_eq!(store.models().expect("models").len(), 1);
 }

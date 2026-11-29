@@ -58,17 +58,26 @@ impl StockModelKind {
         }
     }
 
-    /// Stock kind for a note type name, ignoring case.
+    /// Stock kind for a note type name, including genanki-suffixed names.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
+        let lower = name.trim().to_ascii_lowercase();
+        let base = lower
+            .strip_suffix("(genanki)")
+            .unwrap_or(lower.as_str())
+            .trim();
         Self::ALL
             .into_iter()
-            .find(|kind| kind.name().eq_ignore_ascii_case(name.trim()))
+            .find(|kind| kind.name().eq_ignore_ascii_case(base))
     }
 
-    /// Stock kind of a stored model, trusting Anki's `originalStockKind` first.
+    /// Stock kind of a stored model. Names take priority because imported
+    /// decks can set `originalStockKind` inconsistently.
     #[must_use]
     pub fn of(model: &NoteModel) -> Option<Self> {
+        if let Some(kind) = Self::from_name(&model.name) {
+            return Some(kind);
+        }
         match model.original_stock_kind {
             Some(ORIGINAL_STOCK_KIND_BASIC) => Some(Self::Basic),
             Some(ORIGINAL_STOCK_KIND_BASIC_AND_REVERSED) => {
@@ -82,7 +91,7 @@ impl StockModelKind {
             Some(ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION) => {
                 Some(Self::ImageOcclusion)
             }
-            _ => Self::from_name(&model.name),
+            _ => None,
         }
     }
 
@@ -248,7 +257,7 @@ mod tests {
     use super::StockModelKind;
     use super::stock_models;
     use super::{
-        ORIGINAL_STOCK_KIND_BASIC_OPTIONAL_REVERSED,
+        ORIGINAL_STOCK_KIND_BASIC, ORIGINAL_STOCK_KIND_BASIC_OPTIONAL_REVERSED,
         ORIGINAL_STOCK_KIND_BASIC_TYPING, ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION,
     };
     use crate::NoteKind;
@@ -340,7 +349,24 @@ mod tests {
             StockModelKind::from_name("basic (AND reversed card)"),
             Some(StockModelKind::BasicAndReversed)
         );
+        assert_eq!(
+            StockModelKind::from_name("Basic (and reversed card) (genanki)"),
+            Some(StockModelKind::BasicAndReversed)
+        );
         assert_eq!(StockModelKind::from_name("Custom"), None);
+        let mut genanki = StockModelKind::BasicAndReversed.definition();
+        genanki.name = String::from("Basic (and reversed card) (genanki)");
+        genanki.original_stock_kind = None;
+        assert_eq!(
+            StockModelKind::of(&genanki),
+            Some(StockModelKind::BasicAndReversed)
+        );
+        let mut mislabeled = StockModelKind::BasicAndReversed.definition();
+        mislabeled.original_stock_kind = Some(ORIGINAL_STOCK_KIND_BASIC);
+        assert_eq!(
+            StockModelKind::of(&mislabeled),
+            Some(StockModelKind::BasicAndReversed)
+        );
         let mut renamed = StockModelKind::Cloze.definition();
         renamed.name = String::from("Meine Karten");
         assert_eq!(StockModelKind::of(&renamed), Some(StockModelKind::Cloze));
