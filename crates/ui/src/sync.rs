@@ -11,8 +11,8 @@ use std::{
 use ranki_model::{DataPaths, read_sync_key, valid_sync_key};
 use ranki_sync::{
     Credentials, HttpTransport, MediaProgress, MediaProgressFn, SyncClient,
-    SyncError, SyncOutcome, SyncState, TransportConfig, clear_host_key,
-    set_host_key,
+    SyncError, SyncOutcome, SyncState, SyncedCollection, TransportConfig,
+    clear_host_key, set_host_key,
 };
 use rune::{Color, Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit as kit;
@@ -74,12 +74,20 @@ pub const fn should_auto_sync(
 }
 
 /// Injectable collection sync runner, matching the old window's test seam.
-pub type SyncRun = dyn Fn(&Path, &Path, &Path, u8, u64) -> Result<SyncOutcome, String>
+pub type SyncRun = dyn Fn(&Path, &Path, &Path, u8, u64) -> Result<SyncedCollection, String>
     + Send
     + Sync;
 
-/// Injectable media refresh runner.
-pub type MediaRun = dyn Fn(&Path, &Path, &Path, u8, u64, MediaProgressFn) -> Result<(), String>
+/// Injectable media refresh runner. `None` keeps the full refresh behavior.
+pub type MediaRun = dyn Fn(
+        &Path,
+        &Path,
+        &Path,
+        u8,
+        u64,
+        Option<i32>,
+        MediaProgressFn,
+    ) -> Result<(), String>
     + Send
     + Sync;
 
@@ -122,7 +130,9 @@ enum Job {
         keep_local: bool,
         fallback_conflict: Option<String>,
     },
-    Media,
+    Media {
+        media_usn: Option<i32>,
+    },
 }
 
 impl Job {
@@ -134,7 +144,7 @@ impl Job {
                 keep_local: true, ..
             } => SyncActivity::KeepingLocal,
             Self::Conflict { .. } => SyncActivity::KeepingRemote,
-            Self::Media => SyncActivity::DownloadingMedia,
+            Self::Media { .. } => SyncActivity::DownloadingMedia,
         }
     }
 }
@@ -144,9 +154,11 @@ enum JobResult {
     SignIn {
         username: String,
         result: Result<SyncOutcome, String>,
+        media_usn: Option<i32>,
     },
     Outcome {
         result: Result<SyncOutcome, String>,
+        media_usn: Option<i32>,
         signed_in: bool,
         quiet: bool,
         fallback_conflict: Option<String>,
@@ -328,10 +340,12 @@ fn run_sync(
     state_path: &Path,
     retries: u8,
     backoff_ms: u64,
-) -> Result<SyncOutcome, String> {
+) -> Result<SyncedCollection, String> {
     let mut client =
         build_client(collection, media_dir, state_path, retries, backoff_ms)?;
-    client.sync(None).map_err(|error| error.to_string())
+    client
+        .sync_with_media_usn(None)
+        .map_err(|error| error.to_string())
 }
 
 const fn conflict_outcome(keep_local: bool) -> SyncOutcome {
@@ -363,12 +377,17 @@ fn run_media(
     state_path: &Path,
     retries: u8,
     backoff_ms: u64,
+    media_usn: Option<i32>,
     progress: MediaProgressFn,
 ) -> Result<(), String> {
     let mut client =
         build_client(collection, media_dir, state_path, retries, backoff_ms)?;
     client.set_media_progress(progress);
-    client.sync_media().map_err(|error| error.to_string())
+    let result = match media_usn {
+        Some(usn) => client.sync_media_with_usn(usn),
+        None => client.sync_media(),
+    };
+    result.map_err(|error| error.to_string())
 }
 
 #[expect(
@@ -389,32 +408,41 @@ fn run_job(
     let state_path = paths.sync_state.as_path();
     match job {
         Job::SignIn { username, password } => {
-            let outcome = (|| -> Result<SyncOutcome, String> {
+            let synced = (|| -> Result<SyncedCollection, String> {
                 let mut client = build_client(
                     collection, media_dir, state_path, retries, backoff_ms,
                 )?;
                 client
                     .login(&Credentials::new(username.clone(), password))
                     .map_err(|error| error.to_string())?;
-                client.sync(None).map_err(|error| error.to_string())
+                client
+                    .sync_with_media_usn(None)
+                    .map_err(|error| error.to_string())
             })();
+            let media_usn = synced.as_ref().ok().map(|entry| entry.media_usn);
             JobResult::SignIn {
                 username,
-                result: outcome,
+                result: synced.map(|entry| entry.outcome),
+                media_usn,
             }
         }
         Job::Sync {
             signed_in,
             quiet,
             fallback_conflict,
-        } => JobResult::Outcome {
-            result: (*sync_run)(
+        } => {
+            let synced = (*sync_run)(
                 collection, media_dir, state_path, retries, backoff_ms,
-            ),
-            signed_in,
-            quiet,
-            fallback_conflict,
-        },
+            );
+            let media_usn = synced.as_ref().ok().map(|entry| entry.media_usn);
+            JobResult::Outcome {
+                result: synced.map(|entry| entry.outcome),
+                media_usn,
+                signed_in,
+                quiet,
+                fallback_conflict,
+            }
+        }
         Job::Conflict {
             keep_local,
             fallback_conflict,
@@ -430,12 +458,13 @@ fn run_job(
             })();
             JobResult::Outcome {
                 result,
+                media_usn: None,
                 signed_in: false,
                 quiet: false,
                 fallback_conflict,
             }
         }
-        Job::Media => {
+        Job::Media { media_usn } => {
             let progress_slot = Arc::clone(slot);
             let progress: MediaProgressFn = Arc::new(move |update| {
                 shared(&progress_slot).media = Some(update);
@@ -443,7 +472,7 @@ fn run_job(
             JobResult::Media {
                 result: (*media_run)(
                     collection, media_dir, state_path, retries, backoff_ms,
-                    progress,
+                    media_usn, progress,
                 ),
             }
         }
@@ -589,7 +618,11 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
     state.sync.running = None;
     state.sync.media = None;
     match result {
-        JobResult::SignIn { username, result } => {
+        JobResult::SignIn {
+            username,
+            result,
+            media_usn,
+        } => {
             if let Err(error) = &result {
                 let message = format!("AnkiWeb sign-in failed: {error}");
                 state.sync.error = Some(message.clone());
@@ -601,7 +634,7 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
             state.options.sync.enabled = true;
             state.options.sync.username = Some(username);
             state.sync.password.clear();
-            apply_outcome(state, &result, true, false, None, tx);
+            apply_outcome(state, &result, true, false, None, media_usn, tx);
             if let Err(error) = (state.save_settings)(&state.options) {
                 state.toast(
                     ToastKind::Error,
@@ -611,6 +644,7 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
         }
         JobResult::Outcome {
             result,
+            media_usn,
             signed_in,
             quiet,
             fallback_conflict,
@@ -620,6 +654,7 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
             signed_in,
             quiet,
             fallback_conflict,
+            media_usn,
             tx,
         ),
         JobResult::Media { result } => match result {
@@ -651,6 +686,7 @@ fn apply_outcome(
     signed_in: bool,
     quiet: bool,
     fallback_conflict: Option<String>,
+    media_usn: Option<i32>,
     tx: &mut Tx,
 ) {
     if let Ok(outcome) = result
@@ -717,7 +753,7 @@ fn apply_outcome(
     if state.sync.signed_in
         && result.as_ref().is_ok_and(SyncOutcome::is_settled)
     {
-        spawn_job(state, Job::Media, tx);
+        spawn_job(state, Job::Media { media_usn }, tx);
     }
 }
 
@@ -1197,9 +1233,12 @@ mod tests {
     use ranki_model::{DataPaths, Settings, SyncSettings};
     use ranki_storage::Collection;
 
-    use super::{adopt_startup, apply_outcome, initialize, read_state};
+    use super::{
+        Job, JobResult, MediaRun, Shared, SyncRun, adopt_startup,
+        apply_outcome, initialize, read_state, run_job,
+    };
     use crate::app::{Launch, State as AppState};
-    use ranki_sync::{SyncError, SyncOutcome};
+    use ranki_sync::{SyncError, SyncOutcome, SyncedCollection};
     use rune::Tx;
 
     fn state(root: &Path) -> AppState {
@@ -1281,6 +1320,7 @@ mod tests {
             true,
             true,
             None,
+            None,
             &mut tx,
         );
 
@@ -1311,5 +1351,60 @@ mod tests {
                 .as_deref()
                 .is_some_and(|error| error.contains("Auto sync is off"))
         );
+    }
+
+    #[test]
+    fn sync_media_usn_reaches_the_following_media_job() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let paths = DataPaths::new(directory.path());
+        let slot = Arc::new(Mutex::new(Shared::default()));
+        let sync_run: Arc<SyncRun> = Arc::new(|_, _, _, _, _| {
+            Ok(SyncedCollection {
+                outcome: SyncOutcome::NoChanges,
+                media_usn: 17,
+            })
+        });
+        let seen = Arc::new(Mutex::new(None));
+        let seen_by_media = Arc::clone(&seen);
+        let media_run: Arc<MediaRun> =
+            Arc::new(move |_, _, _, _, _, media_usn, _| {
+                *seen_by_media.lock().expect("media lock") = media_usn;
+                Ok(())
+            });
+
+        let synced = run_job(
+            Job::Sync {
+                signed_in: false,
+                quiet: true,
+                fallback_conflict: None,
+            },
+            &paths,
+            0,
+            0,
+            &slot,
+            &sync_run,
+            &media_run,
+        );
+        assert!(matches!(
+            synced,
+            JobResult::Outcome {
+                media_usn: Some(17),
+                ..
+            }
+        ));
+
+        let media = run_job(
+            Job::Media {
+                media_usn: Some(17),
+            },
+            &paths,
+            0,
+            0,
+            &slot,
+            &sync_run,
+            &media_run,
+        );
+        assert!(matches!(media, JobResult::Media { result: Ok(()) }));
+        assert_eq!(*seen.lock().expect("seen lock"), Some(17));
     }
 }

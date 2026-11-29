@@ -110,6 +110,17 @@ impl SyncOutcome {
     }
 }
 
+/// Collection sync result with the media USN seen by that sync.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncedCollection {
+    /// What the collection sync did.
+    pub outcome: SyncOutcome,
+    /// Media USN from the metadata read that chose the sync.
+    ///
+    /// This is zero when no metadata was read, such as a disabled sync.
+    pub media_usn: i32,
+}
+
 /// How far a media refresh has got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MediaProgress {
@@ -647,67 +658,103 @@ impl<T: SyncTransport> SyncClient<T> {
         &mut self,
         credentials: Option<Credentials>,
     ) -> Result<SyncOutcome> {
-        if self.state.host_key.is_empty() {
-            match credentials {
-                Some(supplied) => self.login(&supplied)?,
-                None => return Ok(SyncOutcome::Disabled),
-            }
+        self.sync_with_media_usn(credentials)
+            .map(|synced| synced.outcome)
+    }
+
+    /// Run one safe automatic sync and keep the media USN it observed.
+    ///
+    /// The USN comes from the metadata read that drove this sync, so callers
+    /// can pass it to [`Self::sync_media_with_usn`] without another media begin
+    /// request. Callers that only need the outcome use [`Self::sync`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when login or metadata retrieval fails for a
+    /// non-retryable reason.
+    pub fn sync_with_media_usn(
+        &mut self,
+        credentials: Option<Credentials>,
+    ) -> Result<SyncedCollection> {
+        if self.state.host_key.is_empty() && credentials.is_none() {
+            return Ok(SyncedCollection {
+                outcome: SyncOutcome::Disabled,
+                media_usn: 0,
+            });
+        }
+        if self.state.host_key.is_empty()
+            && let Some(supplied) = credentials
+        {
+            self.login(&supplied)?;
         }
         match self.decide_and_sync() {
-            Ok(outcome) => Ok(outcome),
+            Ok((outcome, media_usn)) => {
+                Ok(SyncedCollection { outcome, media_usn })
+            }
             Err(error) if error.is_retryable() => {
                 self.state.failures = self.state.failures.saturating_add(1);
                 self.state.save(&self.state_path)?;
-                Ok(SyncOutcome::RetryLater {
-                    reason: error.to_string(),
+                Ok(SyncedCollection {
+                    outcome: SyncOutcome::RetryLater {
+                        reason: error.to_string(),
+                    },
+                    media_usn: 0,
                 })
             }
             Err(error) => Err(error),
         }
     }
 
-    fn decide_and_sync(&mut self) -> Result<SyncOutcome> {
+    fn decide_and_sync(&mut self) -> Result<(SyncOutcome, i32)> {
         let status = self.status()?;
+        let media_usn = status.media_usn;
         let last_mod = self.state.last_mod;
         let local = read_local_info(&self.collection, last_mod.is_none())?;
         self.expected_local_mod = Some(local.mod_time);
         let last_scm = self.state.last_scm;
 
         let Some(last) = last_mod else {
-            return self.sync_without_stamp(&status, local);
+            return self
+                .sync_without_stamp(&status, local)
+                .map(|outcome| (outcome, media_usn));
         };
         let schema_matches = match last_scm {
             Some(scm) => scm == status.schema_mod_time,
             None => local.scm == status.schema_mod_time,
         };
         if !schema_matches {
-            return Ok(conflict("the schema changed since the last sync"));
+            return Ok((
+                conflict("the schema changed since the last sync"),
+                media_usn,
+            ));
         }
         let local_changed =
             local.mod_time != self.state.last_local_mod.unwrap_or(last);
         let remote_changed = status.mod_time != last;
         if local_changed && remote_changed {
-            return Ok(conflict(
-                "both collections changed since the last sync",
+            return Ok((
+                conflict("both collections changed since the last sync"),
+                media_usn,
             ));
         }
         if !local_changed && !remote_changed {
             self.state.failures = 0;
             self.state.last_success = Some(now_secs()?);
             self.state.save(&self.state_path)?;
-            return Ok(SyncOutcome::NoChanges);
+            return Ok((SyncOutcome::NoChanges, media_usn));
         }
         if local_changed {
             self.full_upload()?;
-            return Ok(SyncOutcome::Uploaded);
+            return Ok((SyncOutcome::Uploaded, media_usn));
         }
         if status.mod_time < local.mod_time {
-            return Ok(conflict(
-                "local collection is newer than the server copy",
+            return Ok((
+                conflict("local collection is newer than the server copy"),
+                media_usn,
             ));
         }
         self.full_download()?;
-        Ok(SyncOutcome::Downloaded)
+        Ok((SyncOutcome::Downloaded, media_usn))
     }
 
     fn sync_without_stamp(

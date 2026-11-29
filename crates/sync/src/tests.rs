@@ -788,7 +788,6 @@ fn unchanged_collection_still_syncs_new_media() -> TestResult {
             SyncMethod::Meta,
             meta_response_with_media((100, 100, false, now_secs()?), 1)?,
         )
-        .with_response(SyncMethod::MediaBegin, media_begin(1)?)
         .with_response(
             SyncMethod::MediaChanges,
             media_changes_response(&[(
@@ -804,20 +803,22 @@ fn unchanged_collection_still_syncs_new_media() -> TestResult {
         .with_response(
             SyncMethod::Meta,
             meta_response_with_media((100, 100, false, now_secs()?), 1)?,
-        )
-        .with_response(SyncMethod::MediaBegin, media_begin(1)?);
+        );
     let mut client = fixture.client(transport)?;
 
-    assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
-    client.sync_media()?;
+    let first = client.sync_with_media_usn(None)?;
+    assert_eq!(first.outcome, SyncOutcome::NoChanges);
+    assert_eq!(first.media_usn, 1);
+    client.sync_media_with_usn(first.media_usn)?;
     assert_eq!(
         fs::read(fixture.media.join("Afghanistan.png"))?,
         b"flag bytes"
     );
     assert_eq!(client.state().last_media_usn, 1);
 
-    assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
-    client.sync_media()?;
+    let second = client.sync_with_media_usn(None)?;
+    assert_eq!(second.outcome, SyncOutcome::NoChanges);
+    client.sync_media_with_usn(second.media_usn)?;
     let methods: Vec<SyncMethod> = client
         .transport()
         .requests()
@@ -828,11 +829,116 @@ fn unchanged_collection_still_syncs_new_media() -> TestResult {
         methods,
         [
             SyncMethod::Meta,
-            SyncMethod::MediaBegin,
             SyncMethod::MediaChanges,
             SyncMethod::MediaDownload,
             SyncMethod::Meta,
-            SyncMethod::MediaBegin,
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn unchanged_media_usn_skips_media_requests() -> TestResult {
+    let directory = TempDir::new()?;
+    let collection = directory.path().join("collection.anki2");
+    let media = directory.path().join("media");
+    let state_path = directory.path().join("sync.json");
+    make_collection(&collection, (100, 100, 1))?;
+    fs::create_dir_all(&media)?;
+    fs::write(media.join("local.txt"), b"local")?;
+    write_state(
+        &state_path,
+        &SyncState {
+            host_key: fixture_key(&directory),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_scm: Some(100),
+            last_media_usn: 1,
+            media_scan_usn: 1,
+            ..SyncState::default()
+        },
+    )?;
+    let transport = MockTransport::new().with_response(
+        SyncMethod::Meta,
+        meta_response_with_media((100, 100, false, now_secs()?), 1)?,
+    );
+    let mut client =
+        SyncClient::new(transport, &collection, &media, &state_path)?;
+
+    let synced = client.sync_with_media_usn(None)?;
+    assert_eq!(synced.outcome, SyncOutcome::NoChanges);
+    assert_eq!(synced.media_usn, 1);
+    client.sync_media_with_usn(synced.media_usn)?;
+    let methods: Vec<SyncMethod> = client
+        .transport()
+        .requests()
+        .iter()
+        .map(|request| request.method)
+        .collect();
+    assert_eq!(methods, [SyncMethod::Meta]);
+    Ok(())
+}
+
+#[test]
+fn carried_media_usn_downloads_new_media() -> TestResult {
+    let directory = TempDir::new()?;
+    let collection = directory.path().join("collection.anki2");
+    let media = directory.path().join("media");
+    let state_path = directory.path().join("sync.json");
+    make_collection(&collection, (100, 100, 1))?;
+    fs::create_dir_all(&media)?;
+    fs::write(media.join("local.txt"), b"local")?;
+    write_state(
+        &state_path,
+        &SyncState {
+            host_key: fixture_key(&directory),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_scm: Some(100),
+            last_media_usn: 1,
+            media_scan_usn: 1,
+            ..SyncState::default()
+        },
+    )?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response_with_media((100, 100, false, now_secs()?), 2)?,
+        )
+        .with_response(
+            SyncMethod::MediaChanges,
+            MockResponse::ok_json(&json!({
+                "data": [["new.png", 2, "b297e6188e634a5e3ec2d366d8ec7cf3564af58a"]],
+                "err": ""
+            }))?,
+        )
+        .with_response(
+            SyncMethod::MediaDownload,
+            MockResponse::ok_bytes(media_zip("new.png", b"new bytes")?)?,
+        );
+    let mut client =
+        SyncClient::new(transport, &collection, &media, &state_path)?;
+
+    let synced = client.sync_with_media_usn(None)?;
+    assert_eq!(synced.outcome, SyncOutcome::NoChanges);
+    assert_eq!(synced.media_usn, 2);
+    client.sync_media_with_usn(synced.media_usn)?;
+    assert_eq!(fs::read(media.join("new.png"))?, b"new bytes");
+    assert_eq!(client.state().last_media_usn, 2);
+    let requests = client.transport().requests();
+    let changes = requests
+        .iter()
+        .find(|request| request.method == SyncMethod::MediaChanges)
+        .expect("changes request");
+    assert_eq!(changes_last_usn(changes)?, 1);
+    let methods: Vec<SyncMethod> =
+        requests.iter().map(|request| request.method).collect();
+    assert_eq!(
+        methods,
+        [
+            SyncMethod::Meta,
+            SyncMethod::MediaChanges,
+            SyncMethod::MediaDownload
         ]
     );
     Ok(())

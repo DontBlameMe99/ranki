@@ -303,10 +303,9 @@ mod tests {
                  WHERE (csum = ?1 OR csum = ?2) AND mid = ?3",
             )
             .expect("prepare")
-            .query_map(
-                rusqlite::params![1_i64, 2_i64, 1_i64],
-                |row| row.get::<_, String>(3),
-            )
+            .query_map(rusqlite::params![1_i64, 2_i64, 1_i64], |row| {
+                row.get::<_, String>(3)
+            })
             .expect("query")
             .collect::<rusqlite::Result<Vec<_>>>()
             .expect("plan");
