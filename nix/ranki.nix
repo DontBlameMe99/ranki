@@ -9,7 +9,7 @@ self: {
   hasConfig = cfg.settings != {};
 
   validOrNull = predicate: value: value == null || predicate value;
-  # Ranges mirror the Rust config validator (crates/bin/src/config.rs), the source of truth.
+  # Ranges mirror the Rust config validator (crates/model/src/config.rs), the source of truth.
   validSettings = settings: let
     section = name:
       if builtins.isAttrs (settings.${name} or null)
@@ -17,6 +17,9 @@ self: {
       else {};
     ui = section "ui";
     scheduler = section "scheduler";
+    sync = section "sync";
+    syncAuto = sync.auto_sync or (sync.autoSync or null);
+    syncKey = sync.key_file or (sync.keyFile or null);
   in
     validOrNull (value: builtins.elem value ["dark" "light" "system"]) (
       ui.theme or null
@@ -30,7 +33,31 @@ self: {
     && validOrNull builtins.isBool (ui.show_keyboard_hints or null)
     && validOrNull (value: builtins.isFloat value && value >= 0.5 && value <= 0.999) (
       scheduler.desired_retention or null
-    );
+    )
+    && validOrNull builtins.isBool syncAuto
+    && validOrNull (value: builtins.isString value || builtins.isPath value) syncKey
+    && ((settings.sync or null) == null || builtins.isAttrs settings.sync);
+
+  # Anki's Home Manager module uses camelCase; the TOML schema uses snake_case.
+  normalizeSync = settings: let
+    sync = settings.sync or {};
+    pick = canonical: alias:
+      if builtins.hasAttr canonical sync
+      then sync.${canonical}
+      else sync.${alias} or null;
+    auto = pick "auto_sync" "autoSync";
+    key = pick "key_file" "keyFile";
+  in
+    if !builtins.isAttrs (settings.sync or null) || sync == {}
+    then settings
+    else
+      settings
+      // {
+        sync =
+          builtins.removeAttrs sync ["autoSync" "keyFile"]
+          // lib.optionalAttrs (auto != null) {auto_sync = auto;}
+          // lib.optionalAttrs (key != null) {key_file = toString key;};
+      };
 in {
   options.programs.ranki = {
     enable = lib.mkEnableOption "Ranki";
@@ -51,10 +78,13 @@ in {
         ui.review_batch_size = 20;
         ui.show_keyboard_hints = true;
         scheduler.desired_retention = 0.9;
+        sync.auto_sync = true;
+        sync.key_file = "/run/agenix/anki/sync-key";
       };
       description = ''
         Freeform TOML attribute set written to ~/.config/ranki/config.toml.
-        Recognized sections are ui, scheduler, and sync.
+        Recognized sections are ui, scheduler, and sync. Sync keys accept the
+        camelCase aliases autoSync and keyFile, like Anki's Home Manager module.
       '';
     };
 
@@ -76,7 +106,7 @@ in {
 
     xdg.configFile."ranki/config.toml" = lib.mkIf hasConfig {
       source = tomlFormat.generate "ranki-config.toml" (
-        lib.filterAttrsRecursive (_: v: v != null) cfg.settings
+        lib.filterAttrsRecursive (_: v: v != null) (normalizeSync cfg.settings)
       );
       force = cfg.forceConfig;
     };

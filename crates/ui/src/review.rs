@@ -222,7 +222,8 @@ fn record_write(state: &mut AppState) {
 }
 
 fn sync_after_session(state: &mut AppState, tx: &mut Tx) {
-    if state.options.sync.enabled
+    if !state.sync.auto_disabled
+        && state.options.sync.enabled
         && state.options.sync.auto
         && state.sync.signed_in
     {
