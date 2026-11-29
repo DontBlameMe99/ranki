@@ -291,6 +291,9 @@ impl State {
 
     /// Switches screens, persisting the choice.
     pub fn goto(&mut self, view: View, tx: &mut Tx) {
+        if self.view == View::AddCard && view != View::AddCard {
+            add_card::end_session(self);
+        }
         tx.instant();
         if view != View::Review && self.view == View::Review {
             review::end_store_session(self);

@@ -62,6 +62,7 @@ pub struct State {
     occlusion: Occlusion,
     preview: Option<Preview>,
     edit: Option<(Id, Id)>,
+    session_active: bool,
     revision: u64,
 }
 
@@ -96,6 +97,7 @@ impl State {
             occlusion: Occlusion::default(),
             preview: None,
             edit: None,
+            session_active: false,
             revision: 0,
         }
     }
@@ -343,6 +345,29 @@ impl AppState {
     }
 }
 
+/// Holds the collection connection open for one visit to the form.
+fn begin_session(state: &mut AppState) {
+    if state.add.session_active {
+        return;
+    }
+    match state.store.begin_session() {
+        Ok(()) => state.add.session_active = true,
+        Err(error) => state.toast(
+            ToastKind::Error,
+            format!("Could not start card session: {error}"),
+        ),
+    }
+}
+
+/// Releases the form's session so later store calls open per call.
+pub fn end_session(state: &mut AppState) {
+    if !state.add.session_active {
+        return;
+    }
+    state.add.session_active = false;
+    state.store.end_session();
+}
+
 /// Focuses the first field shown by the form.
 fn focus_first_field(state: &mut AppState) {
     let fields = &mut state.add.fields;
@@ -365,6 +390,7 @@ fn focus_first_field(state: &mut AppState) {
 }
 /// Refreshes the cached options for the form and seeds its fields.
 pub fn refresh(state: &mut AppState) {
+    begin_session(state);
     refresh_with(state, true);
 }
 
@@ -515,6 +541,7 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
         return;
     }
     discard(state);
+    begin_session(state);
     state.add.edit = Some((card_id, note_id));
     state.add.model_index = index;
     state.add.deck_id = Some(card.deck_id);

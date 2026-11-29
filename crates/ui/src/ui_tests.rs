@@ -5,7 +5,7 @@ use std::{
     collections::HashSet,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -47,6 +47,7 @@ type Seed = (tempfile::TempDir, ranki_storage::Collection, Id, Vec<Id>);
 struct DeckCalls {
     totals: Arc<AtomicUsize>,
     forecast: Arc<AtomicUsize>,
+    browse: Arc<AtomicUsize>,
 }
 
 impl DeckCalls {
@@ -57,21 +58,25 @@ impl DeckCalls {
     fn forecast(&self) -> usize {
         self.forecast.load(Ordering::SeqCst)
     }
+    fn browse_queries(&self) -> usize {
+        self.browse.load(Ordering::SeqCst)
+    }
 }
 
 #[derive(Clone, Default)]
 struct SessionCalls {
-    begins: Arc<AtomicUsize>,
-    ends: Arc<AtomicUsize>,
+    begin_count: Arc<AtomicUsize>,
+    end_count: Arc<AtomicUsize>,
+    fail_begin: Arc<AtomicBool>,
 }
 
 impl SessionCalls {
     fn begins(&self) -> usize {
-        self.begins.load(Ordering::SeqCst)
+        self.begin_count.load(Ordering::SeqCst)
     }
 
     fn ends(&self) -> usize {
-        self.ends.load(Ordering::SeqCst)
+        self.end_count.load(Ordering::SeqCst)
     }
 }
 
@@ -79,20 +84,20 @@ struct CountingStore {
     inner: ranki_storage::Collection,
     calls: DeckCalls,
     sessions: SessionCalls,
-    fail_begin: bool,
 }
 
 impl Store for CountingStore {
     fn begin_session(&self) -> Result<(), StoreError> {
-        self.sessions.begins.fetch_add(1, Ordering::SeqCst);
-        if self.fail_begin {
-            return Err(StoreError::Backend(String::from("session is locked")));
+        self.sessions.begin_count.fetch_add(1, Ordering::SeqCst);
+        if self.sessions.fail_begin.load(Ordering::SeqCst) {
+            return Err(StoreError::Backend("session unavailable".to_owned()));
         }
-        Ok(())
+        self.inner.begin_session()
     }
 
     fn end_session(&self) {
-        self.sessions.ends.fetch_add(1, Ordering::SeqCst);
+        self.sessions.end_count.fetch_add(1, Ordering::SeqCst);
+        self.inner.end_session();
     }
 
     fn decks(&self) -> Result<Vec<Deck>, StoreError> {
@@ -108,6 +113,7 @@ impl Store for CountingStore {
     }
 
     fn browse_cards(&self, query: &str) -> Result<Vec<BrowseCard>, StoreError> {
+        self.calls.browse.fetch_add(1, Ordering::SeqCst);
         self.inner.browse_cards(query)
     }
 
@@ -165,6 +171,14 @@ impl Store for CountingStore {
 
     fn add_note(&mut self, note: &NewNote) -> Result<Vec<Id>, StoreError> {
         self.inner.add_note(note)
+    }
+
+    fn update_note(
+        &mut self,
+        note: &Note,
+        deck_id: Id,
+    ) -> Result<(), StoreError> {
+        self.inner.update_note(note, deck_id)
     }
 
     fn apply_review(
@@ -489,17 +503,25 @@ fn start_review(f: &mut Fixture) {
 
 fn counting_seed(
     count: usize,
+) -> Result<(Fixture, DeckCalls, SessionCalls), String> {
+    counting_seed_with(count, false)
+}
+
+fn counting_seed_with(
+    count: usize,
     fail_begin: bool,
 ) -> Result<(Fixture, DeckCalls, SessionCalls), String> {
     let (dir, store, deck, cards) = create_collection(count)?;
     let calls = DeckCalls::default();
-    let sessions = SessionCalls::default();
+    let sessions = SessionCalls {
+        fail_begin: Arc::new(AtomicBool::new(fail_begin)),
+        ..SessionCalls::default()
+    };
     let state = State::launch(Launch {
         store: Box::new(CountingStore {
             inner: store,
             calls: calls.clone(),
             sessions: sessions.clone(),
-            fail_begin,
         }),
         options: Options::default(),
         save_settings: no_save(),
@@ -521,7 +543,7 @@ fn counting_seed(
 
 #[test]
 fn grading_invalidates_deck_stats_until_decks_is_shown() -> Result<(), String> {
-    let (mut f, calls, _sessions) = counting_seed(4, false)?;
+    let (mut f, calls, _) = counting_seed(4)?;
     start_review(&mut f);
     let totals = calls.totals();
     let forecast = calls.forecast();
@@ -548,7 +570,7 @@ fn grading_invalidates_deck_stats_until_decks_is_shown() -> Result<(), String> {
 
 #[test]
 fn returning_to_a_fresh_decks_screen_keeps_its_counts() -> Result<(), String> {
-    let (mut f, calls, _sessions) = counting_seed(1, false)?;
+    let (mut f, calls, _) = counting_seed(1)?;
     f.rt.frame(0.05);
     let totals = calls.totals();
     assert!(!f.rt.state.decks_ui.stale);
@@ -560,7 +582,6 @@ fn returning_to_a_fresh_decks_screen_keeps_its_counts() -> Result<(), String> {
     assert!(!f.rt.state.decks_ui.stale);
     Ok(())
 }
-
 
 #[test]
 fn space_and_enter_reveal_and_number_keys_grade_cards() -> Result<(), String> {
@@ -796,7 +817,7 @@ fn ctrl_z_restores_the_graded_card_and_counters() -> Result<(), String> {
 
 #[test]
 fn study_session_opens_once_and_grades_reuse_it() -> Result<(), String> {
-    let (mut f, _calls, sessions) = counting_seed(2, false)?;
+    let (mut f, _calls, sessions) = counting_seed(2)?;
     let deck = f.deck;
     f.rt.update(|state, tx| {
         review::start(state, Some(deck), tx);
@@ -819,7 +840,7 @@ fn study_session_opens_once_and_grades_reuse_it() -> Result<(), String> {
 
 #[test]
 fn summary_and_end_release_the_store_session() -> Result<(), String> {
-    let (mut f, _calls, sessions) = counting_seed(1, false)?;
+    let (mut f, _calls, sessions) = counting_seed(1)?;
     start_review(&mut f);
     assert_eq!(sessions.begins(), 1);
     assert_eq!(sessions.ends(), 0);
@@ -839,7 +860,7 @@ fn summary_and_end_release_the_store_session() -> Result<(), String> {
 
 #[test]
 fn undo_from_summary_reopens_the_store_session() -> Result<(), String> {
-    let (mut f, _calls, sessions) = counting_seed(1, false)?;
+    let (mut f, _calls, sessions) = counting_seed(1)?;
     start_review(&mut f);
     press(&mut f.rt, Key::Text(" ".into()), Mods::default());
     press(&mut f.rt, Key::Text("4".into()), Mods::default());
@@ -859,7 +880,7 @@ fn undo_from_summary_reopens_the_store_session() -> Result<(), String> {
 
 #[test]
 fn failed_begin_keeps_the_app_out_of_review() -> Result<(), String> {
-    let (mut f, _calls, sessions) = counting_seed(1, true)?;
+    let (mut f, _calls, sessions) = counting_seed_with(1, true)?;
     let deck = f.deck;
     f.rt.update(|state, tx| review::start(state, Some(deck), tx));
     f.rt.frame(STEP);
@@ -877,7 +898,7 @@ fn failed_begin_keeps_the_app_out_of_review() -> Result<(), String> {
 
 #[test]
 fn confirmed_reload_releases_the_store_session() -> Result<(), String> {
-    let (mut f, _calls, sessions) = counting_seed(1, false)?;
+    let (mut f, _calls, sessions) = counting_seed(1)?;
     start_review(&mut f);
     assert_eq!(sessions.begins(), 1);
     assert_eq!(sessions.ends(), 0);
@@ -1639,6 +1660,160 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
         texts.iter().any(|value| value == "Added 1 card"),
         "the save reports what was written"
     );
+    Ok(())
+}
+
+#[test]
+fn opening_add_card_starts_one_session() -> Result<(), String> {
+    let (mut f, _, sessions) = counting_seed(1)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.begins(), 1, "opening the form starts a session");
+    assert_eq!(sessions.ends(), 0, "the form holds the session open");
+    assert_eq!(f.rt.state.view, View::AddCard);
+    Ok(())
+}
+
+#[test]
+fn editing_a_note_starts_a_session() -> Result<(), String> {
+    let (mut f, _, sessions) = counting_seed(1)?;
+    let card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    let card_id = card.id;
+    let note_id = card.note_id;
+    f.rt.update(|state, tx| {
+        add_card::edit_note(state, card_id, note_id, tx);
+    });
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.view, View::AddCard);
+    assert_eq!(sessions.begins(), 1, "editing starts one session");
+    assert_eq!(sessions.ends(), 0);
+    Ok(())
+}
+
+#[test]
+fn cancel_and_navigation_end_the_add_card_session() -> Result<(), String> {
+    let (mut f, _, sessions) = counting_seed(1)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.begins(), 1);
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::CancelAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.ends(), 1, "cancel ends the session");
+    assert_ne!(f.rt.state.view, View::AddCard);
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.begins(), 2, "reopening starts a new session");
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenBrowse, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.ends(), 2, "navigation ends the session");
+    assert_eq!(f.rt.state.view, View::Browse);
+    Ok(())
+}
+
+#[test]
+fn saving_a_new_note_ends_the_session_without_hidden_refreshes()
+-> Result<(), String> {
+    let (mut f, calls, sessions) = counting_seed(1)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "Session note");
+    click_key(&mut f.rt, "add-field-1")?;
+    text(&mut f.rt, "Session back");
+
+    let totals = calls.totals();
+    let forecast = calls.forecast();
+    let browse = calls.browse_queries();
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 1, "a successful save ends the session");
+    assert_eq!(calls.totals(), totals, "save recomputed hidden deck counts");
+    assert_eq!(calls.forecast(), forecast, "save recomputed the forecast");
+    assert_eq!(calls.browse_queries(), browse, "save queried hidden browse");
+    assert!(f.rt.state.decks_ui.stale, "decks wait until they are shown");
+    assert!(
+        f.rt.state.browse.query.is_none(),
+        "browse waits until it is shown"
+    );
+    let hits =
+        f.rt.state
+            .store
+            .browse_cards("Session note")
+            .map_err(|error| error.to_string())?;
+    assert_eq!(hits.len(), 1, "the note was saved");
+    Ok(())
+}
+
+#[test]
+fn saving_an_edit_ends_the_session_and_refreshes_browse() -> Result<(), String>
+{
+    let (mut f, calls, sessions) = counting_seed(1)?;
+    let card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    let card_id = card.id;
+    let note_id = card.note_id;
+    f.rt.update(|state, tx| add_card::edit_note(state, card_id, note_id, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "Edited front");
+
+    let browse = calls.browse_queries();
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    assert_eq!(sessions.ends(), 1, "saving an edit ends the session");
+    assert_eq!(f.rt.state.view, View::Browse);
+    assert_eq!(
+        calls.browse_queries(),
+        browse + 1,
+        "visible browse refreshes"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_failed_session_begin_keeps_the_form_usable() -> Result<(), String> {
+    let (mut f, _, sessions) = counting_seed_with(1, true)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0, "no session was started to end");
+    assert!(
+        f.rt.state.toasts.iter().any(|toast| {
+            toast.kind == ToastKind::Error && toast.text.contains("session")
+        }),
+        "the failed begin is reported"
+    );
+
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "Per call note");
+    click_key(&mut f.rt, "add-field-1")?;
+    text(&mut f.rt, "Per call back");
+    press(
+        &mut f.rt,
+        Key::Enter,
+        Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    );
+    let hits =
+        f.rt.state
+            .store
+            .browse_cards("Per call note")
+            .map_err(|error| error.to_string())?;
+    assert_eq!(hits.len(), 1, "the form still saves per call");
+    assert_eq!(sessions.ends(), 0);
     Ok(())
 }
 
