@@ -30,7 +30,7 @@ use std::{
 use ranki_model::{Deck, DeckStats, Id};
 use rune::{
     Cx, El, FileDialogOptions, PointerPress, ScrollSpec, TextEdit, Tx, col, el,
-    row, text, tok,
+    row, text,
 };
 use rune_kit as kit;
 
@@ -42,33 +42,7 @@ use crate::{
 };
 
 const FORECAST_DAYS: usize = 7;
-const COMPACT_WIDTH: f32 = 960.0;
 
-/// Mockup line heights for the sizes used by this screen. CSS `normal`
-/// resolves to these Inter metrics in the browser measurement, while Rune's
-/// default is 1.25 times the size.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "text sizes are positive integral values from this screen"
-)]
-fn text_style(size: f32, weight: f32) -> tok::TextStyle {
-    let line = match size.round() as u32 {
-        11 => 14.0,
-        12 => 15.0,
-        13 => 16.0,
-        14 => 17.0,
-        15 => 19.0,
-        16 => 20.0,
-        18 => 21.0,
-        24 => 29.0,
-        28 => 34.0,
-        56 => 56.0,
-        72 => 72.0,
-        _ => size * 1.25,
-    };
-    tok::TextStyle::new(size, weight).lh(line)
-}
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /// One explicit deck-table row, including virtual `A::B` parents.
@@ -231,10 +205,11 @@ impl State {
         let colors = state.colors();
         let style = Style::new(colors, state.theme());
         let kit = state.kit();
-        let compact = state.width <= COMPACT_WIDTH;
         let nav_width =
             state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH);
         let width = theme::page_width(state.width, nav_width);
+        let compact = theme::compact_content(state.width);
+        let (px, pt, pb) = theme::page_padding(compact);
         let scroll = kit::ScrollBar::scroll_bar(
             col()
                 .key("decks-scroll")
@@ -243,9 +218,9 @@ impl State {
                 .min_h(0.0)
                 .fill(colors.mantle)
                 .gap(theme::SPACE_SECTION)
-                .px(if compact { 16.0 } else { theme::PAGE_X })
-                .pt(if compact { 24.0 } else { 40.0 })
-                .pb(if compact { 48.0 } else { 64.0 })
+                .px(px)
+                .pt(pt)
+                .pb(pb)
                 .scroll(ScrollSpec::default())
                 .on_layout_tx(|s: &mut AppState, _, _| {
                     if s.decks_ui.stale {
@@ -343,28 +318,16 @@ impl State {
 
     fn header(&self, style: Style, compact: bool) -> El {
         let colors = style.colors;
-        let title = text("Decks")
-            .font(text_style(28.0, 700.0).lh(34.0).tracking(-0.28))
-            .color(colors.text);
+        let title = components::page_title("Decks", colors.text);
         let search = components::search_shell(colors, 0.0)
-            .max_w(100_000.0)
-            .fill(colors.base)
-            .border(1.0, colors.surface0)
-            .pl(44.0)
-            .pr(0.0)
-            .gap(0.0)
+            .child(components::icon(&icons::DECK_SEARCH, 18.0, colors.subtext))
             .child(
-                components::icon(&icons::DECK_SEARCH, 18.0, colors.subtext)
-                    .absolute(14.0, 13.0),
-            )
-            .child(
-                rune::text_input(&self.search, text_style(15.0, 400.0))
+                rune::text_input(&self.search, theme::text_style(15.0, 400.0))
                     .key("decks-search")
                     .label("Search decks")
                     .single_line()
                     .grow(1.0)
                     .min_w(0.0)
-                    .pr(48.0)
                     .color(colors.text)
                     .placeholder(
                         "Search decks",
@@ -374,21 +337,7 @@ impl State {
                     .focus_ring(2.0, 2.0, colors.mauve)
                     .on_edit(|s: &mut AppState| &mut s.decks_ui.search),
             )
-            .child(
-                row()
-                    .px(9.0)
-                    .py(4.0)
-                    .radius(6.0)
-                    .fill(colors.surface0)
-                    .font(text_style(12.0, 500.0))
-                    .color(colors.subtext)
-                    .pin(None, Some(10.0), Some(10.0), None)
-                    .child(
-                        text("/")
-                            .font(text_style(12.0, 500.0))
-                            .color(colors.subtext),
-                    ),
-            );
+            .child(components::keycap(colors, false, "/"));
         let search = if compact {
             search.w_full().max_w(320.0)
         } else {
@@ -442,11 +391,11 @@ impl State {
         let big_size = if compact { 56.0 } else { 72.0 };
         let big = col().mt(8.0).child(
             text(due.to_string())
-                .font(text_style(big_size, 700.0).lh(big_size))
+                .font(theme::text_style(big_size, 700.0).lh(big_size))
                 .color(colors.mauve),
         );
         let due_label = text("De today")
-            .font(text_style(15.0, 400.0))
+            .font(theme::text_style(15.0, 400.0))
             .color(colors.subtext);
         let due_label = if compact {
             due_label.wrap().max_w(110.0)
@@ -464,13 +413,13 @@ impl State {
                 .px(29.0)
                 .radius(28.0)
                 .fill(colors.mauve)
-                .font(text_style(16.0, 600.0))
+                .font(theme::text_style(16.0, 600.0))
                 .color(colors.crust)
                 .cursor(rune::Cursor::Pointer)
                 .child(components::icon(&icons::DECK_PLAY, 18.0, colors.crust))
                 .child({
                     let label = text("Study")
-                        .font(text_style(16.0, 600.0))
+                        .font(theme::text_style(16.0, 600.0))
                         .color(colors.crust);
                     if compact {
                         label.wrap().max_w(40.0)
@@ -510,9 +459,9 @@ impl State {
         let due_panel = col()
             .grow(1.0)
             .min_w(0.0)
-            .gap(24.0)
+            .gap(theme::SPACE_SECTION)
             .padding(25.0)
-            .radius(20.0)
+            .radius(theme::PANEL_RADIUS)
             .fill(colors.surface0)
             .border(1.0, colors.surface0)
             .child(
@@ -570,7 +519,7 @@ impl State {
                     .gap(6.0)
                     .child(
                         text(count.to_string())
-                            .font(text_style(12.0, 600.0))
+                            .font(theme::text_style(12.0, 600.0))
                             .color(colors.text),
                     )
                     .child(
@@ -579,18 +528,20 @@ impl State {
                             .radius(6.0)
                             .fill(colors.mauve),
                     )
-                    .child(text(weekday).font(text_style(12.0, 400.0)).color(
-                        if index == 0 {
-                            colors.mauve
-                        } else {
-                            colors.subtext
-                        },
-                    )),
+                    .child(
+                        text(weekday)
+                            .font(theme::text_style(12.0, 400.0))
+                            .color(if index == 0 {
+                                colors.mauve
+                            } else {
+                                colors.subtext
+                            }),
+                    ),
             );
         }
         col()
             .padding(25.0)
-            .radius(20.0)
+            .radius(theme::PANEL_RADIUS)
             .fill(colors.base)
             .border(1.0, colors.surface0)
             .child(
@@ -600,7 +551,7 @@ impl State {
                     .justify_between()
                     .child(
                         text("Next 7 days")
-                            .font(text_style(18.0, 600.0))
+                            .font(theme::text_style(18.0, 600.0))
                             .color(colors.text),
                     )
                     .child(
@@ -611,7 +562,7 @@ impl State {
                             .fill(colors.surface0)
                             .child(
                                 text(format!("{total} due"))
-                                    .font(text_style(13.0, 600.0))
+                                    .font(theme::text_style(13.0, 600.0))
                                     .color(colors.mauve),
                             ),
                     ),
@@ -624,7 +575,7 @@ impl State {
                     .justify_center()
                     .child(
                         text("7-day forecast unavailable")
-                            .font(text_style(12.0, 400.0))
+                            .font(theme::text_style(12.0, 400.0))
                             .color(colors.overlay),
                     )
             } else {
@@ -645,12 +596,12 @@ impl State {
             .items_center()
             .pl(16.0)
             .pr(12.0)
-            .gap(8.0)
+            .gap(theme::SPACE_GROUP)
             .fill(colors.crust)
             .child(
                 row().h(48.0).grow(1.0).min_w(0.0).child(
                     text("DECK")
-                        .font(text_style(12.0, 600.0).tracking(0.72))
+                        .font(theme::text_style(12.0, 600.0).tracking(0.72))
                         .color(colors.subtext)
                         .absolute(60.0, 16.5),
                 ),
@@ -665,11 +616,11 @@ impl State {
         let mut table = col()
             .key("decks-table")
             .w_full()
-            .radius(20.0)
+            .radius(theme::PANEL_RADIUS)
             .fill(colors.base)
             .border(1.0, colors.surface0)
             .padding(1.0)
-            .clip_rounded(20.0)
+            .clip_rounded(theme::PANEL_RADIUS)
             .child(header);
         for deck_row in &rows {
             table = table.child(self.row(state, style, deck_row, columns));
@@ -686,36 +637,48 @@ impl State {
     ) -> El {
         let colors = style.colors;
         let depth = deck_row.depth;
+        let selected = deck_row.id.is_some_and(|id| state.selected == Some(id));
         let row_id = deck_row.id;
-        let mut line = row()
-            .key(format!("deck-row-{}", deck_row.path))
-            .w_full()
-            .min_h(if depth == 0 { 68.0 } else { 56.0 })
-            .items_center()
-            .pt(1.0)
-            .pl(16.0)
-            .pr(12.0)
-            .gap(8.0)
-            .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
-            .fill(row_fill(state, deck_row, colors))
-            .cursor(rune::Cursor::Pointer)
-            .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                if let Some(id) = row_id {
-                    study(state, Some(id), tx);
-                }
-            })
-            .on_secondary_press(
-                move |state: &mut AppState,
-                      press: PointerPress,
-                      _tx: &mut Tx| {
+        let fill = row_fill(state, deck_row, colors);
+        let shades = components::Shades {
+            border: theme::alpha(colors.text, 0.0),
+            fill,
+            ink: colors.text,
+            hover: theme::blend(fill, colors.surface1, 0.5),
+            press: theme::blend(fill, colors.surface1, 0.75),
+            focus: colors.mauve,
+        };
+        let mut line = components::pressable(
+            shades,
+            row()
+                .key(format!("deck-row-{}", deck_row.path))
+                .w_full()
+                .min_h(if depth == 0 { 68.0 } else { 56.0 })
+                .items_center()
+                .pt(1.0)
+                .pl(16.0)
+                .pr(12.0)
+                .gap(theme::SPACE_GROUP)
+                .fill(fill)
+                .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                     if let Some(id) = row_id {
-                        state.decks_ui.menu = Some(MenuState {
-                            id,
-                            at: Some(press),
-                        });
+                        study(state, Some(id), tx);
                     }
-                },
-            );
+                })
+                .on_secondary_press(
+                    move |state: &mut AppState,
+                          press: PointerPress,
+                          _tx: &mut Tx| {
+                        if let Some(id) = row_id {
+                            state.decks_ui.menu = Some(MenuState {
+                                id,
+                                at: Some(press),
+                            });
+                        }
+                    },
+                ),
+        )
+        .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0);
         if depth > 0 {
             line = line.child(
                 el().pin(Some(34.0), Some(0.0), None, Some(0.0))
@@ -748,7 +711,18 @@ impl State {
                     colors,
                 ));
         }
-        line.child(row_actions(self.menu, style, deck_row, columns))
+        let line = line.child(row_actions(self.menu, style, deck_row, columns));
+        if selected {
+            line.child(
+                el().absolute(0.0, 0.0)
+                    .w(2.0)
+                    .h(if depth == 0 { 68.0 } else { 56.0 })
+                    .fill(colors.mauve)
+                    .a11y_hidden(),
+            )
+        } else {
+            line
+        }
     }
 
     fn visible_rows(&self, state: &AppState) -> Vec<DeckRow> {
@@ -812,17 +786,23 @@ fn name_cell(style: Style, deck_row: &DeckRow, columns: Columns) -> El {
         .min_w(0.0);
     if deck_row.has_children {
         let path = deck_row.path.clone();
-        name = name.child(
+        let shades = components::Shades {
+            border: theme::alpha(colors.text, 0.0),
+            fill: theme::alpha(colors.text, 0.0),
+            ink: colors.subtext,
+            hover: colors.surface0,
+            press: theme::blend(colors.surface0, colors.surface1, 0.5),
+            focus: colors.mauve,
+        };
+        name = name.child(components::pressable(
+            shades,
             el().key(format!("decks-chevron-{}", deck_row.path))
                 .w(44.0)
                 .h(44.0)
                 .items_center()
                 .justify_center()
                 .radius(10.0)
-                .fill(theme::alpha(colors.text, 0.0))
-                .hover_fill(colors.surface0)
-                .focus_ring(2.0, 2.0, colors.mauve)
-                .cursor(rune::Cursor::Pointer)
+                .fill(shades.fill)
                 .role("button")
                 .label(if deck_row.expanded {
                     "Collapse deck"
@@ -846,17 +826,20 @@ fn name_cell(style: Style, deck_row: &DeckRow, columns: Columns) -> El {
                 .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
                     toggle_deck(state, path.clone())
                 }),
-        );
+        ));
     } else if depth == 0 {
         name = name.child(el().w(44.0));
     }
     let label = text(&deck_row.name)
-        .font(text_style(15.0, if depth == 0 { 600.0 } else { 500.0 }))
+        .font(theme::text_style(
+            15.0,
+            if depth == 0 { 600.0 } else { 500.0 },
+        ))
         .color(colors.text)
         .truncate();
     let meta = || {
         text(&deck_row.meta)
-            .font(text_style(13.0, 400.0))
+            .font(theme::text_style(13.0, 400.0))
             .color(colors.subtext)
     };
     let label = if depth > 0 && deck_row.has_children {
@@ -871,7 +854,7 @@ fn name_cell(style: Style, deck_row: &DeckRow, columns: Columns) -> El {
         row().items_center().min_w(0.0).w_full().child(label)
     };
     if depth == 0 {
-        name.child(deck_tile(
+        name.child(components::icon_tile(
             deck_hue(&deck_row.path, colors),
             if deck_row.has_children {
                 &icons::DECK_LAYERS
@@ -915,7 +898,7 @@ fn row_actions(
         .w(columns.action)
         .items_center()
         .justify_end()
-        .gap(4.0);
+        .gap(theme::SPACE_INLINE);
     if let Some(id) = deck_row.id {
         if has_due {
             actions = actions.child(
@@ -929,12 +912,12 @@ fn row_actions(
                         .px(19.0)
                         .radius(12.0)
                         .fill(colors.mauve)
-                        .font(text_style(14.0, 600.0))
+                        .font(theme::text_style(14.0, 600.0))
                         .color(colors.crust)
                         .cursor(rune::Cursor::Pointer)
                         .child(
                             text("Study")
-                                .font(text_style(14.0, 600.0))
+                                .font(theme::text_style(14.0, 600.0))
                                 .color(colors.crust),
                         ),
                 )
@@ -949,7 +932,20 @@ fn row_actions(
         }
         let is_open = menu.is_some_and(|menu| menu.id == id);
         let key = format!("decks-menu-{id}-trigger");
-        actions = actions.child(
+        let shades = components::Shades {
+            border: theme::alpha(colors.text, 0.0),
+            fill: if is_open {
+                theme::alpha(colors.mauve, 0.16)
+            } else {
+                theme::alpha(colors.text, 0.0)
+            },
+            ink: colors.subtext,
+            hover: colors.surface0,
+            press: theme::blend(colors.surface0, colors.surface1, 0.5),
+            focus: colors.mauve,
+        };
+        actions = actions.child(components::pressable(
+            shades,
             row()
                 .key(key)
                 .w(44.0)
@@ -958,28 +954,20 @@ fn row_actions(
                 .items_center()
                 .justify_center()
                 .radius(10.0)
-                .fill(if is_open {
-                    theme::alpha(colors.mauve, 0.16)
-                } else {
-                    theme::alpha(colors.text, 0.0)
-                })
-                .focus_ring(2.0, 2.0, colors.mauve)
-                .hover_fill(colors.surface0)
-                .press_fill(theme::blend(colors.surface0, colors.surface1, 0.5))
-                .cursor(rune::Cursor::Pointer)
+                .fill(shades.fill)
                 .role("button")
                 .label("Deck actions")
                 .help("Click to manage deck")
                 .child(
                     text("•••")
-                        .font(text_style(11.0, 400.0).tracking(2.0))
+                        .font(theme::text_style(11.0, 400.0).tracking(2.0))
                         .color(colors.subtext),
                 )
                 .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                     let at = tx.press_point().map(|press| press.window());
                     state.decks_ui.menu = Some(MenuState { id, at });
                 }),
-        );
+        ));
     }
     actions
 }
@@ -1023,39 +1011,29 @@ fn toolbar_button(
     handler: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
     let colors = style.colors;
-    components::interaction(
-        components::tone_shades(ButtonTone::Neutral, style),
+    let shades = components::tone_shades(ButtonTone::Neutral, style);
+    components::pressable(
+        shades,
         row()
             .key(key)
             .h(44.0)
             .items_center()
             .justify_center()
-            .gap(8.0)
+            .gap(theme::SPACE_GROUP)
             .px(19.0)
             .radius(12.0)
-            .fill(colors.surface0)
-            .font(text_style(14.0, 500.0))
+            .fill(shades.fill)
+            .font(theme::text_style(14.0, 500.0))
             .color(colors.text)
-            .cursor(rune::Cursor::Pointer)
             .child(components::icon(glyph, 18.0, colors.text))
             .child(
-                text(label).font(text_style(14.0, 500.0)).color(colors.text),
-            ),
+                text(label)
+                    .font(theme::text_style(14.0, 500.0))
+                    .color(colors.text),
+            )
+            .on_press_tx(handler),
     )
     .border(1.0, colors.surface0)
-    .focus_ring(2.0, 2.0, colors.mauve)
-    .on_press_tx(handler)
-}
-
-fn deck_tile(hue: rune::Color, glyph: &'static rune::Icon) -> El {
-    row()
-        .w(40.0)
-        .h(40.0)
-        .items_center()
-        .justify_center()
-        .radius(12.0)
-        .fill(theme::alpha(hue, 0.16))
-        .child(components::icon(glyph, 18.0, hue))
 }
 
 fn queue_stat(
@@ -1066,21 +1044,21 @@ fn queue_stat(
 ) -> El {
     col()
         .grow(1.0)
-        .gap(4.0)
+        .gap(theme::SPACE_INLINE)
         .child(
             row()
                 .items_center()
-                .gap(8.0)
+                .gap(theme::SPACE_GROUP)
                 .child(el().size(8.0, 8.0).radius(4.0).fill(color))
                 .child(
                     text(label)
-                        .font(text_style(14.0, 400.0))
+                        .font(theme::text_style(14.0, 400.0))
                         .color(colors.subtext),
                 ),
         )
         .child(
             text(value.to_string())
-                .font(text_style(24.0, 700.0))
+                .font(theme::text_style(24.0, 700.0))
                 .color(colors.text),
         )
 }
@@ -1088,7 +1066,7 @@ fn queue_stat(
 fn header_cell(label: &'static str, color: rune::Color, width: f32) -> El {
     row().w(width).justify_center().child(
         text(label)
-            .font(text_style(12.0, 600.0).tracking(0.72))
+            .font(theme::text_style(12.0, 600.0).tracking(0.72))
             .color(color),
     )
 }
@@ -1108,7 +1086,7 @@ fn count_cell(
     };
     row().w(width).justify_center().child(
         text(value.to_string())
-            .font(text_style(15.0, weight))
+            .font(theme::text_style(15.0, weight))
             .color(if value == 0 { colors.overlay } else { color }),
     )
 }
@@ -1147,13 +1125,17 @@ fn empty(state: &AppState, style: Style) -> El {
         .items_center()
         .justify_center()
         .gap(theme::SPACE_GROUP)
-        .radius(20.0)
+        .radius(theme::PANEL_RADIUS)
         .fill(colors.base)
         .border(1.0, colors.surface0)
-        .child(text(title).font(text_style(24.0, 700.0)).color(colors.text))
+        .child(
+            text(title)
+                .font(theme::text_style(24.0, 700.0))
+                .color(colors.text),
+        )
         .child(
             text(detail)
-                .font(text_style(14.0, 400.0))
+                .font(theme::text_style(14.0, 400.0))
                 .color(colors.subtext),
         )
         .child(action.mt(theme::SPACE_RELATED))
@@ -1198,7 +1180,7 @@ fn dialog<F, C, S>(
     if let Some(error) = error {
         body = body.child(
             text(error)
-                .font(text_style(12.0, 400.0))
+                .font(theme::text_style(12.0, 400.0))
                 .color(state.colors().red),
         );
     }

@@ -16,7 +16,7 @@ use crate::{
     },
     brand::RAI,
     browse,
-    components::{self, ButtonTone},
+    components::{self, ButtonTone, pressable},
     decks, icons, theme,
 };
 
@@ -60,6 +60,81 @@ fn mark_offset(width: f32) -> [f32; 2] {
     ]
 }
 
+/// Interaction colors for a rail destination.
+fn nav_shades(colors: theme::Palette, selected: bool) -> components::Shades {
+    components::Shades {
+        border: theme::alpha(colors.text, 0.0),
+        fill: if selected {
+            theme::alpha(colors.mauve, 0.16)
+        } else {
+            theme::alpha(colors.text, 0.0)
+        },
+        ink: if selected {
+            colors.mauve
+        } else {
+            colors.subtext
+        },
+        hover: colors.surface0,
+        press: colors.surface1,
+        focus: colors.mauve,
+    }
+}
+
+/// Interaction colors for the Add entry, whose active state fills the row.
+fn add_shades(
+    colors: theme::Palette,
+    theme_kind: theme::Theme,
+    active: bool,
+) -> components::Shades {
+    components::Shades {
+        border: theme::alpha(colors.text, 0.0),
+        fill: if active {
+            colors.mauve
+        } else {
+            theme::alpha(colors.text, 0.0)
+        },
+        ink: if active {
+            theme::accent_ink(theme_kind)
+        } else {
+            colors.subtext
+        },
+        hover: if active {
+            theme::accent_hover(theme_kind)
+        } else {
+            colors.surface0
+        },
+        press: if active {
+            theme::accent_press(theme_kind)
+        } else {
+            colors.surface1
+        },
+        focus: colors.mauve,
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an icon control needs its key, glyph, size, ink, and hover color"
+)]
+/// A small icon-only control. Callers supply its label, help, and handler.
+fn icon_button(
+    key: impl Into<String>,
+    glyph: &'static Icon,
+    target: f32,
+    glyph_size: f32,
+    ink: rune::Color,
+    hover: rune::Color,
+) -> El {
+    el().key(key)
+        .w(target)
+        .h(target)
+        .items_center()
+        .justify_center()
+        .radius(6.0)
+        .hover_fill(hover)
+        .cursor(rune::Cursor::Pointer)
+        .child(components::icon(glyph, glyph_size, ink))
+}
 #[expect(
     clippy::too_many_arguments,
     reason = "the binding needs its element, key, live sources, spring, and visibility"
@@ -426,57 +501,37 @@ fn add_entry(state: &AppState, nav: &State, spring: Spring) -> El {
     let compact = nav.compact(state);
     let theme_kind = state.theme();
     let active = state.view == View::AddCard;
-    let ink = if active {
-        theme::accent_ink(theme_kind)
-    } else {
-        colors.subtext
-    };
-    let fill = if active {
-        colors.mauve
-    } else {
-        theme::alpha(colors.text, 0.0)
-    };
-    let hover = if active {
-        theme::accent_hover(theme_kind)
-    } else {
-        colors.surface0
-    };
-    let press = if active {
-        theme::accent_press(theme_kind)
-    } else {
-        colors.surface1
-    };
-    let mut entry = row()
-        .key("nav-add")
-        .h(44.0)
-        .w_full()
-        .px(theme::SPACE_RELATED)
-        .gap(theme::SPACE_GROUP)
-        .items_center()
-        .radius(12.0)
-        .fill(fill)
-        .color(ink)
-        .font(TextStyle::new(14.0, 600.0))
-        .hover_fill(hover)
-        .press_fill(press)
-        .focus_ring(2.0, 2.0, colors.mauve)
-        .cursor(rune::Cursor::Pointer)
-        .label("Add card")
-        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-            dispatch(state, UiAction::OpenAdd, tx);
-        })
-        .child(rail_icon(
-            components::icon(&icons::PLUS, 18.0, ink),
-            "nav-add-icon",
-            nav,
-            spring,
-        ));
+    let shades = add_shades(colors, theme_kind, active);
+    let mut entry = pressable(
+        shades,
+        row()
+            .key("nav-add")
+            .h(44.0)
+            .w_full()
+            .px(theme::SPACE_RELATED)
+            .gap(theme::SPACE_GROUP)
+            .items_center()
+            .radius(12.0)
+            .fill(shades.fill)
+            .color(shades.ink)
+            .font(TextStyle::new(14.0, 600.0))
+            .label("Add card")
+            .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+                dispatch(state, UiAction::OpenAdd, tx);
+            })
+            .child(rail_icon(
+                components::icon(&icons::PLUS, 18.0, shades.ink),
+                "nav-add-icon",
+                nav,
+                spring,
+            )),
+    );
     if compact {
         entry = entry.help("Add card");
     }
     entry
         .child(rail_word(
-            text("Add card").color(ink),
+            text("Add card").color(shades.ink),
             "nav-add-label",
             nav,
             spring,
@@ -505,47 +560,37 @@ fn rail_item(
     let colors = state.colors();
     let compact = nav.compact(state);
     let selected = state.view == item.view;
-    let ink = if selected {
-        colors.mauve
-    } else {
-        colors.subtext
-    };
-    let fill = if selected {
-        theme::alpha(colors.mauve, 0.16)
-    } else {
-        theme::alpha(colors.text, 0.0)
-    };
-    let mut entry = row()
-        .key(format!("nav-{}", item.label))
-        .h(40.0)
-        .w_full()
-        .px(theme::SPACE_RELATED)
-        .gap(theme::SPACE_RELATED)
-        .items_center()
-        .radius(10.0)
-        .fill(fill)
-        .color(ink)
-        .font(TextStyle::new(14.0, 600.0))
-        .hover_fill(colors.surface0)
-        .press_fill(colors.surface1)
-        .focus_ring(2.0, 2.0, colors.mauve)
-        .cursor(rune::Cursor::Pointer)
-        .label(item.label)
-        .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-            dispatch(state, item.action.clone(), tx);
-        })
-        .child(rail_icon(
-            components::icon(item.glyph, 18.0, ink),
-            format!("nav-icon-{}", item.label),
-            nav,
-            spring,
-        ));
+    let shades = nav_shades(colors, selected);
+    let mut entry = pressable(
+        shades,
+        row()
+            .key(format!("nav-{}", item.label))
+            .h(40.0)
+            .w_full()
+            .px(theme::SPACE_RELATED)
+            .gap(theme::SPACE_RELATED)
+            .items_center()
+            .radius(10.0)
+            .fill(shades.fill)
+            .color(shades.ink)
+            .font(TextStyle::new(14.0, 600.0))
+            .label(item.label)
+            .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                dispatch(state, item.action.clone(), tx);
+            })
+            .child(rail_icon(
+                components::icon(item.glyph, 18.0, shades.ink),
+                format!("nav-icon-{}", item.label),
+                nav,
+                spring,
+            )),
+    );
     if compact {
         entry = entry.help(item.label);
     }
     entry
         .child(rail_word(
-            text(item.label).color(ink),
+            text(item.label).color(shades.ink),
             format!("nav-label-{}", item.label),
             nav,
             spring,
@@ -564,38 +609,28 @@ fn rail_item(
 fn tab(state: &AppState, item: TabItem) -> El {
     let colors = state.colors();
     let selected = state.view == item.view;
-    let ink = if selected {
-        colors.mauve
-    } else {
-        colors.subtext
-    };
-    let fill = if selected {
-        theme::alpha(colors.mauve, 0.16)
-    } else {
-        theme::alpha(colors.text, 0.0)
-    };
-    col()
-        .key(format!("bottom-nav-{}", item.label))
-        .grow(1.0)
-        .min_w(theme::MOBILE_TOUCH_TARGET)
-        .h(theme::MOBILE_TOUCH_TARGET)
-        .gap(theme::SPACE_INLINE)
-        .items_center()
-        .justify_center()
-        .radius(10.0)
-        .fill(fill)
-        .color(ink)
-        .font(TextStyle::new(10.0, 600.0))
-        .hover_fill(colors.surface0)
-        .press_fill(colors.surface1)
-        .focus_ring(2.0, 2.0, colors.mauve)
-        .cursor(rune::Cursor::Pointer)
-        .label(item.label)
-        .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-            dispatch(state, item.action.clone(), tx);
-        })
-        .child(components::icon(item.glyph, 20.0, ink))
-        .child(text(item.label).color(ink))
+    let shades = nav_shades(colors, selected);
+    pressable(
+        shades,
+        col()
+            .key(format!("bottom-nav-{}", item.label))
+            .grow(1.0)
+            .min_w(theme::MOBILE_TOUCH_TARGET)
+            .h(theme::MOBILE_TOUCH_TARGET)
+            .gap(theme::SPACE_INLINE)
+            .items_center()
+            .justify_center()
+            .radius(10.0)
+            .fill(shades.fill)
+            .color(shades.ink)
+            .font(TextStyle::new(10.0, 600.0))
+            .label(item.label)
+            .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                dispatch(state, item.action.clone(), tx);
+            })
+            .child(components::icon(item.glyph, 20.0, shades.ink))
+            .child(text(item.label).color(shades.ink)),
+    )
 }
 
 /// Dialogs and sheets owned by the shell.
@@ -655,29 +690,32 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
     let colors = state.colors();
     let kit = state.kit();
     let style = theme::Style::new(colors, state.theme());
-    let cancel = components::button(style, ButtonTone::Neutral, "Cancel")
-        .key("confirm-cancel")
-        .child(components::keycap(colors, false, "Esc"))
-        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-            dispatch(state, UiAction::CancelDialog, tx);
-        });
-    let accept_button = components::button(style, tone, accept)
-        .key("confirm-primary")
-        .autofocus()
-        .child(components::keycap(
-            colors,
-            tone != ButtonTone::Neutral,
-            "Enter",
-        ))
-        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-            dispatch(state, UiAction::Confirm, tx);
-        });
+    let cancel = components::dialog_button(
+        style,
+        ButtonTone::Neutral,
+        "confirm-cancel",
+        "Cancel",
+        Some("Esc"),
+    )
+    .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+        dispatch(state, UiAction::CancelDialog, tx);
+    });
+    let accept_button = components::dialog_button(
+        style,
+        tone,
+        "confirm-primary",
+        accept,
+        Some("Enter"),
+    )
+    .autofocus()
+    .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+        dispatch(state, UiAction::Confirm, tx);
+    });
     let actions = row()
         .gap(theme::SPACE_GROUP)
         .justify_end()
         .child(cancel)
         .child(accept_button);
-
     Dialog::new("confirm", title)
         .description(detail)
         .width((state.width - 32.0).clamp(0.0, 420.0))
@@ -706,27 +744,30 @@ fn help_dialog(state: &AppState, layer: &mut Vec<El>) {
         .scroll(ScrollSpec::default())
         .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
         .children(help_rows_el(help_rows(state), colors));
-    let close = components::button(style, ButtonTone::Neutral, "Close")
-        .key("help-close")
-        .autofocus()
-        .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
-            dispatch(app, UiAction::CancelDialog, tx);
-        });
-    let dismiss = el()
-        .key("help-dismiss")
-        .w(24.0)
-        .h(24.0)
-        .items_center()
-        .justify_center()
-        .radius(6.0)
-        .hover_fill(colors.surface0)
-        .cursor(rune::Cursor::Pointer)
-        .label("Close")
-        .help("Close")
-        .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
-            dispatch(app, UiAction::CancelDialog, tx);
-        })
-        .child(components::icon(&icons::X, 16.0, colors.subtext));
+    let close = components::dialog_button(
+        style,
+        ButtonTone::Neutral,
+        "help-close",
+        "Close",
+        None,
+    )
+    .autofocus()
+    .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
+        dispatch(app, UiAction::CancelDialog, tx);
+    });
+    let dismiss = icon_button(
+        "help-dismiss",
+        &icons::X,
+        24.0,
+        16.0,
+        colors.subtext,
+        colors.surface0,
+    )
+    .label("Close")
+    .help("Close")
+    .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
+        dispatch(app, UiAction::CancelDialog, tx);
+    });
     let panel = col()
         .key("help-modal")
         .role("dialog")
@@ -754,25 +795,12 @@ fn help_dialog(state: &AppState, layer: &mut Vec<El>) {
         .child(rows)
         .child(row().justify_end().child(close));
 
-    layer.push(
-        el().key("help-scrim")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .fill(theme::alpha(colors.crust, 0.7))
-            .on_press_tx(|app: &mut AppState, _tx: &mut Tx| {
-                app.help_open = false;
-            }),
+    let scrim = components::modal_scrim("help-scrim", colors).on_press_tx(
+        |app: &mut AppState, _tx: &mut Tx| {
+            app.help_open = false;
+        },
     );
-    layer.push(
-        col()
-            .key("help-layer")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .center()
-            .child(panel),
-    );
+    layer.push(components::modal_layer("help-layer", scrim, panel));
 }
 
 const HELP_ROWS: [(&str, &str); 16] = [
@@ -988,23 +1016,21 @@ fn toast_card(
     let height = toast_height(&toast.text, layout.width);
     let progress_width = (width - 22.0).max(0.0);
     let tween = progress_tween(state, seq, progress_width);
-    let dismiss = el()
-        .key(format!("toast-dismiss-{seq}"))
-        .w(22.0)
-        .h(22.0)
-        .items_center()
-        .justify_center()
-        .radius(6.0)
-        .hover_fill(colors.surface1)
-        .press_fill(theme::alpha(colors.text, 0.08))
-        .cursor(rune::Cursor::Pointer)
-        .role("button")
-        .label("Dismiss toast")
-        .help("Dismiss")
-        .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-            state.clear_toast_if(Some(seq));
-        })
-        .child(components::icon(&icons::X, 14.0, colors.subtext));
+    let dismiss = icon_button(
+        format!("toast-dismiss-{seq}"),
+        &icons::X,
+        22.0,
+        14.0,
+        colors.subtext,
+        colors.surface1,
+    )
+    .press_fill(theme::alpha(colors.text, 0.08))
+    .role("button")
+    .label("Dismiss toast")
+    .help("Dismiss")
+    .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
+        state.clear_toast_if(Some(seq));
+    });
     let body = col()
         .key(format!("toast-card-{seq}"))
         .w(width)

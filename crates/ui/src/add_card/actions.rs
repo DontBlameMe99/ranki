@@ -5,13 +5,14 @@ use ranki_model::{
     Card, CardQueue, CardType, Deck, NewNote, Note, NoteModel, StockModelKind,
     cloze_ordinals, occlusion::image_occlusion_fields,
 };
-use rune::{El, Key, KeyEvent, TextEdit, Tx, text, tok::TextStyle};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, text};
 
 use crate::{
     app::{State as AppState, ToastKind, UiAction, View},
     browse,
     card_view::{self, Side},
-    decks, theme,
+    decks,
+    theme::{self, TEXT_CAPTION},
 };
 
 use super::{
@@ -569,6 +570,6 @@ fn validate(
 
 pub(super) fn validation(message: &str, colors: theme::Palette) -> El {
     text(message.to_owned())
-        .font(TextStyle::new(13.0, 400.0))
+        .font(TEXT_CAPTION)
         .color(colors.red)
 }

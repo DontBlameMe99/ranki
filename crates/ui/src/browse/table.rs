@@ -41,7 +41,7 @@ fn header_cell(
 ) -> El {
     let cell = text(label)
         .key(key)
-        .font(TextStyle::new(12.0, 600.0).tracking(0.72))
+        .font(theme::text_style(12.0, 600.0).tracking(0.72))
         .color(colors.subtext);
     match width {
         Some(column_width) => cell.w(column_width).align(Align::End),
@@ -145,6 +145,14 @@ pub(super) fn group_row(
     let sub = group.path.contains("::");
     let glyph = if group.has_children { &LAYERS } else { &BOOK };
     let fill = group_fill(group, sub, colors);
+    let chevron_shades = components::Shades {
+        border: theme::alpha(colors.text, 0.0),
+        fill: Color::TRANSPARENT,
+        ink: colors.subtext,
+        hover: colors.surface0,
+        press: Color::TRANSPARENT,
+        focus: colors.mauve,
+    };
     let mut name = text(
         group
             .path
@@ -154,7 +162,7 @@ pub(super) fn group_row(
             .to_owned(),
     )
     .key(format!("browse-group-name-{}", group.path))
-    .font(TextStyle::new(15.0, if sub { 500.0 } else { 600.0 }))
+    .font(theme::text_style(15.0, if sub { 500.0 } else { 600.0 }))
     .color(colors.text)
     .truncate()
     .w_full()
@@ -162,7 +170,7 @@ pub(super) fn group_row(
     if group.subdecks > 0 {
         name = col().grow(1.0).min_w(0.0).child(name).child(
             text(subdeck_label(group.subdecks))
-                .font(TextStyle::new(13.0, 400.0))
+                .font(theme::TEXT_CAPTION)
                 .color(colors.subtext)
                 .mt(1.0),
         );
@@ -172,16 +180,14 @@ pub(super) fn group_row(
         .min_w(0.0)
         .gap(NAME_GAP)
         .items_center()
-        .child(
+        .child(components::pressable(
+            chevron_shades,
             row()
                 .size(BUTTON_SIZE, BUTTON_SIZE)
                 .items_center()
                 .justify_center()
                 .radius(BUTTON_RADIUS)
                 .fill(Color::TRANSPARENT)
-                .hover_fill(colors.surface0)
-                .focus_ring(2.0, 2.0, colors.mauve)
-                .cursor(rune::Cursor::Pointer)
                 .role("button")
                 .label(format!(
                     "{} deck {chevron_label}",
@@ -199,7 +205,7 @@ pub(super) fn group_row(
                     TILE_ICON_SIZE,
                     colors.subtext,
                 )),
-        )
+        ))
         .child(deck_tile(glyph, sub, colors))
         .child(name);
     if sub {
@@ -225,7 +231,7 @@ pub(super) fn group_row(
         .child(first)
         .child(
             text(format!("{} cards", group.count))
-                .font(TextStyle::new(13.0, 400.0))
+                .font(theme::TEXT_CAPTION)
                 .color(colors.subtext)
                 .w(columns.0)
                 .align(Align::End),
@@ -288,6 +294,14 @@ pub(super) fn card_row(
     } else {
         colors.crust
     };
+    let menu_shades = components::Shades {
+        border: theme::alpha(colors.text, 0.0),
+        fill: Color::TRANSPARENT,
+        ink: colors.overlay,
+        hover: colors.surface0,
+        press: Color::TRANSPARENT,
+        focus: colors.mauve,
+    };
     row()
         .key(format!("browse-row-{id}"))
         .min_h(ROW_MIN_HEIGHT)
@@ -311,13 +325,14 @@ pub(super) fn card_row(
         .child(
             text(row_data.due.clone())
                 .key(format!("browse-due-{id}"))
-                .font(TextStyle::new(13.0, 600.0))
+                .font(theme::text_style(13.0, 600.0))
                 .color(if active { colors.mauve } else { colors.text })
                 .w(columns.1)
                 .align(Align::End),
         )
         .child(
-            row().w(columns.2).child(
+            row().w(columns.2).child(components::pressable(
+                menu_shades,
                 row()
                     .key(format!("browse-menu-{id}"))
                     .size(BUTTON_SIZE, BUTTON_SIZE)
@@ -325,9 +340,6 @@ pub(super) fn card_row(
                     .justify_center()
                     .radius(BUTTON_RADIUS)
                     .fill(Color::TRANSPARENT)
-                    .hover_fill(colors.surface0)
-                    .focus_ring(2.0, 2.0, colors.mauve)
-                    .cursor(rune::Cursor::Pointer)
                     .role("button")
                     .label("Card actions")
                     .help("Click to manage card")
@@ -349,7 +361,7 @@ pub(super) fn card_row(
                         TILE_ICON_SIZE,
                         colors.subtext,
                     )),
-            ),
+            )),
         )
         .child(marker(MARKER_X, colors))
         .child(marker(CARD_MARKER_X, colors))
@@ -384,12 +396,12 @@ pub(super) fn empty_state(
         .py(theme::SPACE_GUTTER)
         .child(
             text(title)
-                .font(TextStyle::new(18.0, 600.0))
+                .font(theme::text_style(18.0, 600.0))
                 .color(colors.text),
         )
         .child(
             text(detail.to_owned())
-                .font(TextStyle::new(13.0, 400.0))
+                .font(theme::TEXT_CAPTION)
                 .color(colors.subtext),
         );
     if !query.is_empty() {

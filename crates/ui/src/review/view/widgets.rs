@@ -1,7 +1,7 @@
 //! Review bar, footer, rating controls, and session summaries.
 
 use ranki_model::{CardType, Rating};
-use rune::{Cursor, El, Icon, TextStyle, Tx, col, el, row, text};
+use rune::{Cursor, El, Icon, Tx, col, el, row, text};
 
 use crate::{
     app::{State as AppState, UiAction, dispatch, display_answer_key},
@@ -18,18 +18,8 @@ use super::{
     deck_name,
 };
 
-fn keycap(
-    colors: theme::Palette,
-    on_accent: bool,
-    label: impl Into<String>,
-) -> El {
-    components::keycap(colors, on_accent, label)
-}
-
 pub(super) fn overline(label: &str, color: rune::Color) -> El {
-    text(label)
-        .font(TextStyle::new(11.0, 700.0).tracking(1.0))
-        .color(color)
+    text(label).font(theme::TEXT_OVERLINE).color(color)
 }
 
 pub(super) fn separator(colors: theme::Palette) -> El {
@@ -64,12 +54,15 @@ fn queue_counter(
         )
         .child(
             text(value.to_string())
-                .font(TextStyle::new(if active { 27.0 } else { 11.0 }, 700.0))
+                .font(theme::text_style(
+                    if active { 27.0 } else { 11.0 },
+                    700.0,
+                ))
                 .color(ink),
         )
         .child(
             text(name)
-                .font(TextStyle::new(13.0, 400.0))
+                .font(theme::text_style(13.0, 400.0))
                 .color(colors.subtext),
         )
 }
@@ -133,10 +126,12 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
         .child(components::icon(&icons::ARROW_LEFT, 18.0, colors.text))
         .children((!topbar_compact).then(|| {
             text("End session")
-                .font(TextStyle::new(14.0, 600.0))
+                .font(theme::text_style(14.0, 600.0))
                 .color(colors.text)
         }))
-        .children((!topbar_compact).then(|| keycap(colors, false, "Esc")))
+        .children(
+            (!topbar_compact).then(|| components::keycap(colors, false, "Esc")),
+        )
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             dispatch(state, UiAction::EndSession, tx);
         });
@@ -158,7 +153,7 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
                 .gap(theme::SPACE_INLINE)
                 .child(
                     text(deck_name(state))
-                        .font(TextStyle::new(14.0, 600.0))
+                        .font(theme::text_style(14.0, 600.0))
                         .color(colors.text)
                         .max_w(progress_width)
                         .truncate(),
@@ -201,11 +196,7 @@ fn summary_button(
 ) -> El {
     components::button(style, tone, label)
         .key(format!("summary-{label}"))
-        .child(keycap(
-            style.colors,
-            tone == components::ButtonTone::Primary,
-            key,
-        ))
+        .child(components::button_keycap(style.colors, tone, key))
         .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
             dispatch(state, action.clone(), tx);
         })
@@ -229,7 +220,7 @@ fn summary_tile(
         .border(1.0, colors.surface1)
         .fill(colors.mantle)
         .child(overline(label, colors.subtext))
-        .child(text(value).font(TextStyle::new(22.0, 700.0)).color(hue))
+        .child(text(value).font(theme::text_style(22.0, 700.0)).color(hue))
 }
 
 #[expect(
@@ -254,7 +245,7 @@ fn centered_state(
                 .items_center()
                 .justify_center()
                 .gap(theme::SPACE_BLOCK)
-                .padding(theme::SPACE_GUTTER)
+                .padding(theme::STAGE_PADDING)
                 .radius(theme::STAGE_RADIUS)
                 .fill(style.colors.surface0)
                 .children(children),
@@ -271,7 +262,7 @@ pub(super) fn summary_view(
     let mut children = vec![
         overline("SESSION COMPLETE", colors.subtext),
         text(summary_title(review.answered))
-            .font(TextStyle::new(32.0, 700.0))
+            .font(theme::text_style(32.0, 700.0))
             .color(colors.text),
         row()
             .flex_wrap()
@@ -299,14 +290,14 @@ pub(super) fn summary_view(
     if review.load_errors > 0 {
         children.push(
             text(skipped_copy(review.load_errors))
-                .font(TextStyle::new(14.0, 400.0))
+                .font(theme::text_style(14.0, 400.0))
                 .color(colors.subtext),
         );
     }
     if review.more_due {
         children.push(
             text("More cards are due now.")
-                .font(TextStyle::new(14.0, 400.0))
+                .font(theme::text_style(14.0, 400.0))
                 .color(colors.subtext),
         );
     }
@@ -336,7 +327,7 @@ pub(super) fn caught_up_view(style: Style, card_width: f32) -> El {
         card_width,
         vec![
             text("All caught up")
-                .font(TextStyle::new(32.0, 700.0))
+                .font(theme::text_style(32.0, 700.0))
                 .color(style.colors.text),
             summary_button(
                 style,
@@ -360,10 +351,10 @@ pub(super) fn load_failure_view(
         card_width,
         vec![
             text("Could not load cards")
-                .font(TextStyle::new(28.0, 700.0))
+                .font(theme::text_style(28.0, 700.0))
                 .color(style.colors.text),
             text(message)
-                .font(TextStyle::new(14.0, 400.0))
+                .font(theme::text_style(14.0, 400.0))
                 .color(style.colors.subtext),
             row().gap(theme::SPACE_GROUP).children(vec![
                 summary_button(
@@ -387,42 +378,35 @@ pub(super) fn load_failure_view(
 }
 
 pub(super) fn reveal_button(style: Style, card_width: f32) -> El {
-    row()
-        .key("review-reveal")
-        .role("button")
-        .label("Show answer")
-        .w(card_width)
-        .h(theme::CONTROL_HEIGHT)
-        .items_center()
-        .justify_center()
-        .gap(theme::SPACE_RELATED)
-        .radius(18.0)
-        .fill(style.colors.mauve)
-        .border(1.0, theme::alpha(style.colors.text, 0.0))
-        .color(style.ink())
-        .hover_fill(theme::accent_hover(style.theme))
-        .press_fill(theme::accent_press(style.theme))
-        .focus_ring(2.0, 2.0, style.ink())
-        .cursor(Cursor::Pointer)
-        .motion(theme::SPRING)
-        .child(
-            text("Show answer")
-                .font(TextStyle::new(17.0, 600.0))
-                .color(style.ink()),
-        )
-        .child(keycap(style.colors, true, "Space"))
-        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-            dispatch(state, UiAction::Reveal, tx);
-        })
-}
-
-fn rating_keycap(hue: rune::Color, label: String) -> El {
-    row()
-        .px(theme::SPACE_GROUP)
-        .py(theme::SPACE_INLINE)
-        .radius(6.0)
-        .fill(theme::alpha(hue, 0.2))
-        .child(text(label).font(TextStyle::new(11.0, 400.0)).color(hue))
+    components::pressable(
+        components::tone_shades(components::ButtonTone::Primary, style),
+        row()
+            .key("review-reveal")
+            .role("button")
+            .label("Show answer")
+            .w(card_width)
+            .h(theme::CONTROL_HEIGHT)
+            .items_center()
+            .justify_center()
+            .gap(theme::SPACE_RELATED)
+            .radius(18.0)
+            .fill(style.colors.mauve)
+            .color(style.ink())
+            .motion(theme::SPRING)
+            .child(
+                text("Show answer")
+                    .font(theme::text_style(17.0, 600.0))
+                    .color(style.ink()),
+            )
+            .child(components::button_keycap(
+                style.colors,
+                components::ButtonTone::Primary,
+                "Space",
+            ))
+            .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+                dispatch(state, UiAction::Reveal, tx);
+            }),
+    )
 }
 
 #[expect(
@@ -457,46 +441,52 @@ pub(super) fn rating_row(
         let hue = theme::rating_fill(code, style.theme);
         let label = theme::rating_label(code, style.theme);
         let interval = state.review.previews.get(index).copied().unwrap_or(0);
-        let mut cell = col()
-            .key(format!("review-rating-{code}"))
-            .role("button")
-            .label(rating_name(rating))
-            .h(cell_height)
-            .items_center()
-            .justify_center()
-            .gap(theme::SPACE_INLINE)
-            .radius(18.0)
-            .fill(theme::alpha(hue, 0.14))
-            .border(1.0, theme::alpha(hue, 0.4))
-            .hover_fill(theme::alpha(hue, 0.22))
-            .press_fill(theme::alpha(hue, 0.3))
-            .focus_ring(2.0, 2.0, hue)
-            .cursor(Cursor::Pointer)
-            .motion(theme::SPRING)
-            .child(
-                text(theme::interval_label(interval))
-                    .font(TextStyle::new(12.0, 400.0))
-                    .color(colors.text),
-            )
-            .child(
-                row()
-                    .items_center()
-                    .gap(theme::SPACE_GROUP)
-                    .child(
-                        text(rating_name(rating))
-                            .font(TextStyle::new(16.0, 600.0))
-                            .color(label),
-                    )
-                    .child(rating_keycap(
-                        hue,
-                        display_answer_key(
-                            state.options.study.answer_key(rating),
-                        ),
-                    )),
-            )
-            .on_press_tx(move |app: &mut AppState, tx: &mut Tx| {
-                dispatch(app, UiAction::Grade(rating), tx);
-            });
+        let shades = components::Shades {
+            border: theme::alpha(hue, 0.4),
+            fill: theme::alpha(hue, 0.14),
+            ink: label,
+            hover: theme::alpha(hue, 0.22),
+            press: theme::alpha(hue, 0.3),
+            focus: hue,
+        };
+        let mut cell = components::pressable(
+            shades,
+            col()
+                .key(format!("review-rating-{code}"))
+                .role("button")
+                .label(rating_name(rating))
+                .h(cell_height)
+                .items_center()
+                .justify_center()
+                .gap(theme::SPACE_INLINE)
+                .radius(18.0)
+                .fill(shades.fill)
+                .motion(theme::SPRING)
+                .child(
+                    text(theme::interval_label(interval))
+                        .font(theme::text_style(12.0, 400.0))
+                        .color(colors.text),
+                )
+                .child(
+                    row()
+                        .items_center()
+                        .gap(theme::SPACE_GROUP)
+                        .child(
+                            text(rating_name(rating))
+                                .font(theme::text_style(16.0, 600.0))
+                                .color(label),
+                        )
+                        .child(components::keycap_tinted(
+                            hue,
+                            display_answer_key(
+                                state.options.study.answer_key(rating),
+                            ),
+                        )),
+                )
+                .on_press_tx(move |app: &mut AppState, tx: &mut Tx| {
+                    dispatch(app, UiAction::Grade(rating), tx);
+                }),
+        );
         cell = if compact {
             cell.w(cell_width)
         } else {
@@ -547,13 +537,13 @@ where
         .gap(gap)
         .items_center()
         .radius(10.0)
-        .font(TextStyle::new(13.0, 400.0))
+        .font(theme::text_style(13.0, 400.0))
         .color(ink)
         .children(icon.map(|glyph| components::icon(glyph, 16.0, ink)))
         .child(text(label).color(ink))
         .children(
             key.filter(|_| enabled)
-                .map(|badge| keycap(style.colors, false, badge)),
+                .map(|badge| components::keycap(style.colors, false, badge)),
         );
     if enabled {
         button = button

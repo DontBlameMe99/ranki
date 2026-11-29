@@ -1,13 +1,12 @@
-//! Shared widgets: buttons, keycaps, panels, icons, and the kit theme.
+//! Shared visual language: kit theme, tooltip look, and interaction shades.
 
-use rune::{Color, El, HelpLook, Icon, TextStyle, el, row, text};
+use rune::{Color, El, HelpLook, TextStyle};
 use rune_kit as kit;
 
 use crate::theme::{
-    BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_RADIUS, BUTTON_TEXT_SIZE, Palette,
-    SPACE_GROUP, SPACE_INLINE, SPACE_RELATED, SPACE_SECTION, Style, Theme,
-    accent_hover, accent_press, alpha, blend, danger_hover, danger_press,
-    keycap_ink,
+    Palette, SPACE_GROUP, SPACE_INLINE, SPACE_RELATED, SPACE_SECTION, Style,
+    Theme, accent_hover, accent_press, alpha, blend, danger_hover,
+    danger_press,
 };
 
 /// The Rune component theme for one appearance.
@@ -83,6 +82,14 @@ pub enum ButtonTone {
     Danger,
 }
 
+impl ButtonTone {
+    /// Whether a keycap sits on the accent ink used by filled accent buttons.
+    #[must_use]
+    pub const fn uses_accent_ink(self) -> bool {
+        !matches!(self, Self::Neutral)
+    }
+}
+
 /// Outline, rest fill, ink, hover fill, pressed fill, and focus ring.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shades {
@@ -142,72 +149,32 @@ pub fn interaction(shades: Shades, element: El) -> El {
         .press_fill(shades.press)
 }
 
-/// A filled action button `label` wide. Attach its handler with `.on_press`.
+/// Applies one interaction and the pointer cursor used by pressable controls.
+/// Controls that keep the default cursor call `interaction` directly.
 #[must_use]
-pub fn button(style: Style, tone: ButtonTone, label: impl Into<String>) -> El {
-    let shades = tone_shades(tone, style);
-    interaction(
-        shades,
-        row()
-            .items_center()
-            .justify_center()
-            .gap(SPACE_GROUP)
-            .h(BUTTON_HEIGHT)
-            .px(BUTTON_PADDING_X)
-            .radius(BUTTON_RADIUS)
-            .fill(shades.fill)
-            .color(shades.ink)
-            .font(TextStyle::new(BUTTON_TEXT_SIZE, 600.0))
-            .cursor(rune::Cursor::Pointer)
-            .child(text(label).color(shades.ink)),
-    )
+pub fn pressable(shades: Shades, element: El) -> El {
+    interaction(shades, element).cursor(rune::Cursor::Pointer)
 }
 
-/// Small key badge. Mauve fills use crust ink on an 18% crust notch.
-#[must_use]
-pub fn keycap(
-    colors: Palette,
-    on_accent: bool,
-    label: impl Into<String>,
-) -> El {
-    let (ink, fill) = if on_accent {
-        (colors.crust, alpha(colors.crust, 0.18))
-    } else {
-        (keycap_ink(colors), colors.surface1)
-    };
-    row()
-        .px(SPACE_GROUP)
-        .py(SPACE_INLINE)
-        .radius(6.0)
-        .fill(fill)
-        .color(ink)
-        .font(TextStyle::new(11.0, 600.0))
-        .child(text(label).color(ink))
-}
+#[cfg(test)]
+mod tests {
+    use super::{ButtonTone, tone_shades};
+    use crate::theme::{Style, Theme, palette};
 
-/// A Lucide-style icon tinted for its role.
-#[must_use]
-pub fn icon(icon: &'static Icon, size: f32, color: Color) -> El {
-    rune::icon(icon, size).color(color)
-}
-
-/// The search bar shell: 44 pt, rounded, flat `surface0` fill. Add the
-/// leading icon, the `text_input` and an optional trailing keycap.
-#[must_use]
-pub fn search_shell(colors: Palette, width: f32) -> El {
-    row()
-        .h(BUTTON_HEIGHT)
-        .w(width)
-        .max_w(460.0)
-        .px(SPACE_RELATED)
-        .gap(SPACE_GROUP)
-        .items_center()
-        .radius(12.0)
-        .fill(colors.surface0)
-}
-
-/// A one point divider that fills its row.
-#[must_use]
-pub fn divider(color: Color) -> El {
-    el().w_full().h(1.0).fill(color)
+    #[test]
+    fn accent_ink_flag_matches_button_shades() {
+        let tones =
+            [ButtonTone::Primary, ButtonTone::Neutral, ButtonTone::Danger];
+        for (theme, tone) in [Theme::Dark, Theme::Light]
+            .into_iter()
+            .flat_map(|theme| tones.map(|tone| (theme, tone)))
+        {
+            let style = Style::new(palette(theme), theme);
+            assert_eq!(
+                tone.uses_accent_ink(),
+                tone_shades(tone, style).ink == style.ink(),
+                "{tone:?} on {theme:?}"
+            );
+        }
+    }
 }

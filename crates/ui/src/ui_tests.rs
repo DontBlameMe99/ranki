@@ -1205,12 +1205,12 @@ fn decks_header_and_summary_match_the_redesign() -> Result<(), String> {
             .find(|element| element.path == shell_path)
             .ok_or("no search shell")?;
     assert!(
-        near(shell.inset[0], 44.0),
+        near(shell.inset[0], 12.0),
         "search shell left inset: {:?}",
         shell.inset
     );
     assert!(
-        near(search.inset[2], 48.0),
+        near(search.inset[2], 0.0),
         "search right inset: {:?}",
         search.inset
     );
@@ -1309,15 +1309,15 @@ fn decks_table_and_rows_match_the_redesign() -> Result<(), String> {
         f.rt.elements()
             .into_iter()
             .find(|element| {
-                near(element.rect[2], 40.0)
-                    && near(element.rect[3], 40.0)
-                    && near(element.radius, 12.0)
+                near(element.rect[2], 36.0)
+                    && near(element.rect[3], 36.0)
+                    && near(element.radius, 10.0)
                     && contains(root.rect, element.rect)
             })
             .ok_or("no root deck tile")?;
-    assert_near(tile.rect[2], 40.0, "root tile width");
-    assert_near(tile.rect[3], 40.0, "root tile height");
-    assert_near(tile.radius, 12.0, "root tile radius");
+    assert_near(tile.rect[2], 36.0, "root tile width");
+    assert_near(tile.rect[3], 36.0, "root tile height");
+    assert_near(tile.radius, 10.0, "root tile radius");
 
     let study = by_key(&f.rt, "decks-study-Seeded");
     assert!(contains(root.rect, study.rect), "Study button in root row");

@@ -539,6 +539,7 @@ pub(super) fn occlusion_editor(
     } else {
         canvas = canvas.child(
             text("Upload an image, then drag to draw masks")
+                .font(theme::text_style(13.0, 400.0))
                 .color(colors.overlay),
         );
     }

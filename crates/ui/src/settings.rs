@@ -21,12 +21,14 @@ use crate::{
     ThemeChoice,
     app::{self, State as AppState, UiAction},
     components, icons, sync,
-    theme::{Palette, Style, parse_hex_color},
+    theme::{
+        CONTROL_RADIUS, Palette, SPACE_SECTION, Style, page_padding,
+        parse_hex_color, text_style,
+    },
 };
 
 use widgets::{
-    button, card, card_header, dot, note, segmented, setting_row, stepper,
-    subsection, switch,
+    button, card, note, segmented, setting_row, stepper, subsection, switch,
 };
 
 impl State {
@@ -39,6 +41,7 @@ impl State {
         let colors = state.colors();
         let kit = state.kit();
         let compact = state.width <= 860.0;
+        let (page_x, page_top, page_bottom) = page_padding(compact);
 
         let theme_index = match state.options.theme {
             ThemeChoice::Light => 0,
@@ -56,7 +59,12 @@ impl State {
             "settings-appearance",
             "Appearance",
             vec![
-                card_header(colors, &icons::SUN, "Appearance", None),
+                components::card_header(
+                    colors,
+                    &icons::SUN,
+                    "Appearance",
+                    None,
+                ),
                 setting_row(
                     compact,
                     "Theme",
@@ -123,20 +131,14 @@ impl State {
                         .w_full()
                         .max_w(760.0)
                         .self_center()
-                        .px(if compact { 16.0 } else { 24.0 })
-                        .pt(if compact { 24.0 } else { 48.0 })
-                        .pb(if compact { 56.0 } else { 80.0 })
-                        .gap(24.0)
+                        .px(page_x)
+                        .pt(page_top)
+                        .pb(page_bottom)
+                        .gap(SPACE_SECTION)
                         .child(
-                            text("Settings")
+                            components::page_title("Settings", colors.text)
                                 .role("heading")
                                 .level(1)
-                                .font(
-                                    TextStyle::new(28.0, 700.0)
-                                        .tracking(-0.28)
-                                        .lh(34.0),
-                                )
-                                .color(colors.text)
                                 .mb(4.0),
                         )
                         .child(appearance)
@@ -255,7 +257,12 @@ fn study_card(state: &AppState, colors: Palette, compact: bool) -> El {
         "settings-study",
         "Study",
         vec![
-            card_header(colors, &icons::BOOK_SETTINGS, "Study", None),
+            components::card_header(
+                colors,
+                &icons::BOOK_SETTINGS,
+                "Study",
+                None,
+            ),
             setting_row(
                 compact,
                 "Options preset",
@@ -367,7 +374,7 @@ fn answer_keys_card(state: &AppState, colors: Palette, compact: bool) -> El {
             .w_full()
             .h(56.0)
             .fill(colors.mantle)
-            .radius(12.0)
+            .radius(CONTROL_RADIUS)
             .border_sides([1.0, 1.0, 3.0, 1.0], colors.surface0)
             .border_layout()
             .focus_within_ring(2.0, 2.0, colors.mauve)
@@ -381,10 +388,10 @@ fn answer_keys_card(state: &AppState, colors: Palette, compact: bool) -> El {
                     row()
                         .items_center()
                         .gap(8.0)
-                        .child(dot(dot_color, 0.0))
+                        .child(components::status_dot(dot_color, 0.0))
                         .child(
                             text(label)
-                                .font(TextStyle::new(13.0, 500.0).lh(16.0))
+                                .font(text_style(13.0, 500.0))
                                 .color(colors.subtext),
                         ),
                 )
@@ -397,7 +404,12 @@ fn answer_keys_card(state: &AppState, colors: Palette, compact: bool) -> El {
         "settings-answer-keys",
         "Answer keys",
         vec![
-            card_header(colors, &icons::KEYBOARD, "Answer keys", None),
+            components::card_header(
+                colors,
+                &icons::KEYBOARD,
+                "Answer keys",
+                None,
+            ),
             keys,
             note(
                 "Uses Anki’s QKeySequence format. Leave a field empty to disable that key.",
@@ -458,7 +470,7 @@ fn easy_days_card(state: &AppState, colors: Palette, compact: bool) -> El {
                 .justify_center()
                 .child(
                     text(label)
-                        .font(TextStyle::new(14.0, 500.0))
+                        .font(text_style(14.0, 500.0))
                         .color(colors.subtext),
                 ),
         );
@@ -488,7 +500,7 @@ fn easy_days_card(state: &AppState, colors: Palette, compact: bool) -> El {
                     .justify_center()
                     .child(
                         text(label)
-                            .font(TextStyle::new(13.0, 600.0))
+                            .font(text_style(13.0, 600.0))
                             .color(colors.subtext),
                     ),
             );
@@ -528,7 +540,12 @@ fn easy_days_card(state: &AppState, colors: Palette, compact: bool) -> El {
         "settings-easy-days",
         "Easy days",
         vec![
-            card_header(colors, &icons::CALENDAR_DAYS, "Easy days", None),
+            components::card_header(
+                colors,
+                &icons::CALENDAR_DAYS,
+                "Easy days",
+                None,
+            ),
             note(
                 "Choose how many reviews Anki should schedule on each weekday. Used together with load balancing.",
                 colors,
@@ -770,18 +787,18 @@ mod tests {
         near(scroll.rect[2], 1280.0, "desktop scroll width");
 
         let cards = [
-            ("settings-appearance", 110.0, 242.0),
-            ("settings-study", 376.0, 567.7),
-            ("settings-answer-keys", 967.7, 208.84),
-            ("settings-easy-days", 1200.55, 283.84),
-            ("settings-sync", 1508.39, 232.0),
+            ("settings-appearance", 102.0, 242.0),
+            ("settings-study", 368.0, 562.0),
+            ("settings-answer-keys", 954.0, 206.0),
+            ("settings-easy-days", 1184.0, 281.0),
+            ("settings-sync", 1489.0, 232.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
             let card = by_key(&rt, key);
-            near(card.rect[0], 284.0, key);
+            near(card.rect[0], 292.0, key);
             near(card.rect[1], y, key);
-            near(card.rect[2], 712.0, key);
+            near(card.rect[2], 696.0, key);
             near(card.rect[3], height, key);
             near(card.radius, 20.0, key);
             assert_eq!(card.fill.hex(), "#1e1e2eff", "{key} fill");
@@ -872,7 +889,7 @@ mod tests {
         let appearance = by_key(&rt, "settings-appearance");
         near(appearance.rect[0], 16.0, "phone card x");
         near(appearance.rect[2], 358.0, "phone card width");
-        near(appearance.rect[3], 349.84, "phone appearance height");
+        near(appearance.rect[3], 347.0, "phone appearance height");
 
         let first = by_key(&rt, "study-answer-0");
         let second = by_key(&rt, "study-answer-1");
