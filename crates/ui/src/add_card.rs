@@ -53,9 +53,16 @@ pub struct State {
     color_picker: Option<(ColorTarget, usize)>,
     color_anchor: [f32; 4],
     occlusion: Occlusion,
-    preview: Option<Rendered>,
+    preview: Option<Preview>,
     edit: Option<(Id, Id)>,
     revision: u64,
+}
+
+/// Both halves of the live preview, rendered from the current fields.
+#[derive(Clone, Debug, Default)]
+pub struct Preview {
+    pub question: Rendered,
+    pub answer: Rendered,
 }
 
 impl State {
@@ -92,7 +99,7 @@ impl State {
         clippy::unused_self,
         reason = "one screen's layout reads top to bottom"
     )]
-    pub fn view(&self, state: &AppState, cx: &mut Cx<AppState>) -> El {
+    pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
         let theme = state.theme();
         let colors = state.colors();
         let style = theme::Style::new(colors, theme);
@@ -218,11 +225,11 @@ impl State {
                         form = form.child(editor);
                         if wide && !occlusion_mode {
                             form = form.child(
-                                preview_panel(state, cx, colors)
+                                preview_panel(state, colors)
                                     .w(theme::PREVIEW_WIDTH),
                             );
                         } else {
-                            form = form.child(preview_panel(state, cx, colors));
+                            form = form.child(preview_panel(state, colors));
                         }
                         el().mt(theme::SPACE_SECTION).child(form)
                     })
@@ -313,6 +320,12 @@ pub fn refresh(state: &mut AppState) {
         {
             state.models.push(kind.definition());
         }
+    }
+    // The form opens on the first tab, whichever list slot that model holds.
+    if state.add.edit.is_none()
+        && let Some((_, index)) = widgets::note_tabs(&state.models).first()
+    {
+        state.add.model_index = *index;
     }
     if state.add.deck_id.is_none() {
         state.add.deck_id = state

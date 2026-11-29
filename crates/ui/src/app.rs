@@ -228,8 +228,9 @@ impl State {
             width: 1280.0,
             height: 800.0,
             clock: 0.0,
-            view: saved.view.into(),
-            previous_view: saved.previous_view.into(),
+            // The app always opens on Decks, whatever screen was last open.
+            view: View::Decks,
+            previous_view: View::Decks,
             decks: Vec::new(),
             models: Vec::new(),
             collection_modified: 0,

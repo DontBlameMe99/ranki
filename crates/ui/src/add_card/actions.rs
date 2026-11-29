@@ -15,7 +15,9 @@ use crate::{
     decks, theme,
 };
 
-use super::{ColorTarget, Occlusion, handle, refresh, widgets::wrap_markup};
+use super::{
+    ColorTarget, Occlusion, Preview, handle, refresh, widgets::wrap_markup,
+};
 
 const TAG_LIMIT: usize = 6;
 /// Shortcuts that work even while a text field has focus.
@@ -312,7 +314,7 @@ pub(super) fn update_preview(state: &mut AppState) {
         data: String::new(),
     };
     let media_dir = state.options.paths.media_dir.clone();
-    let rendered = card_view::render(
+    let question = card_view::render(
         &mut state.cards,
         &model,
         &note,
@@ -320,7 +322,15 @@ pub(super) fn update_preview(state: &mut AppState) {
         Side::Question,
         &media_dir,
     );
-    state.add.preview = Some(rendered);
+    let answer = card_view::render(
+        &mut state.cards,
+        &model,
+        &note,
+        &card,
+        Side::Answer,
+        &media_dir,
+    );
+    state.add.preview = Some(Preview { question, answer });
 }
 
 /// Clears the form and its edit target.

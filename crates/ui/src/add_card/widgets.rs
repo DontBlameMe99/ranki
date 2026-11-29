@@ -1,7 +1,7 @@
 //! Controls and panels that make up the card form.
 use ranki_model::NoteModel;
 use rune::{
-    Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text, tok::TextStyle,
+    El, Key, KeyEvent, TextEdit, Tx, col, el, row, text, tok::TextStyle,
 };
 use rune_kit as kit;
 
@@ -267,8 +267,7 @@ fn toolbar(
         .py(theme::SPACE_GROUP)
         .border_sides([0.0, 0.0, 1.0, 0.0], colors.surface1)
         .flex_wrap()
-        .gap(theme::SPACE_INLINE)
-        .items_center();
+        .gap(theme::SPACE_INLINE);
     for (label, open, close) in [
         ("B", "<b>", "</b>"),
         ("I", "<i>", "</i>"),
@@ -498,24 +497,53 @@ pub(super) fn tags_group(
         )
 }
 
-pub(super) fn preview_panel(
-    state: &AppState,
-    cx: &mut Cx<AppState>,
-    colors: Palette,
-) -> El {
+pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
     let panel = col()
         .gap(theme::SPACE_BLOCK)
         .padding(theme::SPACE_SECTION)
         .min_h(300.0)
         .radius(24.0)
         .fill(colors.surface0);
-    match state.add.preview.as_ref() {
-        Some(rendered) => panel.child(card_view::view(state, rendered, cx)),
-        None => panel
+    let Some(preview) = state.add.preview.as_ref() else {
+        return panel
             .items_center()
             .justify_center()
-            .child(text("Preview appears as you type").color(colors.overlay)),
-    }
+            .child(text("Preview appears as you type").color(colors.overlay));
+    };
+    let max_width = theme::PREVIEW_WIDTH - 2.0 * theme::SPACE_SECTION;
+    panel
+        .items_center()
+        .justify_center()
+        .gap(theme::SPACE_GROUP)
+        .child(
+            text(preview.question.text.clone())
+                .font(TextStyle::new(40.0, 400.0))
+                .color(colors.text)
+                .wrap()
+                .w_full(),
+        )
+        .child(card_view::media_column(
+            state,
+            &preview.question.media,
+            colors,
+            120.0,
+            max_width,
+        ))
+        .child(el().w_full().h(1.0).fill(colors.surface1))
+        .child(
+            text(preview.answer.text.clone())
+                .font(TextStyle::new(26.0, 700.0))
+                .color(colors.mauve)
+                .wrap()
+                .w_full(),
+        )
+        .child(card_view::media_column(
+            state,
+            &preview.answer.media,
+            colors,
+            120.0,
+            max_width,
+        ))
 }
 
 #[expect(clippy::too_many_arguments, reason = "footer style and label state")]
