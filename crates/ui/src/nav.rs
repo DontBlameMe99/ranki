@@ -27,6 +27,7 @@ type ProgressCache = RefCell<HashMap<u64, Tween<[f32; 4]>>>;
 pub struct State {
     pub width: Option<f32>,
     pub dragging: bool,
+    expanded_width: Option<f32>,
     /// One countdown handle per visible toast, keyed by its sequence number.
     progress: ProgressCache,
 }
@@ -84,7 +85,7 @@ impl State {
         if auto_compact {
             rail
         } else {
-            rail.child(self.divider(colors))
+            rail.child(self.divider(state, colors))
         }
     }
 
@@ -109,7 +110,12 @@ impl State {
         bar
     }
 
-    fn divider(&self, colors: theme::Palette) -> El {
+    fn divider(&self, state: &AppState, colors: theme::Palette) -> El {
+        let label = if self.width(state) > theme::NAV_WIDTH_MIN {
+            "Collapse navigation"
+        } else {
+            "Expand navigation"
+        };
         el().key("nav-divider")
             .pin(None, Some(0.0), Some(0.0), None)
             .w(theme::NAV_DIVIDER_WIDTH)
@@ -121,19 +127,30 @@ impl State {
             })
             .hover_fill(theme::alpha(colors.mauve, 0.6))
             .cursor(rune::Cursor::ResizeColumn)
-            .role("separator")
-            .label("Resize navigation")
+            .role("button")
+            .label(label)
+            .on_press(toggle_nav)
             .on_drag(drag_nav)
     }
 }
+
+/// Pointer travel that turns a press on the divider into a resize instead of a click.
+const NAV_CLICK_SLOP: f32 = 4.0;
 
 fn drag_nav(state: &mut AppState, drag: &mut Drag, _tx: &mut Tx) {
     match drag.phase {
         Phase::Down => {
             drag.data = state.nav.width(state);
+            if drag.data > theme::NAV_WIDTH_MIN {
+                state.nav.expanded_width = Some(drag.data);
+            }
             state.nav.dragging = true;
         }
-        Phase::Move => set_nav_width(state, drag.data + drag.dx),
+        Phase::Move => {
+            if drag.dx.abs() > NAV_CLICK_SLOP {
+                set_nav_width(state, drag.data + drag.dx);
+            }
+        }
         Phase::Up => end_nav_drag(state, drag),
     }
 }
@@ -148,9 +165,21 @@ fn end_nav_drag(state: &mut AppState, drag: &Drag) {
     state.nav.dragging = false;
     if drag.cancelled() {
         set_nav_width(state, drag.data);
-    } else {
+    } else if (state.nav.width(state) - drag.data).abs() > f32::EPSILON {
         state.persist_ui();
     }
+}
+
+fn toggle_nav(state: &mut AppState) {
+    let current = state.nav.width(state);
+    if current > theme::NAV_WIDTH_MIN {
+        state.nav.expanded_width = Some(current);
+        set_nav_width(state, theme::NAV_WIDTH_MIN);
+    } else {
+        let expanded = state.nav.expanded_width.unwrap_or(theme::NAV_WIDTH);
+        set_nav_width(state, expanded);
+    }
+    state.persist_ui();
 }
 
 struct RailItem {
