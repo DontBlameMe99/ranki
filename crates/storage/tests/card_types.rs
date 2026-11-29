@@ -587,3 +587,32 @@ fn schema18_notes_use_the_config_table_for_new_positions() {
         .expect("conf");
     assert!(collection_json.is_empty(), "col.conf must stay untouched");
 }
+
+#[test]
+fn editing_a_note_with_legacy_conditional_cards_preserves_them() {
+    let (_dir, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let model = store
+        .ensure_model(StockModelKind::BasicOptionalReversed)
+        .expect("model");
+    let ids = store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: 1,
+            fields: vec![
+                "front".to_owned(),
+                "back".to_owned(),
+                "yes".to_owned(),
+            ],
+            tags: Vec::new(),
+        })
+        .expect("add note");
+    assert_eq!(ordinals(&store, &ids), [0, 1]);
+    let note_id = store.card(ids[0]).expect("card").expect("exists").note_id;
+    let mut note = store.note(note_id).expect("note").expect("exists");
+    note.fields[2].clear();
+    store
+        .update_note_checked(&note, None, None)
+        .expect("edit keeps legacy card rows");
+    assert_eq!(ordinals(&store, &ids), [0, 1]);
+}

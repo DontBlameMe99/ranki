@@ -509,22 +509,27 @@ impl NoteModel {
             .templates
             .iter()
             .enumerate()
-            .filter(|(_, template)| {
-                self.template_has_required_fields(template, fields)
-            })
             .map(|(position, template)| {
                 let declared = self
                     .template_ordinals
                     .get(position)
                     .copied()
                     .unwrap_or(template.ord);
-                unique_ordinal(declared, position, &mut used)
+                (template, unique_ordinal(declared, position, &mut used))
             })
+            .filter(|(template, _)| {
+                self.template_has_required_fields(template, fields)
+            })
+            .map(|(_, ordinal)| ordinal)
             .collect::<Vec<_>>();
         ordinals.sort_unstable();
         ordinals
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "template guards are parsed in one pass"
+    )]
     /// True when every field guarded by `{{#Field}}` in a template has content.
     ///
     /// Anki uses these guards in the optional reversed stock type to skip the
@@ -534,12 +539,26 @@ impl NoteModel {
         template: &CardTemplate,
         fields: &[String],
     ) -> bool {
-        template
-            .question_format
-            .split("{{#")
-            .skip(1)
-            .filter_map(|part| part.find("}}").and_then(|end| part.get(..end)))
-            .all(|name| self.field_filled(name.trim(), fields))
+        let format = template.question_format.trim();
+        for part in format.split("{{#").skip(1) {
+            let Some(end) = part.find("}}") else {
+                continue;
+            };
+            let Some(name) = part.get(..end).map(str::trim) else {
+                continue;
+            };
+            if name.is_empty() {
+                continue;
+            }
+            let close = format!("{{{{/{name}}}}}");
+            if format.starts_with(&format!("{{{{#{name}}}}}"))
+                && format.ends_with(&close)
+                && !self.field_filled(name, fields)
+            {
+                return false;
+            }
+        }
+        true
     }
 
     fn field_filled(&self, name: &str, fields: &[String]) -> bool {

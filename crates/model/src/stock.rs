@@ -315,6 +315,20 @@ mod tests {
     }
 
     #[test]
+    fn partial_conditional_does_not_suppress_a_card() {
+        let mut model = StockModelKind::Basic.definition();
+        model.fields = vec!["Front".to_owned(), "Hint".to_owned()];
+        if let Some(template) = model.templates.first_mut() {
+            template.question_format =
+                "{{Front}}{{#Hint}}{{Hint}}{{/Hint}}".to_owned();
+        }
+        assert_eq!(
+            model.card_ordinals(&["Question".to_owned(), String::new()]),
+            [0]
+        );
+    }
+
+    #[test]
     fn stock_kinds_map_to_their_names_and_definitions() {
         for kind in StockModelKind::ALL {
             assert_eq!(StockModelKind::from_name(kind.name()), Some(kind));

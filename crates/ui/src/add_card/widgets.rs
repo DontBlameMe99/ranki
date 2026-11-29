@@ -33,6 +33,7 @@ const fn text_style(size: f32, weight: f32) -> TextStyle {
 pub(super) fn note_tabs(models: &[NoteModel]) -> Vec<(String, usize)> {
     let mut tabs: Vec<(String, usize)> = StockModelKind::ALL
         .iter()
+        .filter(|kind| **kind != StockModelKind::BasicTyping)
         .filter_map(|kind| {
             let (index, _) = models
                 .iter()
@@ -42,7 +43,7 @@ pub(super) fn note_tabs(models: &[NoteModel]) -> Vec<(String, usize)> {
         })
         .collect();
     for (index, model) in models.iter().enumerate() {
-        if StockModelKind::of(model).is_none()
+        if StockModelKind::of(model) != Some(StockModelKind::BasicTyping)
             && !tabs.iter().any(|(_, chosen)| *chosen == index)
         {
             tabs.push((model.name.clone(), index));
