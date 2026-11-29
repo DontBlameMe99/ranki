@@ -47,6 +47,8 @@ use crate::{
 const DEBOUNCE: f64 = 0.120;
 /// Card rows loaded when a search first opens, before layout reports the viewport.
 const INITIAL_ROWS: usize = 64;
+/// Minimum table width needed for the desktop row columns and card indent.
+const MIN_WIDE_TABLE_WIDTH: f32 = 420.0;
 
 #[derive(Clone, Debug)]
 struct CardMenu {
@@ -235,6 +237,10 @@ impl State {
         self.query_due = None;
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the shell builds header, table, preview, and responsive body"
+    )]
     pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
         let colors = state.colors();
         let appearance = state.theme();
@@ -246,10 +252,22 @@ impl State {
             PAGE_PAD_X_DESKTOP
         };
         let content_width = content_width(state, pad_x);
-        let wide = is_wide(state.width);
+        let header_inline = content_width >= SEARCH_WIDTH + HEADER_GAP + 100.0;
+        let table_width = content_width - PREVIEW_WIDTH - GRID_GAP;
+        let wide = is_wide(state.width) && table_width >= MIN_WIDE_TABLE_WIDTH;
+        let header_height = if header_inline {
+            SEARCH_HEIGHT
+        } else {
+            35.0 + HEADER_GAP + SEARCH_HEIGHT
+        };
+        let table_columns = if wide {
+            columns(state.width)
+        } else {
+            columns(0.0)
+        };
         let title = Self::title(colors);
         let search = self.search_field(state, appearance, content_width);
-        let header = if content_width >= SEARCH_WIDTH + HEADER_GAP + 100.0 {
+        let header = if header_inline {
             row()
                 .w_full()
                 .items_center()
@@ -260,8 +278,8 @@ impl State {
         } else {
             col().w_full().gap(HEADER_GAP).child(title).child(search)
         };
-        let table = self.table(state, &kit);
-        let detail = self.detail(state, wide);
+        let table = self.table(state, &kit, table_columns);
+        let detail = self.detail(state, wide, header_height);
         let body = if wide {
             row()
                 .w_full()
@@ -374,7 +392,16 @@ impl State {
         clippy::too_many_lines,
         reason = "each table line is built from one grouped result entry"
     )]
-    fn table(&self, state: &AppState, kit: &kit::Kit) -> El {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the table needs the precomputed column widths"
+    )]
+    fn table(
+        &self,
+        state: &AppState,
+        kit: &kit::Kit,
+        columns: (f32, f32, f32),
+    ) -> El {
         let style = Style::new(state.colors(), state.theme());
         let colors = style.colors;
         let mut table = col()
@@ -389,8 +416,8 @@ impl State {
             .border(1.0, colors.surface0)
             .clip_rounded(PANEL_RADIUS)
             .scroll(ScrollSpec::default())
-            .child(header_row(columns(state.width), colors));
-        let line_columns = columns(state.width);
+            .child(header_row(columns, colors));
+        let line_columns = columns;
         let rows = col()
             .key("browse-rows")
             .w_full()
@@ -462,7 +489,11 @@ impl State {
         clippy::too_many_lines,
         reason = "one preview panel builds the breadcrumb, key values, and fields"
     )]
-    fn detail(&self, state: &AppState, wide: bool) -> El {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the preview needs the measured header height"
+    )]
+    fn detail(&self, state: &AppState, wide: bool, header_height: f32) -> El {
         let colors = state.colors();
         let kit = state.kit();
         let detail_key = self
@@ -478,12 +509,20 @@ impl State {
             .fill(colors.base)
             .border(1.0, colors.surface0);
         let available_height = if wide {
-            state.height - PAGE_PAD_TOP_DESKTOP - PAGE_PAD_BOTTOM_DESKTOP
+            state.height
+                - PAGE_PAD_TOP_DESKTOP
+                - PAGE_PAD_BOTTOM_DESKTOP
+                - header_height
+                - PAGE_GAP
         } else {
             state.height
                 - PAGE_PAD_TOP_MOBILE
                 - PAGE_PAD_BOTTOM_MOBILE
                 - theme::MOBILE_NAV_HEIGHT
+                - header_height
+                - PAGE_GAP
+                - GRID_GAP
+                - TABLE_MIN_HEIGHT
         };
         detail = detail
             .max_h(available_height.max(0.0))
