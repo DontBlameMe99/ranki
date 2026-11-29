@@ -145,6 +145,8 @@ struct OptionsCache {
     modified: i64,
     decks: Vec<EffectiveDeck>,
     presets: Vec<DeckPreset>,
+    // Queue building tolerates unreadable presets; public reads report them.
+    presets_failed: bool,
 }
 
 type QueueOptions = (Vec<EffectiveDeck>, Vec<DeckPreset>);
@@ -430,10 +432,21 @@ impl Collection {
 
     /// Reads all deck presets from the active storage layout.
     ///
+    /// Values come from the cache keyed by `col.mod`.
+    ///
     /// # Errors
     /// Returns an error when collection metadata cannot be read.
     pub fn presets(&self) -> Result<Vec<DeckPreset>, StoreError> {
-        options::presets(&self.conn)
+        let (_, presets) = self.queue_options()?;
+        if self
+            .options_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cache| cache.presets_failed)
+        {
+            return options::presets(&self.conn);
+        }
+        Ok(presets)
     }
 
     /// Reads one deck preset by id.
@@ -446,10 +459,12 @@ impl Collection {
 
     /// Reads deck identity and overrides from the active storage layout.
     ///
+    /// Values come from the cache keyed by `col.mod`.
+    ///
     /// # Errors
     /// Returns an error when collection metadata cannot be read.
     pub fn effective_decks(&self) -> Result<Vec<EffectiveDeck>, StoreError> {
-        options::effective_decks(&self.conn)
+        Ok(self.queue_options()?.0)
     }
 
     /// Reads the deck and preset state used by the queue builder.
@@ -474,11 +489,13 @@ impl Collection {
             return Ok((cached.decks.clone(), cached.presets.clone()));
         }
         let decks = options::effective_decks(&self.conn)?;
-        let presets = options::presets(&self.conn).unwrap_or_default();
+        let (presets, presets_failed) = options::presets(&self.conn)
+            .map_or_else(|_| (Vec::new(), true), |presets| (presets, false));
         let _ = self.options_cache.borrow_mut().replace(OptionsCache {
             modified,
             decks: decks.clone(),
             presets: presets.clone(),
+            presets_failed,
         });
         Ok((decks, presets))
     }
