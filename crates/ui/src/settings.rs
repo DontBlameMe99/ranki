@@ -406,6 +406,7 @@ fn stepper(
             shades,
             colors,
             minus,
+            "Decrease value",
         ))
         .child(
             row().w(40.0).h(44.0).items_center().justify_center().child(
@@ -420,6 +421,7 @@ fn stepper(
             shades,
             colors,
             plus,
+            "Increase value",
         ))
 }
 
@@ -433,6 +435,7 @@ fn step_button(
     shades: components::Shades,
     colors: Palette,
     action: impl Fn(&mut AppState) + Clone + 'static,
+    tip: &'static str,
 ) -> El {
     components::interaction(
         shades,
@@ -444,6 +447,7 @@ fn step_button(
             .radius(12.0)
             .fill(shades.fill)
             .cursor(rune::Cursor::Pointer)
+            .help(tip)
             .child(components::icon(glyph, 16.0, colors.text)),
     )
     .on_press(action)

@@ -28,6 +28,9 @@ pub struct State {
     pub width: Option<f32>,
     pub dragging: bool,
     expanded_width: Option<f32>,
+    /// Pointer position while it rests on the resize divider, for a tooltip
+    /// anchored under the cursor instead of the divider's full height.
+    pub divider_tip: Option<[f32; 2]>,
     /// One countdown handle per visible toast, keyed by its sequence number.
     progress: ProgressCache,
 }
@@ -130,6 +133,13 @@ impl State {
             .role("button")
             .label(label)
             .on_press(toggle_nav)
+            .on_pointer_move(|state: &mut AppState, point| {
+                state.nav.divider_tip = Some([point.x, point.y]);
+            })
+            .on_hover_change(|state: &mut AppState, inside, _tx| {
+                state.nav.divider_tip =
+                    inside.then_some(state.nav.divider_tip).flatten();
+            })
             .on_drag(drag_nav)
     }
 }
@@ -434,8 +444,28 @@ fn tab(state: &AppState, item: TabItem) -> El {
 
 /// Dialogs and sheets owned by the shell.
 pub fn overlays(state: &AppState, _cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
+    divider_tooltip(state, layer);
     confirmation_dialog(state, layer);
     help_dialog(state, layer);
+}
+fn divider_tooltip(state: &AppState, layer: &mut Vec<El>) {
+    let Some([x, y]) = state.nav.divider_tip else {
+        return;
+    };
+    let action = if state.nav.compact(state) {
+        "Click to expand"
+    } else {
+        "Click to collapse"
+    };
+    layer.push(
+        el().key("nav-divider-tip")
+            .absolute(x, y)
+            .w(1.0)
+            .h(1.0)
+            .motion(rune::Spring::NONE)
+            .help("Drag to resize")
+            .help_row(action),
+    );
 }
 
 fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
@@ -535,6 +565,7 @@ fn help_dialog(state: &AppState, layer: &mut Vec<El>) {
         .hover_fill(colors.surface0)
         .cursor(rune::Cursor::Pointer)
         .label("Close")
+        .help("Close")
         .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
             dispatch(app, UiAction::CancelDialog, tx);
         })
