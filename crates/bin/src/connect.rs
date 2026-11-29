@@ -1,6 +1,6 @@
 //! AnkiConnect-compatible JSON-RPC server.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
@@ -1200,7 +1200,11 @@ fn set_suspended(
 ) -> Result<Value, RpcError> {
     let now_secs = crate::now_secs()?;
     let mut cards = Vec::new();
+    let mut seen = HashSet::new();
     for id in param_ids(params, "cards")? {
+        if !seen.insert(id) {
+            continue;
+        }
         let Some(mut card) = store.card(id)? else {
             continue;
         };
@@ -1239,7 +1243,11 @@ fn change_deck(
         .ok_or_else(|| format!("deck not found: {deck_name}"))?;
     let now_secs = crate::now_secs()?;
     let mut cards = Vec::new();
+    let mut seen = HashSet::new();
     for id in param_ids(params, "cards")? {
+        if !seen.insert(id) {
+            continue;
+        }
         let Some(mut card) = store.card(id)? else {
             continue;
         };
@@ -1550,7 +1558,11 @@ mod tests {
         add_card(&mut store);
         let card_id = store.find_cards("").unwrap()[0];
         assert_eq!(
-            call(&mut store, "suspend", json!({"cards": [999, card_id]})),
+            call(
+                &mut store,
+                "suspend",
+                json!({"cards": [999, card_id, card_id]})
+            ),
             json!(true)
         );
         assert_eq!(
@@ -1571,58 +1583,11 @@ mod tests {
             call(
                 &mut store,
                 "changeDeck",
-                json!({"cards": [999, card_id], "deck": "Other"})
+                json!({"cards": [999, card_id, card_id], "deck": "Other"})
             ),
             json!(null)
         );
         assert_eq!(store.card(card_id).unwrap().unwrap().deck_id, deck_id);
-    }
-
-    #[test]
-    fn suspend_keeps_earlier_writes_when_a_card_is_stale() {
-        let (_dir, mut store) = fixture();
-        add_card(&mut store);
-        let card_id = store.find_cards("").unwrap()[0];
-        let now = crate::now_secs().unwrap();
-        let card = store.card(card_id).unwrap().unwrap();
-        store.update_card(&card, now - 100).unwrap();
-        let error = dispatch(
-            &mut store,
-            media(),
-            "suspend",
-            &json!({"cards": [card_id, card_id]}),
-            &scheduler(),
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("card changed"));
-        let stored = store.card(card_id).unwrap().unwrap();
-        assert_eq!(stored.queue, ranki_model::CardQueue::Suspended);
-        assert!(stored.modified > now - 100);
-    }
-
-    #[test]
-    fn change_deck_keeps_earlier_writes_when_a_card_is_stale() {
-        let (_dir, mut store) = fixture();
-        add_card(&mut store);
-        let card_id = store.find_cards("").unwrap()[0];
-        let deck_id = call(&mut store, "createDeck", json!({"deck": "Other"}))
-            .as_i64()
-            .unwrap();
-        let now = crate::now_secs().unwrap();
-        let card = store.card(card_id).unwrap().unwrap();
-        store.update_card(&card, now - 100).unwrap();
-        let error = dispatch(
-            &mut store,
-            media(),
-            "changeDeck",
-            &json!({"cards": [card_id, card_id], "deck": "Other"}),
-            &scheduler(),
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("card changed"));
-        let stored = store.card(card_id).unwrap().unwrap();
-        assert_eq!(stored.deck_id, deck_id);
-        assert!(stored.modified > now - 100);
     }
 
     #[test]
