@@ -46,6 +46,60 @@ fn fixture_key(directory: &TempDir) -> String {
     fixture_login(directory).chars().rev().collect()
 }
 
+struct Fixture {
+    directory: TempDir,
+    collection: PathBuf,
+    media: PathBuf,
+    state_path: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> TestResult<Self> {
+        let directory = TempDir::new()?;
+        let collection = directory.path().join("collection.anki2");
+        let media = directory.path().join("media");
+        let state_path = directory.path().join("sync.json");
+        Ok(Self {
+            directory,
+            collection,
+            media,
+            state_path,
+        })
+    }
+
+    fn key(&self) -> String {
+        fixture_key(&self.directory)
+    }
+
+    fn login(&self) -> String {
+        fixture_login(&self.directory)
+    }
+
+    fn make_collection(&self, values: CollectionValues) -> TestResult {
+        make_collection(&self.collection, values)
+    }
+
+    fn seed(&self, state: &SyncState) -> TestResult {
+        write_state(&self.state_path, state)
+    }
+
+    fn seed_default(&self) -> TestResult {
+        self.seed(&seeded_state(&self.key()))
+    }
+
+    fn client<T: SyncTransport>(
+        &self,
+        transport: T,
+    ) -> TestResult<SyncClient<T>> {
+        SyncClient::new(
+            transport,
+            &self.collection,
+            &self.media,
+            &self.state_path,
+        )
+    }
+}
+
 fn now_secs() -> TestResult<i64> {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -158,6 +212,35 @@ fn media_zip(name: &str, bytes: &[u8]) -> TestResult<Vec<u8>> {
     Ok(zip.finish().expect("finish zip").into_inner())
 }
 
+fn host_key_response(key: &str) -> TestResult<MockResponse> {
+    MockResponse::ok_json(&json!({ "key": key }))
+}
+
+fn upload_ok() -> TestResult<MockResponse> {
+    MockResponse::ok_bytes(b"OK".to_vec())
+}
+
+fn download_ok(bytes: Vec<u8>) -> TestResult<MockResponse> {
+    MockResponse::ok_bytes(bytes)
+}
+
+fn media_changes_response(
+    entries: &[(&str, i32, &str)],
+) -> TestResult<MockResponse> {
+    let data = entries
+        .iter()
+        .map(|(name, usn, sha)| json!([name, usn, sha]))
+        .collect::<Vec<_>>();
+    MockResponse::ok_json(&json!({ "data": data, "err": "" }))
+}
+
+fn media_download_response(
+    name: &str,
+    bytes: &[u8],
+) -> TestResult<MockResponse> {
+    MockResponse::ok_bytes(media_zip(name, bytes)?)
+}
+
 fn decode_request(request: &crate::RecordedRequest) -> TestResult<Vec<u8>> {
     let response = SyncResponse {
         body: request.body.clone(),
@@ -184,24 +267,18 @@ fn assert_status(
 
 #[test]
 fn login_success_stores_only_host_key() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    let key = fixture_key(&directory);
-    let transport = MockTransport::new().with_response(
-        SyncMethod::HostKey,
-        MockResponse::ok_json(&json!({ "key": &key }))?,
-    );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    let key = fixture.key();
+    let transport = MockTransport::new()
+        .with_response(SyncMethod::HostKey, host_key_response(&key)?);
+    let mut client = fixture.client(transport)?;
 
-    let login = fixture_login(&directory);
+    let login = fixture.login();
     client.login(&Credentials::new(&login, &login))?;
 
     assert_eq!(client.state().host_key, key);
-    let text = fs::read_to_string(&state_path)?;
+    let text = fs::read_to_string(&fixture.state_path)?;
     assert!(text.contains(&key));
     assert!(!text.contains(&login));
     assert_eq!(client.transport().request_count(), 1);
@@ -210,45 +287,34 @@ fn login_success_stores_only_host_key() -> TestResult {
 
 #[test]
 fn login_failure_leaves_no_state() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
     let transport = MockTransport::new().with_response(
         SyncMethod::HostKey,
         MockResponse::error(403, "bad login"),
     );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     assert_eq!(
-        client.login(&Credentials::new(
-            fixture_login(&directory),
-            fixture_login(&directory)
-        )),
+        client.login(&Credentials::new(fixture.login(), fixture.login())),
         Err(SyncError::Auth)
     );
-    assert!(!state_path.exists());
+    assert!(!fixture.state_path.exists());
     assert_eq!(client.state().host_key, "");
     Ok(())
 }
 
 #[test]
 fn status_rejects_clock_skew() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fixture.seed_default()?;
     let skewed = now_secs()?.saturating_add(10_000);
     let transport = MockTransport::new().with_response(
         SyncMethod::Meta,
         meta_response((100, 100, false, skewed))?,
     );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     assert!(matches!(client.status(), Err(SyncError::ClockSkew)));
     Ok(())
@@ -256,24 +322,17 @@ fn status_rejects_clock_skew() -> TestResult {
 
 #[test]
 fn full_upload_sends_checkpointed_collection() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 2))?;
-    let seeded_key = fixture_key(&directory);
-    write_state(&state_path, &seeded_state(&seeded_key))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 2))?;
+    let seeded_key = fixture.key();
+    write_state(&fixture.state_path, &seeded_state(&seeded_key))?;
     let transport = MockTransport::new()
-        .with_response(
-            SyncMethod::Upload,
-            MockResponse::ok_bytes(b"OK".to_vec())?,
-        )
+        .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
             meta_response((400, 100, false, now_secs()?))?,
         );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     client.full_upload()?;
 
@@ -285,8 +344,8 @@ fn full_upload_sends_checkpointed_collection() -> TestResult {
     assert_eq!(request.method, SyncMethod::Upload);
     assert_eq!(request.host_key, seeded_key);
     let sent = decode_request(request)?;
-    assert_eq!(sent, fs::read(&collection)?);
-    let connection = Connection::open(&collection)?;
+    assert_eq!(sent, fs::read(&fixture.collection)?);
+    let connection = Connection::open(&fixture.collection)?;
     let usn: i32 = connection.query_row(
         "SELECT usn FROM col WHERE id = 1",
         [],
@@ -306,21 +365,15 @@ fn full_upload_sends_checkpointed_collection() -> TestResult {
 
 #[test]
 fn full_download_replaces_collection_and_keeps_media() -> TestResult {
-    let directory = TempDir::new()?;
-    let source = directory.path().join("source.anki2");
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
+    let fixture = Fixture::new()?;
+    let source = fixture.directory.path().join("source.anki2");
     make_collection(&source, (900, 200, 1))?;
-    make_collection(&collection, (100, 100, 0))?;
-    fs::create_dir_all(&media)?;
-    fs::write(media.join("image.png"), b"image")?;
-    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    fixture.make_collection((100, 100, 0))?;
+    fs::create_dir_all(&fixture.media)?;
+    fs::write(fixture.media.join("image.png"), b"image")?;
+    fixture.seed_default()?;
     let transport = MockTransport::new()
-        .with_response(
-            SyncMethod::Download,
-            MockResponse::ok_bytes(fs::read(&source)?)?,
-        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&source)?)?)
         .with_response(
             SyncMethod::Meta,
             meta_response((900, 200, false, now_secs()?))?,
@@ -329,12 +382,11 @@ fn full_download_replaces_collection_and_keeps_media() -> TestResult {
             SyncMethod::Meta,
             meta_response((900, 200, false, now_secs()?))?,
         );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     client.full_download()?;
 
-    let connection = Connection::open(&collection)?;
+    let connection = Connection::open(&fixture.collection)?;
     let (mod_time, scm, last_sync): (i64, i64, i64) = connection.query_row(
         "SELECT mod, scm, ls FROM col WHERE id = 1",
         [],
@@ -348,8 +400,8 @@ fn full_download_replaces_collection_and_keeps_media() -> TestResult {
     assert_eq!(scm, 200);
     assert_eq!(last_sync, mod_time);
     assert_eq!(cards, 1);
-    assert_eq!(fs::read(media.join("image.png"))?, b"image");
-    assert!(collection.with_extension("ranki-sync.bak").exists());
+    assert_eq!(fs::read(fixture.media.join("image.png"))?, b"image");
+    assert!(fixture.collection.with_extension("ranki-sync.bak").exists());
     assert_eq!(client.transport().request_count(), 1);
     assert_eq!(
         client.transport().requests()[0].method,
@@ -364,25 +416,21 @@ fn full_download_replaces_collection_and_keeps_media() -> TestResult {
 
 #[test]
 fn sync_refuses_conflict_without_writing() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (200, 100, 1))?;
-    let before = fs::read(&collection)?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 1))?;
+    let before = fs::read(&fixture.collection)?;
     let state = SyncState {
-        host_key: fixture_key(&directory),
+        host_key: fixture.key(),
         last_mod: Some(100),
         last_scm: Some(100),
         ..SyncState::default()
     };
-    write_state(&state_path, &state)?;
+    write_state(&fixture.state_path, &state)?;
     let transport = MockTransport::new().with_response(
         SyncMethod::Meta,
         meta_response((300, 100, false, now_secs()?))?,
     );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     let outcome = client.sync(None)?;
 
@@ -393,24 +441,20 @@ fn sync_refuses_conflict_without_writing() -> TestResult {
         .first()
         .ok_or_else(|| SyncError::State("missing meta request".to_owned()))?;
     assert_eq!(request.method, SyncMethod::Meta);
-    assert_eq!(fs::read(&collection)?, before);
+    assert_eq!(fs::read(&fixture.collection)?, before);
     Ok(())
 }
 
 #[test]
 fn meta_request_uses_an_supported_client_version() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fixture.seed_default()?;
     let transport = MockTransport::new().with_response(
         SyncMethod::Meta,
         meta_response((100, 100, false, now_secs()?))?,
     );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     client.status()?;
 
@@ -442,40 +486,33 @@ fn client_identifiers_report_the_current_platform() {
 
 #[test]
 fn local_cards_with_an_empty_remote_need_a_choice() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 2))?;
-    let before = fs::read(&collection)?;
-    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 2))?;
+    let before = fs::read(&fixture.collection)?;
+    fixture.seed_default()?;
     let transport = MockTransport::new().with_response(
         SyncMethod::Meta,
         meta_response((100, 100, true, now_secs()?))?,
     );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     let outcome = client.sync(None)?;
 
     assert!(matches!(outcome, SyncOutcome::Conflict { .. }));
     assert_eq!(client.transport().requests().len(), 1);
-    assert_eq!(fs::read(&collection)?, before);
+    assert_eq!(fs::read(&fixture.collection)?, before);
     assert_eq!(client.state().last_mod, None);
     Ok(())
 }
 
 #[test]
 fn local_changes_upload_when_remote_is_unchanged() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (200, 100, 1))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 1))?;
     write_state(
-        &state_path,
+        &fixture.state_path,
         &SyncState {
-            host_key: fixture_key(&directory),
+            host_key: fixture.key(),
             last_mod: Some(100),
             last_scm: Some(100),
             ..SyncState::default()
@@ -486,16 +523,12 @@ fn local_changes_upload_when_remote_is_unchanged() -> TestResult {
             SyncMethod::Meta,
             meta_response((100, 100, false, now_secs()?))?,
         )
-        .with_response(
-            SyncMethod::Upload,
-            MockResponse::ok_bytes(b"OK".to_vec())?,
-        )
+        .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
             meta_response((250, 500, false, now_secs()?))?,
         );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     let outcome = client.sync(None)?;
 
@@ -515,15 +548,12 @@ fn local_changes_upload_when_remote_is_unchanged() -> TestResult {
 /// must be read as the last sync, not as a second, remote change.
 #[test]
 fn server_restamp_after_upload_is_not_a_remote_change() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (200, 100, 1))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 1))?;
     write_state(
-        &state_path,
+        &fixture.state_path,
         &SyncState {
-            host_key: fixture_key(&directory),
+            host_key: fixture.key(),
             last_mod: Some(100),
             last_local_mod: Some(100),
             last_scm: Some(100),
@@ -535,10 +565,7 @@ fn server_restamp_after_upload_is_not_a_remote_change() -> TestResult {
             SyncMethod::Meta,
             meta_response((100, 100, false, now_secs()?))?,
         )
-        .with_response(
-            SyncMethod::Upload,
-            MockResponse::ok_bytes(b"OK".to_vec())?,
-        )
+        .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
             meta_response((900, 100, false, now_secs()?))?,
@@ -547,8 +574,7 @@ fn server_restamp_after_upload_is_not_a_remote_change() -> TestResult {
             SyncMethod::Meta,
             meta_response((900, 100, false, now_secs()?))?,
         );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     assert_eq!(client.sync(None)?, SyncOutcome::Uploaded);
     assert_eq!(client.state().last_mod, Some(900));
@@ -560,12 +586,9 @@ fn server_restamp_after_upload_is_not_a_remote_change() -> TestResult {
 
 #[test]
 fn two_empty_collections_need_no_choice() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 0))?;
-    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 0))?;
+    fixture.seed_default()?;
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
@@ -575,8 +598,7 @@ fn two_empty_collections_need_no_choice() -> TestResult {
             SyncMethod::Meta,
             meta_response((200, 200, true, now_secs()?))?,
         );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
     assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
@@ -588,16 +610,13 @@ fn two_empty_collections_need_no_choice() -> TestResult {
 
 #[test]
 fn local_info_reads_schema18_collations() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    add_unicase_index(&collection)?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    add_unicase_index(&fixture.collection)?;
     write_state(
-        &state_path,
+        &fixture.state_path,
         &SyncState {
-            host_key: fixture_key(&directory),
+            host_key: fixture.key(),
             last_mod: Some(100),
             last_scm: Some(100),
             ..SyncState::default()
@@ -607,8 +626,7 @@ fn local_info_reads_schema18_collations() -> TestResult {
         SyncMethod::Meta,
         meta_response((100, 100, false, now_secs()?))?,
     );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
     Ok(())
@@ -616,34 +634,27 @@ fn local_info_reads_schema18_collations() -> TestResult {
 
 #[test]
 fn empty_local_collection_downloads_a_populated_remote() -> TestResult {
-    let directory = TempDir::new()?;
-    let source = directory.path().join("source.anki2");
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
+    let fixture = Fixture::new()?;
+    let source = fixture.directory.path().join("source.anki2");
     make_collection(&source, (900, 500, 1))?;
-    make_collection(&collection, (100, 100, 0))?;
-    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    fixture.make_collection((100, 100, 0))?;
+    fixture.seed_default()?;
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
             meta_response((900, 500, false, now_secs()?))?,
         )
-        .with_response(
-            SyncMethod::Download,
-            MockResponse::ok_bytes(fs::read(&source)?)?,
-        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&source)?)?)
         .with_response(
             SyncMethod::Meta,
             meta_response((900, 500, false, now_secs()?))?,
         );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     let outcome = client.sync(None)?;
 
     assert_eq!(outcome, SyncOutcome::Downloaded);
-    let connection = Connection::open(&collection)?;
+    let connection = Connection::open(&fixture.collection)?;
     let cards: i64 =
         connection
             .query_row("SELECT count(*) FROM cards", [], |row| row.get(0))?;
@@ -653,11 +664,8 @@ fn empty_local_collection_downloads_a_populated_remote() -> TestResult {
 
 #[test]
 fn synced_collection_keeps_deck_steps_from_ankiweb() -> TestResult {
-    let directory = TempDir::new()?;
-    let source = directory.path().join("source.anki2");
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
+    let fixture = Fixture::new()?;
+    let source = fixture.directory.path().join("source.anki2");
     make_collection(&source, (900, 500, 1))?;
     {
         let connection = Connection::open(&source)?;
@@ -675,28 +683,24 @@ fn synced_collection_keeps_deck_steps_from_ankiweb() -> TestResult {
             params![decks, dconf],
         )?;
     }
-    make_collection(&collection, (100, 100, 0))?;
-    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    fixture.make_collection((100, 100, 0))?;
+    fixture.seed_default()?;
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
             meta_response((900, 500, false, now_secs()?))?,
         )
-        .with_response(
-            SyncMethod::Download,
-            MockResponse::ok_bytes(fs::read(&source)?)?,
-        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&source)?)?)
         .with_response(
             SyncMethod::Meta,
             meta_response((900, 500, false, now_secs()?))?,
         );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     assert_eq!(client.sync(None)?, SyncOutcome::Downloaded);
 
-    let store =
-        AnkiCollection::open(&collection).expect("open synced collection");
+    let store = AnkiCollection::open(&fixture.collection)
+        .expect("open synced collection");
     assert_eq!(
         store.deck_steps(1).expect("steps"),
         DeckSteps {
@@ -709,46 +713,36 @@ fn synced_collection_keeps_deck_steps_from_ankiweb() -> TestResult {
 
 #[test]
 fn full_download_restores_remote_media() -> TestResult {
-    let directory = TempDir::new()?;
-    let source = directory.path().join("source.anki2");
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
+    let fixture = Fixture::new()?;
+    let source = fixture.directory.path().join("source.anki2");
     make_collection(&source, (900, 200, 1))?;
-    make_collection(&collection, (100, 100, 0))?;
-    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    fixture.make_collection((100, 100, 0))?;
+    fixture.seed_default()?;
     let transport = MockTransport::new()
-        .with_response(
-            SyncMethod::Download,
-            MockResponse::ok_bytes(fs::read(&source)?)?,
-        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&source)?)?)
         .with_response(SyncMethod::MediaBegin, media_begin(1)?)
         .with_response(
             SyncMethod::MediaChanges,
-            MockResponse::ok_json(&json!({
-                "data": [[
-                    "flag.png",
-                    1,
-                    "b297e6188e634a5e3ec2d366d8ec7cf3564af58a"
-                ]],
-                "err": ""
-            }))?,
+            media_changes_response(&[(
+                "flag.png",
+                1,
+                "b297e6188e634a5e3ec2d366d8ec7cf3564af58a",
+            )])?,
         )
         .with_response(
             SyncMethod::MediaDownload,
-            MockResponse::ok_bytes(media_zip("flag.png", b"flag bytes")?)?,
+            media_download_response("flag.png", b"flag bytes")?,
         )
         .with_response(
             SyncMethod::Meta,
             meta_response((900, 200, false, now_secs()?))?,
         );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     client.full_download()?;
     client.sync_media()?;
 
-    assert_eq!(fs::read(media.join("flag.png"))?, b"flag bytes");
+    assert_eq!(fs::read(fixture.media.join("flag.png"))?, b"flag bytes");
     let methods: Vec<SyncMethod> = client
         .transport()
         .requests()
@@ -778,15 +772,12 @@ fn full_download_restores_remote_media() -> TestResult {
 
 #[test]
 fn unchanged_collection_still_syncs_new_media() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
     write_state(
-        &state_path,
+        &fixture.state_path,
         &SyncState {
-            host_key: fixture_key(&directory),
+            host_key: fixture.key(),
             last_mod: Some(100),
             last_scm: Some(100),
             ..SyncState::default()
@@ -800,33 +791,29 @@ fn unchanged_collection_still_syncs_new_media() -> TestResult {
         .with_response(SyncMethod::MediaBegin, media_begin(1)?)
         .with_response(
             SyncMethod::MediaChanges,
-            MockResponse::ok_json(&json!({
-                "data": [[
-                    "Afghanistan.png",
-                    1,
-                    "b297e6188e634a5e3ec2d366d8ec7cf3564af58a"
-                ]],
-                "err": ""
-            }))?,
+            media_changes_response(&[(
+                "Afghanistan.png",
+                1,
+                "b297e6188e634a5e3ec2d366d8ec7cf3564af58a",
+            )])?,
         )
         .with_response(
             SyncMethod::MediaDownload,
-            MockResponse::ok_bytes(media_zip(
-                "Afghanistan.png",
-                b"flag bytes",
-            )?)?,
+            media_download_response("Afghanistan.png", b"flag bytes")?,
         )
         .with_response(
             SyncMethod::Meta,
             meta_response_with_media((100, 100, false, now_secs()?), 1)?,
         )
         .with_response(SyncMethod::MediaBegin, media_begin(1)?);
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
     client.sync_media()?;
-    assert_eq!(fs::read(media.join("Afghanistan.png"))?, b"flag bytes");
+    assert_eq!(
+        fs::read(fixture.media.join("Afghanistan.png"))?,
+        b"flag bytes"
+    );
     assert_eq!(client.state().last_media_usn, 1);
 
     assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
@@ -853,16 +840,13 @@ fn unchanged_collection_still_syncs_new_media() -> TestResult {
 
 #[test]
 fn matching_media_usn_refills_an_empty_media_folder() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    fs::create_dir_all(&media)?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
     write_state(
-        &state_path,
+        &fixture.state_path,
         &SyncState {
-            host_key: fixture_key(&directory),
+            host_key: fixture.key(),
             last_mod: Some(100),
             last_scm: Some(100),
             last_media_usn: 1,
@@ -877,28 +861,24 @@ fn matching_media_usn_refills_an_empty_media_folder() -> TestResult {
         .with_response(SyncMethod::MediaBegin, media_begin(1)?)
         .with_response(
             SyncMethod::MediaChanges,
-            MockResponse::ok_json(&json!({
-                "data": [[
-                    "Afghanistan.png",
-                    1,
-                    "b297e6188e634a5e3ec2d366d8ec7cf3564af58a"
-                ]],
-                "err": ""
-            }))?,
+            media_changes_response(&[(
+                "Afghanistan.png",
+                1,
+                "b297e6188e634a5e3ec2d366d8ec7cf3564af58a",
+            )])?,
         )
         .with_response(
             SyncMethod::MediaDownload,
-            MockResponse::ok_bytes(media_zip(
-                "Afghanistan.png",
-                b"flag bytes",
-            )?)?,
+            media_download_response("Afghanistan.png", b"flag bytes")?,
         );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
     client.sync_media()?;
-    assert_eq!(fs::read(media.join("Afghanistan.png"))?, b"flag bytes");
+    assert_eq!(
+        fs::read(fixture.media.join("Afghanistan.png"))?,
+        b"flag bytes"
+    );
     let methods: Vec<SyncMethod> = client
         .transport()
         .requests()
@@ -919,15 +899,12 @@ fn matching_media_usn_refills_an_empty_media_folder() -> TestResult {
 
 #[test]
 fn failed_media_refill_keeps_retrying() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
     write_state(
-        &state_path,
+        &fixture.state_path,
         &SyncState {
-            host_key: fixture_key(&directory),
+            host_key: fixture.key(),
             last_mod: Some(100),
             last_scm: Some(100),
             last_media_usn: 1,
@@ -935,14 +912,11 @@ fn failed_media_refill_keeps_retrying() -> TestResult {
         },
     )?;
     let changes = || {
-        MockResponse::ok_json(&json!({
-            "data": [[
-                "Afghanistan.png",
-                1,
-                "b297e6188e634a5e3ec2d366d8ec7cf3564af58a"
-            ]],
-            "err": ""
-        }))
+        media_changes_response(&[(
+            "Afghanistan.png",
+            1,
+            "b297e6188e634a5e3ec2d366d8ec7cf3564af58a",
+        )])
     };
     let transport = MockTransport::new()
         .with_response(
@@ -960,45 +934,41 @@ fn failed_media_refill_keeps_retrying() -> TestResult {
         .with_response(SyncMethod::MediaChanges, changes()?)
         .with_response(
             SyncMethod::MediaDownload,
-            MockResponse::ok_bytes(media_zip(
-                "Afghanistan.png",
-                b"flag bytes",
-            )?)?,
+            media_download_response("Afghanistan.png", b"flag bytes")?,
         );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
     assert!(matches!(client.sync_media(), Err(SyncError::Timeout)));
     assert!(client.state().media_refill_needed);
     assert!(
-        fs::read_to_string(&state_path)?
+        fs::read_to_string(&fixture.state_path)?
             .contains("\"media_refill_needed\":true")
     );
 
-    fs::create_dir_all(&media)?;
-    fs::write(media.join("partial.png"), b"partial")?;
+    fs::create_dir_all(&fixture.media)?;
+    fs::write(fixture.media.join("partial.png"), b"partial")?;
 
     assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
     client.sync_media()?;
-    assert_eq!(fs::read(media.join("Afghanistan.png"))?, b"flag bytes");
+    assert_eq!(
+        fs::read(fixture.media.join("Afghanistan.png"))?,
+        b"flag bytes"
+    );
     assert!(!client.state().media_refill_needed);
     Ok(())
 }
 
 #[test]
 fn incremental_media_sync_starts_at_the_checkpoint() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    fs::create_dir_all(&media)?;
-    fs::write(media.join("old.png"), b"old bytes")?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
+    fs::write(fixture.media.join("old.png"), b"old bytes")?;
     write_state(
-        &state_path,
+        &fixture.state_path,
         &SyncState {
-            host_key: fixture_key(&directory),
+            host_key: fixture.key(),
             last_mod: Some(100),
             last_scm: Some(100),
             last_media_usn: 1,
@@ -1010,21 +980,21 @@ fn incremental_media_sync_starts_at_the_checkpoint() -> TestResult {
         .with_response(SyncMethod::MediaBegin, media_begin(2)?)
         .with_response(
             SyncMethod::MediaChanges,
-            MockResponse::ok_json(&json!({
-                "data": [["new.png", 2, "8ca7fb2f88e412618b0dc9caa9cabac52d27b0bf"]],
-                "err": ""
-            }))?,
+            media_changes_response(&[(
+                "new.png",
+                2,
+                "8ca7fb2f88e412618b0dc9caa9cabac52d27b0bf",
+            )])?,
         )
         .with_response(
             SyncMethod::MediaDownload,
-            MockResponse::ok_bytes(media_zip("new.png", b"late bytes")?)?,
+            media_download_response("new.png", b"late bytes")?,
         );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     client.sync_media()?;
 
-    assert_eq!(fs::read(media.join("new.png"))?, b"late bytes");
+    assert_eq!(fs::read(fixture.media.join("new.png"))?, b"late bytes");
     assert_eq!(client.state().media_scan_usn, 2);
     assert_eq!(client.state().last_media_usn, 2);
     let cursors = client
@@ -1040,17 +1010,14 @@ fn incremental_media_sync_starts_at_the_checkpoint() -> TestResult {
 
 #[test]
 fn interrupted_media_sync_resumes_from_the_saved_checkpoint() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    fs::create_dir_all(&media)?;
-    fs::write(media.join("flag.png"), b"flag bytes")?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
+    fs::write(fixture.media.join("flag.png"), b"flag bytes")?;
     write_state(
-        &state_path,
+        &fixture.state_path,
         &SyncState {
-            host_key: fixture_key(&directory),
+            host_key: fixture.key(),
             last_mod: Some(100),
             last_scm: Some(100),
             last_media_usn: 1,
@@ -1062,43 +1029,46 @@ fn interrupted_media_sync_resumes_from_the_saved_checkpoint() -> TestResult {
         .with_response(SyncMethod::MediaBegin, media_begin(3)?)
         .with_response(
             SyncMethod::MediaChanges,
-            MockResponse::ok_json(&json!({
-                "data": [["flag.png", 2, "b297e6188e634a5e3ec2d366d8ec7cf3564af58a"]],
-                "err": ""
-            }))?,
+            media_changes_response(&[(
+                "flag.png",
+                2,
+                "b297e6188e634a5e3ec2d366d8ec7cf3564af58a",
+            )])?,
         )
         .with_response(
             SyncMethod::MediaChanges,
-            MockResponse::ok_json(&json!({
-                "data": [["late.png", 3, "8ca7fb2f88e412618b0dc9caa9cabac52d27b0bf"]],
-                "err": ""
-            }))?,
+            media_changes_response(&[(
+                "late.png",
+                3,
+                "8ca7fb2f88e412618b0dc9caa9cabac52d27b0bf",
+            )])?,
         )
         .with_failure(SyncMethod::MediaDownload, SyncError::Timeout);
-    let mut client = SyncClient::new(first, &collection, &media, &state_path)?;
+    let mut client = fixture.client(first)?;
 
     assert_eq!(client.sync_media(), Err(SyncError::Timeout));
-    assert_eq!(SyncState::load(&state_path)?.media_scan_usn, 2);
-    assert_eq!(SyncState::load(&state_path)?.last_media_usn, 1);
+    assert_eq!(SyncState::load(&fixture.state_path)?.media_scan_usn, 2);
+    assert_eq!(SyncState::load(&fixture.state_path)?.last_media_usn, 1);
 
     let second = MockTransport::new()
         .with_response(SyncMethod::MediaBegin, media_begin(3)?)
         .with_response(
             SyncMethod::MediaChanges,
-            MockResponse::ok_json(&json!({
-                "data": [["late.png", 3, "8ca7fb2f88e412618b0dc9caa9cabac52d27b0bf"]],
-                "err": ""
-            }))?,
+            media_changes_response(&[(
+                "late.png",
+                3,
+                "8ca7fb2f88e412618b0dc9caa9cabac52d27b0bf",
+            )])?,
         )
         .with_response(
             SyncMethod::MediaDownload,
-            MockResponse::ok_bytes(media_zip("late.png", b"late bytes")?)?,
+            media_download_response("late.png", b"late bytes")?,
         );
-    let mut client = SyncClient::new(second, &collection, &media, &state_path)?;
+    let mut client = fixture.client(second)?;
 
     client.sync_media()?;
 
-    assert_eq!(fs::read(media.join("late.png"))?, b"late bytes");
+    assert_eq!(fs::read(fixture.media.join("late.png"))?, b"late bytes");
     assert_eq!(client.state().media_scan_usn, 3);
     assert_eq!(client.state().last_media_usn, 3);
     let cursors = client
@@ -1114,12 +1084,9 @@ fn interrupted_media_sync_resumes_from_the_saved_checkpoint() -> TestResult {
 
 #[test]
 fn offline_meta_failure_is_retried() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fixture.seed_default()?;
     let transport = MockTransport::new()
         .with_failure(SyncMethod::Meta, SyncError::Timeout)
         .with_response(
@@ -1130,8 +1097,7 @@ fn offline_meta_failure_is_retried() -> TestResult {
             retries: 2,
             backoff: Duration::ZERO,
         });
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     let status = assert_status(&mut client)?;
 
@@ -1142,17 +1108,9 @@ fn offline_meta_failure_is_retried() -> TestResult {
 
 #[test]
 fn no_credentials_disables_sync_without_requests() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    let mut client = SyncClient::new(
-        MockTransport::new(),
-        &collection,
-        &media,
-        &state_path,
-    )?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    let mut client = fixture.client(MockTransport::new())?;
 
     assert_eq!(client.sync(None)?, SyncOutcome::Disabled);
     assert_eq!(client.transport().request_count(), 0);
@@ -1161,27 +1119,18 @@ fn no_credentials_disables_sync_without_requests() -> TestResult {
 
 #[test]
 fn login_writes_state_with_mode_0600() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    let key = fixture_key(&directory);
-    let transport = MockTransport::new().with_response(
-        SyncMethod::HostKey,
-        MockResponse::ok_json(&json!({ "key": &key }))?,
-    );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    let key = fixture.key();
+    let transport = MockTransport::new()
+        .with_response(SyncMethod::HostKey, host_key_response(&key)?);
+    let mut client = fixture.client(transport)?;
 
-    client.login(&Credentials::new(
-        fixture_login(&directory),
-        fixture_login(&directory),
-    ))?;
+    client.login(&Credentials::new(fixture.login(), fixture.login()))?;
 
     #[cfg(unix)]
     {
-        let metadata = fs::metadata(&state_path)?;
+        let metadata = fs::metadata(&fixture.state_path)?;
         assert_eq!(metadata.mode() & 0o777, 0o600);
     }
     Ok(())
@@ -1205,18 +1154,14 @@ fn zstd_frame_roundtrips_with_size_header() -> TestResult {
 
 #[test]
 fn transport_failure_is_propagated() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fixture.seed_default()?;
     let transport = MockTransport::new().with_failure(
         SyncMethod::Meta,
         SyncError::Network("offline".to_owned()),
     );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     assert!(matches!(client.status(), Err(SyncError::Network(_))));
     assert_eq!(client.transport().request_count(), 1);
@@ -1225,43 +1170,35 @@ fn transport_failure_is_propagated() -> TestResult {
 
 #[test]
 fn corrupt_download_keeps_old_collection() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    let before = fs::read(&collection)?;
-    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    let before = fs::read(&fixture.collection)?;
+    fixture.seed_default()?;
     let mut headers = BTreeMap::new();
     headers.insert(ORIGINAL_SIZE_HEADER.to_owned(), "4".to_owned());
     let transport = MockTransport::new().with_response(
         SyncMethod::Download,
         MockResponse::raw(200, b"nope".to_vec(), headers),
     );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     assert!(matches!(client.full_download(), Err(SyncError::Decode(_))));
-    assert_eq!(fs::read(&collection)?, before);
+    assert_eq!(fs::read(&fixture.collection)?, before);
     Ok(())
 }
 
 #[test]
 fn retryable_sync_failure_returns_retry_later() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fixture.seed_default()?;
     let transport = MockTransport::new()
         .with_failure(SyncMethod::Meta, SyncError::Timeout)
         .with_retry_policy(RetryPolicy {
             retries: 0,
             backoff: Duration::ZERO,
         });
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     assert!(matches!(client.sync(None)?, SyncOutcome::RetryLater { .. }));
     assert_eq!(client.state().failures, 1);
@@ -1270,12 +1207,9 @@ fn retryable_sync_failure_returns_retry_later() -> TestResult {
 
 #[test]
 fn redirect_updates_endpoint() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fixture.seed_default()?;
     let mut headers = BTreeMap::new();
     headers.insert(
         "location".to_owned(),
@@ -1290,8 +1224,7 @@ fn redirect_updates_endpoint() -> TestResult {
             SyncMethod::Meta,
             meta_response((100, 100, false, now_secs()?))?,
         );
-    let mut client =
-        SyncClient::new(transport, &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport)?;
 
     client.status()?;
 
@@ -1434,22 +1367,18 @@ impl SyncTransport for ParallelMedia {
 
 #[test]
 fn media_downloads_run_in_parallel_batches() -> TestResult {
-    let directory = TempDir::new()?;
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
-    make_collection(&collection, (100, 100, 1))?;
-    write_state(&state_path, &seeded_state(&fixture_key(&directory)))?;
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fixture.seed_default()?;
     let transport = ParallelMedia::default();
-    let mut client =
-        SyncClient::new(transport.clone(), &collection, &media, &state_path)?;
+    let mut client = fixture.client(transport.clone())?;
 
     client.sync_media()?;
 
     let expected = usize::try_from(MEDIA_FILES)
         .map_err(|error| SyncError::State(error.to_string()))?;
-    assert_eq!(fs::read_dir(&media)?.count(), expected);
-    assert_eq!(fs::read(media.join("file-30.png"))?, b"file-30.png");
+    assert_eq!(fs::read_dir(&fixture.media)?.count(), expected);
+    assert_eq!(fs::read(fixture.media.join("file-30.png"))?, b"file-30.png");
     let state = transport.lock()?;
     assert_eq!(state.downloaded.len(), expected);
     assert!(state.peak > 1, "peak concurrency was {}", state.peak);
@@ -1509,46 +1438,35 @@ impl SyncTransport for EditingDownload {
 
 #[test]
 fn download_does_not_replace_a_collection_edited_while_it_runs() -> TestResult {
-    let directory = TempDir::new()?;
-    let source = directory.path().join("source.anki2");
-    let collection = directory.path().join("collection.anki2");
-    let media = directory.path().join("media");
-    let state_path = directory.path().join("sync.json");
+    let fixture = Fixture::new()?;
+    let source = fixture.directory.path().join("source.anki2");
     make_collection(&source, (900, 100, 1))?;
-    make_collection(&collection, (100, 100, 1))?;
+    fixture.make_collection((100, 100, 1))?;
     let state = SyncState {
-        host_key: fixture_key(&directory),
+        host_key: fixture.key(),
         last_mod: Some(100),
         last_local_mod: Some(100),
         last_scm: Some(100),
         ..SyncState::default()
     };
-    write_state(&state_path, &state)?;
+    write_state(&fixture.state_path, &state)?;
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
             meta_response((900, 100, false, now_secs()?))?,
         )
-        .with_response(
-            SyncMethod::Download,
-            MockResponse::ok_bytes(fs::read(&source)?)?,
-        );
-    let mut client = SyncClient::new(
-        EditingDownload {
-            inner: transport,
-            collection: collection.clone(),
-        },
-        &collection,
-        &media,
-        &state_path,
-    )?;
+        .with_response(SyncMethod::Download, download_ok(fs::read(&source)?)?);
+    let mut client = fixture.client(EditingDownload {
+        inner: transport,
+        collection: fixture.collection.clone(),
+    })?;
 
     let result = client.sync(None);
     assert!(
         matches!(result, Err(SyncError::Conflict(_))),
         "unexpected result: {result:?}"
     );
-    let connection = Connection::open(&collection)?;
+    let connection = Connection::open(&fixture.collection)?;
     let mod_time: i64 = connection.query_row(
         "SELECT mod FROM col WHERE id = 1",
         [],

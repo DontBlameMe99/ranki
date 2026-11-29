@@ -16,12 +16,7 @@ use crate::Cli;
 
 /// Reads the config file from an explicit directory or desktop defaults.
 pub fn load() -> Config {
-    let path = config_path(
-        env::var_os("RANKI_CONFIG_DIR").as_deref(),
-        env::var_os("XDG_CONFIG_HOME").as_deref(),
-        env::var_os("HOME").as_deref(),
-    );
-    path.map_or_else(Config::default, |config_file| read_config(&config_file))
+    config_file_path().map_or_else(Config::default, |path| read_config(&path))
 }
 
 /// Writes the shared config back after optimizer updates.
@@ -29,12 +24,7 @@ pub fn load() -> Config {
 /// # Errors
 /// Returns an error when the config file cannot be written or no path is set.
 pub fn save(config: &Config) -> io::Result<()> {
-    let path = config_path(
-        env::var_os("RANKI_CONFIG_DIR").as_deref(),
-        env::var_os("XDG_CONFIG_HOME").as_deref(),
-        env::var_os("HOME").as_deref(),
-    )
-    .ok_or_else(|| {
+    let path = config_file_path().ok_or_else(|| {
         io::Error::new(
             ErrorKind::NotFound,
             "cannot resolve the config path; set RANKI_CONFIG_DIR or HOME",
@@ -59,23 +49,14 @@ pub fn apply_study_settings(config: &mut Config, settings: &Settings) -> bool {
 #[cfg(feature = "desktop")]
 /// Reads the GUI's layout state from `ui-state.toml` beside the config file.
 pub fn load_ui_state() -> UiState {
-    config_path(
-        env::var_os("RANKI_CONFIG_DIR").as_deref(),
-        env::var_os("XDG_CONFIG_HOME").as_deref(),
-        env::var_os("HOME").as_deref(),
-    )
-    .map_or_else(UiState::default, |path| read_ui_state(&path))
+    config_file_path()
+        .map_or_else(UiState::default, |path| read_ui_state(&path))
 }
 
 #[cfg(feature = "desktop")]
 /// Writes GUI layout state without touching the declarative config file.
 pub fn save_ui_state(state: &UiState) -> io::Result<()> {
-    let path = config_path(
-        env::var_os("RANKI_CONFIG_DIR").as_deref(),
-        env::var_os("XDG_CONFIG_HOME").as_deref(),
-        env::var_os("HOME").as_deref(),
-    )
-    .ok_or_else(|| {
+    let path = config_file_path().ok_or_else(|| {
         io::Error::new(
             ErrorKind::NotFound,
             "cannot resolve the config path; set RANKI_CONFIG_DIR or HOME",
@@ -138,6 +119,14 @@ pub fn config_path(
             home.filter(|value| !value.is_empty())
                 .map(|dir| PathBuf::from(dir).join(".config/ranki/config.toml"))
         })
+}
+
+fn config_file_path() -> Option<PathBuf> {
+    config_path(
+        env::var_os("RANKI_CONFIG_DIR").as_deref(),
+        env::var_os("XDG_CONFIG_HOME").as_deref(),
+        env::var_os("HOME").as_deref(),
+    )
 }
 
 /// Resolves Ranki's data directory from an explicit value or desktop defaults.

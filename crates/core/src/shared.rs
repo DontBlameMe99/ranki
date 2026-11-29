@@ -71,6 +71,10 @@ pub fn remaining_steps(left: u32, total: usize) -> usize {
     usize::try_from((left % 1_000).min(cap)).unwrap_or(total)
 }
 
+pub fn step_position(left: u32, total: usize) -> usize {
+    remaining_steps(left, total).max(1)
+}
+
 fn half_sum(first: u64, second: u64) -> Option<u32> {
     #[expect(
         clippy::integer_division,
@@ -146,8 +150,7 @@ pub fn learning_delay_with_fuzz(card_id: i64, reps: u32, seconds: u32) -> u32 {
     if cfg!(test) {
         return seconds;
     }
-    let seed =
-        u64::from_be_bytes(card_id.to_be_bytes()).wrapping_add(u64::from(reps));
+    let seed = fuzz_seed(card_id, reps);
     let extra = as_u32(
         (as_f32(i32::try_from(seconds).unwrap_or(i32::MAX)) * 0.25)
             .min(300.0)
@@ -161,17 +164,18 @@ pub fn learning_delay_with_fuzz(card_id: i64, reps: u32, seconds: u32) -> u32 {
     }
 }
 
+pub fn stored_last_review_secs(card: &Card) -> Option<i64> {
+    serde_json::from_str::<serde_json::Value>(&card.data)
+        .ok()
+        .and_then(|data| data.get("lrt").and_then(serde_json::Value::as_i64))
+}
+
 pub fn review_kind(ctx: &ReviewContext<'_>) -> RevLogKind {
     match ctx.card.card_type {
         CardType::New | CardType::Learning => RevLogKind::Learn,
         CardType::Relearning => RevLogKind::Relearn,
         CardType::Review => {
-            let stored_last =
-                serde_json::from_str::<serde_json::Value>(&ctx.card.data)
-                    .ok()
-                    .and_then(|data| {
-                        data.get("lrt").and_then(serde_json::Value::as_i64)
-                    });
+            let stored_last = stored_last_review_secs(ctx.card);
             let last = stored_last
                 .or(ctx.last_review_secs)
                 .unwrap_or(ctx.card.modified);
@@ -245,7 +249,7 @@ pub fn step_outcome(
     let remaining = if ctx.card.card_type == CardType::New {
         total
     } else {
-        remaining_steps(ctx.card.left, total).max(1)
+        step_position(ctx.card.left, total)
     };
     let kind = review_kind(ctx);
     let last_interval = current_last_interval(ctx, config.steps, remaining);

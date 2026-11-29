@@ -595,22 +595,29 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
 }
 
 /// Keys the app handles once no focused control takes them.
+pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if let Some(handled) = modal_key(state, event, tx) {
+        return handled;
+    }
+    let Some(action) = action_for_key(state, event) else {
+        return false;
+    };
+    dispatch_key(state, action, tx)
+}
+
+/// Consumes the key when a dialog or a blocked screen owns it.
 #[expect(
     clippy::wildcard_enum_match_arm,
     reason = "keys without a shortcut are deliberately ignored"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one ordered key map is easier to read than a chain of helpers"
-)]
-pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+fn modal_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> Option<bool> {
     if state.confirmation.is_some() {
         match event.key {
             Key::Escape => dispatch(state, UiAction::CancelDialog, tx),
             Key::Enter => dispatch(state, UiAction::Confirm, tx),
             _ => {}
         }
-        return true;
+        return Some(true);
     }
     if state.help_open {
         let closes = match &event.key {
@@ -621,45 +628,48 @@ pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if closes {
             state.help_open = false;
         }
-        return true;
+        return Some(true);
     }
     if state.deck_options.deck.is_some() {
-        return false;
+        return Some(false);
     }
-    if state.view == View::AddCard {
-        if matches!(event.key, Key::Escape) {
-            dispatch(state, UiAction::CancelAdd, tx);
-            return true;
-        }
-        if matches!(event.key, Key::Enter)
-            && (event.mods.cmd || event.mods.ctrl)
-        {
-            dispatch(state, UiAction::SaveNote, tx);
-            return true;
-        }
+    None
+}
+
+/// Maps a key to the action it triggers, if any.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "keys without a shortcut are deliberately ignored"
+)]
+fn action_for_key(state: &State, event: &KeyEvent) -> Option<UiAction> {
+    if state.view == View::AddCard && matches!(event.key, Key::Escape) {
+        return Some(UiAction::CancelAdd);
+    }
+    if state.view == View::AddCard
+        && matches!(event.key, Key::Enter)
+        && (event.mods.cmd || event.mods.ctrl)
+    {
+        return Some(UiAction::SaveNote);
     }
     if state.view == View::Review
         && let Some(rating) = grade_for_key(state, event)
     {
-        dispatch(state, UiAction::Grade(rating), tx);
-        return true;
+        return Some(UiAction::Grade(rating));
     }
-    let action = match &event.key {
+    Some(match &event.key {
         Key::Escape => {
             if state.confirmation.is_some() || state.help_open {
                 UiAction::CancelDialog
             } else if state.view == View::Review {
                 UiAction::EndSession
             } else {
-                return false;
+                return None;
             }
         }
         Key::Enter if state.confirmation.is_some() => UiAction::Confirm,
         Key::Enter if state.view == View::Review => UiAction::Reveal,
         Key::Text(text) => {
-            let Some(ch) = single_char(text) else {
-                return false;
-            };
+            let ch = single_char(text)?;
             match (ch, event.mods) {
                 ('z', mods) if mods.cmd => UiAction::Undo,
                 (' ', _) => UiAction::Space,
@@ -679,7 +689,7 @@ pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 }
                 ('c', _) if state.view == View::Decks => UiAction::CreateDeck,
                 (_, mods) if mods.ctrl && ch == 'z' => UiAction::Undo,
-                _ => return false,
+                _ => return None,
             }
         }
         Key::Command('z') => UiAction::Undo,
@@ -687,8 +697,12 @@ pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Down if state.view == View::Browse => UiAction::BrowseDown,
         Key::Function(1) => UiAction::ToggleHelp,
         Key::Function(5) => UiAction::Reload,
-        _ => return false,
-    };
+        _ => return None,
+    })
+}
+
+/// Runs the mapped action and reports the key as handled.
+fn dispatch_key(state: &mut State, action: UiAction, tx: &mut Tx) -> bool {
     dispatch(state, action, tx);
     true
 }
@@ -745,6 +759,135 @@ fn split_sequence(sequence: &str) -> Option<(Mods, &str)> {
     Some((mods, key))
 }
 
+#[derive(Clone, Copy)]
+enum NamedKey {
+    Space,
+    Enter,
+    Escape,
+    Tab,
+    Backspace,
+    Delete,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+}
+
+impl NamedKey {
+    fn matches(self, event: &KeyEvent) -> bool {
+        match self {
+            Self::Space => matches!(&event.key, Key::Text(text) if text == " "),
+            Self::Enter => matches!(event.key, Key::Enter),
+            Self::Escape => matches!(event.key, Key::Escape),
+            Self::Tab => matches!(event.key, Key::Tab),
+            Self::Backspace => matches!(event.key, Key::Backspace),
+            Self::Delete => matches!(event.key, Key::Delete),
+            Self::Up => matches!(event.key, Key::Up),
+            Self::Down => matches!(event.key, Key::Down),
+            Self::Left => matches!(event.key, Key::Left),
+            Self::Right => matches!(event.key, Key::Right),
+            Self::Home => matches!(event.key, Key::Home),
+            Self::End => matches!(event.key, Key::End),
+            Self::PageUp => matches!(event.key, Key::PageUp),
+            Self::PageDown => matches!(event.key, Key::PageDown),
+        }
+    }
+}
+
+/// Aliases, key variant, and display label for every named answer key.
+struct AnswerKeyEntry {
+    aliases: &'static [&'static str],
+    key: NamedKey,
+    label: &'static str,
+}
+
+const ANSWER_KEYS: &[AnswerKeyEntry] = &[
+    AnswerKeyEntry {
+        aliases: &["space"],
+        key: NamedKey::Space,
+        label: "Space",
+    },
+    AnswerKeyEntry {
+        aliases: &["enter", "return"],
+        key: NamedKey::Enter,
+        label: "Enter",
+    },
+    AnswerKeyEntry {
+        aliases: &["escape", "esc"],
+        key: NamedKey::Escape,
+        label: "Esc",
+    },
+    AnswerKeyEntry {
+        aliases: &["tab"],
+        key: NamedKey::Tab,
+        label: "Tab",
+    },
+    AnswerKeyEntry {
+        aliases: &["backspace"],
+        key: NamedKey::Backspace,
+        label: "Backspace",
+    },
+    AnswerKeyEntry {
+        aliases: &["delete", "del"],
+        key: NamedKey::Delete,
+        label: "Delete",
+    },
+    AnswerKeyEntry {
+        aliases: &["up"],
+        key: NamedKey::Up,
+        label: "Up",
+    },
+    AnswerKeyEntry {
+        aliases: &["down"],
+        key: NamedKey::Down,
+        label: "Down",
+    },
+    AnswerKeyEntry {
+        aliases: &["left"],
+        key: NamedKey::Left,
+        label: "Left",
+    },
+    AnswerKeyEntry {
+        aliases: &["right"],
+        key: NamedKey::Right,
+        label: "Right",
+    },
+    AnswerKeyEntry {
+        aliases: &["home"],
+        key: NamedKey::Home,
+        label: "Home",
+    },
+    AnswerKeyEntry {
+        aliases: &["end"],
+        key: NamedKey::End,
+        label: "End",
+    },
+    AnswerKeyEntry {
+        aliases: &["pageup"],
+        key: NamedKey::PageUp,
+        label: "Page Up",
+    },
+    AnswerKeyEntry {
+        aliases: &["pagedown"],
+        key: NamedKey::PageDown,
+        label: "Page Down",
+    },
+];
+
+fn named_answer_key(name: &str) -> Option<&AnswerKeyEntry> {
+    ANSWER_KEYS
+        .iter()
+        .find(|entry| entry.aliases.contains(&name))
+}
+
+fn function_key_number(lower_name: &str) -> Option<u8> {
+    lower_name.strip_prefix('f')?.parse().ok()
+}
+
 /// Whether a sequence names one key, with optional modifiers.
 #[must_use]
 pub fn is_single_key(sequence: &str) -> bool {
@@ -755,31 +898,7 @@ pub fn is_single_key(sequence: &str) -> bool {
         return true;
     }
     let lower = key.to_ascii_lowercase();
-    if let Some(number) = lower.strip_prefix('f')
-        && number.parse::<u8>().is_ok()
-    {
-        return true;
-    }
-    matches!(
-        lower.as_str(),
-        "space"
-            | "enter"
-            | "return"
-            | "escape"
-            | "esc"
-            | "tab"
-            | "backspace"
-            | "delete"
-            | "del"
-            | "up"
-            | "down"
-            | "left"
-            | "right"
-            | "home"
-            | "end"
-            | "pageup"
-            | "pagedown"
-    )
+    function_key_number(&lower).is_some() || named_answer_key(&lower).is_some()
 }
 
 /// Matches one Anki `QKeySequence` string against a key event. The modifiers
@@ -809,28 +928,10 @@ fn answer_key_matches(sequence: &str, event: &KeyEvent) -> bool {
         };
     }
     let named = key.to_ascii_lowercase();
-    if let Some(number) = named.strip_prefix('f')
-        && let Ok(index) = number.parse::<u8>()
-    {
+    if let Some(index) = function_key_number(&named) {
         return matches!(event.key, Key::Function(value) if value == index);
     }
-    match &event.key {
-        Key::Text(text) => named == "space" && text == " ",
-        Key::Enter => matches!(named.as_str(), "enter" | "return"),
-        Key::Escape => matches!(named.as_str(), "escape" | "esc"),
-        Key::Tab => named == "tab",
-        Key::Backspace => named == "backspace",
-        Key::Delete => matches!(named.as_str(), "delete" | "del"),
-        Key::Up => named == "up",
-        Key::Down => named == "down",
-        Key::Left => named == "left",
-        Key::Right => named == "right",
-        Key::Home => named == "home",
-        Key::End => named == "end",
-        Key::PageUp => named == "pageup",
-        Key::PageDown => named == "pagedown",
-        _ => false,
-    }
+    named_answer_key(&named).is_some_and(|entry| entry.key.matches(event))
 }
 
 /// The label a configured answer key shows on a rating cell and in the help
@@ -853,23 +954,11 @@ pub fn display_answer_key(sequence: &str) -> String {
     if mods.cmd {
         parts.push(String::from("Cmd"));
     }
-    let label = match key.to_ascii_lowercase().as_str() {
-        "space" => String::from("Space"),
-        "enter" | "return" => String::from("Enter"),
-        "escape" | "esc" => String::from("Esc"),
-        "tab" => String::from("Tab"),
-        "backspace" => String::from("Backspace"),
-        "delete" | "del" => String::from("Delete"),
-        "up" => String::from("Up"),
-        "down" => String::from("Down"),
-        "left" => String::from("Left"),
-        "right" => String::from("Right"),
-        "home" => String::from("Home"),
-        "end" => String::from("End"),
-        "pageup" => String::from("Page Up"),
-        "pagedown" => String::from("Page Down"),
-        other => other.to_uppercase(),
-    };
+    let named = key.to_ascii_lowercase();
+    let label = named_answer_key(&named).map_or_else(
+        || named.to_uppercase(),
+        |entry| String::from(entry.label),
+    );
     parts.push(label);
     parts.join("+")
 }
@@ -884,12 +973,22 @@ fn single_char(text: &str) -> Option<char> {
 }
 
 /// Timers: the toast deadline, the study clock, and background sync progress.
-#[expect(
-    clippy::excessive_nesting,
-    reason = "startup, pending scene, and timers are polled in one ordered sequence"
-)]
 pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    changed |= poll_startup(state, now, tx);
+    changed |= poll_pending_scene(state, tx);
+    changed |= poll_settings(state);
+    changed |= poll_collection_stamp(state);
+    changed |= poll_toast_expiry(state, now, tx);
+    changed |= poll_subsystems(state, now, tx);
+    if changed {
+        tx.request_poll();
+    }
+    changed
+}
+
+/// Advances the clock and starts the work owed on the first frame.
+fn poll_startup(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.clock = now;
     if !state.started {
         state.started = true;
@@ -897,43 +996,61 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
             sync::start(state, tx);
         }
         sync::adopt_startup(state);
-        changed = true;
+        return true;
     }
-    if let Some(scene) = state.pending_scene.take() {
-        match scene {
-            PendingScene::Review { reveal } => {
-                review::start(state, None, tx);
-                if reveal {
-                    review::reveal(state, tx);
-                }
+    false
+}
+
+/// Runs the scene work queued by the headless tooling.
+fn poll_pending_scene(state: &mut State, tx: &mut Tx) -> bool {
+    let Some(scene) = state.pending_scene.take() else {
+        return false;
+    };
+    match scene {
+        PendingScene::Review { reveal } => {
+            review::start(state, None, tx);
+            if reveal {
+                review::reveal(state, tx);
             }
-            PendingScene::Statistics => statistics::refresh_now(state),
         }
-        changed = true;
+        PendingScene::Statistics => statistics::refresh_now(state),
     }
+    true
+}
+
+fn poll_settings(state: &mut State) -> bool {
     if state.view == View::Settings && !state.settings.loaded {
         settings::refresh(state);
-        changed = true;
+        return true;
     }
-    if state.clock >= state.collection_checked_at {
-        state.collection_checked_at = state.clock + 1.0;
-        if !state.stale_external {
-            let stamp = state
-                .store
-                .collection_modified()
-                .unwrap_or(state.collection_modified);
-            if stamp != state.collection_modified {
-                state.stale_external = true;
-                state.toast(ToastKind::Error, EXTERNAL_CHANGE_MESSAGE);
-                changed = true;
-            }
-        }
+    false
+}
+
+fn poll_collection_stamp(state: &mut State) -> bool {
+    if state.clock < state.collection_checked_at {
+        return false;
     }
+    state.collection_checked_at = state.clock + 1.0;
+    if state.stale_external {
+        return false;
+    }
+    let stamp = state
+        .store
+        .collection_modified()
+        .unwrap_or(state.collection_modified);
+    if stamp == state.collection_modified {
+        return false;
+    }
+    state.stale_external = true;
+    state.toast(ToastKind::Error, EXTERNAL_CHANGE_MESSAGE);
+    true
+}
+
+/// Retires expired toasts and schedules the next wake-up they need.
+fn poll_toast_expiry(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let before = state.toasts.len();
     state.toasts.retain(|toast| toast.expires > now);
-    if state.toasts.len() != before {
-        changed = true;
-    }
+    let changed = state.toasts.len() != before;
     if state.toasts.is_empty() {
         state.toast_stack_expanded = false;
     }
@@ -946,24 +1063,16 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.wake_at(next);
     }
     tx.wake_at(state.collection_checked_at);
-    if state.view == View::Review && review::tick(state, now) {
-        changed = true;
-    }
-    if browse::tick(state, now) {
-        changed = true;
-    }
-    if sync::poll(state, now, tx) {
-        changed = true;
-    }
-    if decks::poll(state) {
-        changed = true;
-    }
-    if statistics::poll_with_tx(state, tx) {
-        changed = true;
-    }
-    if changed {
-        tx.request_poll();
-    }
+    changed
+}
+
+fn poll_subsystems(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    changed |= state.view == View::Review && review::tick(state, now);
+    changed |= browse::tick(state, now);
+    changed |= sync::poll(state, now, tx);
+    changed |= decks::poll(state);
+    changed |= statistics::poll_with_tx(state, tx);
     changed
 }
 
@@ -1098,7 +1207,7 @@ fn select_first_deck(state: &mut State) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Launch, State, View, dispatch, view};
+    use super::{Launch, State, View, dispatch, is_single_key, view};
     use crate::{
         components::{TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY},
         decks,
@@ -1388,5 +1497,14 @@ mod tests {
             (1280.0, 800.0),
             rune::Env::new(true, 1.0),
         )
+    }
+
+    #[test]
+    fn function_keys_are_single_key_sequences() {
+        assert!(is_single_key("f5"));
+        assert!(is_single_key("F12"));
+        assert!(!is_single_key("fabc"));
+        assert!(!is_single_key("f256"));
+        assert!(!is_single_key("function"));
     }
 }

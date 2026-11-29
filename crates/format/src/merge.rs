@@ -74,6 +74,7 @@ struct SourceBlobs {
     template_blobs: BTreeMap<(i64, i64), Vec<u8>>,
 }
 
+#[derive(Default)]
 struct MergeState {
     next_id: i64,
     used_ids: HashSet<i64>,
@@ -277,12 +278,10 @@ impl MergeState {
         for deck in &target.decks {
             maximum = maximum.max(deck.id);
         }
-        let used_ids = HashSet::new();
         Ok(Self {
             next_id: maximum.checked_add(1).ok_or_else(|| {
                 FormatError::new("identifier overflow while importing package")
             })?,
-            used_ids,
             usn,
             now_secs,
             source_day_delta,
@@ -290,30 +289,12 @@ impl MergeState {
             target_today,
             options,
             unique_names: layout == Layout::Normalized,
-            model_map: BTreeMap::new(),
-            field_maps: BTreeMap::new(),
-            sort_fields: BTreeMap::new(),
-            source_sort_fields: BTreeMap::new(),
-            template_maps: BTreeMap::new(),
-            restricted_templates: HashSet::new(),
-            changed_presets: HashSet::new(),
-            changed_models: HashSet::new(),
-            parent_renames: BTreeMap::new(),
-            cloze_models: HashSet::new(),
-            accepted_mtimes: BTreeMap::new(),
-            deck_map: BTreeMap::new(),
-            preset_map: BTreeMap::new(),
-            note_map: BTreeMap::new(),
-            card_map: BTreeMap::new(),
-            note_model: BTreeMap::new(),
-            kind_blobs_new: BTreeMap::new(),
-            template_blob_overrides: BTreeMap::new(),
             used_revlog_ids: if options.with_scheduling {
                 all_ids(connection, "main", "revlog")?.into_iter().collect()
             } else {
                 HashSet::new()
             },
-            report: ImportReport::default(),
+            ..Self::default()
         })
     }
 
@@ -333,34 +314,10 @@ impl MergeState {
     fn new_for_test(options: ImportOptions) -> Self {
         Self {
             next_id: 1_000,
-            used_ids: HashSet::new(),
             usn: 1,
             now_secs: 1_000_000,
-            source_day_delta: 0,
-            source_today: 0,
-            target_today: 0,
             options,
-            unique_names: false,
-            model_map: BTreeMap::new(),
-            field_maps: BTreeMap::new(),
-            sort_fields: BTreeMap::new(),
-            source_sort_fields: BTreeMap::new(),
-            template_maps: BTreeMap::new(),
-            restricted_templates: HashSet::new(),
-            changed_presets: HashSet::new(),
-            changed_models: HashSet::new(),
-            parent_renames: BTreeMap::new(),
-            cloze_models: HashSet::new(),
-            accepted_mtimes: BTreeMap::new(),
-            deck_map: BTreeMap::new(),
-            preset_map: BTreeMap::new(),
-            note_map: BTreeMap::new(),
-            card_map: BTreeMap::new(),
-            note_model: BTreeMap::new(),
-            kind_blobs_new: BTreeMap::new(),
-            template_blob_overrides: BTreeMap::new(),
-            used_revlog_ids: HashSet::new(),
-            report: ImportReport::default(),
+            ..Self::default()
         }
     }
 }
@@ -1174,239 +1131,188 @@ fn same_names(model: &NoteModel, other: &NoteModel) -> bool {
             .all(|(left, right)| left.eq_ignore_ascii_case(right))
 }
 
-fn merge_models(
+fn find_model_match(
+    destination: &[NoteModel],
+    source: &NoteModel,
+    original: i64,
+    merge_notetypes: bool,
+) -> Option<usize> {
+    let direct = destination.iter().position(|model| model.id == source.id);
+    let sibling = destination.iter().position(|model| {
+        original_id(model) == Some(original)
+            && schema_key(model) == schema_key(source)
+    });
+    let former_id = destination.iter().position(|model| {
+        model.id == original && schema_key(model) == schema_key(source)
+    });
+    let same_name = destination
+        .iter()
+        .position(|model| same_names(model, source));
+    if direct.is_some_and(|position| {
+        same_names(&destination[position], source)
+            || schema_key(&destination[position]) == schema_key(source)
+    }) {
+        direct
+    } else if source.kind != NoteKind::Cloze {
+        sibling.or(former_id).or(same_name).or_else(|| {
+            if merge_notetypes {
+                direct.or_else(|| {
+                    destination.iter().position(|model| {
+                        original_id(model) == Some(original)
+                            || model.id == original
+                    })
+                })
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    }
+}
+
+fn insert_new_model(
     destination: &mut Vec<NoteModel>,
-    incoming: &[NoteModel],
-    target_mtimes: &BTreeMap<i64, i64>,
-    deck_map: &BTreeMap<i64, i64>,
+    source: &NoteModel,
+    original: i64,
+    used: &mut HashSet<i64>,
+    effective_mtimes: &mut BTreeMap<i64, i64>,
     source_blobs: &SourceBlobs,
     state: &mut MergeState,
-) -> Result<BTreeMap<i64, i64>, FormatError> {
-    let mut mapping = BTreeMap::new();
-    let mut used: HashSet<i64> =
-        destination.iter().map(|preset| preset.id).collect();
-    let mut effective_mtimes = target_mtimes.clone();
-    for incoming_model in incoming {
-        let mut source = incoming_model.clone();
-        remap_model_decks(&mut source, deck_map);
-        let original = original_id(&source).unwrap_or(source.id);
-        let direct = destination.iter().position(|model| model.id == source.id);
-        let sibling = destination.iter().position(|model| {
-            original_id(model) == Some(original)
-                && schema_key(model) == schema_key(&source)
-        });
-        let former_id = destination.iter().position(|model| {
-            model.id == original && schema_key(model) == schema_key(&source)
-        });
-        let same_name = destination
-            .iter()
-            .position(|model| same_names(model, &source));
-        let position = if direct.is_some_and(|position| {
-            same_names(&destination[position], &source)
-                || schema_key(&destination[position]) == schema_key(&source)
-        }) {
-            direct
-        } else if source.kind != NoteKind::Cloze {
-            sibling.or(former_id).or(same_name).or_else(|| {
-                if state.options.merge_notetypes {
-                    direct.or_else(|| {
-                        destination.iter().position(|model| {
-                            original_id(model) == Some(original)
-                                || model.id == original
-                        })
-                    })
-                } else {
-                    None
-                }
-            })
+    conflicting: bool,
+) -> Result<i64, FormatError> {
+    let count = if conflicting {
+        &mut state.report.notetype_outcomes.conflicting
+    } else {
+        &mut state.report.notetype_outcomes.new
+    };
+    ImportCounts::increment(count)?;
+
+    let id = claim_id(state, used, source.id)?;
+    let mut added = source.clone();
+    added.id = id;
+    set_original_id(&mut added, original);
+    if state.unique_names {
+        added.name = unique_model_name(destination, &added.name);
+    }
+    let accepted = model_mtime(source);
+    let _ = effective_mtimes.insert(id, accepted);
+    let _ = state.accepted_mtimes.insert(id, accepted);
+    record_template_blobs(
+        state,
+        source.id,
+        id,
+        &identity_templates(source),
+        source_blobs,
+    );
+    let _ = state.changed_models.insert(id);
+    destination.push(added);
+    Ok(id)
+}
+
+fn merge_matching_model(
+    destination: &mut Vec<NoteModel>,
+    source: &NoteModel,
+    original: i64,
+    position: usize,
+    mapping: &mut BTreeMap<i64, i64>,
+    used: &mut HashSet<i64>,
+    effective_mtimes: &mut BTreeMap<i64, i64>,
+    source_blobs: &SourceBlobs,
+    state: &mut MergeState,
+) -> Result<(), FormatError> {
+    let target_id = destination[position].id;
+    let _ = mapping.insert(source.id, target_id);
+    let compatible = templates_match(&destination[position], source)
+        && (schema_key(&destination[position]) == schema_key(source)
+            || same_names(&destination[position], source));
+    let kind_conflict = destination[position].kind != source.kind;
+    if kind_conflict || (!compatible && !state.options.merge_notetypes) {
+        let id = insert_new_model(
+            destination,
+            source,
+            original,
+            used,
+            effective_mtimes,
+            source_blobs,
+            state,
+            false,
+        )?;
+        let _ = mapping.insert(source.id, id);
+        return Ok(());
+    }
+
+    let will_update = should_update(
+        state.options.update_notetypes,
+        effective_mtimes
+            .get(&target_id)
+            .copied()
+            .unwrap_or_default(),
+        model_mtime(source),
+    );
+    let (template_map, committed) = if compatible {
+        if will_update {
+            let mut updated = source.clone();
+            updated.id = target_id;
+            updated.name.clone_from(&destination[position].name);
+            set_original_id(&mut updated, original);
+            (identity_templates(&updated), Some(updated))
         } else {
-            None
-        };
-        if source.kind == NoteKind::Cloze {
-            let _ = state.cloze_models.insert(source.id);
-        }
-        if let Some(position) = position {
-            let target_id = destination[position].id;
-            let _ = mapping.insert(source.id, target_id);
-            let compatible = templates_match(&destination[position], &source)
-                && (schema_key(&destination[position]) == schema_key(&source)
-                    || same_names(&destination[position], &source));
-            let kind_conflict = destination[position].kind != source.kind;
-            if kind_conflict || (!compatible && !state.options.merge_notetypes)
-            {
-                let id = claim_id(state, &mut used, source.id)?;
-                let mut added = source.clone();
-                added.id = id;
-                set_original_id(&mut added, original);
-                if state.unique_names {
-                    added.name = unique_model_name(destination, &added.name);
-                }
-                let _ = ImportCounts::increment(
-                    &mut state.report.notetype_outcomes.new,
-                );
-                let _ = state
-                    .sort_fields
-                    .insert(source.id, usize::from(added.sort_field_index));
-                let _ = state
-                    .source_sort_fields
-                    .insert(source.id, usize::from(source.sort_field_index));
-                let accepted = model_mtime(&source);
-                let _ = effective_mtimes.insert(id, accepted);
-                let _ = state.accepted_mtimes.insert(id, accepted);
-                let _ = state.changed_models.insert(id);
-                destination.push(added);
-                let _ = mapping.insert(source.id, id);
-                record_template_blobs(
-                    state,
-                    source.id,
-                    id,
-                    &identity_templates(&source),
-                    source_blobs,
-                );
-                continue;
+            if !destination[position].templates.is_empty() {
+                let _ = state.restricted_templates.insert(source.id);
             }
-            let will_update = should_update(
-                state.options.update_notetypes,
-                effective_mtimes
-                    .get(&target_id)
-                    .copied()
-                    .unwrap_or_default(),
-                model_mtime(&source),
-            );
-            let (field_map, template_map, sort_index, committed) = if compatible
-            {
-                if will_update {
-                    let mut updated = source.clone();
-                    updated.id = target_id;
-                    updated.name.clone_from(&destination[position].name);
-                    set_original_id(&mut updated, original);
-                    (
-                        identity_fields(&updated),
-                        identity_templates(&updated),
-                        usize::from(updated.sort_field_index),
-                        Some(updated),
-                    )
-                } else {
-                    if !destination[position].templates.is_empty() {
-                        let _ = state.restricted_templates.insert(source.id);
-                    }
-                    (
-                        identity_fields(&destination[position]),
-                        existing_templates(&destination[position], &source),
-                        usize::from(destination[position].sort_field_index),
-                        None,
-                    )
-                }
-            } else {
-                let mut merged = destination[position].clone();
-                let (fields, templates) =
-                    merge_model_ords(&mut merged, &source);
-                if will_update {
-                    let mut updated = merged;
-                    updated.id = target_id;
-                    updated.name.clone_from(&destination[position].name);
-                    set_original_id(&mut updated, original);
-                    (
-                        fields,
-                        templates,
-                        usize::from(updated.sort_field_index),
-                        Some(updated),
-                    )
-                } else {
-                    if !destination[position].templates.is_empty() {
-                        let _ = state.restricted_templates.insert(source.id);
-                    }
-                    (
-                        existing_fields(&destination[position], &source),
-                        existing_templates(&destination[position], &source),
-                        usize::from(destination[position].sort_field_index),
-                        None,
-                    )
-                }
-            };
-            let _ = state.field_maps.insert(source.id, field_map);
-            let _ = state.sort_fields.insert(source.id, sort_index);
-            let _ = state
-                .source_sort_fields
-                .insert(source.id, usize::from(source.sort_field_index));
-            let _ = state.template_maps.insert(source.id, template_map.clone());
-            if let Some(updated) = committed {
-                destination[position] = updated;
-                let _ = state.changed_models.insert(target_id);
-                let accepted = model_mtime(&source);
-                let _ = effective_mtimes.insert(target_id, accepted);
-                let _ = state.accepted_mtimes.insert(target_id, accepted);
-                set_model_mtime(&mut destination[position], accepted);
-                record_template_blobs(
-                    state,
-                    source.id,
-                    target_id,
-                    &template_map,
-                    source_blobs,
-                );
-                let _ = ImportCounts::increment(
-                    &mut state.report.notetype_outcomes.updated,
-                );
-            } else {
-                let _ = ImportCounts::increment(
-                    &mut state.report.notetype_outcomes.duplicate,
-                );
-            }
-            continue;
+            (existing_templates(&destination[position], source), None)
         }
-        if source.kind == NoteKind::Cloze
-            && destination.iter().any(|model| {
-                model.kind == NoteKind::Normal
-                    && model.name.eq_ignore_ascii_case(&source.name)
-            })
-            || source.kind == NoteKind::Normal
-                && destination.iter().any(|model| {
-                    model.kind == NoteKind::Cloze
-                        && model.name.eq_ignore_ascii_case(&source.name)
-                })
-        {
-            let _ = ImportCounts::increment(
-                &mut state.report.notetype_outcomes.conflicting,
-            );
+    } else {
+        let mut merged = destination[position].clone();
+        let (_, templates) = merge_model_ords(&mut merged, source);
+        if will_update {
+            let mut updated = merged;
+            updated.id = target_id;
+            updated.name.clone_from(&destination[position].name);
+            set_original_id(&mut updated, original);
+            (templates, Some(updated))
         } else {
-            let _ = ImportCounts::increment(
-                &mut state.report.notetype_outcomes.new,
-            );
+            if !destination[position].templates.is_empty() {
+                let _ = state.restricted_templates.insert(source.id);
+            }
+            (existing_templates(&destination[position], source), None)
         }
-        let id = claim_id(state, &mut used, source.id)?;
-        let mut added = source.clone();
-        added.id = id;
-        set_original_id(&mut added, original);
-        if state.unique_names {
-            added.name = unique_model_name(destination, &added.name);
-        }
-        let _ = state
-            .sort_fields
-            .insert(source.id, usize::from(added.sort_field_index));
-        let _ = state
-            .source_sort_fields
-            .insert(source.id, usize::from(source.sort_field_index));
-        let accepted = model_mtime(&source);
-        let _ = effective_mtimes.insert(id, accepted);
-        let _ = state.accepted_mtimes.insert(id, accepted);
-        let _ = state.field_maps.insert(source.id, identity_fields(&added));
-        let _ = state
-            .template_maps
-            .insert(source.id, identity_templates(&added));
+    };
+    if let Some(updated) = committed {
+        destination[position] = updated;
+        let _ = state.changed_models.insert(target_id);
+        let accepted = model_mtime(source);
+        let _ = effective_mtimes.insert(target_id, accepted);
+        let _ = state.accepted_mtimes.insert(target_id, accepted);
+        set_model_mtime(&mut destination[position], accepted);
         record_template_blobs(
             state,
             source.id,
-            id,
-            &identity_templates(&source),
+            target_id,
+            &template_map,
             source_blobs,
         );
-        let _ = state.changed_models.insert(id);
-        destination.push(added);
-        let _ = mapping.insert(source.id, id);
+        let _ = ImportCounts::increment(
+            &mut state.report.notetype_outcomes.updated,
+        );
+    } else {
+        let _ = ImportCounts::increment(
+            &mut state.report.notetype_outcomes.duplicate,
+        );
     }
+    Ok(())
+}
+
+fn finalize_model_maps(
+    destination: &[NoteModel],
+    incoming: &[NoteModel],
+    mapping: &BTreeMap<i64, i64>,
+    state: &mut MergeState,
+) {
     let sources: BTreeMap<i64, &NoteModel> =
         incoming.iter().map(|model| (model.id, model)).collect();
-    for (source_id, target_id) in &mapping {
+    for (source_id, target_id) in mapping {
         let Some(source) = sources.get(source_id) else {
             continue;
         };
@@ -1428,6 +1334,70 @@ fn merge_models(
             .template_maps
             .insert(*source_id, final_template_map(target, source));
     }
+}
+
+fn merge_models(
+    destination: &mut Vec<NoteModel>,
+    incoming: &[NoteModel],
+    target_mtimes: &BTreeMap<i64, i64>,
+    deck_map: &BTreeMap<i64, i64>,
+    source_blobs: &SourceBlobs,
+    state: &mut MergeState,
+) -> Result<BTreeMap<i64, i64>, FormatError> {
+    let mut mapping = BTreeMap::new();
+    let mut used: HashSet<i64> =
+        destination.iter().map(|preset| preset.id).collect();
+    let mut effective_mtimes = target_mtimes.clone();
+    for incoming_model in incoming {
+        let mut source = incoming_model.clone();
+        remap_model_decks(&mut source, deck_map);
+        let original = original_id(&source).unwrap_or(source.id);
+        let position = find_model_match(
+            destination,
+            &source,
+            original,
+            state.options.merge_notetypes,
+        );
+        if source.kind == NoteKind::Cloze {
+            let _ = state.cloze_models.insert(source.id);
+        }
+        if let Some(position) = position {
+            merge_matching_model(
+                destination,
+                &source,
+                original,
+                position,
+                &mut mapping,
+                &mut used,
+                &mut effective_mtimes,
+                source_blobs,
+                state,
+            )?;
+        } else {
+            let conflicting = source.kind == NoteKind::Cloze
+                && destination.iter().any(|model| {
+                    model.kind == NoteKind::Normal
+                        && model.name.eq_ignore_ascii_case(&source.name)
+                })
+                || source.kind == NoteKind::Normal
+                    && destination.iter().any(|model| {
+                        model.kind == NoteKind::Cloze
+                            && model.name.eq_ignore_ascii_case(&source.name)
+                    });
+            let id = insert_new_model(
+                destination,
+                &source,
+                original,
+                &mut used,
+                &mut effective_mtimes,
+                source_blobs,
+                state,
+                conflicting,
+            )?;
+            let _ = mapping.insert(source.id, id);
+        }
+    }
+    finalize_model_maps(destination, incoming, &mapping, state);
     Ok(mapping)
 }
 
@@ -1535,32 +1505,6 @@ fn set_original_id(model: &mut NoteModel, id: i64) {
     if let Some(object) = entry.as_object_mut() {
         let _ = object.insert("originalId".to_owned(), json!(id));
         model.raw_json = serde_json::to_string(&entry).ok();
-    }
-}
-
-fn identity_fields(model: &NoteModel) -> FieldMap {
-    FieldMap {
-        positions: (0..model.fields.len())
-            .map(|index| u16::try_from(index).ok())
-            .collect(),
-        len: model.fields.len(),
-    }
-}
-
-fn existing_fields(target: &NoteModel, source: &NoteModel) -> FieldMap {
-    FieldMap {
-        positions: source
-            .fields
-            .iter()
-            .map(|field| {
-                target
-                    .fields
-                    .iter()
-                    .position(|existing| existing.eq_ignore_ascii_case(field))
-                    .and_then(|position| u16::try_from(position).ok())
-            })
-            .collect(),
-        len: target.fields.len(),
     }
 }
 
@@ -2336,6 +2280,12 @@ struct FieldMap {
     positions: Vec<Option<u16>>,
     len: usize,
 }
+
+impl FieldMap {
+    fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
+}
 fn write_normalized_metadata(
     transaction: &Transaction<'_>,
     metadata: &Metadata,
@@ -2353,6 +2303,17 @@ fn write_normalized_metadata(
     transaction
         .execute("UPDATE main.col SET tags = '' WHERE id = 1", [])
         .map_err(db_error("cannot clear legacy tag JSON"))?;
+    write_presets(transaction, metadata, state)?;
+    write_decks(transaction, metadata, state)?;
+    write_models(transaction, metadata, state)?;
+    Ok(())
+}
+
+fn write_presets(
+    transaction: &Transaction<'_>,
+    metadata: &Metadata,
+    state: &MergeState,
+) -> Result<(), FormatError> {
     for preset in &metadata.presets {
         let config = write_preset_config(preset, metadata, state);
         transaction
@@ -2373,6 +2334,14 @@ fn write_normalized_metadata(
             )
             .map_err(db_error("cannot write imported deck preset"))?;
     }
+    Ok(())
+}
+
+fn write_decks(
+    transaction: &Transaction<'_>,
+    metadata: &Metadata,
+    state: &MergeState,
+) -> Result<(), FormatError> {
     for deck in &metadata.decks {
         let (generated_common, generated_kind) =
             ranki_storage::deck_to_proto(deck);
@@ -2400,6 +2369,14 @@ fn write_normalized_metadata(
             )
             .map_err(db_error("cannot write imported deck"))?;
     }
+    Ok(())
+}
+
+fn write_models(
+    transaction: &Transaction<'_>,
+    metadata: &Metadata,
+    state: &MergeState,
+) -> Result<(), FormatError> {
     for model in &metadata.models {
         ranki_storage::insert_model_tables_for_import(
             transaction,
@@ -2435,12 +2412,6 @@ fn write_normalized_metadata(
         }
     }
     Ok(())
-}
-
-impl FieldMap {
-    fn is_empty(&self) -> bool {
-        self.positions.is_empty()
-    }
 }
 
 fn overlay_normal_kind(
@@ -2490,32 +2461,45 @@ fn set_proto_bytes(
 }
 
 fn remove_proto_field(bytes: &[u8], wanted: u32) -> Option<Vec<u8>> {
+    retain_proto_fields(bytes, |field| field != wanted)
+}
+
+fn skip_proto_field(
+    bytes: &[u8],
+    position: &mut usize,
+    tag: u64,
+) -> Option<u64> {
+    match tag & 7 {
+        0 => {
+            let _ = read_varint(bytes, position)?;
+        }
+        1 => *position = position.checked_add(8)?,
+        2 => {
+            let size = usize::try_from(read_varint(bytes, position)?).ok()?;
+            *position = position.checked_add(size)?;
+        }
+        5 => *position = position.checked_add(4)?,
+        _ => return None,
+    }
+    if *position > bytes.len() {
+        return None;
+    }
+    Some(tag >> 3)
+}
+
+fn retain_proto_fields(
+    bytes: &[u8],
+    keep: impl Fn(u32) -> bool,
+) -> Option<Vec<u8>> {
     let mut result = Vec::new();
     let mut position = 0;
     while position < bytes.len() {
         let start = position;
         let tag = read_varint(bytes, &mut position)?;
-        let field = u32::try_from(tag >> 3).ok()?;
-        let end = match tag & 7 {
-            0 => {
-                let _ = read_varint(bytes, &mut position)?;
-                position
-            }
-            1 => position.checked_add(8)?,
-            2 => {
-                let size =
-                    usize::try_from(read_varint(bytes, &mut position)?).ok()?;
-                position.checked_add(size)?
-            }
-            5 => position.checked_add(4)?,
-            _ => return None,
-        };
-        position = end;
-        if position > bytes.len() {
-            return None;
-        }
-        if field != wanted {
-            result.extend_from_slice(bytes.get(start..end)?);
+        let field =
+            u32::try_from(skip_proto_field(bytes, &mut position, tag)?).ok()?;
+        if keep(field) {
+            result.extend_from_slice(bytes.get(start..position)?);
         }
     }
     Some(result)
@@ -2546,69 +2530,21 @@ fn filter_proto_fields(
     bytes: &[u8],
     keep: impl Fn(u32) -> bool,
 ) -> Option<Vec<u8>> {
-    let mut result = Vec::new();
-    let mut position = 0;
-    while position < bytes.len() {
-        let start = position;
-        let tag = read_varint(bytes, &mut position)?;
-        let field = u32::try_from(tag >> 3).ok()?;
-        let end = match tag & 7 {
-            0 => {
-                let _ = read_varint(bytes, &mut position)?;
-                position
-            }
-            1 => position.checked_add(8)?,
-            2 => {
-                let size =
-                    usize::try_from(read_varint(bytes, &mut position)?).ok()?;
-                position.checked_add(size)?
-            }
-            5 => position.checked_add(4)?,
-            _ => return None,
-        };
-        position = end;
-        if position > bytes.len() {
-            return None;
-        }
-        if keep(field) {
-            result.extend_from_slice(bytes.get(start..position)?);
-        }
-    }
-    Some(result)
+    retain_proto_fields(bytes, keep)
 }
 
 fn read_proto_bytes(bytes: &[u8], field: u32) -> Option<Vec<u8>> {
     let mut position = 0;
     while position < bytes.len() {
         let tag = read_varint(bytes, &mut position)?;
-        let wanted = u64::from(field);
-        match (tag >> 3, tag & 7) {
-            (field_id, 2) if field_id == wanted => {
-                let length =
-                    usize::try_from(read_varint(bytes, &mut position)?).ok()?;
-                return bytes
-                    .get(position..position.checked_add(length)?)
-                    .map(<[u8]>::to_vec);
-            }
-            (_, 2) => {
-                let length =
-                    usize::try_from(read_varint(bytes, &mut position)?).ok()?;
-                position = position.checked_add(length)?;
-            }
-            (_, 0) => {
-                let _ = read_varint(bytes, &mut position)?;
-            }
-            (_, 1) => {
-                position = position.checked_add(8)?;
-            }
-            (_, 5) => {
-                position = position.checked_add(4)?;
-            }
-            _ => return None,
+        if (tag >> 3, tag & 7) == (u64::from(field), 2) {
+            let length =
+                usize::try_from(read_varint(bytes, &mut position)?).ok()?;
+            return bytes
+                .get(position..position.checked_add(length)?)
+                .map(<[u8]>::to_vec);
         }
-        if position > bytes.len() {
-            return None;
-        }
+        let _ = skip_proto_field(bytes, &mut position, tag)?;
     }
     None
 }
@@ -2622,8 +2558,7 @@ fn replace_proto_bytes(
     while position < bytes.len() {
         let start = position;
         let tag = read_varint(bytes, &mut position)?;
-        let wanted = u64::from(field);
-        if (tag >> 3, tag & 7) == (wanted, 2) {
+        if (tag >> 3, tag & 7) == (u64::from(field), 2) {
             let length =
                 usize::try_from(read_varint(bytes, &mut position)?).ok()?;
             position = position.checked_add(length)?;
@@ -2636,26 +2571,7 @@ fn replace_proto_bytes(
             result.extend_from_slice(bytes.get(position..)?);
             return Some(result);
         }
-        match tag & 7 {
-            2 => {
-                let length =
-                    usize::try_from(read_varint(bytes, &mut position)?).ok()?;
-                position = position.checked_add(length)?;
-            }
-            0 => {
-                let _ = read_varint(bytes, &mut position)?;
-            }
-            1 => {
-                position = position.checked_add(8)?;
-            }
-            5 => {
-                position = position.checked_add(4)?;
-            }
-            _ => return None,
-        }
-        if position > bytes.len() {
-            return None;
-        }
+        let _ = skip_proto_field(bytes, &mut position, tag)?;
     }
     None
 }
@@ -2664,31 +2580,11 @@ fn read_proto_varint(bytes: &[u8], wanted: u32) -> Option<i64> {
     let mut position = 0;
     while position < bytes.len() {
         let tag = read_varint(bytes, &mut position)?;
-        let field = tag >> 3;
-        let wire = tag & 7;
-        match wire {
-            0 => {
-                let value = read_varint(bytes, &mut position)?;
-                if field == u64::from(wanted) {
-                    return i64::try_from(value).ok();
-                }
-            }
-            1 => {
-                position = position.checked_add(8)?;
-            }
-            2 => {
-                let length =
-                    usize::try_from(read_varint(bytes, &mut position)?).ok()?;
-                position = position.checked_add(length)?;
-            }
-            5 => {
-                position = position.checked_add(4)?;
-            }
-            _ => return None,
+        if (tag >> 3, tag & 7) == (u64::from(wanted), 0) {
+            let value = read_varint(bytes, &mut position)?;
+            return i64::try_from(value).ok();
         }
-        if position > bytes.len() {
-            return None;
-        }
+        let _ = skip_proto_field(bytes, &mut position, tag)?;
     }
     None
 }
@@ -2701,37 +2597,17 @@ fn replace_proto_varint(
     let mut position = 0;
     while position < bytes.len() {
         let tag = read_varint(bytes, &mut position)?;
-        let field = tag >> 3;
-        let wire = tag & 7;
         let start = position;
-        match wire {
-            0 => {
-                let _ = read_varint(bytes, &mut position)?;
-                if field == u64::from(wanted) {
-                    let mut replacement = Vec::new();
-                    append_varint(&mut replacement, u64::try_from(value).ok()?);
-                    let mut result = bytes.get(..start)?.to_vec();
-                    result.extend(replacement);
-                    result.extend_from_slice(bytes.get(position..)?);
-                    return Some(result);
-                }
-            }
-            1 => {
-                position = position.checked_add(8)?;
-            }
-            2 => {
-                let length =
-                    usize::try_from(read_varint(bytes, &mut position)?).ok()?;
-                position = position.checked_add(length)?;
-            }
-            5 => {
-                position = position.checked_add(4)?;
-            }
-            _ => return None,
+        if (tag >> 3, tag & 7) == (u64::from(wanted), 0) {
+            let _ = read_varint(bytes, &mut position)?;
+            let mut replacement = Vec::new();
+            append_varint(&mut replacement, u64::try_from(value).ok()?);
+            let mut result = bytes.get(..start)?.to_vec();
+            result.extend(replacement);
+            result.extend_from_slice(bytes.get(position..)?);
+            return Some(result);
         }
-        if position > bytes.len() {
-            return None;
-        }
+        let _ = skip_proto_field(bytes, &mut position, tag)?;
     }
     None
 }

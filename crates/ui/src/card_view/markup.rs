@@ -168,7 +168,7 @@ fn next_block_marker(input: &str, cursor: usize) -> Option<(usize, bool)> {
         let fence = tail.find("```").map(|at| (at, 0u8, ""));
         let pre = tail.find("<pre").map(|at| (at, 1, ""));
         let tick = tail.find('`').map(|at| (at, 2, ""));
-        let hidden = hidden_at(tail).map(|(at, tag)| (at, 3, tag));
+        let hidden = hidden_at(tail).map(|(at, _, closing)| (at, 3, closing));
         let code_tag = tail.find("<code").map(|at| (at, 4, ""));
         let (at, kind, marker) = [fence, pre, tick, hidden, code_tag]
             .into_iter()
@@ -201,7 +201,7 @@ fn next_block_marker(input: &str, cursor: usize) -> Option<(usize, bool)> {
                 }
             }
             _ => {
-                let closing = hidden_closing(marker)?;
+                let closing = marker;
                 if let Some(end) =
                     tail.get(at..).and_then(|hidden| hidden.find(closing))
                 {
@@ -218,11 +218,25 @@ fn next_block_marker(input: &str, cursor: usize) -> Option<(usize, bool)> {
     None
 }
 
-fn hidden_at(rest: &str) -> Option<(usize, &'static str)> {
-    ["<script", "<style", "<button"]
+const HIDDEN_TAGS: [(&str, &str); 3] = [
+    ("<script", "</script>"),
+    ("<style", "</style>"),
+    ("<button", "</button>"),
+];
+
+fn hidden_at(rest: &str) -> Option<(usize, &'static str, &'static str)> {
+    HIDDEN_TAGS
         .into_iter()
-        .filter_map(|tag| rest.find(tag).map(|at| (at, tag)))
-        .min_by_key(|(at, _)| *at)
+        .filter_map(|(opening, closing)| {
+            rest.find(opening).map(|at| (at, opening, closing))
+        })
+        .min_by_key(|(at, _, _)| *at)
+}
+
+fn hidden_closing_at_start(rest: &str) -> Option<&'static str> {
+    HIDDEN_TAGS.iter().find_map(|(opening, closing)| {
+        rest.starts_with(opening).then_some(*closing)
+    })
 }
 
 fn earliest(
@@ -247,12 +261,11 @@ fn flush_text(blocks: &mut Vec<CardBlock>, text: &str) {
         let tag = rest.find("<code").map(|at| (at, false));
         let tick = rest.find('`').map(|at| (at, true));
         let code = earliest(tag, tick);
-        if let Some((at, marker)) = hidden
+        if let Some((at, _, closing)) = hidden
             && code.is_none_or(|(code_at, _)| at <= code_at)
         {
             plain.push_str(rest.get(..at).unwrap_or(""));
             let tail = rest.get(at..).unwrap_or("");
-            let closing = hidden_closing(marker).unwrap_or("");
             if let Some(end) = tail.find(closing) {
                 cursor = cursor
                     .saturating_add(at)
@@ -305,18 +318,6 @@ fn flush_text(blocks: &mut Vec<CardBlock>, text: &str) {
     push_spans(&mut lines, &plain, TextSpanKind::Plain);
     if !lines.is_empty() {
         blocks.push(CardBlock::Text(lines));
-    }
-}
-
-fn hidden_closing(rest: &str) -> Option<&'static str> {
-    if rest.starts_with("<script") {
-        Some("</script>")
-    } else if rest.starts_with("<style") {
-        Some("</style>")
-    } else if rest.starts_with("<button") {
-        Some("</button>")
-    } else {
-        None
     }
 }
 
@@ -1422,25 +1423,10 @@ pub(super) fn styled_text(input: &str) -> Vec<TextRun> {
     let mut stack = Vec::new();
     let mut cursor = 0usize;
     while let Some(rest) = input.get(cursor..) {
-        if rest.starts_with("<script") || rest.starts_with("<style") {
-            let closing = if rest.starts_with("<script") {
-                "</script>"
-            } else {
-                "</style>"
-            };
+        if let Some(closing) = hidden_closing_at_start(rest) {
             if let Some(end) = rest.find(closing) {
                 cursor =
                     cursor.saturating_add(end).saturating_add(closing.len());
-            } else {
-                break;
-            }
-            continue;
-        }
-        if rest.starts_with("<button") {
-            if let Some(end) = rest.find("</button>") {
-                cursor = cursor
-                    .saturating_add(end)
-                    .saturating_add("</button>".len());
             } else {
                 break;
             }

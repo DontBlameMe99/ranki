@@ -193,6 +193,25 @@ fn forgetting_factor(decay: f64) -> f64 {
     (-0.9_f64.ln() / decay).exp() - 1.0
 }
 
+fn initial_stability(weights: &[f32], rating: Rating) -> f64 {
+    let index = stability_index(rating);
+    f64::from(weights.get(index).copied().unwrap_or(0.001)).max(STABILITY_MIN)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "clamped retrieval takes the cached factor and decay"
+)]
+fn clamped_retrievability(
+    item: &TrainingItem,
+    weights: &[f32],
+    factor: f64,
+    decay: f64,
+) -> f64 {
+    retrievability(item, weights, factor, decay)
+        .clamp(PROBABILITY_EPS, 1.0 - PROBABILITY_EPS)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "the cached factor and decay drive every retrievability call"
@@ -203,9 +222,7 @@ fn retrievability(
     factor: f64,
     decay: f64,
 ) -> f64 {
-    let index = stability_index(item.initial_rating);
-    let stability = f64::from(weights.get(index).copied().unwrap_or(0.001))
-        .max(STABILITY_MIN);
+    let stability = initial_stability(weights, item.initial_rating);
     (1.0 + factor * f64::from(item.elapsed_days) / stability).powf(-decay)
 }
 
@@ -225,8 +242,7 @@ fn log_loss(
 ) -> f64 {
     let mut total = 0.0;
     for item in items {
-        let predicted = retrievability(item, weights, factor, decay)
-            .clamp(PROBABILITY_EPS, 1.0 - PROBABILITY_EPS);
+        let predicted = clamped_retrievability(item, weights, factor, decay);
         let actual = observed(item.rating);
         total -=
             actual * predicted.ln() + (1.0 - actual) * (1.0 - predicted).ln();
@@ -247,10 +263,8 @@ fn batch_gradient(
     let mut gradient = [0.0_f64; 4];
     for item in items {
         let index = stability_index(item.initial_rating);
-        let stability = f64::from(weights.get(index).copied().unwrap_or(0.001))
-            .max(STABILITY_MIN);
-        let predicted = retrievability(item, weights, factor, decay)
-            .clamp(PROBABILITY_EPS, 1.0 - PROBABILITY_EPS);
+        let stability = initial_stability(weights, item.initial_rating);
+        let predicted = clamped_retrievability(item, weights, factor, decay);
         let actual = observed(item.rating);
         let ratio = factor * f64::from(item.elapsed_days) / stability;
         let loss_slope =

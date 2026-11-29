@@ -251,11 +251,11 @@ fn varint_field(bytes: &mut Vec<u8>, field: u32, value: u64) {
     append_varint(bytes, value);
 }
 
-fn string_field(bytes: &mut Vec<u8>, field: u32, value: &str) {
+fn bytes_field(bytes: &mut Vec<u8>, field: u32, value: &[u8]) {
     let tag = u64::from(field).checked_shl(3).unwrap_or(0) | 2;
     append_varint(bytes, tag);
     append_varint(bytes, u64::try_from(value.len()).unwrap_or(0));
-    bytes.extend_from_slice(value.as_bytes());
+    bytes.extend_from_slice(value);
 }
 
 pub(crate) fn append_varint(bytes: &mut Vec<u8>, mut value: u64) {
@@ -509,33 +509,8 @@ fn skip_whitespace(bytes: &[u8], index: &mut usize) {
 
 /// Reads a length-delimited protobuf field from Anki 25's `config` blobs.
 pub fn protobuf_string(bytes: &[u8], wanted: u32) -> Option<String> {
-    let wanted_field = u64::from(wanted);
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        let tag = read_varint(bytes, &mut pos)?;
-        let field = tag >> 3;
-        match (tag & 7, field == wanted_field) {
-            (2, true) => {
-                let length =
-                    usize::try_from(read_varint(bytes, &mut pos)?).ok()?;
-                let end = pos.checked_add(length)?;
-                let slice = bytes.get(pos..end)?;
-                return String::from_utf8(slice.to_vec()).ok();
-            }
-            (2, false) => {
-                let length =
-                    usize::try_from(read_varint(bytes, &mut pos)?).ok()?;
-                pos = pos.checked_add(length)?;
-            }
-            (0, _) => {
-                read_varint(bytes, &mut pos)?;
-            }
-            (1, _) => pos = pos.checked_add(8)?,
-            (5, _) => pos = pos.checked_add(4)?,
-            _ => return None,
-        }
-    }
-    None
+    protobuf_bytes(bytes, wanted)
+        .and_then(|value| String::from_utf8(value).ok())
 }
 /// Reads a varint field from an Anki protobuf config blob.
 ///
@@ -970,10 +945,7 @@ pub(crate) fn put_varint(bytes: &mut Vec<u8>, field: u32, value: u64) {
 
 /// Writes a protobuf length-delimited field.
 pub(crate) fn put_bytes(bytes: &mut Vec<u8>, field: u32, value: &[u8]) {
-    string_field(bytes, field, "");
-    bytes.truncate(bytes.len().saturating_sub(1));
-    append_varint(bytes, u64::try_from(value.len()).unwrap_or(0));
-    bytes.extend_from_slice(value);
+    bytes_field(bytes, field, value);
 }
 
 /// Writes a protobuf fixed32 field, used for floats.

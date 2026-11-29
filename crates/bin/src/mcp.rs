@@ -114,6 +114,10 @@ fn require_confirm(confirm: bool) -> Result<(), ToolError> {
     Ok(())
 }
 
+fn now_or_default(now_secs: Option<i64>) -> CliResult<i64> {
+    now_secs.map_or_else(crate::now_secs, Ok)
+}
+
 fn validate_limit(limit: usize) -> Result<usize, ErrorData> {
     if limit == 0 || limit > MAX_DUE_LIMIT {
         return Err(invalid("limit must be between 1 and 200"));
@@ -1008,10 +1012,7 @@ impl RankiMcp {
     ) -> Result<Json<DueCards>, ToolError> {
         let limit = validate_limit(input.limit)?;
         let offset = validate_due_offset(input.offset)?;
-        let now = match input.now_secs {
-            Some(value) => value,
-            None => crate::now_secs()?,
-        };
+        let now = now_or_default(input.now_secs)?;
         let store = self.store()?;
         if let Some(id) = input.deck_id {
             validate_deck_id(&store, id)?;
@@ -1296,33 +1297,23 @@ impl RankiMcp {
         let answer_ms = u32::try_from(input.elapsed_ms).map_err(|_| {
             invalid(format!("elapsed_ms must be at most {MAX_ELAPSED_MS}"))
         })?;
-        let now = match input.now_secs {
-            Some(value) => value,
-            None => crate::now_secs()?,
-        };
+        let now = now_or_default(input.now_secs)?;
         let mut store = self.store()?;
-        let card = store.card(input.card_id)?.ok_or_else(|| {
-            ToolError::from(ranki_model::StoreError::NotFound(format!(
+        if store.card(input.card_id)?.is_none() {
+            return Err(ranki_model::StoreError::NotFound(format!(
                 "card {}",
                 input.card_id
-            )))
-        })?;
-        let timing = store.timing(now)?;
-        let last_review_secs = store.last_review_secs(input.card_id)?;
-        let scheduler =
-            ranki_core::scheduler_for_card(&self.scheduler, &*store, &card);
-        let decision = scheduler
-            .schedule_timed(
-                &card,
-                Rating::from(input.rating),
-                &timing,
-                last_review_secs,
-                answer_ms,
-            )
-            .ok_or_else(|| {
-                ToolError::call(format!("card {} is not due", input.card_id))
-            })?;
-        store.apply_review(&decision)?;
+            ))
+            .into());
+        }
+        let decision = crate::answer_card(
+            &mut *store,
+            input.card_id,
+            Rating::from(input.rating),
+            now,
+            &self.scheduler,
+            answer_ms,
+        )?;
         Ok(Json(ReviewResult {
             card: card_view(&decision.card),
             revlog: revlog_view(&decision.revlog),
@@ -1344,10 +1335,7 @@ impl RankiMcp {
         &self,
         Parameters(input): Parameters<StatsInput>,
     ) -> Result<Json<StatsResult>, ToolError> {
-        let now = match input.now_secs {
-            Some(value) => value,
-            None => crate::now_secs()?,
-        };
+        let now = now_or_default(input.now_secs)?;
         let store = self.store()?;
         if let Some(id) = input.deck_id {
             validate_deck_id(&store, id)?;

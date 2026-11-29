@@ -362,6 +362,7 @@ impl<T: SyncTransport> SyncClient<T> {
         if server_usn <= 0 {
             return Ok(());
         }
+
         let empty = self.media_dir_is_empty();
         let matching = server_usn == self.state.last_media_usn;
         if matching && !self.state.media_refill_needed && !empty {
@@ -373,20 +374,9 @@ impl<T: SyncTransport> SyncClient<T> {
         }
         fs::create_dir_all(&self.media_dir)?;
 
-        let start_usn = if empty
-            || self.state.media_refill_needed
-            || self.state.media_scan_usn > server_usn
-        {
-            0
-        } else {
-            self.state.media_scan_usn
-        };
+        let start_usn = self.media_start_usn(server_usn, empty);
         if start_usn == server_usn {
-            self.state.last_media_usn = server_usn;
-            self.state.media_scan_usn = server_usn;
-            self.state.media_refill_needed = false;
-            self.state.save(&self.state_path)?;
-            return Ok(());
+            return self.finish_media_refresh(server_usn);
         }
         if start_usn == 0 {
             self.state.media_scan_usn = 0;
@@ -394,6 +384,22 @@ impl<T: SyncTransport> SyncClient<T> {
             self.state.save(&self.state_path)?;
         }
 
+        self.refresh_media(start_usn, server_usn)?;
+        self.finish_media_refresh(server_usn)
+    }
+
+    const fn media_start_usn(&self, server_usn: i32, empty: bool) -> i32 {
+        if empty
+            || self.state.media_refill_needed
+            || self.state.media_scan_usn > server_usn
+        {
+            0
+        } else {
+            self.state.media_scan_usn
+        }
+    }
+
+    fn refresh_media(&mut self, start_usn: i32, server_usn: i32) -> Result<()> {
         let missing = self.missing_media(start_usn, server_usn)?;
         let mut plan = DownloadPlan::new(&missing)?;
         self.report_media(MediaProgress {
@@ -410,11 +416,14 @@ impl<T: SyncTransport> SyncClient<T> {
         } else {
             self.download_media_sequential(&mut plan, &mut next_group)?;
         }
+        Ok(())
+    }
+
+    fn finish_media_refresh(&mut self, server_usn: i32) -> Result<()> {
         self.state.last_media_usn = server_usn;
         self.state.media_scan_usn = server_usn;
         self.state.media_refill_needed = false;
-        self.state.save(&self.state_path)?;
-        Ok(())
+        self.state.save(&self.state_path)
     }
 
     fn download_media_sequential(

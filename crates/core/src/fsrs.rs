@@ -14,8 +14,8 @@ use crate::shared::{
     FuzzInput, ReviewContext, ReviewOutcome, StepConfig, as_f32, as_i32,
     as_u32, f32_from_f64, finish, fuzz_interval, is_schedulable,
     learning_placement, minimum_review_fuzz_interval, positive_factor,
-    preview_interval, remaining_steps, review_kind, step_delay_seconds,
-    step_outcome, unchanged,
+    preview_interval, review_kind, step_delay_seconds, step_outcome,
+    step_position, stored_last_review_secs, unchanged,
 };
 
 /// Anki's default FSRS-6 parameters (21 weights, positive `w20` decay).
@@ -38,6 +38,9 @@ const S_MIN: f32 = 0.001;
 const S_MAX: f32 = 36_500.0;
 const D_MIN: f32 = 1.0;
 const D_MAX: f32 = 10.0;
+
+pub const RATINGS: [Rating; 4] =
+    [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy];
 
 /// FSRS weights with the decay Anki derives from `w20`.
 #[derive(Clone, Debug, PartialEq)]
@@ -419,12 +422,11 @@ impl FsrsScheduler {
             .unwrap_or(u32::MAX);
         let previous =
             u32::try_from(ctx.card.interval.max(0)).unwrap_or(u32::MAX);
-        let ratings = [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy];
         let mut intervals = [0_i32; 4];
         let mut memory = initial_memory(&self.params, ctx.rating);
         let mut previous_interval = 0_i32;
         for (index, slot) in intervals.iter_mut().take(needed).enumerate() {
-            let rating = ratings.get(index).copied().unwrap_or(ctx.rating);
+            let rating = RATINGS.get(index).copied().unwrap_or(ctx.rating);
             memory = current.map_or_else(
                 || initial_memory(&self.params, rating),
                 |memory| update_memory(&self.params, memory, elapsed, rating),
@@ -467,11 +469,8 @@ impl FsrsScheduler {
         card_data: CardData,
     ) -> Prepared {
         let needed = Self::rating_count(ctx.rating);
-        let elapsed = card_data.elapsed_days(
-            ctx.card.modified,
-            ctx.last_review_secs,
-            ctx.timing,
-        );
+        let elapsed =
+            CardData::elapsed_days(ctx.card, ctx.last_review_secs, ctx.timing);
         let CardData {
             object,
             memory: current,
@@ -692,21 +691,19 @@ impl FsrsScheduler {
         if !is_schedulable(card) {
             return [card.interval; 4];
         }
-        let ratings = [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy];
         let card_data = CardData::parse(&card.data);
-        let elapsed =
-            card_data.elapsed_days(card.modified, last_review_secs, *timing);
+        let elapsed = CardData::elapsed_days(card, last_review_secs, *timing);
         let ctx =
             self.context(card, Rating::Again, timing, last_review_secs, 0);
         let (intervals, _) = self.button_intervals(
             &ctx,
             card_data.memory,
             elapsed,
-            ratings.len(),
+            RATINGS.len(),
         );
         let mut previews = [0_i32; 4];
         for ((preview, rating), interval) in
-            previews.iter_mut().zip(ratings).zip(intervals)
+            previews.iter_mut().zip(RATINGS).zip(intervals)
         {
             let ctx = self.context(card, rating, timing, last_review_secs, 0);
             let graduation = if ctx.card.card_type == CardType::Relearning
@@ -752,7 +749,7 @@ fn step_preview_interval(
     let remaining = if ctx.card.card_type == CardType::New {
         total
     } else {
-        remaining_steps(ctx.card.left, total).max(1)
+        step_position(ctx.card.left, total)
     };
     step_delay_seconds(steps, remaining, ctx.rating)
         .map_or(graduation, |seconds| learning_placement(ctx, seconds, 0).2)
@@ -778,17 +775,13 @@ impl CardData {
     }
 
     fn elapsed_days(
-        &self,
-        modified: i64,
+        card: &Card,
         last_review_secs: Option<i64>,
         timing: Timing,
     ) -> u32 {
-        let last = self
-            .object
-            .get("lrt")
-            .and_then(Value::as_i64)
+        let last = stored_last_review_secs(card)
             .or(last_review_secs)
-            .unwrap_or(modified);
+            .unwrap_or(card.modified);
         timing.elapsed_days_since(last)
     }
 }

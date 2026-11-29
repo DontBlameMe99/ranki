@@ -461,16 +461,8 @@ fn run(cli: Cli) -> CliResult<()> {
 
 /// CLI entry point with an injectable sync transport. Tests never reach HTTP.
 #[expect(
-    clippy::too_many_lines,
     clippy::too_many_arguments,
-    reason = "CLI dispatch maps each subcommand once and takes injected test seams"
-)]
-#[cfg_attr(
-    feature = "desktop",
-    expect(
-        clippy::excessive_nesting,
-        reason = "GUI dispatch adds one more nested branch"
-    )
+    reason = "CLI entry point takes injected test seams"
 )]
 fn run_with_sync(
     cli: Cli,
@@ -478,6 +470,38 @@ fn run_with_sync(
     transport: &mut dyn SyncTransport,
     paths: ranki_model::DataPaths,
 ) -> CliResult<()> {
+    let (command, mut run) = setup_sync_run(cli, config, transport, paths)?;
+    let result = dispatch_command(command, &mut run, config, transport);
+    finish_sync_run(run, transport, result)
+}
+
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "startup and shutdown flags are independent inputs"
+)]
+struct SyncRun {
+    settings: config::Settings,
+    final_settings: config::Settings,
+    auth: Option<sync::SyncAuth>,
+    startup_sync: Option<SyncOutcome>,
+    startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
+    shutdown_allowed: bool,
+    #[cfg(feature = "desktop")]
+    defer_startup_sync: bool,
+    restore_command: bool,
+    warn_shutdown_sync: bool,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "CLI setup takes the injected transport, config, and paths"
+)]
+fn setup_sync_run(
+    cli: Cli,
+    config: &mut config::Config,
+    transport: &mut dyn SyncTransport,
+    paths: ranki_model::DataPaths,
+) -> CliResult<(Command, SyncRun)> {
     if matches!(
         &cli.command,
         Some(
@@ -496,15 +520,12 @@ fn run_with_sync(
         )));
     }
     let settings = config::resolve_settings(&cli, config, paths);
-    let manual_sync = matches!(cli.command, Some(Command::Sync { .. }));
+    let manual_sync = matches!(&cli.command, Some(Command::Sync { .. }));
     let (auth, auto_sync_enabled) =
         sync::startup_credentials(&settings, manual_sync);
     let auto_sync =
         auto_sync_enabled && automatic_sync_allowed(cli.command.as_ref());
 
-    let scheduler = ranki_core::from_settings(&settings);
-    let collection_path = settings.paths.collection.as_path();
-    let media_dir = settings.paths.media_dir.as_path();
     #[cfg(feature = "desktop")]
     let command = cli.command.unwrap_or(Command::Gui {
         rune_args: Vec::new(),
@@ -519,7 +540,7 @@ fn run_with_sync(
     let defer_startup_sync = false;
 
     let startup_sync_result = Arc::new(Mutex::new(None::<SyncOutcome>));
-    let (mut startup_sync, startup_auth_failed) =
+    let (startup_sync, startup_auth_failed) =
         if should_startup_sync(auto_sync, defer_startup_sync) {
             sync_once_and_warn(transport, &settings, auth.as_ref(), true)
         } else {
@@ -534,30 +555,73 @@ fn run_with_sync(
     if startup_sync.is_some() {
         maybe_optimize(config, &settings);
     }
-    #[cfg(feature = "desktop")]
-    let mut final_settings = settings.clone();
-    #[cfg(not(feature = "desktop"))]
     let final_settings = settings.clone();
     #[cfg(feature = "desktop")]
     let warn_shutdown_sync = !matches!(&command, Command::Gui { .. });
     #[cfg(not(feature = "desktop"))]
     let warn_shutdown_sync = true;
     let restore_command = matches!(&command, Command::Import { package, .. } if is_colpkg(package));
-    let result = match command {
-        Command::Mcp => mcp::serve(&settings.paths, scheduler),
+
+    Ok((
+        command,
+        SyncRun {
+            settings,
+            final_settings,
+            auth,
+            startup_sync,
+            startup_sync_result,
+            shutdown_allowed,
+            #[cfg(feature = "desktop")]
+            defer_startup_sync,
+            restore_command,
+            warn_shutdown_sync,
+        },
+    ))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "dispatch maps each subcommand once and takes injected seams"
+)]
+#[cfg_attr(
+    feature = "desktop",
+    expect(
+        clippy::excessive_nesting,
+        reason = "GUI dispatch adds one more nested branch"
+    )
+)]
+#[cfg_attr(
+    not(feature = "desktop"),
+    expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "only the GUI branch updates the final settings"
+    )
+)]
+fn dispatch_command(
+    command: Command,
+    run: &mut SyncRun,
+    config: &mut config::Config,
+    transport: &mut dyn SyncTransport,
+) -> CliResult<()> {
+    let scheduler = ranki_core::from_settings(&run.settings);
+    let collection_path = run.settings.paths.collection.as_path();
+    let media_dir = run.settings.paths.media_dir.as_path();
+    match command {
+        Command::Mcp => mcp::serve(&run.settings.paths, scheduler),
         #[cfg(feature = "desktop")]
         Command::Gui { rune_args } => {
             // Rune reads its flags from the process argv; clap only absorbs them.
             drop(rune_args);
             match open_gui(
-                &settings,
+                &run.settings,
                 config,
-                defer_startup_sync,
-                &startup_sync_result,
+                run.defer_startup_sync,
+                &run.startup_sync_result,
             ) {
                 Ok(ui_settings) => {
                     if let Some(settings_from_ui) = ui_settings {
-                        final_settings = settings_from_ui;
+                        run.final_settings = settings_from_ui;
                     }
                     Ok(())
                 }
@@ -576,7 +640,7 @@ fn run_with_sync(
                 restore_package(
                     collection_path,
                     media_dir,
-                    &settings.paths.sync_state,
+                    &run.settings.paths.sync_state,
                     &package,
                 )
             } else {
@@ -590,7 +654,7 @@ fn run_with_sync(
                 import_package(collection_path, media_dir, &package, options)
             };
             if result.is_ok() {
-                maybe_optimize(config, &settings);
+                maybe_optimize(config, &run.settings);
             }
             result
         }
@@ -656,12 +720,12 @@ fn run_with_sync(
             };
             let result = sync::manual_sync(
                 sync::TransportRef(transport),
-                &settings,
-                auth.as_ref(),
+                &run.settings,
+                run.auth.as_ref(),
                 mode,
             );
             if result.is_ok() && mode != sync::SyncMode::Status {
-                maybe_optimize(config, &settings);
+                maybe_optimize(config, &run.settings);
             }
             result
                 .map(|text| println!("{text}"))
@@ -683,30 +747,37 @@ fn run_with_sync(
             let mut collection = open_or_create(collection_path)?;
             run_store_command(&mut collection, command, &scheduler, media_dir)
         }
-    };
-    if let Ok(guard) = startup_sync_result.lock()
+    }
+}
+
+fn finish_sync_run(
+    mut run: SyncRun,
+    transport: &mut dyn SyncTransport,
+    result: CliResult<()>,
+) -> CliResult<()> {
+    if let Ok(guard) = run.startup_sync_result.lock()
         && guard.is_some()
     {
-        startup_sync.clone_from(&guard);
+        run.startup_sync.clone_from(&guard);
     }
-    let (shutdown_auth, shutdown_sync) = if shutdown_allowed
-        && !restore_command
-        && final_settings.sync.enabled
-        && final_settings.sync.auto
+    let (shutdown_auth, shutdown_sync) = if run.shutdown_allowed
+        && !run.restore_command
+        && run.final_settings.sync.enabled
+        && run.final_settings.sync.auto
     {
-        sync::startup_credentials(&final_settings, false)
+        sync::startup_credentials(&run.final_settings, false)
     } else {
         (None, false)
     };
-    let startup_settled = startup_sync.as_ref().is_some_and(|outcome| {
+    let startup_settled = run.startup_sync.as_ref().is_some_and(|outcome| {
         !matches!(outcome, SyncOutcome::RetryLater { .. })
     });
     if shutdown_sync && startup_settled {
         let _ = sync_once_and_warn(
             transport,
-            &final_settings,
+            &run.final_settings,
             shutdown_auth.as_ref(),
-            warn_shutdown_sync,
+            run.warn_shutdown_sync,
         );
     }
     result
@@ -780,8 +851,7 @@ fn maybe_optimize(config: &mut config::Config, settings: &config::Settings) {
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "store dispatch maps each subcommand once and takes injected test seams"
+    reason = "store dispatch takes injected test seams"
 )]
 fn run_store_command(
     collection: &mut Collection,
@@ -810,30 +880,7 @@ fn run_store_command(
             fields,
             tags,
         } => {
-            let model_id = resolve_model(collection, &model)?;
-            let deck_id = resolve_deck(collection, &deck)?;
-            let model = collection
-                .models()?
-                .into_iter()
-                .find(|entry| entry.id == model_id)
-                .ok_or_else(|| {
-                    CliError::Message(format!("model not found: {model_id}"))
-                })?;
-            if fields.len() != model.fields.len() {
-                return Err(CliError::Message(format!(
-                    "{} fields for {}; expected {} in order: {}",
-                    fields.len(),
-                    model.name,
-                    model.fields.len(),
-                    model.fields.join(", ")
-                )));
-            }
-            let note = NewNote {
-                model_id,
-                deck_id,
-                fields,
-                tags,
-            };
+            let note = build_note(collection, &model, &deck, fields, tags)?;
             for id in collection.add_note(&note)? {
                 println!("{id}");
             }
@@ -892,6 +939,43 @@ fn run_store_command(
         | Command::Sync { .. }
         | Command::Mcp => Ok(()),
     }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "note construction takes the model, deck, fields, and tags"
+)]
+fn build_note(
+    collection: &mut Collection,
+    model: &ModelRef,
+    deck: &DeckRef,
+    fields: Vec<String>,
+    tags: Vec<String>,
+) -> CliResult<NewNote> {
+    let model_id = resolve_model(collection, model)?;
+    let deck_id = resolve_deck(collection, deck)?;
+    let model = collection
+        .models()?
+        .into_iter()
+        .find(|entry| entry.id == model_id)
+        .ok_or_else(|| {
+            CliError::Message(format!("model not found: {model_id}"))
+        })?;
+    if fields.len() != model.fields.len() {
+        return Err(CliError::Message(format!(
+            "{} fields for {}; expected {} in order: {}",
+            fields.len(),
+            model.name,
+            model.fields.len(),
+            model.fields.join(", ")
+        )));
+    }
+    Ok(NewNote {
+        model_id,
+        deck_id,
+        fields,
+        tags,
+    })
 }
 
 fn print_due(
@@ -963,6 +1047,38 @@ fn print_note_edit(
     let mut note = collection.note(note_id)?.ok_or_else(|| {
         CliError::Message(format!("note not found: {note_id}"))
     })?;
+    validate_note_edit(collection, &note, &fields, expected_modified)?;
+    note.fields = fields;
+    if clear_tags {
+        note.tags.clear();
+    } else if !tags.is_empty() {
+        note.tags = tags;
+    }
+    let deck_id = deck
+        .as_ref()
+        .map(|selected| resolve_deck(collection, selected))
+        .transpose()?;
+    collection.update_note_checked(&note, deck_id, expected_modified)?;
+    let modified = collection
+        .note(note_id)?
+        .map(|saved| saved.modified)
+        .ok_or_else(|| {
+            CliError::Message(format!("note not found: {note_id}"))
+        })?;
+    println!("edited\t{note_id}\t{modified}");
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "editing validation reads the note's model, fields, and version"
+)]
+fn validate_note_edit(
+    collection: &Collection,
+    note: &ranki_model::Note,
+    fields: &[String],
+    expected_modified: Option<i64>,
+) -> CliResult<()> {
     if expected_modified.is_some_and(|expected| expected != note.modified) {
         return Err(CliError::Message(String::from(
             "note changed; read it again",
@@ -992,24 +1108,6 @@ fn print_note_edit(
             "first field must not be empty",
         )));
     }
-    note.fields = fields;
-    if clear_tags {
-        note.tags.clear();
-    } else if !tags.is_empty() {
-        note.tags = tags;
-    }
-    let deck_id = deck
-        .as_ref()
-        .map(|selected| resolve_deck(collection, selected))
-        .transpose()?;
-    collection.update_note_checked(&note, deck_id, expected_modified)?;
-    let modified = collection
-        .note(note_id)?
-        .map(|saved| saved.modified)
-        .ok_or_else(|| {
-            CliError::Message(format!("note not found: {note_id}"))
-        })?;
-    println!("edited\t{note_id}\t{modified}");
     Ok(())
 }
 
