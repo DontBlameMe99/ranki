@@ -620,7 +620,7 @@ fn counting_seed_with(
 #[test]
 fn next_deck_uses_one_batch_query_and_matches_per_deck_stats()
 -> Result<(), String> {
-    let (mut f, calls, _sessions) = counting_seed(1, false)?;
+    let (mut f, calls, _sessions) = counting_seed(1)?;
     let parent =
         f.rt.state
             .store
