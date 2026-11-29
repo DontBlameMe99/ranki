@@ -41,7 +41,8 @@ pub fn from_settings(settings: &Settings) -> FsrsScheduler {
 
 /// Applies the card's deck preset to a scheduler.
 ///
-/// A store without deck presets keeps the scheduler's default steps.
+/// Anki's preset weights win over local config weights, because the collection
+/// is shared with Anki. A store without preset metadata keeps the given model.
 #[must_use]
 pub fn scheduler_for_card<S: Store + ?Sized>(
     scheduler: &FsrsScheduler,
@@ -50,8 +51,14 @@ pub fn scheduler_for_card<S: Store + ?Sized>(
 ) -> FsrsScheduler {
     let steps = store.deck_steps(card.deck_id).unwrap_or_default();
     let max_taken = store.max_taken_secs(card.deck_id).unwrap_or(60);
-    let deck_scheduler =
+    let mut deck_scheduler =
         scheduler.with_steps(&steps).with_max_taken_secs(max_taken);
+    if let Some(config) = store.deck_fsrs_config(card.deck_id).unwrap_or(None) {
+        let params = FsrsParams::from_slice(&config.params).unwrap_or_default();
+        deck_scheduler = deck_scheduler
+            .with_params(params)
+            .with_maximum_interval(config.maximum_interval);
+    }
     if let Some(retention) =
         store.desired_retention(card.deck_id).unwrap_or(None)
     {
