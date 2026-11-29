@@ -105,8 +105,14 @@ impl Limits {
                 continue;
             };
             let preset = lookup.presets.get(&deck.preset_id).copied();
-            let new_per_day = preset.map_or(0, |p| p.new_per_day);
-            let reviews_per_day = preset.map_or(0, |p| p.reviews_per_day);
+            let new_per_day = preset.map_or_else(
+                || DeckPreset::default().new_per_day,
+                |entry| entry.new_per_day,
+            );
+            let reviews_per_day = preset.map_or_else(
+                || DeckPreset::default().reviews_per_day,
+                |entry| entry.reviews_per_day,
+            );
             let new_day = current_limit(&deck.overrides.new_today, today)
                 .unwrap_or_else(|| {
                     deck.overrides.new_limit.unwrap_or(new_per_day)
@@ -1073,9 +1079,9 @@ mod tests {
         unsafe_code,
         reason = "SQLite's progress callback is not exposed without a feature flag"
     )]
-    use super::gather_due_cards;
     use super::intersperse;
     use super::random_position;
+    use super::{DeckLookup, Limits, gather_due_cards};
     use crate::Collection;
     use ranki_model::Card;
     use ranki_model::Store as _;
@@ -1207,6 +1213,27 @@ mod tests {
             .collect();
         assert_eq!(ids, [500]);
     }
+    #[test]
+    fn missing_presets_keep_default_daily_limits() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("collection.anki2");
+        let store = Collection::create(&path).expect("create");
+        let (mut decks, presets) =
+            store.queue_options().expect("queue options");
+        if let Some(deck) = decks.first_mut() {
+            deck.preset_id = 999;
+        }
+        let lookup = DeckLookup::new(&decks, &presets);
+        let limits = Limits::build(&lookup, &[1], 0, false);
+
+        assert!(
+            limits
+                .remaining
+                .get(&1)
+                .is_some_and(|entry| { entry.new > 0 && entry.review > 0 })
+        );
+    }
+
     const EXHAUSTED_STEP_LIMIT: usize = 20_000;
 
     const INSERT_CARD_SQL: &str = "INSERT INTO cards \
