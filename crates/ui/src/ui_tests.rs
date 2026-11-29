@@ -1107,7 +1107,6 @@ fn reduce_motion_setting_controls_animation_for_the_whole_frame()
     Ok(())
 }
 
-
 const STAT_TOLERANCE: f32 = 1.0;
 
 fn statistics_fixture(count: usize) -> Result<Fixture, String> {
