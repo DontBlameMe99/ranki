@@ -307,7 +307,7 @@ impl State {
         self.options.ui_state.previous_view = self.previous_view.into();
         self.persist_ui();
         match view {
-            View::Decks if self.decks_ui.stale => decks::refresh(self),
+            View::Decks if decks::needs_refresh(self) => decks::refresh(self),
             View::Decks | View::Review => {}
             View::Browse => {
                 browse::refresh(self);

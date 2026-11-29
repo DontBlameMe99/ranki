@@ -191,6 +191,17 @@ pub fn refresh(state: &mut AppState) {
     ui.stale = false;
     ui.invalidate();
 }
+pub fn needs_refresh(state: &AppState) -> bool {
+    if state.decks_ui.stale {
+        return true;
+    }
+    let today = state
+        .store
+        .timing(unix_now())
+        .map(|timing| i64::from(timing.days_elapsed))
+        .unwrap_or(state.decks_ui.today);
+    today != state.decks_ui.today
+}
 
 /// Adopts a finished `.apkg` job. Returns whether the screen changed.
 pub fn poll(state: &mut AppState) -> bool {

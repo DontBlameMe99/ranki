@@ -712,6 +712,23 @@ fn grading_invalidates_deck_stats_until_decks_is_shown() -> Result<(), String> {
 }
 
 #[test]
+fn returning_to_decks_after_midnight_refreshes_counts() -> Result<(), String> {
+    let (mut f, calls, _) = counting_seed(1)?;
+    f.rt.frame(0.05);
+    let totals = calls.totals();
+    f.rt.state.decks_ui.today -= 1;
+
+    f.rt.update(|state, tx| state.goto(View::Review, tx));
+    f.rt.frame(0.05);
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    f.rt.frame(0.05);
+
+    assert_eq!(calls.totals(), totals + 1);
+    assert_ne!(f.rt.state.decks_ui.today, -1);
+    Ok(())
+}
+
+#[test]
 fn returning_to_a_fresh_decks_screen_keeps_its_counts() -> Result<(), String> {
     let (mut f, calls, _) = counting_seed(1)?;
     f.rt.frame(0.05);
