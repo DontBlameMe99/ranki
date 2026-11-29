@@ -618,6 +618,73 @@ fn counting_seed_with(
 }
 
 #[test]
+fn next_deck_uses_one_batch_query_and_matches_per_deck_stats()
+-> Result<(), String> {
+    let (mut f, calls, _sessions) = counting_seed(1, false)?;
+    let parent =
+        f.rt.state
+            .store
+            .create_deck("Parent")
+            .map_err(|error| error.to_string())?;
+    let child =
+        f.rt.state
+            .store
+            .create_deck("Parent::Child")
+            .map_err(|error| error.to_string())?;
+    let model_id = f.rt.state.models[0].id;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id,
+            deck_id: child.id,
+            fields: vec!["Child?".to_owned(), "Child!".to_owned()],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| state.reload_collection());
+
+    let seeded = f.deck;
+    let decks = f.rt.state.decks.clone();
+    let find = |id| {
+        decks
+            .iter()
+            .find(|deck| deck.id == id)
+            .cloned()
+            .ok_or_else(|| format!("missing deck {id}"))
+    };
+    f.rt.state.decks = vec![find(seeded)?, find(parent.id)?, find(child.id)?];
+    f.rt.state.selected = Some(seeded);
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_secs()
+        .try_into()
+        .map_err(|_| "current time does not fit in i64")?;
+    let expected = f.rt.state.decks.iter().find_map(|deck| {
+        if f.rt.state.selected == Some(deck.id) {
+            return None;
+        }
+        let counts = f.rt.state.store.stats(Some(deck.id), now).ok()?;
+        let due = counts
+            .new_cards
+            .saturating_add(counts.learning_cards)
+            .saturating_add(counts.review_cards);
+        (due > 0).then_some(deck.id)
+    });
+
+    let before = calls.totals();
+    f.rt.update(review::next_deck);
+    assert_eq!(
+        calls.totals(),
+        before + 1,
+        "next_deck should use a single batch query"
+    );
+    assert_eq!(f.rt.state.selected, expected);
+    assert_eq!(f.rt.state.selected, Some(parent.id));
+    Ok(())
+}
+#[test]
 fn grading_invalidates_deck_stats_until_decks_is_shown() -> Result<(), String> {
     let (mut f, calls, _) = counting_seed(4)?;
     start_review(&mut f);

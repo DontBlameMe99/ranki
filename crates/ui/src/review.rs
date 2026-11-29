@@ -1,7 +1,7 @@
 //! Study session: card stage, progress, and rating buttons.
 
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -368,11 +368,19 @@ pub fn study_again(state: &mut AppState, tx: &mut Tx) {
 /// Moves to the next deck with cards due, matching the `n` shortcut.
 pub fn next_deck(state: &mut AppState, tx: &mut Tx) {
     let now = now_secs();
+    let totals = state
+        .store
+        .deck_stats(now)
+        .ok()
+        .map(|rows| rows.into_iter().collect::<HashMap<_, _>>());
     let next = state.decks.iter().find_map(|deck| {
         if state.selected == Some(deck.id) {
             return None;
         }
-        let counts = state.store.stats(Some(deck.id), now).ok()?;
+        let counts = match &totals {
+            Some(by_id) => by_id.get(&deck.id).copied().unwrap_or_default(),
+            None => state.store.stats(Some(deck.id), now).ok()?,
+        };
         let due = counts
             .new_cards
             .saturating_add(counts.learning_cards)
@@ -400,18 +408,25 @@ pub fn end(state: &mut AppState, tx: &mut Tx) {
     state.goto(View::Decks, tx);
 }
 
-fn due_learning_card(pending: &VecDeque<Card>, cutoff: i64) -> Option<Card> {
-    pending
-        .iter()
-        .find(|card| card.queue == CardQueue::Learning && card.due <= cutoff)
-        .cloned()
+fn take_due_learning(
+    pending: &mut VecDeque<Card>,
+    cutoff: i64,
+) -> Option<Card> {
+    let index = pending.iter().position(|card| {
+        card.queue == CardQueue::Learning && card.due <= cutoff
+    })?;
+    if index == 0 {
+        pending.pop_front()
+    } else {
+        pending.remove(index)
+    }
 }
 
 fn take_learning_card(state: &mut AppState, cutoff: i64) -> bool {
-    let Some(card) = due_learning_card(&state.review.pending, cutoff) else {
+    let Some(card) = take_due_learning(&mut state.review.pending, cutoff)
+    else {
         return false;
     };
-    state.review.pending.retain(|entry| entry.id != card.id);
     state.review.seen.remove(&card.id);
     if !load_card(state, &card) {
         state.review.load_errors = state.review.load_errors.saturating_add(1);
@@ -828,12 +843,17 @@ mod view;
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::{
+        collections::VecDeque,
+        sync::{Arc, Mutex},
+    };
 
-    use ranki_model::{NewNote, StockModelKind, Store, UiView};
+    use ranki_model::{
+        Card, CardQueue, CardType, Id, NewNote, StockModelKind, Store, UiView,
+    };
     use rune::{Env, Runtime};
 
-    use super::{end, start};
+    use super::{end, start, take_due_learning};
     use crate::{
         Options,
         app::{self, Launch, State, View},
@@ -881,5 +901,49 @@ mod tests {
         assert_eq!(rt.state.view, View::Decks);
         assert!(rt.state.review.queue.is_empty());
         assert_eq!(*saved.lock().expect("saved view"), Some(UiView::Decks));
+    }
+
+    #[test]
+    fn take_due_learning_removes_a_middle_match_and_keeps_order() {
+        let mut pending = VecDeque::new();
+        for index in 1..=256_i64 {
+            pending.push_back(Card {
+                id: index,
+                note_id: index,
+                deck_id: 1,
+                ordinal: 0,
+                modified: 0,
+                usn: 0,
+                card_type: CardType::Learning,
+                queue: CardQueue::Learning,
+                due: 2_000 + index,
+                interval: 0,
+                factor: 0,
+                reps: 1,
+                lapses: 0,
+                left: 1,
+                original_due: 0,
+                original_deck_id: 0,
+                flags: 0,
+                data: String::new(),
+            });
+        }
+
+        if let Some(card) = pending.get_mut(128) {
+            card.due = 1_000;
+        }
+
+        let taken = take_due_learning(&mut pending, 1_500).expect("due card");
+        assert_eq!(taken.id, 129);
+        let ids: Vec<Id> = pending.iter().map(|card| card.id).collect();
+        let mut expected: Vec<Id> = (1..=256).collect();
+        expected.remove(128);
+        assert_eq!(ids, expected, "pending order changed");
+
+        pending.front_mut().expect("front").due = 1_000;
+        let front = take_due_learning(&mut pending, 1_500).expect("front card");
+        assert_eq!(front.id, 1);
+        assert_eq!(pending.front().map(|card| card.id), Some(2));
+        assert!(take_due_learning(&mut pending, 1_500).is_none());
     }
 }
