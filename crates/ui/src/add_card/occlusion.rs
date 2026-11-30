@@ -559,6 +559,7 @@ pub(super) fn occlusion_editor(
         let selected = images.selected == Some(number);
         let outline = if selected { colors.peach } else { colors.mauve };
         let mut mask_el = col()
+            .key(format!("io-mask-{number}"))
             .absolute(x, y)
             .size(w.max(1.0), h.max(1.0))
             .items_center()
@@ -600,19 +601,6 @@ pub(super) fn occlusion_editor(
             );
         }
         canvas = canvas.child(mask_el);
-        if selected {
-            let handle = 10.0;
-            for (hx, hy) in
-                [(0.0, 0.0), (0.0, h - handle), (w - handle, h - handle)]
-            {
-                canvas = canvas.child(
-                    el().absolute(x + hx - handle / 2.0, y + hy - handle / 2.0)
-                        .size(handle, handle)
-                        .radius(handle / 2.0)
-                        .fill(colors.peach),
-                );
-            }
-        }
     }
     if let Some(rect) = images.drag_rect() {
         let (x, y, w, h) = position(rect);
