@@ -345,9 +345,8 @@ pub(super) fn update_preview(state: &mut AppState) {
         data: String::new(),
     };
     let question =
-        card_view::render_preview(&model, &note, card.ordinal, Side::Question);
-    let answer =
-        card_view::render_preview(&model, &note, card.ordinal, Side::Answer);
+        card_view::build(&model, &note, card.ordinal, Side::Question);
+    let answer = card_view::build(&model, &note, card.ordinal, Side::Answer);
     state.add.preview = Some(Preview { question, answer });
 }
 

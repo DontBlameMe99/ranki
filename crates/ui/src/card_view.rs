@@ -368,7 +368,17 @@ pub fn render(
     rendered
 }
 
-fn build(model: &NoteModel, note: &Note, ordinal: u16, side: Side) -> Rendered {
+/// Builds one side of a card, with its math rasterized and ready to draw.
+///
+/// [`render`] adds the frame cache on top of this. The add-card preview calls
+/// it directly so it draws the body a card draws.
+#[must_use]
+pub fn build(
+    model: &NoteModel,
+    note: &Note,
+    ordinal: u16,
+    side: Side,
+) -> Rendered {
     let Some(rendered_source) = template_output(model, note, ordinal, side)
     else {
         return Rendered {
@@ -446,33 +456,6 @@ fn template_output(
         String::new()
     };
     Some(render_template(&source, fields, &front))
-}
-
-/// Builds only the text and media that the add-card preview draws.
-#[must_use]
-pub fn render_preview(
-    model: &NoteModel,
-    note: &Note,
-    ordinal: u16,
-    side: Side,
-) -> Rendered {
-    let Some(rendered_source) = template_output(model, note, ordinal, side)
-    else {
-        return Rendered {
-            text: String::from("This note has no template."),
-            side,
-            ..Rendered::default()
-        };
-    };
-    let (text, runs, _) =
-        content(&rendered_source, model.is_cloze(), ordinal, side, None);
-    Rendered {
-        text,
-        runs,
-        media: media_refs(&rendered_source),
-        side,
-        ..Rendered::default()
-    }
 }
 
 fn content(
@@ -810,37 +793,69 @@ pub fn view(
         body =
             body.child(media_column(state, &rest, colors, height, media_width));
     }
+    for part in body_parts(
+        state,
+        rendered,
+        base,
+        TextStyle::new(size, 400.0),
+        f32::INFINITY,
+    ) {
+        body = body.child(part);
+    }
+    body
+}
+
+/// One element per drawn line or code block of a prepared body, without media.
+///
+/// Each expression shrinks as a whole when it would pass `max_width`, so it
+/// stays inside the surface the body is drawn on. A code block keeps its own
+/// width.
+#[must_use]
+pub fn body_parts(
+    state: &AppState,
+    rendered: &Rendered,
+    base: Color,
+    style: TextStyle,
+    max_width: f32,
+) -> Vec<El> {
+    let mut parts = Vec::new();
     if rendered.blocks.is_empty() {
         for line in text_lines(rendered) {
-            body =
-                body.child(runs_line(state, &line, &rendered.math, base, size));
+            parts.push(runs_line(
+                state,
+                &line,
+                &rendered.math,
+                base,
+                style,
+                max_width,
+            ));
         }
-        return body;
+        return parts;
     }
+    let colors = state.colors();
     for content in &rendered.blocks {
         match content {
             CardBlock::Text(lines) => {
                 for line in lines {
-                    body = body.child(spans_line(
+                    parts.push(spans_line(
                         state,
                         &line.spans,
                         &rendered.math,
                         base,
-                        size,
+                        style,
+                        max_width,
                     ));
                 }
             }
-            CardBlock::Code { language, lines } => {
-                body = body.child(code_block(
-                    language.as_deref(),
-                    lines,
-                    colors,
-                    size,
-                ));
-            }
+            CardBlock::Code { language, lines } => parts.push(code_block(
+                language.as_deref(),
+                lines,
+                colors,
+                style.size,
+            )),
         }
     }
-    body
+    parts
 }
 
 fn runs_line(
@@ -848,7 +863,8 @@ fn runs_line(
     runs: &[TextRun],
     prepared: &math::PreparedMath,
     base: Color,
-    size: f32,
+    style: TextStyle,
+    max_width: f32,
 ) -> El {
     let styled = runs
         .iter()
@@ -862,7 +878,7 @@ fn runs_line(
             code: run.code,
         })
         .collect::<Vec<_>>();
-    styled_line(state, &styled, prepared, base, size)
+    styled_line(state, &styled, prepared, base, style, max_width)
 }
 
 fn spans_line(
@@ -870,7 +886,8 @@ fn spans_line(
     spans: &[TextSpan],
     prepared: &math::PreparedMath,
     base: Color,
-    size: f32,
+    style: TextStyle,
+    max_width: f32,
 ) -> El {
     let styled = spans
         .iter()
@@ -884,7 +901,7 @@ fn spans_line(
             code: span.kind == markup::TextSpanKind::Code,
         })
         .collect::<Vec<_>>();
-    styled_line(state, &styled, prepared, base, size)
+    styled_line(state, &styled, prepared, base, style, max_width)
 }
 
 /// Draws one note field with the same markup and math pipeline as a card body,
@@ -1026,7 +1043,8 @@ fn styled_line(
     spans: &[SpanStyle<'_>],
     prepared: &math::PreparedMath,
     base: Color,
-    size: f32,
+    style: TextStyle,
+    max_width: f32,
 ) -> El {
     if !spans
         .iter()
@@ -1037,7 +1055,7 @@ fn styled_line(
             return row().w_full();
         }
         return rich(content, ranges)
-            .font(TextStyle::new(size, 400.0))
+            .font(style)
             .color(base)
             .wrap_anywhere()
             .w_full()
@@ -1049,24 +1067,25 @@ fn styled_line(
     for span in spans {
         if span.math && !span.source.is_empty() {
             if !content.is_empty() {
-                line = line.child(rich_text(&content, &ranges, size, base));
+                line = line.child(rich_text(&content, &ranges, style, base));
                 content.clear();
                 ranges.clear();
             }
-            line = line.child(math::element(
+            line = line.child(math::fitted_element(
                 state.images.as_ref(),
                 prepared,
                 span.source,
                 span.kind,
                 span.color,
-                size,
+                style.size,
+                max_width,
             ));
             continue;
         }
         push_span_range(&mut content, &mut ranges, span);
     }
     if !content.is_empty() {
-        line = line.child(rich_text(&content, &ranges, size, base));
+        line = line.child(rich_text(&content, &ranges, style, base));
     }
 
     line
@@ -1105,9 +1124,14 @@ fn plain_ranges(spans: &[SpanStyle<'_>]) -> (String, Vec<Span>) {
     (content, ranges)
 }
 
-fn rich_text(content: &str, ranges: &[Span], size: f32, base: Color) -> El {
+fn rich_text(
+    content: &str,
+    ranges: &[Span],
+    style: TextStyle,
+    base: Color,
+) -> El {
     rich(content.to_owned(), ranges.to_vec())
-        .font(TextStyle::new(size, 400.0))
+        .font(style)
         .color(base)
         .wrap_anywhere()
         .shrink()
@@ -1488,7 +1512,7 @@ mod tests {
 
     use super::{
         Cache, CardBlock, FieldValues, MathKind, MediaKind, MediaRef, Rendered,
-        Side, card_blocks, math, render, render_preview, render_template,
+        Side, build, card_blocks, math, render, render_template,
         stage_text_sizes,
     };
 
@@ -1687,10 +1711,24 @@ mod tests {
                     side,
                     Path::new(""),
                 );
-                let preview = render_preview(&model, &note(fields), 0, side);
+                let preview = build(&model, &note(fields), 0, side);
                 assert_eq!(preview.text, full.text, "{name} {side:?} text");
                 assert_eq!(preview.media, full.media, "{name} {side:?} media");
             }
+        }
+    }
+
+    #[test]
+    fn preview_bodies_carry_the_math_a_card_typesets() {
+        let model = model(&["Front"], "{{Front}}", "{{Front}}", false);
+        let expression = r"\sum_{n = 0}^8 (-1)^n";
+        let fields = [r"\(\sum_{n = 0}^8 (-1)^n\)"];
+        for side in [Side::Question, Side::Answer] {
+            let preview = build(&model, &note(&fields), 0, side);
+            assert!(
+                preview.math.holds(expression, MathKind::Inline),
+                "{side:?} preview must rasterize its math"
+            );
         }
     }
 
@@ -1707,7 +1745,7 @@ mod tests {
                 side,
                 Path::new(""),
             );
-            let preview = render_preview(&model, &note(&fields), 0, side);
+            let preview = build(&model, &note(&fields), 0, side);
             assert_eq!(preview.runs, full.runs, "{side:?} runs");
             assert!(
                 preview.runs.iter().any(|run| run.foreground.is_some()),

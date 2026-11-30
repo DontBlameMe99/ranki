@@ -74,6 +74,11 @@ impl PreparedMath {
             .and_then(Option::as_ref)
             .cloned()
     }
+
+    #[cfg(test)]
+    pub(super) fn holds(&self, source: &str, kind: MathKind) -> bool {
+        self.get(source, kind).is_some()
+    }
 }
 
 #[derive(Default)]
@@ -182,28 +187,6 @@ fn render(source: &str, kind: MathKind, size_px: f32) -> Option<CachedMath> {
         }
     });
     Some(cached)
-}
-
-/// Draws a prepared expression at its own size, falling back to its source
-/// glyphs on error.
-#[must_use]
-pub(super) fn element(
-    images: Option<&ImageCache>,
-    prepared: &PreparedMath,
-    source: &str,
-    kind: MathKind,
-    color: RuneColor,
-    size_px: f32,
-) -> El {
-    fitted_element(
-        images,
-        prepared,
-        source,
-        kind,
-        color,
-        size_px,
-        f32::INFINITY,
-    )
 }
 
 /// Draws a prepared expression that never grows wider than `max_width`, so a
