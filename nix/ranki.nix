@@ -62,6 +62,16 @@ self: {
   in
     wrongSections ++ builtins.concatMap wrongKeys (builtins.attrNames settings);
 
+  # The option type checks definitions, which still hold a nested `mkIf` as a
+  # property set, so the names are checked on the merged value the file is
+  # rendered from.
+  checkKeys = settings: let
+    unknown = unknownKeys settings;
+  in
+    if unknown == []
+    then settings
+    else throw "programs.ranki.settings: ${lib.concatStringsSep ", " unknown} not found in config.toml; use the snake_case names";
+
   # Ranges mirror the Rust config validator (crates/model/src/config.rs), the source of truth.
   validSettings = settings: let
     section = name:
@@ -107,6 +117,19 @@ self: {
         ui = ui // {font_size = ui.font_size * 1.0;};
       }
     else settings;
+
+  # A path value would be copied into the world-readable store; the TOML writer
+  # only needs the path text, which points at the original secret.
+  normalizeKey = settings: let
+    sync = settings.sync or {};
+  in
+    if builtins.isAttrs sync && builtins.isPath (sync.key_file or null)
+    then
+      settings
+      // {
+        sync = sync // {key_file = toString sync.key_file;};
+      }
+    else settings;
 in {
   options.programs.ranki = {
     enable = lib.mkEnableOption "Ranki";
@@ -119,14 +142,7 @@ in {
     };
 
     settings = lib.mkOption {
-      type = lib.types.addCheck tomlFormat.type (
-        settings: let
-          unknown = unknownKeys settings;
-        in
-          if unknown != []
-          then throw "programs.ranki.settings: ${lib.concatStringsSep ", " unknown} not found in config.toml; use the snake_case names"
-          else validSettings settings
-      );
+      type = lib.types.addCheck tomlFormat.type validSettings;
       default = {};
       example = {
         ui.theme = "system";
@@ -165,7 +181,9 @@ in {
 
     xdg.configFile."ranki/config.toml" = lib.mkIf hasConfig {
       source = tomlFormat.generate "ranki-config.toml" (
-        lib.filterAttrsRecursive (_: v: v != null) (normalizeFont cfg.settings)
+        lib.filterAttrsRecursive (_: v: v != null) (
+          normalizeKey (normalizeFont (checkKeys cfg.settings))
+        )
       );
       force = cfg.forceConfig;
     };

@@ -65,6 +65,21 @@ Import the module and enable it:
 home-manager switch --flake .#user@host
 ```
 
+Adding an input does not put `inputs` in the module arguments, so the
+configuration that builds the modules passes them:
+
+```nix
+homeConfigurations."user@host" =
+  inputs.home-manager.lib.homeManagerConfiguration {
+    pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
+    extraSpecialArgs = { inherit inputs; };
+    modules = [ ./home.nix ];
+  };
+```
+
+When Home Manager runs as a NixOS module, pass `home-manager.extraSpecialArgs`
+instead.
+
 The module installs the Ranki package and a desktop entry. It writes
 `~/.config/ranki/config.toml` when `settings` is set. If that file already exists
 with other content, `home-manager switch` stops instead of replacing it. Move it
@@ -146,8 +161,10 @@ programs.ranki.settings.sync = {
 };
 ```
 
-Sync turns on when `auto_sync` is true or a key file or username is set, unless
-`enabled = false`.
+Sync turns on when `auto_sync` is true, or when a key file or username is set and
+`auto_sync` is not `false`. `enabled` overrides both: `enabled = false` turns
+sync off, and `enabled = true` with `auto_sync = false` leaves syncing to the
+`ranki sync` command instead of the window.
 Auto sync also needs credentials at run time: a usable key file,
 `--sync-hkey-file`, `RANKI_SYNC_HKEY`, `RANKI_SYNC_USERNAME` with
 `RANKI_SYNC_PASSWORD`, or the host key a sign-in in the window saved. A key is
