@@ -221,7 +221,7 @@ impl State {
 
     pub fn rail(&self, state: &AppState, _cx: &Cx<AppState>) -> El {
         let colors = state.colors();
-        let spring = theme::SPRING;
+        let spring = theme::spring(state.animations());
         let width = self.publish_motion(state);
         let auto_compact = state.width < theme::NAV_AUTO_COMPACT_WIDTH;
         let mut rail = col()

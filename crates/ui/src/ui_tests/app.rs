@@ -259,6 +259,83 @@ fn reduced_motion_toast_needs_no_continuous_frames() -> Result<(), String> {
     Ok(())
 }
 
+/// Frames a settled window asks for. Animations off must need none of them.
+fn moving_frames(rt: &mut Rt) -> usize {
+    (0..12).filter(|_| rt.frame(1.0 / 60.0)).count()
+}
+
+#[test]
+fn animations_off_leaves_no_frame_to_animate() -> Result<(), String> {
+    let mut f = seed(4, no_save())?;
+    f.rt.set_system_reduced_motion(false);
+    f.rt.update(|state, _| state.options.reduce_motion = Some(true));
+    f.rt.frame(STEP);
+    assert_eq!(moving_frames(&mut f.rt), 0, "a settled screen holds still");
+
+    // A screen switch.
+    press(&mut f.rt, Key::Text("b".into()), Mods::default());
+    assert_eq!(moving_frames(&mut f.rt), 0, "a screen switch lands at once");
+
+    // A hover highlight on the rail.
+    let (x, y) = f.rt.find("nav-Decks").ok_or("no nav item")?;
+    f.rt.pointer_move(x, y);
+    f.rt.frame(0.0);
+    assert_eq!(moving_frames(&mut f.rt), 0, "a hover lands at once");
+
+    // Study: the answer appears whole, and a grade moves the progress bar.
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    assert_eq!(
+        by_key(&f.rt, "review-answer").opacity,
+        1.0,
+        "the answer shows whole the frame it mounts"
+    );
+    assert_eq!(moving_frames(&mut f.rt), 0, "the answer lands at once");
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(moving_frames(&mut f.rt), 0, "a grade lands at once");
+
+    // A picked setting segment changes its fill.
+    press(&mut f.rt, Key::Text(",".into()), Mods::default());
+    click_key(&mut f.rt, "appearance-motion-On")?;
+    click_key(&mut f.rt, "appearance-motion-Off")?;
+    assert_eq!(
+        moving_frames(&mut f.rt),
+        0,
+        "a picked segment lands at once"
+    );
+
+    // Closing a deck folds its rows away.
+    press(&mut f.rt, Key::Text("b".into()), Mods::default());
+    assert_eq!(f.rt.state.view, View::Browse, "b opens browse");
+    expand_browse_decks(&mut f.rt)?;
+    assert_eq!(moving_frames(&mut f.rt), 0, "opened decks land at once");
+    click_key(&mut f.rt, "browse-group-Seeded")?;
+    assert_eq!(moving_frames(&mut f.rt), 0, "a closing deck lands at once");
+
+    // A kit text field: pointer feedback and focus land at once.
+    press(&mut f.rt, Key::Text("a".into()), Mods::default());
+    assert_eq!(moving_frames(&mut f.rt), 0, "the add screen lands at once");
+    let field = by_key(&f.rt, "add-field-0").rect;
+    let (x, y) = (field[0] + 40.0, field[1] + field[3] - 24.0);
+    f.rt.pointer_move(x, y);
+    f.rt.frame(0.0);
+    assert_eq!(
+        moving_frames(&mut f.rt),
+        0,
+        "a hover on a field lands at once"
+    );
+    f.rt.pointer_down(x, y);
+    f.rt.pointer_up(x, y);
+    f.rt.frame(0.0);
+    assert_eq!(
+        moving_frames(&mut f.rt),
+        0,
+        "focus on a field lands at once"
+    );
+
+    Ok(())
+}
+
 #[test]
 fn pressing_a_toast_anywhere_on_it_dismisses_it() -> Result<(), String> {
     // The tone icon, the message body, and the right end that held the close

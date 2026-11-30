@@ -129,6 +129,18 @@ impl State {
             .and_then(|rect| rect.get(3).copied())
             .unwrap_or(800.0);
         let stage_height = fitted_stage_height(viewport_height, parent_width);
+        let animations = state.animations();
+        let spring = theme::spring(animations);
+        // The stage and the answer it reveals: no presence at all when
+        // animations are off.
+        let (presence, answer_motion) = if animations {
+            (
+                Transition::opacity(),
+                rune::Anim::from(Curve::ease_in_out(0.12)),
+            )
+        } else {
+            (Transition::none(), rune::Anim::INSTANT)
+        };
 
         let body = if review.current.is_none()
             && review.answered == 0
@@ -217,18 +229,18 @@ impl State {
                 if occlusion {
                     // The picture and its revealed masks land at once, and
                     // leave with the panel.
-                    answer_group =
-                        answer_group.transition(Transition::asymmetric(
+                    answer_group = answer_group.transition(if animations {
+                        Transition::asymmetric(
                             Transition::none(),
                             Transition::opacity(),
-                        ));
+                        )
+                    } else {
+                        Transition::none()
+                    });
                 } else {
                     answer_group = answer_group
-                        .transition(Transition::opacity())
-                        .transition_motion(
-                            Curve::ease_in_out(0.12),
-                            Curve::ease_in_out(0.12),
-                        )
+                        .transition(presence)
+                        .transition_motion(answer_motion, answer_motion)
                         .enter_in_instant();
                 }
                 let answer_body = col()
@@ -272,8 +284,8 @@ impl State {
                 .radius(theme::STAGE_RADIUS)
                 .clip_rounded(theme::STAGE_RADIUS)
                 .fill(colors.surface0)
-                .transition(Transition::opacity())
-                .motion(theme::SPRING)
+                .transition(presence)
+                .motion(spring)
                 .child(scroll);
             col()
                 .grow(1.0)
@@ -283,7 +295,7 @@ impl State {
                 .gap(theme::SPACE_SECTION)
                 .child(panel)
                 .child(if review.phase == Phase::Question {
-                    controls::reveal_button(style, card_width)
+                    controls::reveal_button(style, spring, card_width)
                 } else {
                     controls::rating_row(state, style, card_width, compact)
                 })

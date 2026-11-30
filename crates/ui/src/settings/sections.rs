@@ -73,12 +73,12 @@ pub(super) fn appearance_card(
             ),
             setting_row(
                 compact,
-                "Reduce motion",
-                Some("Limit animations in the reviewer and menus."),
+                "Animations",
+                Some("Off turns off all motion."),
                 segmented(
                     "appearance-motion",
-                    "Reduce motion",
-                    &["Reduce", "Full", "System"],
+                    "Animations",
+                    &["Off", "On", "System"],
                     Some(motion_index),
                     |s: &mut AppState, index, tx| {
                         let choice = match index {
