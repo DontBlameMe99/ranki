@@ -62,13 +62,19 @@ home-manager switch --flake .#user@host
 ```
 
 The module installs the Ranki package and a desktop entry. It writes
-`~/.config/ranki/config.toml` when `settings` is set, and leaves an existing
-unmanaged file alone unless `forceConfig = true`. Set `package = null` to use a
-`ranki` binary that is already on `PATH`, and `desktopEntry = false` to skip the
-launcher.
+`~/.config/ranki/config.toml` when `settings` is set. If that file already exists
+with other content, `home-manager switch` stops instead of replacing it. Move it
+aside, switch with `home-manager switch -b backup`, or set `forceConfig = true`
+to overwrite it. Set `package = null` to use a `ranki` binary that is already on
+`PATH`, and `desktopEntry = false` to skip the launcher.
 
-`settings` is a freeform TOML attribute set written to `config.toml`. This
-sample shows every key you would set, with its default:
+Ranki reads the config from `$RANKI_CONFIG_DIR`, then `$XDG_CONFIG_HOME/ranki`,
+then `~/.config/ranki`. The collection and media live in the XDG data directory,
+which the module leaves alone.
+
+`settings` is a freeform Nix attribute set that the module renders as TOML. It is
+written in Nix, so a float needs a decimal point:
+`settings.ui.font_size = 16.0;`. The generated file holds these keys:
 
 ```toml
 [ui]
@@ -92,25 +98,31 @@ easy = "4"
 
 [sync]
 auto_sync = true
-key_file = "/run/agenix/anki/sync-key"
 # enabled = true                  # inferred from auto_sync or a key file
 # username = "you@example.com"
+# key_file = "/run/agenix/anki/sync-key"   # unset by default
 # retries = 2                     # 0 to 5
 # backoff_ms = 1000               # up to 10000
 ```
 
 Leave out a key to keep its default. `ui.math_syntax` sets how math is written in
-note fields, and the stored form stays LaTeX either way. A theme or number the
-module cannot accept is rejected when you build your configuration, and Ranki
-prints a warning and keeps the default for any value it cannot read.
+note fields, and the stored form stays LaTeX either way.
+
+The build checks the theme, the font size, the batch size, `math_syntax`, and the
+sync types, so a bad value stops `home-manager switch`. Other values are read at
+run time: a retention outside 0.7 to 0.99, a retry count above 5, or a long
+answer key passes the build, then Ranki prints a `ranki: config:` warning and
+uses the default.
 
 `scheduler.params`, `decay`, `last_optimized`, and `reviews_since` hold FSRS
 state written by the auto-optimizer. Leave them out and Ranki trains from your
-reviews. Add `params` only to pin a known 17, 19, or 21 weight set.
+reviews. Add `params` only to pin a known 17, 19, or 21 weight set. A managed
+`config.toml` is a read-only link into the Nix store, so trained parameters
+cannot be saved back. Set `scheduler.auto_optimize = false` to skip the work.
 
-The answer keys in `[study]` are the shortcuts for each rating. Set one to an
-empty string to turn that shortcut off. Anki's Home Manager names work for sync
-too:
+The answer keys in `[study]` are the shortcuts for each rating, one shortcut per
+value and at most 24 characters. Set one to an empty string to turn that shortcut
+off. Anki's Home Manager names work for sync too:
 
 ```nix
 programs.ranki.settings.sync = {
@@ -119,18 +131,21 @@ programs.ranki.settings.sync = {
 };
 ```
 
-The module writes those as `auto_sync` and `key_file`. Auto sync needs both: a
-usable key file and `auto_sync = true`. An explicit `enabled = false` turns sync
-off entirely. A key is one file with owner-only permissions holding one short
-printable line. An empty, unreadable, or group or world readable key file
-disables auto sync instead of reusing an older key from the sync state.
+The module writes those as `auto_sync` and `key_file`. Sync turns on when a key
+file is configured or `auto_sync` is true, and an explicit `enabled = false`
+turns it off. Auto sync also needs credentials at run time: a usable key file, a
+`--sync-hkey-file` path, or the host key a sign-in in the window saved. A key is
+one file with owner-only permissions holding one short printable line. An empty,
+unreadable, or group or world readable key file disables auto sync instead of
+falling back to an older key.
 
-The window keeps its layout in `ui-state.toml` next to `config.toml`: active
-screen, sidebar width, expanded decks, filters, and theme choice. Home Manager
-does not manage that file, so switching generations keeps the layout. The
-window's Settings screen writes `config.toml` as well, which fails on a file
-Home Manager links into the Nix store. Change managed settings in your Home
-Manager configuration instead.
+The window keeps `ui-state.toml` beside `config.toml`: sidebar width, expanded
+decks, filters, and the Add Card draft. Home Manager does not manage that file,
+so switching generations keeps the layout. It does override the managed file for
+theme, animations, and auto sync, which are saved on every launch, so a toggle in
+the window wins until `ui-state.toml` is removed. The window's Settings screen
+also writes `config.toml`, which fails on a store link. Change managed settings
+in your Home Manager configuration instead.
 
 ## Command line
 
