@@ -818,8 +818,8 @@ params![stamp.modified, stamp.scm, json],
     /// # Errors
     /// Returns an error when the collection cannot be read or written.
     pub fn remove_note(&mut self, note_id: Id) -> Result<Vec<Id>, StoreError> {
-        let card_ids = self.card_ids_for_note(note_id)?;
         let transaction = self.conn.transaction().map_err(backend)?;
+        let card_ids = select_card_ids(&transaction, note_id)?;
         delete_cards(&transaction, &card_ids)?;
         let deleted_notes = delete_orphan_notes(&transaction, &[note_id])?;
         let col = records::read_col(&transaction)?;
@@ -1249,14 +1249,7 @@ params![stamp.modified, stamp.scm, json],
         &self,
         note_id: Id,
     ) -> Result<Vec<Id>, StoreError> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT id FROM cards WHERE nid = ?1 ORDER BY id")
-            .map_err(backend)?;
-        let rows = statement
-            .query_map([note_id], |row| row.get::<_, Id>(0))
-            .map_err(backend)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(backend)
+        select_card_ids(&self.conn, note_id)
     }
 
     /// Replaces a note's fields, tags, and note type.
@@ -3122,6 +3115,19 @@ fn cards_in_decks(
         }
     }
     Ok((cards, notes))
+}
+
+fn select_card_ids(
+    conn: &Connection,
+    note_id: Id,
+) -> Result<Vec<Id>, StoreError> {
+    let mut statement = conn
+        .prepare("SELECT id FROM cards WHERE nid = ?1 ORDER BY id")
+        .map_err(backend)?;
+    let rows = statement
+        .query_map([note_id], |row| row.get::<_, Id>(0))
+        .map_err(backend)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(backend)
 }
 
 fn delete_cards(conn: &Connection, card_ids: &[Id]) -> Result<(), StoreError> {

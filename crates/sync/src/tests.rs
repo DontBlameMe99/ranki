@@ -446,6 +446,40 @@ fn sync_refuses_conflict_without_writing() -> TestResult {
 }
 
 #[test]
+fn invalidated_restore_state_blocks_a_transfer_without_stamps() -> TestResult {
+    let fixture = Fixture::new()?;
+    // A restored collection can be empty, which is the case an unstamped
+    // state turns into a full download.
+    fixture.make_collection((200, 100, 0))?;
+    let before = fs::read(&fixture.collection)?;
+    // What `ranki import backup.colpkg --yes` writes after a restore. The
+    // collection was never synced, so the state carries no remote stamp.
+    let state = SyncState {
+        host_key: fixture.key(),
+        last_mod: Some(0),
+        last_local_mod: Some(0),
+        last_scm: Some(0),
+        ..SyncState::default()
+    };
+    write_state(&fixture.state_path, &state)?;
+    let transport = MockTransport::new().with_response(
+        SyncMethod::Meta,
+        meta_response((300, 100, false, now_secs()?))?,
+    );
+    let mut client = fixture.client(transport)?;
+
+    let outcome = client.sync(None)?;
+
+    assert!(
+        matches!(outcome, SyncOutcome::Conflict { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(client.transport().requests().len(), 1);
+    assert_eq!(fs::read(&fixture.collection)?, before);
+    Ok(())
+}
+
+#[test]
 fn meta_request_uses_an_supported_client_version() -> TestResult {
     let fixture = Fixture::new()?;
     fixture.make_collection((100, 100, 1))?;

@@ -3496,6 +3496,33 @@ fn remove_note_deletes_every_card_in_one_transaction() {
 }
 
 #[test]
+fn remove_note_selects_cards_inside_its_transaction() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let ids = store
+        .add_note(&note(&["Front?", "Answer!"], &[]))
+        .expect("note");
+    let note_id = store
+        .card(ids[0])
+        .expect("card")
+        .expect("card exists")
+        .note_id;
+    // A caller that lists the cards first sees one card. A card that appears
+    // afterwards is still deleted, because the selection and the delete share
+    // one transaction.
+    assert_eq!(store.card_ids_for_note(note_id).expect("cards").len(), 1);
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        insert_queue_card(&conn, 9_002, note_id, 1, 2, 2, 0);
+    }
+
+    let removed = store.remove_note(note_id).expect("remove note");
+    assert_eq!(removed.len(), 2);
+    assert!(store.note(note_id).expect("note").is_none());
+    assert!(store.card(9_002).expect("card").is_none());
+}
+
+#[test]
 fn due_cards_applies_remaining_daily_limits_and_parent_limits() {
     let (_directory, path) = fixture();
     let now = now_secs();

@@ -736,6 +736,7 @@ struct SyncRun {
     #[cfg(feature = "desktop")]
     defer_startup_sync: bool,
     restore_command: bool,
+    import_snapshot: Option<ImportSnapshot>,
     json: bool,
     warn_shutdown_sync: bool,
 }
@@ -789,9 +790,17 @@ fn setup_sync_run(
     });
     #[cfg(not(feature = "desktop"))]
     let command = cli.command.unwrap_or(Command::Decks);
-    let import_kind = if let Command::Import { package, yes, .. } = &command {
-        let kind = detect_package_kind(package)?;
-        match kind {
+    let (import_snapshot, import_kind) = if let Command::Import {
+        package,
+        yes,
+        ..
+    } = &command
+    {
+        // The staged copy is what dispatch reads, so classifying and
+        // extracting cannot act on two different archives.
+        let snapshot = ImportSnapshot::stage(package)?;
+        let detected = detect_package_kind(snapshot.path())?;
+        let kind = match detected {
             PackageKind::Colpkg if !yes => {
                 return Err(CliError::Message(format!(
                     "import: replacing {} requires --yes; a backup of the previous collection is created automatically",
@@ -809,11 +818,12 @@ fn setup_sync_run(
                 }
             }
             PackageKind::Apkg | PackageKind::Colpkg | PackageKind::Unknown => {
-                kind
+                detected
             }
-        }
+        };
+        (Some(snapshot), kind)
     } else {
-        PackageKind::Unknown
+        (None, PackageKind::Unknown)
     };
     let manual_sync = matches!(&command, Command::Sync { .. });
     let (auth, auto_sync_enabled) =
@@ -861,10 +871,70 @@ fn setup_sync_run(
             #[cfg(feature = "desktop")]
             defer_startup_sync,
             restore_command,
+            import_snapshot,
             json,
             warn_shutdown_sync,
         },
     ))
+}
+
+/// A private copy of the package an `import` command reads.
+///
+/// Classification and extraction both use the copy, so replacing the package
+/// path in between cannot change which archive is merged or restored. The
+/// copy is linked when the filesystem allows it and written out otherwise.
+struct ImportSnapshot {
+    _directory: tempfile::TempDir,
+    path: PathBuf,
+}
+
+impl ImportSnapshot {
+    fn stage(package: &Path) -> CliResult<Self> {
+        // Staging beside the package keeps the copy a hard link on the usual
+        // filesystems. A read-only package directory falls back to the system
+        // temporary directory, where the copy is written out instead.
+        let beside = package
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let directory = tempfile::Builder::new()
+            .prefix(".ranki-import-")
+            .tempdir_in(beside)
+            .or_else(|_| {
+                tempfile::Builder::new().prefix(".ranki-import-").tempdir()
+            })
+            .map_err(|error| {
+                CliError::Message(format!(
+                    "import: cannot stage {}: {error}",
+                    package.display()
+                ))
+            })?;
+        let name = package
+            .file_name()
+            .unwrap_or_else(|| OsStr::new("package.apkg"));
+        let path = directory.path().join(name);
+        if fs::hard_link(package, &path).is_err() {
+            copy_package(package, &path)?;
+        }
+        Ok(Self {
+            _directory: directory,
+            path,
+        })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+fn copy_package(package: &Path, path: &Path) -> CliResult<()> {
+    fs::copy(package, path).map_err(|error| {
+        CliError::Message(format!(
+            "import: cannot read {}: {error}",
+            package.display()
+        ))
+    })?;
+    Ok(())
 }
 
 #[expect(
@@ -936,19 +1006,23 @@ fn dispatch_command(
                 with_scheduling: !no_scheduling,
                 with_deck_configs: !no_deck_configs,
             };
+            let staged = run.import_snapshot.as_ref().map_or_else(
+                || package.clone(),
+                |snapshot| snapshot.path().to_path_buf(),
+            );
             let result = if run.restore_command {
                 restore_package(
                     collection_path,
                     media_dir,
                     &run.settings.paths.sync_state,
-                    &package,
+                    &staged,
                     json,
                 )
             } else {
                 import_package(
                     collection_path,
                     media_dir,
-                    &package,
+                    &staged,
                     options,
                     json,
                 )
@@ -2238,6 +2312,11 @@ fn stage_sync_state_invalidation(
         let _ = object.insert("last_scm".to_owned(), serde_json::json!(0));
         let _ =
             object.insert("last_local_mod".to_owned(), serde_json::json!(0));
+        // A state without a remote stamp would otherwise take the
+        // unstamped path, which can download over a restored collection.
+        let _ = object
+            .entry("last_mod".to_owned())
+            .or_insert(serde_json::json!(0));
     }
     let permissions = fs::metadata(path)
         .map(|metadata| metadata.permissions())
@@ -2306,6 +2385,29 @@ fn commit_sync_state_invalidation(staged: &StagedSyncState) -> CliResult<()> {
         staged.discard();
         return Err(error.into());
     }
+    // The rename must survive a crash, otherwise the collection can be
+    // replaced while the pre-restore stamps are still what a sync reads.
+    let parent = staged
+        .path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if let Err(error) = sync_directory(parent) {
+        return Err(CliError::Message(format!(
+            "sync state invalidated at {} but the directory could not be synced: {error}",
+            staged.path.display()
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> io::Result<()> {
+    fs::File::open(path)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
@@ -4837,9 +4939,36 @@ mod tests {
                 .unwrap();
         assert_eq!(state["last_scm"], 0);
         assert_eq!(state["last_local_mod"], 0);
+        // Without a remote stamp the sync would take the unstamped path and
+        // could download over the restored collection.
+        assert_eq!(state["last_mod"], 0);
         assert_eq!(state["kept"], true);
         let store = Collection::open(&paths.collection).unwrap();
         assert_eq!(store.find_cards("package front").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn import_snapshot_pins_the_archive_content() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = directory.path().join("notes.apkg");
+        fs::write(&package, b"original").unwrap();
+
+        let snapshot = super::ImportSnapshot::stage(&package).unwrap();
+        let staged = snapshot.path().to_path_buf();
+        assert_eq!(
+            staged.file_name().unwrap(),
+            package.file_name().unwrap(),
+            "the staged copy keeps the package name"
+        );
+
+        // Replacing the package path cannot change what the import reads.
+        let replacement = directory.path().join("replacement.apkg");
+        fs::write(&replacement, b"replacement").unwrap();
+        fs::rename(&replacement, &package).unwrap();
+        assert_eq!(fs::read(&staged).unwrap(), b"original");
+
+        drop(snapshot);
+        assert!(!staged.exists(), "the staged copy is removed");
     }
 
     #[test]
