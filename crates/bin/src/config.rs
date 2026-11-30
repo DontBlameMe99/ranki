@@ -232,9 +232,8 @@ mod tests {
         Config, DataPaths, Settings, apply_study_settings, apply_ui_settings,
         config_path, data_dir_path, resolve_settings,
     };
-    use ranki_model::config::parse as parse_config;
     use crate::Cli;
-    use ranki_model::config::parse;
+    use ranki_model::config::parse as parse_config;
 
     fn cli(args: &[&str]) -> Cli {
         Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))

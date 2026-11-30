@@ -51,10 +51,11 @@ fn convert_equation(
         return Err(format!("unsupported Typst math: {}", warning.message));
     }
     let converted = unwrap_math(result.output.trim());
-    let latex = converted.split_whitespace().collect::<Vec<_>>().join(" ");
-    if latex.is_empty() {
+    let flat = flatten(converted);
+    if flat.is_empty() {
         return Err(String::from("math is empty after conversion"));
     }
+    let latex = align_rows(&flat);
     check_mathjax(&latex)?;
     let (open, close) = if equation.display {
         ("\\[", "\\]")
@@ -62,6 +63,63 @@ fn convert_equation(
         ("\\(", "\\)")
     };
     Ok(format!("{open}{latex}{close}"))
+}
+
+/// Folds a multi-line span onto one line.
+///
+/// A TikZ-free note field cannot hold a raw newline, and Typst writes a line
+/// break as `\`, which is LaTeX's `\\` row break. Existing `\\` row breaks are
+/// normalized first so only a lone backslash gains a second one.
+fn flatten(latex: &str) -> String {
+    let normalized = latex.replace("\r\n", "\n");
+    let paired = normalized.replace("\\\\\n", "\\\\ ");
+    let broken = paired.replace("\\\n", "\\\\ ");
+    broken.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Gives a bare alignment point an environment to belong to.
+///
+/// Typst aligns on `&` without one, and `MathJax` reports a misplaced
+/// alignment tab outside an environment, so the row becomes an `aligned`
+/// block.
+fn align_rows(latex: &str) -> String {
+    if !has_bare_alignment(latex) {
+        return latex.to_owned();
+    }
+    let mut wrapped = String::with_capacity(
+        latex
+            .len()
+            .saturating_add("\\begin{aligned}\\end{aligned}".len()),
+    );
+    wrapped.push_str("\\begin{aligned} ");
+    wrapped.push_str(latex);
+    wrapped.push_str(" \\end{aligned}");
+    wrapped
+}
+
+/// True when an alignment tab sits outside every `\begin{...}` environment.
+fn has_bare_alignment(latex: &str) -> bool {
+    let mut depth = 0usize;
+    let mut rest = latex;
+    while let Some(offset) = rest.find(['&', '\\']) {
+        let window = rest.get(offset..).unwrap_or_default();
+        let starts_environment = window
+            .strip_prefix('\\')
+            .is_some_and(|after| after.starts_with("begin{"));
+        let ends_environment = window
+            .strip_prefix('\\')
+            .is_some_and(|after| after.starts_with("end{"));
+        if window.starts_with('&') && depth == 0 {
+            return true;
+        }
+        if ends_environment {
+            depth = depth.saturating_sub(1);
+        } else if starts_environment {
+            depth = depth.saturating_add(1);
+        }
+        rest = rest.get(offset.saturating_add(1)..).unwrap_or_default();
+    }
+    false
 }
 
 /// Removes the delimiters Tylax adds around a math span.
@@ -144,10 +202,23 @@ fn read_equation(
         ));
     }
     reject_typst_code(body)?;
+    reject_cloze_braces(body)?;
     Ok(Equation {
         range,
         display: equation.block(),
     })
+}
+
+/// Rejects cloze braces inside math, which move a marker when the field is
+/// read back by Anki.
+fn reject_cloze_braces(body: &SyntaxNode) -> Result<(), String> {
+    let text = body.clone().into_text();
+    if text.contains("{{") || text.contains("}}") {
+        return Err(String::from(
+            "cloze braces cannot be inside math: keep each marker outside the $ signs",
+        ));
+    }
+    Ok(())
 }
 
 /// Rejects Typst code inside math, which runs during conversion and can drop

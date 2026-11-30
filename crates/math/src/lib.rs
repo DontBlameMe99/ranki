@@ -236,6 +236,12 @@ mod tests {
             "answer: $x^2$ and $ y^2 $",
             "answer: \\(x^2\\) and \\[y^2\\]",
         ),
+        ("$\"C#\"$", "\\(\\text{C#}\\)"),
+        ("$\"a b\"$", "\\(\\text{a b}\\)"),
+        (
+            "$ mat(1, 2; 3, 4) & mat(5, 6; 7, 8) $",
+            "\\[\\begin{aligned} \\begin{matrix} 1 & 2 \\\\ 3 & 4 \\end{matrix} & \\begin{matrix} 5 & 6 \\\\ 7 & 8 \\end{matrix} \\end{aligned}\\]",
+        ),
     ];
 
     /// Typst input that must block the save.
@@ -250,6 +256,7 @@ mod tests {
         "$#if true [x]$",
         "$frac(1, 2",
         "a $ b $ c $",
+        "{{c1::$\"}}\"$}}",
     ];
 
     #[test]
@@ -266,11 +273,23 @@ mod tests {
         }
     }
 
+    /// Accepted inputs the in-app renderer draws as source text.
+    ///
+    /// `latex-rust` rejects `#` inside `\\text`, which `MathJax` renders, so the
+    /// app falls back to source while Anki shows the character.
+    const RENDER_FALLBACK: &[&str] = &["$\"C#\"$"];
+
     #[test]
     fn generated_latex_renders_in_the_in_app_renderer() {
         for (input, _) in ACCEPTED {
-            let converted = storage(input).expect("converted");
-            assert!(!anki_spans(&converted).is_empty(), "{input}: no math");
+            check_render(input);
+        }
+    }
+
+    fn check_render(input: &str) {
+        let converted = storage(input).expect("converted");
+        assert!(!anki_spans(&converted).is_empty(), "{input}: no math");
+        if !RENDER_FALLBACK.contains(&input) {
             render_all(input, &converted);
         }
     }
@@ -448,6 +467,19 @@ mod tests {
             Some("$ sum_(i = 1)^n i $")
         );
         assert_eq!(to_storage(MathSyntax::Typst, &stored, &loaded), Ok(stored));
+    }
+
+    #[test]
+    fn cloze_braces_inside_math_are_rejected() {
+        let message = storage("{{c1::$\"}}\"$}}").expect_err("rejected");
+        assert!(message.contains("cloze braces"), "{message}");
+    }
+
+    #[test]
+    fn aligned_math_gets_an_environment_to_align_in() {
+        let converted = storage("$ x &= y \\ y &= z $").expect("converted");
+        assert!(converted.contains("\\begin{aligned}"), "{converted}");
+        assert!(converted.contains("& = y \\\\"), "{converted}");
     }
 
     #[test]

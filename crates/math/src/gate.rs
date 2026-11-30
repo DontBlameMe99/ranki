@@ -5,6 +5,8 @@
 //! does not enable `$` delimiters. Anything outside that subset is rejected
 //! before it can reach the collection.
 
+use std::iter::repeat_n;
+
 use crate::{ALLOWED_ENVIRONMENTS, REJECTED_COMMANDS};
 
 /// Rejects LaTeX that Anki cannot render inside a note field.
@@ -25,11 +27,54 @@ pub fn check_mathjax(latex: &str) -> Result<(), String> {
             "math spans more than one line, which Anki will not render",
         ));
     }
-    if latex.contains('#') {
+    let scanned = mask_text_bodies(latex);
+    if scanned.contains('#') {
         return Err(String::from("math contains Typst code"));
     }
-    check_environments(latex)?;
-    check_commands(latex)
+    check_environments(&scanned)?;
+    check_commands(&scanned)
+}
+
+/// Blanks every `\text{...}` span.
+///
+/// `MathJax` renders `\text` as literal text, so a `#`, a backslash command, or
+/// a `\begin` inside it is content rather than math structure.
+fn mask_text_bodies(latex: &str) -> String {
+    let chars: Vec<char> = latex.chars().collect();
+    let mut masked = String::with_capacity(latex.len());
+    let mut index = 0usize;
+    while let Some(character) = chars.get(index).copied() {
+        let Some(end) = text_span_end(&chars, index) else {
+            masked.push(character);
+            index = index.saturating_add(1);
+            continue;
+        };
+        masked.extend(repeat_n(' ', end.saturating_sub(index)));
+        index = end;
+    }
+    masked
+}
+
+/// Index just past the `\text{...}` starting at `index`.
+fn text_span_end(chars: &[char], index: usize) -> Option<usize> {
+    let marker = ['\\', 't', 'e', 'x', 't', '{'];
+    if chars.get(index..index.saturating_add(marker.len()))? != marker {
+        return None;
+    }
+    let mut depth = 1usize;
+    let mut cursor = index.saturating_add(marker.len());
+    while let Some(character) = chars.get(cursor).copied() {
+        if character == '{' {
+            depth = depth.saturating_add(1);
+        } else if character == '}' {
+            depth = depth.saturating_sub(1);
+        }
+        cursor = cursor.saturating_add(1);
+        if depth == 0 {
+            return Some(cursor);
+        }
+    }
+    Some(cursor)
 }
 
 fn check_commands(latex: &str) -> Result<(), String> {
@@ -175,6 +220,21 @@ mod tests {
                     || message.contains("delimiter"),
                 "{latex}: {message}"
             );
+        }
+    }
+
+    #[test]
+    fn text_mode_content_is_not_scanned_as_math() {
+        for latex in [
+            r"\text{C#}",
+            r"\text{\begin{matrix}}",
+            r"\text{\textbf{x}}",
+            r"\text{a \label{b} c}",
+        ] {
+            assert_eq!(check_mathjax(latex), Ok(()), "{latex}");
+        }
+        for latex in [r"\textbf{x}", r"\label{b}", "a#b"] {
+            assert!(check_mathjax(latex).is_err(), "{latex}");
         }
     }
 
