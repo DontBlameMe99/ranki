@@ -407,6 +407,7 @@ fn tag_box_centers_its_row_vertically() -> Result<(), String> {
     let tags = by_key(&f.rt, "add-tags");
     assert!(near(tags.rect[3], 60.0), "tags height: {}", tags.rect[3]);
     let row = by_key(&f.rt, "add-tags-input");
+    assert!(near(row.rect[3], 36.0), "tags row height: {}", row.rect[3]);
     let above = row.rect[1] - tags.rect[1];
     let below = tags.rect[1] + tags.rect[3] - (row.rect[1] + row.rect[3]);
     assert!(
