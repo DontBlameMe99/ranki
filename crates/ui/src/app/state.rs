@@ -1,0 +1,287 @@
+//! Window state, the visible screen, and the toasts it shows.
+
+use std::{
+    cell::Cell,
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
+
+use ranki_core::FsrsScheduler;
+use ranki_model::{Deck, Id, NoteModel, Store, UiView};
+use ranki_sync::SyncOutcome;
+use rune::Tx;
+use rune_kit as kit;
+
+use super::{Confirmation, MAX_TOASTS, TOAST_LIFETIME, Toast, ToastKind};
+use crate::{
+    Options, SettingsSaver, add_card, browse, card_view, components,
+    deck_options, decks, nav, persist, review, settings, statistics, sync,
+    theme,
+};
+
+/// Which full-view screen is visible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum View {
+    #[default]
+    Decks,
+    Browse,
+    Review,
+    AddCard,
+    Settings,
+    Statistics,
+}
+
+impl From<UiView> for View {
+    fn from(saved: UiView) -> Self {
+        match saved {
+            UiView::Decks => Self::Decks,
+            UiView::Browse => Self::Browse,
+            UiView::Review => Self::Review,
+            UiView::AddCard => Self::AddCard,
+            UiView::Settings => Self::Settings,
+            UiView::Statistics => Self::Statistics,
+        }
+    }
+}
+
+impl From<View> for UiView {
+    fn from(view: View) -> Self {
+        match view {
+            View::Decks => Self::Decks,
+            View::Browse => Self::Browse,
+            View::Review => Self::Review,
+            View::AddCard => Self::AddCard,
+            View::Settings => Self::Settings,
+            View::Statistics => Self::Statistics,
+        }
+    }
+}
+
+/// Values the window needs before the Rune state exists.
+pub struct Launch {
+    pub store: Box<dyn Store>,
+    pub options: Options,
+    pub save_settings: SettingsSaver,
+    pub sync_at_startup: bool,
+    pub startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
+}
+/// Root state. One store handle, one cached collection view, and one state
+/// owner per screen.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "these independent flags mirror window and screen state"
+)]
+pub struct State {
+    pub store: Box<dyn Store>,
+    pub options: Options,
+    pub save_settings: SettingsSaver,
+    pub scheduler: FsrsScheduler,
+    pub sync_at_startup: bool,
+    pub startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
+    /// Set once the first frame has run, so startup work begins after it.
+    pub started: bool,
+    /// Whether the desktop is in dark mode, refreshed by every frame.
+    pub system_dark: Cell<bool>,
+    /// The window's width in points, reported by the root's layout callback.
+    pub width: f32,
+    /// The window's height in points, reported by the root's layout callback.
+    pub height: f32,
+    /// Seconds since the process started, advanced by [`poll`].
+    pub clock: f64,
+    pub view: View,
+    pub previous_view: View,
+    pub decks: Vec<Deck>,
+    pub models: Vec<NoteModel>,
+    pub collection_modified: i64,
+    /// Frame clock deadline for the next outside-change stamp check.
+    pub collection_checked_at: f64,
+    /// Set when the collection stamp changed outside Ranki until a reload.
+    pub stale_external: bool,
+    pub toasts: Vec<Toast>,
+    pub toast_seq: u64,
+    /// Whether the bottom-right stack is expanded by a hover.
+    pub toast_stack_expanded: bool,
+    pub help_open: bool,
+    pub confirmation: Option<Confirmation>,
+    pub import_running: bool,
+    pub deck_options: deck_options::State,
+    pub decks_ui: decks::State,
+    pub browse: browse::State,
+    pub review: review::State,
+    pub add: add_card::State,
+    pub statistics: statistics::State,
+    pub settings: settings::State,
+    pub sync: sync::State,
+    pub nav: nav::State,
+    /// Decoded images for cards, previews, and media.
+    pub images: Option<rune::ImageCache>,
+    /// Parsed and rasterized card bodies, keyed by note and side.
+    pub cards: card_view::Cache,
+    pub expanded: HashSet<String>,
+    pub selected: Option<Id>,
+    /// Work a headless scene needs on the first frame, which has a `Tx`.
+    pub pending_scene: Option<PendingScene>,
+    /// Last settings written by the saver, so automatic saves dedupe.
+    pub last_saved: ranki_model::Settings,
+}
+/// Scene work that needs the frame's `Tx`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PendingScene {
+    Review { reveal: bool },
+    Statistics,
+}
+impl State {
+    /// The state `AppSpec` names. [`crate::run`] replaces it with
+    /// [`State::launch`] before the window opens, so this never runs.
+    pub fn init() -> Self {
+        unreachable!("ranki-ui builds its state with App::init")
+    }
+
+    /// Builds the window state from the binary's arguments.
+    pub fn launch(launch: Launch) -> Self {
+        let Launch {
+            store,
+            options,
+            save_settings,
+            sync_at_startup,
+            startup_sync_result,
+        } = launch;
+        let scheduler = ranki_core::from_settings(&options);
+        let saved = options.ui_state.clone();
+        let last_saved = options.clone();
+        let mut state = Self {
+            store,
+            options,
+            save_settings,
+            scheduler,
+            sync_at_startup,
+            startup_sync_result,
+            started: false,
+            system_dark: Cell::new(true),
+            width: 1280.0,
+            height: 800.0,
+            clock: 0.0,
+            // The app always opens on Decks, whatever screen was last open.
+            view: View::Decks,
+            previous_view: View::Decks,
+            decks: Vec::new(),
+            models: Vec::new(),
+            collection_modified: 0,
+            collection_checked_at: 1.0,
+            stale_external: false,
+            toasts: Vec::new(),
+            toast_seq: 0,
+            toast_stack_expanded: false,
+            help_open: false,
+            confirmation: None,
+            import_running: false,
+            deck_options: deck_options::State::default(),
+            decks_ui: decks::State::default(),
+            browse: browse::State::default(),
+            review: review::State::default(),
+            add: add_card::State::new(),
+            statistics: statistics::State::default(),
+            settings: settings::State::default(),
+            sync: sync::State::new(),
+            nav: nav::State::default(),
+            images: None,
+            cards: card_view::Cache::new(),
+            expanded: saved.expanded_decks.iter().cloned().collect(),
+            selected: saved.selected_deck,
+            pending_scene: None,
+            last_saved,
+        };
+        state.reload_collection();
+        persist::restore(&mut state, &saved);
+        state.options.ui_state = persist::capture(&state);
+        state.last_saved = state.options.clone();
+        state
+    }
+
+    /// The resolved appearance.
+    #[must_use]
+    pub const fn theme(&self) -> theme::Theme {
+        theme::resolve_theme(self.system_dark.get(), self.options.theme)
+    }
+
+    /// The Catppuccin roles for the resolved appearance.
+    #[must_use]
+    pub fn colors(&self) -> theme::Palette {
+        theme::palette(self.theme())
+    }
+
+    /// The rune-kit theme built from the Catppuccin roles.
+    #[must_use]
+    pub fn kit(&self) -> kit::Kit {
+        components::kit(self.colors(), self.theme())
+    }
+
+    /// Switches screens, persisting the choice.
+    pub fn goto(&mut self, view: View, tx: &mut Tx) {
+        if self.view == View::AddCard && view != View::AddCard {
+            add_card::end_session(self);
+        }
+        tx.instant();
+        if view != View::Review && self.view == View::Review {
+            review::end_store_session(self);
+        }
+        if view == View::Review {
+            review::tick(self, self.clock);
+        }
+        self.previous_view = self.view;
+        self.view = view;
+        self.options.ui_state.view = view.into();
+        self.options.ui_state.previous_view = self.previous_view.into();
+        self.persist_ui();
+        match view {
+            View::Decks if decks::needs_refresh(self) => decks::refresh(self),
+            View::Decks | View::Review => {}
+            View::Browse => {
+                browse::refresh(self);
+                tx.focus("browse-search-input", true);
+            }
+            View::Statistics => statistics::refresh(self, tx),
+            View::AddCard => {
+                add_card::refresh(self);
+                tx.focus("add-field-0", true);
+            }
+            View::Settings => settings::refresh(self),
+        }
+    }
+
+    /// Shows a toast for a completed action.
+    pub fn toast(&mut self, kind: ToastKind, text: impl Into<String>) {
+        let _ = self.set_toast(kind, text);
+    }
+
+    /// Shows a toast and returns its identity, so a caller can retire exactly
+    /// that message later.
+    pub fn set_toast(
+        &mut self,
+        kind: ToastKind,
+        text: impl Into<String>,
+    ) -> u64 {
+        self.toast_seq = self.toast_seq.saturating_add(1);
+        let seq = self.toast_seq;
+        self.toasts.push(Toast {
+            kind,
+            text: text.into(),
+            seq,
+            expires: self.clock + TOAST_LIFETIME,
+        });
+        let excess = self.toasts.len().saturating_sub(MAX_TOASTS);
+        self.toasts.drain(..excess);
+        seq
+    }
+
+    /// Removes one message by identity, or every message with `None`.
+    pub fn clear_toast_if(&mut self, seq: Option<u64>) {
+        match seq {
+            Some(target) => self.toasts.retain(|toast| toast.seq != target),
+            None => self.toasts.clear(),
+        }
+        if self.toasts.is_empty() {
+            self.toast_stack_expanded = false;
+        }
+    }
+}

@@ -1,0 +1,109 @@
+//! Timers: startup work, screen ticks, the collection stamp, and toasts.
+
+use rune::Tx;
+
+use super::collection::current_stamp;
+use super::{EXTERNAL_CHANGE_MESSAGE, PendingScene, State, ToastKind, View};
+use crate::{browse, decks, review, settings, statistics, sync};
+
+/// Timers: the toast deadline, the study clock, and background sync progress.
+pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    changed |= poll_startup(state, now, tx);
+    changed |= poll_pending_scene(state, tx);
+    changed |= poll_settings(state);
+    changed |= poll_collection_stamp(state);
+    changed |= poll_toast_expiry(state, now, tx);
+    changed |= poll_subsystems(state, now, tx);
+    state.persist_if_changed();
+    if changed {
+        tx.request_poll();
+    }
+    changed
+}
+
+/// Advances the clock and starts the work owed on the first frame.
+fn poll_startup(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    state.clock = now;
+    if !state.started {
+        state.started = true;
+        if state.sync_at_startup {
+            sync::start(state, tx);
+        }
+        sync::adopt_startup(state);
+        return true;
+    }
+    false
+}
+
+/// Runs the scene work queued by the headless tooling.
+fn poll_pending_scene(state: &mut State, tx: &mut Tx) -> bool {
+    let Some(scene) = state.pending_scene.take() else {
+        return false;
+    };
+    match scene {
+        PendingScene::Review { reveal } => {
+            review::start(state, None, tx);
+            if reveal {
+                review::reveal(state, tx);
+            }
+        }
+        PendingScene::Statistics => statistics::refresh_now(state),
+    }
+    true
+}
+
+fn poll_settings(state: &mut State) -> bool {
+    if state.view == View::Settings && !state.settings.loaded {
+        settings::refresh(state);
+        return true;
+    }
+    false
+}
+
+fn poll_collection_stamp(state: &mut State) -> bool {
+    if state.clock < state.collection_checked_at {
+        return false;
+    }
+    state.collection_checked_at = state.clock + 1.0;
+    if state.stale_external {
+        return false;
+    }
+    let stamp = current_stamp(state);
+    if stamp == state.collection_modified {
+        return false;
+    }
+    state.stale_external = true;
+    state.toast(ToastKind::Error, EXTERNAL_CHANGE_MESSAGE);
+    true
+}
+
+/// Retires expired toasts and schedules the next wake-up they need.
+fn poll_toast_expiry(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let before = state.toasts.len();
+    state.toasts.retain(|toast| toast.expires > now);
+    let changed = state.toasts.len() != before;
+    if state.toasts.is_empty() {
+        state.toast_stack_expanded = false;
+    }
+    if let Some(next) = state
+        .toasts
+        .iter()
+        .map(|toast| toast.expires)
+        .min_by(f64::total_cmp)
+    {
+        tx.wake_at(next);
+    }
+    tx.wake_at(state.collection_checked_at);
+    changed
+}
+
+fn poll_subsystems(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    changed |= state.view == View::Review && review::tick(state, now);
+    changed |= browse::tick(state, now, tx);
+    changed |= sync::poll(state, now, tx);
+    changed |= decks::poll(state);
+    changed |= statistics::poll_with_tx(state, tx);
+    changed
+}

@@ -2,12 +2,14 @@
 //!
 //! The shared vocabulary lands before every screen adopts it.
 
-use std::sync::LazyLock;
+mod swatches;
 
 use ranki_model::ThemeChoice;
 use rune::Color;
 use rune::color::{hex, srgb_decode, srgb_encode};
 use rune::tok::{TextStyle, motion};
+
+pub use swatches::card_colors;
 
 /// Dark Catppuccin Mocha, the palette used by the mockups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,125 +100,6 @@ pub fn palette(theme: Theme) -> Palette {
     match theme {
         Theme::Dark => mocha(),
         Theme::Light => latte(),
-    }
-}
-
-/// A preset offered by the card color picker.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ColorSwatch {
-    pub name: &'static str,
-    /// CSS value written into the card markup. `inherit` clears an override.
-    pub hex: &'static str,
-    pub color: Option<Color>,
-}
-
-static MOCHA_SWATCHES: LazyLock<[ColorSwatch; 9]> = LazyLock::new(|| {
-    let colors = mocha();
-    [
-        ColorSwatch {
-            name: "Default",
-            hex: "inherit",
-            color: None,
-        },
-        ColorSwatch {
-            name: "Text",
-            hex: "#cdd6f4",
-            color: Some(colors.text),
-        },
-        ColorSwatch {
-            name: "Mauve",
-            hex: "#cba6f7",
-            color: Some(colors.mauve),
-        },
-        ColorSwatch {
-            name: "Red",
-            hex: "#f38ba8",
-            color: Some(colors.red),
-        },
-        ColorSwatch {
-            name: "Peach",
-            hex: "#fab387",
-            color: Some(colors.peach),
-        },
-        ColorSwatch {
-            name: "Yellow",
-            hex: "#f9e2af",
-            color: Some(h("#f9e2af")),
-        },
-        ColorSwatch {
-            name: "Green",
-            hex: "#a6e3a1",
-            color: Some(colors.green),
-        },
-        ColorSwatch {
-            name: "Teal",
-            hex: "#94e2d5",
-            color: Some(colors.teal),
-        },
-        ColorSwatch {
-            name: "Blue",
-            hex: "#89b4fa",
-            color: Some(colors.blue),
-        },
-    ]
-});
-
-static LATTE_SWATCHES: LazyLock<[ColorSwatch; 9]> = LazyLock::new(|| {
-    let colors = latte();
-    [
-        ColorSwatch {
-            name: "Default",
-            hex: "inherit",
-            color: None,
-        },
-        ColorSwatch {
-            name: "Text",
-            hex: "#4c4f69",
-            color: Some(colors.text),
-        },
-        ColorSwatch {
-            name: "Mauve",
-            hex: "#8839ef",
-            color: Some(colors.mauve),
-        },
-        ColorSwatch {
-            name: "Red",
-            hex: "#d20f39",
-            color: Some(colors.red),
-        },
-        ColorSwatch {
-            name: "Peach",
-            hex: "#fe640b",
-            color: Some(colors.peach),
-        },
-        ColorSwatch {
-            name: "Yellow",
-            hex: "#e5c890",
-            color: Some(h("#e5c890")),
-        },
-        ColorSwatch {
-            name: "Green",
-            hex: "#40a02b",
-            color: Some(colors.green),
-        },
-        ColorSwatch {
-            name: "Teal",
-            hex: "#179299",
-            color: Some(colors.teal),
-        },
-        ColorSwatch {
-            name: "Blue",
-            hex: "#1e66f5",
-            color: Some(colors.blue),
-        },
-    ]
-});
-
-#[must_use]
-pub fn card_colors(theme: Theme) -> &'static [ColorSwatch] {
-    match theme {
-        Theme::Dark => &MOCHA_SWATCHES[..],
-        Theme::Light => &LATTE_SWATCHES[..],
     }
 }
 
@@ -605,11 +488,10 @@ mod tests {
         SPACE_RELATED, SPACE_SECTION, STAGE_HEIGHT, STAGE_PADDING,
         STAGE_RADIUS, STAGE_WIDTH, TEXT_CAPTION, TEXT_HEADING, TEXT_LABEL,
         TEXT_OVERLINE, TEXT_SECTION, Theme, accent_hover, accent_press, alpha,
-        blend, card_colors, compact_content, contrast, h, interval_label,
-        is_mobile_width, keycap_ink, latte, mocha, nav_width, page_padding,
-        page_width, palette, parse_hex_color, placeholder_color, rating_fill,
-        rating_label, resolve_theme, stage_width, text_style,
-        visible_nav_width,
+        blend, compact_content, contrast, h, interval_label, is_mobile_width,
+        keycap_ink, latte, mocha, nav_width, page_padding, page_width, palette,
+        parse_hex_color, placeholder_color, rating_fill, rating_label,
+        resolve_theme, stage_width, text_style, visible_nav_width,
     };
     use crate::ThemeChoice;
 
@@ -890,18 +772,5 @@ mod tests {
         assert_eq!(parse_hex_color(" #4c4f69 "), Some(latte().text));
         assert_eq!(parse_hex_color("#12345"), None);
         assert_eq!(parse_hex_color("#gggggg"), None);
-    }
-
-    #[test]
-    fn every_card_swatch_has_a_parseable_hex_value() {
-        for theme in [Theme::Dark, Theme::Light] {
-            #[expect(
-                clippy::excessive_nesting,
-                reason = "one assertion walks both palettes' swatches"
-            )]
-            for swatch in card_colors(theme) {
-                assert_eq!(parse_hex_color(swatch.hex), swatch.color);
-            }
-        }
     }
 }

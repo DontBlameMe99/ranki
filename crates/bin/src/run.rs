@@ -1,15 +1,11 @@
-//! Command dispatch, collection access, and sync wiring for the command line.
+//! One command line session: local state, the sync that surrounds a command,
+//! and the auto-optimize step after collection changes.
 
-use ranki_core::FsrsScheduler;
-use ranki_format::ExportOptions;
-use ranki_model::MathSyntax;
-use ranki_model::Store;
 use ranki_storage::Collection;
 use ranki_sync::SyncError;
 use ranki_sync::SyncOutcome;
 use ranki_sync::SyncTransport;
-use serde_json::json;
-use std::path::Path;
+use std::env;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -17,33 +13,45 @@ use crate::CliError;
 use crate::CliResult;
 use crate::cli::Cli;
 use crate::cli::Command;
-use crate::commands::cards::print_card;
-use crate::commands::cards::print_due;
-use crate::commands::decks::list_decks;
-use crate::commands::decks::run_deck_command;
-#[cfg(feature = "desktop")]
-use crate::commands::gui::open_gui;
-use crate::commands::models::print_models;
-use crate::commands::notes::add_note;
-use crate::commands::notes::print_note_edit;
-use crate::commands::occlusion::add_image_occlusion;
-use crate::commands::package::export_colpkg_package;
-use crate::commands::package::export_package;
-use crate::commands::package::import_package;
 use crate::commands::package::is_colpkg;
-use crate::commands::package::restore_package;
-use crate::commands::review::print_answer;
-use crate::commands::search::print_search;
-use crate::commands::stats::print_stats;
 use crate::config;
-use crate::connect;
-use crate::mcp;
+use crate::dispatch::dispatch_command;
 use crate::optimize;
-use crate::output::write_json;
-use crate::output::write_line;
 use crate::store::now_secs;
-use crate::store::open_or_create;
 use crate::sync;
+
+pub fn run(cli: Cli) -> CliResult<()> {
+    let mut config = config::load();
+    #[cfg(feature = "desktop")]
+    config::load_ui_state().apply_to_config(&mut config);
+    let mut transport = sync::lazy_http_transport(&config);
+    let data_dir = cli
+        .data_dir
+        .clone()
+        .or_else(|| {
+            config::data_dir_path(
+                env::var_os("RANKI_DATA_DIR").as_deref(),
+                env::var_os("XDG_DATA_HOME").as_deref(),
+                env::var_os("HOME").as_deref(),
+            )
+        })
+        .ok_or_else(|| {
+            CliError::Message(
+                "cannot resolve Ranki's data directory; set RANKI_DATA_DIR or HOME"
+                    .into(),
+            )
+        })?;
+    let paths = ranki_model::DataPaths::new(data_dir);
+    if let Some(requested) = cli.bench_collection.as_deref()
+        && requested != paths.collection
+    {
+        return Err(CliError::Message(format!(
+            "--collection is reserved for the benchmark harness and must be {}",
+            paths.collection.display()
+        )));
+    }
+    run_with_sync(cli, &mut config, &mut transport, paths)
+}
 
 /// CLI entry point with an injectable sync transport. Tests never reach HTTP.
 #[expect(
@@ -62,19 +70,20 @@ pub fn run_with_sync(
     finish_sync_run(run, transport, result)
 }
 
+/// Settings, credentials, and sync state for the command being run.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "startup and shutdown flags are independent inputs"
 )]
-struct SyncRun {
-    settings: config::Settings,
-    final_settings: config::Settings,
-    auth: Option<sync::SyncAuth>,
+pub struct SyncRun {
+    pub settings: config::Settings,
+    pub final_settings: config::Settings,
+    pub auth: Option<sync::SyncAuth>,
     startup_sync: Option<SyncOutcome>,
-    startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
+    pub startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
     shutdown_allowed: bool,
     #[cfg(feature = "desktop")]
-    defer_startup_sync: bool,
+    pub defer_startup_sync: bool,
     restore_command: bool,
     warn_shutdown_sync: bool,
 }
@@ -169,199 +178,6 @@ fn setup_sync_run(
             warn_shutdown_sync,
         },
     ))
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "dispatch maps each subcommand once and takes injected seams"
-)]
-#[cfg_attr(
-    feature = "desktop",
-    expect(
-        clippy::excessive_nesting,
-        reason = "GUI dispatch adds one more nested branch"
-    )
-)]
-#[cfg_attr(
-    not(feature = "desktop"),
-    expect(
-        clippy::needless_pass_by_ref_mut,
-        reason = "only the GUI branch updates the final settings"
-    )
-)]
-fn dispatch_command(
-    command: Command,
-    run: &mut SyncRun,
-    config: &mut config::Config,
-    transport: &mut dyn SyncTransport,
-    json: bool,
-) -> CliResult<()> {
-    let scheduler = ranki_core::from_settings(&run.settings);
-    let collection_path = run.settings.paths.collection.as_path();
-    let media_dir = run.settings.paths.media_dir.as_path();
-    match command {
-        Command::Mcp => {
-            mcp::serve(&run.settings.paths, scheduler, run.settings.math_syntax)
-        }
-        #[cfg(feature = "desktop")]
-        Command::Gui { rune_args } => {
-            // Rune reads its flags from the process argv; clap only absorbs them.
-            drop(rune_args);
-            match open_gui(
-                &run.settings,
-                config,
-                run.defer_startup_sync,
-                &run.startup_sync_result,
-            ) {
-                Ok(ui_settings) => {
-                    if let Some(settings_from_ui) = ui_settings {
-                        run.final_settings = settings_from_ui;
-                    }
-                    Ok(())
-                }
-                Err(error) => Err(error),
-            }
-        }
-        Command::Import {
-            package,
-            update_notes,
-            update_notetypes,
-            merge_notetypes,
-            no_scheduling,
-            no_deck_configs,
-        } => {
-            let result = if is_colpkg(&package) {
-                restore_package(
-                    collection_path,
-                    media_dir,
-                    &run.settings.paths.sync_state,
-                    &package,
-                )
-            } else {
-                let options = ranki_format::ImportOptions {
-                    update_notes,
-                    update_notetypes,
-                    merge_notetypes,
-                    with_scheduling: !no_scheduling,
-                    with_deck_configs: !no_deck_configs,
-                };
-                import_package(collection_path, media_dir, &package, options)
-            };
-            if result.is_ok() {
-                maybe_optimize(config, &run.settings);
-            }
-            result
-        }
-        Command::Export {
-            package,
-            legacy,
-            no_scheduling,
-            no_deck_configs,
-            no_media,
-            force,
-        } => export_package(
-            collection_path,
-            media_dir,
-            &package,
-            ExportOptions {
-                legacy,
-                with_scheduling: !no_scheduling,
-                with_deck_configs: !no_deck_configs,
-                with_media: !no_media,
-                overwrite: force,
-            },
-        ),
-        Command::ExportColpkg {
-            package,
-            legacy,
-            no_scheduling,
-            no_deck_configs,
-            no_media,
-            force,
-        } => export_colpkg_package(
-            collection_path,
-            media_dir,
-            &package,
-            ExportOptions {
-                legacy,
-                with_scheduling: !no_scheduling,
-                with_deck_configs: !no_deck_configs,
-                with_media: !no_media,
-                overwrite: force,
-            },
-        ),
-        Command::Check => check(collection_path, json),
-        Command::Connect { port } => {
-            let collection = open_or_create(collection_path)?;
-            drop(collection);
-            connect::serve(
-                collection_path,
-                port,
-                media_dir,
-                &scheduler,
-                run.settings.math_syntax,
-            )
-        }
-        Command::Sync {
-            status,
-            full_upload,
-            full_download,
-            ..
-        } => {
-            let mode = if status {
-                sync::SyncMode::Status
-            } else if full_upload {
-                sync::SyncMode::FullUpload
-            } else if full_download {
-                sync::SyncMode::FullDownload
-            } else {
-                sync::SyncMode::Safe
-            };
-            let result = sync::manual_sync(
-                sync::TransportRef(transport),
-                &run.settings,
-                run.auth.as_ref(),
-                mode,
-            );
-            if result.is_ok() && mode != sync::SyncMode::Status {
-                maybe_optimize(config, &run.settings);
-            }
-            let report = result
-                .map_err(|error| CliError::Message(format!("sync: {error}")))?;
-            if json
-                && mode == sync::SyncMode::Status
-                && let Some(value) = report.json.as_ref()
-            {
-                write_json(value)
-            } else {
-                write_line(format_args!("{report}"))
-            }
-        }
-        Command::Decks
-        | Command::DeckCreate { .. }
-        | Command::DeckRename { .. }
-        | Command::DeckRemove { .. }
-        | Command::Due { .. }
-        | Command::Search { .. }
-        | Command::Show { .. }
-        | Command::AddNote { .. }
-        | Command::NoteEdit { .. }
-        | Command::AddImageOcclusion { .. }
-        | Command::Models
-        | Command::Answer { .. }
-        | Command::Stats { .. } => {
-            let mut collection = open_or_create(collection_path)?;
-            run_store_command(
-                &mut collection,
-                command,
-                &scheduler,
-                media_dir,
-                run.settings.math_syntax,
-                json,
-            )
-        }
-    }
 }
 
 fn finish_sync_run(
@@ -467,112 +283,444 @@ pub fn maybe_optimize(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "store dispatch takes injected test seams"
-)]
-pub fn run_store_command(
-    collection: &mut Collection,
-    command: Command,
-    scheduler: &FsrsScheduler,
-    media_dir: &Path,
-    math_syntax: MathSyntax,
-    json: bool,
-) -> CliResult<()> {
-    match command {
-        Command::Decks => list_decks(collection, json),
-        Command::DeckCreate { .. }
-        | Command::DeckRename { .. }
-        | Command::DeckRemove { .. } => run_deck_command(collection, command),
-        Command::Due { deck, limit, long } => {
-            print_due(collection, deck.as_ref(), limit, long, json)
-        }
-        Command::Search {
-            query,
-            limit,
-            offset,
-            long,
-        } => print_search(collection, &query, limit, offset, long, json),
-        Command::Show { card_id } => print_card(collection, card_id, json),
-        Command::AddNote {
-            model,
-            deck,
-            fields,
-            tags,
-        } => {
-            add_note(collection, &model, &deck, fields, tags, math_syntax, json)
-        }
-        Command::NoteEdit {
-            note_id,
-            fields,
-            tags,
-            clear_tags,
-            deck,
-            expected_modified,
-        } => print_note_edit(
-            collection,
-            note_id,
-            &fields,
-            tags,
-            clear_tags,
-            deck.as_ref(),
-            expected_modified,
-            math_syntax,
-            json,
-        ),
-        Command::AddImageOcclusion {
-            deck,
-            image,
-            occlusions,
-            rects,
-            ellipses,
-            header,
-            back_extra,
-            comments,
-            tags,
-        } => add_image_occlusion(
-            collection,
-            media_dir,
-            &deck,
-            &image,
-            &occlusions,
-            &rects,
-            &ellipses,
-            header.as_deref(),
-            back_extra.as_deref(),
-            comments.as_deref(),
-            &tags,
-            math_syntax,
-            json,
-        ),
-        Command::Models => print_models(collection, json),
-        Command::Answer { card_id, rating } => {
-            print_answer(collection, card_id, rating, scheduler, json)
-        }
-        Command::Stats { deck } => print_stats(collection, deck.as_ref(), json),
-        #[cfg(feature = "desktop")]
-        Command::Gui { .. } => Ok(()),
-        Command::Import { .. }
-        | Command::Export { .. }
-        | Command::ExportColpkg { .. }
-        | Command::Check
-        | Command::Connect { .. }
-        | Command::Sync { .. }
-        | Command::Mcp => Ok(()),
-    }
-}
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+    use ranki_format::export_colpkg;
+    use ranki_model::NewNote;
+    use ranki_model::Store as _;
+    #[cfg(unix)]
+    use ranki_model::config::parse as parse_config;
+    use ranki_storage::Collection;
+    use ranki_sync::MockResponse;
+    use ranki_sync::MockTransport;
+    use ranki_sync::SyncMethod;
+    use std::ffi::OsStr;
+    use std::fs;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+    use std::time::Duration;
+    use std::time::SystemTime;
+    use std::time::UNIX_EPOCH;
 
-fn check(path: &Path, json: bool) -> CliResult<()> {
-    let collection = open_or_create(path)?;
-    collection.decks()?;
-    collection.models()?;
-    collection.stats(None, now_secs()?)?;
-    collection.collection_modified()?;
-    collection.checkpoint()?;
-    collection.close()?;
-    if json {
-        return write_json(&json!({"ok": true}));
+    use super::automatic_sync_allowed;
+    use super::run_with_sync;
+    use super::should_startup_sync;
+    use crate::cli::Cli;
+    use crate::cli::Command;
+    use crate::config::data_dir_path;
+    use crate::store::now_secs;
+    use crate::store::open_or_create;
+
+    fn uploaded() -> MockResponse {
+        MockResponse::ok_bytes(b"OK".to_vec()).unwrap()
     }
-    write_line(format_args!("ok"))
+
+    fn remote_meta() -> MockResponse {
+        MockResponse::ok_json(&serde_json::json!({
+            "mod": 1_700_000_000_000_i64,
+            "scm": 1_700_000_000_000_i64,
+            "usn": 1,
+            "ts": now_secs().unwrap(),
+            "empty": false,
+            "cont": true,
+        }))
+        .unwrap()
+    }
+
+    fn parse(args: &[&str]) -> Cli {
+        Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn gui_startup_defers_auto_sync_to_the_window() {
+        assert!(should_startup_sync(true, false));
+        assert!(!should_startup_sync(true, true));
+        assert!(!should_startup_sync(false, false));
+    }
+
+    #[test]
+    fn auto_sync_runs_at_startup_and_rereads_state_after_the_command() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        assert!(open_or_create(&paths.collection).is_ok());
+        let mut config = ranki_model::Config::default();
+        config.sync.enabled = true;
+        config.scheduler.auto_optimize = false;
+        let state = serde_json::json!({
+            "version": 1,
+            "endpoint": ranki_sync::DEFAULT_ENDPOINT,
+            "host_key": "stored-hkey",
+            "last_mod": null,
+            "last_scm": 1_700_000_000_000_i64,
+            "last_usn": 0,
+            "last_media_usn": 0,
+            "last_success": null,
+            "failures": 0,
+        });
+        fs::write(&paths.sync_state, state.to_string()).unwrap();
+        let response = MockResponse::ok_json(&serde_json::json!({
+            "mod": 1_700_000_000_000_i64,
+            "scm": 1_700_000_000_000_i64,
+            "usn": 7,
+            "ts": now_secs().unwrap(),
+            "empty": true,
+        }))
+        .unwrap();
+        let mut transport = MockTransport::new()
+            .with_response(SyncMethod::Meta, response.clone())
+            .with_response(SyncMethod::Meta, response);
+        let cli = parse(&["ranki", "decks"]);
+        run_with_sync(cli, &mut config, &mut transport, paths).unwrap();
+        assert_eq!(transport.request_count(), 2);
+        assert_eq!(
+            transport
+                .requests()
+                .iter()
+                .map(|request| request.method)
+                .collect::<Vec<_>>(),
+            vec![SyncMethod::Meta, SyncMethod::Meta]
+        );
+    }
+    #[test]
+    fn failed_startup_sync_does_not_retry_at_shutdown() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        assert!(open_or_create(&paths.collection).is_ok());
+        let mut config = ranki_model::Config::default();
+        config.sync.enabled = true;
+        config.scheduler.auto_optimize = false;
+        fs::write(
+            &paths.sync_state,
+            serde_json::json!({
+                "version": 1,
+                "endpoint": ranki_sync::DEFAULT_ENDPOINT,
+                "host_key": "stored-hkey",
+                "last_mod": null,
+                "last_scm": 1_700_000_000_000_i64,
+                "last_usn": 0,
+                "last_media_usn": 0,
+                "last_success": null,
+                "failures": 0
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut transport = MockTransport::new()
+            .with_failure(SyncMethod::Meta, ranki_sync::SyncError::Timeout)
+            .with_retry_policy(ranki_sync::RetryPolicy {
+                retries: 2,
+                backoff: Duration::ZERO,
+            });
+
+        run_with_sync(
+            parse(&["ranki", "decks"]),
+            &mut config,
+            &mut transport,
+            paths,
+        )
+        .unwrap();
+
+        assert_eq!(transport.request_count(), 3);
+    }
+
+    #[test]
+    fn auto_sync_uploads_at_shutdown_after_a_command_changes_the_collection() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        assert!(open_or_create(&paths.collection).is_ok());
+        fs::write(
+            &paths.sync_state,
+            serde_json::json!({
+                "version": 1,
+                "endpoint": ranki_sync::DEFAULT_ENDPOINT,
+                "host_key": "stored-hkey",
+                "last_mod": null,
+                "last_scm": null,
+                "last_usn": 0,
+                "last_media_usn": 0,
+                "last_success": null,
+                "failures": 0,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut seed = ranki_sync::SyncClient::new(
+            MockTransport::new()
+                .with_response(SyncMethod::Upload, uploaded())
+                .with_response(SyncMethod::Meta, remote_meta()),
+            &paths.collection,
+            &paths.media_dir,
+            &paths.sync_state,
+        )
+        .unwrap();
+        seed.full_upload().unwrap();
+        let mut transport = MockTransport::new()
+            .with_response(SyncMethod::Meta, remote_meta())
+            .with_response(SyncMethod::Meta, remote_meta())
+            .with_response(SyncMethod::Upload, uploaded())
+            .with_response(SyncMethod::Meta, remote_meta());
+        let mut config = ranki_model::Config::default();
+        config.sync.enabled = true;
+        config.scheduler.auto_optimize = false;
+        let cli = parse(&[
+            "ranki",
+            "add-note",
+            "--model",
+            "Basic",
+            "--deck",
+            "1",
+            "--field",
+            "Question?",
+            "--field",
+            "Answer!",
+        ]);
+        run_with_sync(cli, &mut config, &mut transport, paths).unwrap();
+        let methods: Vec<_> = transport
+            .requests()
+            .iter()
+            .map(|request| request.method)
+            .collect();
+        assert_eq!(
+            methods,
+            vec![
+                SyncMethod::Meta,
+                SyncMethod::Meta,
+                SyncMethod::Upload,
+                SyncMethod::Meta,
+            ]
+        );
+    }
+
+    #[test]
+    fn colpkg_restore_does_not_upload_at_shutdown() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        assert!(open_or_create(&paths.collection).is_ok());
+        let source = directory.path().join("source.anki2");
+        {
+            let mut store = Collection::create(&source).unwrap();
+            store
+                .add_note(&NewNote {
+                    model_id: ranki_model::DEFAULT_MODEL_ID,
+                    deck_id: ranki_model::DEFAULT_DECK_ID,
+                    fields: vec!["restore me".to_owned(), "back".to_owned()],
+                    tags: Vec::new(),
+                })
+                .unwrap();
+        }
+        let package = directory.path().join("backup.colpkg");
+        export_colpkg(&source, &paths.media_dir, &package).unwrap();
+        fs::write(
+            &paths.sync_state,
+            serde_json::json!({
+                "version": 1,
+                "endpoint": ranki_sync::DEFAULT_ENDPOINT,
+                "host_key": "stored-hkey",
+                "last_mod": null,
+                "last_scm": null,
+                "last_usn": 0,
+                "last_media_usn": 0,
+                "last_success": null,
+                "failures": 0,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut seed = ranki_sync::SyncClient::new(
+            MockTransport::new()
+                .with_response(SyncMethod::Upload, uploaded())
+                .with_response(SyncMethod::Meta, remote_meta()),
+            &paths.collection,
+            &paths.media_dir,
+            &paths.sync_state,
+        )
+        .unwrap();
+        seed.full_upload().unwrap();
+        let mut transport = MockTransport::new()
+            .with_response(SyncMethod::Meta, remote_meta())
+            .with_response(SyncMethod::Meta, remote_meta())
+            .with_response(SyncMethod::Meta, remote_meta());
+        let sync_state = paths.sync_state.clone();
+        let next_paths = paths.clone();
+        let mut config = ranki_model::Config::default();
+        config.sync.enabled = true;
+        config.scheduler.auto_optimize = false;
+        let cli = parse(&["ranki", "import", package.to_str().unwrap()]);
+        run_with_sync(cli, &mut config, &mut transport, paths).unwrap();
+        assert!(
+            !transport
+                .requests()
+                .iter()
+                .any(|request| request.method == SyncMethod::Upload)
+        );
+        let state: serde_json::Value =
+            serde_json::from_slice(&fs::read(&sync_state).unwrap()).unwrap();
+        assert_eq!(state["last_scm"], 0);
+        assert_eq!(state["last_local_mod"], 0);
+
+        let mut next_transport =
+            MockTransport::new().with_response(SyncMethod::Meta, remote_meta());
+        let mut next_config = config.clone();
+        run_with_sync(
+            parse(&["ranki", "decks"]),
+            &mut next_config,
+            &mut next_transport,
+            next_paths,
+        )
+        .unwrap();
+        assert!(
+            !next_transport
+                .requests()
+                .iter()
+                .any(|request| request.method == SyncMethod::Upload)
+        );
+    }
+
+    #[test]
+    fn sync_disabled_commands_never_use_the_transport() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        assert!(open_or_create(&paths.collection).is_ok());
+        let mut config = ranki_model::Config::default();
+        fs::write(
+            &paths.sync_state,
+            r#"{"version":1,"host_key":"stored-hkey"}"#,
+        )
+        .unwrap();
+        let mut transport = MockTransport::new();
+        let cli = parse(&["ranki", "decks"]);
+        run_with_sync(cli, &mut config, &mut transport, paths).unwrap();
+        assert_eq!(transport.request_count(), 0);
+    }
+
+    #[test]
+    fn data_layout_is_separate_from_anki() {
+        let data_dir = data_dir_path(
+            Some(OsStr::new("/app-data")),
+            Some(OsStr::new("/data")),
+            Some(OsStr::new("/home/user")),
+        )
+        .unwrap();
+        assert_eq!(data_dir, Path::new("/app-data"));
+        let paths = ranki_model::DataPaths::new(data_dir);
+        assert_eq!(paths.collection, Path::new("/app-data/collection.anki2"));
+        assert_eq!(paths.media_dir, Path::new("/app-data/collection.media"));
+        assert_eq!(paths.sync_state, Path::new("/app-data/ranki-sync.json"));
+    }
+
+    #[test]
+    fn sync_full_commands_require_yes() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let mut config = ranki_model::Config::default();
+        let mut transport = MockTransport::new();
+        for args in [
+            ["ranki", "sync", "--full-upload"],
+            ["ranki", "sync", "--full-download"],
+        ] {
+            let cli = parse(&args);
+            let error =
+                run_with_sync(cli, &mut config, &mut transport, paths.clone())
+                    .unwrap_err();
+            assert!(error.to_string().contains("--yes"), "{error}");
+        }
+        assert_eq!(transport.request_count(), 0);
+        let cli = parse(&["ranki", "sync", "--full-upload", "--yes"]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::Sync {
+                full_upload: true,
+                yes: true,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn mcp_is_excluded_from_automatic_sync() {
+        assert!(!automatic_sync_allowed(Some(&Command::Mcp)));
+        assert!(automatic_sync_allowed(Some(&Command::Decks)));
+        assert!(automatic_sync_allowed(Some(&Command::Sync {
+            status: false,
+            full_upload: false,
+            full_download: false,
+            yes: false,
+        })));
+        assert!(automatic_sync_allowed(None));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn key_file_enables_startup_and_shutdown_sync() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        assert!(open_or_create(&paths.collection).is_ok());
+        let key_file = directory.path().join("hkey");
+        fs::write(&key_file, "test-hkey").unwrap();
+        fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600))
+            .unwrap();
+        let text = format!("[sync]\nkey_file = '{}'\n", key_file.display());
+        let mut config = parse_config(&text);
+        config.scheduler.auto_optimize = false;
+        let response = MockResponse::ok_json(&serde_json::json!({
+            "mod": 1_700_000_000_000_i64,
+            "scm": 1_700_000_000_000_i64,
+            "usn": 7,
+            "ts": now_secs().unwrap(),
+            "empty": true,
+        }))
+        .unwrap();
+        let mut transport = MockTransport::new()
+            .with_response(SyncMethod::Meta, response.clone())
+            .with_response(SyncMethod::Meta, response);
+
+        run_with_sync(
+            parse(&["ranki", "decks"]),
+            &mut config,
+            &mut transport,
+            paths.clone(),
+        )
+        .unwrap();
+
+        assert_eq!(transport.request_count(), 2);
+        assert!(
+            ranki_sync::SyncState::load(&paths.sync_state)
+                .unwrap()
+                .last_success
+                .is_some()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_sync_command_uses_the_injected_transport() {
+        let directory = tempfile::tempdir().unwrap();
+        let key_file = directory.path().join("hkey");
+        fs::write(&key_file, "test-hkey").unwrap();
+        fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600))
+            .unwrap();
+        let mut config = ranki_model::Config::default();
+        config.sync.key_file = Some(key_file.to_string_lossy().into_owned());
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let cli = parse(&["ranki", "sync", "--status"]);
+        let now = i64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+        )
+        .unwrap_or(0);
+        let mut transport = MockTransport::new().with_response(
+            SyncMethod::Meta,
+            MockResponse::ok_json(&serde_json::json!({
+                "mod": 1, "scm": 1, "usn": 1, "ts": now, "empty": true,
+            }))
+            .unwrap(),
+        );
+        run_with_sync(cli, &mut config, &mut transport, paths.clone()).unwrap();
+        assert_eq!(transport.request_count(), 1);
+        assert_eq!(transport.requests()[0].method, SyncMethod::Meta);
+        assert!(paths.sync_state.is_file());
+    }
 }

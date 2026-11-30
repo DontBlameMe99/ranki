@@ -6,7 +6,9 @@ mod look;
 mod surface;
 
 pub use action::{button, button_keycap, dialog_button};
-pub use badge::{icon, icon_tile, keycap, keycap_tinted, status_dot};
+pub use badge::{
+    icon, icon_button, icon_tile, keycap, keycap_tinted, status_dot,
+};
 pub use look::{
     ButtonTone, Shades, interaction, kit, pressable, tone_shades, tooltip_look,
 };

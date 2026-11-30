@@ -1,0 +1,201 @@
+//! Note-type tabs and the cards that switch the form between them.
+
+use ranki_model::{NoteModel, StockModelKind};
+use rune::{El, Icon, Tx, col, row, text};
+use rune_kit as kit;
+
+use crate::{app::State as AppState, components, icons, theme};
+
+use super::fields::reset_fields;
+use super::open::refresh_with;
+use super::preview::update_preview;
+use super::style as s;
+
+/// Distinct note-type tabs, preferring installed genanki models.
+pub(super) fn note_tabs(models: &[NoteModel]) -> Vec<(String, usize)> {
+    let mut tabs: Vec<(String, usize)> = StockModelKind::ALL
+        .iter()
+        .filter(|kind| **kind != StockModelKind::BasicTyping)
+        .filter_map(|kind| {
+            let (index, _) = models
+                .iter()
+                .enumerate()
+                .filter(|(_, model)| StockModelKind::of(model) == Some(*kind))
+                .min_by_key(|(_, model)| tab_rank(model))?;
+            Some((note_title(*kind).to_owned(), index))
+        })
+        .collect();
+    for (index, model) in models.iter().enumerate() {
+        if StockModelKind::from_name(&model.name).is_none()
+            && !is_imported_duplicate(&model.name)
+            && !tabs.iter().any(|(_, chosen)| *chosen == index)
+        {
+            tabs.push((model.name.clone(), index));
+        }
+    }
+    tabs
+}
+
+/// Anki renames an imported stock note type with a trailing underscore when
+/// another note type already uses that name.
+fn is_imported_duplicate(name: &str) -> bool {
+    let trimmed = name.trim();
+    let base = trimmed.trim_end_matches('_');
+    base != trimmed && StockModelKind::from_name(base).is_some()
+}
+
+fn tab_rank(model: &NoteModel) -> (bool, bool) {
+    (
+        model.id == 0,
+        !model.name.to_ascii_lowercase().contains("genanki"),
+    )
+}
+
+const fn note_title(kind: StockModelKind) -> &'static str {
+    match kind {
+        StockModelKind::Basic => "Basic",
+        StockModelKind::BasicAndReversed => "Basic + reversed",
+        StockModelKind::BasicOptionalReversed => "Optional reversed",
+        StockModelKind::BasicTyping => "Type the answer",
+        StockModelKind::Cloze => "Cloze",
+        StockModelKind::ImageOcclusion => "Image occlusion",
+    }
+}
+
+fn note_icon(kind: StockModelKind) -> &'static Icon {
+    match kind {
+        StockModelKind::Basic => &icons::CARD_BASIC,
+        StockModelKind::BasicAndReversed => &icons::CARD_BASIC_REVERSED,
+        StockModelKind::BasicOptionalReversed => &icons::CARD_OPTIONAL_REVERSED,
+        StockModelKind::BasicTyping => &icons::CARD_TYPE_ANSWER,
+        StockModelKind::Cloze => &icons::CARD_CLOZE,
+        StockModelKind::ImageOcclusion => &icons::CARD_OCCLUSION,
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the card grid view contract includes content width"
+)]
+pub(super) fn note_cards(
+    state: &AppState,
+    _kit: &kit::Kit,
+    tabs: &[(String, usize)],
+    content_width: f32,
+) -> El {
+    let colors = state.colors();
+    let wide = content_width >= s::NARROW_WIDTH;
+    let columns = if wide {
+        6.0
+    } else if content_width >= 3.0 * s::TYPE_MIN_W + 2.0 * s::TYPE_GAP {
+        3.0
+    } else if content_width >= 2.0 * s::TYPE_MIN_W + s::TYPE_GAP {
+        2.0
+    } else {
+        1.0
+    };
+    let width = (content_width - s::TYPE_GAP * (columns - 1.0)) / columns;
+    let min_width = if wide { width } else { s::TYPE_MIN_W };
+    let mut bar = row()
+        .key("add-types")
+        .w_full()
+        .gap(s::TYPE_GAP)
+        .flex_wrap()
+        .items_start()
+        .role("radiogroup")
+        .label("Note type");
+    for (label, index) in tabs {
+        let index = *index;
+        let selected = index == state.add.model_index;
+        let kind = state.models.get(index).and_then(StockModelKind::of);
+        let icon = kind.map_or(&icons::CARD_BASIC, note_icon);
+        let ink = if selected { colors.mauve } else { colors.text };
+        let mut card = col()
+            .key(format!("add-model-tab-{index}"))
+            .w(width)
+            .min_w(min_width)
+            .min_h(s::TYPE_CARD_H)
+            .h(s::TYPE_CARD_H)
+            .gap(6.0)
+            .padding(s::TYPE_PAD)
+            .radius(s::TYPE_RADIUS)
+            .border(
+                1.0,
+                if selected {
+                    colors.mauve
+                } else {
+                    colors.surface0
+                },
+            )
+            .fill(if selected {
+                theme::alpha(colors.mauve, 0.12)
+            } else {
+                colors.base
+            })
+            .role("radio")
+            .label(label.clone())
+            .cursor(rune::Cursor::Pointer)
+            .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                select_model(s, index);
+                tx.instant();
+            });
+        if !selected {
+            card = card.hover_border(colors.surface1);
+        }
+        bar = bar.child(
+            card.child(components::icon(
+                icon,
+                20.0,
+                if selected {
+                    colors.mauve
+                } else {
+                    colors.subtext
+                },
+            ))
+            .child(text(label.clone()).font(s::type_title()).color(ink)),
+        );
+    }
+    bar
+}
+
+/// Switches note type, installing a stock model when it is not yet in the collection.
+pub(super) fn select_model(state: &mut AppState, index: usize) {
+    if state.add.edit.is_some() {
+        return;
+    }
+    let Some(model) = state.models.get(index).cloned() else {
+        return;
+    };
+    state.add.model_index = index;
+    state.add.errors.clear();
+    if model.id > 0 {
+        reset_fields(state);
+        update_preview(state);
+        return;
+    }
+    let Some(kind) = StockModelKind::of(&model) else {
+        return;
+    };
+    match state
+        .store
+        .ensure_model(kind)
+        .map_err(|error| error.to_string())
+    {
+        Ok(installed) => {
+            state.reload_collection();
+            if let Some(found) = state.models.iter().position(|item| {
+                item.name == installed.name
+                    && StockModelKind::of(item) == Some(kind)
+            }) {
+                state.add.model_index = found;
+            }
+            refresh_with(state, false);
+        }
+        Err(error) => {
+            state.add.errors.insert(
+                "model".to_owned(),
+                format!("Could not install {}: {error}", model.name),
+            );
+        }
+    }
+}

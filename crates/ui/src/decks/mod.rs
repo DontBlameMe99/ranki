@@ -20,6 +20,7 @@
 )]
 
 mod actions;
+mod archive;
 mod screen;
 mod state;
 mod style;

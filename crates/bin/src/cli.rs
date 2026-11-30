@@ -444,3 +444,210 @@ fn parse_limit(value: &str) -> Result<usize, String> {
     }
     Ok(limit)
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+    use ranki_model::Rating;
+
+    use super::Cli;
+    use super::Command;
+    use super::DeckRef;
+    use super::ModelRef;
+    use super::parse_rating;
+
+    fn parse(args: &[&str]) -> Cli {
+        Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn gui_accepts_rune_flags_after_a_double_dash() {
+        let cli = parse(&[
+            "ranki", "gui", "--", "--snap", "out.png", "--size", "390x844",
+        ]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::Gui { rune_args })
+                if rune_args == ["--snap", "out.png", "--size", "390x844"]
+        ));
+    }
+
+    #[test]
+    fn no_subcommand_selects_the_default_command() {
+        #[cfg(feature = "desktop")]
+        assert!(matches!(
+            parse(&["ranki"]).command,
+            None | Some(Command::Gui { .. })
+        ));
+        #[cfg(not(feature = "desktop"))]
+        assert!(matches!(
+            parse(&["ranki"]).command,
+            None | Some(Command::Decks)
+        ));
+    }
+
+    #[test]
+    fn only_the_benchmark_collection_flag_parses() {
+        assert!(
+            Cli::try_parse_from([
+                "ranki",
+                "--collection",
+                "/tmp/demo.anki2",
+                "decks"
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from(["ranki", "mcp", "--media-dir", "/tmp/media"])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn add_note_collects_repeated_fields_and_tags() {
+        let cli = parse(&[
+            "ranki", "add-note", "--model", "1", "--deck", "2", "--field",
+            "front", "--field", "back", "--tag", "one", "--tag", "two",
+        ]);
+        let Some(Command::AddNote {
+            model,
+            deck,
+            fields,
+            tags,
+        }) = cli.command
+        else {
+            panic!("wrong command");
+        };
+        assert_eq!(model, 1);
+        assert_eq!(deck, DeckRef::Id(2, "2".into()));
+        assert_eq!(fields, ["front", "back"]);
+        assert_eq!(tags, ["one", "two"]);
+    }
+
+    #[test]
+    fn add_note_accepts_stock_model_names() {
+        let cli = parse(&[
+            "ranki",
+            "add-note",
+            "--model",
+            "Basic (and reversed card)",
+            "--deck",
+            "1",
+            "--field",
+            "front",
+            "--field",
+            "back",
+        ]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::AddNote {
+                model: ModelRef::Name(name),
+                ..
+            }) if name == "Basic (and reversed card)"
+        ));
+    }
+
+    #[test]
+    fn models_command_is_available() {
+        assert!(matches!(
+            parse(&["ranki", "models"]).command,
+            Some(Command::Models)
+        ));
+    }
+
+    #[test]
+    fn due_accepts_optional_deck_and_limit() {
+        let cli = parse(&["ranki", "due", "--deck", "7", "--limit", "5"]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::Due {
+                deck: Some(DeckRef::Id(7, _)),
+                limit: Some(5),
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn deck_flags_accept_names_as_well_as_ids() {
+        let cli = parse(&[
+            "ranki",
+            "add-note",
+            "--model",
+            "1",
+            "--deck",
+            "Study::Languages",
+        ]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::AddNote {
+                deck: DeckRef::Name(ref name),
+                ..
+            }) if name == "Study::Languages"
+        ));
+        let cli = parse(&["ranki", "stats", "--deck", "languages"]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::Stats {
+                deck: Some(DeckRef::Name(ref name)),
+            }) if name == "languages"
+        ));
+    }
+
+    #[test]
+    fn answer_accepts_digits_and_rating_words() {
+        for (input, expected) in [
+            ("1", Rating::Again),
+            ("2", Rating::Hard),
+            ("3", Rating::Good),
+            ("4", Rating::Easy),
+            ("again", Rating::Again),
+            ("hard", Rating::Hard),
+            ("GOOD", Rating::Good),
+            (" easy ", Rating::Easy),
+        ] {
+            assert_eq!(parse_rating(input).unwrap(), expected);
+        }
+        assert!(parse_rating("0").is_err());
+        assert!(parse_rating("5").is_err());
+        assert!(parse_rating("nope").is_err());
+    }
+
+    #[test]
+    fn connect_defaults_to_port_8765() {
+        let cli = parse(&["ranki", "connect"]);
+        assert!(matches!(cli.command, Some(Command::Connect { port: 8765 })));
+    }
+
+    #[test]
+    fn sync_command_parses_escape_hatches() {
+        assert!(matches!(
+            parse(&["ranki", "sync"]).command,
+            Some(Command::Sync {
+                status: false,
+                full_upload: false,
+                full_download: false,
+                yes: false,
+            })
+        ));
+        assert!(matches!(
+            parse(&["ranki", "sync", "--status"]).command,
+            Some(Command::Sync { status: true, .. })
+        ));
+        assert!(matches!(
+            parse(&["ranki", "sync", "--full-upload"]).command,
+            Some(Command::Sync {
+                full_upload: true,
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse(&["ranki", "sync", "--full-download"]).command,
+            Some(Command::Sync {
+                full_download: true,
+                ..
+            })
+        ));
+    }
+}

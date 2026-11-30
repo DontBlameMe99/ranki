@@ -1,11 +1,34 @@
-//! Stable error codes shared by the MCP and `AnkiConnect` transports.
+//! The command line error type and the stable error codes the MCP and
+//! `AnkiConnect` transports report to their clients.
 
 use std::fmt;
 use std::io;
 
 use ranki_model::StoreError;
+use thiserror::Error;
 
-use crate::CliError;
+/// Errors surfaced by the binary and its two built-in interfaces.
+#[derive(Debug, Error)]
+pub enum CliError {
+    #[error("{0}")]
+    Message(String),
+    #[error("storage: {0}")]
+    Store(#[from] ranki_model::StoreError),
+    #[error("format: {0}")]
+    Format(#[from] ranki_format::FormatError),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("io: {0}")]
+    Io(#[from] io::Error),
+}
+
+impl From<CliError> for String {
+    fn from(error: CliError) -> Self {
+        error.to_string()
+    }
+}
+
+pub type CliResult<T> = Result<T, CliError>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorCode {
@@ -123,8 +146,7 @@ impl From<&str> for InterfaceError {
 
 #[cfg(test)]
 mod tests {
-    use super::{ErrorCode, InterfaceError};
-    use crate::CliError;
+    use super::{CliError, ErrorCode, InterfaceError};
 
     #[test]
     fn store_errors_keep_their_kind() {

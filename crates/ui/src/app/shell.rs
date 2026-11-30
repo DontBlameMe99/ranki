@@ -1,0 +1,406 @@
+//! The app shell: the visible screen's frame, its overlays, and setup.
+
+use rune::{Cx, El, col, row};
+use rune_kit as kit;
+
+use super::{State, View};
+use crate::{components, deck_options, nav, theme};
+
+/// Sets up the state that needs the app's waker.
+pub fn setup(state: &mut State, waker: rune::Waker) {
+    state.images = Some(rune::ImageCache::new(waker));
+}
+
+/// The app's view: the shell around the visible screen.
+pub fn view(state: &State, cx: &mut Cx<State>) -> El {
+    state.system_dark.set(cx.system_dark());
+    let reduce_motion = state
+        .options
+        .reduce_motion
+        .unwrap_or_else(|| cx.system_reduced_motion());
+    cx.reduced_motion(reduce_motion);
+    let colors = state.colors();
+    cx.help_look(components::tooltip_look(colors, state.theme()));
+    let screen = match state.view {
+        View::Decks => state.decks_ui.view(state, cx),
+        View::Browse => state.browse.view(state, cx),
+        View::Review => state.review.view(state, cx),
+        View::AddCard => state.add.view(state),
+        View::Settings => state.settings.view(state, cx),
+        View::Statistics => state.statistics.view(state, cx),
+    };
+    let screen_shell =
+        if theme::is_mobile_width(state.width) && state.view != View::Review {
+            wheel_scrolls_page(
+                col().grow(1.0).min_h(0.0).min_w(0.0).child(screen),
+                state.view,
+            )
+        } else {
+            wheel_scrolls_page(el_grow(screen), state.view)
+        };
+    // Study draws full width: no rail and no tab bar.
+    let body = if state.view == View::Review {
+        col()
+            .w_full()
+            .h_full()
+            .fill(colors.base)
+            .child(screen_shell)
+    } else if theme::is_mobile_width(state.width) {
+        col()
+            .w_full()
+            .h_full()
+            .fill(colors.base)
+            .child(screen_shell)
+            .child(state.nav.bottom_bar(state, cx))
+    } else {
+        row()
+            .w_full()
+            .h_full()
+            .fill(colors.base)
+            .child(state.nav.rail(state, cx))
+            .child(screen_shell)
+    };
+    let layer = overlays(state, cx);
+    kit::root(
+        body.key("root").on_layout_tx(
+            |s: &mut State, [_x, _y, width, height], _tx| {
+                s.width = width;
+                s.height = height;
+            },
+        ),
+        layer,
+    )
+}
+
+fn wheel_scrolls_page(shell: El, view: View) -> El {
+    // The no-op handler makes the full-width shell a wheel hit; returning false
+    // leaves the wheel to the viewport named below.
+    let scroller = match view {
+        View::Decks => "decks-scroll",
+        View::Browse => "browse-table",
+        View::Review => "review-stage-scroll",
+        View::AddCard => "add-scroll",
+        View::Settings => "settings-scroll",
+        View::Statistics => "statistics-scroll",
+    };
+    shell.on_wheel_any(|_, _| false).wheel_scrolls(scroller)
+}
+
+fn el_grow(child: El) -> El {
+    col().grow(1.0).min_w(0.0).h_full().child(child)
+}
+
+/// Dialogs, the help sheet, and the toast, drawn above the shell.
+fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
+    let mut layer = Vec::new();
+    let kit = state.kit();
+    state.decks_ui.overlays(state, cx, &mut layer, &kit);
+    state.browse.overlays(state, cx, &mut layer, &kit);
+    state.add.overlays(state, cx, &mut layer, &kit);
+    state.sync.overlays(state, cx, &mut layer);
+    nav::overlays(state, cx, &mut layer);
+    if let Some(dialog) = deck_options::dialog(state, cx) {
+        layer.push(dialog);
+    }
+    if !state.toasts.is_empty() {
+        layer.push(nav::toasts(state, cx));
+    }
+    layer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::view;
+    use crate::{
+        add_card,
+        app::{Launch, State, UiAction, View, dispatch},
+        components::{TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY},
+        decks,
+        theme::NAV_WIDTH_MIN,
+    };
+    use ranki_model::{NewNote, StockModelKind, Store};
+    use std::sync::{Arc, Mutex};
+
+    fn launch(store: Box<dyn Store>) -> Launch {
+        Launch {
+            store,
+            options: crate::Options::default(),
+            save_settings: Arc::new(|_| Ok(())),
+            sync_at_startup: false,
+            startup_sync_result: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn seeded() -> (tempfile::TempDir, State) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("collection.anki2");
+        let mut store =
+            ranki_storage::Collection::create(&path).expect("create");
+        let model = store.ensure_model(StockModelKind::Basic).expect("model");
+        let deck = store.create_deck("Seeded").expect("deck");
+        let note = NewNote {
+            model_id: model.id,
+            deck_id: deck.id,
+            fields: vec!["Question?".to_owned(), "Answer!".to_owned()],
+            tags: Vec::new(),
+        };
+        store.add_note(&note).expect("note");
+        let mut state = State::launch(launch(Box::new(store)));
+        decks::refresh(&mut state);
+        (dir, state)
+    }
+
+    #[test]
+    fn the_shell_draws_the_decks_screen_with_its_seeded_deck() {
+        let (_dir, state) = seeded();
+        assert_eq!(state.decks.len(), 1);
+        let mut rt = rune::Runtime::new(
+            state,
+            view,
+            (1280.0, 800.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(rt.find("root").is_some(), "the shell is mounted");
+        assert_eq!(rt.state.view, View::Decks);
+    }
+
+    #[test]
+    fn opening_browse_switches_the_screen_and_keeps_the_collection() {
+        let (_dir, state) = seeded();
+        let mut rt = rune::Runtime::new(
+            state,
+            view,
+            (1280.0, 800.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.update(|state, tx| {
+            dispatch(state, UiAction::OpenBrowse, tx);
+        });
+        rt.frame(0.0);
+        assert_eq!(rt.state.view, View::Browse);
+        assert_eq!(rt.state.decks.len(), 1);
+    }
+
+    #[test]
+    fn a_tooltip_waits_for_the_rest_then_hides_at_once() {
+        let (_dir, state) = seeded();
+        let mut rt = shell(state);
+        rt.frame(0.0);
+        let divider = rt.find("nav-divider").expect("resize divider");
+        rt.pointer_move(divider.0, divider.1);
+        advance(&mut rt, 0.2);
+        assert!(rt.help_tooltip().is_none(), "no tooltip during the wait");
+        advance(&mut rt, 0.1);
+        let (text, rect) = rt.help_tooltip().expect("tooltip after 250ms");
+        let tip = text.to_owned();
+        assert!(
+            rect[1] > divider.1 && rect[1] - divider.1 < 20.0,
+            "the tooltip sits just below the cursor: {rect:?} at {divider:?}"
+        );
+        assert!(
+            (rect[0] + rect[2] * 0.5 - divider.0).abs() < 4.0,
+            "the tooltip is centred on the cursor: {rect:?} at {divider:?}"
+        );
+        assert!(tip.contains("Drag to resize"), "{tip:?}");
+        assert!(tip.contains("Click to collapse"), "{tip:?}");
+
+        rt.pointer_move(800.0, 400.0);
+        rt.frame(0.0);
+        assert!(rt.help_tooltip().is_none(), "the tooltip hides at once");
+    }
+
+    #[test]
+    fn a_second_tooltip_opens_at_once_but_the_delay_returns_after_a_break() {
+        let (_dir, state) = seeded();
+        let id = state.decks[0].id;
+        let mut rt = shell(state);
+        rt.frame(0.0);
+        let divider = rt.find("nav-divider").expect("resize divider");
+        rt.pointer_move(divider.0, divider.1);
+        advance(&mut rt, 0.3);
+        assert!(rt.help_tooltip().is_some());
+
+        let menu = rt
+            .find(&format!("decks-menu-{id}-trigger"))
+            .expect("deck menu");
+        rt.pointer_move(menu.0, menu.1);
+        rt.frame(0.0);
+        let tip = rt
+            .help_tooltip()
+            .map(|(text, _)| text.to_owned())
+            .expect("the next tooltip opens without waiting");
+        assert!(tip.contains("Click to manage deck"), "{tip:?}");
+
+        rt.pointer_move(800.0, 400.0);
+        advance(&mut rt, TOOLTIP_SWITCH_DELAY + 0.05);
+        rt.pointer_move(divider.0, divider.1);
+        rt.frame(0.0);
+        assert!(
+            rt.help_tooltip().is_none(),
+            "the grace period is over, so the wait applies again"
+        );
+        advance(&mut rt, TOOLTIP_DELAY + 0.02);
+        assert!(
+            rt.help_tooltip().is_some(),
+            "the tooltip returns after the wait"
+        );
+    }
+
+    fn advance(rt: &mut rune::Runtime<State>, seconds: f64) {
+        let step = 1.0 / 60.0;
+        let mut left = seconds;
+        while left > 0.0 {
+            let dt = left.min(step);
+            rt.frame(dt);
+            left -= dt;
+        }
+    }
+    #[test]
+    fn the_divider_tooltip_follows_the_pointer_between_positions() {
+        let (_dir, state) = seeded();
+        let mut rt = shell(state);
+        rt.frame(0.0);
+        let divider = rt.find("nav-divider").expect("resize divider");
+        rt.pointer_move(divider.0, 300.0);
+        advance(&mut rt, 0.3);
+        let (_, first) =
+            rt.help_tooltip().expect("tooltip at the first position");
+
+        rt.pointer_move(divider.0, 600.0);
+        rt.frame(0.0);
+        let (_, second) = rt
+            .help_tooltip()
+            .expect("the tooltip stays open and follows the pointer");
+        assert!(
+            second[1] > 600.0 && second[1] - 600.0 < 20.0,
+            "the tooltip moved with the cursor: {first:?} then {second:?}"
+        );
+    }
+    #[test]
+    fn the_divider_tooltip_stays_hit_testable_between_physical_pixels() {
+        for offset in [0.1, 0.3, 0.5, 0.7, 0.9] {
+            let (_dir, state) = seeded();
+            let mut rt = rune::Runtime::new(
+                state,
+                view,
+                (1280.0, 800.0),
+                rune::Env::new(true, 2.0),
+            );
+            rt.frame(0.0);
+            let divider = rt.find("nav-divider").expect("resize divider");
+            rt.pointer_move(divider.0 + offset, 300.0 + offset);
+            advance(&mut rt, TOOLTIP_DELAY + 0.05);
+            assert!(
+                rt.help_tooltip().is_some(),
+                "the tooltip anchor still contains the pointer at offset {offset}"
+            );
+        }
+    }
+
+    #[test]
+    fn formatting_buttons_explain_their_marks() {
+        let (_dir, mut state) = seeded();
+        state.view = View::AddCard;
+        add_card::refresh(&mut state);
+        let mut rt = shell(state);
+        rt.frame(0.0);
+        let help: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|element| element.help)
+            .collect();
+        assert!(help.iter().any(|text| text == "Bold"), "{help:?}");
+        assert!(help.iter().any(|text| text == "Italic"), "{help:?}");
+        assert!(!help.iter().any(|text| text == "B"), "{help:?}");
+    }
+
+    #[test]
+    fn a_collapsed_rail_offers_to_expand() {
+        let (_dir, mut state) = seeded();
+        state.nav.width = Some(NAV_WIDTH_MIN);
+        let mut rt = shell(state);
+        rt.frame(0.0);
+        let divider = rt.find("nav-divider").expect("resize divider");
+        rt.pointer_move(divider.0, divider.1);
+        advance(&mut rt, 0.3);
+        let tip = rt
+            .help_tooltip()
+            .map(|(text, _)| text.to_owned())
+            .expect("tooltip on the collapsed divider");
+        assert!(tip.contains("Click to expand"), "{tip:?}");
+    }
+
+    #[test]
+    fn rail_compaction_centers_icons_and_hides_faded_words() {
+        let (_dir, mut state) = seeded();
+        state.nav.width = Some(232.0);
+        state.options.reduce_motion = Some(true);
+        let mut rt = shell(state);
+        rt.frame(0.0);
+
+        let element = |rt: &rune::Runtime<State>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+        };
+        let center_x = |rt: &rune::Runtime<State>, key: &str| {
+            let info = element(rt, key);
+            info.rect[0] + info.rect[2] * 0.5
+        };
+        let has_key = |rt: &rune::Runtime<State>, key: &str| {
+            rt.accessibility_tree()
+                .nodes
+                .iter()
+                .any(|(_, node)| node.author_id() == Some(key))
+        };
+
+        assert!((center_x(&rt, "nav-icon-Decks") - 33.0).abs() < 0.01);
+        let label = element(&rt, "nav-add-label");
+        assert_eq!(label.opacity, 1.0);
+        assert!(!label.inert);
+        assert!(has_key(&rt, "nav-wordmark"));
+
+        rt.update(|state, _tx| state.nav.width = Some(162.0));
+        rt.frame(0.0);
+        assert!((center_x(&rt, "nav-icon-Decks") - 81.0).abs() < 0.01);
+        assert!((center_x(&rt, "nav-mark") - 81.0).abs() < 0.01);
+        advance(&mut rt, 0.2);
+        let label = element(&rt, "nav-add-label");
+        assert_eq!(label.opacity, 0.0);
+        assert!(label.inert);
+        assert!(element(&rt, "nav-add-keycap").inert);
+        assert!(!has_key(&rt, "nav-wordmark"));
+        for key in ["nav-add", "nav-Decks", "nav-Browse"] {
+            assert!(has_key(&rt, key), "compact rail keeps {key}");
+        }
+        let mark = rt
+            .accessibility_tree()
+            .nodes
+            .iter()
+            .find(|(_, node)| node.author_id() == Some("nav-mark"))
+            .and_then(|(_, node)| node.description())
+            .map(str::to_owned);
+        assert_eq!(mark.as_deref(), Some("Ranki"));
+
+        rt.update(|state, _tx| state.nav.width = Some(232.0));
+        rt.frame(0.0);
+        assert!((center_x(&rt, "nav-icon-Decks") - 33.0).abs() < 0.01);
+        advance(&mut rt, 0.2);
+        let label = element(&rt, "nav-add-label");
+        assert_eq!(label.opacity, 1.0);
+        assert!(!label.inert);
+        assert!(has_key(&rt, "nav-wordmark"));
+    }
+
+    fn shell(state: State) -> rune::Runtime<State> {
+        rune::Runtime::new(
+            state,
+            view,
+            (1280.0, 800.0),
+            rune::Env::new(true, 1.0),
+        )
+    }
+}

@@ -257,3 +257,133 @@ pub fn add_image_occlusion(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+    use ranki_model::occlusion::occlusion_field;
+    use ranki_model::parse_image_occlusion_field;
+    use std::path::Path;
+
+    use super::parse_rect;
+    use super::shapes;
+    use crate::cli::Cli;
+    use crate::cli::Command;
+
+    fn parse(args: &[&str]) -> Cli {
+        Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn add_image_occlusion_collects_markers_and_fields() {
+        let cli = parse(&[
+            "ranki",
+            "add-image-occlusion",
+            "--deck",
+            "1",
+            "--image",
+            "/tmp/diagram.png",
+            "--occlusion",
+            "{{c1::image-occlusion:rect:left=.1:top=.2:width=.3:height=.4}}",
+            "--occlusion",
+            "{{c2::image-occlusion:ellipse:left=.5:top=.6:width=.2:height=.2}}",
+            "--header",
+            "Diagram",
+            "--back-extra",
+            "More",
+            "--tag",
+            "io",
+        ]);
+        let Some(Command::AddImageOcclusion {
+            image,
+            occlusions,
+            header,
+            back_extra,
+            tags,
+            ..
+        }) = cli.command
+        else {
+            panic!("wrong command");
+        };
+        assert_eq!(image, Path::new("/tmp/diagram.png"));
+        assert_eq!(occlusions.len(), 2);
+        assert!(occlusions[1].contains("c2"));
+        assert_eq!(header.as_deref(), Some("Diagram"));
+        assert_eq!(back_extra.as_deref(), Some("More"));
+        assert_eq!(tags, ["io"]);
+    }
+
+    #[test]
+    fn add_image_occlusion_accepts_rects_and_ellipses() {
+        let cli = parse(&[
+            "ranki",
+            "add-image-occlusion",
+            "--deck",
+            "1",
+            "--image",
+            "/tmp/diagram.png",
+            "--rect",
+            "0.1,0.2,0.3,0.4",
+            "--ellipse",
+            "0.5,0.5,0.2,0.2",
+            "--rect",
+            "0,0,1,1",
+        ]);
+        let Some(Command::AddImageOcclusion {
+            rects,
+            ellipses,
+            occlusions,
+            ..
+        }) = cli.command
+        else {
+            panic!("wrong command");
+        };
+        assert_eq!(occlusions.len(), 0);
+        assert_eq!(rects.len(), 2);
+        assert_eq!(ellipses.len(), 1);
+        let masks = shapes(&rects, &ellipses);
+        assert_eq!(
+            occlusion_field(&masks),
+            "{{c1::image-occlusion:rect:left=0.1:top=0.2:width=0.3:height=0.4}}<br>\
+             {{c2::image-occlusion:rect:left=0:top=0:width=1:height=1}}<br>\
+             {{c3::image-occlusion:ellipse:left=0.5:top=0.5:width=0.2:height=0.2}}"
+        );
+        let parsed = parse_image_occlusion_field(&occlusion_field(&masks));
+        assert_eq!(parsed.shapes.len(), 3);
+        assert_eq!(parsed.shapes[2].ordinals, [3]);
+    }
+
+    #[test]
+    fn add_image_occlusion_rejects_out_of_range_rects() {
+        assert!(parse_rect("0.1,0.2,0.3").is_err());
+        assert!(parse_rect("0.1,0.2,0.3,1.4").is_err());
+        assert!(parse_rect("0.1,0.2,0,0.3").is_err());
+        assert!(parse_rect("left,top,width,height").is_err());
+        assert_eq!(
+            parse_rect(" 0.25 , 0.5, 0.125, 0.25 ").map(|mask| (
+                mask.left,
+                mask.top,
+                mask.width,
+                mask.height
+            )),
+            Ok((0.25, 0.5, 0.125, 0.25))
+        );
+    }
+
+    #[test]
+    fn add_image_occlusion_needs_markers_or_shapes() {
+        assert_eq!(shapes(&[], &[]).len(), 0);
+        assert_eq!(occlusion_field(&[]), "");
+        assert!(
+            Cli::try_parse_from([
+                "ranki",
+                "add-image-occlusion",
+                "--deck",
+                "1",
+                "--image",
+                "/tmp/diagram.png",
+            ])
+            .is_err()
+        );
+    }
+}

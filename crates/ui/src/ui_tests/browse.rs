@@ -1,0 +1,975 @@
+//! Browse screen: search, the deck tree, virtualized rows and the
+//! asynchronous row cache.
+
+use super::{
+    EPS, Fixture, Rt, STEP, assert_close, assert_near, by_key, click_key,
+    counting_seed, expand_browse_decks, no_save, press, row_count, runtime_at,
+    seed, text, text_in,
+};
+use crate::{
+    app::{Confirmation, UiAction, View, dispatch},
+    browse::{self, QueryResult},
+};
+use ranki_model::{NewNote, StockModelKind};
+use rune::{Color, Key, Mods};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+
+fn scroll_browse_to(rt: &mut Rt, row: usize) {
+    let row_f = f32::from(u16::try_from(row).unwrap_or(u16::MAX));
+    let y = row_f * 60.0 + 80.0;
+    rt.update(|_, tx| tx.scroll_to_y("browse-table", y));
+    rt.frame(STEP);
+}
+
+fn assert_color(actual: Color, expected: &str, label: &str) {
+    assert_eq!(
+        actual.hex(),
+        format!("{expected}ff"),
+        "{label} has the wrong color"
+    );
+}
+
+#[test]
+fn browse_card_menus_open_from_the_row_and_actions_button() -> Result<(), String>
+{
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id = f.rt.state.browse.selected.ok_or("no selected card")?;
+
+    let menu_button = format!("browse-menu-{id}");
+    click_key(&mut f.rt, &menu_button)?;
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.find("browse-edit").is_some(),
+        "three-dot renders the card menu"
+    );
+
+    press(&mut f.rt, Key::Escape, Mods::default());
+    assert!(
+        f.rt.find("browse-edit").is_none(),
+        "Escape closes the card menu"
+    );
+
+    let (x, y) =
+        f.rt.find(&format!("browse-question-{id}"))
+            .ok_or("no card question")?;
+    f.rt.secondary_down(x, y);
+    f.rt.secondary_up(x, y);
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.find("browse-edit").is_some(),
+        "right click renders the card menu"
+    );
+    click_key(&mut f.rt, "browse-remove")?;
+    assert!(
+        matches!(
+            f.rt.state.confirmation,
+            Some(Confirmation::RemoveCard { id: removed, .. }) if removed == id
+        ),
+        "the right-click menu acts on the card"
+    );
+    Ok(())
+}
+
+#[test]
+fn typing_in_browse_search_filters_rows() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    assert_eq!(f.rt.state.browse.hits.len(), 2);
+    assert_eq!(row_count(&f.rt, "browse-row-"), 2);
+
+    let selected = f.rt.state.browse.selected;
+    press(&mut f.rt, Key::Down, Mods::default());
+    let down = f.rt.state.browse.selected;
+    assert_ne!(down, selected, "Down selects the next card");
+    press(&mut f.rt, Key::Up, Mods::default());
+    assert_eq!(f.rt.state.browse.selected, selected, "Up restores it");
+
+    click_key(&mut f.rt, "browse-search")?;
+    text(&mut f.rt, "Question 1");
+    assert_eq!(f.rt.state.browse.search.text, "Question 1");
+    let mut hits = f.rt.state.browse.hits.len();
+    for _ in 0..40 {
+        let now = f.rt.state.clock + 0.05;
+        f.rt.update(|state, tx| {
+            browse::tick(state, now, tx);
+        });
+        f.rt.frame(0.05);
+        hits = f.rt.state.browse.hits.len();
+        if hits == 1 {
+            break;
+        }
+    }
+    assert_eq!(hits, 1, "the debounced query commits its result");
+    expand_browse_decks(&mut f.rt)?;
+    assert_eq!(row_count(&f.rt, "browse-row-"), 1);
+    Ok(())
+}
+
+#[test]
+fn browse_decks_start_collapsed_and_expand_on_click() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.state.browse.expanded.is_empty(),
+        "decks start collapsed"
+    );
+    assert_eq!(
+        row_count(&f.rt, "browse-row-"),
+        0,
+        "cards are hidden by default"
+    );
+    assert!(f.rt.find("browse-group-Seeded").is_some());
+
+    click_key(&mut f.rt, "browse-group-Seeded")?;
+    assert!(f.rt.state.browse.expanded.contains("Seeded"));
+    assert_eq!(row_count(&f.rt, "browse-row-"), 2);
+    Ok(())
+}
+
+#[test]
+fn browse_async_tick_commits_a_worker_result() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, tx| dispatch(state, UiAction::ClearBrowseSearch, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    let modified = f.rt.state.collection_modified;
+    let matches =
+        f.rt.state
+            .store
+            .browse_cards("Question 1")
+            .map_err(|error| error.to_string())?;
+    let card_id = matches[0].card_id;
+    assert!(f.rt.state.browse.loading, "the edit is shown as loading");
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation,
+            query: String::from("Question 1"),
+            modified,
+            result: Ok(matches),
+        },
+    );
+    let now = f.rt.state.clock;
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    assert_eq!(f.rt.state.browse.hits.len(), 1);
+    assert_eq!(f.rt.state.browse.selected, Some(card_id));
+    assert!(f.rt.state.browse.rows.contains_key(&card_id));
+    assert_eq!(f.rt.state.browse.query.as_deref(), Some("Question 1"));
+    assert_eq!(f.rt.state.browse.modified, Some(modified));
+    assert!(!f.rt.state.browse.loading);
+    assert_eq!(f.rt.state.browse.error, None);
+    Ok(())
+}
+
+#[test]
+fn browse_async_tick_drops_a_stale_generation() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let original = f.rt.state.browse.hits.len();
+    f.rt.update(|state, tx| dispatch(state, UiAction::ClearBrowseSearch, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    let modified = f.rt.state.collection_modified;
+    let matches =
+        f.rt.state
+            .store
+            .browse_cards("Question 1")
+            .map_err(|error| error.to_string())?;
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation: generation.saturating_sub(1),
+            query: String::from("Question 1"),
+            modified,
+            result: Ok(matches.clone()),
+        },
+    );
+    let now = f.rt.state.clock;
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    assert_eq!(
+        f.rt.state.browse.hits.len(),
+        original,
+        "stale result ignored"
+    );
+    assert!(f.rt.state.browse.loading, "the newer query still loads");
+
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation,
+            query: String::from("Question 1"),
+            modified,
+            result: Ok(matches),
+        },
+    );
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    assert_eq!(f.rt.state.browse.hits.len(), 1);
+    assert!(!f.rt.state.browse.loading);
+    Ok(())
+}
+
+#[test]
+fn browse_async_tick_reports_a_worker_query_error() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    assert!(f.rt.state.browse.expanded.is_empty());
+    f.rt.update(|state, tx| dispatch(state, UiAction::ClearBrowseSearch, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    let modified = f.rt.state.collection_modified;
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation,
+            query: String::from("Question 1"),
+            modified,
+            result: Err(String::from("collection unreadable")),
+        },
+    );
+    let now = f.rt.state.clock;
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    assert_eq!(
+        f.rt.state.browse.error.as_deref(),
+        Some("Could not search cards: collection unreadable")
+    );
+    assert!(f.rt.state.browse.hits.is_empty());
+    assert!(f.rt.state.browse.entries.is_empty());
+    assert!(f.rt.state.browse.rows.is_empty());
+    assert!(f.rt.state.browse.expanded.is_empty());
+    assert_eq!(f.rt.state.browse.selected, None);
+    assert_eq!(f.rt.state.browse.query, None);
+    assert!(!f.rt.state.browse.loading);
+    Ok(())
+}
+
+fn browse_collapse_fixture() -> Result<Fixture, String> {
+    let mut f = seed(1, no_save())?;
+    let model =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?;
+    let child =
+        f.rt.state
+            .store
+            .create_deck("Seeded::Child")
+            .map_err(|error| error.to_string())?;
+    let below =
+        f.rt.state
+            .store
+            .create_deck("Zulu")
+            .map_err(|error| error.to_string())?;
+    for deck in [child.id, below.id] {
+        for index in 0..2 {
+            let note = NewNote {
+                model_id: model.id,
+                deck_id: deck,
+                fields: vec![
+                    format!("Card {index} in {deck}?"),
+                    String::from("Answer"),
+                ],
+                tags: Vec::new(),
+            };
+            let _ =
+                f.rt.state
+                    .store
+                    .add_note(&note)
+                    .map_err(|error| error.to_string())?;
+        }
+    }
+    f.rt.update(|state, tx| {
+        state.reload_collection();
+        state.goto(View::Browse, tx);
+    });
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    f.rt.frame(STEP);
+    Ok(f)
+}
+
+#[test]
+fn closing_a_browse_deck_fades_its_cards_while_the_next_deck_rises()
+-> Result<(), String> {
+    let mut f = browse_collapse_fixture()?;
+    let card =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .filter(|hit| hit.deck_path == "Seeded::Child")
+            .map(|hit| hit.card_id)
+            .nth(1)
+            .ok_or("no card in the child deck")?;
+    let card_key = format!("browse-row-{card}");
+    let card_y = by_key(&f.rt, &card_key).rect[1];
+    let below_y = by_key(&f.rt, "browse-group-Zulu").rect[1];
+
+    click_key(&mut f.rt, "browse-group-Seeded")?;
+
+    let exiting =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(card_key.as_str()))
+            .ok_or("the closing card is gone before its fade")?;
+    assert!(exiting.exiting, "the closing card is not fading");
+    assert!(
+        exiting.opacity > 0.0 && exiting.opacity < 1.0,
+        "the closing card should be partway through its fade"
+    );
+    assert!(
+        exiting.rect[1] < card_y,
+        "the closing card should rise toward its deck header"
+    );
+    let rising = by_key(&f.rt, "browse-group-Zulu").rect[1];
+    assert!(
+        rising < below_y - 10.0,
+        "the next deck should rise while cards are still fading"
+    );
+
+    for _ in 0..4 {
+        f.rt.frame(0.05);
+    }
+    assert!(
+        !f.rt.elements().iter().any(|element| {
+            element.exiting
+                && element
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("browse-row-"))
+        }),
+        "card exits should finish in about a quarter second"
+    );
+    let settled = by_key(&f.rt, "browse-group-Zulu").rect[1];
+    assert!(
+        settled < below_y - 150.0,
+        "the next deck should have nearly reached the closed header"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_async_tick_dispatches_once_and_not_outside_browse()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let before = f.rt.state.browse.dispatches;
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let now = f.rt.state.clock + 1.0;
+    f.rt.update(|state, tx| {
+        assert!(!browse::tick(state, now, tx));
+    });
+    assert_eq!(f.rt.state.browse.dispatches, before, "no query off-screen");
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    assert_eq!(
+        f.rt.state.browse.dispatches, before,
+        "refresh stays synchronous"
+    );
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 0");
+    });
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    assert_eq!(f.rt.state.browse.dispatches, before + 1);
+    Ok(())
+}
+
+#[test]
+fn browse_hidden_screen_does_not_commit_worker_result() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let original = f.rt.state.browse.hits.len();
+    f.rt.update(|state, tx| dispatch(state, UiAction::ClearBrowseSearch, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    let modified = f.rt.state.collection_modified;
+    let matches =
+        f.rt.state
+            .store
+            .browse_cards("Question 1")
+            .map_err(|error| error.to_string())?;
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation,
+            query: String::from("Question 1"),
+            modified,
+            result: Ok(matches),
+        },
+    );
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    let now = f.rt.state.clock + 1.0;
+    f.rt.update(|state, tx| {
+        assert!(!browse::tick(state, now, tx));
+    });
+    assert_eq!(
+        f.rt.state.browse.hits.len(),
+        original,
+        "a hidden screen does not commit the result"
+    );
+    assert!(f.rt.state.browse.loading, "the result stays pending");
+    Ok(())
+}
+
+#[test]
+fn browse_in_flight_query_keeps_requesting_wakes() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    f.rt.frame(0.0);
+    assert_eq!(f.rt.state.browse.dispatches, 1);
+    let first =
+        f.rt.wake_deadline()
+            .expect("a dispatched query arms a wake");
+
+    f.rt.update(|state, _| {
+        browse::queue_result(
+            state,
+            QueryResult {
+                generation: generation.wrapping_add(1),
+                query: String::from("Question 1"),
+                modified: state.collection_modified,
+                result: Ok(Vec::new()),
+            },
+        );
+    });
+    f.rt.frame(0.5);
+    assert_eq!(f.rt.state.browse.dispatches, 1, "no duplicate dispatch");
+    let next = f.rt.wake_deadline().expect("in-flight query keeps waking");
+    assert!(next > first, "wake re-armed: {first} -> {next}");
+    assert!(
+        next <= f.rt.state.clock + 0.1,
+        "wake follows the current poll: {next}"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_builds_only_visible_rows_for_large_collections() -> Result<(), String>
+{
+    let mut f = seed(600, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    assert_eq!(f.rt.state.browse.hits.len(), 600);
+    assert_eq!(
+        f.rt.state.browse.error.as_deref(),
+        None,
+        "loaded rows are not an error"
+    );
+    let mounted = row_count(&f.rt, "browse-row-");
+    assert!(mounted < 120, "mounted card rows: {mounted}");
+    assert!(
+        f.rt.state.browse.rows.len() < 120,
+        "loaded card rows: {}",
+        f.rt.state.browse.rows.len()
+    );
+
+    let last =
+        f.rt.state
+            .browse
+            .hits
+            .last()
+            .map(|hit| hit.card_id)
+            .ok_or("no browse hits")?;
+    f.rt.update(|_, tx| tx.scroll_to_bottom_instant("browse-table"));
+    f.rt.frame(STEP);
+    let table = by_key(&f.rt, "browse-table");
+    let header = by_key(&f.rt, "browse-header");
+    assert_close(
+        header.rect[1],
+        table.rect[1],
+        "sticky header y after scroll",
+    );
+    assert!(
+        f.rt.state.browse.rows.contains_key(&last),
+        "the last card was not loaded"
+    );
+    let mounted = row_count(&f.rt, "browse-row-");
+    assert!(mounted < 120, "mounted card rows at the end: {mounted}");
+    Ok(())
+}
+
+#[test]
+fn browse_ten_thousand_cards_stays_virtual() -> Result<(), String> {
+    let mut f = seed(10_000, no_save())?;
+    let start = Instant::now();
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let elapsed = start.elapsed();
+    assert_eq!(f.rt.state.browse.hits.len(), 10_000);
+    let mounted = row_count(&f.rt, "browse-row-");
+    let loaded = f.rt.state.browse.rows.len();
+    println!(
+        "10k browse open: {elapsed:?}, mounted {mounted}, loaded {loaded}"
+    );
+    assert!(mounted < 120, "mounted card rows: {mounted}");
+    assert!(loaded < 120, "loaded card rows: {loaded}");
+    Ok(())
+}
+
+#[test]
+fn browse_style_matches_the_design_tokens() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+
+    let title = by_key(&f.rt, "browse-title");
+    let title_style =
+        title.text_style.ok_or("browse-title has no text style")?;
+    assert_near(title_style.size, 28.0, "title size");
+    assert_near(title_style.weight, 700.0, "title weight");
+    assert_near(title_style.tracking, -0.28, "title tracking");
+
+    let search = by_key(&f.rt, "browse-search");
+    assert_near(search.rect[3], 48.0, "search height");
+    assert_near(search.radius, 14.0, "search radius");
+    assert_color(search.fill, "#1e1e2e", "search fill");
+
+    let table = by_key(&f.rt, "browse-table");
+    assert_color(table.fill, "#1e1e2e", "table fill");
+    assert_near(table.radius, 20.0, "table radius");
+    let border = table.border_color.ok_or("browse-table has no border")?;
+    assert_color(border, "#313244", "table border");
+
+    let header = by_key(&f.rt, "browse-header");
+    assert_color(header.fill, "#11111b", "header fill");
+    assert_near(header.rect[3], 44.0, "header height");
+
+    let group =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("browse-group-"))
+            })
+            .ok_or("no browse group row")?;
+    assert_near(group.rect[3], 60.0, "group row height");
+
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    let selected = f.rt.state.browse.selected.ok_or("no selected card")?;
+    let question = by_key(&f.rt, &format!("browse-question-{selected}"));
+    let question_style = question
+        .text_style
+        .ok_or("browse-question has no text style")?;
+    assert_near(question_style.size, 14.0, "question size");
+    assert_near(question_style.weight, 400.0, "question weight");
+    assert_near(question_style.line_height, 19.6, "question line height");
+
+    let selected_due = by_key(&f.rt, &format!("browse-due-{selected}"));
+    let selected_color = selected_due
+        .text_color
+        .ok_or("selected due has no text color")?;
+    assert_color(selected_color, "#cba6f7", "selected due");
+    let other = ids
+        .iter()
+        .copied()
+        .find(|id| *id != selected)
+        .ok_or("no unselected card")?;
+    let other_due = by_key(&f.rt, &format!("browse-due-{other}"));
+    let other_color = other_due
+        .text_color
+        .ok_or("unselected due has no text color")?;
+    assert_color(other_color, "#cdd6f4", "unselected due");
+    Ok(())
+}
+
+#[test]
+fn browse_shows_every_matching_card_without_a_footer() -> Result<(), String> {
+    let count = 32;
+    let mut f = seed(count, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+
+    assert_eq!(f.rt.state.browse.hits.len(), count);
+    assert_eq!(
+        f.rt.state.browse.entries.len(),
+        count + 1,
+        "one group plus every matching card"
+    );
+    assert!(row_count(&f.rt, "browse-row-") <= count);
+    assert!(row_count(&f.rt, "browse-question-") <= count);
+    let last =
+        f.rt.state
+            .browse
+            .hits
+            .last()
+            .map(|hit| hit.card_id)
+            .ok_or("no browse hits")?;
+    f.rt.update(|_, tx| tx.scroll_to_bottom_instant("browse-table"));
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.state.browse.rows.contains_key(&last),
+        "the last card is not reachable by scrolling"
+    );
+    for element in f.rt.elements() {
+        if let Some(value) = element.text {
+            assert!(
+                !value.contains("Showing"),
+                "browse still shows a count footer: {value}"
+            );
+            assert!(
+                !value.contains("Show all"),
+                "browse still offers a limited view: {value}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn browse_question_keeps_the_full_text() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let question = format!("Long question {}", "x".repeat(240));
+    assert!(question.len() > 200);
+    let cards =
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id,
+                deck_id: f.deck,
+                fields: vec![question.clone(), String::from("Answer")],
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    let card_id = *cards.first().ok_or("new note has no card")?;
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+
+    let element = by_key(&f.rt, &format!("browse-question-{card_id}"));
+    assert_eq!(element.text.as_deref(), Some(question.as_str()));
+    let preview = by_key(&f.rt, "browse-preview-front");
+    assert!(preview.wrap, "long preview text wraps");
+    Ok(())
+}
+
+#[test]
+fn browse_header_stacks_and_table_fills_mobile_width() -> Result<(), String> {
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+
+    let search = by_key(&rt, "browse-search");
+    let title = by_key(&rt, "browse-title");
+    let table = by_key(&rt, "browse-table");
+    assert!(
+        search.rect[2] <= 358.0 + EPS,
+        "mobile search is wider than the page: {}",
+        search.rect[2]
+    );
+    assert!(
+        search.rect[1] >= title.rect[1] + title.rect[3],
+        "search is not below the title: title bottom {}, search top {}",
+        title.rect[1] + title.rect[3],
+        search.rect[1]
+    );
+    assert_near(table.rect[2], 358.0, "mobile table width");
+    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let preview = by_key(&rt, &format!("browse-detail-{selected}"));
+    assert!(
+        preview.rect[3] > 220.0,
+        "stacked preview sizes to its content: {}",
+        preview.rect[3]
+    );
+    assert!(
+        preview.rect[3] <= 716.0 + EPS,
+        "stacked preview stays within the viewport: {}",
+        preview.rect[3]
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_uses_the_saved_nav_width() -> Result<(), String> {
+    let f = seed(2, no_save())?;
+    let mut state = f.rt.state;
+    state.options.ui_state.nav_width = Some(280.0);
+    let mut rt = runtime_at(state, (1280.0, 800.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+
+    let table = by_key(&rt, "browse-table");
+    assert_near(table.rect[0], 312.0, "table x with 280pt rail");
+    assert_near(table.rect[2], 572.0, "table width with 280pt rail");
+    Ok(())
+}
+
+fn assert_nested_browse_text_width(
+    viewport: (f32, f32),
+    table_width: f32,
+) -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let _ =
+        f.rt.state
+            .store
+            .create_deck("Narrow")
+            .map_err(|error| error.to_string())?;
+    let child =
+        f.rt.state
+            .store
+            .create_deck("Narrow::Child")
+            .map_err(|error| error.to_string())?;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id,
+            deck_id: child.id,
+            fields: vec![
+                String::from("Nested question?"),
+                String::from("Answer"),
+            ],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+
+    let mut rt = runtime_at(f.rt.state, viewport);
+    rt.update(|state, tx| {
+        state.reload_collection();
+        state.goto(View::Browse, tx);
+    });
+    rt.frame(STEP);
+    assert_close(
+        by_key(&rt, "browse-table").rect[2],
+        table_width,
+        "nested browse table width",
+    );
+    expand_browse_decks(&mut rt)?;
+    let name = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            element.key.as_deref() == Some("browse-group-name-Narrow::Child")
+        })
+        .ok_or("nested deck name is not mounted")?;
+    assert!(name.rect[2] > 0.0, "nested deck name has no width");
+    let question = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            element
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("browse-question-"))
+        })
+        .ok_or("card question is not mounted")?;
+    assert!(question.rect[2] > 0.0, "card question has no width");
+    Ok(())
+}
+
+#[test]
+fn browse_keeps_narrow_row_text_readable() -> Result<(), String> {
+    assert_nested_browse_text_width((390.0, 844.0), 358.0)?;
+    assert_nested_browse_text_width((320.0, 640.0), 288.0)
+}
+
+#[test]
+fn browse_row_cache_evicts_old_rows_across_many_windows() -> Result<(), String>
+{
+    let mut f = seed(600, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+
+    for row in [80, 160, 240, 320, 400, 480, 560] {
+        scroll_browse_to(&mut f.rt, row);
+        let state = &f.rt.state;
+        assert!(
+            state.browse.rows.len() <= 80,
+            "cached rows at {row}: {}",
+            state.browse.rows.len()
+        );
+        assert!(
+            !state.browse.rows.contains_key(&ids[40]),
+            "row 40 survives the window at {row}"
+        );
+        // The seeded collection has one deck group before its cards.
+        let visible_ids = state
+            .browse
+            .visible
+            .clone()
+            .filter_map(|index| ids.get(index.checked_sub(1)?).copied())
+            .collect::<Vec<_>>();
+        assert!(!visible_ids.is_empty(), "no visible card row at {row}");
+        assert!(
+            visible_ids
+                .iter()
+                .all(|id| state.browse.rows.contains_key(id)),
+            "a visible row at {row} has no cached data"
+        );
+    }
+
+    for row in [320, 160, 20] {
+        scroll_browse_to(&mut f.rt, row);
+        let state = &f.rt.state;
+        assert!(
+            state.browse.rows.contains_key(&ids[row]),
+            "row {row} is missing after scrolling back"
+        );
+        assert!(
+            !state.browse.rows.contains_key(&ids[560]),
+            "row 560 survives scrolling back to {row}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn browse_row_cache_keeps_the_selected_card_and_its_preview()
+-> Result<(), String> {
+    let mut f = seed(600, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let first = f.rt.state.browse.hits[0].card_id;
+    assert_eq!(f.rt.state.browse.selected, Some(first));
+
+    scroll_browse_to(&mut f.rt, 400);
+    let state = &f.rt.state;
+    assert!(
+        state.browse.visible.start > 200,
+        "the table did not scroll away from the selection"
+    );
+    assert!(state.browse.rows.contains_key(&first));
+    assert!(
+        !state
+            .browse
+            .rows
+            .contains_key(&f.rt.state.browse.hits[100].card_id)
+    );
+    assert_eq!(state.browse.error, None);
+    let detail = by_key(&f.rt, &format!("browse-detail-{first}"));
+    text_in(&f.rt, "Question 0?", &detail);
+
+    press(&mut f.rt, Key::Down, Mods::default());
+    let moved = f.rt.state.browse.selected.ok_or("no card selected")?;
+    assert_ne!(moved, first, "Down did not move keyboard selection");
+    assert!(
+        f.rt.state.browse.rows.contains_key(&moved),
+        "the new keyboard selection was not loaded"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_row_cache_keeps_an_open_menu_card() -> Result<(), String> {
+    let mut f = seed(600, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let first = f.rt.state.browse.hits[0].card_id;
+    click_key(&mut f.rt, &format!("browse-menu-{first}"))?;
+    assert_eq!(f.rt.state.browse.menu_id(), Some(first));
+
+    scroll_browse_to(&mut f.rt, 400);
+    let state = &f.rt.state;
+    assert!(state.browse.visible.start > 200);
+    assert_eq!(state.browse.menu_id(), Some(first));
+    assert!(state.browse.rows.contains_key(&first));
+    assert!(
+        !state
+            .browse
+            .rows
+            .contains_key(&state.browse.hits[100].card_id)
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_row_cache_keeps_rows_when_a_window_fails_to_load()
+-> Result<(), String> {
+    let (mut f, calls, _sessions) = counting_seed(600)?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let first = f.rt.state.browse.hits[0].card_id;
+    let cached = f.rt.state.browse.rows.len();
+    calls.fail_rows.store(true, Ordering::SeqCst);
+
+    scroll_browse_to(&mut f.rt, 400);
+    let state = &f.rt.state;
+    assert_eq!(
+        state.browse.error.as_deref(),
+        Some("Could not load some cards")
+    );
+    assert!(
+        state.browse.rows.contains_key(&first),
+        "a failed load evicted cached rows"
+    );
+    assert_eq!(state.browse.rows.len(), cached);
+    Ok(())
+}

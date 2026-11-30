@@ -1,0 +1,162 @@
+//! Scenes the headless tooling renders, and the fixtures they seed.
+
+use ranki_model::{Deck, DeckStats};
+
+use super::{Confirmation, PendingScene, State, ToastKind, View};
+use crate::{add_card, browse, deck_options, decks, sync};
+
+type Scene = (&'static str, fn(&mut State));
+
+/// Scenes the headless tooling renders: `--scene decks`, `--scene answer`, ... .
+pub const SCENES: &[Scene] = &[
+    ("decks", scene_decks),
+    ("browse", scene_browse),
+    ("question", scene_question),
+    ("answer", scene_answer),
+    ("add", scene_add),
+    ("add-occlusion", scene_add_occlusion),
+    ("add-typst", scene_add_typst),
+    ("add-typst-error", scene_add_typst_error),
+    ("statistics", scene_statistics),
+    ("settings", scene_settings),
+    ("help", scene_help),
+    ("deck-options", scene_deck_options),
+    ("toast", scene_toast),
+    ("confirm", scene_confirm),
+];
+
+fn scene_decks(state: &mut State) {
+    state.view = View::Decks;
+
+    let stat = |counts: [usize; 4]| DeckStats {
+        new_cards: counts[0],
+        learning_cards: counts[1],
+        review_cards: counts[2],
+        total_cards: counts[3],
+    };
+    let fixture = [
+        (1, "WorldFlags", stat([0, 0, 14, 204])),
+        (2, "personal", stat([0, 0, 0, 2])),
+        (3, "rbbk", stat([0, 0, 1, 166])),
+        (4, "rbbk::databases", stat([0, 0, 0, 20])),
+        (5, "rbbk::electrical_engineering", stat([0, 0, 1, 24])),
+        (6, "rbbk::german", stat([0, 0, 0, 22])),
+        (7, "rbbk::mathematics", stat([0, 0, 0, 25])),
+        (
+            8,
+            "rbbk::operating_systems_and_networking",
+            stat([0, 0, 0, 21]),
+        ),
+        (9, "rbbk::software_engineering", stat([0, 0, 0, 26])),
+        (10, "rbbk::spanish", stat([0, 0, 0, 28])),
+    ];
+    state.decks = fixture
+        .iter()
+        .map(|(id, name, _)| Deck {
+            id: *id,
+            name: (*name).to_owned(),
+            description: String::new(),
+        })
+        .collect();
+    state.decks_ui.stats = fixture.iter().map(|(_, _, stats)| *stats).collect();
+    state.decks_ui.totals = stat([0, 0, 15, 372]);
+    state.decks_ui.forecast = vec![15, 12, 9, 9, 6, 7, 7];
+    state.decks_ui.collection_start = 3 * 86_400;
+    state.decks_ui.today = 0;
+    state.decks_ui.stale = false;
+    state.expanded.insert(String::from("rbbk"));
+    state.selected = None;
+}
+
+fn scene_browse(state: &mut State) {
+    state.view = View::Browse;
+    browse::refresh(state);
+}
+
+const fn scene_question(state: &mut State) {
+    state.view = View::Review;
+    state.review.scope_all = true;
+    state.pending_scene = Some(PendingScene::Review { reveal: false });
+}
+
+const fn scene_answer(state: &mut State) {
+    state.view = View::Review;
+    state.review.scope_all = true;
+    state.pending_scene = Some(PendingScene::Review { reveal: true });
+}
+
+fn scene_add(state: &mut State) {
+    state.view = View::AddCard;
+    select_first_deck(state);
+    add_card::refresh(state);
+    add_card::seed_cloze_scene(state);
+}
+
+fn scene_add_typst(state: &mut State) {
+    state.view = View::AddCard;
+    select_first_deck(state);
+    add_card::refresh(state);
+    state.options.math_syntax = ranki_model::MathSyntax::Typst;
+    add_card::seed_typst_scene(state);
+}
+
+fn scene_add_typst_error(state: &mut State) {
+    state.view = View::AddCard;
+    select_first_deck(state);
+    add_card::refresh(state);
+    state.options.math_syntax = ranki_model::MathSyntax::Typst;
+    add_card::seed_typst_error_scene(state);
+}
+
+fn scene_add_occlusion(state: &mut State) {
+    state.view = View::AddCard;
+    select_first_deck(state);
+    add_card::refresh(state);
+    add_card::seed_occlusion_scene(state);
+}
+const fn scene_statistics(state: &mut State) {
+    state.view = View::Statistics;
+    state.pending_scene = Some(PendingScene::Statistics);
+}
+
+fn scene_settings(state: &mut State) {
+    state.view = View::Settings;
+    state.options.theme = crate::ThemeChoice::System;
+    state.options.reduce_motion = None;
+    state.options.math_syntax = ranki_model::MathSyntax::Latex;
+    let _ = state.store.set_rollover(0);
+    state.settings.rollover = 0;
+    sync::seed_signed_in_for_scene(state);
+}
+
+const fn scene_help(state: &mut State) {
+    state.help_open = true;
+}
+
+fn scene_deck_options(state: &mut State) {
+    state.view = View::Decks;
+    select_first_deck(state);
+    decks::refresh(state);
+    if let Some(deck) = state.selected {
+        deck_options::open(state, deck);
+    }
+}
+
+fn scene_toast(state: &mut State) {
+    state.toast(ToastKind::Success, "Card added to Visual Deck");
+    state.toast(ToastKind::Warning, "3 media files are missing");
+    state.toast(
+        ToastKind::Error,
+        "AnkiWeb sync failed: check your connection",
+    );
+}
+
+fn scene_confirm(state: &mut State) {
+    state.confirmation = Some(Confirmation::Reload);
+}
+
+fn select_first_deck(state: &mut State) {
+    if state.selected.is_none() {
+        state.selected = state.decks.first().map(|deck| deck.id);
+    }
+}

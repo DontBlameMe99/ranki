@@ -1,0 +1,196 @@
+//! Writing a package archive: entries, media mapping, and the legacy filler.
+
+use std::fs;
+use std::io::BufWriter;
+use std::io::Seek;
+use std::io::Write;
+use std::path::Path;
+use std::sync::OnceLock;
+
+use ranki_model::NewNote;
+use ranki_model::Store as _;
+use tempfile::Builder;
+use zip::CompressionMethod;
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
+
+use crate::FormatError;
+use crate::error::io_error;
+use crate::error::zip_error;
+use crate::media::MediaFile;
+use crate::schema;
+
+use super::compression::encode_zstd;
+use super::media::MediaMappingBuilder;
+use super::media::read_media_bytes;
+use super::version::PackageVersion;
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "database, media, destination, and package version are separate inputs"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "writing the package entries is linear and clearer inline"
+)]
+pub fn write_apkg_bytes_with_version(
+    database: &[u8],
+    media_files: &[MediaFile],
+    destination: &Path,
+    version: PackageVersion,
+    overwrite: bool,
+) -> Result<(), FormatError> {
+    schema::ensure_parent(destination)?;
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temp = Builder::new()
+        .prefix(".ranki-export-")
+        .suffix(".apkg.tmp")
+        .tempfile_in(parent)
+        .map_err(io_error(format!(
+            "cannot create temporary package in {}",
+            parent.display()
+        )))?;
+    let dummy = dummy_collection()?;
+    let mut writer = ZipWriter::new(BufWriter::new(temp.as_file_mut()));
+    write_entry(
+        &mut writer,
+        "meta",
+        &[0x08, version.meta_byte()],
+        CompressionMethod::Stored,
+    )?;
+    let collection_bytes = if version.zstd() {
+        encode_zstd(database)?
+    } else {
+        database.to_vec()
+    };
+    let collection_method = if version.zstd() {
+        CompressionMethod::Stored
+    } else {
+        CompressionMethod::Deflated
+    };
+    write_entry(
+        &mut writer,
+        version.collection_name(),
+        &collection_bytes,
+        collection_method,
+    )?;
+    write_entry(
+        &mut writer,
+        PackageVersion::Legacy1.collection_name(),
+        &dummy,
+        CompressionMethod::Stored,
+    )?;
+    let mut media_mapping = MediaMappingBuilder::new(version);
+    for (index, media) in media_files.iter().enumerate() {
+        let bytes = read_media_bytes(media, version)?;
+        media_mapping.push(media, &bytes)?;
+        let name = index.to_string();
+        if version.zstd() {
+            let encoded = encode_zstd(&bytes)?;
+            drop(bytes);
+            write_entry(
+                &mut writer,
+                &name,
+                &encoded,
+                CompressionMethod::Stored,
+            )?;
+        } else {
+            write_entry(&mut writer, &name, &bytes, CompressionMethod::Stored)?;
+        }
+    }
+    let mapping = media_mapping.finish()?;
+    let encoded_mapping = if version.zstd() {
+        encode_zstd(&mapping)?
+    } else {
+        mapping
+    };
+    write_entry(
+        &mut writer,
+        "media",
+        &encoded_mapping,
+        CompressionMethod::Stored,
+    )?;
+
+    let mut output = writer
+        .finish()
+        .map_err(zip_error("cannot finish apkg package"))?;
+    output.flush().map_err(io_error(format!(
+        "cannot flush package {}",
+        destination.display()
+    )))?;
+    drop(output);
+
+    let persisted = if overwrite {
+        temp.persist(destination).map_err(|error| error.error)
+    } else {
+        temp.persist_noclobber(destination)
+            .map_err(|error| error.error)
+    };
+    persisted.map_err(|error| {
+        FormatError::with_source(
+            format!("cannot persist package {}", destination.display()),
+            error,
+        )
+    })?;
+    Ok(())
+}
+
+static DUMMY_COLLECTION: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
+
+fn dummy_collection() -> Result<Vec<u8>, FormatError> {
+    match DUMMY_COLLECTION.get_or_init(|| {
+        build_dummy_collection().map_err(|error| error.to_string())
+    }) {
+        Ok(bytes) => Ok(bytes.clone()),
+        Err(error) => Err(FormatError::new(error.clone())),
+    }
+}
+
+fn build_dummy_collection() -> Result<Vec<u8>, FormatError> {
+    let directory = Builder::new()
+        .prefix(".ranki-dummy-")
+        .tempdir()
+        .map_err(io_error("cannot create dummy collection"))?;
+    let path = directory.path().join("collection.anki2");
+    let mut collection =
+        ranki_storage::Collection::create(&path).map_err(|error| {
+            FormatError::with_source("cannot create dummy collection", error)
+        })?;
+    collection
+        .add_note(&NewNote {
+            model_id: 1,
+            deck_id: 1,
+            fields: vec!["compatibility".to_owned(), "note".to_owned()],
+            tags: Vec::new(),
+        })
+        .map_err(|error| {
+            FormatError::with_source("cannot fill dummy collection", error)
+        })?;
+    drop(collection);
+    let bytes =
+        fs::read(&path).map_err(io_error("cannot read dummy collection"))?;
+    Ok(bytes)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "zip entry name, bytes, and compression are separate inputs"
+)]
+fn write_entry<W: Write + Seek>(
+    writer: &mut ZipWriter<W>,
+    name: &str,
+    bytes: &[u8],
+    method: CompressionMethod,
+) -> Result<(), FormatError> {
+    let options = SimpleFileOptions::default().compression_method(method);
+    writer
+        .start_file(name, options)
+        .map_err(zip_error(format!("cannot add package entry '{name}'")))?;
+    writer
+        .write_all(bytes)
+        .map_err(io_error(format!("cannot write package entry '{name}'")))?;
+    Ok(())
+}

@@ -1,0 +1,236 @@
+//! Study controls: the reveal button, the rating row, and the footer actions.
+
+use ranki_model::Rating;
+use rune::{Cursor, El, Icon, Tx, col, row, text};
+
+use crate::{
+    app::{State as AppState, UiAction, dispatch, display_answer_key},
+    components, icons,
+    review::progress::rating_name,
+    theme::{self, Style},
+};
+
+use super::{COMPACT_RATING_CELL_HEIGHT, compact_review};
+
+pub(super) fn reveal_button(style: Style, card_width: f32) -> El {
+    components::pressable(
+        components::tone_shades(components::ButtonTone::Primary, style),
+        row()
+            .key("review-reveal")
+            .role("button")
+            .label("Show answer")
+            .w(card_width)
+            .h(theme::CONTROL_HEIGHT)
+            .items_center()
+            .justify_center()
+            .gap(theme::SPACE_RELATED)
+            .radius(18.0)
+            .fill(style.colors.mauve)
+            .color(style.ink())
+            .motion(theme::SPRING)
+            .child(
+                text("Show answer")
+                    .font(theme::text_style(17.0, 600.0))
+                    .color(style.ink()),
+            )
+            .child(components::button_keycap(
+                style.colors,
+                components::ButtonTone::Primary,
+                "Space",
+            ))
+            .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+                dispatch(state, UiAction::Reveal, tx);
+            }),
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the rating row is one layout sequence"
+)]
+pub(super) fn rating_row(
+    state: &AppState,
+    style: Style,
+    card_width: f32,
+    compact: bool,
+) -> El {
+    let colors = style.colors;
+    let cell_height = if compact {
+        COMPACT_RATING_CELL_HEIGHT
+    } else {
+        theme::CONTROL_HEIGHT
+    };
+    let grid_height = if compact {
+        2.0 * COMPACT_RATING_CELL_HEIGHT + theme::RATING_GAP
+    } else {
+        theme::CONTROL_HEIGHT
+    };
+    let cell_width = (card_width - theme::RATING_GAP).max(0.0) / 2.0;
+    let ratings = [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy];
+    let mut row_el = row().w(card_width).h(grid_height).gap(theme::RATING_GAP);
+    if compact {
+        row_el = row_el.flex_wrap();
+    }
+    for (index, rating) in ratings.into_iter().enumerate() {
+        let code = rating.code();
+        let hue = theme::rating_fill(code, style.theme);
+        let label = theme::rating_label(code, style.theme);
+        let interval = state.review.previews.get(index).copied().unwrap_or(0);
+        let shades = components::Shades {
+            border: theme::alpha(hue, 0.4),
+            fill: theme::alpha(hue, 0.14),
+            ink: label,
+            hover: theme::alpha(hue, 0.22),
+            press: theme::alpha(hue, 0.3),
+            focus: hue,
+        };
+        let mut cell = components::pressable(
+            shades,
+            col()
+                .key(format!("review-rating-{code}"))
+                .role("button")
+                .label(rating_name(rating))
+                .h(cell_height)
+                .items_center()
+                .justify_center()
+                .gap(theme::SPACE_INLINE)
+                .radius(18.0)
+                .fill(shades.fill)
+                .motion(theme::SPRING)
+                .child(
+                    text(theme::interval_label(interval))
+                        .font(theme::text_style(12.0, 400.0))
+                        .color(colors.text),
+                )
+                .child(
+                    row()
+                        .items_center()
+                        .gap(theme::SPACE_GROUP)
+                        .child(
+                            text(rating_name(rating))
+                                .font(theme::text_style(16.0, 600.0))
+                                .color(label),
+                        )
+                        .child(components::keycap_tinted(
+                            hue,
+                            display_answer_key(
+                                state.options.study.answer_key(rating),
+                            ),
+                        )),
+                )
+                .on_press_tx(move |app: &mut AppState, tx: &mut Tx| {
+                    dispatch(app, UiAction::Grade(rating), tx);
+                }),
+        );
+        cell = if compact {
+            cell.w(cell_width)
+        } else {
+            cell.grow(1.0)
+        };
+        row_el = row_el.child(cell);
+    }
+    row_el
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a footer action carries its label, hint, icon, and handler"
+)]
+fn footer_action<F>(
+    style: Style,
+    label: &'static str,
+    key: Option<&'static str>,
+    icon: Option<&'static Icon>,
+    enabled: bool,
+    on_press: F,
+) -> El
+where
+    F: Fn(&mut AppState, &mut Tx) + 'static,
+{
+    let ink = if enabled {
+        style.colors.subtext
+    } else {
+        theme::alpha(style.colors.subtext, 0.4)
+    };
+    let tight = key.is_none();
+    let gap = if tight {
+        theme::SPACE_INLINE
+    } else {
+        theme::SPACE_GROUP
+    };
+    let padding = if tight {
+        theme::SPACE_INLINE
+    } else {
+        theme::SPACE_RELATED
+    };
+    let mut button = row()
+        .key(format!("footer-{label}"))
+        .role("button")
+        .label(label)
+        .h(36.0)
+        .px(padding)
+        .gap(gap)
+        .items_center()
+        .radius(10.0)
+        .font(theme::text_style(13.0, 400.0))
+        .color(ink)
+        .children(icon.map(|glyph| components::icon(glyph, 16.0, ink)))
+        .child(text(label).color(ink))
+        .children(
+            key.filter(|_| enabled)
+                .map(|badge| components::keycap(style.colors, false, badge)),
+        );
+    if enabled {
+        button = button
+            .hover_fill(style.colors.surface1)
+            .press_fill(theme::alpha(style.colors.surface1, 0.75))
+            .focus_ring(2.0, 2.0, style.colors.mauve)
+            .cursor(Cursor::Pointer)
+            .motion(theme::SPRING)
+            .on_press_tx(on_press);
+    }
+    button
+}
+
+pub(super) fn footer(state: &AppState) -> El {
+    let style = Style::new(state.colors(), state.theme());
+    let compact = compact_review(state.width);
+    row()
+        .h(theme::FOOTER_HEIGHT)
+        .w_full()
+        .px(theme::PAGE_X)
+        .items_center()
+        .justify_between()
+        .child(row().gap(theme::SPACE_INLINE).children(vec![
+            footer_action(
+                style,
+                "Undo",
+                (!compact).then_some("Ctrl Z"),
+                Some(&icons::UNDO),
+                state.review.last_grade.is_some(),
+                |app: &mut AppState, tx: &mut Tx| {
+                    dispatch(app, UiAction::Undo, tx);
+                },
+            ),
+            footer_action(
+                style,
+                "Shortcuts",
+                (!compact).then_some("?"),
+                None,
+                true,
+                |app: &mut AppState, _tx: &mut Tx| {
+                    app.help_open = true;
+                },
+            ),
+        ]))
+        .child(row().gap(theme::SPACE_INLINE).child(footer_action(
+            style,
+            "Add card",
+            (!compact).then_some("A"),
+            Some(&icons::PLUS),
+            true,
+            |app: &mut AppState, tx: &mut Tx| {
+                dispatch(app, UiAction::OpenAdd, tx);
+            },
+        )))
+}

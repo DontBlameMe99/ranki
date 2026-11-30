@@ -1,0 +1,277 @@
+//! App shell: navigation, shortcuts, screen transitions, motion and page
+//! scrolling.
+
+use super::{
+    Rt, STEP, by_key, click_key, create_collection, expand_browse_decks,
+    no_save, press, runtime_at, seed, start_review,
+};
+use crate::{
+    Options,
+    app::{self, Launch, State, View},
+    decks, nav, theme,
+};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use std::sync::{Arc, Mutex};
+
+fn toast_view(state: &State, cx: &mut rune::Cx<State>) -> rune::El {
+    nav::toasts(state, cx)
+}
+
+/// A runtime that draws only the toast stack, so any animating frame comes
+/// from the toast itself rather than another screen.
+fn toast_runtime(
+    reduce_motion: bool,
+) -> Result<(tempfile::TempDir, Rt), String> {
+    let (dir, store, _, _) = create_collection(0)?;
+    let options = Options {
+        reduce_motion: Some(reduce_motion),
+        ..Options::default()
+    };
+    let state = State::launch(Launch {
+        store: Box::new(store),
+        options,
+        save_settings: no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+    });
+    let mut rt =
+        Runtime::new(state, toast_view, (1280.0, 800.0), Env::new(true, 1.0));
+    rt.poll = Some(app::poll);
+    rt.frame(0.0);
+    rt.update(|state, _tx| {
+        state.toast(app::ToastKind::Success, "Saved");
+    });
+    rt.frame(0.05);
+    rt.settle_all();
+    Ok((dir, rt))
+}
+
+#[test]
+fn the_help_sheet_swallows_navigation_keys() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, _| state.help_open = true);
+    f.rt.frame(STEP);
+    press(&mut f.rt, Key::Text("d".into()), Mods::default());
+    assert_eq!(f.rt.state.view, View::Decks, "d does not navigate");
+    assert!(f.rt.state.help_open, "the sheet stays up");
+    press(&mut f.rt, Key::Escape, Mods::default());
+    assert!(!f.rt.state.help_open, "Escape closes it");
+    Ok(())
+}
+
+#[test]
+fn clicking_the_nav_divider_toggles_the_rail_width() -> Result<(), String> {
+    let f = seed(0, no_save())?;
+    let mut rt = f.rt;
+    let rail_width = |rt: &Rt| {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("nav-rail"))
+            .map(|element| element.rect[2])
+            .ok_or_else(|| "no nav rail".to_owned())
+    };
+
+    assert_eq!(rt.state.options.ui_state.nav_width, None);
+    click_key(&mut rt, "nav-divider")?;
+    assert_eq!(
+        rt.state.options.ui_state.nav_width,
+        Some(theme::NAV_WIDTH_MIN)
+    );
+    rt.frame(1.0);
+    assert_eq!(rail_width(&rt)?, theme::NAV_WIDTH_MIN);
+    click_key(&mut rt, "nav-divider")?;
+    assert_eq!(rt.state.options.ui_state.nav_width, Some(theme::NAV_WIDTH));
+    rt.frame(1.0);
+    assert_eq!(rail_width(&rt)?, theme::NAV_WIDTH);
+
+    let (x, y) = rt.find("nav-divider").ok_or("no nav divider")?;
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 24.0, y);
+    rt.pointer_up(x + 24.0, y);
+    rt.frame(1.0);
+    assert_eq!(rail_width(&rt)?, theme::NAV_WIDTH + 24.0);
+
+    let wide = theme::NAV_WIDTH + 24.0;
+    let (x, y) = rt.find("nav-divider").ok_or("no nav divider")?;
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + theme::NAV_WIDTH_MIN - wide, y);
+    rt.pointer_up(x + theme::NAV_WIDTH_MIN - wide, y);
+    rt.frame(1.0);
+    assert_eq!(
+        rt.state.options.ui_state.nav_width,
+        Some(theme::NAV_WIDTH_MIN)
+    );
+    click_key(&mut rt, "nav-divider")?;
+    assert_eq!(rt.state.options.ui_state.nav_width, Some(wide));
+    rt.frame(1.0);
+    assert_eq!(rail_width(&rt)?, wide);
+
+    // Four points of travel stays inside Rune's click slop.
+    let (x, y) = rt.find("nav-divider").ok_or("no nav divider")?;
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 4.0, y);
+    rt.pointer_up(x + 4.0, y);
+    rt.frame(1.0);
+    assert_eq!(rt.state.options.ui_state.nav_width, Some(wide));
+    assert_eq!(rail_width(&rt)?, wide);
+    Ok(())
+}
+
+#[test]
+fn shortcuts_switch_between_decks_browse_add_and_settings() -> Result<(), String>
+{
+    let mut f = seed(1, no_save())?;
+    let cases = [
+        ('b', View::Browse),
+        ('d', View::Decks),
+        ('a', View::AddCard),
+        (',', View::Settings),
+        ('d', View::Decks),
+    ];
+    for (key, view) in cases {
+        // Browse and Add focus their first field when they open, as the GPUI
+        // window did, so the keys must arrive with nothing focused.
+        f.rt.update(|_, tx| tx.blur());
+        press(&mut f.rt, Key::Text(key.to_string()), Mods::default());
+        assert_eq!(f.rt.state.view, view, "shortcut {key}");
+    }
+    Ok(())
+}
+
+#[test]
+fn switching_screens_does_not_fade() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.set_system_reduced_motion(false);
+    f.rt.key(KeyEvent {
+        key: Key::Text("b".to_owned()),
+        mods: Mods::default(),
+    });
+    f.rt.frame(0.0);
+
+    assert_eq!(f.rt.state.view, View::Browse);
+    let browse =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("browse-search"))
+            .ok_or("browse search did not mount")?;
+    assert_eq!(browse.opacity, 1.0, "the new screen appears at once");
+    assert!(
+        f.rt.elements()
+            .into_iter()
+            .all(|element| element.key.as_deref() != Some("decks-search")),
+        "the old screen leaves in the same frame"
+    );
+    Ok(())
+}
+
+fn progress_is_moving(
+    setting: Option<bool>,
+    system: bool,
+) -> Result<bool, String> {
+    let mut f = seed(4, no_save())?;
+    f.rt.set_system_reduced_motion(system);
+    f.rt.frame(0.0);
+    f.rt.update(|state, _| state.options.reduce_motion = setting);
+    f.rt.frame(0.0);
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    f.rt.key(KeyEvent {
+        key: Key::Text("4".into()),
+        mods: Mods::default(),
+    });
+    f.rt.frame(0.0);
+    f.rt.elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some("review-progress-fill"))
+        .map(|element| element.moving)
+        .ok_or_else(|| "no progress fill".to_owned())
+}
+
+#[test]
+fn reduce_motion_setting_controls_animation_for_the_whole_frame()
+-> Result<(), String> {
+    assert!(
+        !progress_is_moving(Some(true), false)?,
+        "Reduce overrides a full system"
+    );
+    assert!(
+        progress_is_moving(Some(false), true)?,
+        "Full overrides a reduced system"
+    );
+    assert!(!progress_is_moving(None, true)?, "System follows reduced");
+    assert!(progress_is_moving(None, false)?, "System follows full");
+    Ok(())
+}
+
+#[test]
+fn reduced_motion_toast_needs_no_continuous_frames() -> Result<(), String> {
+    let (_dir, mut reduced) = toast_runtime(true)?;
+    let mut animating_frames = 0;
+    for _ in 0..60 {
+        animating_frames += usize::from(reduced.frame(1.0 / 60.0));
+        assert!(
+            reduced
+                .elements()
+                .iter()
+                .any(|element| element.key.as_deref() == Some("toast-card-1")
+                    && !element.exiting),
+            "the toast stays visible while frames are counted"
+        );
+    }
+    assert_eq!(
+        animating_frames, 0,
+        "a static countdown must not request animating frames"
+    );
+
+    let (_dir, mut normal) = toast_runtime(false)?;
+    let animating_frames: usize =
+        (0..10).map(|_| usize::from(normal.frame(1.0 / 60.0))).sum();
+    assert_eq!(
+        animating_frames, 10,
+        "normal motion still animates the countdown"
+    );
+    Ok(())
+}
+
+#[test]
+fn wheel_outside_screen_content_scrolls_the_page() -> Result<(), String> {
+    let mut f = seed(100, no_save())?;
+    for index in 0..100 {
+        let _ =
+            f.rt.state
+                .store
+                .create_deck(&format!("Deck {index:04}"))
+                .map_err(|error| error.to_string())?;
+    }
+    let state = f.rt.state;
+    f.rt = runtime_at(state, (1600.0, 600.0));
+    f.rt.state.options.paths.collection = f.dir.path().join("collection.anki2");
+    f.rt.update(|state, _| {
+        state.reload_collection();
+        decks::refresh(state);
+    });
+
+    for (view, marker) in [
+        (View::Decks, "decks-table"),
+        (View::Browse, "browse-rows"),
+        (View::AddCard, "add-header"),
+        (View::Settings, "study-preset"),
+        (View::Statistics, "stats-card-activity"),
+    ] {
+        f.rt.update(|state, tx| state.goto(view, tx));
+        f.rt.frame(0.8);
+        if view == View::Browse {
+            expand_browse_decks(&mut f.rt)?;
+        }
+        let before = by_key(&f.rt, marker).rect[1];
+        f.rt.wheel(1590.0, 300.0, -120.0);
+        f.rt.frame(STEP);
+        let after = by_key(&f.rt, marker).rect[1];
+        assert!(
+            after < before - 50.0,
+            "{view:?} did not scroll from outside its content: {before} -> {after}"
+        );
+    }
+
+    Ok(())
+}

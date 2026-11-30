@@ -1,0 +1,138 @@
+//! Headless scenes that seed the form for the reference artboards.
+
+use std::fs;
+
+use ranki_model::{
+    StockModelKind,
+    occlusion::{MaskShape, NormalizedRect, OcclusionMask},
+};
+
+use crate::app::State as AppState;
+
+use super::fields::reset_fields;
+use super::preview::update_preview;
+use super::scene_image;
+
+const SCENE_IMAGE: &str = "memory-hierarchy.png";
+
+/// Seeds the cloze example used by the reference artboard and headless scene.
+pub fn seed_cloze_scene(state: &mut AppState) {
+    if let Some((index, _)) =
+        state.models.iter().enumerate().find(|(_, model)| {
+            StockModelKind::of(model) == Some(StockModelKind::Cloze)
+        })
+    {
+        state.add.model_index = index;
+    }
+    if let Some(deck) = state
+        .decks
+        .iter()
+        .find(|deck| deck.name.contains("spanish"))
+    {
+        state.add.deck_id = Some(deck.id);
+    }
+    if let Some(field) = state.add.fields.first_mut() {
+        field.replace_text(
+            "In Spanish, 3 is written {{c1::tres}} and 4 is written {{c2::cuatro}}."
+                .to_owned(),
+        );
+    }
+    state.add.tag_chips = vec!["numbers".to_owned()];
+    update_preview(state);
+}
+
+/// Seeds a Typst math draft for the reference artboard and headless scene.
+pub fn seed_typst_scene(state: &mut AppState) {
+    if let Some((index, _)) =
+        state.models.iter().enumerate().find(|(_, model)| {
+            StockModelKind::of(model) == Some(StockModelKind::Basic)
+        })
+    {
+        state.add.model_index = index;
+    }
+    if let Some(deck) = state
+        .decks
+        .iter()
+        .find(|deck| deck.name.contains("spanish"))
+    {
+        state.add.deck_id = Some(deck.id);
+    }
+    reset_fields(state);
+    if let Some(field) = state.add.fields.first_mut() {
+        field.replace_text(
+            "Pythagoras: $x^2 + y^2 = z^2$ for right triangles.".to_owned(),
+        );
+    }
+    if let Some(field) = state.add.fields.get_mut(1) {
+        field.replace_text("Angles: $ alpha + beta = gamma $".to_owned());
+    }
+    state.add.tag_chips = vec!["math".to_owned()];
+    update_preview(state);
+}
+
+/// Seeds a Typst draft whose math never closes, to show the field error.
+pub fn seed_typst_error_scene(state: &mut AppState) {
+    seed_typst_scene(state);
+    if let Some(field) = state.add.fields.first_mut() {
+        field.replace_text(
+            "Pythagoras: $x^2 + y^2 = z^2 for right triangles.".to_owned(),
+        );
+    }
+    update_preview(state);
+}
+
+/// Seeds the image-occlusion example used by the reference artboard.
+pub fn seed_occlusion_scene(state: &mut AppState) {
+    if let Some((index, _)) =
+        state.models.iter().enumerate().find(|(_, model)| {
+            StockModelKind::of(model) == Some(StockModelKind::ImageOcclusion)
+        })
+    {
+        state.add.model_index = index;
+    }
+    if let Some(deck) = state
+        .decks
+        .iter()
+        .find(|deck| deck.name.ends_with("electrical_engineering"))
+    {
+        let id = deck.id;
+        state.selected = Some(id);
+        state.add.deck_id = Some(id);
+    }
+    reset_fields(state);
+    if let Some(field) = state.add.fields.get_mut(2) {
+        field.replace_text("Shown above the image on every card".to_owned());
+    }
+    if let Some(field) = state.add.fields.get_mut(3) {
+        field.replace_text("Notes shown after the answer".to_owned());
+    }
+    let media_dir = &state.options.paths.media_dir;
+    if let Err(error) = fs::create_dir_all(media_dir) {
+        eprintln!("ranki: cannot create media directory: {error}");
+    } else {
+        let path = media_dir.join(SCENE_IMAGE);
+        if !path.exists()
+            && let Err(error) = fs::write(&path, scene_image::BYTES)
+        {
+            eprintln!("ranki: cannot seed scene image: {error}");
+        }
+    }
+    let occlusion = &mut state.add.occlusion;
+    occlusion.image = Some(SCENE_IMAGE.to_owned());
+    occlusion.image_size = Some((720.0, 340.0));
+    occlusion.masks = [223.0, 393.0, 563.0]
+        .into_iter()
+        .map(|x| OcclusionMask {
+            shape: MaskShape::Rect,
+            rect: NormalizedRect {
+                left: x / 720.0,
+                top: 236.0 / 340.0,
+                width: 104.0 / 720.0,
+                height: 36.0 / 340.0,
+            },
+        })
+        .collect();
+    occlusion.selected = Some(1);
+    state.add.tag_chips = vec!["hardware".to_owned()];
+    update_preview(state);
+}

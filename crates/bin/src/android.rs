@@ -119,38 +119,33 @@ fn prepare(data_dir: &Path, config_dir: &Path) -> Result<(), String> {
 }
 
 fn load_config(config_dir: &Path) -> Config {
-    let path = config_dir.join("config.toml");
-    match fs::read_to_string(&path) {
-        Ok(text) => parse(&text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            Config::default()
-        }
-        Err(error) => {
-            eprintln!("ranki: config: cannot read {}: {error}", path.display());
-            Config::default()
-        }
-    }
+    read_text(&config_dir.join("config.toml"), "config")
+        .map_or_else(Config::default, |text| parse(&text))
 }
 
 fn load_ui_state(config_dir: &Path) -> UiState {
     let path = config_dir.join("ui-state.toml");
-    match fs::read_to_string(&path) {
-        Ok(text) => toml::from_str(&text).unwrap_or_else(|error| {
-            eprintln!(
-                "ranki: ui state: cannot read {}: {error}",
-                path.display()
-            );
-            UiState::default()
-        }),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            UiState::default()
-        }
+    let Some(text) = read_text(&path, "ui state") else {
+        return UiState::default();
+    };
+    toml::from_str(&text).unwrap_or_else(|error| {
+        eprintln!("ranki: ui state: cannot read {}: {error}", path.display());
+        UiState::default()
+    })
+}
+
+/// Reads a config file that may be absent, reporting only real I/O failures.
+fn read_text(path: &Path, label: &str) -> Option<String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Some(text),
         Err(error) => {
-            eprintln!(
-                "ranki: ui state: cannot read {}: {error}",
-                path.display()
-            );
-            UiState::default()
+            if error.kind() != io::ErrorKind::NotFound {
+                eprintln!(
+                    "ranki: {label}: cannot read {}: {error}",
+                    path.display()
+                );
+            }
+            None
         }
     }
 }

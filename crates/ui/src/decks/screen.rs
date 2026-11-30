@@ -12,10 +12,8 @@ use crate::{
 
 use super::{
     State,
-    actions::{
-        export_deck, import_deck, open_create, start_rename, study,
-        submit_create, submit_rename,
-    },
+    actions::{open_create, start_rename, study, submit_create, submit_rename},
+    archive::{export_deck, import_deck},
     refresh,
     style::state_colors,
     tree::{due_total, forecast_height},

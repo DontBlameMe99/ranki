@@ -7,7 +7,8 @@ use rune::{
 };
 
 use super::{
-    COLLAPSE_MOTION,
+    actions::{open_card_menu, select_card, toggle_group},
+    collapse::{COLLAPSE_MOTION, row_exit},
     data::{BrowseGroup, BrowserRow},
     icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
     metrics::{
@@ -17,7 +18,6 @@ use super::{
         TILE_ICON_SIZE, TILE_RADIUS, TILE_SIZE, TILE_SMALL_ICON_SIZE,
         TILE_SMALL_RADIUS, TILE_SMALL_SIZE,
     },
-    open_card_menu, row_exit, select_card, toggle_group,
 };
 use crate::{
     app::{State as AppState, UiAction, dispatch},

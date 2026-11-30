@@ -1,0 +1,384 @@
+//! Occlusion editor: the draw canvas, its masks, and the mode switch.
+
+use ranki_model::occlusion::NormalizedRect;
+use rune::{
+    Drag, El, Phase, PointerButton, SurfaceFit, TextCase, TextStyle, Tx, col,
+    el, row, text,
+};
+use rune_kit as kit;
+
+use crate::{app::State as AppState, components, icons, theme};
+
+use super::occlusion::{OcclusionMode, upload_image};
+use super::save::validation;
+use super::style as s;
+
+const OCCLUSION_HEIGHT: f32 = s::CANVAS_MIN_H - 2.0 * s::CANVAS_PAD;
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one button owns style, tone, label, and font"
+)]
+fn header_button(
+    style: theme::Style,
+    tone: components::ButtonTone,
+    label: &'static str,
+    font: TextStyle,
+) -> El {
+    let shades = components::tone_shades(tone, style);
+    components::interaction(
+        shades,
+        row()
+            .role("button")
+            .label(label)
+            .h(44.0)
+            .px(18.0)
+            .gap(8.0)
+            .items_center()
+            .justify_center()
+            .radius(12.0)
+            .fill(shades.fill)
+            .cursor(rune::Cursor::Pointer)
+            .child(text(label).font(font).color(shades.ink)),
+    )
+}
+
+/// The image, its mask layers, and the hide-one/hide-all switch.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::excessive_nesting,
+    reason = "one canvas and its mask layers"
+)]
+pub(super) fn occlusion_editor(
+    state: &AppState,
+    kit: &kit::Kit,
+    style: theme::Style,
+    colors: theme::Palette,
+) -> El {
+    let images = &state.add.occlusion;
+    let nav_width = theme::nav_width(
+        state
+            .nav
+            .width
+            .or(state.options.ui_state.nav_width)
+            .unwrap_or(theme::NAV_WIDTH),
+    );
+    let content_width = theme::page_width(state.width, nav_width);
+    let wide = !theme::is_mobile_width(state.width)
+        && content_width >= s::NARROW_WIDTH;
+
+    let add_font = s::font(14.0, 600.0);
+    let add_mask = header_button(
+        style,
+        components::ButtonTone::Primary,
+        "Add mask",
+        add_font,
+    )
+    .key("io-add-mask")
+    .child(
+        row()
+            .key("io-add-mask-keycap")
+            .px(8.0)
+            .py(3.0)
+            .radius(6.0)
+            .fill(theme::alpha(colors.crust, 0.18))
+            .child(text("Ctrl+M").font(s::keycap()).color(colors.crust)),
+    )
+    .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+        s.add.occlusion.add_mask();
+        s.add.errors.remove("masks");
+        tx.instant();
+    });
+    let image_label = if images.image.is_some() {
+        "Remove image"
+    } else {
+        "Upload image"
+    };
+    let ghost_font = s::font(14.0, 500.0);
+    let image_button = header_button(
+        style,
+        components::ButtonTone::Neutral,
+        image_label,
+        ghost_font,
+    )
+    .key("io-image-button")
+    .fill(rune::Color::TRANSPARENT)
+    .border(1.0, colors.surface0)
+    .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+        if s.add.occlusion.image.is_some() {
+            s.add.occlusion.clear();
+            tx.instant();
+        } else {
+            upload_image(s, 0, tx, true);
+        }
+    });
+    let mut editor = col()
+        .key("io-editor")
+        .w_full()
+        .gap(0.0)
+        .px(s::CARD_PAD_X)
+        .py(s::CARD_PAD_Y)
+        .radius(s::CARD_RADIUS)
+        .border(1.0, colors.surface0)
+        .fill(colors.base)
+        .child(
+            row()
+                .key("io-header")
+                .w_full()
+                .gap(12.0)
+                .items_center()
+                .flex_wrap()
+                .mb(s::OCCLUSION_HEADER_MB)
+                .child(
+                    text("Occlusion editor")
+                        .font(s::occlusion_heading())
+                        .text_case(TextCase::Uppercase)
+                        .color(colors.subtext),
+                )
+                .child(el().grow(1.0))
+                .child(row().gap(8.0).child(add_mask).child(image_button)),
+        );
+
+    let mut canvas = row()
+        .key("io-canvas")
+        .w_full()
+        .min_w(0.0)
+        .min_h(s::CANVAS_MIN_H)
+        .padding(s::CANVAS_PAD)
+        .items_center()
+        .justify_center()
+        .radius(16.0)
+        .clip_rounded(16.0)
+        .border(1.0, colors.surface0)
+        .fill(colors.crust)
+        .pointer_buttons([PointerButton::Secondary])
+        .touch_drags_at_once()
+        .on_layout_tx(|s: &mut AppState, rect, _| {
+            let size = (
+                (rect[2] - 2.0 * s::CANVAS_PAD).max(0.0),
+                (rect[3] - 2.0 * s::CANVAS_PAD).max(0.0),
+            );
+            if s.add.occlusion.canvas != size {
+                s.add.occlusion.canvas = size;
+            }
+        })
+        .on_drag(|s: &mut AppState, drag: &mut Drag, tx: &mut Tx| {
+            let canvas_size = s.add.occlusion.canvas;
+            let local = (drag.x - s::CANVAS_PAD, drag.y - s::CANVAS_PAD);
+            let moved = match drag.phase {
+                Phase::Down => {
+                    s.add.occlusion.press(local, canvas_size, tx.button())
+                }
+                Phase::Move => s.add.occlusion.drag_to(local, canvas_size),
+                Phase::Up if !drag.cancelled() => s.add.occlusion.finish(),
+                Phase::Up => s.add.occlusion.drag.take().is_some(),
+            };
+            if moved {
+                s.add.errors.remove("masks");
+                tx.instant();
+            }
+        });
+    if let Some(name) = images.image.as_deref() {
+        let path = state.options.paths.media_dir.join(name);
+        if let Some(cache) = state.images.as_ref() {
+            let image = cache.file(path.clone(), OCCLUSION_HEIGHT, 1.0);
+            canvas = canvas.child(
+                el().key("io-image")
+                    .w_full()
+                    .h(OCCLUSION_HEIGHT)
+                    .on_layout_tx(move |s: &mut AppState, _, _| {
+                        let size = s.images.as_ref().and_then(|cache| {
+                            cache
+                                .file(&path, OCCLUSION_HEIGHT, 1.0)
+                                .intrinsic_size()
+                        });
+                        if let Some([width, height]) = size {
+                            let next = (width, height);
+                            if s.add.occlusion.image_size != Some(next) {
+                                s.add.occlusion.image_size = Some(next);
+                            }
+                        }
+                    })
+                    .pixels_fit(image.pixels(), SurfaceFit::Fit),
+            );
+        }
+    } else {
+        canvas = canvas.child(
+            text("Upload an image, then drag to draw masks")
+                .font(theme::text_style(13.0, 400.0))
+                .color(colors.overlay),
+        );
+    }
+    let fitted = images.image_rect();
+    let cw = images.canvas.0;
+    let ch = images.canvas.1;
+    let position = |rect: NormalizedRect| -> (f32, f32, f32, f32) {
+        (
+            s::CANVAS_PAD + fitted.left * cw + rect.left * fitted.width * cw,
+            s::CANVAS_PAD + fitted.top * ch + rect.top * fitted.height * ch,
+            rect.width * fitted.width * cw,
+            rect.height * fitted.height * ch,
+        )
+    };
+    for (number, mask) in images.masks.iter().enumerate() {
+        let (x, y, w, h) = position(mask.rect);
+        let selected = images.selected == Some(number);
+        let outline = if selected { colors.peach } else { colors.mauve };
+        let mut mask_el = col()
+            .key(format!("io-mask-{number}"))
+            .absolute(x, y)
+            .size(w.max(1.0), h.max(1.0))
+            .items_center()
+            .justify_center()
+            .radius(7.0)
+            .fill(theme::alpha(colors.mauve, 0.88))
+            .border(if selected { 2.5 } else { 1.5 }, outline)
+            .child(
+                text(format!("c{}", number.saturating_add(1)))
+                    .font(s::font(14.0, 700.0))
+                    .color(colors.crust),
+            );
+        if selected {
+            mask_el = mask_el.child(
+                row()
+                    .absolute(
+                        w - s::MASK_HANDLE_SIZE / 2.0,
+                        -s::MASK_HANDLE_SIZE / 2.0,
+                    )
+                    .size(s::MASK_HANDLE_SIZE, s::MASK_HANDLE_SIZE)
+                    .center()
+                    .radius(s::MASK_HANDLE_SIZE / 2.0)
+                    .fill(colors.crust)
+                    .border(1.5, colors.peach)
+                    .role("button")
+                    .label("Remove mask")
+                    .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                        s.add.occlusion.remove_mask(number);
+                        tx.instant();
+                    })
+                    .child(components::icon(
+                        &icons::X_THIN,
+                        10.0,
+                        colors.peach,
+                    )),
+            );
+        }
+        canvas = canvas.child(mask_el);
+    }
+    if let Some(rect) = images.drag_rect() {
+        let (x, y, w, h) = position(rect);
+        canvas = canvas.child(
+            el().absolute(x, y)
+                .size(w, h)
+                .border(1.0, colors.mauve)
+                .border_dash(4.0, 3.0),
+        );
+    }
+    let canvas_el = if wide {
+        canvas.grow(1.0)
+    } else {
+        canvas.w_full()
+    };
+
+    let mut modes = col()
+        .gap(s::OCCLUSION_LABEL_GAP)
+        .child(text("Mode").font(s::field_label()).color(colors.subtext));
+    for (mode, title, caption) in [
+        (
+            OcclusionMode::HideAllGuessOne,
+            "Hide all, guess one",
+            "Every mask shows; one is revealed per card",
+        ),
+        (
+            OcclusionMode::HideOneGuessOne,
+            "Hide one, guess one",
+            "Only the mask being tested is shown",
+        ),
+    ] {
+        let selected = images.mode == mode;
+        let title_color = if selected { colors.mauve } else { colors.text };
+        // Narrow enough to wrap "per card" without editing the caption string.
+        let caption_width = if mode == OcclusionMode::HideAllGuessOne {
+            225.0
+        } else {
+            s::SIDE_W - 2.0 * s::MODE_PAD_X
+        };
+        modes = modes.child(
+            col()
+                .key(format!(
+                    "io-mode-{}",
+                    if mode.hides_inactive() {
+                        "hide-one"
+                    } else {
+                        "hide-all"
+                    }
+                ))
+                .min_h(s::MODE_MIN_H)
+                .gap(2.0)
+                .px(s::MODE_PAD_X)
+                .py(s::MODE_PAD_Y)
+                .radius(12.0)
+                .border(
+                    1.0,
+                    if selected {
+                        colors.mauve
+                    } else {
+                        colors.surface0
+                    },
+                )
+                .fill(if selected {
+                    theme::alpha(colors.mauve, 0.12)
+                } else {
+                    colors.mantle
+                })
+                .role("radio")
+                .checked(selected)
+                .label(title)
+                .cursor(rune::Cursor::Pointer)
+                .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                    s.add.occlusion.mode = mode;
+                    tx.instant();
+                })
+                .child(text(title).font(s::mode_title()).color(title_color))
+                .child(
+                    text(caption)
+                        .font(s::mode_caption())
+                        .color(colors.subtext)
+                        .wrap()
+                        .w(caption_width)
+                        .min_w(0.0),
+                ),
+        );
+    }
+    let mut side = col().key("io-side").gap(s::LOWER_GAP);
+    side = if wide {
+        side.w(s::SIDE_W).min_w(0.0)
+    } else {
+        side.w_full()
+    };
+    side = side.child(modes);
+
+    let grid = if wide {
+        row()
+            .w_full()
+            .gap(s::LOWER_GAP)
+            .child(canvas_el)
+            .child(side)
+    } else {
+        col()
+            .w_full()
+            .gap(s::LOWER_GAP)
+            .child(canvas_el)
+            .child(side)
+    };
+    editor = editor.child(grid.key("io-grid"));
+    if let Some(error) = state.add.errors.get("occlusion") {
+        editor = editor.child(validation(error, colors).mt(s::LOWER_GAP));
+    }
+    if let Some(error) = state.add.errors.get("masks") {
+        editor = editor.child(validation(error, colors).mt(s::LOWER_GAP));
+    }
+    let _ = kit;
+    editor
+}
