@@ -45,12 +45,21 @@ pub(super) fn note_tabs(models: &[NoteModel]) -> Vec<(String, usize)> {
         .collect();
     for (index, model) in models.iter().enumerate() {
         if StockModelKind::from_name(&model.name).is_none()
+            && !is_imported_duplicate(&model.name)
             && !tabs.iter().any(|(_, chosen)| *chosen == index)
         {
             tabs.push((model.name.clone(), index));
         }
     }
     tabs
+}
+
+/// Anki renames an imported stock note type with a trailing underscore when
+/// another note type already uses that name.
+fn is_imported_duplicate(name: &str) -> bool {
+    let trimmed = name.trim();
+    let base = trimmed.trim_end_matches('_');
+    base != trimmed && StockModelKind::from_name(base).is_some()
 }
 
 fn tab_rank(model: &NoteModel) -> (bool, bool) {

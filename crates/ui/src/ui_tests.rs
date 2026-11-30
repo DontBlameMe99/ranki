@@ -3731,6 +3731,43 @@ fn genanki_note_types_do_not_add_extra_tabs() -> Result<(), String> {
 }
 
 #[test]
+fn imported_basic_duplicate_does_not_add_a_card_type() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| {
+        let mut duplicate = StockModelKind::Basic.definition();
+        duplicate.id = 999;
+        duplicate.name = "Basic_".to_owned();
+        duplicate.original_stock_kind = None;
+        state.models.push(duplicate);
+        dispatch(state, UiAction::OpenAdd, tx);
+    });
+    f.rt.frame(STEP);
+
+    let labels: Vec<_> =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| !element.exiting && element.role == "radio")
+            .filter_map(|element| element.label)
+            .collect();
+    assert_eq!(
+        labels,
+        [
+            "Basic",
+            "Basic + reversed",
+            "Optional reversed",
+            "Cloze",
+            "Image occlusion",
+        ],
+        "the imported duplicate stays out of the card types"
+    );
+    assert!(
+        f.rt.state.models.iter().any(|model| model.name == "Basic_"),
+        "the model stays in the collection"
+    );
+    Ok(())
+}
+
+#[test]
 fn add_card_scroll_view_has_a_scroll_bar_and_bottom_padding()
 -> Result<(), String> {
     let mut f = seed(1, no_save())?;
