@@ -71,14 +71,12 @@ impl State {
                 .child(header_cell("REVIEW", colors.green, columns.review));
         }
         header = header.child(el().w(columns.action));
+        let frame = 1.0;
         let mut table = col()
-            .key("decks-table")
             .w_full()
-            .radius(theme::PANEL_RADIUS)
+            .radius(theme::PANEL_RADIUS - frame)
             .fill(colors.base)
-            .border(1.0, colors.surface0)
-            .padding(1.0)
-            .clip_rounded(theme::PANEL_RADIUS)
+            .clip_rounded(theme::PANEL_RADIUS - frame)
             .child(header);
         if count <= EAGER_DECK_ROWS {
             let rows = self.rows.borrow();
@@ -112,7 +110,13 @@ impl State {
                     .virtual_rows_version(self.revision.get());
             table.push_child(rows);
         }
-        table
+        col()
+            .key("decks-table")
+            .w_full()
+            .radius(theme::PANEL_RADIUS)
+            .fill(colors.surface0)
+            .padding(frame)
+            .child(table)
     }
 }
 
