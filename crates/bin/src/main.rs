@@ -2390,16 +2390,18 @@ fn commit_sync_state_invalidation(staged: &StagedSyncState) -> CliResult<()> {
     }
     // The rename must survive a crash, otherwise the collection can be
     // replaced while the pre-restore stamps are still what a sync reads.
+    // The staged file is already flushed, so a directory that cannot be
+    // synced is reported instead of blocking the restore.
     let parent = staged
         .path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     if let Err(error) = sync_directory(parent) {
-        return Err(CliError::Message(format!(
-            "sync state invalidated at {} but the directory could not be synced: {error}",
-            staged.path.display()
-        )));
+        eprintln!(
+            "ranki: sync state directory {} could not be synced: {error}; the restore continues",
+            parent.display()
+        );
     }
     Ok(())
 }
@@ -2409,12 +2411,24 @@ fn sync_directory(path: &Path) -> io::Result<()> {
     fs::File::open(path)?.sync_all()
 }
 
-/// Durability for a rename needs a directory fsync, which only Unix exposes
-/// here. Ranki builds for Unix targets, so other platforms keep the rename
-/// without the fsync instead of pretending it is durable.
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn sync_directory(path: &Path) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    // A directory needs FILE_FLAG_BACKUP_SEMANTICS to be opened as a handle;
+    // its flush is what makes the rename durable.
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let directory = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    directory.sync_all()
+}
+
+#[cfg(not(any(unix, windows)))]
 fn sync_directory(_path: &Path) -> io::Result<()> {
-    Ok(())
+    Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
 /// Puts the sync state back when a restore failed before replacing anything.
