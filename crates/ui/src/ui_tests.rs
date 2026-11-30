@@ -2248,3 +2248,30 @@ fn genanki_note_types_do_not_add_extra_tabs() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn add_card_scroll_view_has_a_scroll_bar_and_bottom_padding()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    f.rt.set_viewport((1280.0, 500.0), 1.0);
+    f.rt.update(|_, tx| tx.scroll_to_bottom_instant("add-scroll"));
+    f.rt.frame(STEP);
+
+    assert!(
+        f.rt.elements().iter().any(|element| {
+            element.key.as_deref() == Some("scroll-bar")
+                && element.path.contains("add-scroll")
+        }),
+        "the add form uses the shared scroll bar"
+    );
+
+    let save = element_by_key(&f.rt, "add-save")?;
+    let bottom = save.rect[1] + save.rect[3];
+    assert!(
+        near(bottom, 436.0),
+        "the save button keeps 64 points of bottom padding: {bottom}"
+    );
+    Ok(())
+}
