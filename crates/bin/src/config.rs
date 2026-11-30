@@ -66,25 +66,7 @@ pub fn apply_study_settings(config: &mut Config, settings: &Settings) -> bool {
     changed
 }
 
-/// Copies the settings the window owns into the config saved to `config.toml`.
-///
-/// Every `[ui]` value the window can change must be listed here. A value that
-/// reaches `Settings` but not `Config` is dropped on the next launch, because
-/// `config.toml` is the only place a window choice survives.
-#[must_use]
-pub fn apply_ui_settings(config: &mut Config, settings: &Settings) -> bool {
-    let ui = ranki_model::UiConfig {
-        theme: settings.theme,
-        font_size: settings.font_size,
-        review_batch_size: settings.review_batch_size,
-        show_keyboard_hints: settings.show_keyboard_hints,
-        reduce_motion: settings.reduce_motion,
-        math_syntax: settings.math_syntax,
-    };
-    let changed = config.ui != ui;
-    config.ui = ui;
-    changed
-}
+pub use ranki_model::config::apply_ui_settings;
 
 #[cfg(feature = "desktop")]
 /// Reads the GUI's layout state from `ui-state.toml` beside the config file.
