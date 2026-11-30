@@ -418,6 +418,68 @@ fn tag_box_centers_its_row_vertically() -> Result<(), String> {
 }
 
 #[test]
+fn add_card_footer_stops_at_the_field_column() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+
+    let field = element_by_key(&f.rt, "add-field-0")?;
+    let column_end = field.rect[0] + field.rect[2];
+    let footer = element_by_key(&f.rt, "add-footer")?;
+    let footer_end = footer.rect[0] + footer.rect[2];
+    assert!(
+        near(footer_end, column_end),
+        "divider ends with the field column: {footer_end} vs {column_end}"
+    );
+
+    let save = element_by_key(&f.rt, "add-save")?;
+    assert!(
+        near(save.rect[0] + save.rect[2], column_end),
+        "the save button ends with the field column"
+    );
+
+    f.rt.set_viewport((390.0, 844.0), 1.0);
+    f.rt.frame(STEP);
+    let field = element_by_key(&f.rt, "add-field-0")?;
+    let footer = element_by_key(&f.rt, "add-footer")?;
+    assert!(
+        near(
+            footer.rect[0] + footer.rect[2],
+            field.rect[0] + field.rect[2]
+        ),
+        "the phone divider still ends with the field column"
+    );
+
+    f.rt.set_viewport((2100.0, 1000.0), 1.0);
+    f.rt.frame(STEP);
+    f.rt.frame(STEP);
+    let field = element_by_key(&f.rt, "add-field-0")?;
+    let footer = element_by_key(&f.rt, "add-footer")?;
+    assert!(
+        near(
+            footer.rect[0] + footer.rect[2],
+            field.rect[0] + field.rect[2]
+        ),
+        "the divider still ends with the column past the page width"
+    );
+
+    f.rt.update(|state, _| add_card::seed_occlusion_scene(state));
+    f.rt.frame(STEP);
+    f.rt.set_viewport((1600.0, 1000.0), 1.0);
+    f.rt.frame(STEP);
+    f.rt.frame(STEP);
+    let page = element_by_key(&f.rt, "add-page")?;
+    let footer = element_by_key(&f.rt, "add-footer")?;
+    assert!(
+        near(footer.rect[0] + footer.rect[2], page.rect[0] + page.rect[2]),
+        "the occlusion divider keeps the page width: {} vs {}",
+        footer.rect[0] + footer.rect[2],
+        page.rect[0] + page.rect[2]
+    );
+    Ok(())
+}
+
+#[test]
 fn ctrl_shift_c_inserts_a_cloze_marker_into_the_focused_field()
 -> Result<(), String> {
     let mut f = seed(1, no_save())?;
