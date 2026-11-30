@@ -474,8 +474,8 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         View::Settings => state.settings.view(state, cx),
         View::Statistics => state.statistics.view(state, cx),
     };
-    // The study and settings screens draw full width: no rail and no tab bar.
-    let body = if matches!(state.view, View::Review | View::Settings) {
+    // Study draws full width: no rail and no tab bar.
+    let body = if state.view == View::Review {
         col()
             .w_full()
             .h_full()

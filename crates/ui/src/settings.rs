@@ -623,7 +623,7 @@ mod tests {
     use crate::{
         Options,
         app::{self, Launch, State, View},
-        sync,
+        sync, theme,
     };
 
     #[expect(
@@ -784,7 +784,11 @@ mod tests {
         let rt = settings_runtime((1280.0, 800.0))?;
         let scroll = by_key(&rt, "settings-scroll");
         assert_eq!(scroll.fill.hex(), "#181825ff");
-        near(scroll.rect[2], 1280.0, "desktop scroll width");
+        near(
+            scroll.rect[2],
+            1280.0 - theme::NAV_WIDTH,
+            "desktop scroll width",
+        );
 
         let cards = [
             ("settings-appearance", 102.0, 242.0),
@@ -796,7 +800,7 @@ mod tests {
         let mut previous_bottom = None;
         for (key, y, height) in cards {
             let card = by_key(&rt, key);
-            near(card.rect[0], 292.0, key);
+            near(card.rect[0], theme::NAV_WIDTH + 176.0, key);
             near(card.rect[1], y, key);
             near(card.rect[2], 696.0, key);
             near(card.rect[3], height, key);

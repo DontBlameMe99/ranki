@@ -2264,6 +2264,30 @@ fn picking_a_theme_segment_saves_the_setting() -> Result<(), String> {
 }
 
 #[test]
+fn settings_keeps_the_navigation_shell() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
+    f.rt.frame(STEP);
+
+    let rail = by_key(&f.rt, "nav-rail");
+    let scroll = by_key(&f.rt, "settings-scroll");
+    assert!(
+        scroll.rect[0] >= rail.rect[0] + rail.rect[2],
+        "settings overlaps the nav rail"
+    );
+
+    let mut mobile = runtime_at(f.rt.state, (390.0, 844.0));
+    mobile.frame(STEP);
+    let bar = by_key(&mobile, "mobile-nav");
+    let scroll = by_key(&mobile, "settings-scroll");
+    assert!(
+        scroll.rect[1] + scroll.rect[3] <= bar.rect[1] + EPS,
+        "settings overlaps the mobile tab bar"
+    );
+    Ok(())
+}
+
+#[test]
 fn opening_statistics_fills_the_collection_totals() -> Result<(), String> {
     let mut f = seed(3, no_save())?;
     press(&mut f.rt, Key::Text("t".into()), Mods::default());
