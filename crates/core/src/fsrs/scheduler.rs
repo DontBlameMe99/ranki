@@ -1,0 +1,560 @@
+//! The FSRS scheduler: learning steps, review scheduling, and previews.
+
+#![expect(
+    clippy::too_many_arguments,
+    clippy::excessive_nesting,
+    reason = "Anki scheduling carries card, timing, rating and answer state"
+)]
+
+use ranki_model::Card;
+use ranki_model::CardQueue;
+use ranki_model::CardType;
+use ranki_model::DeckSteps;
+use ranki_model::Rating;
+use ranki_model::ReviewDecision;
+use ranki_model::Timing;
+
+use crate::shared::FuzzInput;
+use crate::shared::ReviewContext;
+use crate::shared::ReviewOutcome;
+use crate::shared::StepConfig;
+use crate::shared::as_u32;
+use crate::shared::finish;
+use crate::shared::fuzz_interval;
+use crate::shared::is_schedulable;
+use crate::shared::learning_placement;
+use crate::shared::minimum_review_fuzz_interval;
+use crate::shared::preview_interval;
+use crate::shared::review_kind;
+use crate::shared::step_delay_seconds;
+use crate::shared::step_outcome;
+use crate::shared::step_position;
+use crate::shared::unchanged;
+
+use super::RATINGS;
+use super::interval::clamp_desired_retention;
+use super::interval::raw_interval_days_for_stability;
+use super::memory::CardData;
+use super::memory::Memory;
+use super::memory::MemoryWrite;
+use super::memory::initial_memory;
+use super::memory::update_memory;
+use super::memory::write_memory;
+use super::params::FsrsParams;
+
+/// Anki's ease-factor change for an answer to a review card.
+fn review_factor(ctx: &ReviewContext<'_>, memory_factor: u32) -> u32 {
+    if ctx.card.card_type != ranki_model::CardType::Review {
+        return memory_factor;
+    }
+    let delta = match ctx.rating {
+        Rating::Again => -200_i32,
+        Rating::Hard => -150,
+        Rating::Good => 0,
+        Rating::Easy => 150,
+    };
+    let factor = i64::from(ctx.card.factor)
+        .saturating_add(i64::from(delta))
+        .max(1_300);
+    u32::try_from(factor).unwrap_or(u32::MAX)
+}
+
+fn difficulty_factor(difficulty: f32) -> u32 {
+    if !difficulty.is_finite() || difficulty <= 0.0 {
+        return 0;
+    }
+    let shifted = ((difficulty - 1.0) / 9.0 + 0.1) * 1_000.0;
+    let scaled = shifted.round().min(4_294_967_295.0);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "difficulty is clamped to a non-negative u32 range"
+    )]
+    let factor = scaled as u32;
+    factor
+}
+
+/// Settings for the FSRS-5 scheduler.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FsrsPreset {
+    pub desired_retention: f32,
+    pub maximum_interval: i32,
+    pub learning_steps_seconds: Vec<u32>,
+    pub relearning_steps_seconds: Vec<u32>,
+    pub enable_fuzzing: bool,
+    pub max_taken_secs: u32,
+}
+
+impl Default for FsrsPreset {
+    fn default() -> Self {
+        Self {
+            desired_retention: 0.9,
+            maximum_interval: 36_500,
+            learning_steps_seconds: vec![60, 600],
+            relearning_steps_seconds: vec![600],
+            enable_fuzzing: true,
+            max_taken_secs: 60,
+        }
+    }
+}
+
+/// FSRS scheduler with model-driven memory state and deterministic fuzzing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FsrsScheduler {
+    preset: FsrsPreset,
+    params: FsrsParams,
+}
+
+struct Prepared {
+    data: String,
+    factor: u32,
+    graduation: i32,
+}
+
+impl FsrsScheduler {
+    #[must_use]
+    pub fn new(preset: FsrsPreset) -> Self {
+        let clamped = FsrsPreset {
+            desired_retention: clamp_desired_retention(
+                preset.desired_retention,
+            ),
+            ..preset
+        };
+        Self {
+            preset: clamped,
+            params: FsrsParams::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn default_preset() -> FsrsPreset {
+        FsrsPreset::default()
+    }
+
+    #[must_use]
+    pub const fn preset(&self) -> &FsrsPreset {
+        &self.preset
+    }
+
+    #[must_use]
+    pub const fn params(&self) -> &FsrsParams {
+        &self.params
+    }
+
+    pub const fn set_params(&mut self, params: FsrsParams) {
+        self.params = params;
+    }
+
+    #[must_use]
+    pub const fn with_params(mut self, params: FsrsParams) -> Self {
+        self.params = params;
+        self
+    }
+
+    /// Applies a deck's imported learning and relearning steps.
+    #[must_use]
+    pub fn with_steps(&self, steps: &DeckSteps) -> Self {
+        let mut preset = self.preset.clone();
+        preset.learning_steps_seconds.clone_from(&steps.learning);
+        preset
+            .relearning_steps_seconds
+            .clone_from(&steps.relearning);
+        Self {
+            preset,
+            params: self.params.clone(),
+        }
+    }
+
+    /// Applies a deck's desired retention, clamped to Anki's valid range.
+    #[must_use]
+    pub const fn with_desired_retention(mut self, retention: f32) -> Self {
+        self.preset.desired_retention = clamp_desired_retention(retention);
+        self
+    }
+
+    /// Caps answer time at the deck preset's `maxTaken` seconds.
+    #[must_use]
+    pub const fn with_max_taken_secs(mut self, secs: u32) -> Self {
+        self.preset.max_taken_secs = secs;
+        self
+    }
+
+    /// Applies the deck preset's maximum review interval in days.
+    #[must_use]
+    pub const fn with_maximum_interval(mut self, days: i32) -> Self {
+        self.preset.maximum_interval = if days > 1 { days } else { 1 };
+        self
+    }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Anki's button minimum needs the card state and both bounds"
+    )]
+    fn interval_minimum(
+        index: usize,
+        raw: f32,
+        previous: u32,
+        maximum: u32,
+        earlier_days: u32,
+    ) -> u32 {
+        let minimum = minimum_review_fuzz_interval(raw, previous, maximum);
+        if index < 2 {
+            minimum.max(1).min(maximum)
+        } else {
+            minimum.max(earlier_days).min(maximum)
+        }
+    }
+
+    fn rating_count(rating: Rating) -> usize {
+        usize::from(rating.code())
+            .saturating_sub(1)
+            .clamp(0, 3)
+            .saturating_add(1)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shared interval computation needs the card, state, elapsed days and count"
+    )]
+    fn button_intervals(
+        &self,
+        ctx: &ReviewContext<'_>,
+        current: Option<Memory>,
+        elapsed: u32,
+        needed: usize,
+    ) -> ([i32; 4], Memory) {
+        let maximum = u32::try_from(self.preset.maximum_interval.max(1))
+            .unwrap_or(u32::MAX);
+        let previous =
+            u32::try_from(ctx.card.interval.max(0)).unwrap_or(u32::MAX);
+        let mut intervals = [0_i32; 4];
+        let mut memory = initial_memory(&self.params, ctx.rating);
+        let mut previous_interval = 0_i32;
+        for (index, slot) in intervals.iter_mut().take(needed).enumerate() {
+            let rating = RATINGS.get(index).copied().unwrap_or(ctx.rating);
+            memory = current.map_or_else(
+                || initial_memory(&self.params, rating),
+                |memory| update_memory(&self.params, memory, elapsed, rating),
+            );
+            let raw = raw_interval_days_for_stability(
+                memory.stability,
+                self.preset.desired_retention,
+                self.params.decay(),
+            );
+            let earlier = u32::try_from(previous_interval)
+                .unwrap_or(maximum)
+                .saturating_add(1)
+                .min(maximum);
+            let minimum =
+                Self::interval_minimum(index, raw, previous, maximum, earlier);
+            if index == 0 {
+                // Anki takes Again from the raw interval with no fuzz or
+                // previous-interval floor, then caps it below the maximum.
+                let cap = maximum.saturating_sub(1).max(1);
+                let rounded = as_u32(raw.round()).clamp(1, cap);
+                *slot = i32::try_from(rounded).unwrap_or(i32::MAX);
+            } else {
+                *slot = fuzz_interval(FuzzInput {
+                    interval: raw,
+                    minimum,
+                    maximum,
+                    card_id: ctx.card.id,
+                    reps: ctx.card.reps,
+                    enabled: self.preset.enable_fuzzing,
+                });
+            }
+            previous_interval = *slot;
+        }
+        (intervals, memory)
+    }
+
+    fn prepare(
+        &self,
+        ctx: &ReviewContext<'_>,
+        card_data: CardData,
+    ) -> Prepared {
+        let needed = Self::rating_count(ctx.rating);
+        let elapsed =
+            CardData::elapsed_days(ctx.card, ctx.last_review_secs, ctx.timing);
+        let CardData {
+            object,
+            memory: current,
+        } = card_data;
+        let (intervals, memory) =
+            self.button_intervals(ctx, current, elapsed, needed);
+        Prepared {
+            data: write_memory(
+                object,
+                memory,
+                MemoryWrite {
+                    desired_retention: clamp_desired_retention(
+                        self.preset.desired_retention,
+                    ),
+                    decay: self.params.decay(),
+                    now_secs: ctx.timing.now,
+                },
+            ),
+            factor: review_factor(ctx, difficulty_factor(memory.difficulty)),
+            graduation: intervals
+                .get(needed.saturating_sub(1))
+                .copied()
+                .unwrap_or(1)
+                .max(1),
+        }
+    }
+
+    fn plan(&self, ctx: &ReviewContext<'_>) -> ReviewOutcome {
+        // Unschedulable cards are rejected by the public API before planning.
+        let card_data = CardData::parse(&ctx.card.data);
+        let prepared = self.prepare(ctx, card_data);
+        match ctx.card.card_type {
+            CardType::New | CardType::Learning | CardType::Relearning => {
+                self.schedule_steps(ctx, prepared)
+            }
+            CardType::Review => self.schedule_review(ctx, prepared),
+        }
+    }
+
+    fn schedule_steps(
+        &self,
+        ctx: &ReviewContext<'_>,
+        prepared: Prepared,
+    ) -> ReviewOutcome {
+        let relearning = ctx.card.card_type == CardType::Relearning;
+        let steps = if relearning {
+            &self.preset.relearning_steps_seconds
+        } else {
+            &self.preset.learning_steps_seconds
+        };
+        step_outcome(
+            ctx,
+            StepConfig {
+                steps,
+                relearning,
+                graduation_interval: if relearning {
+                    ctx.card.interval.max(1)
+                } else {
+                    prepared.graduation
+                },
+                factor: if relearning && ctx.card.factor > 0 {
+                    ctx.card.factor
+                } else {
+                    prepared.factor
+                },
+                data: prepared.data,
+            },
+        )
+    }
+
+    fn schedule_review(
+        &self,
+        ctx: &ReviewContext<'_>,
+        prepared: Prepared,
+    ) -> ReviewOutcome {
+        let steps = &self.preset.relearning_steps_seconds;
+        if ctx.rating == Rating::Again && !steps.is_empty() {
+            let mut outcome = step_outcome(
+                ctx,
+                StepConfig {
+                    steps,
+                    relearning: true,
+                    graduation_interval: prepared.graduation,
+                    factor: prepared.factor,
+                    data: prepared.data,
+                },
+            );
+            outcome.lapses = 1;
+            return outcome;
+        }
+        let last_interval = ctx.card.interval.max(0);
+        ReviewOutcome {
+            card_type: CardType::Review,
+            queue: CardQueue::Review,
+            due: ctx.timing.due_from_days(prepared.graduation),
+            card_interval: prepared.graduation,
+            interval: prepared.graduation,
+            lapses: u32::from(ctx.rating == Rating::Again),
+            left: 0,
+            factor: prepared.factor,
+            data: prepared.data,
+            kind: review_kind(ctx),
+            last_interval,
+        }
+    }
+}
+
+impl Default for FsrsScheduler {
+    fn default() -> Self {
+        Self::new(FsrsPreset::default())
+    }
+}
+
+impl FsrsScheduler {
+    fn context<'card>(
+        &self,
+        card: &'card Card,
+        rating: Rating,
+        timing: &Timing,
+        last_review_secs: Option<i64>,
+        answer_ms: u32,
+    ) -> ReviewContext<'card> {
+        ReviewContext {
+            card,
+            rating,
+            timing: *timing,
+            last_review_secs,
+            answer_ms: answer_ms
+                .min(self.preset.max_taken_secs.saturating_mul(1_000)),
+        }
+    }
+
+    /// Convenience wrapper for callers without collection timing metadata.
+    #[must_use]
+    pub fn schedule(
+        &self,
+        card: &Card,
+        rating: Rating,
+        now_secs: i64,
+        collection_start_secs: i64,
+    ) -> ReviewDecision {
+        let timing = Timing::v1(now_secs, collection_start_secs);
+        let ctx = self.context(card, rating, &timing, None, 0);
+        self.schedule_timed(card, rating, &timing, None, 0)
+            .unwrap_or_else(|| unchanged(&ctx))
+    }
+
+    /// Convenience wrapper using the original scheduler's day boundaries.
+    #[must_use]
+    pub fn preview(
+        &self,
+        card: &Card,
+        rating: Rating,
+        now_secs: i64,
+        collection_start_secs: i64,
+    ) -> i32 {
+        let timing = Timing::v1(now_secs, collection_start_secs);
+        self.preview_timed(card, rating, &timing, None)
+    }
+
+    /// Convenience wrapper using the original scheduler's day boundaries.
+    #[must_use]
+    pub fn preview_all(
+        &self,
+        card: &Card,
+        now_secs: i64,
+        collection_start_secs: i64,
+    ) -> [i32; 4] {
+        let timing = Timing::v1(now_secs, collection_start_secs);
+        self.preview_all_timed(card, &timing, None)
+    }
+
+    /// Schedules `card` after `rating`, or returns `None` for a card that
+    /// cannot be answered. Answer time is capped by the effective preset.
+    #[must_use]
+    pub fn schedule_timed(
+        &self,
+        card: &Card,
+        rating: Rating,
+        timing: &Timing,
+        last_review_secs: Option<i64>,
+        answer_ms: u32,
+    ) -> Option<ReviewDecision> {
+        let ctx =
+            self.context(card, rating, timing, last_review_secs, answer_ms);
+        if !is_schedulable(card) {
+            return None;
+        }
+        Some(finish(&ctx, self.plan(&ctx)))
+    }
+
+    /// Returns the interval a rating would produce without writing a log.
+    ///
+    /// Negative intervals are learning delays in seconds.
+    #[must_use]
+    pub fn preview_timed(
+        &self,
+        card: &Card,
+        rating: Rating,
+        timing: &Timing,
+        last_review_secs: Option<i64>,
+    ) -> i32 {
+        if !is_schedulable(card) {
+            return card.interval;
+        }
+        let ctx = self.context(card, rating, timing, last_review_secs, 0);
+        preview_interval(&self.plan(&ctx))
+    }
+
+    /// Returns the four rating intervals from one shared memory pass.
+    #[must_use]
+    pub fn preview_all_timed(
+        &self,
+        card: &Card,
+        timing: &Timing,
+        last_review_secs: Option<i64>,
+    ) -> [i32; 4] {
+        if !is_schedulable(card) {
+            return [card.interval; 4];
+        }
+        let card_data = CardData::parse(&card.data);
+        let elapsed = CardData::elapsed_days(card, last_review_secs, *timing);
+        let ctx =
+            self.context(card, Rating::Again, timing, last_review_secs, 0);
+        let (intervals, _) = self.button_intervals(
+            &ctx,
+            card_data.memory,
+            elapsed,
+            RATINGS.len(),
+        );
+        let mut previews = [0_i32; 4];
+        for ((preview, rating), interval) in
+            previews.iter_mut().zip(RATINGS).zip(intervals)
+        {
+            let ctx = self.context(card, rating, timing, last_review_secs, 0);
+            let graduation = if ctx.card.card_type == CardType::Relearning
+                && ctx.card.interval > 0
+            {
+                ctx.card.interval
+            } else {
+                interval.max(1)
+            };
+            *preview = self.preview_interval_for(&ctx, graduation);
+        }
+        previews
+    }
+
+    fn preview_interval_for(
+        &self,
+        ctx: &ReviewContext<'_>,
+        graduation: i32,
+    ) -> i32 {
+        if ctx.card.card_type == CardType::Review
+            && (ctx.rating != Rating::Again
+                || self.preset.relearning_steps_seconds.is_empty())
+        {
+            return graduation;
+        }
+        let steps = if ctx.card.card_type == CardType::Review
+            || ctx.card.card_type == CardType::Relearning
+        {
+            &self.preset.relearning_steps_seconds
+        } else {
+            &self.preset.learning_steps_seconds
+        };
+        step_preview_interval(ctx, steps, graduation)
+    }
+}
+
+fn step_preview_interval(
+    ctx: &ReviewContext<'_>,
+    steps: &[u32],
+    graduation: i32,
+) -> i32 {
+    let total = steps.len();
+    let remaining = if ctx.card.card_type == CardType::New {
+        total
+    } else {
+        step_position(ctx.card.left, total)
+    };
+    step_delay_seconds(steps, remaining, ctx.rating)
+        .map_or(graduation, |seconds| learning_placement(ctx, seconds, 0).2)
+}

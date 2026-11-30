@@ -1,0 +1,491 @@
+//! Drawing one prepared card body with Rune elements.
+
+use rune::color::srgb_encode;
+use rune::text::Span;
+use rune::{Color, Cx, El, TextStyle, col, rich, row, text};
+
+use crate::card_view::{
+    content::{
+        CardBlock, CodeSpan, MathKind, Side, TextRun, TextSpan, TextSpanKind,
+        TokenKind,
+    },
+    markup::blocks::card_blocks,
+    math,
+    media::media_column,
+    metrics::image_height,
+    occlusion::occlusion_media,
+    render::Rendered,
+    runs::{prepare_blocks, split_lines},
+};
+use crate::{
+    app::State as AppState,
+    theme::{Palette, SPACE_GROUP},
+};
+
+/// Draws one prepared card body.
+#[must_use]
+pub fn view(
+    state: &AppState,
+    rendered: &Rendered,
+    _cx: &mut Cx<AppState>,
+) -> El {
+    let colors = state.colors();
+    let size = if rendered.text_size > 0.0 {
+        rendered.text_size
+    } else if rendered.side == Side::Question {
+        48.0
+    } else {
+        32.0
+    };
+    let height = image_height(300.0);
+    let media_width = (state.width
+        - 2.0 * (crate::theme::PAGE_X + crate::theme::STAGE_PADDING))
+        .clamp(0.0, 520.0);
+    let answer = rendered.side == Side::Answer;
+    let base = if answer { colors.mauve } else { colors.text };
+    let mut body = col().w_full().items_center().gap(SPACE_GROUP).color(base);
+    if let Some(image) = &rendered.occlusion
+        && !rendered.masks.is_empty()
+    {
+        body = body.child(occlusion_media(
+            state,
+            rendered,
+            image,
+            colors,
+            height,
+            media_width,
+            answer,
+        ));
+    }
+    let rest = rendered
+        .media
+        .iter()
+        .filter(|media| Some(*media) != rendered.occlusion.as_ref())
+        .cloned()
+        .collect::<Vec<_>>();
+    if !rest.is_empty() {
+        body =
+            body.child(media_column(state, &rest, colors, height, media_width));
+    }
+    for part in body_parts(
+        state,
+        rendered,
+        base,
+        TextStyle::new(size, 400.0),
+        f32::INFINITY,
+    ) {
+        body = body.child(part);
+    }
+    body
+}
+
+/// One element per drawn line or code block of a prepared body, without media.
+///
+/// Each expression shrinks as a whole when it would pass `max_width`, so it
+/// stays inside the surface the body is drawn on. A code block keeps its own
+/// width.
+#[must_use]
+pub fn body_parts(
+    state: &AppState,
+    rendered: &Rendered,
+    base: Color,
+    style: TextStyle,
+    max_width: f32,
+) -> Vec<El> {
+    let mut parts = Vec::new();
+    if rendered.blocks.is_empty() {
+        for line in text_lines(rendered) {
+            parts.push(runs_line(
+                state,
+                &line,
+                &rendered.math,
+                base,
+                style,
+                max_width,
+            ));
+        }
+        return parts;
+    }
+    let colors = state.colors();
+    for content in &rendered.blocks {
+        match content {
+            CardBlock::Text(lines) => {
+                for line in lines {
+                    parts.push(spans_line(
+                        state,
+                        &line.spans,
+                        &rendered.math,
+                        base,
+                        style,
+                        max_width,
+                    ));
+                }
+            }
+            CardBlock::Code { language, lines } => parts.push(code_block(
+                language.as_deref(),
+                lines,
+                colors,
+                style.size,
+            )),
+        }
+    }
+    parts
+}
+
+fn text_lines(card: &Rendered) -> Vec<Vec<TextRun>> {
+    if card.runs.is_empty() {
+        return card
+            .text
+            .lines()
+            .map(|line| {
+                vec![TextRun {
+                    text: line.to_owned(),
+                    ..Default::default()
+                }]
+            })
+            .collect();
+    }
+    split_lines(&card.runs)
+}
+
+fn runs_line(
+    state: &AppState,
+    runs: &[TextRun],
+    prepared: &math::PreparedMath,
+    base: Color,
+    style: TextStyle,
+    max_width: f32,
+) -> El {
+    let styled = runs
+        .iter()
+        .map(|run| SpanStyle {
+            text: run.text.as_str(),
+            color: run.foreground.unwrap_or(base),
+            background: run.background,
+            source: run.source.as_str(),
+            kind: run.kind,
+            math: run.math,
+            code: run.code,
+        })
+        .collect::<Vec<_>>();
+    styled_line(state, &styled, prepared, base, style, max_width)
+}
+
+fn spans_line(
+    state: &AppState,
+    spans: &[TextSpan],
+    prepared: &math::PreparedMath,
+    base: Color,
+    style: TextStyle,
+    max_width: f32,
+) -> El {
+    let styled = spans
+        .iter()
+        .map(|span| SpanStyle {
+            text: span.text.as_str(),
+            color: span.foreground.unwrap_or(base),
+            background: span.background,
+            source: span.source.as_str(),
+            kind: span.math_kind,
+            math: span.math,
+            code: span.kind == TextSpanKind::Code,
+        })
+        .collect::<Vec<_>>();
+    styled_line(state, &styled, prepared, base, style, max_width)
+}
+
+/// Draws one note field with the same markup and math pipeline as a card body,
+/// keeping every expression inside `max_width`.
+#[must_use]
+pub fn field_view(
+    state: &AppState,
+    source: &str,
+    key: String,
+    style: TextStyle,
+    base: Color,
+    max_width: f32,
+) -> El {
+    let mut preparer = math::MathPreparer::default();
+    let mut blocks = card_blocks(source);
+    prepare_blocks(&mut blocks, Some(&mut preparer));
+    let typeset = preparer.finish();
+    let colors = state.colors();
+    let mut body = col().w_full();
+    let mut text_key = Some(key.clone());
+    let mut math_index = 0usize;
+
+    for block in blocks {
+        match block {
+            CardBlock::Text(lines) => {
+                for line in lines {
+                    let has_math = line
+                        .spans
+                        .iter()
+                        .any(|span| span.math && !span.source.is_empty());
+                    let mut line_el = row().w_full().flex_wrap();
+                    let mut content = String::new();
+                    let mut ranges = Vec::new();
+                    for span in line.spans {
+                        let styled = SpanStyle {
+                            text: span.text.as_str(),
+                            color: span.foreground.unwrap_or(base),
+                            background: span.background,
+                            source: span.source.as_str(),
+                            kind: span.math_kind,
+                            math: span.math,
+                            code: span.kind == TextSpanKind::Code,
+                        };
+                        if styled.math && !styled.source.is_empty() {
+                            if !content.is_empty() {
+                                line_el = line_el.child(field_text(
+                                    &content,
+                                    &ranges,
+                                    style,
+                                    base,
+                                    has_math,
+                                    &mut text_key,
+                                ));
+                                content.clear();
+                                ranges.clear();
+                            }
+                            line_el = line_el.child(
+                                math::fitted_element(
+                                    state.images.as_ref(),
+                                    &typeset,
+                                    styled.source,
+                                    styled.kind,
+                                    styled.color,
+                                    style.size,
+                                    max_width,
+                                )
+                                .key(format!("{key}-math-{math_index}")),
+                            );
+                            math_index = math_index.saturating_add(1);
+                        } else {
+                            push_span_range(&mut content, &mut ranges, &styled);
+                        }
+                    }
+                    if !content.is_empty() {
+                        line_el = line_el.child(field_text(
+                            &content,
+                            &ranges,
+                            style,
+                            base,
+                            has_math,
+                            &mut text_key,
+                        ));
+                    }
+                    body = body.child(line_el);
+                }
+            }
+            CardBlock::Code { language, lines } => {
+                body = body.child(code_block(
+                    language.as_deref(),
+                    &lines,
+                    colors,
+                    style.size,
+                ));
+            }
+        }
+    }
+    if let Some(key) = text_key {
+        body = body.key(key);
+    }
+    body
+}
+
+fn field_text(
+    content: &str,
+    ranges: &[Span],
+    style: TextStyle,
+    base: Color,
+    inline_math: bool,
+    key: &mut Option<String>,
+) -> El {
+    let mut el = rich(content.to_owned(), ranges.to_vec())
+        .font(style)
+        .color(base)
+        .wrap();
+    el = if inline_math {
+        el.shrink()
+    } else {
+        el.w_full()
+    };
+    if let Some(value) = key.take() {
+        el = el.key(value);
+    }
+    el
+}
+
+struct SpanStyle<'a> {
+    text: &'a str,
+    color: Color,
+    background: Option<Color>,
+    source: &'a str,
+    kind: MathKind,
+    math: bool,
+    code: bool,
+}
+
+/// Builds one centered line, grouping plain spans into one rich text element.
+fn styled_line(
+    state: &AppState,
+    spans: &[SpanStyle<'_>],
+    prepared: &math::PreparedMath,
+    base: Color,
+    style: TextStyle,
+    max_width: f32,
+) -> El {
+    if !spans
+        .iter()
+        .any(|span| span.math && !span.source.is_empty())
+    {
+        let (content, ranges) = plain_ranges(spans);
+        if content.is_empty() {
+            return row().w_full();
+        }
+        return rich(content, ranges)
+            .font(style)
+            .color(base)
+            .wrap_anywhere()
+            .w_full()
+            .align(rune::Align::Center);
+    }
+    let mut line = row().w_full().flex_wrap().center().gap(0.0);
+    let mut content = String::new();
+    let mut ranges: Vec<Span> = Vec::new();
+    for span in spans {
+        if span.math && !span.source.is_empty() {
+            if !content.is_empty() {
+                line = line.child(rich_text(&content, &ranges, style, base));
+                content.clear();
+                ranges.clear();
+            }
+            line = line.child(math::fitted_element(
+                state.images.as_ref(),
+                prepared,
+                span.source,
+                span.kind,
+                span.color,
+                style.size,
+                max_width,
+            ));
+            continue;
+        }
+        push_span_range(&mut content, &mut ranges, span);
+    }
+    if !content.is_empty() {
+        line = line.child(rich_text(&content, &ranges, style, base));
+    }
+
+    line
+}
+
+fn push_span_range(
+    content: &mut String,
+    ranges: &mut Vec<Span>,
+    span: &SpanStyle<'_>,
+) {
+    let start = content.len();
+    content.push_str(span.text);
+    let end = content.len();
+    if start == end {
+        return;
+    }
+    let mut range = Span::new(start, end).color(span.color);
+    if span.code {
+        range = range.mono();
+    }
+    if span.math {
+        range = range.italic();
+    }
+    if let Some(background) = span.background {
+        range = range.bg(background, 2.0);
+    }
+    ranges.push(range);
+}
+
+fn plain_ranges(spans: &[SpanStyle<'_>]) -> (String, Vec<Span>) {
+    let mut content = String::new();
+    let mut ranges = Vec::new();
+    for span in spans {
+        push_span_range(&mut content, &mut ranges, span);
+    }
+    (content, ranges)
+}
+
+fn rich_text(
+    content: &str,
+    ranges: &[Span],
+    style: TextStyle,
+    base: Color,
+) -> El {
+    rich(content.to_owned(), ranges.to_vec())
+        .font(style)
+        .color(base)
+        .wrap_anywhere()
+        .shrink()
+        .align(rune::Align::Center)
+}
+
+fn code_block(
+    language: Option<&str>,
+    lines: &[Vec<CodeSpan>],
+    colors: Palette,
+    size: f32,
+) -> El {
+    let code_size = (size * 0.68).clamp(13.0, 24.0);
+    let background = if srgb_encode(colors.base.r) > 0.5 {
+        colors.mantle
+    } else {
+        colors.crust
+    };
+    let font = TextStyle::new(code_size, 400.0).mono();
+    let mut block = col()
+        .w_full()
+        .gap(2.0)
+        .padding(SPACE_GROUP)
+        .radius(10.0)
+        .fill(background)
+        .border(1.0, colors.surface1);
+    if let Some(language) = language.filter(|value| !value.is_empty()) {
+        block = block.child(
+            text(language.to_owned())
+                .font(TextStyle::new(10.0, 400.0))
+                .color(colors.overlay),
+        );
+    }
+    for line in lines {
+        let mut content = String::new();
+        let mut ranges = Vec::new();
+        for span in line {
+            let start = content.len();
+            content.push_str(&span.text);
+            let end = content.len();
+            if start != end {
+                ranges.push(
+                    Span::new(start, end).color(token_color(span.kind, colors)),
+                );
+            }
+        }
+        if content.is_empty() {
+            content.push(' ');
+        }
+        block = block.child(rich(content, ranges).font(font).nowrap());
+    }
+    block
+}
+
+fn token_color(kind: TokenKind, colors: Palette) -> Color {
+    match kind {
+        TokenKind::Plain => colors.text,
+        TokenKind::Comment => colors.overlay,
+        TokenKind::Keyword => colors.mauve,
+        TokenKind::Type => colors.blue,
+        TokenKind::Function => colors.teal,
+        TokenKind::String => colors.green,
+        TokenKind::Number => colors.peach,
+        TokenKind::Operator => colors.red,
+        TokenKind::Punctuation => colors.subtext,
+    }
+}

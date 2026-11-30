@@ -1,0 +1,214 @@
+//! Study summary panels: session complete, caught up, and load failure.
+
+use rune::{El, Tx, col, row, text};
+
+use crate::{
+    app::{State as AppState, UiAction, dispatch},
+    components,
+    review::progress::{
+        duration_label, session_elapsed, skipped_copy, summary_title,
+    },
+    theme::{self, Style},
+};
+
+use super::overline;
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a summary button carries its label, key, and action"
+)]
+fn summary_button(
+    style: Style,
+    tone: components::ButtonTone,
+    label: &'static str,
+    key: &'static str,
+    action: UiAction,
+) -> El {
+    components::button(style, tone, label)
+        .key(format!("summary-{label}"))
+        .child(components::button_keycap(style.colors, tone, key))
+        .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+            dispatch(state, action.clone(), tx);
+        })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a summary tile carries its label, value, and hue"
+)]
+fn summary_tile(
+    label: &str,
+    value: &str,
+    hue: rune::Color,
+    colors: theme::Palette,
+) -> El {
+    col()
+        .gap(theme::SPACE_INLINE)
+        .w(160.0)
+        .padding(theme::SPACE_RELATED)
+        .radius(16.0)
+        .border(1.0, colors.surface1)
+        .fill(colors.mantle)
+        .child(overline(label, colors.subtext))
+        .child(text(value).font(theme::text_style(22.0, 700.0)).color(hue))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "state views share one centered panel"
+)]
+fn centered_state(
+    style: Style,
+    card_width: f32,
+    children: Vec<El>,
+    key: &'static str,
+) -> El {
+    col()
+        .key(key)
+        .grow(1.0)
+        .w_full()
+        .items_center()
+        .justify_center()
+        .child(
+            col()
+                .w(card_width)
+                .items_center()
+                .justify_center()
+                .gap(theme::SPACE_BLOCK)
+                .padding(theme::STAGE_PADDING)
+                .radius(theme::STAGE_RADIUS)
+                .fill(style.colors.surface0)
+                .children(children),
+        )
+}
+
+/// The tiles and counts shown once the session has nothing left to grade.
+fn summary_tiles(state: &AppState, colors: theme::Palette) -> El {
+    let review = &state.review;
+    row()
+        .flex_wrap()
+        .justify_center()
+        .gap(theme::SPACE_BLOCK)
+        .child(summary_tile(
+            "REVIEWED",
+            &review.answered.to_string(),
+            colors.mauve,
+            colors,
+        ))
+        .child(summary_tile(
+            "AGAIN",
+            &review.again_count.to_string(),
+            colors.red,
+            colors,
+        ))
+        .child(summary_tile(
+            "TIME",
+            &duration_label(session_elapsed(state)),
+            colors.green,
+            colors,
+        ))
+}
+
+pub(super) fn summary_view(
+    state: &AppState,
+    style: Style,
+    card_width: f32,
+) -> El {
+    let colors = style.colors;
+    let review = &state.review;
+    let mut children = vec![
+        overline("SESSION COMPLETE", colors.subtext),
+        text(summary_title(review.answered))
+            .font(theme::text_style(32.0, 700.0))
+            .color(colors.text),
+        summary_tiles(state, colors),
+    ];
+    if review.load_errors > 0 {
+        children.push(
+            text(skipped_copy(review.load_errors))
+                .font(theme::text_style(14.0, 400.0))
+                .color(colors.subtext),
+        );
+    }
+    if review.more_due {
+        children.push(
+            text("More cards are due now.")
+                .font(theme::text_style(14.0, 400.0))
+                .color(colors.subtext),
+        );
+    }
+    let mut buttons = vec![summary_button(
+        style,
+        components::ButtonTone::Neutral,
+        "Back to decks",
+        "Esc",
+        UiAction::EndSession,
+    )];
+    if review.more_due {
+        buttons.push(summary_button(
+            style,
+            components::ButtonTone::Primary,
+            "Study again",
+            "S",
+            UiAction::StudyAgain,
+        ));
+    }
+    children.push(row().gap(theme::SPACE_GROUP).children(buttons));
+    centered_state(style, card_width, children, "review-summary")
+}
+
+pub(super) fn caught_up_view(style: Style, card_width: f32) -> El {
+    centered_state(
+        style,
+        card_width,
+        vec![
+            text("All caught up")
+                .font(theme::text_style(32.0, 700.0))
+                .color(style.colors.text),
+            summary_button(
+                style,
+                components::ButtonTone::Primary,
+                "Back to decks",
+                "Esc",
+                UiAction::EndSession,
+            ),
+        ],
+        "review-caught-up",
+    )
+}
+
+pub(super) fn load_failure_view(
+    style: Style,
+    card_width: f32,
+    message: &str,
+) -> El {
+    centered_state(
+        style,
+        card_width,
+        vec![
+            text("Could not load cards")
+                .font(theme::text_style(28.0, 700.0))
+                .color(style.colors.text),
+            text(message)
+                .font(theme::text_style(14.0, 400.0))
+                .color(style.colors.subtext),
+            row().gap(theme::SPACE_GROUP).children(vec![
+                summary_button(
+                    style,
+                    components::ButtonTone::Neutral,
+                    "Back to decks",
+                    "Esc",
+                    UiAction::EndSession,
+                ),
+                summary_button(
+                    style,
+                    components::ButtonTone::Primary,
+                    "Try again",
+                    "S",
+                    UiAction::StudyAgain,
+                ),
+            ]),
+        ],
+        "review-load-failure",
+    )
+}

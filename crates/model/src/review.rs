@@ -1,8 +1,127 @@
-//! Shared review-history statistics.
+//! Review history: the records one answer writes, and the streak they feed.
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{Id, RevLog, RevLogKind};
+use serde::{Deserialize, Serialize};
+
+use crate::Card;
+use crate::Id;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Rating {
+    Again,
+    Hard,
+    Good,
+    Easy,
+}
+
+impl Rating {
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Again => 1,
+            Self::Hard => 2,
+            Self::Good => 3,
+            Self::Easy => 4,
+        }
+    }
+
+    #[must_use]
+    pub const fn from_code(code: u8) -> Option<Self> {
+        match code {
+            1 => Some(Self::Again),
+            2 => Some(Self::Hard),
+            3 => Some(Self::Good),
+            4 => Some(Self::Easy),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RevLogKind {
+    Learn,
+    Review,
+    Relearn,
+    Filtered,
+    Manual,
+    Rescheduled,
+}
+
+impl RevLogKind {
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Learn => 0,
+            Self::Review => 1,
+            Self::Relearn => 2,
+            Self::Filtered => 3,
+            Self::Manual => 4,
+            Self::Rescheduled => 5,
+        }
+    }
+
+    #[must_use]
+    pub const fn from_code(code: u8) -> Self {
+        match code {
+            1 => Self::Review,
+            2 => Self::Relearn,
+            3 => Self::Filtered,
+            4 => Self::Manual,
+            5 => Self::Rescheduled,
+            _ => Self::Learn,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevLog {
+    pub id: Id,
+    pub card_id: Id,
+    pub usn: i32,
+    pub ease: u8,
+    pub interval: i32,
+    pub last_interval: i32,
+    pub factor: u32,
+    /// Milliseconds spent on the review.
+    pub time_ms: u32,
+    pub kind: RevLogKind,
+}
+
+/// A card after scheduling, ready to be persisted together with its log entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewDecision {
+    pub card: Card,
+    pub revlog: RevLog,
+    /// Card modification stamp the decision was computed from.
+    pub expected_modified: i64,
+    /// Card sync revision the decision was computed from.
+    pub expected_usn: i32,
+}
+
+/// Result of persisting one review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppliedReview {
+    pub log_id: Id,
+    pub leech_tag_added: bool,
+}
+
+impl From<Id> for AppliedReview {
+    fn from(log_id: Id) -> Self {
+        Self {
+            log_id,
+            leech_tag_added: false,
+        }
+    }
+}
+
+/// Values recorded when a review was applied, used to reverse it later.
+pub struct UndoReviewContextData {
+    pub answer_day: u32,
+    pub leech_tag_added: bool,
+}
+
+pub type UndoReviewContext<'a> = UndoReviewContextData;
 
 /// Counts the current review streak using the same due-day rules on every UI.
 ///
@@ -102,8 +221,7 @@ fn streak_days(
 
 #[cfg(test)]
 mod tests {
-    use super::review_streak;
-    use crate::{Rating, RevLog, RevLogKind};
+    use super::{Rating, RevLog, RevLogKind, review_streak};
 
     const START: i64 = 1_700_000_000;
     const SECONDS_PER_DAY: i64 = 86_400;

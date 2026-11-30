@@ -1,0 +1,91 @@
+//! Routes one user action to the screen that owns it.
+
+use rune::Tx;
+
+use super::collection::confirmed_reload;
+use super::{
+    Confirmation, EXTERNAL_CHANGE_MESSAGE, State, ToastKind, UiAction, View,
+    request_reload,
+};
+use crate::{add_card, browse, decks, nav, review, statistics, sync};
+
+/// Routes one action to the screen that owns it.
+pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
+    if state.stale_external
+        && matches!(
+            &action,
+            UiAction::Grade(_)
+                | UiAction::Undo
+                | UiAction::SaveNote
+                | UiAction::Space
+                | UiAction::Reveal
+        )
+    {
+        state.toast(ToastKind::Error, EXTERNAL_CHANGE_MESSAGE);
+        return;
+    }
+    match action {
+        UiAction::Reveal
+        | UiAction::Space
+        | UiAction::Grade(_)
+        | UiAction::Retry
+        | UiAction::Undo
+        | UiAction::StudyAgain
+        | UiAction::EndSession
+        | UiAction::NextDeck => review::handle(state, action, tx),
+        UiAction::CreateDeck | UiAction::FocusDeckSearch => {
+            decks::handle(state, action, tx);
+        }
+        UiAction::ClearBrowseSearch
+        | UiAction::BrowseUp
+        | UiAction::BrowseDown => {
+            browse::handle(state, action, tx);
+        }
+        UiAction::SaveNote | UiAction::CancelAdd => {
+            add_card::handle(state, action, tx);
+        }
+        UiAction::RetryStatistics => statistics::handle(state, action, tx),
+        UiAction::SyncNow | UiAction::ToggleAutoSync => {
+            sync::handle(state, action, tx);
+        }
+        UiAction::OpenDecks => state.goto(View::Decks, tx),
+        UiAction::OpenBrowse => state.goto(View::Browse, tx),
+        UiAction::OpenAdd => state.goto(View::AddCard, tx),
+        UiAction::OpenSettings => state.goto(View::Settings, tx),
+        UiAction::OpenStatistics => {
+            state.statistics.heatmap_aligned_width = 0.0;
+            state.goto(View::Statistics, tx);
+        }
+        UiAction::SetTheme(choice) => {
+            state.options.theme = choice;
+            if let Err(error) = state.save_now() {
+                state.toast(ToastKind::Error, error);
+            }
+        }
+        UiAction::SetReduceMotion(motion) => {
+            state.options.reduce_motion = motion;
+            if let Err(error) = state.save_now() {
+                state.toast(ToastKind::Error, error);
+            }
+        }
+        UiAction::SetMathSyntax(syntax) => {
+            state.options.math_syntax = syntax;
+            if let Err(error) = (state.save_settings)(&state.options) {
+                state.toast(ToastKind::Error, error);
+            }
+        }
+        UiAction::ToggleHelp => state.help_open = !state.help_open,
+        UiAction::Confirm => {
+            if state.confirmation == Some(Confirmation::Reload) {
+                confirmed_reload(state, tx);
+            } else {
+                nav::confirm(state, tx);
+            }
+        }
+        UiAction::CancelDialog => {
+            state.confirmation = None;
+            state.help_open = false;
+        }
+        UiAction::Reload => request_reload(state, tx),
+    }
+}

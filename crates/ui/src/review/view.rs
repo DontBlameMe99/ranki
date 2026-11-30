@@ -1,6 +1,8 @@
 //! Study screen: top bar, card stage, controls, and the session summary.
 
-use rune::{Curve, Cx, El, ScrollSpec, TextStyle, Transition, col, text};
+use rune::{
+    Curve, Cx, El, ScrollSpec, TextStyle, Transition, col, el, row, text,
+};
 
 use crate::{
     app::State as AppState,
@@ -8,7 +10,11 @@ use crate::{
     theme::{self, Style},
 };
 
-use super::{Phase, State, session_complete};
+use super::{Phase, State, progress::session_complete};
+
+mod bar;
+mod controls;
+mod summary;
 
 pub(super) const NARROW_REVIEW_WIDTH: f32 = 400.0;
 pub(super) const CARD_TEXT_SCALE: f32 = 0.96;
@@ -89,7 +95,19 @@ pub(super) fn deck_name(state: &AppState) -> String {
         )
 }
 
-mod widgets;
+pub(super) fn overline(label: &str, color: rune::Color) -> El {
+    text(label).font(theme::TEXT_OVERLINE).color(color)
+}
+
+pub(super) fn separator(colors: theme::Palette) -> El {
+    row()
+        .w_full()
+        .items_center()
+        .gap(theme::SPACE_RELATED)
+        .child(el().h(1.0).grow(1.0).fill(colors.surface1))
+        .child(overline("ANSWER", colors.subtext))
+        .child(el().h(1.0).grow(1.0).fill(colors.surface1))
+}
 
 impl State {
     #[expect(
@@ -116,15 +134,15 @@ impl State {
             && review.answered == 0
             && review.load_error.is_some()
         {
-            widgets::load_failure_view(
+            summary::load_failure_view(
                 style,
                 card_width,
                 review.load_error.as_deref().unwrap_or(""),
             )
         } else if session_complete(state) {
-            widgets::summary_view(state, style, card_width)
+            summary::summary_view(state, style, card_width)
         } else if review.current.is_none() {
-            widgets::caught_up_view(style, card_width)
+            summary::caught_up_view(style, card_width)
         } else {
             let (question_size, answer_size) = card_view::stage_text_sizes(
                 review.question.as_ref(),
@@ -150,23 +168,24 @@ impl State {
                 .current
                 .as_ref()
                 .map_or(0, |card| u64::try_from(card.id).unwrap_or(0));
-            let mut content = col()
-                .key("review-stage-content")
-                .w_full()
-                .min_h(stage_content_height(stage_height))
-                .items_center()
-                .justify_center()
-                .gap(theme::SPACE_BLOCK)
-                .pb(theme::SPACE_BLOCK)
-                .children((review.phase == Phase::Question).then(|| {
-                    widgets::overline("RECALL THE MEANING", colors.subtext)
-                }))
-                .children(question)
-                .children(reading.map(|label| {
-                    text(label)
-                        .font(TextStyle::new(18.0, 400.0))
-                        .color(colors.subtext)
-                }));
+            let mut content =
+                col()
+                    .key("review-stage-content")
+                    .w_full()
+                    .min_h(stage_content_height(stage_height))
+                    .items_center()
+                    .justify_center()
+                    .gap(theme::SPACE_BLOCK)
+                    .pb(theme::SPACE_BLOCK)
+                    .children((review.phase == Phase::Question).then(|| {
+                        overline("RECALL THE MEANING", colors.subtext)
+                    }))
+                    .children(question)
+                    .children(reading.map(|label| {
+                        text(label)
+                            .font(TextStyle::new(18.0, 400.0))
+                            .color(colors.subtext)
+                    }));
             if review.phase == Phase::Answer {
                 let answer = review.answer.as_ref().map(|rendered| {
                     let sized = rendered.clone().with_size(
@@ -197,7 +216,7 @@ impl State {
                             .w_full()
                             .items_center()
                             .gap(theme::SPACE_SECTION)
-                            .child(widgets::separator(colors))
+                            .child(separator(colors))
                             .children(answer),
                     );
                 content = content.child(answer_group);
@@ -240,9 +259,9 @@ impl State {
                 .gap(theme::SPACE_SECTION)
                 .child(panel)
                 .child(if review.phase == Phase::Question {
-                    widgets::reveal_button(style, card_width)
+                    controls::reveal_button(style, card_width)
                 } else {
-                    widgets::rating_row(state, style, card_width, compact)
+                    controls::rating_row(state, style, card_width, compact)
                 })
         };
 
@@ -250,9 +269,9 @@ impl State {
             .w_full()
             .h_full()
             .fill(colors.base)
-            .child(widgets::topbar(state, parent_width))
+            .child(bar::topbar(state, parent_width))
             .child(body.pt(theme::SPACE_GUTTER))
-            .child(widgets::footer(state))
+            .child(controls::footer(state))
     }
 }
 

@@ -1,0 +1,274 @@
+//! Reading the collection and media entries out of a package archive.
+
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+use std::fs;
+use std::fs::File;
+use std::io::Read;
+use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::Path;
+use std::path::PathBuf;
+
+use tempfile::Builder;
+use tempfile::TempDir;
+use zip::ZipArchive;
+
+use crate::FormatError;
+use crate::error::io_error;
+use crate::error::zip_error;
+use crate::media::MediaEntry;
+
+use super::compression::decode_versioned;
+use super::media::read_media_entries;
+use super::version::PackageVersion;
+
+pub(super) const PACKAGE_KIND_APKG: &str = ".ranki-apkg";
+pub(super) const PACKAGE_KIND_COLPKG: &str = ".ranki-colpkg";
+
+/// Package kind recorded in the ZIP by `ranki-format`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackageKind {
+    Apkg,
+    Colpkg,
+    /// A valid package without a Ranki kind marker.
+    Unknown,
+}
+
+/// Detect an Anki package's kind from its ZIP contents.
+///
+/// The kind markers are written by this crate. Anki packages and older
+/// Ranki packages have no marker and return [`PackageKind::Unknown`].
+///
+/// # Errors
+///
+/// Returns an error when the package is unreadable, unsupported, or carries
+/// conflicting kind markers.
+pub fn detect_package_kind(package: &Path) -> Result<PackageKind, FormatError> {
+    let file = File::open(package).map_err(io_error(format!(
+        "cannot open package {}",
+        package.display()
+    )))?;
+    let mut archive = ZipArchive::new(file).map_err(zip_error(format!(
+        "malformed package {}",
+        package.display()
+    )))?;
+    let names = entry_names(&archive)?;
+    let version = read_version(&mut archive, &names)?;
+    let collection_name = version.collection_name();
+    if !names.contains(collection_name) {
+        return Err(FormatError::new(format!(
+            "package is missing {collection_name}"
+        )));
+    }
+    kind_from_names(&names)
+}
+
+fn kind_from_names(
+    names: &BTreeSet<String>,
+) -> Result<PackageKind, FormatError> {
+    match (
+        names.contains(PACKAGE_KIND_APKG),
+        names.contains(PACKAGE_KIND_COLPKG),
+    ) {
+        (true, false) => Ok(PackageKind::Apkg),
+        (false, true) => Ok(PackageKind::Colpkg),
+        (false, false) => Ok(PackageKind::Unknown),
+        (true, true) => Err(FormatError::new(
+            "package has conflicting apkg and colpkg markers",
+        )),
+    }
+}
+
+pub struct ApkgPackage {
+    _scratch: TempDir,
+    collection: PathBuf,
+    kind: PackageKind,
+    pub media: Vec<MediaEntry>,
+}
+
+impl ApkgPackage {
+    /// Path to the collection extracted from the package.
+    pub fn path(&self) -> &Path {
+        &self.collection
+    }
+
+    /// Kind recorded in the same archive read that produced this package.
+    ///
+    /// Callers use this instead of re-reading the package path, so a file
+    /// swapped between classification and extraction cannot change the outcome.
+    pub const fn kind(&self) -> PackageKind {
+        self.kind
+    }
+}
+
+pub fn read_apkg(
+    package: &Path,
+    scratch_dir: &Path,
+) -> Result<ApkgPackage, FormatError> {
+    let file = File::open(package).map_err(io_error(format!(
+        "cannot open package {}",
+        package.display()
+    )))?;
+    let mut archive = ZipArchive::new(file).map_err(zip_error(format!(
+        "malformed apkg package {}",
+        package.display()
+    )))?;
+    let names = entry_names(&archive)?;
+    let version = read_version(&mut archive, &names)?;
+    let collection_name = version.collection_name();
+    if !names.contains(collection_name) {
+        return Err(FormatError::new(format!(
+            "package is missing {collection_name}"
+        )));
+    }
+    let collection_bytes = decode_versioned(
+        read_bytes(&mut archive, collection_name)?,
+        version.zstd(),
+        "collection",
+    )?;
+    let media = read_media_entries(&mut archive, &names, version)?;
+    let kind = kind_from_names(&names)?;
+    let (scratch, collection) =
+        write_temp_collection(&collection_bytes, scratch_dir)?;
+
+    Ok(ApkgPackage {
+        _scratch: scratch,
+        collection,
+        kind,
+        media,
+    })
+}
+
+#[expect(
+    clippy::excessive_nesting,
+    reason = "protobuf field handling is clearer inline"
+)]
+pub(super) fn read_version(
+    archive: &mut ZipArchive<File>,
+    names: &BTreeSet<String>,
+) -> Result<PackageVersion, FormatError> {
+    if !names.contains("meta") {
+        return Ok(if names.contains("collection.anki21b") {
+            PackageVersion::Latest
+        } else if names.contains("collection.anki21") {
+            PackageVersion::Legacy2
+        } else {
+            PackageVersion::Legacy1
+        });
+    }
+    let bytes = read_bytes(archive, "meta")?;
+
+    let mut offset = 0;
+    let mut version = None;
+    while offset < bytes.len() {
+        let (tag, next) = read_varint(&bytes, offset)?;
+        offset = next;
+        let field = tag >> 3;
+        match tag & 0x07 {
+            0 => {
+                let (value, next) = read_varint(&bytes, offset)?;
+                offset = next;
+                if field == 1 {
+                    version = Some(
+                        PackageVersion::from_byte(value).ok_or_else(|| {
+                            FormatError::new(format!(
+                                "unsupported package version: {value}"
+                            ))
+                        })?,
+                    );
+                }
+            }
+            1 => offset = offset.checked_add(8).ok_or_else(invalid_meta)?,
+            2 => {
+                let (length, next) = read_varint(&bytes, offset)?;
+                offset = next
+                    .checked_add(
+                        usize::try_from(length).map_err(|_| invalid_meta())?,
+                    )
+                    .ok_or_else(invalid_meta)?;
+                if offset > bytes.len() {
+                    return Err(invalid_meta());
+                }
+            }
+            5 => offset = offset.checked_add(4).ok_or_else(invalid_meta)?,
+            _ => return Err(invalid_meta()),
+        }
+    }
+    version.ok_or_else(|| FormatError::new("package meta has no version"))
+}
+
+pub(super) fn invalid_meta() -> FormatError {
+    FormatError::new("invalid package metadata")
+}
+
+pub(super) fn read_varint(
+    bytes: &[u8],
+    mut offset: usize,
+) -> Result<(u64, usize), FormatError> {
+    let mut value = 0_u64;
+    let mut shift = 0_u32;
+    loop {
+        let byte = *bytes.get(offset).ok_or_else(invalid_meta)?;
+        offset = offset.checked_add(1).ok_or_else(invalid_meta)?;
+        let part = u64::from(byte & 0x7F)
+            .checked_shl(shift)
+            .ok_or_else(invalid_meta)?;
+        value = value.checked_add(part).ok_or_else(invalid_meta)?;
+        if byte & 0x80 == 0 {
+            return Ok((value, offset));
+        }
+        shift = shift.checked_add(7).ok_or_else(invalid_meta)?;
+    }
+}
+
+pub(super) fn entry_names(
+    archive: &ZipArchive<File>,
+) -> Result<BTreeSet<String>, FormatError> {
+    archive
+        .file_names()
+        .map(|name| {
+            name.map(Cow::into_owned)
+                .map_err(zip_error("cannot read package entry names"))
+        })
+        .collect()
+}
+
+pub(super) fn read_bytes(
+    archive: &mut ZipArchive<File>,
+    name: &str,
+) -> Result<Vec<u8>, FormatError> {
+    let mut entry = archive
+        .by_name(name)
+        .map_err(zip_error(format!("cannot read package entry '{name}'")))?;
+    let mut bytes = Vec::new();
+    entry
+        .read_to_end(&mut bytes)
+        .map_err(io_error(format!("cannot read package entry '{name}'")))?;
+    Ok(bytes)
+}
+
+pub(super) fn write_temp_collection(
+    bytes: &[u8],
+    scratch_dir: &Path,
+) -> Result<(TempDir, PathBuf), FormatError> {
+    let directory = Builder::new()
+        .prefix(".ranki-import-")
+        .tempdir_in(scratch_dir)
+        .map_err(io_error("cannot create temporary collection directory"))?;
+    let path = directory.path().join("collection.anki2");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
+        .open(&path)
+        .map_err(io_error("cannot create temporary collection"))?;
+    file.write_all(bytes)
+        .map_err(io_error("cannot write temporary collection"))?;
+    file.flush()
+        .map_err(io_error("cannot flush temporary collection"))?;
+    drop(file);
+    Ok((directory, path))
+}

@@ -75,68 +75,70 @@ pub const CLOZE_SPAN_RADIUS: f32 = 6.0;
 pub const CLOZE_SPAN_PAD_X: f32 = 6.0;
 pub const CLOZE_SPAN_PAD_Y: f32 = 2.0;
 
-const fn text(size: f32, weight: f32) -> TextStyle {
+/// Any size and weight in the form's font stack.
+#[must_use]
+pub(super) const fn font(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight).family(Family::Named("Inter, Liberation Sans"))
 }
 
 /// Page title.
 #[must_use]
 pub const fn title() -> TextStyle {
-    text(28.0, 700.0).lh(34.0).tracking(-0.28)
+    font(28.0, 700.0).lh(34.0).tracking(-0.28)
 }
 
 /// Section label, rendered in uppercase by the caller.
 #[must_use]
 pub const fn section() -> TextStyle {
-    text(13.0, 600.0).lh(16.0).tracking(0.78)
+    font(13.0, 600.0).lh(16.0).tracking(0.78)
 }
 
 /// Deck button eyebrow, rendered in uppercase by the caller.
 #[must_use]
 pub const fn deck_eyebrow() -> TextStyle {
-    text(11.0, 600.0).tracking(0.66)
+    font(11.0, 600.0).tracking(0.66)
 }
 
 /// Note type card title.
 #[must_use]
 pub const fn type_title() -> TextStyle {
-    text(15.0, 600.0).lh(19.0)
+    font(15.0, 600.0).lh(19.0)
 }
 
 /// Deck name.
 #[must_use]
 pub const fn deck_name() -> TextStyle {
-    text(15.0, 600.0).lh(19.0)
+    font(15.0, 600.0).lh(19.0)
 }
 
 /// Note type card description.
 #[must_use]
 pub const fn type_caption() -> TextStyle {
-    text(13.0, 400.0).lh(18.2)
+    font(13.0, 400.0).lh(18.2)
 }
 
 /// Field label.
 #[must_use]
 pub const fn field_label() -> TextStyle {
-    text(13.0, 600.0).lh(16.0)
+    font(13.0, 600.0).lh(16.0)
 }
 
 /// Field editor text.
 #[must_use]
 pub const fn field_text() -> TextStyle {
-    text(16.0, 400.0).lh(27.2)
+    font(16.0, 400.0).lh(27.2)
 }
 
 /// Toolbar button label.
 #[must_use]
 pub const fn toolbar_button() -> TextStyle {
-    text(14.0, 600.0).lh(17.0)
+    font(14.0, 600.0).lh(17.0)
 }
 
 /// Keyboard shortcut label.
 #[must_use]
 pub const fn keycap() -> TextStyle {
-    text(12.0, 500.0)
+    font(12.0, 500.0)
 }
 
 /// Chip remove button label.
@@ -148,41 +150,41 @@ pub const fn chip_remove() -> TextStyle {
 /// Preview panel heading.
 #[must_use]
 pub const fn preview_heading() -> TextStyle {
-    text(18.0, 600.0).lh(21.0)
+    font(18.0, 600.0).lh(21.0)
 }
 
 /// Preview question and answer text.
 #[must_use]
 pub const fn preview_body() -> TextStyle {
-    text(22.0, 400.0).lh(33.0)
+    font(22.0, 400.0).lh(33.0)
 }
 
 /// Footer helper text.
 #[must_use]
 pub const fn footer_muted() -> TextStyle {
-    text(14.0, 400.0).lh(17.0)
+    font(14.0, 400.0).lh(17.0)
 }
 
 /// Occlusion editor heading, rendered in uppercase by the caller.
 #[must_use]
 pub const fn occlusion_heading() -> TextStyle {
-    text(13.0, 600.0).tracking(0.78)
+    font(13.0, 600.0).tracking(0.78)
 }
 
 /// Occlusion mode title.
 #[must_use]
 pub const fn mode_title() -> TextStyle {
-    text(14.0, 600.0).lh(17.0)
+    font(14.0, 600.0).lh(17.0)
 }
 
 /// Occlusion mode caption.
 #[must_use]
 pub const fn mode_caption() -> TextStyle {
-    text(13.0, 400.0).lh(16.0)
+    font(13.0, 400.0).lh(16.0)
 }
 
 /// Occlusion text editor text.
 #[must_use]
 pub const fn occlusion_text() -> TextStyle {
-    text(16.0, 400.0).lh(25.6)
+    font(16.0, 400.0).lh(25.6)
 }

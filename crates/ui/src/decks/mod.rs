@@ -1,0 +1,33 @@
+//! Decks screen: due summary, forecast, and the deck table.
+#![expect(
+    clippy::absolute_paths,
+    clippy::excessive_nesting,
+    clippy::let_and_return,
+    clippy::map_unwrap_or,
+    clippy::missing_const_for_fn,
+    clippy::needless_pass_by_value,
+    clippy::option_if_let_else,
+    clippy::or_fun_call,
+    clippy::redundant_clone,
+    clippy::semicolon_if_nothing_returned,
+    clippy::shadow_reuse,
+    clippy::similar_names,
+    clippy::struct_excessive_bools,
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::wildcard_enum_match_arm,
+    reason = "the deck screen renders one tree of builders and routes one shared action enum"
+)]
+
+mod actions;
+mod archive;
+mod screen;
+mod state;
+mod style;
+mod tree;
+mod view;
+
+pub use self::{
+    actions::{handle, remove_deck},
+    state::{MenuState, State, needs_refresh, poll, refresh},
+};

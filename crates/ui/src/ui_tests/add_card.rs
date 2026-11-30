@@ -1,0 +1,974 @@
+//! Add and edit card screen: note types, math toolbar, occlusion modes
+//! and the edit session.
+
+use super::{
+    Fixture, Rt, STEP, assert_border, assert_fill, by_key, click_center,
+    click_key, click_label, counting_seed, counting_seed_with, near, no_save,
+    press, runtime_at, seed, text,
+};
+use crate::{
+    SettingsSaver, add_card,
+    app::{self, ToastKind, UiAction, View, dispatch},
+    theme,
+};
+use ranki_model::{Id, MathSyntax, Note, Settings, StockModelKind};
+use rune::{ElementInfo, Key, Mods};
+use std::sync::{Arc, Mutex};
+
+fn field_text(rt: &Rt, label: &str) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|element| element.label.as_deref() == Some(label))
+        .and_then(|element| element.text)
+}
+
+#[test]
+fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "A new front");
+    click_key(&mut f.rt, "add-field-1")?;
+    text(&mut f.rt, "A new back");
+    assert_eq!(field_text(&f.rt, "Front").as_deref(), Some("A new front"));
+    assert_eq!(field_text(&f.rt, "Back").as_deref(), Some("A new back"));
+
+    press(
+        &mut f.rt,
+        Key::Enter,
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    let hits =
+        f.rt.state
+            .store
+            .browse_cards("A new front")
+            .map_err(|e| e.to_string())?;
+    assert_eq!(hits.len(), 1, "the note and its card were written");
+    // reset_fields keeps the front/back draft for the next note, as the
+    // original form does, so no field-clearing assertion belongs here.
+    let texts: Vec<String> =
+        f.rt.elements()
+            .into_iter()
+            .filter_map(|element| element.text)
+            .collect();
+    assert!(
+        texts.iter().any(|value| value == "Added 1 card"),
+        "the save reports what was written"
+    );
+    Ok(())
+}
+
+#[test]
+fn opening_add_card_starts_one_session() -> Result<(), String> {
+    let (mut f, _, sessions) = counting_seed(1)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.begins(), 1, "opening the form starts a session");
+    assert_eq!(sessions.ends(), 0, "the form holds the session open");
+    assert_eq!(f.rt.state.view, View::AddCard);
+    Ok(())
+}
+
+#[test]
+fn editing_a_note_starts_a_session() -> Result<(), String> {
+    let (mut f, _, sessions) = counting_seed(1)?;
+    let card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    let card_id = card.id;
+    let note_id = card.note_id;
+    f.rt.update(|state, tx| {
+        add_card::edit_note(state, card_id, note_id, tx);
+    });
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.view, View::AddCard);
+    assert_eq!(sessions.begins(), 1, "editing starts one session");
+    assert_eq!(sessions.ends(), 0);
+    Ok(())
+}
+
+#[test]
+fn cancel_and_navigation_end_the_add_card_session() -> Result<(), String> {
+    let (mut f, _, sessions) = counting_seed(1)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.begins(), 1);
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::CancelAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.ends(), 1, "cancel ends the session");
+    assert_ne!(f.rt.state.view, View::AddCard);
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.begins(), 2, "reopening starts a new session");
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenBrowse, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.ends(), 2, "navigation ends the session");
+    assert_eq!(f.rt.state.view, View::Browse);
+    Ok(())
+}
+
+#[test]
+fn saving_a_new_note_ends_the_session_without_hidden_refreshes()
+-> Result<(), String> {
+    let (mut f, calls, sessions) = counting_seed(1)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "Session note");
+    click_key(&mut f.rt, "add-field-1")?;
+    text(&mut f.rt, "Session back");
+
+    let totals = calls.totals();
+    let forecast = calls.forecast();
+    let browse = calls.browse_queries();
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 1, "a successful save ends the session");
+    assert_eq!(calls.totals(), totals, "save recomputed hidden deck counts");
+    assert_eq!(calls.forecast(), forecast, "save recomputed the forecast");
+    assert_eq!(calls.browse_queries(), browse, "save queried hidden browse");
+    assert!(f.rt.state.decks_ui.stale, "decks wait until they are shown");
+    assert!(
+        f.rt.state.browse.query.is_none(),
+        "browse waits until it is shown"
+    );
+    let hits =
+        f.rt.state
+            .store
+            .browse_cards("Session note")
+            .map_err(|error| error.to_string())?;
+    assert_eq!(hits.len(), 1, "the note was saved");
+    Ok(())
+}
+
+#[test]
+fn saving_an_edit_ends_the_session_and_refreshes_browse() -> Result<(), String>
+{
+    let (mut f, calls, sessions) = counting_seed(1)?;
+    let card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    let card_id = card.id;
+    let note_id = card.note_id;
+    f.rt.update(|state, tx| add_card::edit_note(state, card_id, note_id, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "Edited front");
+
+    let browse = calls.browse_queries();
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    assert_eq!(sessions.ends(), 1, "saving an edit ends the session");
+    assert_eq!(f.rt.state.view, View::Browse);
+    assert_eq!(
+        calls.browse_queries(),
+        browse + 1,
+        "visible browse refreshes"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_failed_session_begin_keeps_the_form_usable() -> Result<(), String> {
+    let (mut f, _, sessions) = counting_seed_with(1, true)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0, "no session was started to end");
+    assert!(
+        f.rt.state.toasts.iter().any(|toast| {
+            toast.kind == ToastKind::Error && toast.text.contains("session")
+        }),
+        "the failed begin is reported"
+    );
+
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "Per call note");
+    click_key(&mut f.rt, "add-field-1")?;
+    text(&mut f.rt, "Per call back");
+    press(
+        &mut f.rt,
+        Key::Enter,
+        Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    );
+    let hits =
+        f.rt.state
+            .store
+            .browse_cards("Per call note")
+            .map_err(|error| error.to_string())?;
+    assert_eq!(hits.len(), 1, "the form still saves per call");
+    assert_eq!(sessions.ends(), 0);
+    Ok(())
+}
+
+pub(super) fn color_near(actual: rune::Color, expected: rune::Color) -> bool {
+    (actual.r - expected.r).abs() < 0.01
+        && (actual.g - expected.g).abs() < 0.01
+        && (actual.b - expected.b).abs() < 0.01
+        && (actual.a - expected.a).abs() < 0.01
+}
+
+fn element_by_key(rt: &Rt, key: &str) -> Result<rune::ElementInfo, String> {
+    rt.elements()
+        .into_iter()
+        .find(|element| !element.exiting && element.key.as_deref() == Some(key))
+        .ok_or_else(|| format!("no element with key {key}"))
+}
+
+#[derive(Debug, PartialEq)]
+struct ModeStyle {
+    selected: bool,
+    fill: String,
+    border: String,
+    heading: String,
+}
+
+fn mode_style(rt: &Rt, title: &str) -> Result<ModeStyle, String> {
+    let elements = rt.elements();
+    let index = elements
+        .iter()
+        .position(|element| {
+            element.text.as_deref() == Some(title)
+                || element.label.as_deref() == Some(title)
+        })
+        .ok_or_else(|| format!("no mode button titled {title}"))?;
+    let heading = elements
+        .get(index)
+        .ok_or_else(|| format!("no mode button titled {title}"))?;
+    let mut button = heading;
+    let mut parent = heading.parent;
+    while let Some(index) = parent {
+        let Some(candidate) = elements.get(index) else {
+            break;
+        };
+        if candidate.role == "button"
+            || candidate.role == "radio"
+            || (candidate.fill.a > 0.0 && candidate.rect[3] <= 100.0)
+        {
+            button = candidate;
+            break;
+        }
+        parent = candidate.parent;
+    }
+    Ok(ModeStyle {
+        selected: button.item_selected,
+        fill: button.fill.hex(),
+        border: button
+            .border_color
+            .map_or_else(String::new, rune::Color::hex),
+        heading: heading
+            .text_color
+            .map_or_else(String::new, rune::Color::hex),
+    })
+}
+
+#[test]
+fn add_card_shows_five_supported_note_type_cards_in_reference_order()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+
+    let radios: Vec<_> =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| !element.exiting && element.role == "radio")
+            .collect();
+    let labels = [
+        "Basic",
+        "Basic + reversed",
+        "Optional reversed",
+        "Cloze",
+        "Image occlusion",
+    ];
+    assert_eq!(radios.len(), labels.len(), "one card per note type");
+    for (card, label) in radios.iter().zip(labels) {
+        assert_eq!(card.label.as_deref(), Some(label), "note type card order");
+        assert!(
+            card.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("add-model-tab-")),
+            "note type {label} keeps its tab key"
+        );
+        let first_height =
+            radios.first().map(|card| card.rect[3]).unwrap_or_default();
+        assert!(
+            near(card.rect[3], first_height),
+            "{label} card height matches the other cards: {} vs {first_height}",
+            card.rect[3]
+        );
+        assert!(
+            card.rect[3] + 1.0 >= 88.0,
+            "{label} card is at least 88 points tall: {}",
+            card.rect[3]
+        );
+        assert!(near(card.radius, 16.0), "{label} card radius");
+    }
+    Ok(())
+}
+
+#[test]
+fn add_card_geometry_and_styles_match_the_measurements() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+
+    let page = element_by_key(&f.rt, "add-page")?;
+    assert!(near(page.rect[0], 264.0), "page x: {}", page.rect[0]);
+    assert!(near(page.rect[2], 984.0), "page width: {}", page.rect[2]);
+
+    let header = element_by_key(&f.rt, "add-header")?;
+    assert!(near(header.rect[1], 40.0), "header y: {}", header.rect[1]);
+    assert!(
+        near(header.rect[3], 56.0),
+        "header height: {}",
+        header.rect[3]
+    );
+
+    let title =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.text.as_deref() == Some("New card"))
+            .ok_or("no New card title")?;
+    let style = title.text_style.ok_or("no title text style")?;
+    assert!(near(style.size, 28.0), "title size: {}", style.size);
+    assert!(near(style.weight, 700.0), "title weight: {}", style.weight);
+    assert!(
+        (style.tracking + 0.28).abs() < 0.02,
+        "title tracking: {}",
+        style.tracking
+    );
+
+    let preview = element_by_key(&f.rt, "add-preview")?;
+    assert!(
+        near(preview.rect[2], 400.0),
+        "preview width: {}",
+        preview.rect[2]
+    );
+    assert!(near(preview.radius, 20.0), "preview radius");
+    assert!(
+        color_near(preview.fill, theme::mocha().surface0),
+        "preview fill: {}",
+        preview.fill.hex()
+    );
+
+    let save = element_by_key(&f.rt, "add-save")?;
+    assert!(near(save.rect[3], 52.0), "save height: {}", save.rect[3]);
+    assert!(near(save.radius, 14.0), "save radius");
+    assert!(
+        color_near(save.fill, theme::mocha().mauve),
+        "save fill: {}",
+        save.fill.hex()
+    );
+    Ok(())
+}
+
+#[test]
+fn ctrl_shift_c_inserts_a_cloze_marker_into_the_focused_field()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_label(&mut f.rt, "Cloze")?;
+    f.rt.frame(STEP);
+    click_label(&mut f.rt, "Text")?;
+    text(&mut f.rt, "answer me");
+    assert_eq!(field_text(&f.rt, "Text").as_deref(), Some("answer me"));
+
+    press(
+        &mut f.rt,
+        Key::Command('c'),
+        Mods {
+            cmd: true,
+            ctrl: true,
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    let value = field_text(&f.rt, "Text").ok_or("no Text field")?;
+    assert!(
+        value.contains("{{c1::"),
+        "the shortcut inserts a cloze marker: {value}"
+    );
+    Ok(())
+}
+
+#[test]
+fn occlusion_modes_show_the_mockup_captions_and_switch() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| add_card::seed_occlusion_scene(state));
+    f.rt.frame(STEP);
+
+    let texts: Vec<String> =
+        f.rt.elements()
+            .into_iter()
+            .filter_map(|element| element.text)
+            .collect();
+    for caption in [
+        "Hide all, guess one",
+        "Every mask shows; one is revealed per card",
+        "Hide one, guess one",
+        "Only the mask being tested is shown",
+    ] {
+        assert!(
+            texts.iter().any(|text| text == caption),
+            "missing mode caption {caption}"
+        );
+    }
+
+    let before = mode_style(&f.rt, "Hide one, guess one")?;
+    let target =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.text.as_deref()
+                    == Some("Only the mask being tested is shown")
+                    || element.text.as_deref() == Some("Hide one, guess one")
+            })
+            .map(|element| element.rect)
+            .ok_or("no second mode button")?;
+    click_center(&mut f.rt, target);
+    f.rt.frame(STEP);
+    let after = mode_style(&f.rt, "Hide one, guess one")?;
+    assert_ne!(before, after, "the second mode becomes the selected one");
+    Ok(())
+}
+
+#[test]
+fn duplicate_stock_kind_models_stay_selectable() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| {
+        let mut model = StockModelKind::Basic.definition();
+        model.id = 999;
+        model.name = "Biology".to_owned();
+        state.models.push(model);
+        dispatch(state, UiAction::OpenAdd, tx);
+    });
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.elements().iter().any(|element| element.role == "radio"
+            && element.label.as_deref() == Some("Biology")),
+        "a renamed model with a duplicate stock kind keeps its tab"
+    );
+    Ok(())
+}
+
+#[test]
+fn genanki_note_types_do_not_add_extra_tabs() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| {
+        let mut model = StockModelKind::BasicAndReversed.definition();
+        model.id = 999;
+        model.name = "Basic (and reversed card) (genanki)".to_owned();
+        model.original_stock_kind = None;
+        state.models.push(model);
+        let mut stale = StockModelKind::BasicAndReversed.definition();
+        stale.id = 1000;
+        stale.original_stock_kind = Some(1);
+        state.models.push(stale);
+        dispatch(state, UiAction::OpenAdd, tx);
+    });
+    f.rt.frame(STEP);
+
+    let radios: Vec<_> =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| !element.exiting && element.role == "radio")
+            .collect();
+    let labels = [
+        "Basic",
+        "Basic + reversed",
+        "Optional reversed",
+        "Cloze",
+        "Image occlusion",
+    ];
+    assert_eq!(radios.len(), labels.len(), "no raw genanki tab");
+    for (card, label) in radios.iter().zip(labels) {
+        assert_eq!(card.label.as_deref(), Some(label));
+    }
+    assert!(
+        radios
+            .iter()
+            .all(|card| !card.label.as_deref().is_some_and(|label| label
+                .to_ascii_lowercase()
+                .contains("genanki"))),
+        "note type labels stay generic"
+    );
+    let reversed = radios
+        .iter()
+        .find(|card| card.label.as_deref() == Some("Basic + reversed"))
+        .ok_or("no reversed card tab")?;
+    click_center(&mut f.rt, reversed.rect);
+    f.rt.frame(STEP);
+    let selected = f.rt.state.add.model_index;
+    assert_eq!(
+        f.rt.state.models[selected].id, 999,
+        "the installed genanki model is selected"
+    );
+    Ok(())
+}
+
+#[test]
+fn imported_basic_duplicate_does_not_add_a_card_type() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| {
+        let mut duplicate = StockModelKind::Basic.definition();
+        duplicate.id = 999;
+        duplicate.name = "Basic_".to_owned();
+        duplicate.original_stock_kind = None;
+        state.models.push(duplicate);
+        dispatch(state, UiAction::OpenAdd, tx);
+    });
+    f.rt.frame(STEP);
+
+    let labels: Vec<_> =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| !element.exiting && element.role == "radio")
+            .filter_map(|element| element.label)
+            .collect();
+    assert_eq!(
+        labels,
+        [
+            "Basic",
+            "Basic + reversed",
+            "Optional reversed",
+            "Cloze",
+            "Image occlusion",
+        ],
+        "the imported duplicate stays out of the card types"
+    );
+    assert!(
+        f.rt.state.models.iter().any(|model| model.name == "Basic_"),
+        "the model stays in the collection"
+    );
+    Ok(())
+}
+
+#[test]
+fn add_card_scroll_view_has_a_scroll_bar_and_bottom_padding()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    f.rt.set_viewport((1280.0, 500.0), 1.0);
+    f.rt.update(|_, tx| tx.scroll_to_bottom_instant("add-scroll"));
+    f.rt.frame(STEP);
+
+    assert!(
+        f.rt.elements().iter().any(|element| {
+            element.key.as_deref() == Some("scroll-bar")
+                && element.path.contains("add-scroll")
+        }),
+        "the add form uses the shared scroll bar"
+    );
+
+    let save = element_by_key(&f.rt, "add-save")?;
+    let bottom = save.rect[1] + save.rect[3];
+    assert!(
+        near(bottom, 436.0),
+        "the save button keeps 64 points of bottom padding: {bottom}"
+    );
+    Ok(())
+}
+
+fn math_fixture(count: usize, syntax: MathSyntax) -> Result<Fixture, String> {
+    let mut f = seed(count, no_save())?;
+    f.rt.update(|state, _| state.options.math_syntax = syntax);
+    Ok(f)
+}
+
+fn saved_note(f: &Fixture, index: usize) -> Result<Note, String> {
+    let cards =
+        f.rt.state
+            .store
+            .find_cards("")
+            .map_err(|error| error.to_string())?;
+    let card_id = *cards.get(index).ok_or("missing saved card")?;
+    let card =
+        f.rt.state
+            .store
+            .card(card_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("missing card")?;
+    f.rt.state
+        .store
+        .note(card.note_id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "missing note".to_owned())
+}
+
+fn math_button_rect(rt: &Rt) -> Result<[f32; 4], String> {
+    rt.elements()
+        .into_iter()
+        .find(|element| element.help.as_deref() == Some("Inline math"))
+        .map(|element| element.rect)
+        .ok_or_else(|| "no math toolbar button".to_owned())
+}
+
+#[test]
+fn picking_a_math_syntax_segment_saves_the_setting() -> Result<(), String> {
+    let saved_settings: Arc<Mutex<Vec<Settings>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let saver: SettingsSaver = Arc::new({
+        let sink = Arc::clone(&saved_settings);
+        move |settings| {
+            sink.lock()
+                .map_err(|error| error.to_string())?
+                .push(settings.clone());
+            Ok(())
+        }
+    });
+    let mut f = seed(1, saver)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.options.math_syntax, MathSyntax::Latex);
+
+    click_label(&mut f.rt, "Typst")?;
+    assert_eq!(f.rt.state.options.math_syntax, MathSyntax::Typst);
+    let values = saved_settings.lock().map_err(|error| error.to_string())?;
+    assert_eq!(
+        values.last().map(|settings| settings.math_syntax),
+        Some(MathSyntax::Typst)
+    );
+    Ok(())
+}
+
+#[test]
+fn typst_math_is_stored_as_latex_when_saving_a_note() -> Result<(), String> {
+    let mut f = math_fixture(0, MathSyntax::Typst)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "$x^2$");
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+
+    let note = saved_note(&f, 0)?;
+    assert_eq!(
+        note.fields.first().map(String::as_str),
+        Some("\\(x^2\\)"),
+        "Typst input is written as an Anki math span"
+    );
+    Ok(())
+}
+
+#[test]
+fn unclosed_typst_math_blocks_the_save() -> Result<(), String> {
+    let mut f = math_fixture(1, MathSyntax::Typst)?;
+    let before =
+        f.rt.state
+            .store
+            .find_cards("")
+            .map_err(|error| error.to_string())?
+            .len();
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "$x^2");
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+
+    let after =
+        f.rt.state
+            .store
+            .find_cards("")
+            .map_err(|error| error.to_string())?
+            .len();
+    assert_eq!(after, before, "an invalid field writes nothing");
+    let error =
+        f.rt.state
+            .add
+            .errors
+            .get("math:0")
+            .ok_or("no error for the invalid field")?;
+    assert!(error.contains("math"), "unexpected error: {error}");
+    Ok(())
+}
+
+#[test]
+fn editing_a_typst_note_shows_and_keeps_typst_math() -> Result<(), String> {
+    let mut f = math_fixture(0, MathSyntax::Typst)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "$x^2$");
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    let card_id =
+        f.rt.state
+            .store
+            .find_cards("")
+            .map_err(|error| error.to_string())?
+            .first()
+            .copied()
+            .ok_or("no saved card")?;
+    let note_id = saved_note(&f, 0)?.id;
+
+    f.rt.update(|state, tx| {
+        add_card::edit_note(state, card_id, note_id, tx);
+    });
+    f.rt.frame(STEP);
+    assert_eq!(
+        field_text(&f.rt, "Front").as_deref(),
+        Some("$x^2$"),
+        "the editor shows the reverse-converted field"
+    );
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    let note = saved_note(&f, 0)?;
+    assert_eq!(note.id, note_id);
+    assert_eq!(
+        note.fields.first().map(String::as_str),
+        Some("\\(x^2\\)"),
+        "an untouched edit keeps the stored LaTeX"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_math_toolbar_follows_the_syntax_setting() -> Result<(), String> {
+    for (syntax, delimiters) in
+        [(MathSyntax::Typst, "$$"), (MathSyntax::Latex, "\\(\\)")]
+    {
+        let mut f = math_fixture(0, syntax)?;
+        f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+        f.rt.frame(STEP);
+        click_key(&mut f.rt, "add-field-0")?;
+        let rect = math_button_rect(&f.rt)?;
+        click_center(&mut f.rt, rect);
+        assert_eq!(
+            field_text(&f.rt, "Front").as_deref(),
+            Some(delimiters),
+            "the math button inserts the delimiters for {syntax:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn latex_mode_keeps_dollar_delimiters_byte_for_byte() -> Result<(), String> {
+    let mut f = math_fixture(0, MathSyntax::Latex)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "$x^2$");
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+
+    let note = saved_note(&f, 0)?;
+    assert_eq!(
+        note.fields.first().map(String::as_str),
+        Some("$x^2$"),
+        "LaTeX mode leaves the editor text untouched"
+    );
+    Ok(())
+}
+
+/// Types `$x^2$` into the front field and saves in Typst mode.
+fn save_typst_note(f: &mut Fixture) -> Result<(Id, Id), String> {
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "$x^2$");
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    let card_id =
+        f.rt.state
+            .store
+            .find_cards("")
+            .map_err(|error| error.to_string())?
+            .first()
+            .copied()
+            .ok_or("no saved card")?;
+    Ok((card_id, saved_note(f, 0)?.id))
+}
+
+#[test]
+fn switching_syntax_mid_edit_keeps_the_stored_latex() -> Result<(), String> {
+    let mut f = math_fixture(0, MathSyntax::Typst)?;
+    let (card_id, note_id) = save_typst_note(&mut f)?;
+    f.rt.update(|state, tx| add_card::edit_note(state, card_id, note_id, tx));
+    f.rt.frame(STEP);
+
+    f.rt.update(|state, _| state.options.math_syntax = MathSyntax::Latex);
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    let note = saved_note(&f, 0)?;
+    assert_eq!(
+        note.fields.first().map(String::as_str),
+        Some("\\(x^2\\)"),
+        "an untouched draft keeps its stored LaTeX after a settings change"
+    );
+
+    f.rt.update(|state, tx| add_card::edit_note(state, card_id, note_id, tx));
+    f.rt.frame(STEP);
+    assert_eq!(
+        field_text(&f.rt, "Front").as_deref(),
+        Some("\\(x^2\\)"),
+        "a draft opened after the change follows the new setting"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_open_typst_draft_keeps_its_delimiters_after_the_setting_changes()
+-> Result<(), String> {
+    let mut f = math_fixture(0, MathSyntax::Typst)?;
+    let (card_id, note_id) = save_typst_note(&mut f)?;
+    f.rt.update(|state, tx| add_card::edit_note(state, card_id, note_id, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| state.options.math_syntax = MathSyntax::Latex);
+
+    let rect = math_button_rect(&f.rt)?;
+    click_center(&mut f.rt, rect);
+    assert_eq!(
+        field_text(&f.rt, "Front").as_deref(),
+        Some("$x^2$$$"),
+        "the toolbar follows the open draft, not the changed setting"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mode_change_clears_a_stale_math_error() -> Result<(), String> {
+    let mut f = math_fixture(0, MathSyntax::Typst)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "$x^2");
+    assert!(
+        f.rt.state.add.errors.contains_key("math:0"),
+        "an unclosed span reports a field error"
+    );
+
+    f.rt.update(|state, _| state.options.math_syntax = MathSyntax::Latex);
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert!(
+        !f.rt.state.add.errors.contains_key("math:0"),
+        "the field is valid again and must not keep the old error"
+    );
+    Ok(())
+}
+
+#[test]
+fn selected_occlusion_mask_keeps_the_remove_button_and_outline()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| add_card::seed_occlusion_scene(state));
+    f.rt.frame(STEP);
+
+    assert_fill(
+        by_key(&f.rt, "io-mask-1").fill,
+        "#cba6f7e0",
+        "selected mask fill",
+    );
+    assert_border(
+        by_key(&f.rt, "io-mask-1").border_color,
+        "#fab387ff",
+        "selected mask border",
+    );
+    assert_border(
+        by_key(&f.rt, "io-mask-0").border_color,
+        "#cba6f7ff",
+        "unselected mask border",
+    );
+
+    let elements = f.rt.elements();
+    assert_eq!(
+        elements
+            .iter()
+            .filter(|element| element.label.as_deref() == Some("Remove mask"))
+            .count(),
+        1,
+        "the remove button stays on the selected mask"
+    );
+    let dots = elements.iter().filter(|element| {
+        element.fill.hex() == "#fab387ff"
+            && near(element.radius, 5.0)
+            && near(element.rect[2], 10.0)
+            && near(element.rect[3], 10.0)
+    });
+    assert_eq!(dots.count(), 0, "corner resize dots are gone");
+    Ok(())
+}
+
+/// Whether no drawn element sits below `path`.
+fn is_leaf(path: &str, drawn: &[ElementInfo]) -> bool {
+    let prefix = format!("{path}/");
+    !drawn.iter().any(|other| other.path.starts_with(&prefix))
+}
+
+/// The add-card preview draws the body a card draws, so its math is typeset
+/// and a long equation shrinks instead of running out of the panel it is in.
+#[test]
+fn add_preview_typesets_math_inside_its_panel() -> Result<(), String> {
+    for viewport in [(1280.0, 800.0), (390.0, 844.0), (320.0, 640.0)] {
+        let mut f = seed(1, no_save())?;
+        app::setup(&mut f.rt.state, Arc::new(|| {}));
+        let mut rt = runtime_at(f.rt.state, viewport);
+        rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+        rt.frame(STEP);
+        text(&mut rt, r"\[f(-x) = -2(-x)^3 + (-x) - 1 = 2x^3 + x - 1\]");
+        rt.frame(STEP);
+
+        let panel = by_key(&rt, "add-preview");
+        let prefix = format!("{}/", panel.path);
+        let drawn = rt
+            .elements()
+            .into_iter()
+            .filter(|element| !element.exiting)
+            .filter(|element| {
+                element.path == panel.path || element.path.starts_with(&prefix)
+            })
+            .collect::<Vec<_>>();
+        let math = drawn
+            .iter()
+            .filter(|element| is_leaf(&element.path, &drawn))
+            .filter(|element| element.text.is_none() && element.rect[3] > 4.0)
+            .max_by(|a, b| a.rect[2].total_cmp(&b.rect[2]))
+            .ok_or("the add preview draws no typeset math")?;
+        let (line_path, _) = math
+            .path
+            .rsplit_once('/')
+            .ok_or("the typeset math has no line")?;
+        let line = drawn
+            .iter()
+            .find(|element| element.path == line_path)
+            .ok_or("the typeset math's line is not drawn")?;
+        let right = math.rect[0] + math.rect[2];
+        let limit = line.rect[0] + line.rect[2];
+        assert!(
+            right <= limit + 0.5,
+            "{:?}: the equation runs {} pt past its line: right {right}, \
+             limit {limit}",
+            viewport,
+            right - limit
+        );
+        assert!(
+            drawn.iter().all(|element| element
+                .text
+                .as_deref()
+                .is_none_or(|text| !text.contains('^'))),
+            "{viewport:?}: the add preview draws math source glyphs instead \
+             of the expression"
+        );
+    }
+    Ok(())
+}

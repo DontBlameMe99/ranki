@@ -1,0 +1,287 @@
+//! The sync card: sign-in form, progress pill, conflict choice, and auto sync.
+
+use ranki_sync::MediaProgress;
+use rune::{Color, Cx, El, TextEdit, Tx, col, row, text};
+use rune_kit as kit;
+
+use crate::{
+    app::{self, State as AppState, UiAction},
+    components::{self, ButtonTone},
+    icons,
+    settings::widgets,
+    theme::{
+        self, Palette, SPACE_BLOCK, SPACE_GROUP, SPACE_RELATED, Style,
+        TEXT_CAPTION, TEXT_LABEL, text_style,
+    },
+};
+
+use super::SyncActivity;
+use super::actions::{resolve_conflict, sign_in, sign_out, start_sync};
+use super::now_secs;
+
+pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
+    let colors = state.colors();
+    let style = Style::new(colors, state.theme());
+    let kit = state.kit();
+    let sync = &state.sync;
+    let compact = state.width <= 860.0;
+
+    let header = if sync.signed_in && !sync.busy() {
+        let sign_out_button = widgets::ghost_button(
+            "sync-sign-out",
+            "Sign out",
+            style,
+            None,
+            None,
+            |s: &mut AppState, _tx: &mut Tx| sign_out(s),
+        );
+        components::card_header(
+            colors,
+            &icons::REFRESH_CW,
+            "AnkiWeb sync",
+            Some(sign_out_button),
+        )
+    } else {
+        components::card_header(
+            colors,
+            &icons::REFRESH_CW,
+            "AnkiWeb sync",
+            None,
+        )
+    };
+
+    let mut children = vec![header, sync_body(state, style, &kit, compact)];
+    if let Some(error) = sync.error.as_deref()
+        && !sync.busy()
+    {
+        children
+            .push(col().px(28.0).pb(8.0).child(status_line(error, colors.red)));
+    }
+    widgets::card(colors, "settings-sync", "AnkiWeb sync", children)
+}
+
+/// Short age of a stored sync timestamp, for the panel and status text.
+#[expect(
+    clippy::integer_division,
+    reason = "status labels bucket whole hours and days"
+)]
+pub fn relative_time(now: i64, timestamp: i64) -> String {
+    let elapsed = now.saturating_sub(timestamp).max(0);
+    if elapsed < 60 {
+        return String::from("just now");
+    }
+    if elapsed < 3_600 {
+        let seconds = i32::try_from(elapsed).unwrap_or(i32::MAX);
+        return format!(
+            "{} ago",
+            theme::interval_label(seconds.saturating_neg())
+        );
+    }
+    if elapsed < 86_400 {
+        return format!("{}h ago", elapsed / 3_600);
+    }
+    let days = i32::try_from(elapsed / 86_400).unwrap_or(i32::MAX);
+    format!("{} ago", theme::interval_label(days))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the sync body is keyed by state, appearance, kit, and wrapping mode"
+)]
+fn sync_body(
+    state: &AppState,
+    style: Style,
+    kit: &kit::Kit,
+    compact: bool,
+) -> El {
+    let colors = style.colors;
+    let sync = &state.sync;
+
+    if let Some(activity) = sync.running {
+        return activity_pill(activity, sync.media, colors);
+    }
+    if !sync.signed_in {
+        return col()
+            .gap(SPACE_BLOCK)
+            .child(widgets::note(
+                "Sign in to keep this collection in step with AnkiWeb.",
+                colors,
+                0.0,
+            ))
+            .child(input_field("Username", &sync.username, false, kit))
+            .child(input_field("Password", &sync.password, true, kit))
+            .child(widgets::button(
+                "sync-sign-in",
+                "Sign in",
+                ButtonTone::Primary,
+                style,
+                None,
+                None,
+                |s: &mut AppState, tx: &mut Tx| sign_in(s, tx),
+            ));
+    }
+    if let Some(reason) = sync.conflict.as_deref() {
+        return conflict_body(reason, style);
+    }
+
+    let last = sync.last_success.map_or_else(
+        || String::from("Not synced yet"),
+        |stamp| format!("Last synced {}", relative_time(now_secs(), stamp)),
+    );
+    let last_label = row()
+        .items_center()
+        .child(components::status_dot(colors.green, SPACE_GROUP).mt(3.0))
+        .child(text(last).font(TEXT_LABEL).color(colors.text));
+    let sync_now = widgets::button(
+        "sync-now",
+        "Sync now",
+        ButtonTone::Primary,
+        style,
+        None,
+        None,
+        |s: &mut AppState, tx: &mut Tx| start_sync(s, false, None, tx),
+    );
+    let auto_sync = widgets::switch(
+        "sync-auto",
+        "Auto sync",
+        state.options.sync.auto && !sync.auto_disabled,
+        |s: &mut AppState, tx: &mut Tx| {
+            app::dispatch(s, UiAction::ToggleAutoSync, tx);
+        },
+        colors,
+    );
+
+    col()
+        .child(widgets::plain_row(compact, last_label, sync_now, colors))
+        .child(widgets::setting_row(
+            compact,
+            "Auto sync",
+            Some("Keep this collection up to date automatically."),
+            auto_sync,
+            colors,
+        ))
+}
+
+fn status_line(message: impl Into<String>, color: Color) -> El {
+    text(message).font(TEXT_CAPTION).color(color).wrap()
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a text field is defined by its label, edit buffer, secrecy, and kit"
+)]
+fn input_field(
+    label: &'static str,
+    edit: &TextEdit,
+    secure: bool,
+    kit: &kit::Kit,
+) -> El {
+    let mut input = kit::TextInput::new(edit)
+        .label(label)
+        .placeholder(if secure {
+            "AnkiWeb password"
+        } else {
+            "AnkiWeb username"
+        })
+        .width(None)
+        .on_edit(move |s: &mut AppState| {
+            if secure {
+                &mut s.sync.password
+            } else {
+                &mut s.sync.username
+            }
+        });
+    if secure {
+        input = input.secure();
+    }
+    kit::Field::new()
+        .label(label)
+        .control(input.build(kit))
+        .build(kit)
+}
+
+fn activity_text(
+    activity: SyncActivity,
+    media: Option<MediaProgress>,
+) -> String {
+    let mut label = activity.label().to_owned();
+    if let Some(progress) = media.filter(|progress| progress.total > 0) {
+        label = format!("{} ({} of {})", label, progress.done, progress.total);
+    }
+    format!("{label}...")
+}
+
+fn activity_pill(
+    activity: SyncActivity,
+    media: Option<MediaProgress>,
+    colors: Palette,
+) -> El {
+    row()
+        .key("sync-panel-activity")
+        .items_center()
+        .gap(SPACE_GROUP)
+        .child(components::status_dot(colors.mauve, 0.0))
+        .child(
+            text(activity_text(activity, media))
+                .font(TEXT_CAPTION)
+                .color(colors.text),
+        )
+}
+
+fn conflict_body(reason: &str, style: Style) -> El {
+    let colors = style.colors;
+    let heading = row()
+        .items_center()
+        .gap(SPACE_GROUP)
+        .child(components::status_dot(colors.peach, 0.0))
+        .child(
+            text("Sync conflict")
+                .font(text_style(14.0, 600.0))
+                .color(colors.text),
+        );
+    let keep_remote = widgets::button(
+        "sync-keep-remote",
+        "Keep remote",
+        ButtonTone::Primary,
+        style,
+        None,
+        None,
+        |s: &mut AppState, tx: &mut Tx| {
+            resolve_conflict(s, false, tx);
+        },
+    );
+    let keep_local = widgets::button(
+        "sync-keep-local",
+        "Keep local",
+        ButtonTone::Neutral,
+        style,
+        None,
+        None,
+        |s: &mut AppState, tx: &mut Tx| {
+            resolve_conflict(s, true, tx);
+        },
+    );
+
+    col()
+        .gap(SPACE_RELATED)
+        .child(heading)
+        .child(status_line(capitalized(reason), colors.text))
+        .child(widgets::note(
+            "Choose the copy to keep. The other one is replaced.",
+            colors,
+            0.0,
+        ))
+        .child(
+            row()
+                .gap(SPACE_RELATED)
+                .child(keep_remote)
+                .child(keep_local),
+        )
+}
+
+fn capitalized(reason: &str) -> String {
+    let mut characters = reason.chars();
+    characters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(characters).collect()
+    })
+}

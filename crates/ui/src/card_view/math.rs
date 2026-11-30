@@ -1,11 +1,5 @@
 //! Typeset `MathJax` expressions with a native TeX renderer.
 
-#![expect(
-    clippy::shadow_reuse,
-    clippy::too_many_arguments,
-    reason = "the TeX cache keeps its original guard names and Rune's element builder takes several inputs"
-)]
-
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque, hash_map::Entry},
@@ -18,7 +12,7 @@ use latex_rust::{
 };
 use rune::{Color as RuneColor, El, ImageCache, TextStyle, text};
 
-use super::MathKind;
+use super::content::MathKind;
 
 const CACHE_LIMIT: usize = 96;
 const RASTER_DPI: i64 = 288;

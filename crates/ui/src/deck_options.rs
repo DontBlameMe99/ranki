@@ -1,14 +1,15 @@
 //! Deck options dialog: daily limits, learning steps and FSRS retention.
 
-use ranki_model::{DeckSettings, Id, format_steps, parse_steps};
-use rune::{
-    Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, row, text,
-};
-use rune_kit::{self as kit, ScrollBar};
+mod save;
+mod view;
+
+use ranki_model::{Id, format_steps};
+use rune::{Cx, El, ScrollSpec, TextEdit, TextStyle, col, text};
+use rune_kit::ScrollBar;
 
 use crate::{
-    app::{State as AppState, ToastKind},
-    components::{self, ButtonTone},
+    app::State as AppState,
+    components,
     theme::{self, Style},
 };
 
@@ -81,7 +82,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
         .radius(24.0)
         .fill(colors.mantle)
         .border(1.0, colors.surface0)
-        .on_key_preview(key_preview)
+        .on_key_preview(view::key_preview)
         .modal(true, close)
         .child(
             text(title)
@@ -97,7 +98,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
                 .min_h(0.0)
                 .min_w(0.0)
                 .scroll(ScrollSpec::default())
-                .child(body(&state.deck_options, &kit, colors)),
+                .child(view::body(&state.deck_options, &kit, colors)),
             &kit,
         ));
     if let Some(error) = &state.deck_options.error {
@@ -110,7 +111,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     if mobile {
         panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
     }
-    panel = panel.child(footer(style, width < 420.0));
+    panel = panel.child(view::footer(style, width < 420.0));
 
     let backdrop = components::modal_scrim("deck-options-backdrop", colors);
     Some(components::modal_layer(
@@ -120,223 +121,8 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     ))
 }
 
-fn body(ui: &State, kit: &kit::Kit, colors: theme::Palette) -> El {
-    col()
-        .key("deck-options-scroll")
-        .w_full()
-        .min_h(0.0)
-        .gap(theme::SPACE_RELATED)
-        .child(section(colors, "Daily limits"))
-        .child(daily_fields(kit, ui))
-        .child(section(colors, "Learning steps"))
-        .child(learning_fields(kit, ui))
-        .child(section(colors, "FSRS"))
-        .child(fsrs_fields(kit, ui))
-}
-
-fn daily_fields(kit: &kit::Kit, ui: &State) -> El {
-    col()
-        .gap(theme::SPACE_RELATED)
-        .child(labeled_field(
-            kit,
-            "New cards/day",
-            &ui.new_per_day,
-            "20",
-            |app: &mut AppState| &mut app.deck_options.new_per_day,
-        ))
-        .child(labeled_field(
-            kit,
-            "Reviews/day",
-            &ui.reviews_per_day,
-            "200",
-            |app: &mut AppState| &mut app.deck_options.reviews_per_day,
-        ))
-}
-
-fn learning_fields(kit: &kit::Kit, ui: &State) -> El {
-    col()
-        .gap(theme::SPACE_RELATED)
-        .child(labeled_field(
-            kit,
-            "Learning steps",
-            &ui.learning_steps,
-            "1m 10m",
-            |app: &mut AppState| &mut app.deck_options.learning_steps,
-        ))
-        .child(labeled_field(
-            kit,
-            "Relearning steps",
-            &ui.relearning_steps,
-            "10m",
-            |app: &mut AppState| &mut app.deck_options.relearning_steps,
-        ))
-}
-
-fn fsrs_fields(kit: &kit::Kit, ui: &State) -> El {
-    col().gap(theme::SPACE_RELATED).child(labeled_field(
-        kit,
-        "Desired retention",
-        &ui.desired_retention,
-        "0.9",
-        |app: &mut AppState| &mut app.deck_options.desired_retention,
-    ))
-}
-
-fn footer(style: Style, narrow: bool) -> El {
-    let cancel = components::dialog_button(
-        style,
-        ButtonTone::Neutral,
-        "deck-options-cancel",
-        "Cancel",
-        None,
-    )
-    .on_press_tx(|app: &mut AppState, _tx: &mut Tx| close(app));
-    let save = components::dialog_button(
-        style,
-        ButtonTone::Primary,
-        "deck-options-save",
-        "Save",
-        None,
-    )
-    .on_press_tx(|app: &mut AppState, _tx: &mut Tx| save(app));
-    if narrow {
-        col()
-            .w_full()
-            .gap(theme::SPACE_RELATED)
-            .child(row().justify_end().child(cancel))
-            .child(row().justify_end().child(save))
-    } else {
-        row()
-            .w_full()
-            .flex_wrap()
-            .justify_end()
-            .gap(theme::SPACE_RELATED)
-            .child(cancel)
-            .child(save)
-    }
-}
-
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "only dialog keys are consumed; every other key continues"
-)]
-fn key_preview(app: &mut AppState, event: &KeyEvent, _tx: &mut Tx) -> bool {
-    match event.key {
-        Key::Escape => {
-            close(app);
-            true
-        }
-        Key::Enter => {
-            save(app);
-            true
-        }
-        _ => false,
-    }
-}
-
-fn section(colors: theme::Palette, label: &'static str) -> El {
-    text(label)
-        .font(TextStyle::new(13.0, 700.0))
-        .color(colors.mauve)
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one field needs a label, value, placeholder and state accessor"
-)]
-fn labeled_field<F>(
-    kit: &kit::Kit,
-    label: &'static str,
-    edit: &TextEdit,
-    placeholder: &'static str,
-    access: F,
-) -> El
-where
-    F: for<'a> Fn(&'a mut AppState) -> &'a mut TextEdit + 'static,
-{
-    kit::Field::new()
-        .label(label)
-        .control(
-            kit::TextInput::new(edit)
-                .label(label)
-                .placeholder(placeholder)
-                .width(None)
-                .on_edit(access)
-                .build(kit),
-        )
-        .build(kit)
-}
-
-const fn close(state: &mut AppState) {
+pub const fn close(state: &mut AppState) {
     state.deck_options.deck = None;
-}
-
-fn settings_from_form(state: &AppState) -> Result<DeckSettings, String> {
-    let ui = &state.deck_options;
-    let learning_steps = parse_steps(&ui.learning_steps.text);
-    let relearning_steps = parse_steps(&ui.relearning_steps.text);
-    if learning_steps.is_empty() || relearning_steps.is_empty() {
-        return Err(String::from(
-            "Add at least one learning and one relearning step",
-        ));
-    }
-    Ok(DeckSettings {
-        new_per_day: required_limit(&ui.new_per_day.text)?,
-        reviews_per_day: required_limit(&ui.reviews_per_day.text)?,
-        learning_steps,
-        relearning_steps,
-        desired_retention: retention_value(&ui.desired_retention.text)?,
-    })
-}
-
-fn optional_limit(text: &str) -> Result<Option<u32>, String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    let value = trimmed
-        .parse::<u32>()
-        .map_err(|_| String::from("Use a whole number from 0 to 9999"))?;
-    if value > 9999 {
-        return Err(String::from("Use a whole number from 0 to 9999"));
-    }
-    Ok(Some(value))
-}
-
-fn required_limit(text: &str) -> Result<u32, String> {
-    optional_limit(text)?
-        .ok_or_else(|| String::from("Enter a limit from 0 to 9999"))
-}
-
-fn retention_value(text: &str) -> Result<f32, String> {
-    let error =
-        || String::from("Desired retention must be between 0.7 and 0.99");
-    let value = text.trim().parse::<f32>().map_err(|_| error())?;
-    if !(0.7..=0.99).contains(&value) {
-        return Err(error());
-    }
-    Ok(value)
-}
-
-fn save(state: &mut AppState) {
-    let Some(deck) = state.deck_options.deck else {
-        return;
-    };
-    let settings = match settings_from_form(state) {
-        Ok(settings) => settings,
-        Err(error) => {
-            state.deck_options.error = Some(error);
-            return;
-        }
-    };
-    if let Err(error) = state.store.write_deck_settings(deck, &settings) {
-        state.deck_options.error =
-            Some(format!("Could not save options: {error}"));
-        return;
-    }
-    close(state);
-    state.reload_collection();
-    state.toast(ToastKind::Success, "Deck options saved");
 }
 
 #[cfg(test)]
@@ -347,7 +133,8 @@ mod tests {
     use ranki_model::{NewNote, StockModelKind, Store};
     use rune::{Env, Runtime};
 
-    use super::{open, save};
+    use super::open;
+    use super::save::save;
     use crate::app::{Launch, State, view as app_view};
 
     fn seeded() -> (tempfile::TempDir, State, ranki_model::Id) {

@@ -1,0 +1,605 @@
+//! Review screen: reveal and grade keys, study session lifecycle and
+//! undo.
+
+use super::{
+    Fixture, Rt, STEP, assert_close, by_key, color_near, counting_seed,
+    counting_seed_with, no_save, press, runtime_at, seed, start_review,
+    stats_descendants, stats_element,
+};
+use crate::{
+    app::{
+        Confirmation, ToastKind, UiAction, View, dispatch, display_answer_key,
+    },
+    review::{self, Phase},
+    theme,
+};
+use ranki_model::{NewNote, Rating};
+use rune::{ElementInfo, Key, KeyEvent, Mods};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[test]
+fn next_deck_uses_one_batch_query_and_matches_per_deck_stats()
+-> Result<(), String> {
+    let (mut f, calls, _sessions) = counting_seed(1)?;
+    let parent =
+        f.rt.state
+            .store
+            .create_deck("Parent")
+            .map_err(|error| error.to_string())?;
+    let child =
+        f.rt.state
+            .store
+            .create_deck("Parent::Child")
+            .map_err(|error| error.to_string())?;
+    let model_id = f.rt.state.models[0].id;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id,
+            deck_id: child.id,
+            fields: vec!["Child?".to_owned(), "Child!".to_owned()],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| state.reload_collection());
+
+    let seeded = f.deck;
+    let decks = f.rt.state.decks.clone();
+    let find = |id| {
+        decks
+            .iter()
+            .find(|deck| deck.id == id)
+            .cloned()
+            .ok_or_else(|| format!("missing deck {id}"))
+    };
+    f.rt.state.decks = vec![find(seeded)?, find(parent.id)?, find(child.id)?];
+    f.rt.state.selected = Some(seeded);
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_secs()
+        .try_into()
+        .map_err(|_| "current time does not fit in i64")?;
+    let expected = f.rt.state.decks.iter().find_map(|deck| {
+        if f.rt.state.selected == Some(deck.id) {
+            return None;
+        }
+        let counts = f.rt.state.store.stats(Some(deck.id), now).ok()?;
+        let due = counts
+            .new_cards
+            .saturating_add(counts.learning_cards)
+            .saturating_add(counts.review_cards);
+        (due > 0).then_some(deck.id)
+    });
+
+    let before = calls.totals();
+    f.rt.update(review::next_deck);
+    assert_eq!(
+        calls.totals(),
+        before + 1,
+        "next_deck should use a single batch query"
+    );
+    assert_eq!(f.rt.state.selected, expected);
+    assert_eq!(f.rt.state.selected, Some(parent.id));
+    Ok(())
+}
+
+#[test]
+fn space_and_enter_reveal_and_number_keys_grade_cards() -> Result<(), String> {
+    let mut f = seed(4, no_save())?;
+    start_review(&mut f);
+    assert_eq!(f.rt.state.view, View::Review);
+    assert_eq!(f.rt.state.review.session_total, 4);
+
+    let first =
+        f.rt.state
+            .review
+            .current
+            .as_ref()
+            .map(|card| card.id)
+            .ok_or("no current card")?;
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    assert_eq!(f.rt.state.review.phase, Phase::Answer);
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+
+    let second =
+        f.rt.state
+            .review
+            .current
+            .as_ref()
+            .map(|card| card.id)
+            .ok_or("no second card")?;
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(f.rt.state.review.phase, Phase::Answer);
+
+    let ratings = [
+        (Key::Text("3".into()), Rating::Good, second),
+        (Key::Text("2".into()), Rating::Hard, f.cards[2]),
+        (Key::Text("1".into()), Rating::Again, f.cards[3]),
+    ];
+    let mut graded = vec![(first, Rating::Easy)];
+    for (key, rating, card) in ratings {
+        if f.rt.state.review.phase == Phase::Question {
+            press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+        }
+        assert_eq!(f.rt.state.review.phase, Phase::Answer);
+        press(&mut f.rt, key, Mods::default());
+        graded.push((card, rating));
+    }
+    let logs =
+        f.rt.state
+            .store
+            .review_history()
+            .map_err(|e| e.to_string())?;
+    for (card, rating) in graded {
+        let log = logs
+            .iter()
+            .find(|entry| entry.card_id == card)
+            .ok_or_else(|| format!("no review log for card {card}"))?;
+        assert_eq!(Rating::from_code(log.ease), Some(rating));
+    }
+
+    assert_eq!(f.rt.state.review.answered, 4);
+    assert_eq!(f.rt.state.review.completed, 1);
+    assert_eq!(
+        f.rt.state
+            .store
+            .review_history()
+            .map_err(|e| e.to_string())?
+            .len(),
+        4
+    );
+    let current =
+        f.rt.state
+            .review
+            .current
+            .as_ref()
+            .map(|card| card.id)
+            .ok_or("no card after grading")?;
+    assert_ne!(current, first, "Easy removed the first card from the stage");
+    Ok(())
+}
+
+#[test]
+fn a_configured_answer_key_grades_the_card() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    start_review(&mut f);
+    f.rt.update(|state, _| {
+        state
+            .options
+            .study
+            .set_answer_key(ranki_model::Rating::Good, "g");
+    });
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    assert_eq!(f.rt.state.review.phase, Phase::Answer, "the answer is up");
+    let before = f.rt.state.review.answered;
+    press(&mut f.rt, Key::Text("3".to_owned()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.answered, before,
+        "the old default key no longer grades"
+    );
+    press(&mut f.rt, Key::Text("g".to_owned()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.answered,
+        before.saturating_add(1),
+        "the configured key grades Good"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_open_confirmation_blocks_grading() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    f.rt.update(|state, _| {
+        state.confirmation = Some(Confirmation::Reload);
+    });
+    f.rt.frame(STEP);
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.answered, 0,
+        "the digit does not reach the card behind the dialog"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_stale_collection_blocks_reveal_and_grade() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    start_review(&mut f);
+    f.rt.update(|state, _| state.stale_external = true);
+    f.rt.frame(STEP);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.phase,
+        Phase::Question,
+        "space does not reveal and then grade"
+    );
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(f.rt.state.review.answered, 0);
+    Ok(())
+}
+
+#[test]
+fn a_modifier_plus_answer_key_matches() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    start_review(&mut f);
+    f.rt.update(|state, _| {
+        state.options.study.set_answer_key(Rating::Good, "ctrl++");
+    });
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    let before = f.rt.state.review.answered;
+    // Off macOS a real Ctrl press sets both the primary flag and ctrl.
+    let primary = Mods {
+        cmd: true,
+        ctrl: true,
+        ..Mods::default()
+    };
+    press(&mut f.rt, Key::Command('+'), primary);
+    assert_eq!(
+        f.rt.state.review.answered,
+        before.saturating_add(1),
+        "Ctrl and + grade Good"
+    );
+    assert_eq!(display_answer_key("ctrl++"), String::from("Ctrl++"));
+    Ok(())
+}
+
+#[test]
+fn ctrl_z_restores_the_graded_card_and_counters() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let card_id = f.cards[0];
+    start_review(&mut f);
+    let before =
+        f.rt.state
+            .store
+            .card(card_id)
+            .map_err(|e| e.to_string())?
+            .ok_or("no card")?;
+
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(f.rt.state.review.answered, 1);
+    assert_eq!(f.rt.state.review.completed, 1);
+    assert_eq!(
+        f.rt.state
+            .store
+            .review_history()
+            .map_err(|e| e.to_string())?
+            .len(),
+        1
+    );
+    let graded =
+        f.rt.state
+            .store
+            .card(card_id)
+            .map_err(|e| e.to_string())?
+            .ok_or("no graded card")?;
+    assert_ne!(graded.due, before.due);
+
+    // A character key with the primary modifier pressed arrives as
+    // `Key::Command`, as the window sends it.
+    press(&mut f.rt, Key::Command('z'), Mods::default());
+    let restored =
+        f.rt.state
+            .store
+            .card(card_id)
+            .map_err(|e| e.to_string())?
+            .ok_or("no restored card")?;
+    assert_eq!(restored.due, before.due);
+    let history =
+        f.rt.state
+            .store
+            .review_history()
+            .map_err(|e| e.to_string())?;
+    assert_eq!(history, Vec::new());
+    assert_eq!(f.rt.state.review.answered, 0);
+    assert_eq!(f.rt.state.review.completed, 0);
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(card_id)
+    );
+    Ok(())
+}
+
+#[test]
+fn study_session_opens_once_and_grades_reuse_it() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed(2)?;
+    let deck = f.deck;
+    f.rt.update(|state, tx| {
+        review::start(state, Some(deck), tx);
+        review::start(state, Some(deck), tx);
+    });
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.view, View::Review);
+    assert_eq!(sessions.begins(), 1, "repeated starts reuse the session");
+    assert_eq!(sessions.ends(), 0);
+
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("1".into()), Mods::default());
+    assert_eq!(f.rt.state.review.answered, 1);
+    assert_eq!(f.rt.state.review.pending.len(), 1);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0, "a learning repeat keeps the session");
+    Ok(())
+}
+
+#[test]
+fn summary_and_end_release_the_store_session() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed(1)?;
+    start_review(&mut f);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0);
+
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(f.rt.state.review.answered, 1);
+    assert!(f.rt.state.review.current.is_none());
+    assert_eq!(sessions.ends(), 1, "the summary releases the session");
+    assert!(!f.rt.state.review.session_open);
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::EndSession, tx));
+    assert_eq!(f.rt.state.view, View::Decks);
+    assert_eq!(sessions.ends(), 1, "end does not release it twice");
+    Ok(())
+}
+
+#[test]
+fn undo_from_summary_reopens_the_store_session() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed(1)?;
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 1);
+
+    press(&mut f.rt, Key::Command('z'), Mods::default());
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(f.cards[0])
+    );
+    assert!(f.rt.state.review.session_open);
+    assert_eq!(sessions.begins(), 2);
+    assert_eq!(sessions.ends(), 1);
+    Ok(())
+}
+
+#[test]
+fn failed_begin_keeps_the_app_out_of_review() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed_with(1, true)?;
+    let deck = f.deck;
+    f.rt.update(|state, tx| review::start(state, Some(deck), tx));
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.view, View::Decks);
+    assert!(!f.rt.state.review.session_open);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0);
+    assert!(f.rt.state.toasts.iter().any(|toast| {
+        toast.kind == ToastKind::Error
+            && toast.text.contains("Could not open study session")
+    }));
+    Ok(())
+}
+
+#[test]
+fn confirmed_reload_releases_the_store_session() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed(1)?;
+    start_review(&mut f);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0);
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::Reload, tx));
+    assert!(f.rt.state.confirmation.is_some());
+    f.rt.update(|state, tx| dispatch(state, UiAction::Confirm, tx));
+    assert_eq!(f.rt.state.view, View::Decks);
+    assert_eq!(sessions.ends(), 1);
+    Ok(())
+}
+
+#[test]
+fn escape_ends_the_study_session_on_decks() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    start_review(&mut f);
+    assert_eq!(f.rt.state.view, View::Review);
+
+    press(&mut f.rt, Key::Escape, Mods::default());
+    assert_eq!(f.rt.state.view, View::Decks);
+    assert!(f.rt.state.review.current.is_none());
+    assert!(f.rt.state.review.queue.is_empty());
+    Ok(())
+}
+
+#[test]
+fn revealing_the_answer_fades_in_without_moving_text() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.set_system_reduced_motion(false);
+    start_review(&mut f);
+
+    let question_rect = |rt: &Rt| -> Result<[f32; 4], String> {
+        rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.text.as_deref() == Some("Question 0?")
+                    && !element.path.contains("review-answer")
+            })
+            .map(|element| element.rect)
+            .ok_or_else(|| String::from("stage question did not mount"))
+    };
+    f.rt.key(KeyEvent {
+        key: Key::Text(" ".into()),
+        mods: Mods::default(),
+    });
+    f.rt.frame(0.02);
+    assert_eq!(f.rt.state.review.phase, Phase::Answer);
+
+    let early = question_rect(&f.rt)?;
+    let answer =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("review-answer"))
+            .ok_or("answer group did not mount")?;
+    assert!(
+        answer.opacity > 0.0 && answer.opacity < 1.0,
+        "the answer fades in"
+    );
+    assert!(
+        !f.rt.elements().into_iter().any(|element| element.exiting),
+        "the question and reveal button leave in the same frame"
+    );
+
+    f.rt.frame(STEP);
+    assert_eq!(early, question_rect(&f.rt)?, "the question text stays put");
+    Ok(())
+}
+
+fn answer_fixture_at(
+    count: usize,
+    viewport: (f32, f32),
+) -> Result<Fixture, String> {
+    let mut f = seed(count, no_save())?;
+    let state = f.rt.state;
+    f.rt = runtime_at(state, viewport);
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    assert_eq!(f.rt.state.review.phase, Phase::Answer);
+    Ok(f)
+}
+
+#[test]
+fn compact_rating_cells_center_names_without_keycaps() -> Result<(), String> {
+    let f = answer_fixture_at(1, (320.0, 568.0))?;
+    let ratings = [
+        (Rating::Again, "Again"),
+        (Rating::Hard, "Hard"),
+        (Rating::Good, "Good"),
+        (Rating::Easy, "Easy"),
+    ];
+    for (rating, name) in ratings {
+        let cell =
+            stats_element(&f.rt, &format!("review-rating-{}", rating.code()));
+        let descendants = stats_descendants(&f.rt, &cell);
+        let labels: Vec<ElementInfo> = descendants
+            .iter()
+            .filter(|element| element.text.as_deref() == Some(name))
+            .cloned()
+            .collect();
+        assert_eq!(labels.len(), 1, "{name} has one name label");
+        let label = &labels[0];
+        let label_center = label.rect[0] + label.rect[2] / 2.0;
+        let cell_center = cell.rect[0] + cell.rect[2] / 2.0;
+        assert_close(label_center, cell_center, &format!("{name} name center"));
+
+        let key =
+            display_answer_key(f.rt.state.options.study.answer_key(rating));
+        assert!(
+            !descendants
+                .iter()
+                .any(|element| element.text.as_deref() == Some(key.as_str())),
+            "compact {name} has no {key} keycap"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn desktop_rating_cells_keep_their_keycaps() -> Result<(), String> {
+    let f = answer_fixture_at(1, (1280.0, 800.0))?;
+    for rating in [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy] {
+        let cell =
+            stats_element(&f.rt, &format!("review-rating-{}", rating.code()));
+        let key =
+            display_answer_key(f.rt.state.options.study.answer_key(rating));
+        assert!(
+            stats_descendants(&f.rt, &cell)
+                .iter()
+                .any(|element| element.text.as_deref() == Some(key.as_str())),
+            "desktop {rating:?} keeps its {key} keycap"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn long_review_card_keeps_bottom_padding_when_scrolled() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("seeded card is missing")?;
+    let mut note =
+        f.rt.state
+            .store
+            .note(card.note_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("seeded note is missing")?;
+    let line = "Beispiel: Wir wissen, dass die practicing developers ihre Karten \
+        wiederholen müssen, und wir fordern, dass die Übungen lang genug sind, \
+        damit der Text im Fenster umbricht.";
+    note.fields[0] = format!("{line}\n").repeat(80);
+    f.rt.state
+        .store
+        .update_note(&note, f.deck)
+        .map_err(|error| error.to_string())?;
+    start_review(&mut f);
+
+    let viewport = by_key(&f.rt, "review-stage-scroll");
+    assert!(
+        by_key(&f.rt, "review-stage-content").rect[3] > viewport.rect[3],
+        "the long card overflows the stage"
+    );
+    f.rt.update(|_, tx| tx.scroll_to_bottom_instant("review-stage-scroll"));
+    f.rt.frame(STEP);
+    assert!(
+        by_key(&f.rt, "review-stage-content").rect[1] < viewport.rect[1],
+        "the stage scrolled to the end"
+    );
+
+    let scroll = by_key(&f.rt, "review-stage-scroll-area");
+    let last =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| element.text.as_deref() == Some(line))
+            .map(|element| element.rect[1] + element.rect[3])
+            .fold(f32::NEG_INFINITY, f32::max);
+    assert!(last.is_finite(), "the long card text mounted");
+    let viewport_bottom = scroll.rect[1] + scroll.rect[3];
+    assert!(
+        viewport_bottom - last >= theme::SPACE_BLOCK,
+        "the last line has bottom padding inside the viewport"
+    );
+    let panel =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.key.as_deref().is_some_and(|key| {
+                    key.starts_with("review-stage-") && !key.contains("scroll")
+                })
+            })
+            .ok_or("the review stage has no panel")?;
+    assert!(
+        panel.rect[1] + panel.rect[3] - last
+            >= theme::SPACE_GUTTER + theme::SPACE_BLOCK,
+        "the last line keeps clear of the panel border"
+    );
+
+    let thumb =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.key.as_deref() == Some("thumb")
+                    && element.path.contains("review-stage-scroll-area")
+            })
+            .ok_or("the review stage has no scroll bar thumb")?;
+    assert!(thumb.rect[3] > 0.0, "the scroll bar thumb is visible");
+    assert!(
+        !color_near(thumb.fill, f.rt.state.colors().surface0),
+        "the scroll bar thumb contrasts with the panel"
+    );
+    Ok(())
+}

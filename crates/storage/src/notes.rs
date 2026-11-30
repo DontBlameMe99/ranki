@@ -1,0 +1,405 @@
+//! Note helpers for duplicate checks, text normalization, orphan
+//! cleanup and note edits.
+
+use crate::Collection;
+use crate::anki;
+use crate::answers::write_card;
+use crate::col::Graves;
+use crate::col::col_stamp;
+use crate::col::parse_conf;
+use crate::col::update_col;
+use crate::col::write_col_metadata;
+use crate::col::write_graves;
+use crate::conn::backend;
+use crate::conn::invalid;
+use crate::decks::deck_list_from;
+use crate::decks::deck_subtree_ids;
+use crate::decks::delete_cards;
+use crate::records;
+use crate::tags;
+use ranki_model::Card;
+use ranki_model::DuplicateScope;
+use ranki_model::Id;
+use ranki_model::Note;
+use ranki_model::StoreError;
+use rusqlite::Connection;
+use rusqlite::OptionalExtension;
+use rusqlite::TransactionBehavior;
+use rusqlite::params;
+use rusqlite::params_from_iter;
+use rusqlite::types::Value as SqlValue;
+use serde_json::Value as Json;
+use std::fmt::Write as _;
+use std::str;
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the duplicate check needs both checksums, both field texts, and scope inputs"
+)]
+pub fn duplicate_exists(
+    conn: &Connection,
+    model_id: Id,
+    checksum: i32,
+    legacy_sum: i32,
+    first_field: &str,
+    legacy_first: &str,
+    normalize_text: bool,
+    scope: &DuplicateScope,
+) -> Result<bool, StoreError> {
+    let mut sql = String::from(
+        "SELECT id, flds FROM notes WHERE (csum = ?1 OR csum = ?2)",
+    );
+    let mut parameters = vec![
+        SqlValue::Integer(anki::csum_value(checksum)),
+        SqlValue::Integer(anki::csum_value(legacy_sum)),
+    ];
+    if !scope.check_all_models {
+        let _ = write!(sql, " AND mid = ?3");
+        parameters.push(SqlValue::Integer(model_id));
+    }
+
+    let allowed_decks = if scope.use_deck {
+        let Some(deck_id) = scope.deck_id else {
+            return Ok(false);
+        };
+        if scope.check_children {
+            let decks = deck_list_from(conn)?;
+            let Some(name) = decks.iter().find(|deck| deck.id == deck_id)
+            else {
+                return Ok(false);
+            };
+            deck_subtree_ids(&decks, &name.name)
+        } else {
+            vec![deck_id]
+        }
+    } else {
+        Vec::new()
+    };
+
+    let mut statement = conn.prepare(&sql).map_err(backend)?;
+    let rows = statement
+        .query_map(params_from_iter(parameters), |row| {
+            Ok((row.get::<_, Id>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(backend)?;
+    for row in rows {
+        let (id, fields) = row.map_err(backend)?;
+        let note_fields = anki::decode_fields(&fields);
+        let other = note_fields.first().map_or("", String::as_str);
+        let current = anki::strip_html_preserving_media_filenames_with(
+            other,
+            normalize_text,
+        );
+        if current != first_field
+            && anki::legacy_field_text(other) != legacy_first
+        {
+            continue;
+        }
+        if scope.use_deck && !note_has_card_in(conn, id, &allowed_decks)? {
+            continue;
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+pub fn note_has_card_in(
+    conn: &Connection,
+    note_id: Id,
+    deck_ids: &[Id],
+) -> Result<bool, StoreError> {
+    let mut statement = conn
+        .prepare("SELECT did FROM cards WHERE nid = ?1")
+        .map_err(backend)?;
+    let rows = statement
+        .query_map([note_id], |row| row.get::<_, Id>(0))
+        .map_err(backend)?;
+    for row in rows {
+        if deck_ids.contains(&row.map_err(backend)?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub fn delete_orphan_notes(
+    conn: &Connection,
+    note_ids: &[Id],
+) -> Result<Vec<Id>, StoreError> {
+    let mut deleted = Vec::new();
+    for note_id in note_ids {
+        let remaining: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM cards WHERE nid = ?1",
+                [*note_id],
+                |row| row.get(0),
+            )
+            .map_err(backend)?;
+        if remaining == 0 {
+            conn.execute("DELETE FROM notes WHERE id = ?1", [*note_id])
+                .map_err(backend)?;
+            deleted.push(*note_id);
+        }
+    }
+    Ok(deleted)
+}
+
+fn select_card_ids(
+    conn: &Connection,
+    note_id: Id,
+) -> Result<Vec<Id>, StoreError> {
+    let mut statement = conn
+        .prepare("SELECT id FROM cards WHERE nid = ?1 ORDER BY id")
+        .map_err(backend)?;
+    let rows = statement
+        .query_map([note_id], |row| row.get::<_, Id>(0))
+        .map_err(backend)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(backend)
+}
+
+/// Anki's `normalize_note_text` preference, enabled by default.
+pub fn normalize_note_text(conn: &Connection) -> Result<bool, StoreError> {
+    if records::table_exists(conn, "config")? {
+        let raw: Option<Vec<u8>> = conn
+            .query_row(
+                "SELECT val FROM config WHERE key = 'normalize_note_text'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(backend)?;
+        return Ok(raw
+            .and_then(|value| serde_json::from_slice(&value).ok())
+            .unwrap_or(true));
+    }
+    let col = records::read_col(conn)?;
+    let config = parse_conf(&col.conf)?;
+    Ok(config
+        .get("normalize_note_text")
+        .and_then(Json::as_bool)
+        .unwrap_or(true))
+}
+
+impl Collection {
+    /// Returns the deck of the first card for a note, if it has one.
+    ///
+    /// # Errors
+    /// Returns an error when the database cannot be read.
+    pub fn note_deck_id(&self, note_id: Id) -> Result<Option<Id>, StoreError> {
+        self.conn
+            .query_row(
+                "SELECT did FROM cards WHERE nid = ?1 LIMIT 1",
+                [note_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(backend)
+    }
+
+    /// Removes a note, every card that belongs to it, and their review logs.
+    ///
+    /// One immediate transaction covers the selection, the cards, the note
+    /// row, the collection stamp, and the sync graves. A failure leaves the
+    /// note and all of its cards in place.
+    ///
+    /// # Errors
+    /// Returns an error when the collection cannot be read or written.
+    pub fn remove_note(&mut self, note_id: Id) -> Result<Vec<Id>, StoreError> {
+        // Take the write lock before selecting, so another writer cannot add
+        // a card between the selection and the delete.
+        let transaction = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(backend)?;
+        let card_ids = select_card_ids(&transaction, note_id)?;
+        delete_cards(&transaction, &card_ids)?;
+        let deleted_notes = delete_orphan_notes(&transaction, &[note_id])?;
+        let col = records::read_col(&transaction)?;
+        let stamp = col_stamp(&col)?;
+        write_col_metadata(&transaction, &stamp, None)?;
+        write_graves(
+            &transaction,
+            &stamp,
+            &Graves {
+                cards: card_ids.clone(),
+                notes: deleted_notes,
+                decks: Vec::new(),
+            },
+        )?;
+        transaction.commit().map_err(backend)?;
+        Ok(card_ids)
+    }
+
+    /// Returns the ids of a note's cards, ordered by id.
+    ///
+    /// # Errors
+    /// Returns an error when the database cannot be read.
+    pub fn card_ids_for_note(
+        &self,
+        note_id: Id,
+    ) -> Result<Vec<Id>, StoreError> {
+        select_card_ids(&self.conn, note_id)
+    }
+
+    /// Replaces a note's fields, tags, and note type.
+    ///
+    /// Cards move only when `deck_id` is set. `expected_modified` rejects the
+    /// write inside the transaction when another writer changed the note.
+    ///
+    /// # Errors
+    /// Returns an error when the note or model is missing, the field count does
+    /// not match the model, the edit would change the card set, a supplied
+    /// revision is stale, or the write fails.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the revision and deck move are independent write guards"
+    )]
+    pub fn update_note_checked(
+        &mut self,
+        note: &Note,
+        deck_id: Option<Id>,
+        expected_modified: Option<i64>,
+    ) -> Result<(), StoreError> {
+        self.write_note(note, deck_id, expected_modified)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "note updates keep validation and writes in one transaction"
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the revision and deck move are independent write guards"
+    )]
+    pub(crate) fn write_note(
+        &mut self,
+        note: &Note,
+        deck_id: Option<Id>,
+        expected_modified: Option<i64>,
+    ) -> Result<(), StoreError> {
+        let model = self
+            .model_list()?
+            .into_iter()
+            .find(|model| model.id == note.model_id)
+            .ok_or_else(|| {
+                StoreError::NotFound(format!("model {}", note.model_id))
+            })?;
+        if note.fields.is_empty() || note.fields.len() != model.fields.len() {
+            return Err(invalid("field count does not match model"));
+        }
+        if let Some(target) = deck_id
+            && !self.deck_subtree(target)?.contains(&target)
+        {
+            return Err(StoreError::NotFound(format!("deck {target}")));
+        }
+        let normalize_text = normalize_note_text(&self.conn)?;
+        let mut fields = note.fields.clone();
+        for field in &mut fields {
+            anki::normalize_field(field, normalize_text);
+        }
+        let first = fields.first().map_or("", String::as_str);
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let stored_modified: Option<i64> = transaction
+            .query_row(
+                "SELECT mod FROM notes WHERE id = ?1",
+                [note.id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(backend)?;
+        let Some(current_modified) = stored_modified else {
+            return Err(StoreError::NotFound(format!("note {}", note.id)));
+        };
+        if expected_modified
+            .is_some_and(|expected| expected != current_modified)
+        {
+            return Err(invalid("note changed; read it again"));
+        }
+        let mut expected = model.card_ordinals(&fields);
+        expected.sort_unstable();
+        let mut statement = transaction
+            .prepare("SELECT ord FROM cards WHERE nid = ?1 ORDER BY ord")
+            .map_err(backend)?;
+        let rows = statement
+            .query_map([note.id], |row| row.get::<_, i64>(0))
+            .map_err(backend)?;
+        let mut stored = Vec::new();
+        for row in rows {
+            stored.push(
+                u16::try_from(row.map_err(backend)?)
+                    .map_err(|_| invalid("card ordinal out of range"))?,
+            );
+        }
+        if !model.is_cloze()
+            && expected.iter().all(|ordinal| stored.contains(ordinal))
+        {
+            // Legacy rows for guarded templates stay valid during edits.
+        } else if expected != stored {
+            return Err(invalid("editing would change the card set"));
+        }
+        drop(statement);
+        let usn = update_col(&transaction, false)?;
+        let tags = tags::canonify(&note.tags, &transaction, usn)?;
+        let modified =
+            anki::now_secs()?.max(current_modified.saturating_add(1));
+        let sort_field = anki::sort_field_with(
+            &fields,
+            usize::from(model.sort_field_index),
+            normalize_text,
+        );
+        let checksum = anki::checksum_with(first, normalize_text);
+        transaction
+            .execute(
+                "UPDATE notes SET mid = ?1, mod = ?2, usn = ?3, tags = ?4, flds = ?5, \
+                 sfld = ?6, csum = ?7 WHERE id = ?8",
+                params![
+                    note.model_id,
+                    modified,
+                    usn,
+                    anki::encode_tags(&tags),
+                    anki::encode_fields(&fields),
+                    sort_field,
+                    anki::csum_value(checksum),
+                    note.id,
+                ],
+            )
+            .map_err(backend)?;
+        if let Some(target) = deck_id {
+            transaction
+                .execute(
+                    "UPDATE cards SET did = ?1, mod = ?2, usn = ?3 WHERE nid = ?4",
+                    params![target, modified, usn, note.id],
+                )
+                .map_err(backend)?;
+        }
+        transaction.commit().map_err(backend)
+    }
+
+    /// Updates every card in one transaction. Each card uses a savepoint, so a
+    /// failed stale or modification check keeps writes made for earlier cards
+    /// and returns that error.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first card error. Cards before it stay committed.
+    pub fn update_cards(
+        &mut self,
+        cards: &[Card],
+        now_secs: i64,
+    ) -> Result<(), StoreError> {
+        let mut transaction = self.conn.transaction().map_err(backend)?;
+        for card in cards {
+            let mut savepoint = transaction.savepoint().map_err(backend)?;
+            match write_card(&savepoint, card, now_secs) {
+                Ok(()) => savepoint.commit().map_err(backend)?,
+                Err(error) => {
+                    savepoint.rollback().map_err(backend)?;
+                    savepoint.finish().map_err(backend)?;
+                    transaction.commit().map_err(backend)?;
+                    return Err(error);
+                }
+            }
+        }
+        transaction.commit().map_err(backend)
+    }
+}

@@ -15,6 +15,7 @@ use ranki_model::Config;
 use ranki_model::RevLog;
 use ranki_model::RevLogKind;
 use ranki_model::Store;
+use ranki_model::StoreError;
 
 const SECONDS_PER_DAY: i64 = 86_400;
 const MILLIS_PER_DAY: i64 = 86_400_000;
@@ -39,23 +40,17 @@ pub(super) fn maybe_auto_optimize(
         return;
     }
     let cutoff_ms = review_cutoff_ms(timing, config.scheduler.last_optimized);
-    let reviews_since = match store.review_count_since(cutoff_ms) {
-        Ok(count) => count,
-        Err(error) => {
-            eprintln!("ranki: auto-optimize: {error}");
-            return;
-        }
+    let Some(reviews_since) =
+        query_or_warn(store.review_count_since(cutoff_ms))
+    else {
+        return;
     };
     config.scheduler.reviews_since = reviews_since;
     if reviews_since < AUTO_OPTIMIZE_MIN_REVIEWS {
         return;
     }
-    let history = match store.review_history() {
-        Ok(history) => history,
-        Err(error) => {
-            eprintln!("ranki: auto-optimize: {error}");
-            return;
-        }
+    let Some(history) = query_or_warn(store.review_history()) else {
+        return;
     };
     let records = review_records(&history);
     let usable_items = records
@@ -97,6 +92,17 @@ pub(super) fn maybe_auto_optimize(
 #[cfg(test)]
 fn day_number(now_secs: i64) -> u32 {
     u32::try_from(now_secs.div_euclid(SECONDS_PER_DAY)).unwrap_or(u32::MAX)
+}
+
+/// Runs a store query, reporting a failure and skipping the pass.
+fn query_or_warn<T>(result: Result<T, StoreError>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(error) => {
+            eprintln!("ranki: auto-optimize: {error}");
+            None
+        }
+    }
 }
 
 /// Milliseconds since the last optimization day, on the collection clock.

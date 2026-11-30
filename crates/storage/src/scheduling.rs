@@ -1,0 +1,604 @@
+#![expect(
+    clippy::redundant_pub_crate,
+    reason = "the timing config is crate visible for the facade and store"
+)]
+//! Deck steps, retention, timing, rollover, reviews and position
+//! helpers.
+
+use crate::Collection;
+use crate::anki;
+use crate::answers::adjust_deck_counts;
+use crate::answers::card_revision;
+use crate::answers::write_card_row;
+use crate::answers::write_review;
+use crate::col::conf_text;
+use crate::col::next_stamp;
+use crate::col::parse_conf;
+use crate::col::parse_position;
+use crate::col::update_col;
+use crate::col::upgrade_scheduler_v2;
+use crate::conn::backend;
+use crate::conn::invalid;
+use crate::home_deck;
+use crate::queue;
+use crate::records;
+use crate::tags;
+use ranki_model::AppliedReview;
+use ranki_model::Card;
+use ranki_model::CardQueue;
+use ranki_model::CardType;
+use ranki_model::DeckSteps;
+use ranki_model::Id;
+use ranki_model::RevLog;
+use ranki_model::ReviewDecision;
+use ranki_model::StoreError;
+use ranki_model::Timing;
+use rusqlite::Connection;
+use rusqlite::OptionalExtension;
+use rusqlite::Transaction;
+use rusqlite::params;
+use rusqlite::types::Value as SqlValue;
+use serde_json::Value as Json;
+use serde_json::json;
+
+pub fn clamped_retention(value: f32) -> f32 {
+    if (0.7..=0.99).contains(&value) {
+        value
+    } else {
+        0.9
+    }
+}
+
+pub fn read_deck_steps(
+    conn: &Connection,
+    deck_id: Id,
+) -> Result<DeckSteps, StoreError> {
+    if let Some(steps) = modern_deck_steps(conn, deck_id)? {
+        return Ok(steps);
+    }
+    if let Some(steps) = legacy_deck_steps(conn, deck_id)? {
+        return Ok(steps);
+    }
+    Ok(DeckSteps::default())
+}
+
+#[expect(
+    clippy::excessive_nesting,
+    clippy::shadow_reuse,
+    reason = "deck lookup keeps Anki's metadata fallbacks together"
+)]
+pub fn legacy_deck_steps(
+    conn: &Connection,
+    deck_id: Id,
+) -> Result<Option<DeckSteps>, StoreError> {
+    let raw: Option<(String, String)> = conn
+        .query_row("SELECT decks, dconf FROM col WHERE id = 1", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()
+        .map_err(backend)?;
+    let Some((decks, dconf)) = raw else {
+        return Ok(None);
+    };
+    let decks: Json = serde_json::from_str(&decks)
+        .map_err(|error| invalid(error.to_string()))?;
+    let dconf: Json = serde_json::from_str(&dconf)
+        .map_err(|error| invalid(error.to_string()))?;
+    let Some(deck) = decks.get(deck_id.to_string()).or_else(|| {
+        decks.as_object().and_then(|entries| {
+            entries.values().find(|entry| {
+                entry.get("id").and_then(Json::as_i64) == Some(deck_id)
+            })
+        })
+    }) else {
+        return Ok(None);
+    };
+    let config_id = deck
+        .get("conf")
+        .and_then(Json::as_i64)
+        .filter(|id| *id > 0)
+        .unwrap_or(1);
+    let Some(config) = dconf.get(config_id.to_string()) else {
+        return Ok(None);
+    };
+    let learning = config
+        .get("new")
+        .and_then(|new| new.get("delays"))
+        .and_then(Json::as_array);
+    let relearning = config
+        .get("lapse")
+        .and_then(|lapse| lapse.get("delays"))
+        .and_then(Json::as_array);
+    if learning.is_none() && relearning.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(DeckSteps {
+        learning: steps_from_json_minutes(learning.unwrap_or(&Vec::new())),
+        relearning: steps_from_json_minutes(relearning.unwrap_or(&Vec::new())),
+    }))
+}
+
+#[expect(
+    clippy::shadow_reuse,
+    reason = "decoded blobs replace their optional query results"
+)]
+pub fn modern_deck_steps(
+    conn: &Connection,
+    deck_id: Id,
+) -> Result<Option<DeckSteps>, StoreError> {
+    if !records::table_exists(conn, "decks")?
+        || !records::table_exists(conn, "deck_config")?
+    {
+        return Ok(None);
+    }
+    let kind: Option<Vec<u8>> = conn
+        .query_row("SELECT kind FROM decks WHERE id = ?1", [deck_id], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(backend)?;
+    let Some(kind) = kind else {
+        return Ok(None);
+    };
+    let Some(config_id) = anki::deck_kind_config_id(&kind) else {
+        return Ok(None);
+    };
+    let config: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT config FROM deck_config WHERE id = ?1",
+            [config_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(backend)?;
+    let Some(config) = config else {
+        return Ok(None);
+    };
+    Ok(Some(DeckSteps {
+        learning: steps_from_float_minutes(&anki::protobuf_floats(&config, 1)),
+        relearning: steps_from_float_minutes(&anki::protobuf_floats(
+            &config, 2,
+        )),
+    }))
+}
+
+pub fn steps_from_json_minutes(values: &[Json]) -> Vec<u32> {
+    values
+        .iter()
+        .filter_map(Json::as_f64)
+        .filter_map(minutes_to_seconds)
+        .collect()
+}
+
+pub fn steps_from_float_minutes(values: &[f32]) -> Vec<u32> {
+    values
+        .iter()
+        .copied()
+        .map(f64::from)
+        .filter_map(minutes_to_seconds)
+        .collect()
+}
+
+pub fn minutes_to_seconds(minutes: f64) -> Option<u32> {
+    let seconds = (minutes * 60.0).round();
+    if !(1.0..=f64::from(u32::MAX)).contains(&seconds) {
+        return None;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "seconds are checked against the u32 range"
+    )]
+    let value = seconds as u32;
+    Some(value)
+}
+
+/// Reads the next new-card position.
+///
+/// Schema-18 collections keep configuration in the `config` table and leave
+/// `col.conf` empty, so both paths are supported.
+pub fn next_position(conn: &Connection) -> Result<i64, StoreError> {
+    if records::table_exists(conn, "config")? {
+        let stored: Option<SqlValue> = conn
+            .query_row(
+                "SELECT val FROM config WHERE key = 'nextPos'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(backend)?;
+        let position = match stored {
+            Some(SqlValue::Blob(bytes)) => parse_position(&bytes),
+            Some(SqlValue::Text(text)) => text.parse().ok(),
+            Some(SqlValue::Integer(value)) => Some(value),
+            _ => None,
+        };
+        return Ok(position.unwrap_or(1));
+    }
+    let col = records::read_col(conn)?;
+    let config = parse_conf(&col.conf)?;
+    Ok(config.get("nextPos").and_then(Json::as_i64).unwrap_or(1))
+}
+
+pub fn set_next_position(
+    transaction: &Transaction<'_>,
+    position: i64,
+) -> Result<(), StoreError> {
+    if records::table_exists(transaction, "config")? {
+        return transaction
+            .execute(
+                "INSERT INTO config (key, usn, mtime_secs, val) \
+                 VALUES ('nextPos', -1, ?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET val = excluded.val, \
+                 mtime_secs = excluded.mtime_secs, usn = excluded.usn",
+                params![anki::now_secs()?, position.to_string().into_bytes()],
+            )
+            .map(|_| ())
+            .map_err(backend);
+    }
+    let col = records::read_col(transaction)?;
+    let mut config = parse_conf(&col.conf)?;
+    let object = config
+        .as_object_mut()
+        .ok_or_else(|| invalid("conf is not an object"))?;
+    object.insert("nextPos".into(), json!(position));
+    let config_json = serde_json::to_string(&config)
+        .map_err(|error| invalid(error.to_string()))?;
+    transaction
+        .execute("UPDATE col SET conf = ?1 WHERE id = 1", [config_json])
+        .map(|_| ())
+        .map_err(backend)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct TimingConfig {
+    creation_offset: Option<i32>,
+    pub(crate) rollover: Option<u8>,
+    scheduler_v1: bool,
+}
+
+fn timing_config_from_conf(conf: &str) -> TimingConfig {
+    let object: Json = serde_json::from_str(conf).unwrap_or(Json::Null);
+    timing_config_from_json(&object)
+}
+
+fn timing_config_from_json(object: &Json) -> TimingConfig {
+    let creation_offset = object
+        .get("creationOffset")
+        .and_then(Json::as_i64)
+        .and_then(|value| i32::try_from(value).ok());
+    let rollover = object
+        .get("rollover")
+        .and_then(Json::as_u64)
+        .and_then(|value| u8::try_from(value).ok());
+    let scheduler_v1 = object
+        .get("schedVer")
+        .and_then(Json::as_i64)
+        .is_none_or(|version| version < 2);
+    TimingConfig {
+        creation_offset,
+        rollover,
+        scheduler_v1,
+    }
+}
+
+pub(crate) fn timing_config(
+    conn: &Connection,
+) -> Result<TimingConfig, StoreError> {
+    if records::table_exists(conn, "config")? {
+        let value = |key: &str| -> Result<Option<Json>, StoreError> {
+            let stored: Option<SqlValue> = conn
+                .query_row(
+                    "SELECT val FROM config WHERE key = ?1",
+                    [key],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(backend)?;
+            Ok(match stored {
+                Some(SqlValue::Blob(bytes)) => {
+                    serde_json::from_slice(&bytes).ok()
+                }
+                Some(SqlValue::Text(text)) => serde_json::from_str(&text).ok(),
+                Some(SqlValue::Integer(number)) => Some(Json::from(number)),
+                _ => None,
+            })
+        };
+        return Ok(TimingConfig {
+            creation_offset: value("creationOffset")?
+                .and_then(|json| json.as_i64())
+                .and_then(|number| i32::try_from(number).ok()),
+            rollover: value("rollover")?
+                .and_then(|json| json.as_u64())
+                .and_then(|number| u8::try_from(number).ok()),
+            scheduler_v1: value("schedVer")?
+                .and_then(|json| json.as_i64())
+                .is_none_or(|version| version < 2),
+        });
+    }
+    Ok(timing_config_from_conf(&conf_text(conn)?))
+}
+
+impl Collection {
+    /// Returns Anki's day boundary for `now_secs`.
+    ///
+    /// # Errors
+    /// Returns an error when the collection metadata cannot be read.
+    pub fn timing(&self, now_secs: i64) -> Result<Timing, StoreError> {
+        if let Some((cached_now, cached)) = self.timing_now.get().as_ref()
+            && *cached_now == now_secs
+        {
+            return Ok(*cached);
+        }
+        let config = if let Some(config) = self.timing_config.get() {
+            *config
+        } else {
+            let config = timing_config(&self.conn)?;
+            let _ = self.timing_config.set(config);
+            config
+        };
+        let created = self.collection_created()?;
+        let timing = if config.scheduler_v1 {
+            Timing::v1(now_secs, created)
+        } else {
+            Timing::new(
+                now_secs,
+                created,
+                config.creation_offset,
+                anki::local_minutes_west(now_secs)?,
+                config.rollover.or(Some(4)),
+            )
+        };
+        self.timing_now.set(Some((now_secs, timing)));
+        Ok(timing)
+    }
+
+    /// Sets the local hour when Anki starts a new day.
+    ///
+    /// # Errors
+    /// Returns an error when the collection config cannot be written.
+    pub fn write_rollover(&mut self, hour: u8) -> Result<(), StoreError> {
+        if timing_config(&self.conn)?.scheduler_v1 {
+            return Err(invalid(
+                "rollover requires scheduler v2; upgrade the collection first",
+            ));
+        }
+        let clamped = hour.min(23);
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let _ = update_col(&transaction, false)?;
+        if records::table_exists(&transaction, "config")? {
+            transaction
+                .execute(
+                    "INSERT INTO config (key, usn, mtime_secs, val) \
+                     VALUES ('rollover', -1, ?1, ?2) \
+                     ON CONFLICT(key) DO UPDATE SET val = excluded.val, \
+                     mtime_secs = excluded.mtime_secs, usn = excluded.usn",
+                    params![
+                        anki::now_secs()?,
+                        json!(clamped).to_string().into_bytes()
+                    ],
+                )
+                .map_err(backend)?;
+        } else {
+            let col = records::read_col(&transaction)?;
+            let mut config = parse_conf(&col.conf)?;
+            let object = config
+                .as_object_mut()
+                .ok_or_else(|| invalid("conf is not an object"))?;
+            let _ = object.insert(String::from("rollover"), json!(clamped));
+            let text = serde_json::to_string(&config).map_err(backend)?;
+            transaction
+                .execute("UPDATE col SET conf = ?1 WHERE id = 1", [text])
+                .map_err(backend)?;
+        }
+        transaction.commit().map_err(backend)?;
+        let _ = self.timing_config.take();
+        let _ = self.timing_now.take();
+        Ok(())
+    }
+
+    /// Returns Anki's learn-ahead window in seconds, from `collapseTime`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the collection config cannot be read.
+    pub fn learn_ahead_secs(&self) -> Result<i64, StoreError> {
+        queue::learn_ahead_secs(&self.conn)
+    }
+
+    /// Runs the scheduler-v1 upgrade on this collection.
+    ///
+    /// # Errors
+    /// Returns an error when the collection cannot be written.
+    pub fn upgrade_scheduler_v2(&mut self) -> Result<bool, StoreError> {
+        let upgraded = upgrade_scheduler_v2(&mut self.conn)?;
+        let _ = self.timing_config.take();
+        let _ = self.timing_now.take();
+        Ok(upgraded)
+    }
+
+    /// Returns a single review log entry by id.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database cannot be read.
+    pub fn revlog(&self, id: Id) -> Result<Option<RevLog>, StoreError> {
+        self.conn
+            .query_row(
+                "SELECT id, cid, usn, ease, ivl, lastIvl, factor, time, type FROM revlog WHERE id = \
+                 ?1",
+                [id],
+                records::revlog_from_row,
+            )
+            .optional()
+            .map_err(backend)
+    }
+
+    /// Persists several scheduled reviews and their log entries in one
+    /// transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when any card does not exist or the write fails. A
+    /// failed batch writes nothing.
+    pub fn apply_reviews(
+        &mut self,
+        decisions: &[ReviewDecision],
+    ) -> Result<(), StoreError> {
+        let today = self.timing(anki::now_secs()?)?.days_elapsed;
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let usn = update_col(&transaction, false)?;
+        for decision in decisions {
+            write_review(&transaction, usn, decision, today, true)?;
+        }
+        transaction.commit().map_err(backend)?;
+        Ok(())
+    }
+
+    pub(crate) fn apply_review_with_leech(
+        &mut self,
+        decision: &ReviewDecision,
+        leech_enabled: bool,
+    ) -> Result<AppliedReview, StoreError> {
+        let today = self.timing(anki::now_secs()?)?.days_elapsed;
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let current = card_revision(&transaction, decision.card.id)?;
+        if current != Some((decision.expected_modified, decision.expected_usn))
+        {
+            return Err(invalid("card changed since it was loaded"));
+        }
+        let usn = update_col(&transaction, false)?;
+        let applied =
+            write_review(&transaction, usn, decision, today, leech_enabled)?;
+        transaction.commit().map_err(backend)?;
+        Ok(applied)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "undo restores the card, note tag, buried siblings and counters in one transaction"
+    )]
+    pub(crate) fn undo_review_impl(
+        &mut self,
+        before: &Card,
+        revlog_id: Id,
+        answer_day: Option<u32>,
+        leech_tag_added: bool,
+    ) -> Result<bool, StoreError> {
+        let today = self.timing(anki::now_secs()?)?.days_elapsed;
+        let answer_millis: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM revlog WHERE id = ?1 AND cid = ?2 AND id = \
+                 (SELECT MAX(id) FROM revlog WHERE cid = ?2)",
+                params![revlog_id, before.id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(backend)?;
+        let Some(millis) = answer_millis else {
+            return Ok(false);
+        };
+        let charged_day = match answer_day {
+            Some(day) => day,
+            None => self.timing(millis.div_euclid(1_000))?.days_elapsed,
+        };
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let usn = update_col(&transaction, false)?;
+        transaction
+            .execute(
+                "DELETE FROM revlog WHERE id = ?1 AND cid = ?2",
+                params![revlog_id, before.id],
+            )
+            .map_err(backend)?;
+        write_card_row(&transaction, before, before.modified, usn)?;
+        let mut statement = transaction
+            .prepare(
+                "SELECT id, type, due FROM cards WHERE nid = ?1 AND queue = -2 AND id != ?2 AND mod = ?3",
+            )
+            .map_err(backend)?;
+        let rows = statement
+            .query_map(
+                params![before.note_id, before.id, millis.div_euclid(1_000)],
+                |row| {
+                    Ok((
+                        row.get::<_, Id>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+            .map_err(backend)?;
+        let mut siblings = Vec::new();
+        for row in rows {
+            let (id, card_type, due) = row.map_err(backend)?;
+            siblings.push((
+                id,
+                queue::restore_queue(CardType::from_code(card_type), due),
+            ));
+        }
+        drop(statement);
+        for (id, queue) in siblings {
+            transaction
+                .execute(
+                    "UPDATE cards SET queue = ?1 WHERE id = ?2",
+                    params![queue, id],
+                )
+                .map_err(backend)?;
+        }
+        let home = home_deck(before.deck_id, before.original_deck_id);
+        let (new_delta, review_delta) = match before.queue {
+            CardQueue::New => (-1_i64, 0_i64),
+            CardQueue::Review | CardQueue::DayLearning => (0, -1),
+            CardQueue::Learning
+            | CardQueue::Suspended
+            | CardQueue::Buried
+            | CardQueue::ManuallyBuried
+            | CardQueue::Preview => (0, 0),
+        };
+        if charged_day == today {
+            adjust_deck_counts(
+                &transaction,
+                home,
+                today,
+                new_delta,
+                review_delta,
+            )?;
+        }
+        if leech_tag_added {
+            let stored: Option<(String, i64)> = transaction
+                .query_row(
+                    "SELECT tags, mod FROM notes WHERE id = ?1",
+                    [before.note_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(backend)?;
+            if let Some((stored_tags, stored_modified)) = stored {
+                let mut tags = anki::decode_tags(&stored_tags);
+                if let Some(position) = tags
+                    .iter()
+                    .position(|tag| tag.eq_ignore_ascii_case("leech"))
+                {
+                    let _ = tags.remove(position);
+                    let canonified = tags::canonify(&tags, &transaction, usn)?;
+                    let modified = next_stamp(stored_modified, anki::now_ms()?);
+                    transaction
+                        .execute(
+                            "UPDATE notes SET tags = ?1, mod = ?2, usn = ?3 WHERE id = ?4",
+                            params![
+                                anki::encode_tags(&canonified),
+                                modified,
+                                usn,
+                                before.note_id,
+                            ],
+                        )
+                        .map_err(backend)?;
+                }
+            }
+        }
+        transaction.commit().map_err(backend)?;
+        Ok(true)
+    }
+}

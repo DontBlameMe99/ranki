@@ -2,6 +2,8 @@
 
 #[cfg(feature = "desktop")]
 pub use ranki_model::UiState;
+#[cfg(feature = "desktop")]
+pub use ranki_model::config::apply_ui_settings;
 use ranki_model::config::parse;
 pub use ranki_model::{Config, DataPaths, Settings};
 use std::cell::RefCell;
@@ -13,7 +15,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::path::PathBuf;
 
-use crate::Cli;
+use crate::cli::Cli;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CliSyncOverrides {
@@ -44,17 +46,7 @@ pub fn load() -> Config {
 /// # Errors
 /// Returns an error when the config file cannot be written or no path is set.
 pub fn save(config: &Config) -> io::Result<()> {
-    let path = config_file_path().ok_or_else(|| {
-        io::Error::new(
-            ErrorKind::NotFound,
-            "cannot resolve the config path; set RANKI_CONFIG_DIR or HOME",
-        )
-    })?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let text = toml::to_string(config).map_err(io::Error::other)?;
-    fs::write(path, text)
+    write_toml(&config_file_path_or_err()?, config)
 }
 
 #[cfg(feature = "desktop")]
@@ -68,9 +60,6 @@ pub fn apply_study_settings(config: &mut Config, settings: &Settings) -> bool {
 }
 
 #[cfg(feature = "desktop")]
-pub use ranki_model::config::apply_ui_settings;
-
-#[cfg(feature = "desktop")]
 /// Reads the GUI's layout state from `ui-state.toml` beside the config file.
 pub fn load_ui_state() -> UiState {
     config_file_path()
@@ -80,49 +69,41 @@ pub fn load_ui_state() -> UiState {
 #[cfg(feature = "desktop")]
 /// Writes GUI layout state without touching the declarative config file.
 pub fn save_ui_state(state: &UiState) -> io::Result<()> {
-    let path = config_file_path().ok_or_else(|| {
-        io::Error::new(
-            ErrorKind::NotFound,
-            "cannot resolve the config path; set RANKI_CONFIG_DIR or HOME",
-        )
-    })?;
-    write_ui_state(&path, state)
-}
-
-#[cfg(feature = "desktop")]
-fn read_ui_state(config: &Path) -> UiState {
-    let path = ui_state_path(config);
-    match fs::read_to_string(&path) {
-        Ok(text) => toml::from_str(&text).unwrap_or_else(|error| {
-            eprintln!(
-                "ranki: ui state: cannot read {}: {error}",
-                path.display()
-            );
-            UiState::default()
-        }),
-        Err(error) if error.kind() == ErrorKind::NotFound => UiState::default(),
-        Err(error) => {
-            eprintln!(
-                "ranki: ui state: cannot read {}: {error}",
-                path.display()
-            );
-            UiState::default()
-        }
-    }
+    write_ui_state(&config_file_path_or_err()?, state)
 }
 
 #[cfg(feature = "desktop")]
 fn write_ui_state(config: &Path, state: &UiState) -> io::Result<()> {
-    let path = ui_state_path(config);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(path, toml::to_string(state).map_err(io::Error::other)?)
+    write_toml(&ui_state_path(config), state)
 }
 
 #[cfg(feature = "desktop")]
 fn ui_state_path(config: &Path) -> PathBuf {
     config.with_file_name("ui-state.toml")
+}
+
+/// Reads a file that may be absent, reporting only real I/O failures.
+fn read_text(path: &Path, label: &str) -> Option<String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(error) => {
+            if error.kind() != ErrorKind::NotFound {
+                eprintln!(
+                    "ranki: {label}: cannot read {}: {error}",
+                    path.display()
+                );
+            }
+            None
+        }
+    }
+}
+
+fn write_toml<T: serde::Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let text = toml::to_string(value).map_err(io::Error::other)?;
+    fs::write(path, text)
 }
 
 /// Resolves the config file from an explicit directory or desktop defaults.
@@ -153,6 +134,15 @@ fn config_file_path() -> Option<PathBuf> {
     )
 }
 
+fn config_file_path_or_err() -> io::Result<PathBuf> {
+    config_file_path().ok_or_else(|| {
+        io::Error::new(
+            ErrorKind::NotFound,
+            "cannot resolve the config path; set RANKI_CONFIG_DIR or HOME",
+        )
+    })
+}
+
 /// Resolves Ranki's data directory from an explicit value or desktop defaults.
 #[must_use]
 pub fn data_dir_path(
@@ -173,14 +163,19 @@ pub fn data_dir_path(
         })
 }
 fn read_config(path: &Path) -> Config {
-    match fs::read_to_string(path) {
-        Ok(text) => parse(&text),
-        Err(error) if error.kind() == ErrorKind::NotFound => Config::default(),
-        Err(error) => {
-            eprintln!("ranki: config: cannot read {}: {error}", path.display());
-            Config::default()
-        }
-    }
+    read_text(path, "config").map_or_else(Config::default, |text| parse(&text))
+}
+
+#[cfg(feature = "desktop")]
+fn read_ui_state(config: &Path) -> UiState {
+    let path = ui_state_path(config);
+    let Some(text) = read_text(&path, "ui state") else {
+        return UiState::default();
+    };
+    toml::from_str(&text).unwrap_or_else(|error| {
+        eprintln!("ranki: ui state: cannot read {}: {error}", path.display());
+        UiState::default()
+    })
 }
 
 /// Resolves CLI sync flags over the config file.
@@ -236,7 +231,7 @@ mod tests {
         Config, DataPaths, Settings, config_path, data_dir_path,
         resolve_settings,
     };
-    use crate::Cli;
+    use crate::cli::Cli;
     use ranki_model::config::apply_ui_settings;
     use ranki_model::config::parse as parse_config;
 

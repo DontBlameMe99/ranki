@@ -1,8 +1,29 @@
-//! Small badges and tinted icons.
+//! Small badges, tinted icons, and icon-only buttons.
 
-use rune::{Color, El, Icon, TextStyle, el, row, text};
+use rune::{Color, Cursor, El, Icon, TextStyle, el, row, text};
 
 use crate::theme::{Palette, SPACE_GROUP, SPACE_INLINE, alpha, keycap_ink};
+
+/// The keycap box: padding, radius, fill, ink, and the label it carries.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the box takes its fill, ink, weight, and label separately"
+)]
+fn keycap_box(
+    fill: Color,
+    ink: Color,
+    weight: f32,
+    label: impl Into<String>,
+) -> El {
+    row()
+        .px(SPACE_GROUP)
+        .py(SPACE_INLINE)
+        .radius(6.0)
+        .fill(fill)
+        .color(ink)
+        .font(TextStyle::new(11.0, weight))
+        .child(text(label).color(ink))
+}
 
 /// Small key badge. Mauve fills use crust ink on an 18% crust notch.
 #[must_use]
@@ -16,27 +37,13 @@ pub fn keycap(
     } else {
         (keycap_ink(colors), colors.surface1)
     };
-    row()
-        .px(SPACE_GROUP)
-        .py(SPACE_INLINE)
-        .radius(6.0)
-        .fill(fill)
-        .color(ink)
-        .font(TextStyle::new(11.0, 600.0))
-        .child(text(label).color(ink))
+    keycap_box(fill, ink, 600.0, label)
 }
 
 /// Keycap tinted for a rating or status hue.
 #[must_use]
 pub fn keycap_tinted(hue: Color, label: impl Into<String>) -> El {
-    row()
-        .px(SPACE_GROUP)
-        .py(SPACE_INLINE)
-        .radius(6.0)
-        .fill(alpha(hue, 0.2))
-        .color(hue)
-        .font(TextStyle::new(11.0, 400.0))
-        .child(text(label).color(hue))
+    keycap_box(alpha(hue, 0.2), hue, 400.0, label)
 }
 
 /// A small status or rating dot with trailing space.
@@ -62,4 +69,29 @@ pub fn icon_tile(hue: Color, glyph: &'static Icon) -> El {
         .radius(10.0)
         .fill(alpha(hue, 0.16))
         .child(icon(glyph, 18.0, hue))
+}
+
+/// A square icon-only control. Callers supply its key, help, and handler.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an icon control needs its key, glyph, size, ink, and hover color"
+)]
+pub fn icon_button(
+    key: impl Into<String>,
+    glyph: &'static Icon,
+    target: f32,
+    glyph_size: f32,
+    ink: Color,
+    hover: Color,
+) -> El {
+    el().key(key)
+        .w(target)
+        .h(target)
+        .items_center()
+        .justify_center()
+        .radius(6.0)
+        .hover_fill(hover)
+        .cursor(Cursor::Pointer)
+        .child(icon(glyph, glyph_size, ink))
 }

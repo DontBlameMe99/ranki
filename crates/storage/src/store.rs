@@ -1,0 +1,1276 @@
+#![expect(
+    clippy::redundant_pub_crate,
+    reason = "the scratch directory helper is crate visible for the lifecycle tests"
+)]
+//! The [`Store`] implementation for [`Collection`], plus the
+//! collection file lifecycle.
+
+use crate::Collection;
+use crate::HOME_DECK_SQL;
+use crate::TRUE_DUE_SQL;
+use crate::TagsCache;
+use crate::anki;
+use crate::answers::write_card;
+use crate::col::Graves;
+use crate::col::col_mod;
+use crate::col::col_stamp;
+use crate::col::ensure_due_indexes;
+use crate::col::read_stamps;
+use crate::col::update_col;
+use crate::col::upgrade_scheduler_v2;
+use crate::col::uses_deck_table;
+use crate::col::write_col_metadata;
+use crate::col::write_graves;
+use crate::conn::backend;
+use crate::conn::configure_connection;
+use crate::conn::invalid;
+use crate::conn::register_collations;
+use crate::conn::register_functions;
+use crate::decks::add_deck_totals;
+use crate::decks::cards_in_decks;
+use crate::decks::deck_and_ancestor_ids;
+use crate::decks::deck_card_counts;
+use crate::decks::deck_creation_plan;
+use crate::decks::deck_list_from;
+use crate::decks::deck_subtree_ids;
+use crate::decks::decks_json_without;
+use crate::decks::delete_cards;
+use crate::decks::delete_from_deck_table;
+use crate::decks::record_forecast_count;
+use crate::decks::rename_in_deck_table;
+use crate::decks::rename_plan;
+use crate::decks::renamed_decks_json;
+use crate::decks::reset_original_decks;
+use crate::decks::stats_from_counts;
+use crate::decks::validate_deck_name;
+use crate::ids::fresh_id;
+use crate::ids::fresh_model_id;
+use crate::ids::insert_model_tables;
+use crate::ids::models_in_tables;
+use crate::ids::models_json_installing;
+use crate::ids::placeholders;
+use crate::notes::delete_orphan_notes;
+use crate::notes::duplicate_exists;
+use crate::notes::normalize_note_text;
+use crate::options;
+use crate::queue;
+use crate::records;
+use crate::scheduling::clamped_retention;
+use crate::scheduling::next_position;
+use crate::scheduling::read_deck_steps;
+use crate::scheduling::set_next_position;
+use crate::scheduling::timing_config;
+use crate::schema;
+use crate::tags;
+use ranki_model::AddNoteOptions;
+use ranki_model::AnkiConfig;
+use ranki_model::AppliedReview;
+use ranki_model::ApplyReviewOptions;
+use ranki_model::Card;
+use ranki_model::DEFAULT_DECK_ID;
+use ranki_model::Deck;
+use ranki_model::DeckFsrsConfig;
+use ranki_model::DeckPreset;
+use ranki_model::DeckSettings;
+use ranki_model::DeckStats;
+use ranki_model::DeckSteps;
+use ranki_model::DeckTotals;
+use ranki_model::Id;
+use ranki_model::NewNote;
+use ranki_model::Note;
+use ranki_model::NoteModel;
+use ranki_model::RevLog;
+use ranki_model::ReviewDecision;
+use ranki_model::StockModelKind;
+use ranki_model::Store;
+use ranki_model::StoreError;
+use ranki_model::Timing;
+use ranki_model::UndoReviewContext;
+use rusqlite::Connection;
+use rusqlite::OpenFlags;
+use rusqlite::OptionalExtension;
+use rusqlite::TransactionBehavior;
+use rusqlite::params;
+use rusqlite::params_from_iter;
+use rusqlite::types::Value as SqlValue;
+use serde_json::Value as Json;
+use serde_json::json;
+use std::cell::Cell;
+use std::cell::OnceCell;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io;
+use std::path::Path;
+use std::str;
+
+impl Store for Collection {
+    fn decks(&self) -> Result<Vec<Deck>, StoreError> {
+        let decks = self.deck_list()?;
+        if decks.len() <= 1 {
+            return Ok(decks);
+        }
+        let Some(default) =
+            decks.iter().find(|deck| deck.id == DEFAULT_DECK_ID)
+        else {
+            return Ok(decks);
+        };
+        let child_prefix = format!("{}::", default.name);
+        if decks
+            .iter()
+            .any(|deck| deck.name.starts_with(&child_prefix))
+        {
+            return Ok(decks);
+        }
+        let occupied = self
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM cards WHERE did = ?1)",
+                [DEFAULT_DECK_ID],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(backend)?;
+        if occupied {
+            return Ok(decks);
+        }
+        Ok(decks
+            .into_iter()
+            .filter(|deck| deck.id != DEFAULT_DECK_ID)
+            .collect())
+    }
+
+    fn anki_config(&self) -> Result<AnkiConfig, StoreError> {
+        let rollover = timing_config(&self.conn)?.rollover.unwrap_or(4).min(23);
+        Ok(AnkiConfig { rollover })
+    }
+
+    fn set_rollover(&mut self, hour: u8) -> Result<(), StoreError> {
+        self.write_rollover(hour)
+    }
+
+    fn deck_presets(&self) -> Result<Vec<DeckPreset>, StoreError> {
+        self.presets()
+    }
+
+    fn deck_fsrs_config(
+        &self,
+        deck_id: Id,
+    ) -> Result<Option<DeckFsrsConfig>, StoreError> {
+        let decks = self.effective_decks()?;
+        let Some(deck) = decks.iter().find(|deck| deck.id == deck_id) else {
+            return Ok(None);
+        };
+        let Some(preset) = self.preset(deck.preset_id)? else {
+            return Ok(None);
+        };
+        Ok(Some(DeckFsrsConfig {
+            params: preset.fsrs_params().to_vec(),
+            maximum_interval: i32::try_from(preset.maximum_interval)
+                .unwrap_or(i32::MAX),
+        }))
+    }
+
+    #[expect(
+        clippy::explicit_auto_deref,
+        clippy::needless_borrow,
+        reason = "the borrowed receiver selects Collection's inherent write_preset"
+    )]
+    fn write_preset(&mut self, preset: &DeckPreset) -> Result<(), StoreError> {
+        (&*self).write_preset(preset)
+    }
+
+    fn create_deck(&mut self, name: &str) -> Result<Deck, StoreError> {
+        let requested = validate_deck_name(name)?;
+        let decks = self.deck_list()?;
+        if decks
+            .iter()
+            .any(|deck| deck.name.eq_ignore_ascii_case(requested))
+        {
+            return Err(invalid(format!("deck already exists: {requested}")));
+        }
+        let plan = deck_creation_plan(&decks, requested);
+        let col = records::read_col(&self.conn)?;
+        let stamp = col_stamp(&col)?;
+        let modern = uses_deck_table(&self.conn, &col)?;
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let mut next_id = fresh_id(&transaction, "notes")?;
+        let mut json_decks = if modern {
+            None
+        } else {
+            let value: Json = serde_json::from_str(&col.decks)
+                .map_err(|error| invalid(error.to_string()))?;
+            if !value.is_object() {
+                return Err(invalid("decks is not an object"));
+            }
+            Some(value)
+        };
+        let mut created = Vec::new();
+        for (deck_name, existing) in &plan {
+            if existing.is_some() {
+                continue;
+            }
+            let id = next_id;
+            next_id = next_id.saturating_add(1);
+            if modern {
+                transaction
+                    .execute(
+                        "INSERT INTO decks (id, name, mtime_secs, usn, common, kind) VALUES (?1, ?2, \
+                         ?3, ?4, ?5, ?6)",
+                        params![
+                            id,
+                            anki::encode_deck_name(deck_name),
+                            stamp.now_secs,
+                            stamp.usn,
+                            Vec::<u8>::new(),
+                            anki::normal_deck_kind(1),
+                        ],
+                    )
+                    .map_err(backend)?;
+            } else if let Some(object) =
+                json_decks.as_mut().and_then(Json::as_object_mut)
+            {
+                object.insert(
+                    id.to_string(),
+                    json!({"id": id, "name": deck_name, "usn": stamp.usn, "mod": stamp.now_secs, "conf": 1, "desc": "", "dyn": 0, "collapsed": false, "browserCollapsed": false, "lrnToday": [0, 0], "revToday": [0, 0], "newToday": [0, 0], "timeToday": [0, 0], "extendNew": 0, "extendRev": 0}),
+                );
+            }
+            created.push((id, deck_name.clone()));
+        }
+        let decks_json = if modern {
+            None
+        } else {
+            Some(
+                serde_json::to_string(&json_decks)
+                    .map_err(|error| invalid(error.to_string()))?,
+            )
+        };
+        write_col_metadata(&transaction, &stamp, decks_json.as_deref())?;
+        transaction.commit().map_err(backend)?;
+        let (id, name) = created.pop().ok_or_else(|| {
+            StoreError::InvalidData("deck hierarchy already exists".into())
+        })?;
+        Ok(Deck {
+            id,
+            name,
+            description: String::new(),
+        })
+    }
+
+    fn remove_deck(&mut self, id: Id) -> Result<(), StoreError> {
+        if id == DEFAULT_DECK_ID {
+            return Err(invalid("the Default deck cannot be removed"));
+        }
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let decks = deck_list_from(&transaction)?;
+        let Some(root) = decks.iter().find(|deck| deck.id == id) else {
+            return Err(StoreError::NotFound(format!("deck {id}")));
+        };
+        let subtree = deck_subtree_ids(&decks, &root.name);
+        let (card_ids, note_ids) = cards_in_decks(&transaction, &subtree)?;
+        delete_cards(&transaction, &card_ids)?;
+        let deleted_notes = delete_orphan_notes(&transaction, &note_ids)?;
+        reset_original_decks(&transaction, &subtree)?;
+
+        let col = records::read_col(&transaction)?;
+        let stamp = col_stamp(&col)?;
+        let modern = uses_deck_table(&transaction, &col)?;
+        let decks_json = if modern {
+            None
+        } else {
+            Some(decks_json_without(&col.decks, &subtree)?)
+        };
+        write_col_metadata(&transaction, &stamp, decks_json.as_deref())?;
+        if modern {
+            delete_from_deck_table(&transaction, &subtree)?;
+        }
+        let graves = Graves {
+            cards: card_ids,
+            notes: deleted_notes,
+            decks: subtree,
+        };
+        write_graves(&transaction, &stamp, &graves)?;
+        transaction.commit().map_err(backend)
+    }
+
+    fn rename_deck(&mut self, id: Id, name: &str) -> Result<Deck, StoreError> {
+        let new_name = validate_deck_name(name)?;
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let decks = deck_list_from(&transaction)?;
+        let changes = rename_plan(&decks, id, new_name)?;
+        let description = decks
+            .iter()
+            .find(|deck| deck.id == id)
+            .map_or(String::new(), |deck| deck.description.clone());
+        let col = records::read_col(&transaction)?;
+        let stamp = col_stamp(&col)?;
+        let modern = uses_deck_table(&transaction, &col)?;
+        let decks_json = if modern {
+            None
+        } else {
+            Some(renamed_decks_json(&col.decks, &changes, &stamp)?)
+        };
+        write_col_metadata(&transaction, &stamp, decks_json.as_deref())?;
+        if modern {
+            rename_in_deck_table(&transaction, &changes, &stamp)?;
+        }
+        transaction.commit().map_err(backend)?;
+        Ok(Deck {
+            id,
+            name: new_name.into(),
+            description,
+        })
+    }
+
+    fn models(&self) -> Result<Vec<NoteModel>, StoreError> {
+        self.model_list()
+    }
+
+    fn tags(&self) -> Result<Vec<String>, StoreError> {
+        let modified = col_mod(&self.conn)?;
+        let registry = tags::registry_names(&self.conn)?;
+        if self.tags_cache.borrow().as_ref().is_some_and(|cache| {
+            cache.modified == modified && cache.registry == registry
+        }) {
+            let borrowed = self.tags_cache.borrow();
+            let Some(cached) = borrowed.as_ref() else {
+                return Err(invalid("tags cache disappeared"));
+            };
+            return Ok(cached.tags.clone());
+        }
+        let tags = tags::all_from_registry(&self.conn, &registry)?;
+        let _ = self.tags_cache.borrow_mut().replace(TagsCache {
+            modified,
+            registry,
+            tags: tags.clone(),
+        });
+        Ok(tags)
+    }
+
+    fn ensure_model(
+        &mut self,
+        kind: StockModelKind,
+    ) -> Result<NoteModel, StoreError> {
+        self.install_model(kind)
+    }
+
+    fn find_cards(&self, query: &str) -> Result<Vec<Id>, StoreError> {
+        let search = self.search_query_timed(query)?;
+        let source = self.card_source(&search)?;
+        let sql = format!(
+            "SELECT c.id FROM {source} WHERE {} ORDER BY c.id",
+            search.clause
+        );
+        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let rows = statement
+            .query_map(params_from_iter(search.params), |row| {
+                row.get::<_, Id>(0)
+            })
+            .map_err(backend)?;
+        let mut ids = Vec::new();
+        for row in rows {
+            ids.push(row.map_err(backend)?);
+        }
+        Ok(ids)
+    }
+
+    fn browse_cards(
+        &self,
+        query: &str,
+    ) -> Result<Vec<ranki_model::BrowseCard>, StoreError> {
+        let search = self.search_query_timed(query)?;
+        let sql = format!(
+            "SELECT c.id, c.did, n.sfld FROM cards c JOIN notes n ON n.id = c.nid \
+             WHERE {} ORDER BY c.id",
+            search.clause
+        );
+        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let rows = statement
+            .query_map(params_from_iter(search.params), |row| {
+                Ok(ranki_model::BrowseCard {
+                    card_id: row.get(0)?,
+                    deck_id: row.get(1)?,
+                    // `sfld` has integer affinity, so a numeric-looking sort
+                    // field comes back as a number, not text.
+                    sort_field: records::text(row.get::<_, SqlValue>(2)?),
+                })
+            })
+            .map_err(backend)?;
+        let mut cards = Vec::new();
+        for row in rows {
+            cards.push(row.map_err(backend)?);
+        }
+        Ok(cards)
+    }
+
+    fn due_cards(
+        &self,
+        deck_id: Option<Id>,
+        limit: usize,
+        now_secs: i64,
+    ) -> Result<Vec<Card>, StoreError> {
+        let timing = self.timing(now_secs)?;
+        let real_today = self.timing(anki::now_secs()?)?.days_elapsed;
+        let (decks, presets) = self.queue_options()?;
+        queue::gather_due_cards(
+            &self.conn, deck_id, limit, now_secs, timing, real_today, &decks,
+            &presets,
+        )
+    }
+
+    fn card(&self, id: Id) -> Result<Option<Card>, StoreError> {
+        self.conn
+            .query_row(
+                "SELECT id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, \
+                 left, odue, odid, flags, data FROM cards WHERE id = ?1",
+                [id],
+                records::card_from_row,
+            )
+            .optional()
+            .map_err(backend)
+    }
+
+    fn note(&self, id: Id) -> Result<Option<ranki_model::Note>, StoreError> {
+        self.conn
+            .query_row(
+                "SELECT id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data FROM notes \
+                 WHERE id = ?1",
+                [id],
+                records::note_from_row,
+            )
+            .optional()
+            .map_err(backend)
+    }
+
+    fn add_note(&mut self, note: &NewNote) -> Result<Vec<Id>, StoreError> {
+        self.add_note_with_options(note, &AddNoteOptions::default())
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "note writes keep validation and card generation in one transaction"
+    )]
+    fn add_note_with_options(
+        &mut self,
+        note: &NewNote,
+        options: &AddNoteOptions,
+    ) -> Result<Vec<Id>, StoreError> {
+        let model = self
+            .model_list()?
+            .into_iter()
+            .find(|model| model.id == note.model_id)
+            .ok_or_else(|| {
+                StoreError::NotFound(format!("model {}", note.model_id))
+            })?;
+        if note.fields.is_empty() || note.fields.len() != model.fields.len() {
+            return Err(invalid("field count does not match model"));
+        }
+        if !self.deck_subtree(note.deck_id)?.contains(&note.deck_id) {
+            return Err(StoreError::NotFound(format!("deck {}", note.deck_id)));
+        }
+        let normalize_text = normalize_note_text(&self.conn)?;
+        let mut fields = note.fields.clone();
+        for field in &mut fields {
+            anki::normalize_field(field, normalize_text);
+        }
+        let first = fields.first().map_or("", String::as_str);
+        let checksum = anki::checksum_with(first, normalize_text);
+        let original_first = note.fields.first().map_or("", String::as_str);
+        let legacy_sum = anki::legacy_checksum(original_first);
+        let stripped_first = anki::strip_html_preserving_media_filenames_with(
+            first,
+            normalize_text,
+        );
+        let legacy_first = anki::legacy_field_text(original_first);
+        if stripped_first.trim().is_empty() {
+            return Err(invalid("empty question"));
+        }
+        let transaction = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(backend)?;
+        if !options.allow_duplicate
+            && duplicate_exists(
+                &transaction,
+                note.model_id,
+                checksum,
+                legacy_sum,
+                &stripped_first,
+                &legacy_first,
+                normalize_text,
+                &options.duplicate_scope,
+            )?
+        {
+            return Err(invalid("duplicate"));
+        }
+        let id = fresh_id(&transaction, "notes")?;
+        let guid = anki::guid(id)?;
+        let modified = anki::now_secs()?;
+        let sort_field = anki::sort_field_with(
+            &fields,
+            usize::from(model.sort_field_index),
+            normalize_text,
+        );
+        let usn = update_col(&transaction, false)?;
+        let tags = tags::canonify(&note.tags, &transaction, usn)?;
+        let next_position = next_position(&transaction)?;
+        let random_insert = options::effective_decks(&transaction)
+            .ok()
+            .into_iter()
+            .flatten()
+            .find(|deck| deck.id == note.deck_id)
+            .and_then(|deck| {
+                options::presets(&transaction)
+                    .ok()?
+                    .into_iter()
+                    .find(|preset| preset.id == deck.preset_id)
+            })
+            .is_some_and(|preset| preset.new_card_insert_order == 1);
+        transaction
+            .execute(
+                "INSERT INTO notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, '')",
+                params![
+                    id,
+                    guid,
+                    note.model_id,
+                    modified,
+                    usn,
+                    anki::encode_tags(&tags),
+                    anki::encode_fields(&fields),
+                    sort_field,
+                    anki::csum_value(checksum),
+                ],
+            )
+            .map_err(backend)?;
+        let ordinals = model.card_ordinals(&fields);
+        let mut cards: Vec<Id> = Vec::with_capacity(ordinals.len());
+        for (offset, ordinal) in ordinals.into_iter().enumerate() {
+            let card_id = fresh_id(&transaction, "cards")?;
+            let due = queue::new_card_position(
+                next_position,
+                i64::try_from(offset).unwrap_or_default(),
+                random_insert,
+            );
+            transaction
+                .execute(
+                    "INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, \
+                     reps, lapses, left, odue, odid, flags, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, \
+                     0, 0, ?7, 0, 0, 0, 0, 0, 0, 0, 0, ?8)",
+                    params![
+                        card_id,
+                        id,
+                        note.deck_id,
+                        ordinal,
+                        modified,
+                        usn,
+                        due,
+                        format!("{{\"pos\":{due}}}"),
+                    ],
+                )
+                .map_err(backend)?;
+            cards.push(card_id);
+        }
+        set_next_position(
+            &transaction,
+            next_position
+                .saturating_add(i64::try_from(cards.len()).unwrap_or_default()),
+        )?;
+        transaction.commit().map_err(backend)?;
+        Ok(cards)
+    }
+
+    fn update_note(
+        &mut self,
+        note: &Note,
+        deck_id: Id,
+    ) -> Result<(), StoreError> {
+        self.write_note(note, Some(deck_id), None)
+    }
+
+    fn remove_card(&mut self, id: Id) -> Result<(), StoreError> {
+        let Some(card) = self.card(id)? else {
+            return Err(StoreError::NotFound(format!("card {id}")));
+        };
+        let transaction = self.conn.transaction().map_err(backend)?;
+        delete_cards(&transaction, &[id])?;
+        let deleted_notes = delete_orphan_notes(&transaction, &[card.note_id])?;
+        let col = records::read_col(&transaction)?;
+        let stamp = col_stamp(&col)?;
+        write_col_metadata(&transaction, &stamp, None)?;
+        write_graves(
+            &transaction,
+            &stamp,
+            &Graves {
+                cards: vec![id],
+                notes: deleted_notes,
+                decks: Vec::new(),
+            },
+        )?;
+        transaction.commit().map_err(backend)
+    }
+
+    fn apply_review(
+        &mut self,
+        decision: &ReviewDecision,
+    ) -> Result<Id, StoreError> {
+        self.apply_review_with_leech(decision, false)
+            .map(|applied| applied.log_id)
+    }
+
+    fn apply_review_with_options(
+        &mut self,
+        decision: &ReviewDecision,
+        options: &ApplyReviewOptions,
+    ) -> Result<Id, StoreError> {
+        self.apply_review_with_leech(decision, options.leech_enabled)
+            .map(|applied| applied.log_id)
+    }
+
+    fn apply_review_with_effects(
+        &mut self,
+        decision: &ReviewDecision,
+        options: &ApplyReviewOptions,
+    ) -> Result<AppliedReview, StoreError> {
+        self.apply_review_with_leech(decision, options.leech_enabled)
+    }
+
+    fn update_card(
+        &mut self,
+        card: &Card,
+        now_secs: i64,
+    ) -> Result<(), StoreError> {
+        let transaction = self.conn.transaction().map_err(backend)?;
+        write_card(&transaction, card, now_secs)?;
+        transaction.commit().map_err(backend)
+    }
+
+    fn undo_review(
+        &mut self,
+        before: &Card,
+        revlog_id: Id,
+    ) -> Result<bool, StoreError> {
+        self.undo_review_impl(before, revlog_id, None, false)
+    }
+
+    fn undo_review_with_note(
+        &mut self,
+        before: &Card,
+        _before_note: Option<&Note>,
+        revlog_id: Id,
+    ) -> Result<bool, StoreError> {
+        self.undo_review_impl(before, revlog_id, None, false)
+    }
+
+    fn undo_review_with_context(
+        &mut self,
+        before: &Card,
+        revlog_id: Id,
+        context: &UndoReviewContext<'_>,
+    ) -> Result<bool, StoreError> {
+        self.undo_review_impl(
+            before,
+            revlog_id,
+            Some(context.answer_day),
+            context.leech_tag_added,
+        )
+    }
+
+    fn stats(
+        &self,
+        deck_id: Option<Id>,
+        now_secs: i64,
+    ) -> Result<DeckStats, StoreError> {
+        let filter = self.deck_filter(deck_id)?;
+        if filter.missing {
+            return Ok(DeckStats::default());
+        }
+        let today = i64::from(self.timing(now_secs)?.days_elapsed);
+        let learn_cutoff =
+            now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
+        let (deck_and, deck_where) = if filter.params.is_empty() {
+            (String::new(), String::new())
+        } else {
+            let list = placeholders(3, filter.params.len());
+            (
+                format!("AND {HOME_DECK_SQL} IN ({list})"),
+                format!("WHERE {HOME_DECK_SQL} IN ({list})"),
+            )
+        };
+        let sql = format!(
+            "SELECT \
+             (SELECT COUNT(*) FROM cards c WHERE c.queue = 0 {deck_and}), \
+             (SELECT COUNT(*) FROM cards c WHERE ((c.queue = 1 AND {TRUE_DUE_SQL} <= ?1) OR \
+              (c.queue = 3 AND {TRUE_DUE_SQL} <= ?2)) {deck_and}), \
+             (SELECT COUNT(*) FROM cards c WHERE c.queue = 2 AND {TRUE_DUE_SQL} <= ?2 {deck_and}), \
+             (SELECT COUNT(*) FROM cards c {deck_where})"
+        );
+        let mut parameters =
+            vec![SqlValue::Integer(learn_cutoff), SqlValue::Integer(today)];
+        parameters.extend(filter.params);
+        let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
+        let counts: (i64, i64, i64, i64) = statement
+            .query_row(params_from_iter(parameters), |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .map_err(backend)?;
+        Ok(stats_from_counts((
+            Some(counts.0),
+            Some(counts.1),
+            Some(counts.2),
+            counts.3,
+        )))
+    }
+
+    fn due_forecast(
+        &self,
+        days: usize,
+        now_secs: i64,
+    ) -> Result<Vec<usize>, StoreError> {
+        let mut counts = vec![0_usize; days];
+        if days == 0 {
+            return Ok(counts);
+        }
+        let timing = self.timing(now_secs)?;
+        let today = i64::from(timing.days_elapsed);
+        let last = i64::try_from(days)
+            .map_err(|_| invalid("forecast too long"))?
+            .saturating_sub(1);
+        let horizon = today
+            .checked_add(last)
+            .ok_or_else(|| invalid("forecast overflow"))?;
+        let learn_cutoff =
+            now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
+        let sql = format!(
+            "SELECT CASE WHEN c.queue IN (1, 4) OR {TRUE_DUE_SQL} < ?1 THEN ?1 ELSE {TRUE_DUE_SQL} END AS due_day, \
+             COUNT(*) FROM cards c WHERE (c.queue IN (1, 4) AND {TRUE_DUE_SQL} <= ?2) \
+             OR (c.queue IN (2, 3) AND {TRUE_DUE_SQL} <= ?3) GROUP BY due_day"
+        );
+        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let rows = statement
+            .query_map(params![today, learn_cutoff, horizon], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+            })
+            .map_err(backend)?;
+        for row in rows {
+            let (day, count) = row.map_err(backend)?;
+            let offset = usize::try_from(day.saturating_sub(today))
+                .unwrap_or(usize::MAX);
+            record_forecast_count(&mut counts, offset, count);
+        }
+        Ok(counts)
+    }
+
+    fn deck_stats(&self, now_secs: i64) -> Result<DeckTotals, StoreError> {
+        let decks = self.deck_list()?;
+        let today = i64::from(self.timing(now_secs)?.days_elapsed);
+        let learn_cutoff =
+            now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
+        let counts = deck_card_counts(&self.conn, today, learn_cutoff)?;
+        let ids_by_name = decks
+            .iter()
+            .map(|deck| (deck.name.as_str(), deck.id))
+            .collect::<HashMap<_, _>>();
+        let mut totals: HashMap<Id, DeckStats> = HashMap::new();
+        for deck in &decks {
+            let subdeck = counts.get(&deck.id).copied().unwrap_or_default();
+            let ids = deck_and_ancestor_ids(deck, &ids_by_name);
+            add_deck_totals(&mut totals, &ids, subdeck);
+        }
+        Ok(decks
+            .iter()
+            .map(|deck| {
+                (deck.id, totals.get(&deck.id).copied().unwrap_or_default())
+            })
+            .collect())
+    }
+    fn review_history(&self) -> Result<Vec<RevLog>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT id, cid, usn, ease, ivl, lastIvl, factor, time, type \
+                 FROM revlog ORDER BY cid, id",
+            )
+            .map_err(backend)?;
+        let rows = statement
+            .query_map([], records::revlog_from_row)
+            .map_err(backend)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(backend)
+    }
+
+    fn review_count_since(&self, cutoff_ms: i64) -> Result<u32, StoreError> {
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM revlog WHERE id > ?1",
+                [cutoff_ms],
+                |row| row.get(0),
+            )
+            .map_err(backend)?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
+    fn deck_steps(&self, deck_id: Id) -> Result<DeckSteps, StoreError> {
+        read_deck_steps(&self.conn, deck_id)
+    }
+
+    fn max_taken_secs(&self, deck_id: Id) -> Result<u32, StoreError> {
+        let decks = self.effective_decks()?;
+        let Some(preset_id) = decks
+            .iter()
+            .find(|deck| deck.id == deck_id)
+            .map(|deck| deck.preset_id)
+        else {
+            return Ok(60);
+        };
+        Ok(self
+            .preset(preset_id)?
+            .map_or(60, |preset| preset.max_taken_secs))
+    }
+
+    fn desired_retention(
+        &self,
+        deck_id: Id,
+    ) -> Result<Option<f32>, StoreError> {
+        let decks = self.effective_decks()?;
+        let Some(deck) = decks.iter().find(|deck| deck.id == deck_id) else {
+            return Ok(None);
+        };
+        let preset = self.preset(deck.preset_id)?;
+        let retention = deck
+            .overrides
+            .desired_retention
+            .or_else(|| preset.as_ref().map(|item| item.desired_retention))
+            .unwrap_or(0.9);
+        Ok(Some(clamped_retention(retention)))
+    }
+
+    fn deck_settings(
+        &self,
+        deck_id: Id,
+    ) -> Result<Option<DeckSettings>, StoreError> {
+        let decks = self.effective_decks()?;
+        let Some(deck) = decks.iter().find(|deck| deck.id == deck_id) else {
+            return Ok(None);
+        };
+        let Some(preset) = self.preset(deck.preset_id)? else {
+            return Ok(None);
+        };
+        Ok(Some(DeckSettings {
+            new_per_day: deck.overrides.new_limit.unwrap_or(preset.new_per_day),
+            reviews_per_day: deck
+                .overrides
+                .review_limit
+                .unwrap_or(preset.reviews_per_day),
+            learning_steps: preset.learning_steps.clone(),
+            relearning_steps: preset.relearning_steps.clone(),
+            desired_retention: clamped_retention(
+                deck.overrides
+                    .desired_retention
+                    .unwrap_or(preset.desired_retention),
+            ),
+        }))
+    }
+
+    fn write_deck_settings(
+        &mut self,
+        deck_id: Id,
+        settings: &DeckSettings,
+    ) -> Result<(), StoreError> {
+        let valid_retention = |value: f32| (0.7..=0.99).contains(&value);
+        let valid_steps = |steps: &[f32]| {
+            steps.iter().all(|step| {
+                step.is_finite()
+                    && *step > 0.
+                    && *step <= ranki_model::MAX_STEP_MINUTES
+            })
+        };
+        if !valid_retention(settings.desired_retention)
+            || settings.learning_steps.is_empty()
+            || settings.relearning_steps.is_empty()
+            || !valid_steps(&settings.learning_steps)
+            || !valid_steps(&settings.relearning_steps)
+            || settings.new_per_day > 9999
+            || settings.reviews_per_day > 9999
+        {
+            return Err(invalid("invalid deck settings"));
+        }
+        let decks = self.effective_decks()?;
+        let Some(mut deck) = decks.into_iter().find(|deck| deck.id == deck_id)
+        else {
+            return Err(StoreError::NotFound(format!("deck {deck_id}")));
+        };
+        self.ensure_private_preset(&mut deck)?;
+        let Some(mut preset) = self.preset(deck.preset_id)? else {
+            return Err(StoreError::NotFound(format!(
+                "preset {}",
+                deck.preset_id
+            )));
+        };
+        preset.new_per_day = settings.new_per_day;
+        preset.reviews_per_day = settings.reviews_per_day;
+        preset.learning_steps.clone_from(&settings.learning_steps);
+        preset
+            .relearning_steps
+            .clone_from(&settings.relearning_steps);
+        preset.desired_retention = settings.desired_retention;
+        deck.overrides.new_limit = Some(settings.new_per_day);
+        deck.overrides.review_limit = Some(settings.reviews_per_day);
+        deck.overrides.desired_retention = Some(settings.desired_retention);
+        self.write_preset(&preset)?;
+        self.write_deck(&deck)?;
+        Ok(())
+    }
+
+    fn last_review_secs(&self, card_id: Id) -> Result<Option<i64>, StoreError> {
+        self.conn
+            .query_row(
+                "SELECT MAX(id) FROM revlog WHERE cid = ?1 AND ease BETWEEN 1 AND 4 \
+                 AND (type != 3 OR factor != 0)",
+                [card_id],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .map(|stamp| stamp.map(|millis| millis.div_euclid(1_000)))
+            .map_err(backend)
+    }
+
+    fn collection_created(&self) -> Result<i64, StoreError> {
+        Self::collection_created(self)
+    }
+
+    fn timing(&self, now_secs: i64) -> Result<Timing, StoreError> {
+        Self::timing(self, now_secs)
+    }
+
+    fn learn_ahead_secs(&self) -> Result<i64, StoreError> {
+        Self::learn_ahead_secs(self)
+    }
+
+    fn collection_modified(&self) -> Result<i64, StoreError> {
+        Ok(read_stamps(&self.conn)?.modified)
+    }
+}
+
+impl Collection {
+    /// Creates a new Anki collection at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file already exists or SQLite cannot create
+    /// the schema and the default collection row.
+    pub fn create(path: &Path) -> Result<Self, StoreError> {
+        if path.exists() {
+            return Err(StoreError::InvalidData(format!(
+                "collection already exists: {}",
+                path.display()
+            )));
+        }
+        let mut conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+        )
+        .map_err(backend)?;
+        register_collations(&conn)?;
+        register_functions(&conn)?;
+        configure_connection(&conn)?;
+        let transaction = conn.transaction().map_err(backend)?;
+        for statement in schema::CREATE_STATEMENTS {
+            transaction.execute(statement, []).map_err(backend)?;
+        }
+        let now_secs = anki::now_secs()?;
+        let creation_offset = anki::local_minutes_west(now_secs)?;
+        let col = schema::default_col(
+            now_secs,
+            anki::now_ms()?,
+            Some(creation_offset),
+        );
+        let text = |key: &str| -> Result<String, StoreError> {
+            let value =
+                col.get(key).ok_or_else(|| invalid("missing col field"))?;
+            serde_json::to_string(value)
+                .map_err(|error| invalid(error.to_string()))
+        };
+        transaction
+            .execute(
+                "INSERT INTO col (id, crt, mod, scm, ver, dty, usn, ls, conf, models, decks, dconf, \
+                 tags) VALUES (1, ?1, ?2, ?3, ?4, 0, 0, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    col.get("crt").and_then(Json::as_i64).unwrap_or(now_secs),
+                    col.get("mod").and_then(Json::as_i64).unwrap_or_default(),
+                    col.get("scm").and_then(Json::as_i64).unwrap_or_default(),
+                    col.get("ver").and_then(Json::as_i64).unwrap_or_default(),
+                    col.get("ls").and_then(Json::as_i64).unwrap_or_default(),
+                    text("conf")?,
+                    text("models")?,
+                    text("decks")?,
+                    text("dconf")?,
+                    text("tags")?,
+                ],
+            )
+            .map_err(backend)?;
+        transaction.commit().map_err(backend)?;
+        Self::open(path)
+    }
+
+    /// Opens an existing collection for reading and writing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file is missing, locked, or has no `col`
+    /// table.
+    pub fn open(path: &Path) -> Result<Self, StoreError> {
+        let mut conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )
+        .map_err(backend)?;
+        register_collations(&conn)?;
+        register_functions(&conn)?;
+        configure_connection(&conn)?;
+        if !records::table_exists(&conn, "col")? {
+            return Err(invalid("not an Anki collection"));
+        }
+        let _ = upgrade_scheduler_v2(&mut conn)?;
+        ensure_due_indexes(&conn)?;
+        Ok(Self {
+            conn,
+            scratch: None,
+            path: path.to_path_buf(),
+            read_only: false,
+            created: OnceCell::new(),
+            timing_config: OnceCell::new(),
+            timing_now: Cell::new(None),
+            options_cache: RefCell::new(None),
+            preset_cache: RefCell::new(None),
+            tags_cache: RefCell::new(None),
+        })
+    }
+
+    /// Copies `path` and its WAL into a scratch directory and opens that copy
+    /// with `query_only` enabled. Unlike [`Collection::open`], this skips
+    /// journal setup and index creation on the original. The scheduler
+    /// migration runs on the copy, so reads interpret a legacy collection the
+    /// same way writes do without changing the original collection.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] naming `path` when the file is missing.
+    /// Other errors are returned when the copy or read-only connection cannot
+    /// be created, connection setup fails, or the file is not an Anki
+    /// collection. These errors do not necessarily name `path`.
+    pub fn open_read_only(path: &Path) -> Result<Self, StoreError> {
+        if !path.exists() {
+            return Err(StoreError::NotFound(format!(
+                "collection does not exist: {}",
+                path.display()
+            )));
+        }
+        let name = path.file_name().ok_or_else(|| {
+            invalid(format!("invalid collection path: {}", path.display()))
+        })?;
+        let copy = |source: &Path,
+                    destination: &Path|
+         -> Result<(), StoreError> {
+            let mut input = File::open(source).map_err(|error| {
+                backend(format!(
+                    "cannot read collection at {}: {error}",
+                    source.display()
+                ))
+            })?;
+            let mut output = File::create(destination).map_err(|error| {
+                backend(format!("cannot create scratch file: {error}"))
+            })?;
+            let _ = io::copy(&mut input, &mut output).map_err(|error| {
+                backend(format!(
+                    "cannot read collection at {}: {error}",
+                    source.display()
+                ))
+            })?;
+            Ok(())
+        };
+        let scratch = scratch_dir().map_err(|error| {
+            backend(format!("cannot create scratch directory: {error}"))
+        })?;
+        let scratch_path = scratch.path().join(name);
+        copy(path, &scratch_path)?;
+        let mut wal_name = name.to_os_string();
+        wal_name.push("-wal");
+        if path.with_file_name(&wal_name).is_file() {
+            copy(
+                &path.with_file_name(&wal_name),
+                &scratch.path().join(wal_name),
+            )?;
+        }
+        let mut conn = Connection::open_with_flags(
+            &scratch_path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )
+        .map_err(|error| {
+            backend(format!(
+                "cannot open collection at {}: {error}",
+                path.display()
+            ))
+        })?;
+        // Reads interpret scheduling exactly like writes do. The upgrade runs
+        // on the private copy, so the collection on disk keeps its rows.
+        let _ = upgrade_scheduler_v2(&mut conn)?;
+        conn.execute_batch("PRAGMA query_only = ON;")
+            .map_err(backend)?;
+        register_collations(&conn)?;
+        register_functions(&conn)?;
+        if !records::table_exists(&conn, "col")? {
+            return Err(invalid(format!(
+                "not an Anki collection: {}",
+                path.display()
+            )));
+        }
+        Ok(Self {
+            conn,
+            scratch: Some(scratch),
+            path: path.to_path_buf(),
+            read_only: true,
+            created: OnceCell::new(),
+            timing_config: OnceCell::new(),
+            timing_now: Cell::new(None),
+            options_cache: RefCell::new(None),
+            preset_cache: RefCell::new(None),
+            tags_cache: RefCell::new(None),
+        })
+    }
+
+    /// Returns the collection's file path.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Returns whether this collection was opened without write access.
+    pub const fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// Installs a stock note type and returns the stored model.
+    ///
+    /// The existing model is returned when the collection already has that
+    /// stock type. Schema-18 collections that keep note types in normalized
+    /// tables get rows there instead of `col.models`.
+    fn install_model(
+        &mut self,
+        kind: StockModelKind,
+    ) -> Result<NoteModel, StoreError> {
+        let existing = self.model_list()?;
+        if let Some(model) = existing
+            .iter()
+            .find(|model| StockModelKind::of(model) == Some(kind))
+        {
+            return Ok(model.clone());
+        }
+        let mut model = kind.definition();
+        model.id = fresh_model_id(&self.conn, &existing)?;
+        let col = records::read_col(&self.conn)?;
+        let stamp = col_stamp(&col)?;
+        let tables = models_in_tables(&self.conn, &col)?;
+        let models = if tables {
+            None
+        } else {
+            Some(models_json_installing(&col.models, &model)?)
+        };
+        let transaction = self.conn.transaction().map_err(backend)?;
+        if let Some(json) = models.as_deref() {
+            transaction
+                .execute(
+"UPDATE col SET mod = ?1, scm = ?2, models = ?3 WHERE id = 1",
+params![stamp.modified, stamp.scm, json],
+                )
+                .map_err(backend)?;
+        } else {
+            transaction
+                .execute(
+                    "UPDATE col SET mod = ?1, scm = ?2 WHERE id = 1",
+                    params![stamp.modified, stamp.scm],
+                )
+                .map_err(backend)?;
+            insert_model_tables(&transaction, &model, &stamp)?;
+        }
+        transaction.commit().map_err(backend)?;
+        Ok(model)
+    }
+
+    /// Returns the collection creation time in Unix seconds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database cannot be read.
+    pub fn collection_created(&self) -> Result<i64, StoreError> {
+        if let Some(created) = self.created.get() {
+            return Ok(*created);
+        }
+        let created = self
+            .conn
+            .query_row("SELECT crt FROM col WHERE id = 1", [], |row| row.get(0))
+            .map_err(backend)?;
+        let _ = self.created.set(created);
+        Ok(created)
+    }
+
+    pub(crate) fn model_list(&self) -> Result<Vec<NoteModel>, StoreError> {
+        let col = records::read_col(&self.conn)?;
+        if models_in_tables(&self.conn, &col)? {
+            return records::models_from_tables(&self.conn);
+        }
+        records::models_from_json(&col.models)
+    }
+
+    /// Checkpoints the write-ahead log, if the collection uses one.
+    /// Read-only collections have nothing to checkpoint.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when SQLite cannot report or checkpoint the journal.
+    pub fn checkpoint(&self) -> Result<(), StoreError> {
+        if self.read_only {
+            return Ok(());
+        }
+        let mode: String = self
+            .conn
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .map_err(backend)?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return Ok(());
+        }
+        let busy: i64 = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+            .map_err(backend)?;
+        if busy != 0 {
+            return Err(invalid("checkpoint blocked by another writer"));
+        }
+        Ok(())
+    }
+
+    /// Checkpoints and closes the collection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the checkpoint or the SQLite close fails.
+    pub fn close(self) -> Result<(), StoreError> {
+        self.checkpoint()?;
+        let Self { conn, scratch, .. } = self;
+        let result = conn.close().map_err(|(_, error)| backend(error));
+        drop(scratch);
+        result
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn scratch_dir() -> io::Result<tempfile::TempDir> {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
+
+    tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()
+}
+
+#[cfg(not(unix))]
+pub(crate) fn scratch_dir() -> io::Result<tempfile::TempDir> {
+    tempfile::Builder::new().tempdir()
+}
