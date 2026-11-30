@@ -451,6 +451,28 @@ mod tests {
     }
 
     #[test]
+    fn cloze_wrapped_math_round_trips() {
+        let stored = vec![String::from("{{c1::\\(x\\)}}")];
+        let loaded = to_editor(MathSyntax::Typst, &stored);
+        assert_eq!(
+            loaded.first().map(|field| field.editor.as_str()),
+            Some("{{c1::$x$}}")
+        );
+        assert_eq!(to_storage(MathSyntax::Typst, &stored, &loaded), Ok(stored));
+    }
+
+    #[test]
+    fn a_dollar_in_prose_makes_typst_fall_back_to_latex() {
+        let stored = vec![String::from("costs $5 and \\(x\\)")];
+        let loaded = to_editor(MathSyntax::Typst, &stored);
+        assert_eq!(
+            loaded.first().map(|field| field.editor.as_str()),
+            Some("costs $5 and \\(x\\)")
+        );
+        assert_eq!(to_storage(MathSyntax::Typst, &stored, &loaded), Ok(stored));
+    }
+
+    #[test]
     fn errors_name_the_field_that_failed() {
         let fields = vec![String::from("$x$"), String::from("$y")];
         let errors =
