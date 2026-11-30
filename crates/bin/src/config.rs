@@ -226,10 +226,13 @@ mod tests {
 
     #[cfg(feature = "desktop")]
     use super::UiState;
+    use ranki_model::{MathSyntax, ThemeChoice};
+
     use super::{
         Config, DataPaths, Settings, apply_study_settings, apply_ui_settings,
         config_path, data_dir_path, resolve_settings,
     };
+    use ranki_model::config::parse as parse_config;
     use crate::Cli;
 
     fn cli(args: &[&str]) -> Cli {
@@ -438,16 +441,16 @@ mod tests {
     fn ui_settings_are_written_into_config() {
         let mut config = Config::default();
         let settings = Settings {
-            theme: ranki_model::ThemeChoice::Light,
+            theme: ThemeChoice::Light,
             reduce_motion: Some(false),
-            math_syntax: ranki_model::MathSyntax::Typst,
+            math_syntax: MathSyntax::Typst,
             ..Settings::default()
         };
 
         assert!(apply_ui_settings(&mut config, &settings));
-        assert_eq!(config.ui.theme, ranki_model::ThemeChoice::Light);
+        assert_eq!(config.ui.theme, ThemeChoice::Light);
         assert_eq!(config.ui.reduce_motion, Some(false));
-        assert_eq!(config.ui.math_syntax, ranki_model::MathSyntax::Typst);
+        assert_eq!(config.ui.math_syntax, MathSyntax::Typst);
         assert!(!apply_ui_settings(&mut config, &settings));
     }
 
@@ -455,14 +458,14 @@ mod tests {
     fn saved_config_keeps_the_math_syntax_after_a_reload() {
         let mut config = Config::default();
         let settings = Settings {
-            math_syntax: ranki_model::MathSyntax::Typst,
+            math_syntax: MathSyntax::Typst,
             ..Settings::default()
         };
         assert!(apply_ui_settings(&mut config, &settings));
         let text = toml::to_string(&config).expect("serialize config");
         assert_eq!(
-            ranki_model::config::parse(&text).ui.math_syntax,
-            ranki_model::MathSyntax::Typst
+            parse_config(&text).ui.math_syntax,
+            MathSyntax::Typst
         );
     }
 }
