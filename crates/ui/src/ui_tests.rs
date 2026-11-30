@@ -2104,6 +2104,70 @@ fn browse_preview_keeps_wide_math_inside_its_line() -> Result<(), String> {
     Ok(())
 }
 
+/// Whether no drawn element sits below `path`.
+fn is_leaf(path: &str, drawn: &[ElementInfo]) -> bool {
+    let prefix = format!("{path}/");
+    !drawn.iter().any(|other| other.path.starts_with(&prefix))
+}
+
+/// The add-card preview draws the body a card draws, so its math is typeset
+/// and a long equation shrinks instead of running out of the panel it is in.
+#[test]
+fn add_preview_typesets_math_inside_its_panel() -> Result<(), String> {
+    for viewport in [(1280.0, 800.0), (390.0, 844.0), (320.0, 640.0)] {
+        let mut f = seed(1, no_save())?;
+        app::setup(&mut f.rt.state, Arc::new(|| {}));
+        let mut rt = runtime_at(f.rt.state, viewport);
+        rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+        rt.frame(STEP);
+        text(&mut rt, r"\[f(-x) = -2(-x)^3 + (-x) - 1 = 2x^3 + x - 1\]");
+        rt.frame(STEP);
+
+        let panel = by_key(&rt, "add-preview");
+        let prefix = format!("{}/", panel.path);
+        let drawn = rt
+            .elements()
+            .into_iter()
+            .filter(|element| !element.exiting)
+            .filter(|element| {
+                element.path == panel.path || element.path.starts_with(&prefix)
+            })
+            .collect::<Vec<_>>();
+        let math = drawn
+            .iter()
+            .filter(|element| is_leaf(&element.path, &drawn))
+            .filter(|element| element.text.is_none() && element.rect[3] > 4.0)
+            .max_by(|a, b| a.rect[2].total_cmp(&b.rect[2]))
+            .ok_or("the add preview draws no typeset math")?;
+        let (line_path, _) = math
+            .path
+            .rsplit_once('/')
+            .ok_or("the typeset math has no line")?;
+        let line = drawn
+            .iter()
+            .find(|element| element.path == line_path)
+            .ok_or("the typeset math's line is not drawn")?;
+        let right = math.rect[0] + math.rect[2];
+        let limit = line.rect[0] + line.rect[2];
+        assert!(
+            right <= limit + 0.5,
+            "{:?}: the equation runs {} pt past its line: right {right}, \
+             limit {limit}",
+            viewport,
+            right - limit
+        );
+        assert!(
+            drawn.iter().all(|element| element
+                .text
+                .as_deref()
+                .is_none_or(|text| !text.contains('^'))),
+            "{viewport:?}: the add preview draws math source glyphs instead \
+             of the expression"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn browse_header_stacks_and_table_fills_mobile_width() -> Result<(), String> {
     let f = seed(2, no_save())?;

@@ -306,13 +306,13 @@ impl State {
                     .gap(s::PAGE_GAP)
                     .items_start()
                     .child(editor.w(content_width - s::PREVIEW_W - s::PAGE_GAP))
-                    .child(preview_panel(state, colors).w(s::PREVIEW_W))
+                    .child(preview_panel(state, colors, s::PREVIEW_W))
             } else {
                 col()
                     .w_full()
                     .gap(s::PAGE_GAP)
                     .child(editor.w_full())
-                    .child(preview_panel(state, colors).w_full())
+                    .child(preview_panel(state, colors, content_width))
             };
             page = page.child(body);
         }
