@@ -83,6 +83,16 @@ jobs:
             current="$(printf '%s\n%s\n' "$tag_version" "$manifest_version" | sort -V | tail -n1)"
           fi
           IFS=. read -r major minor patch <<< "$current"
+          # The APK versionCode carries minor and patch in three digits each, so a
+          # larger part breaks the ordering a release relies on. Both the version
+          # being released and the one it was bumped from have to fit.
+          orderable() {
+            if (( $2 >= 1000 || $3 >= 1000 )); then
+              echo "$1 has a minor or patch part of 1000 or more, which the APK versionCode cannot order" >&2
+              exit 1
+            fi
+          }
+          orderable "$current" "$minor" "$patch"
           case "$BUMP" in
             major) major=$((major + 1)); minor=0; patch=0 ;;
             minor) minor=$((minor + 1)); patch=0 ;;
@@ -90,12 +100,7 @@ jobs:
             *) echo "unknown bump: $BUMP" >&2; exit 1 ;;
           esac
           next="$major.$minor.$patch"
-          # The APK versionCode carries minor and patch in three digits each, so
-          # a larger part would break the ordering a release relies on.
-          if (( minor >= 1000 || patch >= 1000 )); then
-            echo "version $next has a minor or patch part of 1000 or more, which the APK versionCode cannot order; pick a larger bump" >&2
-            exit 1
-          fi
+          orderable "$next" "$minor" "$patch"
           if git rev-parse --quiet --verify "refs/tags/v$next" > /dev/null; then
             echo "tag v$next already exists" >&2
             exit 1
