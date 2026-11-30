@@ -32,6 +32,7 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         | UiAction::Undo
         | UiAction::StudyAgain
         | UiAction::EndSession
+        | UiAction::EditCard
         | UiAction::NextDeck => review::handle(state, action, tx),
         UiAction::CreateDeck | UiAction::FocusDeckSearch => {
             decks::handle(state, action, tx);

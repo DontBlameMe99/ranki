@@ -88,6 +88,7 @@ fn action_for_key(state: &State, event: &KeyEvent) -> Option<UiAction> {
                 ('r', _) if state.view == View::Review => UiAction::Retry,
                 ('s', _) if state.view == View::Review => UiAction::StudyAgain,
                 ('n', _) if state.view == View::Review => UiAction::NextDeck,
+                ('e', _) if state.view == View::Review => UiAction::EditCard,
                 ('d', _) if state.view != View::AddCard => UiAction::OpenDecks,
                 ('b', _) if state.view != View::AddCard => UiAction::OpenBrowse,
                 ('a', _) if state.view != View::AddCard => UiAction::OpenAdd,

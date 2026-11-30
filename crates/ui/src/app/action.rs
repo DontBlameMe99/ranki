@@ -18,6 +18,7 @@ pub enum UiAction {
     OpenStatistics,
     OpenBrowse,
     OpenAdd,
+    EditCard,
     OpenSettings,
     SetTheme(crate::ThemeChoice),
     SetReduceMotion(Option<bool>),

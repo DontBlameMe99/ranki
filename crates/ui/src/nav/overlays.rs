@@ -198,7 +198,7 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     layer.push(components::modal_layer("help-layer", scrim, panel));
 }
 
-const HELP_ROWS: [(&str, &str); 16] = [
+const HELP_ROWS: [(&str, &str); 17] = [
     ("Space", "Reveal / Good"),
     ("1 - 4", "Grade card"),
     ("Ctrl Z", "Undo last grade"),
@@ -210,6 +210,7 @@ const HELP_ROWS: [(&str, &str); 16] = [
     ("N", "Next deck"),
     ("F5", "Reload collection"),
     ("A / D", "Add card / Decks"),
+    ("E", "Edit card"),
     ("T", "Statistics"),
     ("Ctrl/Cmd Enter", "Save note"),
     ("Tab", "Next control"),
