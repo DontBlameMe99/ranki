@@ -1,0 +1,306 @@
+{
+  "description": "Immutable AnkiWeb fixtures for the nightly Anki parity watchdog.",
+  "fixtures": [
+    {
+      "category": "anatomy",
+      "file": "591426782.apkg",
+      "id": 591426782,
+      "license": "CC BY-NC-SA 4.0 (images from OpenStax Anatomy and Physiology 2e)",
+      "license_explicit": true,
+      "sha256": "f91b6fb42230e68268bf2fac25913618d0cfa1dcea9e0f567276db8a139efecf",
+      "source_url": "https://ankiweb.net/shared/info/591426782",
+      "title": "Anatomy on the Go: Visual Anatomy Review Decks"
+    },
+    {
+      "category": "arabic",
+      "file": "210633370.apkg",
+      "id": 210633370,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "3862fe5054ba40d7606f21d376f628a9ccdccd747603f1ae43b1d0cb1cc27ea0",
+      "source_url": "https://ankiweb.net/shared/info/210633370",
+      "title": "Arabic - English Vocabulary"
+    },
+    {
+      "category": "art",
+      "file": "630255785.apkg",
+      "id": 630255785,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "975864288013cd20e0ab3eb3f7eb470877b7e2ca8629cd7b60a33fc44a55e1d7",
+      "source_url": "https://ankiweb.net/shared/info/630255785",
+      "title": "Art History & Culture Vocabulary"
+    },
+    {
+      "category": "astronomy",
+      "file": "1911754661.apkg",
+      "id": 1911754661,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "d2b4b9e39fb35dbd164c6971663920b69c3bfc94b77bad517b455a68fbf8dd31",
+      "source_url": "https://ankiweb.net/shared/info/1911754661",
+      "title": "Astronomy"
+    },
+    {
+      "category": "biology",
+      "file": "603753050.apkg",
+      "id": 603753050,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "a645df1a3d4f6bf4a33bfb5a9502996298c2f57d87c842e20f058a8e7c8e9dc5",
+      "source_url": "https://ankiweb.net/shared/info/603753050",
+      "title": "AP Biology Complete Deck"
+    },
+    {
+      "category": "chemistry",
+      "file": "1082059014.apkg",
+      "id": 1082059014,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "f28091f45ce918b1c03c2f1cfb54a827374534614ef11475bc0c910839d1286d",
+      "source_url": "https://ankiweb.net/shared/info/1082059014",
+      "title": "AP Chemistry: all 9 units, in the CED's order"
+    },
+    {
+      "category": "chinese",
+      "file": "901712094.apkg",
+      "id": 901712094,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "276c3d5970e02842e0a285fe46dee787a80a0884429198d9af69a9919e5df4e4",
+      "source_url": "https://ankiweb.net/shared/info/901712094",
+      "title": "HSK 1~3\uae09 600\ub2e8\uc5b4 TTS"
+    },
+    {
+      "category": "computer science",
+      "file": "30407963.apkg",
+      "id": 30407963,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "27c5a66b04680197468a013770ae9081acb0c348db98e38b0c2f0163bbcca90c",
+      "source_url": "https://ankiweb.net/shared/info/30407963",
+      "title": "a meta deck for programming and computer science"
+    },
+    {
+      "category": "economics",
+      "file": "1914016344.apkg",
+      "id": 1914016344,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "f328729cdd950213f963d8209a634977bb23fcbb1416950e965f1da612c1c0cf",
+      "source_url": "https://ankiweb.net/shared/info/1914016344",
+      "title": "Microeconomics"
+    },
+    {
+      "category": "english",
+      "file": "609707160.apkg",
+      "id": 609707160,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "50f89cf071ee21790463fbd6c96164ac97b1b68ab98a1cbb67037abf87427dd8",
+      "source_url": "https://ankiweb.net/shared/info/609707160",
+      "title": "LexiDeck \u2014 50 English Words | Random Vocabulary Sample"
+    },
+    {
+      "category": "flags",
+      "file": "3109551834.apkg",
+      "id": 3109551834,
+      "license": "Wikipedia text CC BY-SA 3.0",
+      "license_explicit": false,
+      "sha256": "5c7b8a8009fd10ba79b9b139bf29eac3189fb2da59c592b8c4d40f5099ae5b8b",
+      "source_url": "https://ankiweb.net/shared/info/3109551834",
+      "title": "WorldFlags"
+    },
+    {
+      "category": "french",
+      "file": "293367340.apkg",
+      "id": 293367340,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "37b3042809621104e274d022b0062803a26fdf28b0da13a96ecf686080a3e410",
+      "source_url": "https://ankiweb.net/shared/info/293367340",
+      "title": "A Frequency Dictionary of French (Complete)"
+    },
+    {
+      "category": "geography",
+      "file": "471314658.apkg",
+      "id": 471314658,
+      "license": "CC0-1.0",
+      "license_explicit": true,
+      "sha256": "b907c8b31378d6d33186cc4f226408466861b9ab2aedfb6e2821e6e3ce769e2c",
+      "source_url": "https://ankiweb.net/shared/info/471314658",
+      "title": "Physical Geography v1.4"
+    },
+    {
+      "category": "geology",
+      "file": "109578518.apkg",
+      "id": 109578518,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "287ab5e26a35fde09114401e6bac5c390ccc56460f8747b2716e4964ca9b9592",
+      "source_url": "https://ankiweb.net/shared/info/109578518",
+      "title": "Geologic Periods"
+    },
+    {
+      "category": "german",
+      "file": "679805503.apkg",
+      "id": 679805503,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "a95cc82a995b3d04134c823eda777213ff3b0becfe5a352c81e11abc2364cdcc",
+      "source_url": "https://ankiweb.net/shared/info/679805503",
+      "title": "Everyday German A1 to B2, with Audio | Eidetic"
+    },
+    {
+      "category": "hebrew",
+      "file": "1215940851.apkg",
+      "id": 1215940851,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "88d23f2031cd3108db6d5c4dc732c3becbb14580d2eca299889c3a2eb9504b4f",
+      "source_url": "https://ankiweb.net/shared/info/1215940851",
+      "title": "Modern Hebrew - 1500 Most Frequent Words with Native Audio"
+    },
+    {
+      "category": "history",
+      "file": "1062642314.apkg",
+      "id": 1062642314,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "3141b353d0e024143e85c2957b475da4d7e0716086ca5ce5b9ee4c34760e336c",
+      "source_url": "https://ankiweb.net/shared/info/1062642314",
+      "title": "AP US History"
+    },
+    {
+      "category": "japanese",
+      "file": "798002504.apkg",
+      "id": 798002504,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "7cfe6eea95b6262ccbfdd7dc7d5c09e8eed1535ec7ee73fbb02aa7876019f612",
+      "source_url": "https://ankiweb.net/shared/info/798002504",
+      "title": "All in One Kanji Deck (JLPT N5 to N1)"
+    },
+    {
+      "category": "korean",
+      "file": "1797175474.apkg",
+      "id": 1797175474,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "559be10c1c114d3ed5058e553a88a31196204c639873760cea7c5979702b0df9",
+      "source_url": "https://ankiweb.net/shared/info/1797175474",
+      "title": "Sejong University - korean language course"
+    },
+    {
+      "category": "law",
+      "file": "192170739.apkg",
+      "id": 192170739,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "9ba2ee5f850e193cfdeeb38e5d3a1a1e12b3d29dc9e4d90b3092a3f93e9091f7",
+      "source_url": "https://ankiweb.net/shared/info/192170739",
+      "title": "Introduction to Law"
+    },
+    {
+      "category": "math",
+      "file": "60432226.apkg",
+      "id": 60432226,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "f1f95baef2979b3f95c3852253b3a4645a75078beee6043d47e1dfddf234cc86",
+      "source_url": "https://ankiweb.net/shared/info/60432226",
+      "title": "BMAT - Chemistry, Biology, Physics & Maths Knowledge"
+    },
+    {
+      "category": "medicine",
+      "file": "1021736586.apkg",
+      "id": 1021736586,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "74386e43cd33361c036856ee5065a79f2dd5e0ad547911d22fa4d1d6c800393c",
+      "source_url": "https://ankiweb.net/shared/info/1021736586",
+      "title": "The 528 Academy MCAT Mastery Deck"
+    },
+    {
+      "category": "music",
+      "file": "1529463835.apkg",
+      "id": 1529463835,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "c5f7211e62d781be1c88c8d2a9bc6ce8b6374844b13e0f4e09037598a5cc436b",
+      "source_url": "https://ankiweb.net/shared/info/1529463835",
+      "title": "MUSIC THEORY | 5 Decks"
+    },
+    {
+      "category": "pathology",
+      "file": "367090119.apkg",
+      "id": 367090119,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "445b7169cd0c7d8cbc6b60f38f67fb1bbe5426506fd97b4447f2d11ebc553f76",
+      "source_url": "https://ankiweb.net/shared/info/367090119",
+      "title": "Histopathology by Jachie"
+    },
+    {
+      "category": "philosophy",
+      "file": "428730627.apkg",
+      "id": 428730627,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "105c79fe940ec73a334e005f628b7cda16d2570af69d61aa000b586819167506",
+      "source_url": "https://ankiweb.net/shared/info/428730627",
+      "title": "Rationality: From AI to Zombies"
+    },
+    {
+      "category": "physics",
+      "file": "969831781.apkg",
+      "id": 969831781,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "52bca485d23bf33c7d7cf8f6290ae68ae3d02fcc42cdd7070d8dd8344ac2e4c7",
+      "source_url": "https://ankiweb.net/shared/info/969831781",
+      "title": "Undergraduate Physics (1st year)"
+    },
+    {
+      "category": "psychology",
+      "file": "1556946801.apkg",
+      "id": 1556946801,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "9c7a67403f14c700cef833169bb8ad284fbe5c64824cbfe9e7eaf385ef0c206a",
+      "source_url": "https://ankiweb.net/shared/info/1556946801",
+      "title": "AP Psychology: all 5 units, in the CED's order"
+    },
+    {
+      "category": "religion",
+      "file": "1811927487.apkg",
+      "id": 1811927487,
+      "license": "Wikipedia/Wikimedia text CC BY-SA 3.0",
+      "license_explicit": false,
+      "sha256": "0612897771e21e5511721f3ef43b9f1ab70c201d840bb1de91c7bec9a19eb0ec",
+      "source_url": "https://ankiweb.net/shared/info/1811927487",
+      "title": "\ud83c\udf52 World Religions"
+    },
+    {
+      "category": "russian",
+      "file": "682847070.apkg",
+      "id": 682847070,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "026abd164dce891df3d1091f569b7c2331a93fab179ca62d8b61b86a14658a3a",
+      "source_url": "https://ankiweb.net/shared/info/682847070",
+      "title": "\ud83c\uddf7\ud83c\uddfa The Ultimate Russian Deck: Languages on Fire\ud83d\udd25[Trial]"
+    },
+    {
+      "category": "spanish",
+      "file": "1711857842.apkg",
+      "id": 1711857842,
+      "license": "AnkiWeb default: personal use; uploader did not state redistribution terms",
+      "license_explicit": false,
+      "sha256": "0f3d5fabee6738320a67eb4f94e305afed56c151d62211e70e4dc2638523fc92",
+      "source_url": "https://ankiweb.net/shared/info/1711857842",
+      "title": "European Spanish A0/A1 Anki Deck + Images/Audio/Explanations"
+    }
+  ],
+  "schema": 1
+}

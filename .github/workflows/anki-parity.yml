@@ -1,0 +1,351 @@
+name: Anki parity
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Validate issue payloads without applying them
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: anki-parity-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Resolve parity plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      anki_version: ${{ steps.plan.outputs.anki_version }}
+      ranki_sha: ${{ steps.plan.outputs.ranki_sha }}
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - name: Resolve plan
+        id: plan
+        run: |
+          set -euo pipefail
+          run_date="$(date -u +%F)"
+          mkdir -p anki-parity/plan
+          python3 .github/scripts/anki_parity.py plan \
+            --date "$run_date" \
+            --fixtures .github/anki-parity/fixtures \
+            --out anki-parity/plan/plan.json
+
+          plan=anki-parity/plan/plan.json
+          anki_version="$(jq -r '.anki_version // .anki.version // empty' "$plan")"
+          if [ -z "$anki_version" ]; then
+            echo 'The plan does not record an Anki version.' >&2
+            exit 1
+          fi
+
+          ranki_sha="$(jq -r '.ranki_sha // .ranki.sha // empty' "$plan")"
+          if [ -z "$ranki_sha" ]; then
+            ranki_sha="$(git rev-parse HEAD)"
+          fi
+
+          shards="$(jq -c '
+            [.shards[] |
+             {stage: (.stage // .name), deck: (.deck // .deck_id // .id)} |
+             select((.stage != null) and (.deck != null))]
+          ' "$plan")"
+          if [ "$shards" = '[]' ]; then
+            echo 'The plan produced no shards.' >&2
+            exit 1
+          fi
+
+          {
+            echo "date=$run_date"
+            echo "anki_version=$anki_version"
+            echo "ranki_sha=$ranki_sha"
+            echo "shards=$shards"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anki-parity-plan
+          path: anki-parity/plan/plan.json
+          retention-days: 1
+
+  build:
+    name: Build Ranki
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check planned commit
+        env:
+          EXPECTED_SHA: ${{ needs.plan.outputs.ranki_sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "Expected $EXPECTED_SHA but checked out $actual." >&2
+            exit 1
+          fi
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Build binary
+        run: |
+          set -euo pipefail
+          nix develop --command cargo build --release -p ranki \
+            --no-default-features --features cli
+          mkdir -p anki-parity/build
+          cp target/release/ranki anki-parity/build/ranki
+          chmod +x anki-parity/build/ranki
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anki-parity-build
+          path: anki-parity/build/ranki
+          retention-days: 1
+
+  stage:
+    name: ${{ matrix.shard.stage }} / ${{ matrix.shard.deck }}
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: anki-parity-plan
+          path: anki-parity/plan
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: anki-parity-build
+          path: anki-parity/build
+
+      - name: Make Ranki executable
+        run: chmod +x anki-parity/build/ranki
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Install Anki and libfaketime
+        env:
+          ANKI_VERSION: ${{ needs.plan.outputs.anki_version }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libfaketime
+          python3 -m venv "$RUNNER_TEMP/anki-venv"
+          "$RUNNER_TEMP/anki-venv/bin/python" -m pip install \
+            --only-binary=:all: "anki==$ANKI_VERSION"
+          echo "$RUNNER_TEMP/anki-venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$RUNNER_TEMP/anki-venv" >> "$GITHUB_ENV"
+
+      - name: Run stage
+        env:
+          STAGE: ${{ matrix.shard.stage }}
+          DECK: ${{ matrix.shard.deck }}
+          FAKETIME_LIB: /usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          report="$GITHUB_WORKSPACE/anki-parity/${STAGE}-${DECK}.json"
+          nix develop --command \
+            "$RUNNER_TEMP/anki-venv/bin/python" .github/scripts/anki_parity.py stage \
+            --plan anki-parity/plan/plan.json \
+            --stage "$STAGE" \
+            --deck "$DECK" \
+            --ranki-bin "$GITHUB_WORKSPACE/anki-parity/build/ranki" \
+            --out "$report"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: anki-parity-report-${{ matrix.shard.stage }}-${{ matrix.shard.deck }}
+          path: anki-parity/${{ matrix.shard.stage }}-${{ matrix.shard.deck }}.json
+          retention-days: 7
+          if-no-files-found: error
+
+  aggregate:
+    name: Aggregate parity results
+    needs: [plan, stage]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      # Only the default-branch harness runs here, with the token that writes
+      # issues. Reports arrive as data from the read-only stage jobs.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Prepare directories
+        run: mkdir -p anki-parity/reports anki-parity/final anki-parity/previous/final/issues
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: anki-parity-plan
+          path: anki-parity/plan
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: anki-parity-report-*
+          path: anki-parity/reports
+          merge-multiple: true
+
+      - name: Find previous successful run
+        id: previous
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          candidates="$(
+            gh api --paginate --slurp \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/anki-parity.yml/runs?status=completed&per_page=100" \
+              --jq '[.[] | .workflow_runs[] | select(.id != (env.GITHUB_RUN_ID | tonumber)) | .id] | .[0:20][]' \
+              || true
+          )"
+          previous_run=""
+          for run_id in $candidates; do
+            if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts?per_page=100" \
+              --jq '[.artifacts[] | select(.name == "anki-parity" and (.expired | not))] | length > 0' 2>/dev/null \
+              | grep -q true; then
+              previous_run="$run_id"
+              break
+            fi
+          done
+          echo "run_id=$previous_run" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        if: steps.previous.outputs.run_id != ''
+        continue-on-error: true
+        with:
+          name: anki-parity
+          path: anki-parity/previous
+          run-id: ${{ steps.previous.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check the harness
+        run: python3 -m unittest discover -s .github/scripts -p 'anki_parity_test.py'
+
+      - name: Aggregate reports
+        id: report
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/anki_parity.py report \
+            --plan anki-parity/plan/plan.json \
+            --reports anki-parity/reports \
+            --out anki-parity/final/summary.json \
+            --issues-dir anki-parity/final/issues \
+            --previous anki-parity/previous/final/issues \
+            --summary-md anki-parity/final/summary.md
+
+      - name: Update issues
+        id: issues
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = 'true' ]; then
+            mode=--dry-run
+          else
+            mode=--apply
+          fi
+          python3 .github/scripts/anki_parity.py issues \
+            --payloads anki-parity/final/issues "$mode"
+
+      - uses: actions/upload-artifact@v4
+        id: upload
+        if: always()
+        with:
+          name: anki-parity
+          path: |
+            anki-parity/plan
+            anki-parity/reports
+            anki-parity/final
+          retention-days: 30
+
+      - name: Check results
+        if: always()
+        env:
+          STAGE_RESULT: ${{ needs.stage.result }}
+          REPORT_OUTCOME: ${{ steps.report.outcome }}
+          ISSUES_OUTCOME: ${{ steps.issues.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
+        run: |
+          set -uo pipefail
+          failed=0
+          for item in "stage:$STAGE_RESULT" "report:$REPORT_OUTCOME" "issues:$ISSUES_OUTCOME" "upload:$UPLOAD_OUTCOME"; do
+            name="${item%%:*}"
+            result="${item#*:}"
+            if [ "$result" != 'success' ]; then
+              echo "$name did not succeed: $result" >&2
+              failed=1
+            fi
+          done
+
+          findings=unknown
+          if [ -f anki-parity/final/summary.json ]; then
+            findings="$(jq -r '
+              if has("findings") then
+                (.findings | if type == "array" then length
+                             elif type == "number" then .
+                             else 1 end)
+              elif has("finding_count") then .finding_count
+              else 0 end
+            ' anki-parity/final/summary.json 2>/dev/null || echo unknown)"
+
+            if [ -f anki-parity/plan/plan.json ]; then
+              expected_seeds="$(jq -S -c '.seeds // {}' anki-parity/plan/plan.json 2>/dev/null || echo '{}')"
+              actual_seeds="$(jq -S -c '.seeds // empty' anki-parity/final/summary.json 2>/dev/null || true)"
+              if [ -n "$actual_seeds" ] && [ "$actual_seeds" != "$expected_seeds" ]; then
+                echo "Summary seeds do not match the plan." >&2
+                failed=1
+              fi
+            fi
+          fi
+          if [ "$findings" != '0' ]; then
+            echo "Findings: $findings" >&2
+            failed=1
+          fi
+          exit "$failed"

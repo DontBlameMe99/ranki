@@ -2,5 +2,7 @@
 .direnv
 .pre-commit-config.yaml
 /.tmp
+/anki-parity
 scripts/__pycache__/
+.github/scripts/__pycache__/
 result
