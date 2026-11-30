@@ -2313,9 +2313,13 @@ fn stage_sync_state_invalidation(
             object.insert("last_local_mod".to_owned(), serde_json::json!(0));
         // A state without a remote stamp would otherwise take the
         // unstamped path, which can download over a restored collection.
-        let _ = object
-            .entry("last_mod".to_owned())
-            .or_insert(serde_json::json!(0));
+        // A saved `None` is written as `null`, so both forms need the stamp.
+        if object
+            .get("last_mod")
+            .is_none_or(serde_json::Value::is_null)
+        {
+            let _ = object.insert("last_mod".to_owned(), serde_json::json!(0));
+        }
     }
     let permissions = fs::metadata(path)
         .map(|metadata| metadata.permissions())
@@ -2405,6 +2409,9 @@ fn sync_directory(path: &Path) -> io::Result<()> {
     fs::File::open(path)?.sync_all()
 }
 
+/// Durability for a rename needs a directory fsync, which only Unix exposes
+/// here. Ranki builds for Unix targets, so other platforms keep the rename
+/// without the fsync instead of pretending it is durable.
 #[cfg(not(unix))]
 fn sync_directory(_path: &Path) -> io::Result<()> {
     Ok(())
@@ -4971,6 +4978,30 @@ mod tests {
 
         drop(snapshot);
         assert!(!staged.exists(), "the staged copy is removed");
+    }
+
+    #[test]
+    fn staged_invalidation_stamps_both_unstamped_forms() {
+        for saved in [
+            // A state that never synced omits the key.
+            serde_json::json!({"last_scm": 42, "last_local_mod": 7}),
+            // A saved `None` is written as null.
+            serde_json::json!({"last_scm": 42, "last_local_mod": 7, "last_mod": null}),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let state_path = directory.path().join("ranki-sync.json");
+            fs::write(&state_path, saved.to_string()).unwrap();
+
+            let staged = super::stage_sync_state_invalidation(&state_path)
+                .unwrap()
+                .expect("staged state");
+            super::commit_sync_state_invalidation(&staged).unwrap();
+
+            let state: serde_json::Value =
+                serde_json::from_slice(&fs::read(&state_path).unwrap())
+                    .unwrap();
+            assert_eq!(state["last_mod"], 0, "saved as {saved}");
+        }
     }
 
     #[test]
