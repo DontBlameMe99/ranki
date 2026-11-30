@@ -811,14 +811,19 @@ params![stamp.modified, stamp.scm, json],
 
     /// Removes a note, every card that belongs to it, and their review logs.
     ///
-    /// One transaction covers the cards, the note row, the collection stamp,
-    /// and the sync graves. A failure leaves the note and all of its cards in
-    /// place.
+    /// One immediate transaction covers the selection, the cards, the note
+    /// row, the collection stamp, and the sync graves. A failure leaves the
+    /// note and all of its cards in place.
     ///
     /// # Errors
     /// Returns an error when the collection cannot be read or written.
     pub fn remove_note(&mut self, note_id: Id) -> Result<Vec<Id>, StoreError> {
-        let transaction = self.conn.transaction().map_err(backend)?;
+        // Take the write lock before selecting, so another writer cannot add
+        // a card between the selection and the delete.
+        let transaction = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(backend)?;
         let card_ids = select_card_ids(&transaction, note_id)?;
         delete_cards(&transaction, &card_ids)?;
         let deleted_notes = delete_orphan_notes(&transaction, &[note_id])?;

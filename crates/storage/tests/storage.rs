@@ -3523,6 +3523,42 @@ fn remove_note_selects_cards_inside_its_transaction() {
 }
 
 #[test]
+fn remove_note_waits_out_a_concurrent_writer() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let ids = store
+        .add_note(&note(&["Front?", "Answer!"], &[]))
+        .expect("note");
+    let card_id = ids[0];
+    let note_id = store
+        .card(card_id)
+        .expect("card")
+        .expect("card exists")
+        .note_id;
+
+    // Another connection holds the write lock with an uncommitted card for the
+    // same note, which is the interleaving between a selection and a delete.
+    let other = Connection::open(&path).expect("second connection");
+    other.execute_batch("BEGIN IMMEDIATE").expect("write lock");
+    insert_queue_card(&other, 9_004, note_id, 1, 2, 2, 0);
+
+    store
+        .remove_note(note_id)
+        .expect_err("the write lock is held by another connection");
+    assert!(store.note(note_id).expect("note").is_some());
+    assert!(store.card(card_id).expect("card").is_some());
+
+    other.execute_batch("COMMIT").expect("commit");
+    drop(other);
+    let mut removed = store.remove_note(note_id).expect("remove note");
+    removed.sort_unstable();
+    let mut expected = vec![card_id, 9_004];
+    expected.sort_unstable();
+    assert_eq!(removed, expected);
+    assert!(store.note(note_id).expect("note").is_none());
+}
+
+#[test]
 fn due_cards_applies_remaining_daily_limits_and_parent_limits() {
     let (_directory, path) = fixture();
     let now = now_secs();

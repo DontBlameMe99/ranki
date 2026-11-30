@@ -880,9 +880,10 @@ fn setup_sync_run(
 
 /// A private copy of the package an `import` command reads.
 ///
-/// Classification and extraction both use the copy, so replacing the package
-/// path in between cannot change which archive is merged or restored. The
-/// copy is linked when the filesystem allows it and written out otherwise.
+/// Classification and extraction both use the copy, so neither replacing the
+/// package path nor rewriting it in place can change which archive is merged
+/// or restored. The copy is independent bytes, not a link, because a link
+/// shares the original contents.
 struct ImportSnapshot {
     _directory: tempfile::TempDir,
     path: PathBuf,
@@ -913,9 +914,7 @@ impl ImportSnapshot {
             .file_name()
             .unwrap_or_else(|| OsStr::new("package.apkg"));
         let path = directory.path().join(name);
-        if fs::hard_link(package, &path).is_err() {
-            copy_package(package, &path)?;
-        }
+        copy_package(package, &path)?;
         Ok(Self {
             _directory: directory,
             path,
@@ -4961,7 +4960,10 @@ mod tests {
             "the staged copy keeps the package name"
         );
 
-        // Replacing the package path cannot change what the import reads.
+        // Rewriting the package in place cannot change what the import reads.
+        fs::write(&package, b"rewritten in place").unwrap();
+        assert_eq!(fs::read(&staged).unwrap(), b"original");
+        // Nor can replacing the path with a different file.
         let replacement = directory.path().join("replacement.apkg");
         fs::write(&replacement, b"replacement").unwrap();
         fs::rename(&replacement, &package).unwrap();
