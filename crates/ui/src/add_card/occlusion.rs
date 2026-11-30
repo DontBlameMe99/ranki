@@ -470,7 +470,15 @@ pub(super) fn occlusion_editor(
                         .color(colors.subtext),
                 )
                 .child(el().grow(1.0))
-                .child(row().gap(8.0).child(add_mask).child(image_button)),
+                .child({
+                    let buttons =
+                        row().gap(8.0).child(add_mask).child(image_button);
+                    if wide {
+                        buttons
+                    } else {
+                        buttons.flex_wrap().w_full().min_w(0.0).justify_end()
+                    }
+                }),
         );
 
     let mut canvas = row()
@@ -774,4 +782,62 @@ pub(super) fn upload_image(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use rune::{Cx, El, Env, Runtime, col};
+
+    use crate::app::Launch;
+
+    use super::{AppState, occlusion_editor, theme};
+
+    fn editor_view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
+        let colors = state.colors();
+        let kit = state.kit();
+        let style = theme::Style::new(colors, state.theme());
+        col()
+            .w(320.0)
+            .padding(16.0)
+            .child(occlusion_editor(state, &kit, style, colors))
+    }
+
+    fn by_key(rt: &Runtime<AppState>, key: &str) -> rune::ElementInfo {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .expect("element")
+    }
+
+    #[test]
+    fn image_button_wraps_inside_the_editor_at_320() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("collection.anki2");
+        let store = ranki_storage::Collection::create(&path).expect("create");
+        let mut state = AppState::launch(Launch {
+            store: Box::new(store),
+            options: crate::Options::default(),
+            save_settings: Arc::new(|_| Ok(())),
+            sync_at_startup: false,
+            startup_sync_result: Arc::new(Mutex::new(None)),
+        });
+        state.width = 320.0;
+        let mut rt = Runtime::new(
+            state,
+            editor_view,
+            (320.0, 568.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+
+        let editor = by_key(&rt, "io-editor");
+        let add = by_key(&rt, "io-add-mask");
+        let image = by_key(&rt, "io-image-button");
+        assert!(
+            image.rect[0] + image.rect[2] <= editor.rect[0] + editor.rect[2]
+        );
+        assert!(image.rect[1] >= add.rect[1] + add.rect[3]);
+    }
 }

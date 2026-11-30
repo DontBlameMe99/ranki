@@ -2007,6 +2007,135 @@ fn browse_header_stacks_and_table_fills_mobile_width() -> Result<(), String> {
 }
 
 #[test]
+fn browse_phone_rows_fit_inside_the_table() -> Result<(), String> {
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (320.0, 568.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+
+    let table = by_key(&rt, "browse-table");
+    let menu = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            element
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("browse-menu-"))
+        })
+        .ok_or("no card action button is mounted")?;
+    let id = menu
+        .key
+        .as_deref()
+        .and_then(|key| key.strip_prefix("browse-menu-"))
+        .ok_or("card action button has no card id")?;
+    let question = by_key(&rt, &format!("browse-question-{id}"));
+
+    assert!(
+        question.rect[2] >= 0.4 * table.rect[2] - EPS,
+        "card name gets only {} of {} pt: {}",
+        question.rect[2],
+        table.rect[2],
+        0.4 * table.rect[2]
+    );
+    assert!(
+        menu.rect[0] >= table.rect[0] - EPS,
+        "card action starts left of the table: {}",
+        menu.rect[0]
+    );
+    assert!(
+        menu.rect[0] + menu.rect[2] <= table.rect[0] + table.rect[2] + EPS,
+        "card action overflows the table: {}",
+        menu.rect[0] + menu.rect[2]
+    );
+    assert!(
+        rt.find("browse-cards-header").is_none(),
+        "phone layout still shows the CARDS column"
+    );
+    for element in rt.elements() {
+        let Some(key) = element.key.as_deref() else {
+            continue;
+        };
+        if !key.starts_with("browse-") {
+            continue;
+        }
+        assert!(
+            element.rect[0] + element.rect[2] <= 320.0 + EPS,
+            "{key} extends past the viewport: {}",
+            element.rect[0] + element.rect[2]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn browse_phone_keeps_the_preview_on_screen_at_568() -> Result<(), String> {
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (320.0, 568.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+
+    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let preview = by_key(&rt, &format!("browse-detail-{selected}"));
+    assert!(
+        preview.rect[1] + preview.rect[3] <= 568.0 - 56.0,
+        "the preview is below the phone nav at 320x568: {}",
+        preview.rect[1] + preview.rect[3]
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_preview_keeps_a_usable_height_on_short_phones() -> Result<(), String>
+{
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (320.0, 480.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+
+    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let preview = by_key(&rt, &format!("browse-detail-{selected}"));
+    assert!(
+        preview.rect[3] >= 160.0 - EPS,
+        "phone preview collapses to {} pt",
+        preview.rect[3]
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_short_phone_wheel_over_table_scrolls_the_page() -> Result<(), String>
+{
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (320.0, 480.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+
+    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let preview_key = format!("browse-detail-{selected}");
+    let table = by_key(&rt, "browse-table");
+    let before = by_key(&rt, &preview_key).rect[1];
+    let x = table.rect[0] + table.rect[2] * 0.5;
+    let y = table.rect[1] + 20.0;
+
+    rt.wheel(x, y, -400.0);
+    for _ in 0..10 {
+        rt.frame(STEP);
+    }
+
+    let after = by_key(&rt, &preview_key).rect[1];
+    assert!(
+        after < before - 40.0,
+        "wheel over the table left the preview at {after} (was {before})"
+    );
+    Ok(())
+}
+
+#[test]
 fn browse_uses_the_saved_nav_width() -> Result<(), String> {
     let f = seed(2, no_save())?;
     let mut state = f.rt.state;
@@ -3245,9 +3374,9 @@ fn statistics_keys_are_unique() -> Result<(), String> {
 }
 
 #[test]
-fn statistics_phone_layout_scrolls_the_heatmap_and_hides_weekdays()
+fn statistics_phone_layout_keeps_weekdays_fixed_while_heatmap_scrolls()
 -> Result<(), String> {
-    let f = statistics_fixture_at(1, (390.0, 844.0))?;
+    let mut f = statistics_fixture_at(1, (390.0, 844.0))?;
     for key in [
         "stats-card-activity",
         "stats-card-forecast",
@@ -3257,8 +3386,14 @@ fn statistics_phone_layout_scrolls_the_heatmap_and_hides_weekdays()
         assert_close(card.rect[0], 16.0, &format!("{key} x"));
         assert_close(card.rect[2], 358.0, &format!("{key} width"));
     }
+    let card = stats_element(&f.rt, "stats-card-activity");
+    let expected_scroller = card.rect[2] - 2.0 * 29.0 - 25.56 - 6.0;
     let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
-    assert_close(viewport.rect[2], 300.0, "heatmap viewport width");
+    assert_close(
+        viewport.rect[2],
+        expected_scroller,
+        "heatmap scroller width",
+    );
     assert!(viewport.scroll_axes[0], "heatmap scrolls horizontally");
     let grid = stats_element(&f.rt, "statistics-heatmap-grid");
     assert_close(grid.rect[2], 810.0, "heatmap grid width");
@@ -3266,6 +3401,32 @@ fn statistics_phone_layout_scrolls_the_heatmap_and_hides_weekdays()
         grid.rect[2] > viewport.rect[2] + STAT_TOLERANCE,
         "heatmap grid is wider than its viewport"
     );
+    assert!(
+        grid.rect[0] >= viewport.rect[0] - STAT_TOLERANCE,
+        "heatmap grid starts inside the viewport"
+    );
+    let sunday =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.text.as_deref() == Some("Sun"))
+            .expect("weekday label")
+            .rect[0];
+    f.rt.update(|_, tx| {
+        tx.scroll_to_instant("stats-heatmap-scroll", 300.0, 0.0);
+    });
+    f.rt.frame(0.8);
+    let scrolled_grid = stats_element(&f.rt, "statistics-heatmap-grid");
+    assert!(
+        scrolled_grid.rect[0] < grid.rect[0] - STAT_TOLERANCE,
+        "scrolling moves the grid"
+    );
+    let scrolled_sunday =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.text.as_deref() == Some("Sun"))
+            .expect("weekday label after scroll")
+            .rect[0];
+    assert_eq!(scrolled_sunday, sunday, "weekday labels keep a fixed x");
     for index in 0..168 {
         let cell = stats_element(&f.rt, &format!("statistics-heatmap-{index}"));
         assert_close(cell.rect[2], 28.0, &format!("cell {index} width"));

@@ -602,16 +602,24 @@ impl State {
         } else {
             inner.min(HEATMAP_VIEWPORT_MAX)
         };
+        let scroller = (viewport - HEATMAP_LABEL_WIDTH - HEATMAP_GAP).max(0.0);
         row()
             .w(viewport)
             .min_w(0.0)
-            .key("stats-heatmap-scroll")
-            .gap(10.0)
             .items_start()
+            .gap(HEATMAP_GAP)
             .pb(4.0)
-            .scroll_x()
             .child(weekdays)
-            .child(col().child(months).child(grid))
+            .child(
+                col()
+                    .key("stats-heatmap-scroll")
+                    .w(scroller)
+                    .min_w(0.0)
+                    .scroll_x()
+                    .child(
+                        col().w(HEATMAP_GRID_WIDTH).child(months).child(grid),
+                    ),
+            )
     }
 
     #[expect(
@@ -801,7 +809,7 @@ impl State {
             "Forecast",
             Some(subtitle),
             Some(if width - 2.0 * CARD_PADDING_X < FORECAST_HEADER_FIT {
-                legend
+                legend.w_full().min_w(0.0)
             } else {
                 legend.mt(4.5)
             }),
@@ -1258,11 +1266,14 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
 #[cfg(test)]
 mod tests {
     use ranki_model::{Rating, RevLog, RevLogKind};
+    use rune::{Cx, El, Env, Runtime, col};
+
+    use crate::theme;
 
     use super::{
-        DAYS, ForecastDay, HEATMAP_DAYS, Statistics, build_statistics,
-        calendar_week, compact_forecast_value, forecast_days, heatmap_start,
-        wall_secs, weekday, weekday_index,
+        DAYS, ForecastDay, HEATMAP_DAYS, State as StatsState, Statistics,
+        build_statistics, calendar_week, compact_forecast_value, forecast_days,
+        heatmap_start, wall_secs, weekday, weekday_index,
     };
 
     const START: i64 = 1_700_000_000;
@@ -1355,5 +1366,63 @@ mod tests {
     #[test]
     fn wall_clock_is_unix_seconds() {
         assert!(wall_secs() > START);
+    }
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "Rune view functions take the state by reference"
+    )]
+    fn heatmap_view(_: &(), _cx: &mut Cx<()>) -> El {
+        col()
+            .w(320.0)
+            .padding(16.0)
+            .child(StatsState::default().heatmap(theme::mocha(), 0, 288.0))
+    }
+
+    fn by_text(rt: &Runtime<()>, value: &str) -> rune::ElementInfo {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.text.as_deref() == Some(value))
+            .expect("text element")
+    }
+
+    #[test]
+    fn weekday_labels_stay_fixed_when_the_grid_scrolls() {
+        let mut rt =
+            Runtime::new((), heatmap_view, (320.0, 568.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let sunday = by_text(&rt, "Sun").rect[0];
+        let grid = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.key.as_deref() == Some("statistics-heatmap-grid")
+            })
+            .expect("grid")
+            .rect[0];
+        let scroller = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.key.as_deref() == Some("stats-heatmap-scroll")
+            })
+            .expect("scroller")
+            .rect[0];
+        assert!(sunday < scroller);
+
+        rt.update(|(), tx| {
+            tx.scroll_to_instant("stats-heatmap-scroll", 300.0, 0.0);
+        });
+        rt.frame(0.0);
+        let scrolled_grid = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.key.as_deref() == Some("statistics-heatmap-grid")
+            })
+            .expect("scrolled grid")
+            .rect[0];
+        assert!(scrolled_grid < grid);
+        assert_eq!(by_text(&rt, "Sun").rect[0], sunday);
     }
 }
