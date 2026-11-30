@@ -312,7 +312,12 @@ jobs:
           # The builds take a while, so make sure nobody else claimed the tag in
           # the meantime: a release would otherwise point at another commit than
           # the artifacts in dist.
-          if gh api "repos/$REPO/git/ref/tags/$tag" > /dev/null 2>&1; then
+          if ! lookup="$(gh api "repos/$REPO/git/ref/tags/$tag" 2>&1)"; then
+            if ! grep -q 'HTTP 404' <<<"$lookup"; then
+              echo "cannot check tag $tag: $lookup" >&2
+              exit 1
+            fi
+          else
             echo "tag $tag already exists" >&2
             exit 1
           fi
