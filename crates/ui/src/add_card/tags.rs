@@ -179,9 +179,11 @@ pub(super) fn tags_group(
         .child(text("Tags").font(s::field_label()).color(colors.subtext))
         .child(
             col()
+                .key("add-tags")
                 .min_h(s::TAG_MIN_H)
                 .px(s::TAG_PAD_X)
                 .py(s::TAG_PAD_Y)
+                .justify_center()
                 .radius(16.0)
                 .border(1.0, colors.surface0)
                 .fill(colors.base)
