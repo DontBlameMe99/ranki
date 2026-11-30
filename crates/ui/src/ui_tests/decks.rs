@@ -364,8 +364,26 @@ fn decks_table_and_rows_match_the_redesign() -> Result<(), String> {
     let colors = f.rt.state.colors();
 
     let table = by_key(&f.rt, "decks-table");
-    assert_eq!(table.fill, colors.base, "table fill");
+    assert_eq!(table.fill, colors.surface0, "table frame fill");
     assert_near(table.radius, 20.0, "table radius");
+
+    let body =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.fill == colors.base
+                    && near(element.radius, 19.0)
+                    && contains(table.rect, element.rect)
+            })
+            .ok_or("no table body")?;
+    assert_near(body.radius, 19.0, "table body radius");
+    for edge in 0..2 {
+        assert_near(
+            body.rect[edge] - table.rect[edge],
+            1.0,
+            "table body inset",
+        );
+    }
 
     let new_header = text_element(&f.rt, "NEW");
     assert_tracking(&new_header, 0.72, "NEW header");
