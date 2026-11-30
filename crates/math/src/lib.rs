@@ -495,7 +495,7 @@ mod tests {
             vec![FieldError {
                 field: 1,
                 message: String::from(
-                    "unclosed math: a `$` in this field starts math that never ends"
+                    "unclosed math: add a closing $, or escape a literal dollar as \\$"
                 ),
             }]
         );

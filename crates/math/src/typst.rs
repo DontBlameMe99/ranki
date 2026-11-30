@@ -113,7 +113,7 @@ fn read_equation(
         children.next_back().map(SyntaxNode::kind) == Some(SyntaxKind::Dollar);
     if !opens || !closes {
         return Err(String::from(
-            "unclosed math: a `$` in this field starts math that never ends",
+            "unclosed math: add a closing $, or escape a literal dollar as \\$",
         ));
     }
     let Some(equation) = node.cast::<ast::Equation>() else {
@@ -121,7 +121,9 @@ fn read_equation(
     };
     let body = equation.body().to_untyped();
     if body.clone().into_text().trim().is_empty() {
-        return Err(String::from("math is empty"));
+        return Err(String::from(
+            "empty math: put an expression between the $ signs, or delete the span",
+        ));
     }
     reject_typst_code(body)?;
     Ok(Equation {
@@ -135,7 +137,7 @@ fn read_equation(
 fn reject_typst_code(body: &SyntaxNode) -> Result<(), String> {
     if contains(body, SyntaxKind::Hash) {
         return Err(String::from(
-            "Typst code is not supported in math; remove the `#` expression",
+            "Typst code is not allowed in math: remove the # expression",
         ));
     }
     if contains(body, SyntaxKind::Error) {
@@ -174,7 +176,7 @@ fn reject_stray_dollars(
             continue;
         }
         return Err(String::from(
-            "stray `$` outside math; escape it as `\\$` or close the math span",
+            "a $ outside math: escape it as \\$ or close the math span",
         ));
     }
     Ok(())

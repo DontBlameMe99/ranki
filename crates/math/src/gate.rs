@@ -11,7 +11,7 @@ use crate::{ALLOWED_ENVIRONMENTS, REJECTED_COMMANDS};
 pub fn check_mathjax(latex: &str) -> Result<(), String> {
     if latex.contains('$') {
         return Err(String::from(
-            "math uses `$`; Anki only renders `\\(...\\)` and `\\[...\\]`",
+            "math uses dollar delimiters; Anki only renders \\(...\\) and \\[...\\]",
         ));
     }
     if ["\\(", "\\)", "\\[", "\\]"]
@@ -35,7 +35,7 @@ pub fn check_mathjax(latex: &str) -> Result<(), String> {
 fn check_commands(latex: &str) -> Result<(), String> {
     for command in commands(latex) {
         if REJECTED_COMMANDS.contains(&command.as_str()) {
-            return Err(format!("`\\{command}` is not available in Anki math"));
+            return Err(format!("\\{command} is not available in Anki math"));
         }
     }
     Ok(())
@@ -63,13 +63,13 @@ fn check_environments(latex: &str) -> Result<(), String> {
     let mut open: Vec<&str> = Vec::new();
     for name in environment_names(latex, "\\begin{")? {
         if !ALLOWED_ENVIRONMENTS.contains(&name) {
-            return Err(format!("`{name}` is not an Anki math environment"));
+            return Err(format!("{name} is not an Anki math environment"));
         }
         open.push(name);
     }
     for name in environment_names(latex, "\\end{")? {
         if open.pop() != Some(name) {
-            return Err(format!("`{name}` does not close a math environment"));
+            return Err(format!("{name} does not close a math environment"));
         }
     }
     if open.is_empty() {

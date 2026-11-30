@@ -592,4 +592,6 @@ pub(super) fn validation(message: &str, colors: theme::Palette) -> El {
     text(message.to_owned())
         .font(TEXT_CAPTION)
         .color(colors.red)
+        .wrap_anywhere()
+        .w_full()
 }

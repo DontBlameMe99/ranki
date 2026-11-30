@@ -341,7 +341,7 @@ pub(super) fn field_box(
     }
     box_el = box_el.child(editor_el);
     if let Some(error) = add.errors.get(&format!("field:{index}")) {
-        box_el = box_el.child(validation(error, colors).pb(6.0));
+        box_el = box_el.child(validation(error, colors).px(16.0).pb(6.0));
     }
     box_el = box_el.child(
         el().absolute(0.0, 0.0)
@@ -870,10 +870,13 @@ pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
             || (String::from("Preview appears as you type"), colors.subtext),
             |message| (message, colors.red),
         );
-        return panel
-            .items_center()
-            .justify_center()
-            .child(text(message).font(s::footer_muted()).color(color));
+        return panel.child(
+            text(message)
+                .font(s::footer_muted())
+                .color(color)
+                .wrap_anywhere()
+                .w_full(),
+        );
     };
     let max_width = s::PREVIEW_W - 2.0 * s::PREVIEW_PAD;
     let mut question_spans =
