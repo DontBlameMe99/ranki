@@ -4118,7 +4118,7 @@ fn editing_a_typst_note_shows_and_keeps_typst_math() -> Result<(), String> {
     f.rt.frame(STEP);
     assert_eq!(
         field_text(&f.rt, "Front").as_deref(),
-        Some("$x^(2)$"),
+        Some("$x^2$"),
         "the editor shows the reverse-converted field"
     );
 

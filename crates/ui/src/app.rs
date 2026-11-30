@@ -1126,6 +1126,8 @@ pub const SCENES: &[Scene] = &[
     ("answer", scene_answer),
     ("add", scene_add),
     ("add-occlusion", scene_add_occlusion),
+    ("add-typst", scene_add_typst),
+    ("add-typst-error", scene_add_typst_error),
     ("statistics", scene_statistics),
     ("settings", scene_settings),
     ("help", scene_help),
@@ -1199,6 +1201,22 @@ fn scene_add(state: &mut State) {
     select_first_deck(state);
     add_card::refresh(state);
     add_card::seed_cloze_scene(state);
+}
+
+fn scene_add_typst(state: &mut State) {
+    state.view = View::AddCard;
+    select_first_deck(state);
+    add_card::refresh(state);
+    state.options.math_syntax = ranki_model::MathSyntax::Typst;
+    add_card::seed_typst_scene(state);
+}
+
+fn scene_add_typst_error(state: &mut State) {
+    state.view = View::AddCard;
+    select_first_deck(state);
+    add_card::refresh(state);
+    state.options.math_syntax = ranki_model::MathSyntax::Typst;
+    add_card::seed_typst_error_scene(state);
 }
 
 fn scene_add_occlusion(state: &mut State) {

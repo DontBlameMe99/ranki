@@ -341,7 +341,7 @@ pub(super) fn field_box(
     }
     box_el = box_el.child(editor_el);
     if let Some(error) = add.errors.get(&format!("field:{index}")) {
-        box_el = box_el.child(validation(error, colors));
+        box_el = box_el.child(validation(error, colors).pb(6.0));
     }
     box_el = box_el.child(
         el().absolute(0.0, 0.0)
@@ -860,11 +860,20 @@ pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
                 ),
         );
     let Some(preview) = state.add.preview.as_ref() else {
-        return panel.items_center().justify_center().child(
-            text("Preview appears as you type")
-                .font(s::footer_muted())
-                .color(colors.subtext),
+        let blocked = state
+            .add
+            .errors
+            .iter()
+            .find(|(key, _)| key.starts_with("field:"))
+            .map(|(_, message)| message.clone());
+        let (message, color) = blocked.map_or_else(
+            || (String::from("Preview appears as you type"), colors.subtext),
+            |message| (message, colors.red),
         );
+        return panel
+            .items_center()
+            .justify_center()
+            .child(text(message).font(s::footer_muted()).color(color));
     };
     let max_width = s::PREVIEW_W - 2.0 * s::PREVIEW_PAD;
     let mut question_spans =

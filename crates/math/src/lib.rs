@@ -445,7 +445,7 @@ mod tests {
         let loaded = to_editor(MathSyntax::Typst, &stored);
         assert_eq!(
             loaded.first().map(|field| field.editor.as_str()),
-            Some("$ sum_(i = 1)^(n) i $")
+            Some("$ sum_(i = 1)^n i $")
         );
         assert_eq!(to_storage(MathSyntax::Typst, &stored, &loaded), Ok(stored));
     }
@@ -459,6 +459,19 @@ mod tests {
             Some("{{c1::$x$}}")
         );
         assert_eq!(to_storage(MathSyntax::Typst, &stored, &loaded), Ok(stored));
+    }
+
+    #[test]
+    fn one_character_scripts_lose_their_brackets() {
+        let stored = vec![
+            String::from("\\(x^{2}\\)"),
+            String::from("\\[\\sum_{i = 1}^{n} i\\]"),
+            String::from("\\(x^{n + 1}\\)"),
+        ];
+        let loaded = to_editor(MathSyntax::Typst, &stored);
+        let editors: Vec<&str> =
+            loaded.iter().map(|field| field.editor.as_str()).collect();
+        assert_eq!(editors, ["$x^2$", "$ sum_(i = 1)^n i $", "$x^(n + 1)$"]);
     }
 
     #[test]

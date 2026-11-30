@@ -58,18 +58,59 @@ fn typst_span(span: &Span) -> Option<String> {
     if !result.warnings.is_empty() {
         return None;
     }
-    let body = result.output.trim();
-    if body.is_empty() || body.contains(['#', '$']) {
+    let raw = result.output.trim();
+    if raw.is_empty() || raw.contains(['#', '$']) {
         return None;
     }
+    let body = tighten_scripts(raw);
     if span.display {
         return Some(format!("$ {body} $"));
     }
     let mut equation = String::with_capacity(body.len().saturating_add(2));
     equation.push('$');
-    equation.push_str(body);
+    equation.push_str(&body);
     equation.push('$');
     Some(equation)
+}
+
+/// Drops the brackets Tylax adds around a one-character script.
+///
+/// `x^(2)` and `x^2` mean the same thing in Typst math, and the bare form is
+/// what an author writes.
+fn tighten_scripts(latex: &str) -> String {
+    let mut output = String::with_capacity(latex.len());
+    let mut copied = 0usize;
+    let mut cursor = 0usize;
+    while let Some(window) = latex.get(cursor..) {
+        if let Some(tight) = tight_script(window) {
+            output.push_str(latex.get(copied..cursor).unwrap_or_default());
+            output.push_str(&tight);
+            // The pattern is four ASCII characters: marker, bracket, letter.
+            cursor = cursor.saturating_add(4);
+            copied = cursor;
+            continue;
+        }
+        let Some(next) = window.chars().next() else {
+            break;
+        };
+        cursor = cursor.saturating_add(next.len_utf8());
+    }
+    output.push_str(latex.get(copied..).unwrap_or_default());
+    output
+}
+
+/// `^(c)` as `^c` when the script is a single ASCII character.
+fn tight_script(window: &str) -> Option<String> {
+    let mut chars = window.chars();
+    let marker = chars.next()?;
+    if !matches!(marker, '^' | '_') || chars.next()? != '(' {
+        return None;
+    }
+    let script = chars.next()?;
+    if !script.is_ascii_alphanumeric() || chars.next()? != ')' {
+        return None;
+    }
+    Some(format!("{marker}{script}"))
 }
 
 fn spans(field: &str) -> Vec<Span> {

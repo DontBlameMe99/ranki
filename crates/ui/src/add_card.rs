@@ -488,6 +488,46 @@ pub fn seed_cloze_scene(state: &mut AppState) {
     update_preview(state);
 }
 
+/// Seeds a Typst math draft for the reference artboard and headless scene.
+pub fn seed_typst_scene(state: &mut AppState) {
+    if let Some((index, _)) =
+        state.models.iter().enumerate().find(|(_, model)| {
+            StockModelKind::of(model) == Some(StockModelKind::Basic)
+        })
+    {
+        state.add.model_index = index;
+    }
+    if let Some(deck) = state
+        .decks
+        .iter()
+        .find(|deck| deck.name.contains("spanish"))
+    {
+        state.add.deck_id = Some(deck.id);
+    }
+    reset_fields(state);
+    if let Some(field) = state.add.fields.first_mut() {
+        field.replace_text(
+            "Pythagoras: $x^2 + y^2 = z^2$ for right triangles.".to_owned(),
+        );
+    }
+    if let Some(field) = state.add.fields.get_mut(1) {
+        field.replace_text("Angles: $ alpha + beta = gamma $".to_owned());
+    }
+    state.add.tag_chips = vec!["math".to_owned()];
+    update_preview(state);
+}
+
+/// Seeds a Typst draft whose math never closes, to show the field error.
+pub fn seed_typst_error_scene(state: &mut AppState) {
+    seed_typst_scene(state);
+    if let Some(field) = state.add.fields.first_mut() {
+        field.replace_text(
+            "Pythagoras: $x^2 + y^2 = z^2 for right triangles.".to_owned(),
+        );
+    }
+    update_preview(state);
+}
+
 /// Seeds the image-occlusion example used by the reference artboard.
 pub fn seed_occlusion_scene(state: &mut AppState) {
     if let Some((index, _)) =
