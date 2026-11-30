@@ -380,6 +380,16 @@ fn by_key(rt: &Rt, key: &str) -> ElementInfo {
         .unwrap_or_else(|| panic!("no element with key {key}"))
 }
 
+/// Elements drawn inside the element with `key`.
+fn descendants(rt: &Rt, key: &str) -> Vec<ElementInfo> {
+    let root = by_key(rt, key);
+    let prefix = format!("{}/", root.path);
+    rt.elements()
+        .into_iter()
+        .filter(|element| element.path.starts_with(&prefix))
+        .collect()
+}
+
 fn contains(outer: [f32; 4], inner: [f32; 4]) -> bool {
     let x = inner[0] + inner[2] * 0.5;
     let y = inner[1] + inner[3] * 0.5;

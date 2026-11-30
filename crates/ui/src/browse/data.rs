@@ -24,6 +24,9 @@ pub struct BrowserRow {
     pub source: Option<String>,
     pub due: String,
     pub model: String,
+    pub ordinal: u16,
+    /// True when the row's note draws image-occlusion masks.
+    pub occlusion: bool,
 }
 
 /// One expandable deck in the browse table.
@@ -258,12 +261,18 @@ pub(super) fn browser_row(
         source,
         due: due_label(card),
         model: model.name.clone(),
+        ordinal: card.ordinal,
+        occlusion: model.is_image_occlusion(),
     })
 }
 
 /// The rendered question is the first field for ordinary notes and the active
-/// cloze for cloze notes.
+/// cloze for cloze notes. Image occlusion cards name their picture, because
+/// their first field holds masks rather than text.
 fn front_text(model: &NoteModel, note: &Note, ordinal: u16) -> String {
+    if model.is_image_occlusion() {
+        return occlusion_image_name(note);
+    }
     let raw = note.fields.first().map_or("", String::as_str);
     let text = if model.is_cloze() {
         cloze_text(raw, ordinal.saturating_add(1))
@@ -279,6 +288,18 @@ fn front_text(model: &NoteModel, note: &Note, ordinal: u16) -> String {
         .into_iter()
         .next()
         .map_or(plain, |media| media.name)
+}
+
+/// File name of the image an occlusion note draws its masks over.
+fn occlusion_image_name(note: &Note) -> String {
+    note.fields
+        .iter()
+        .find_map(|field| {
+            card_view::media_refs(field)
+                .into_iter()
+                .find(|media| media.kind == card_view::MediaKind::Image)
+        })
+        .map_or_else(|| String::from("Image"), |media| media.name)
 }
 
 fn cloze_text(raw: &str, active: u16) -> String {
@@ -442,6 +463,34 @@ mod tests {
         assert_eq!(row.question, "flag.png");
         assert_eq!(row.source, None);
         assert_eq!(row.deck, "Deck 9");
+    }
+
+    #[test]
+    fn browser_row_names_the_occlusion_image() {
+        let model = ranki_model::StockModelKind::ImageOcclusion.definition();
+        let models = HashMap::<Id, &NoteModel>::from([(model.id, &model)]);
+        let decks = HashMap::<Id, &str>::new();
+        let occlusion = note(
+            0,
+            vec![
+                String::from(
+                    "{{c1::image-occlusion:rect:left=0.1:top=0.2:width=0.3:height=0.4}}",
+                ),
+                String::from(r#"<img src="cat.png">"#),
+            ],
+            Vec::new(),
+        );
+        let row =
+            browser_row(&card(9, 0), &occlusion, &decks, &models).expect("row");
+        assert_eq!(row.question, "cat.png");
+        assert!(row.occlusion, "the row is marked as occlusion");
+        let mut blank = occlusion;
+        if let Some(field) = blank.fields.get_mut(1) {
+            field.clear();
+        }
+        let row =
+            browser_row(&card(9, 0), &blank, &decks, &models).expect("row");
+        assert_eq!(row.question, "Image", "a missing picture still names one");
     }
 
     #[test]

@@ -119,11 +119,24 @@ impl super::State {
                         ),
                 ),
         );
-        let labels: &[String] = state
+        let model = state
             .models
             .iter()
-            .find(|model| model.id == card.note.model_id)
-            .map_or(&[], |model| model.fields.as_slice());
+            .find(|entry| entry.id == card.note.model_id);
+        let labels: &[String] =
+            model.map_or(&[], |entry| entry.fields.as_slice());
+        // Image occlusion fields draw masks over a picture instead of text.
+        let occlusion = model
+            .filter(|entry| entry.is_image_occlusion())
+            .map(|entry| {
+                card_view::build(
+                    entry,
+                    &card.note,
+                    card.ordinal,
+                    card_view::Side::Question,
+                )
+            })
+            .filter(|rendered| rendered.occlusion.is_some());
         for (index, (label, value)) in
             labels.iter().zip(card.note.fields.iter()).enumerate()
         {
@@ -136,6 +149,7 @@ impl super::State {
                 source,
                 colors,
                 field_width,
+                occlusion.as_ref(),
             ));
         }
         detail.scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit))
@@ -156,6 +170,7 @@ fn field_preview(
     source_tag: Option<&str>,
     colors: theme::Palette,
     field_width: f32,
+    occlusion: Option<&card_view::Rendered>,
 ) -> El {
     let key = if index == 0 {
         "browse-preview-front".to_owned()
@@ -169,15 +184,9 @@ fn field_preview(
     } else {
         (15.0, 400.0, colors.text, 22.5)
     };
-    let mut content = value.to_owned();
-    if let Some(tag) = source_tag {
-        content.push_str(" (");
-        content.push_str(tag);
-        content.push(')');
-    }
-    let style = TextStyle::new(size, weight).lh(line_height);
-    let rendered_value =
-        card_view::field_view(state, &content, key, style, ink, field_width);
+    let picture = occlusion.and_then(|rendered| {
+        occlusion_picture(state, rendered, index, value, colors, field_width)
+    });
     let mut field_box = col()
         .w_full()
         .gap(theme::SPACE_RELATED)
@@ -185,22 +194,83 @@ fn field_preview(
         .py(FIELD_PAD_Y)
         .radius(12.0)
         .fill(colors.mantle)
-        .border(FIELD_BORDER, colors.surface0)
-        .child(rendered_value);
-    let refs = card_view::media_refs(value);
-    if !refs.is_empty() {
-        field_box = field_box.child(card_view::media_column(
+        .border(FIELD_BORDER, colors.surface0);
+    if let Some(drawn) = picture {
+        field_box = field_box.child(drawn);
+        if let Some(tag) = source_tag {
+            field_box = field_box.child(
+                text(format!("({tag})"))
+                    .font(theme::TEXT_CAPTION)
+                    .color(colors.subtext),
+            );
+        }
+    } else {
+        let mut content = value.to_owned();
+        if let Some(tag) = source_tag {
+            content.push_str(" (");
+            content.push_str(tag);
+            content.push(')');
+        }
+        let style = TextStyle::new(size, weight).lh(line_height);
+        field_box = field_box.child(card_view::field_view(
             state,
-            &refs,
-            colors,
-            180.0,
+            &content,
+            key,
+            style,
+            ink,
             field_width,
         ));
+        let refs = card_view::media_refs(value);
+        if !refs.is_empty() {
+            field_box = field_box.child(card_view::media_column(
+                state,
+                &refs,
+                colors,
+                180.0,
+                field_width,
+            ));
+        }
     }
     col()
         .w_full()
         .child(detail_label(label, colors))
         .child(field_box)
+}
+
+/// The image behind the masks, drawn for the field that owns it: the mask
+/// field shows the card's occluded question, the picture field outlines every
+/// mask instead.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the drawn picture needs the body, field, palette, and width"
+)]
+fn occlusion_picture(
+    state: &AppState,
+    rendered: &card_view::Rendered,
+    index: usize,
+    value: &str,
+    colors: theme::Palette,
+    field_width: f32,
+) -> Option<El> {
+    let image = rendered.occlusion.as_ref()?;
+    let picture_field = card_view::media_refs(value)
+        .iter()
+        .any(|media| media.name == image.name);
+    if !picture_field && !value.contains("image-occlusion:") {
+        return None;
+    }
+    Some(
+        card_view::occlusion_media(
+            state,
+            rendered,
+            image,
+            colors,
+            180.0,
+            field_width,
+            picture_field,
+        )
+        .key(format!("browse-preview-occlusion-{index}")),
+    )
 }
 
 fn detail_label(label: &str, colors: theme::Palette) -> El {
