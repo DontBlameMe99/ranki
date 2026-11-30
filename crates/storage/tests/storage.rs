@@ -1385,7 +1385,6 @@ fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
     writer
         .pragma_update(None, "journal_mode", "wal")
         .expect("wal mode");
-    let created = 1_672_531_200_i64;
     let card_id = 41_i64;
     let log_id = 900_i64;
     writer
@@ -1427,8 +1426,9 @@ fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
     assert_eq!(card.factor, 2_500);
     let log = store.revlog(log_id).expect("revlog").expect("log exists");
     assert_eq!(log.ease, 3);
+    // Scheduler interpretation is compared with a writable open below, which
+    // avoids host-timezone assumptions about when v1 and v2 timings differ.
     let timing = store.timing(1_685_412_000).expect("timing");
-    assert_ne!(timing, ranki_model::Timing::v1(1_685_412_000, created));
     assert_eq!(file_hashes(directory.path()), before);
 
     store.close().expect("close");

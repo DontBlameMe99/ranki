@@ -891,9 +891,9 @@ struct ImportSnapshot {
 
 impl ImportSnapshot {
     fn stage(package: &Path) -> CliResult<Self> {
-        // Staging beside the package keeps the copy a hard link on the usual
-        // filesystems. A read-only package directory falls back to the system
-        // temporary directory, where the copy is written out instead.
+        // Staging beside the package keeps the copy on the package's
+        // filesystem. A read-only package directory falls back to the system
+        // temporary directory.
         let beside = package
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
