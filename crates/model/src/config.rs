@@ -526,12 +526,16 @@ fn sync_section(root: &toml::Table) -> SyncConfig {
             table.entry(canonical.to_owned()).or_insert(value);
         }
     }
-    let auto_sync_enabled =
-        table.get("auto_sync").and_then(toml::Value::as_bool) == Some(true);
+    let declared_auto = table.get("auto_sync").and_then(toml::Value::as_bool);
     let explicit_enabled = table.contains_key("enabled");
     let mut sync: SyncConfig =
         section_value(&toml::Value::Table(table), "sync", SYNC_KEYS);
-    if !explicit_enabled && auto_sync_enabled {
+    let credential_configured =
+        sync.key_file.is_some() || sync.username.is_some();
+    if !explicit_enabled
+        && (declared_auto == Some(true)
+            || (declared_auto != Some(false) && credential_configured))
+    {
         sync.enabled = true;
     }
     sync
@@ -1108,6 +1112,16 @@ mod tests {
     }
 
     #[test]
+    fn declared_key_file_enables_sync_without_an_explicit_flag() {
+        let config = parse("[sync]\nkey_file = '/keys/ranki'\n");
+        assert!(config.sync.enabled);
+        assert!(config.sync.auto_sync);
+        let settings = Settings::resolve(&config, DataPaths::default());
+        assert!(settings.sync.enabled);
+        assert!(settings.sync.auto);
+    }
+
+    #[test]
     fn legacy_sync_keys_still_parse() {
         let config = parse("[sync]\nauto = false\nhkey_file = '/keys/ranki'\n");
         assert!(!config.sync.auto_sync);
@@ -1117,7 +1131,9 @@ mod tests {
 
     #[test]
     fn explicit_disabled_keeps_declared_auto_sync_off() {
-        let config = parse("[sync]\nenabled = false\nauto_sync = true\n");
+        let config = parse(
+            "[sync]\nenabled = false\nauto_sync = true\nkey_file = '/keys/ranki'\n",
+        );
         assert!(!config.sync.enabled);
         assert!(config.sync.auto_sync);
     }

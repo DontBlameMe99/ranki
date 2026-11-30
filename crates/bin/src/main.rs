@@ -2252,6 +2252,8 @@ mod tests {
     use ranki_format::export_colpkg;
     use ranki_model::NewNote;
     use ranki_model::Store as _;
+    #[cfg(unix)]
+    use ranki_model::config::parse as parse_config;
     use ranki_storage::Collection;
     use ranki_sync::MockResponse;
     use ranki_sync::MockTransport;
@@ -2907,6 +2909,47 @@ mod tests {
             yes: false,
         })));
         assert!(super::automatic_sync_allowed(None));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn key_file_enables_startup_and_shutdown_sync() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        assert!(crate::open_or_create(&paths.collection).is_ok());
+        let key_file = directory.path().join("hkey");
+        fs::write(&key_file, "test-hkey").unwrap();
+        fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600))
+            .unwrap();
+        let text = format!("[sync]\nkey_file = '{}'\n", key_file.display());
+        let mut config = parse_config(&text);
+        config.scheduler.auto_optimize = false;
+        let response = MockResponse::ok_json(&serde_json::json!({
+            "mod": 1_700_000_000_000_i64,
+            "scm": 1_700_000_000_000_i64,
+            "usn": 7,
+            "ts": now_secs().unwrap(),
+            "empty": true,
+        }))
+        .unwrap();
+        let mut transport = MockTransport::new()
+            .with_response(SyncMethod::Meta, response.clone())
+            .with_response(SyncMethod::Meta, response);
+
+        run_with_sync(
+            parse(&["ranki", "decks"]),
+            &mut config,
+            &mut transport,
+            paths.clone(),
+        )
+        .unwrap();
+
+        assert_eq!(transport.request_count(), 2);
+        assert!(
+            ranki_sync::SyncState::load(&paths.sync_state)
+                .unwrap()
+                .last_success
+                .is_some()
+        );
     }
 
     #[cfg(unix)]
