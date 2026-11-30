@@ -11,12 +11,12 @@ use crate::{
     app::{State as AppState, ToastKind, UiAction, View},
     browse,
     card_view::{self, Side},
-    decks,
     theme::{self, TEXT_CAPTION},
 };
 
 use super::{
-    ColorTarget, Occlusion, Preview, handle, refresh_with, widgets::wrap_markup,
+    ColorTarget, Occlusion, Preview, end_session, handle, refresh_with,
+    widgets::wrap_markup,
 };
 
 const TAG_LIMIT: usize = 6;
@@ -326,23 +326,10 @@ pub(super) fn update_preview(state: &mut AppState) {
         flags: 0,
         data: String::new(),
     };
-    let media_dir = state.options.paths.media_dir.clone();
-    let question = card_view::render(
-        &mut state.cards,
-        &model,
-        &note,
-        &card,
-        Side::Question,
-        &media_dir,
-    );
-    let answer = card_view::render(
-        &mut state.cards,
-        &model,
-        &note,
-        &card,
-        Side::Answer,
-        &media_dir,
-    );
+    let question =
+        card_view::render_preview(&model, &note, card.ordinal, Side::Question);
+    let answer =
+        card_view::render_preview(&model, &note, card.ordinal, Side::Answer);
     state.add.preview = Some(Preview { question, answer });
 }
 
@@ -359,6 +346,7 @@ pub(super) fn discard(state: &mut AppState) {
     state.add.tag_suggestions_dismissed = false;
     state.add.tag_suggestion = 0;
     reset_fields(state);
+    end_session(state);
 }
 
 /// Validates and writes the draft to the store.
@@ -412,11 +400,10 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
         match state.store.update_note(&saved, deck.id) {
             Ok(()) => {
                 state.add.edit = None;
-                discard(state);
                 state.reload_collection();
-                decks::refresh(state);
-                browse::refresh(state);
                 state.record_local_write();
+                browse::refresh(state);
+                discard(state);
                 state.view = View::Browse;
                 state.persist_ui();
                 tx.instant();
@@ -439,11 +426,9 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
         match state.store.add_note(&note) {
             Ok(ids) => {
                 let count = ids.len();
-                discard(state);
                 state.reload_collection();
-                decks::refresh(state);
-                browse::refresh(state);
                 state.record_local_write();
+                discard(state);
                 state.toast(
                     ToastKind::Success,
                     format!(

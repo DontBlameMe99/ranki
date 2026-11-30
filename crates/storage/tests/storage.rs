@@ -5,6 +5,8 @@ use std::env;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::mpsc;
+use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 use std::time::SystemTime;
@@ -30,6 +32,7 @@ use ranki_model::Rating;
 use ranki_model::RevLog;
 use ranki_model::RevLogKind;
 use ranki_model::ReviewDecision;
+use ranki_model::StockModelKind;
 use ranki_model::Store;
 use ranki_model::StoreError;
 use ranki_model::UndoReviewContext;
@@ -483,6 +486,43 @@ fn tags_lists_distinct_tags_from_every_note() {
 }
 
 #[test]
+fn external_commit_invalidates_the_tag_cache() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let _ = store
+        .add_note(&note(&["front", "back"], &["cached"]))
+        .expect("add");
+    assert_eq!(store.tags().expect("tags"), ["cached"]);
+
+    let conn = Connection::open(&path).expect("external writer");
+    let modified: i64 = conn
+        .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("mod");
+    let raw: String = conn
+        .query_row("SELECT tags FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("col tags");
+    let mut registry: Value =
+        serde_json::from_str(&raw).expect("registry JSON");
+    let _ = registry
+        .as_object_mut()
+        .expect("registry object")
+        .insert(String::from("registry"), json!(1));
+    conn.execute("UPDATE notes SET tags = ?1", ["external"])
+        .expect("external note write");
+    conn.execute(
+        "UPDATE col SET tags = ?1, mod = ?2 WHERE id = 1",
+        rusqlite::params![registry.to_string(), modified.saturating_add(1)],
+    )
+    .expect("external commit");
+    drop(conn);
+
+    assert_eq!(
+        store.tags().expect("tags after external commit"),
+        ["cached", "external", "registry"]
+    );
+}
+
+#[test]
 fn add_note_creates_one_card_per_template() {
     let (_directory, path) = fixture();
     {
@@ -734,6 +774,138 @@ fn find_cards_matches_deck_tag_and_model() {
             .find_cards("deck:Languages::French tag:french")
             .expect("find"),
         ids
+    );
+}
+
+#[test]
+fn find_cards_mixes_card_only_deck_and_state_filters_in_id_order() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let parent = store.create_deck("Study").expect("parent");
+    let child = store.create_deck("Study::Child").expect("child");
+    let other = store.create_deck("Other").expect("other");
+
+    let mut tagged = note(&["first", "answer"], &["keep"]);
+    tagged.deck_id = parent.id;
+    let tagged_ids = store.add_note(&tagged).expect("tagged note");
+    let mut nested = note(&["second", "answer"], &[]);
+    nested.deck_id = child.id;
+    let nested_ids = store.add_note(&nested).expect("child note");
+    let mut unrelated = note(&["third", "answer"], &[]);
+    unrelated.deck_id = other.id;
+    let unrelated_ids = store.add_note(&unrelated).expect("other note");
+
+    let conn = Connection::open(&path).expect("write connection");
+    conn.execute(
+        "UPDATE cards SET type = 2, queue = 2, due = 0 WHERE id = ?1",
+        [tagged_ids[0]],
+    )
+    .expect("mark review");
+    drop(conn);
+
+    let mut study = tagged_ids.clone();
+    study.extend(nested_ids.iter().copied());
+    study.sort_unstable();
+    assert_eq!(store.find_cards("deck:Study").expect("deck"), study);
+    assert_eq!(
+        store.find_cards("deck:Study is:new").expect("new"),
+        nested_ids
+    );
+    assert_eq!(
+        store.find_cards("deck:Study is:review").expect("review"),
+        tagged_ids
+    );
+    assert_eq!(
+        store.find_cards("deck:Study tag:keep").expect("tag"),
+        tagged_ids
+    );
+    assert_eq!(
+        store.find_cards("deck:Study note:Basic").expect("model"),
+        study
+    );
+    assert_eq!(
+        store.find_cards("deck:Study second").expect("field"),
+        nested_ids
+    );
+    assert_eq!(
+        store.find_cards("deck:Other").expect("other deck"),
+        unrelated_ids
+    );
+}
+
+#[test]
+fn find_cards_page_paginates_card_only_filters_in_id_order() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let deck = store.create_deck("Paged").expect("deck");
+    let mut ids = Vec::new();
+    for index in 0..6 {
+        let mut new_note = note(&[&format!("page {index}"), "answer"], &[]);
+        new_note.deck_id = deck.id;
+        ids.extend(store.add_note(&new_note).expect("add"));
+    }
+    ids.sort_unstable();
+
+    assert_eq!(
+        store
+            .find_cards_page("deck:Paged", 2, 1)
+            .expect("first page"),
+        ids[1..3]
+    );
+    assert_eq!(
+        store
+            .find_cards_page("deck:Paged", 2, 4)
+            .expect("last page"),
+        ids[4..6]
+    );
+    assert_eq!(
+        store
+            .find_cards_page("deck:Paged", 2, 6)
+            .expect("past last page"),
+        Vec::<i64>::new()
+    );
+    assert_eq!(
+        store
+            .find_cards_page("deck:Paged is:new", 2, 2)
+            .expect("mixed page"),
+        ids[2..4]
+    );
+}
+
+#[test]
+fn find_cards_keeps_selective_due_filters_card_only() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let due_ids = store
+        .add_note(&note(&["due", "answer"], &[]))
+        .expect("due note");
+    let new_ids = store
+        .add_note(&note(&["new", "answer"], &[]))
+        .expect("new note");
+    let conn = Connection::open(&path).expect("write connection");
+    conn.execute("UPDATE col SET crt = ?1 WHERE id = 1", [now_secs()])
+        .expect("pin creation day");
+    conn.execute(
+        "UPDATE cards SET type = 2, queue = 2, due = 0 WHERE id = ?1",
+        [due_ids[0]],
+    )
+    .expect("mark due");
+    drop(conn);
+
+    assert_eq!(store.find_cards("is:due").expect("due"), due_ids);
+    assert_eq!(
+        store.find_cards("deck:Default is:due").expect("deck due"),
+        due_ids
+    );
+    assert_eq!(
+        store.find_cards("deck:Default is:new").expect("deck new"),
+        new_ids
+    );
+    assert_eq!(
+        store
+            .find_cards("deck:Default tag:missing")
+            .expect("tag filter"),
+        [] as [i64; 0]
     );
 }
 
@@ -2259,6 +2431,146 @@ fn tags_are_registered_in_schema18_tags_table() {
 }
 
 #[test]
+fn batch_canonify_adjusts_case_deduplicates_and_sorts_legacy_tags() {
+    let (_directory, path) = fixture();
+    let conn = Connection::open(&path).expect("open");
+    conn.execute(
+        "UPDATE col SET tags = ?1 WHERE id = 1",
+        [json!({"Existing": 1}).to_string()],
+    )
+    .expect("seed registry");
+
+    let entries: Vec<String> = [
+        "zeta Alpha alpha BETA beta",
+        "EXISTING::child existing EXISTING::sibling",
+    ]
+    .map(String::from)
+    .to_vec();
+    let first = ranki_storage::canonify_tags_batch(&entries, &conn, 4)
+        .expect("batch canonify");
+    assert_eq!(
+        first,
+        [
+            "Alpha BETA zeta",
+            "Existing Existing::child Existing::sibling"
+        ]
+    );
+    let second = ranki_storage::canonify_tags_batch(&entries, &conn, 4)
+        .expect("repeat batch canonify");
+    assert_eq!(second, first);
+
+    let raw: String = conn
+        .query_row("SELECT tags FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("col tags");
+    let registry: Value = serde_json::from_str(&raw).expect("registry JSON");
+    let names = registry.as_object().expect("registry object");
+    assert_eq!(names.len(), 6);
+    for name in [
+        "Alpha",
+        "BETA",
+        "zeta",
+        "Existing::child",
+        "Existing::sibling",
+    ] {
+        assert_eq!(names.get(name), Some(&json!(4)), "{name}");
+    }
+}
+
+#[test]
+fn batch_canonify_uses_registry_case_in_tags_table() {
+    let (_directory, path) = fixture();
+    {
+        let conn = Connection::open(&path).expect("open");
+        ranki_storage::register_collations(&conn).expect("collations");
+        conn.execute_batch(
+            "CREATE TABLE tags (
+                 tag TEXT NOT NULL PRIMARY KEY COLLATE unicase,
+                 usn INTEGER NOT NULL,
+                 collapsed INTEGER NOT NULL
+             );",
+        )
+        .expect("tags table");
+        conn.execute(
+            "INSERT INTO tags (tag, usn, collapsed) VALUES ('Existing', 1, 0)",
+            [],
+        )
+        .expect("seed registry");
+    }
+    let conn = Connection::open(&path).expect("batch connection");
+    ranki_storage::register_collations(&conn).expect("collations");
+    let entries: Vec<String> =
+        ["EXISTING::child existing fresh::leaf FRESH::LEAF".into()].to_vec();
+    let result = ranki_storage::canonify_tags_batch(&entries, &conn, 7)
+        .expect("batch canonify");
+    assert_eq!(result, ["Existing Existing::child fresh::leaf"]);
+
+    let mut statement = conn
+        .prepare("SELECT tag FROM tags ORDER BY tag")
+        .expect("prepare");
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect("query");
+    let stored: Vec<String> = rows.map(|row| row.expect("row")).collect();
+    assert_eq!(stored, ["Existing", "Existing::child", "fresh::leaf"]);
+}
+
+#[test]
+fn batch_canonify_sees_names_registered_earlier_in_the_batch() {
+    let (_directory, path) = fixture();
+    let conn = Connection::open(&path).expect("open");
+    let entries: Vec<String> = [
+        "Parent",
+        "parent::Child",
+        "PARENT::CHILD::grand",
+        "PARENT::Child::grand",
+    ]
+    .map(String::from)
+    .to_vec();
+    let result = ranki_storage::canonify_tags_batch(&entries, &conn, 2)
+        .expect("batch canonify");
+    assert_eq!(
+        result,
+        [
+            "Parent",
+            "Parent::Child",
+            "Parent::Child::grand",
+            "Parent::Child::grand"
+        ]
+    );
+}
+
+#[test]
+fn batch_canonify_keeps_the_first_existing_case_variant() {
+    let (_directory, path) = fixture();
+    let conn = Connection::open(&path).expect("open");
+    conn.execute(
+        "UPDATE col SET tags = ?1 WHERE id = 1",
+        [json!({"Tag": 1, "tag": 2}).to_string()],
+    )
+    .expect("seed registry");
+
+    let result = ranki_storage::canonify_tags_batch(&["TAG".into()], &conn, 3)
+        .expect("batch canonify");
+    assert_eq!(result, ["Tag"]);
+}
+
+#[test]
+fn batch_canonify_registers_many_unique_tags() {
+    let (_directory, path) = fixture();
+    let conn = Connection::open(&path).expect("open");
+    let entries: Vec<String> =
+        (0..2_000).map(|index| format!("tag{index:04}")).collect();
+    let result = ranki_storage::canonify_tags_batch(&entries, &conn, 3)
+        .expect("batch canonify");
+    assert_eq!(result, entries);
+    let raw: String = conn
+        .query_row("SELECT tags FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("col tags");
+    let registry: Value = serde_json::from_str(&raw).expect("registry JSON");
+    assert_eq!(registry.as_object().expect("registry object").len(), 2_000);
+}
+
+#[test]
 fn update_note_preserves_identity_flags_data_and_card_state() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
@@ -2499,6 +2811,104 @@ fn card_updates_write_state_without_a_manual_log() {
     assert_eq!(stored.modified, now);
     assert_eq!(stored.usn, -1);
     assert_eq!(store.review_history().expect("history").len(), 0);
+}
+
+#[test]
+fn update_cards_commits_every_card_in_one_call() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let first = store.add_note(&note(&["First", "A"], &[])).expect("first");
+    let second = store
+        .add_note(&note(&["Second", "B"], &[]))
+        .expect("second");
+    let mut cards: Vec<Card> = first
+        .iter()
+        .chain(second.iter())
+        .map(|id| store.card(*id).expect("card").expect("card present"))
+        .collect();
+    let now = now_secs() + 10;
+    for card in &mut cards {
+        card.queue = CardQueue::Suspended;
+    }
+    store.update_cards(&cards, now).expect("batch");
+
+    for card in cards {
+        let stored = store.card(card.id).expect("card").expect("card present");
+        assert_eq!(stored.queue, CardQueue::Suspended);
+        assert_eq!(stored.modified, now);
+        assert_eq!(stored.usn, -1);
+    }
+}
+
+#[test]
+fn update_cards_keeps_writes_before_a_stale_card() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let first = store.add_note(&note(&["First", "A"], &[])).expect("first")[0];
+    let second = store
+        .add_note(&note(&["Second", "B"], &[]))
+        .expect("second")[0];
+    let now = now_secs() + 10;
+    let mut first_card =
+        store.card(first).expect("card").expect("card present");
+    first_card.queue = CardQueue::Suspended;
+    let mut second_card =
+        store.card(second).expect("card").expect("card present");
+    store
+        .update_card(&second_card, now - 5)
+        .expect("age second");
+    second_card.queue = CardQueue::Suspended;
+
+    let error = store
+        .update_cards(&[first_card, second_card], now)
+        .expect_err("stale card");
+    assert!(matches!(error, StoreError::InvalidData(_)));
+
+    let stored_first = store.card(first).expect("card").expect("card present");
+    assert_eq!(stored_first.queue, CardQueue::Suspended);
+    assert_eq!(stored_first.modified, now);
+    let stored_second =
+        store.card(second).expect("card").expect("card present");
+    assert_eq!(stored_second.queue, CardQueue::New);
+    assert_eq!(stored_second.modified, now - 5);
+}
+
+#[test]
+fn update_cards_bumps_metadata_for_each_card() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let ids = store
+        .add_note(&note(&["First", "A"], &[]))
+        .expect("first note");
+    let more = store
+        .add_note(&note(&["Second", "B"], &[]))
+        .expect("second note");
+    let cards: Vec<Card> = ids
+        .iter()
+        .chain(more.iter())
+        .map(|id| store.card(*id).expect("card").expect("card present"))
+        .collect();
+    let stamps = |path: &Path| -> (i64, i64) {
+        let conn = read_only(path);
+        conn.query_row("SELECT mod, scm FROM col WHERE id = 1", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("stamps")
+    };
+    let before = stamps(&path);
+    let now = now_secs() + 10;
+    store.update_cards(&cards, now).expect("batch");
+    let after = stamps(&path);
+
+    assert!(
+        after.0 >= before.0 + i64::try_from(cards.len()).expect("card count")
+    );
+    assert_eq!(after.1, before.1);
+    for card in cards {
+        let stored = store.card(card.id).expect("card").expect("card present");
+        assert_eq!(stored.modified, now);
+        assert_eq!(stored.usn, -1);
+    }
 }
 
 #[test]
@@ -3534,6 +3944,81 @@ fn caller_timestamp_does_not_persist_rollover_state() {
 }
 
 #[test]
+fn multi_deck_review_order_keeps_each_deck_budget() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    let first = store.create_deck("A").expect("first deck");
+    let second = store.create_deck("B").expect("second deck");
+    let mut preset = store.presets().expect("presets")[0].clone();
+    preset.reviews_per_day = 2;
+    preset.review_order = 2;
+    store.write_preset(&preset).expect("write preset");
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        for id in 20..23 {
+            insert_queue_card(&conn, id, id, first.id, 2, 2, 0);
+        }
+        for id in 30..33 {
+            insert_queue_card(&conn, id, id, second.id, 2, 2, 0);
+        }
+    }
+    let cards = store.due_cards(None, 10, now).expect("due cards");
+    assert_eq!(cards.len(), 4, "both children use their full budget");
+    let last_first = cards
+        .iter()
+        .rposition(|card| card.deck_id == first.id)
+        .expect("first child cards");
+    let first_second = cards
+        .iter()
+        .position(|card| card.deck_id == second.id)
+        .expect("second child cards");
+    assert!(last_first < first_second, "deck rank still leads the order");
+    assert_eq!(
+        cards.iter().filter(|card| card.deck_id == first.id).count(),
+        2
+    );
+    assert_eq!(
+        cards
+            .iter()
+            .filter(|card| card.deck_id == second.id)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn rollover_restores_buried_queues_by_card_type() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        insert_queue_card(&conn, 10, 10, 1, 0, -2, 0);
+        insert_queue_card(&conn, 11, 11, 1, 2, -3, 0);
+        insert_queue_card(&conn, 12, 12, 1, 1, -2, now + 100);
+        insert_queue_card(&conn, 13, 13, 1, 3, -3, 1);
+        conn.execute(
+            "UPDATE col SET crt = ?1 WHERE id = 1",
+            rusqlite::params![now.saturating_sub(86_400 * 2)],
+        )
+        .expect("roll over a day");
+    }
+    let store = Collection::open(&path).expect("reopen after rollover");
+    let _ = store.due_cards(None, 20, now).expect("due");
+    let conn = read_only(&path);
+    let queue = |id: i64| -> i64 {
+        conn.query_row("SELECT queue FROM cards WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .expect("queue")
+    };
+    assert_eq!(queue(10), 0, "buried new card");
+    assert_eq!(queue(11), 2, "buried review card");
+    assert_eq!(queue(12), 1, "future learning card stays intraday");
+    assert_eq!(queue(13), 3, "past relearning card becomes day learning");
+}
+
+#[test]
 fn ancestor_decks_contribute_limits_not_cards() {
     let (_directory, path) = fixture();
     let now = now_secs();
@@ -4367,4 +4852,307 @@ fn filtered_cards_use_home_deck_fsrs_preset() {
     assert_eq!(scheduler.params(), &home_params);
     assert_ne!(scheduler.params(), &filtered_params);
     assert_eq!(scheduler.preset().maximum_interval, 42);
+}
+
+fn wal_ready(path: &Path) {
+    let connection = Connection::open(path).expect("wal setup");
+    connection
+        .pragma_update(None, "journal_mode", "wal")
+        .expect("wal mode");
+}
+
+fn anki_exclusive_open(path: &Path) -> rusqlite::Result<()> {
+    let connection = Connection::open(path)?;
+    connection.busy_timeout(Duration::ZERO)?;
+    connection.pragma_update(None, "locking_mode", "exclusive")?;
+    connection.pragma_update(None, "journal_mode", "wal")?;
+    Ok(())
+}
+
+fn wait_for_anki_exclusive(path: &Path) {
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(5))
+        .expect("deadline");
+    loop {
+        if anki_exclusive_open(path).is_ok() {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Anki never regained exclusive access"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn reopening_session_holds_one_connection_until_it_ends() {
+    let (_directory, path) = fixture();
+    wal_ready(&path);
+    let store = ReopeningCollection::new(&path);
+
+    store.begin_session().expect("session");
+    assert!(anki_exclusive_open(&path).is_err());
+    store.begin_session().expect("idempotent session");
+    assert!(anki_exclusive_open(&path).is_err());
+
+    store.end_session();
+    wait_for_anki_exclusive(&path);
+}
+
+#[test]
+fn reopening_session_routes_reads_writes_and_modified_stamp() {
+    let (_directory, path) = fixture();
+    let mut store = ReopeningCollection::new(&path);
+    store.begin_session().expect("session");
+    let before = store.collection_modified().expect("stamp before");
+
+    let deck = store.create_deck("Session deck").expect("create deck");
+    assert!(
+        store
+            .decks()
+            .expect("decks")
+            .iter()
+            .any(|stored| stored.name == deck.name)
+    );
+    let ids = store
+        .add_note(&note(&["session front", "back"], &["session"]))
+        .expect("add note");
+    let card = store.card(ids[0]).expect("card").expect("exists");
+    let saved = store.note(card.note_id).expect("note").expect("exists");
+    assert_eq!(saved.fields, ["session front", "back"]);
+    let after = store.collection_modified().expect("stamp after");
+    assert!(after >= before);
+
+    let external = Connection::open(&path).expect("external read");
+    let committed: i64 = external
+        .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("committed stamp");
+    assert_eq!(committed, after);
+    drop(external);
+    store.end_session();
+}
+
+#[test]
+fn session_modified_stamp_uses_the_held_connection() {
+    let (_directory, path) = fixture();
+    wal_ready(&path);
+    let store = ReopeningCollection::new(&path);
+    store.begin_session().expect("session");
+    let external = Connection::open(&path).expect("external lock");
+    external.busy_timeout(Duration::ZERO).expect("busy timeout");
+    external
+        .execute_batch("BEGIN EXCLUSIVE")
+        .expect("external write lock");
+
+    assert!(
+        store.collection_modified().is_ok(),
+        "session reads must use the held connection"
+    );
+    drop(external);
+    store.end_session();
+}
+
+#[test]
+fn end_session_releases_on_a_background_thread() {
+    let (_directory, path) = fixture();
+    wal_ready(&path);
+    let store = ReopeningCollection::new(&path);
+    store.begin_session().expect("session");
+
+    let lock_path = path.clone();
+    let (locked_tx, locked_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let locker = thread::spawn(move || {
+        let connection = Connection::open(&lock_path).expect("external lock");
+        connection
+            .busy_timeout(Duration::ZERO)
+            .expect("busy timeout");
+        connection
+            .execute_batch("BEGIN EXCLUSIVE")
+            .expect("write lock");
+        locked_tx.send(()).expect("lock held");
+        let _ = release_rx.recv_timeout(Duration::from_secs(2));
+        connection.execute_batch("COMMIT").expect("commit");
+    });
+    locked_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("lock ready");
+
+    let started = Instant::now();
+    store.end_session();
+    assert!(
+        started.elapsed() < Duration::from_millis(250),
+        "end_session waited for the checkpoint"
+    );
+
+    let _ = release_tx.send(());
+    locker.join().expect("lock released");
+    drop(store);
+    wait_for_anki_exclusive(&path);
+}
+
+#[test]
+fn dropping_store_joins_background_session_release() {
+    let (_directory, path) = fixture();
+    wal_ready(&path);
+    {
+        let store = ReopeningCollection::new(&path);
+        store.begin_session().expect("session");
+        store.end_session();
+    }
+    wait_for_anki_exclusive(&path);
+}
+
+#[test]
+fn a_new_session_can_start_while_an_old_one_is_closing() {
+    let (_directory, path) = fixture();
+    wal_ready(&path);
+    let mut store = ReopeningCollection::new(&path);
+    for _ in 0..4 {
+        store.begin_session().expect("session");
+        assert!(store.decks().is_ok());
+        store.end_session();
+    }
+    store.begin_session().expect("new session");
+    let deck = store.create_deck("After cycling").expect("write");
+    assert_eq!(deck.name, "After cycling");
+    store.end_session();
+    drop(store);
+    wait_for_anki_exclusive(&path);
+}
+
+#[test]
+fn reopening_cards_with_notes_batches_and_preserves_order() {
+    let (_directory, path) = fixture();
+    let mut collection = Collection::open(&path).expect("open");
+    let model = collection
+        .ensure_model(StockModelKind::BasicAndReversed)
+        .expect("two-card model");
+    let shared = collection
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: 1,
+            fields: vec![String::from("shared front"), String::from("back")],
+            tags: Vec::new(),
+        })
+        .expect("shared note");
+    let other = collection
+        .add_note(&note(&["other front", "back"], &[]))
+        .expect("other note");
+    let orphan = collection
+        .add_note(&note(&["orphan front", "back"], &[]))
+        .expect("orphan note");
+    assert_eq!(shared.len(), 2, "two-card note");
+    let shared_first = collection
+        .card(shared[0])
+        .expect("first card")
+        .expect("exists");
+    let shared_second = collection
+        .card(shared[1])
+        .expect("second card")
+        .expect("exists");
+    assert_eq!(shared_first.note_id, shared_second.note_id);
+    let other_card = collection
+        .card(other[0])
+        .expect("other card")
+        .expect("exists");
+    let orphan_card = collection
+        .card(orphan[0])
+        .expect("orphan card")
+        .expect("exists");
+    drop(collection);
+
+    let connection = Connection::open(&path).expect("write connection");
+    connection
+        .execute("DELETE FROM notes WHERE id = ?1", [orphan_card.note_id])
+        .expect("delete note");
+    drop(connection);
+
+    let store = ReopeningCollection::new(&path);
+    let missing = shared_first.id.saturating_add(100_000);
+    let loaded = store
+        .cards_with_notes(&[
+            other_card.id,
+            missing,
+            shared_second.id,
+            shared_first.id,
+            shared_first.id,
+            orphan_card.id,
+        ])
+        .expect("batch load");
+    assert_eq!(
+        loaded.iter().map(|(card, _)| card.id).collect::<Vec<_>>(),
+        [
+            other_card.id,
+            shared_second.id,
+            shared_first.id,
+            shared_first.id,
+        ]
+    );
+    for (_, note) in &loaded[1..] {
+        assert_eq!(note.id, shared_first.note_id);
+    }
+}
+
+#[test]
+fn public_canonify_refreshes_the_tag_cache_without_bumping_mod() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let _ = store
+        .add_note(&note(&["front", "back"], &["cached"]))
+        .expect("add note");
+    assert_eq!(store.tags().expect("tags"), ["cached"]);
+
+    let conn = Connection::open(&path).expect("tag writer");
+    let before: i64 = conn
+        .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("mod before");
+    assert_eq!(
+        ranki_storage::canonify_tags(&["Fresh".into()], &conn, 4)
+            .expect("canonify"),
+        ["Fresh"]
+    );
+    let after: i64 = conn
+        .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("mod after");
+    assert_eq!(after, before);
+    drop(conn);
+
+    assert_eq!(
+        store.tags().expect("tags after canonify"),
+        ["cached", "Fresh"]
+    );
+}
+
+#[test]
+fn public_canonify_batch_refreshes_the_tag_cache_with_table_registry() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let _ = store
+        .add_note(&note(&["front", "back"], &["cached"]))
+        .expect("add note");
+    assert_eq!(store.tags().expect("tags"), ["cached"]);
+
+    let conn = Connection::open(&path).expect("tag writer");
+    ranki_storage::register_collations(&conn).expect("collations");
+    conn.execute_batch(
+        "CREATE TABLE tags (
+             tag TEXT NOT NULL PRIMARY KEY COLLATE unicase,
+             usn INTEGER NOT NULL,
+             collapsed INTEGER NOT NULL
+         );",
+    )
+    .expect("tags table");
+    assert_eq!(
+        ranki_storage::canonify_tags_batch(&["Fresh::Leaf".into()], &conn, 4)
+            .expect("batch canonify"),
+        ["Fresh::Leaf"]
+    );
+    drop(conn);
+
+    assert_eq!(
+        store.tags().expect("tags after batch canonify"),
+        ["cached", "Fresh::Leaf"]
+    );
 }

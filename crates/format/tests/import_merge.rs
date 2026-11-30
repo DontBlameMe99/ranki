@@ -708,6 +708,75 @@ fn schema18_source_writes_legacy_metadata_and_tags() {
 }
 
 #[test]
+fn imported_tags_share_case_across_notes_in_one_batch() {
+    let fixture = Fixture::new();
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0, 10.0])]);
+    let models = entries(&[model(1, "Basic", &["Front", "Back"])]);
+    fixture.collection11(
+        "tag-case-dest",
+        models.clone(),
+        decks.clone(),
+        presets.clone(),
+        &[],
+        &[],
+        &[],
+    );
+    let mut first = note(1, "first", 1, 100, "one\u{001f}two");
+    first.tags = "Parent";
+    let mut second = note(2, "second", 1, 100, "one\u{001f}two");
+    second.tags = "parent::Child";
+    let mut third = note(3, "third", 1, 100, "one\u{001f}two");
+    third.tags = "PARENT::CHILD::grand";
+    let source = fixture.collection11(
+        "tag-case-source",
+        models,
+        decks,
+        presets,
+        &[first, second, third],
+        &[
+            Card {
+                id: 10,
+                nid: 1,
+                did: 1,
+                ord: 0,
+            },
+            Card {
+                id: 11,
+                nid: 2,
+                did: 1,
+                ord: 0,
+            },
+            Card {
+                id: 12,
+                nid: 3,
+                did: 1,
+                ord: 0,
+            },
+        ],
+        &[],
+    );
+    let package = fixture.package(&source, "tag-case");
+    let (collection, _) = fixture.import(&package, "tag-case-dest");
+    let connection = Connection::open(collection).unwrap();
+    assert_eq!(
+        field(&connection, "SELECT tags FROM notes WHERE guid = 'first'"),
+        "Parent"
+    );
+    assert_eq!(
+        field(&connection, "SELECT tags FROM notes WHERE guid = 'second'"),
+        "Parent::Child"
+    );
+    assert_eq!(
+        field(&connection, "SELECT tags FROM notes WHERE guid = 'third'"),
+        "Parent::Child::grand"
+    );
+    let tags = col_value(&connection, "tags");
+    assert!(tags.get("Parent").is_some());
+    assert!(tags.get("Parent::Child").is_some());
+    assert!(tags.get("Parent::Child::grand").is_some());
+}
+#[test]
 fn legacy_source_writes_schema18_rows() {
     let fixture = Fixture::new();
     let mut legacy_model = model(500, "Basic", &["Front", "Back"]);

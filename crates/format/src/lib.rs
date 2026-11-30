@@ -14,8 +14,8 @@ mod text;
 
 pub use error::FormatError;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs;
-use std::io::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -28,11 +28,8 @@ use rusqlite::params;
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
 use serde_json::Value;
-use tempfile::Builder;
 use tempfile::NamedTempFile;
 
-use crate::media::MediaEntry;
-use crate::media::MediaFile;
 use crate::media::MediaRename;
 use crate::media::ReferenceMatcher;
 use crate::media::copy_media_with_db;
@@ -205,10 +202,14 @@ pub fn import_apkg_with_options(
     schema::ensure_parent(collection)?;
     let mut contents = package::read_apkg(imported_package, scratch_dir)?;
     let source_crt = package_creation_time(contents.collection.path())?;
-    let referenced = referenced_collection_media(contents.collection.path())?;
+    let reference_index = {
+        let connection = Connection::open(contents.collection.path())
+            .map_err(error::db_error("cannot open package collection"))?;
+        collection_reference_index(&connection)?
+    };
     contents
         .media
-        .retain(|entry| media_is_referenced(entry, &referenced));
+        .retain(|entry| reference_index.contains(&entry.name));
     let copied = copy_media_with_db(
         media_dir,
         &media_db_path(media_dir),
@@ -221,7 +222,8 @@ pub fn import_apkg_with_options(
         rewrite_note_media(&connection, copied.renames())?;
     }
 
-    let mut connection = schema::open_or_create(collection, Some(source_crt))?;
+    let mut connection =
+        schema::open_or_create_for_import(collection, Some(source_crt))?;
     let incoming = contents.collection.path().to_string_lossy().into_owned();
     connection
         .execute("ATTACH DATABASE ? AS incoming", params![incoming])
@@ -229,10 +231,12 @@ pub fn import_apkg_with_options(
 
     let result =
         merge::merge_collection(&mut connection, &[], media_count, options);
+    let indexes = schema::ensure_standard_indexes(&connection);
     let detach = connection
         .execute_batch("DETACH DATABASE incoming")
         .map_err(error::db_error("cannot close package collection"));
     let report = result?;
+    indexes?;
     copied.keep();
     detach?;
     Ok(report)
@@ -268,37 +272,58 @@ fn collection_text(
     Ok(result)
 }
 
-fn referenced_collection_media(
-    collection: &Path,
-) -> Result<Vec<String>, FormatError> {
-    let connection = Connection::open(collection)
-        .map_err(error::db_error("cannot open package collection"))?;
+fn collection_reference_index(
+    connection: &Connection,
+) -> Result<ReferenceIndex, FormatError> {
     let mut names = Vec::new();
-    for (text, css) in collection_text(&connection)? {
+    for (text, css) in collection_text(connection)? {
         names.extend(media_reference_names(&text, css));
     }
-    Ok(names)
-}
-fn media_is_referenced(entry: &MediaEntry, references: &[String]) -> bool {
-    names_match(&entry.name, references)
+    Ok(ReferenceIndex::new(&names))
 }
 
-fn names_match(name: &str, references: &[String]) -> bool {
-    let normalized = sanitize_filename(name);
-    let lowercase = normalized.to_lowercase();
-    let variants = [
-        name,
-        normalized.as_str(),
-        lowercase.as_str(),
-        &percent_encode(name),
-        &percent_encode(&normalized),
-    ];
-    references.iter().any(|reference| {
-        variants.iter().any(|variant| {
-            reference == *variant || reference.eq_ignore_ascii_case(variant)
-        }) || (!is_remote_reference(reference)
-            && sanitize_filename(reference) == normalized)
-    })
+/// Matches package media names against the references collected from notes.
+///
+/// References are folded once so each media name needs a fixed number of
+/// lookups instead of a scan over every reference.
+#[derive(Debug, Default)]
+struct ReferenceIndex {
+    folded: HashSet<String>,
+    sanitized: HashSet<String>,
+}
+
+impl ReferenceIndex {
+    fn new(references: &[String]) -> Self {
+        let folded = references
+            .iter()
+            .map(|reference| reference.to_ascii_lowercase())
+            .collect();
+        let sanitized = references
+            .iter()
+            .filter(|reference| !is_remote_reference(reference))
+            .map(|reference| sanitize_filename(reference))
+            .collect();
+        Self { folded, sanitized }
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        let normalized = sanitize_filename(name);
+        if self.sanitized.contains(&normalized) {
+            return true;
+        }
+        let lowercase = normalized.to_lowercase();
+        let encoded = percent_encode(name);
+        let encoded_normalized = percent_encode(&normalized);
+        [
+            name,
+            normalized.as_str(),
+            lowercase.as_str(),
+            encoded.as_str(),
+            encoded_normalized.as_str(),
+        ]
+        .iter()
+        .any(|variant| self.folded.contains(&variant.to_ascii_lowercase()))
+    }
 }
 
 fn is_remote_reference(reference: &str) -> bool {
@@ -830,13 +855,10 @@ fn export_package(
         false,
     )?;
     let media = if options.with_media {
-        let mut names = Vec::new();
-        for (text, css) in collection_text(&connection)? {
-            names.extend(media_reference_names(&text, css));
-        }
+        let reference_index = collection_reference_index(&connection)?;
         media::collect_media_files(media_dir)?
             .into_iter()
-            .filter(|file| media_is_referenced_file(file, &names))
+            .filter(|file| reference_index.contains(&file.name))
             .collect()
     } else {
         Vec::new()
@@ -854,28 +876,8 @@ fn export_package(
     )
 }
 
-fn media_is_referenced_file(file: &MediaFile, references: &[String]) -> bool {
-    names_match(&file.name, references)
-}
-
 fn deck_snapshot(collection: &Path) -> Result<NamedTempFile, FormatError> {
-    let bytes = package::snapshot_collection(collection)?;
-    let parent = collection
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut snapshot = Builder::new()
-        .prefix(".ranki-deck-")
-        .suffix(".anki2")
-        .tempfile_in(parent)
-        .map_err(error::io_error("cannot create deck export snapshot"))?;
-    snapshot
-        .write_all(&bytes)
-        .map_err(error::io_error("cannot write deck export snapshot"))?;
-    snapshot
-        .flush()
-        .map_err(error::io_error("cannot flush deck export snapshot"))?;
-    Ok(snapshot)
+    package::snapshot_collection(collection)
 }
 
 fn deck_subtree(path: &Path, deck_id: Id) -> Result<Vec<Id>, FormatError> {
@@ -1164,25 +1166,7 @@ pub fn restore_colpkg(
     } else {
         None
     };
-    let parent = collection
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut temporary = Builder::new()
-        .prefix(".ranki-restore-")
-        .suffix(".anki2")
-        .tempfile_in(parent)
-        .map_err(error::io_error("cannot create restored collection"))?;
-    temporary
-        .write_all(
-            &fs::read(contents.collection.path())
-                .map_err(error::io_error("cannot read restored collection"))?,
-        )
-        .map_err(error::io_error("cannot write restored collection"))?;
-    temporary
-        .flush()
-        .map_err(error::io_error("cannot flush restored collection"))?;
-    temporary.persist(collection).map_err(|error| {
+    contents.collection.persist(collection).map_err(|error| {
         FormatError::with_source(
             format!("cannot replace collection {}", collection.display()),
             error.error,
@@ -1280,4 +1264,187 @@ fn require_columns(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ReferenceIndex;
+    use super::deck_snapshot;
+    use super::is_remote_reference;
+    use super::package;
+    use super::percent_encode;
+    use super::sanitize_filename;
+    use rusqlite::Connection;
+
+    fn strings(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "the legacy scan is kept intact for the differential test"
+    )]
+    fn legacy_names_match(name: &str, references: &[String]) -> bool {
+        let normalized = sanitize_filename(name);
+        let lowercase = normalized.to_lowercase();
+        let variants = [
+            name,
+            normalized.as_str(),
+            lowercase.as_str(),
+            &percent_encode(name),
+            &percent_encode(&normalized),
+        ];
+        let variant_matches = |reference: &str| {
+            variants.iter().any(|variant| {
+                reference == *variant || reference.eq_ignore_ascii_case(variant)
+            })
+        };
+        let sanitized_matches = |reference: &str| {
+            !is_remote_reference(reference)
+                && sanitize_filename(reference) == normalized
+        };
+        references.iter().any(|reference| {
+            variant_matches(reference) || sanitized_matches(reference)
+        })
+    }
+
+    #[test]
+    fn index_matches_percent_encoded_aliases() {
+        let references =
+            strings(&["my%20photo.png", "pic%3Aa.png", "My%20Photo.PNG"]);
+        let index = ReferenceIndex::new(&references);
+        assert!(index.contains("my photo.png"));
+        assert!(index.contains("pic:a.png"));
+        assert!(index.contains("MY%20PHOTO.PNG"));
+        assert!(!index.contains("unrelated.png"));
+    }
+
+    #[test]
+    fn index_preserves_ascii_and_unicode_case_behavior() {
+        let ascii = ReferenceIndex::new(&strings(&["PIC.png"]));
+        assert!(ascii.contains("pic.png"));
+        assert!(ascii.contains("Pic.PNG"));
+
+        let unicode_lower = ReferenceIndex::new(&strings(&["café.png"]));
+        assert!(unicode_lower.contains("CAFÉ.PNG"));
+
+        let unicode_distinct = ReferenceIndex::new(&strings(&["straße.png"]));
+        assert!(!unicode_distinct.contains("STRASSE.PNG"));
+        let dotted = ReferenceIndex::new(&strings(&["i.png"]));
+        assert!(!dotted.contains("İ.png"));
+    }
+
+    #[test]
+    fn index_matches_sanitized_names() {
+        let index = ReferenceIndex::new(&strings(&["café.png", "ab.png"]));
+        assert!(index.contains("cafe\u{301}.png"));
+        assert!(index.contains("a:b.png"));
+
+        let reverse =
+            ReferenceIndex::new(&strings(&["cafe\u{301}.png", "a:b.png"]));
+        assert!(reverse.contains("café.png"));
+        assert!(reverse.contains("ab.png"));
+    }
+
+    #[test]
+    fn index_ignores_sanitization_for_remote_references() {
+        let index = ReferenceIndex::new(&strings(&[
+            "https://example.com/a:b.png",
+            "//cdn.example.com/a:b.png",
+            "DATA:image/png;base64,abc",
+            "blob:media",
+        ]));
+        assert!(!index.contains("ab.png"));
+        assert!(!index.contains("abc"));
+
+        let exact =
+            ReferenceIndex::new(&strings(&["HTTPS://EXAMPLE.COM/A:B.PNG"]));
+        assert!(exact.contains("https://example.com/a:b.png"));
+    }
+
+    #[test]
+    fn index_handles_duplicate_names_and_references() {
+        let index = ReferenceIndex::new(&strings(&[
+            "dup.png",
+            "dup.png",
+            "DUP.PNG",
+            "other.png",
+        ]));
+        let names = strings(&["dup.png", "dup.png", "missing.png", "dup.png"]);
+        let matched: Vec<&str> = names
+            .iter()
+            .filter(|name| index.contains(name))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(matched, ["dup.png", "dup.png", "dup.png"]);
+    }
+
+    #[test]
+    fn index_agrees_with_scanning_every_reference() {
+        let names = strings(&[
+            "pic.png",
+            "PIC.PNG",
+            "my photo.png",
+            "my%20photo.png",
+            "cafe\u{301}.png",
+            "café.png",
+            "a:b.png",
+            "ab.png",
+            "https://example.com/a:b.png",
+            "İ.png",
+            "i.png",
+            "STRASSE.png",
+            "straße.png",
+            "dup.png",
+        ]);
+        let references = strings(&[
+            "pic.png",
+            "PIC.PNG",
+            "my%20photo.png",
+            "my photo.png",
+            "café.png",
+            "cafe\u{301}.png",
+            "ab.png",
+            "a:b.png",
+            "https://example.com/a:b.png",
+            "//cdn.example.com/pic.png",
+            "data:image/png;base64,abc",
+            "BLOB:abc",
+            "i.png",
+            "İ.png",
+            "straße.png",
+            "STRASSE.png",
+            "dup.png",
+            "dup.png",
+        ]);
+        let index = ReferenceIndex::new(&references);
+        for name in &names {
+            assert_eq!(
+                index.contains(name),
+                legacy_names_match(name, &references),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn deck_snapshot_reuses_the_package_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let collection = dir.path().join("source.anki2");
+        let _store = ranki_storage::Collection::create(&collection).unwrap();
+
+        let snapshot = deck_snapshot(&collection).unwrap();
+        let name = snapshot.path().file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with(".ranki-export-"), "{name}");
+        assert!(name.ends_with(".anki2"), "{name}");
+
+        let connection = Connection::open(snapshot.path()).unwrap();
+        let version: i64 = connection
+            .query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            version,
+            package::collection_schema_version(&collection).unwrap()
+        );
+    }
 }

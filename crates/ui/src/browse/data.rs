@@ -47,12 +47,18 @@ pub enum BrowseEntry {
     Card { row: usize },
 }
 
-/// Loads the requested cards and notes in one store call.
+/// Rows beyond the visible range that stay loaded in each direction.
+pub(super) const ROW_OVERSCAN: usize = 16;
+
+/// Loads the requested cards and notes in one store call. Returns whether every
+/// requested row is available after the call.
 pub(super) fn load_rows(state: &mut AppState, needed: &[Id]) -> bool {
     if needed.is_empty() {
-        return false;
+        return true;
     }
-    let loaded = state.store.cards_with_notes(needed).unwrap_or_default();
+    let Ok(loaded) = state.store.cards_with_notes(needed) else {
+        return false;
+    };
     let deck_names = state
         .decks
         .iter()
@@ -69,21 +75,28 @@ pub(super) fn load_rows(state: &mut AppState, needed: &[Id]) -> bool {
             let _ = rows.insert(card.id, row);
         }
     }
-    needed.iter().any(|id| !rows.contains_key(id))
+    needed.iter().all(|id| rows.contains_key(id))
 }
 
-/// Loads card rows for the entries the virtual table shows, and remembers the
-/// range so expanding a deck can load the rows it reveals.
+/// Loads card rows for the entries the virtual table shows, plus an overscan
+/// window, and remembers the range so expanding a deck can load the rows it
+/// reveals. The selected card and an open menu's card stay cached wherever
+/// they scroll.
 pub(super) fn load_visible_rows(
     state: &mut AppState,
     range: Range<usize>,
 ) -> bool {
     state.browse.visible = range.clone();
-    let needed = {
-        let Some(entries) = state.browse.entries.get(range) else {
-            return false;
-        };
-        entries
+    let expanded = range.start.saturating_sub(ROW_OVERSCAN)
+        ..range
+            .end
+            .saturating_add(ROW_OVERSCAN)
+            .min(state.browse.entries.len());
+    let Some(entries) = state.browse.entries.get(expanded) else {
+        return false;
+    };
+    let keep = {
+        let mut keep = entries
             .iter()
             .filter_map(|entry| match entry {
                 BrowseEntry::Card { row } => {
@@ -91,16 +104,26 @@ pub(super) fn load_visible_rows(
                 }
                 BrowseEntry::Group(_) => None,
             })
-            .filter(|id| !state.browse.rows.contains_key(id))
-            .collect::<Vec<_>>()
+            .collect::<HashSet<_>>();
+        for id in pinned_rows(state) {
+            let _ = keep.insert(id);
+        }
+        keep
     };
+    let needed = keep
+        .iter()
+        .filter(|id| !state.browse.rows.contains_key(id))
+        .copied()
+        .collect::<Vec<_>>();
     if needed.is_empty() {
+        state.browse.rows.retain(|id, _| keep.contains(id));
         return false;
     }
-    let missing = load_rows(state, &needed);
-    if missing {
+    if !load_rows(state, &needed) {
         state.browse.error = Some(String::from("Could not load some cards"));
+        return true;
     }
+    state.browse.rows.retain(|id, _| keep.contains(id));
     true
 }
 
@@ -109,11 +132,21 @@ pub(super) fn ensure_card_loaded(state: &mut AppState, id: Id) -> bool {
     if state.browse.rows.contains_key(&id) {
         return false;
     }
-    let missing = load_rows(state, &[id]);
-    if missing {
+    if !load_rows(state, &[id]) {
         state.browse.error = Some(String::from("Could not load some cards"));
     }
     true
+}
+
+fn pinned_rows(state: &AppState) -> Vec<Id> {
+    let mut pinned = Vec::new();
+    if let Some(id) = state.browse.selected {
+        pinned.push(id);
+    }
+    if let Some(id) = state.browse.menu.as_ref().map(|menu| menu.id) {
+        pinned.push(id);
+    }
+    pinned
 }
 /// Sorts by the note's sort field, then id, so the table order is stable.
 pub(super) fn sort_browse_cards(cards: &mut [BrowseCard]) {

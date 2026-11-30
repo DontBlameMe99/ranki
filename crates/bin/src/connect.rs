@@ -1,6 +1,6 @@
 //! AnkiConnect-compatible JSON-RPC server.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
@@ -311,12 +311,20 @@ fn read_and_dispatch(
             "request body too large (limit {MAX_BODY_BYTES} bytes)"
         ));
     }
+    let request = match parse_request(&body) {
+        Ok(request) => request,
+        Err(response) => return response,
+    };
+    if let Some(result) = dispatch_without_store(&request.action) {
+        return result.map_or_else(RpcResponse::error, RpcResponse::ok);
+    }
     let Ok(mut guard) = store.lock() else {
         return RpcResponse::error("collection lock poisoned");
     };
-    handle_body(&mut guard, media_dir, &body, scheduler)
+    dispatch_request(&mut guard, media_dir, &request, scheduler)
 }
 
+#[cfg(test)]
 #[expect(
     clippy::too_many_arguments,
     reason = "request dispatch shares the server's explicit inputs"
@@ -327,18 +335,44 @@ fn handle_body(
     body: &[u8],
     scheduler: &FsrsScheduler,
 ) -> RpcResponse {
-    let request: RpcRequest = match serde_json::from_slice(body) {
+    let request = match parse_request(body) {
         Ok(request) => request,
-        Err(error) => {
-            return RpcResponse::error(format!("invalid JSON: {error}"));
-        }
+        Err(response) => return response,
     };
+    dispatch_request(store, media_dir, &request, scheduler)
+}
+
+fn parse_request(body: &[u8]) -> Result<RpcRequest, RpcResponse> {
+    let request: RpcRequest =
+        serde_json::from_slice(body).map_err(|error| {
+            RpcResponse::error(format!("invalid JSON: {error}"))
+        })?;
     if request.version.is_some_and(|version| version > API_VERSION) {
-        return RpcResponse::error(format!(
+        return Err(RpcResponse::error(format!(
             "unsupported protocol version: {}",
             request.version.unwrap_or_default()
-        ));
+        )));
     }
+    Ok(request)
+}
+
+fn dispatch_without_store(action: &str) -> Option<Result<Value, RpcError>> {
+    match action {
+        "version" => Some(Ok(json!(API_VERSION))),
+        _ => None,
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "request dispatch shares the server's explicit inputs"
+)]
+fn dispatch_request(
+    store: &mut Collection,
+    media_dir: &Path,
+    request: &RpcRequest,
+    scheduler: &FsrsScheduler,
+) -> RpcResponse {
     let params = request.params.as_ref().unwrap_or(&EMPTY_PARAMS);
     match dispatch(store, media_dir, &request.action, params, scheduler) {
         Ok(result) => RpcResponse::ok(result),
@@ -357,8 +391,10 @@ fn dispatch(
     params: &Value,
     scheduler: &FsrsScheduler,
 ) -> Result<Value, RpcError> {
+    if let Some(result) = dispatch_without_store(action) {
+        return result;
+    }
     match action {
-        "version" => Ok(json!(API_VERSION)),
         "deckNames" => Ok(json!(names(
             store.decks()?.iter().map(|deck| deck.name.as_str())
         ))),
@@ -1162,7 +1198,13 @@ fn set_suspended(
     params: &Value,
     suspend: bool,
 ) -> Result<Value, RpcError> {
+    let now_secs = crate::now_secs()?;
+    let mut cards = Vec::new();
+    let mut seen = HashSet::new();
     for id in param_ids(params, "cards")? {
+        if !seen.insert(id) {
+            continue;
+        }
         let Some(mut card) = store.card(id)? else {
             continue;
         };
@@ -1171,8 +1213,9 @@ fn set_suspended(
         } else {
             queue_for(&card)
         };
-        store.update_card(&card, crate::now_secs()?)?;
+        cards.push(card);
     }
+    store.update_cards(&cards, now_secs)?;
     Ok(json!(suspend))
 }
 
@@ -1198,14 +1241,21 @@ fn change_deck(
     let decks = store.decks()?;
     let deck = find_deck(&decks, deck_name)
         .ok_or_else(|| format!("deck not found: {deck_name}"))?;
+    let now_secs = crate::now_secs()?;
+    let mut cards = Vec::new();
+    let mut seen = HashSet::new();
     for id in param_ids(params, "cards")? {
+        if !seen.insert(id) {
+            continue;
+        }
         let Some(mut card) = store.card(id)? else {
             continue;
         };
         card.deck_id = deck.id;
         card.original_deck_id = 0;
-        store.update_card(&card, crate::now_secs()?)?;
+        cards.push(card);
     }
+    store.update_cards(&cards, now_secs)?;
     Ok(Value::Null)
 }
 
@@ -1221,6 +1271,7 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
     use std::sync::Mutex;
+    use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
     use tempfile::TempDir;
@@ -1495,6 +1546,44 @@ mod tests {
                 &mut store,
                 "changeDeck",
                 json!({"cards": [card_id], "deck": "Other"})
+            ),
+            json!(null)
+        );
+        assert_eq!(store.card(card_id).unwrap().unwrap().deck_id, deck_id);
+    }
+
+    #[test]
+    fn suspend_skips_missing_card_ids() {
+        let (_dir, mut store) = fixture();
+        add_card(&mut store);
+        let card_id = store.find_cards("").unwrap()[0];
+        assert_eq!(
+            call(
+                &mut store,
+                "suspend",
+                json!({"cards": [999, card_id, card_id]})
+            ),
+            json!(true)
+        );
+        assert_eq!(
+            store.card(card_id).unwrap().unwrap().queue,
+            ranki_model::CardQueue::Suspended
+        );
+    }
+
+    #[test]
+    fn change_deck_skips_missing_card_ids() {
+        let (_dir, mut store) = fixture();
+        add_card(&mut store);
+        let card_id = store.find_cards("").unwrap()[0];
+        let deck_id = call(&mut store, "createDeck", json!({"deck": "Other"}))
+            .as_i64()
+            .unwrap();
+        assert_eq!(
+            call(
+                &mut store,
+                "changeDeck",
+                json!({"cards": [999, card_id, card_id], "deck": "Other"})
             ),
             json!(null)
         );
@@ -2168,5 +2257,64 @@ mod tests {
             drop(stop);
             assert!(runner.join().unwrap().is_ok());
         });
+    }
+
+    #[test]
+    fn version_answers_while_a_store_action_waits_for_the_collection() {
+        let (_dir, raw_store) = fixture();
+        let store = Arc::new(Mutex::new(raw_store));
+        let scheduler = scheduler();
+        let (locked_tx, locked_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let holder_store = Arc::clone(&store);
+        let holder = thread::spawn(move || {
+            let _guard = holder_store.lock().unwrap();
+            locked_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        });
+        locked_rx.recv().unwrap();
+
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let finder_store = Arc::clone(&store);
+        let finder_scheduler = scheduler.clone();
+        let finder = thread::spawn(move || {
+            let mut request: tiny_http::Request = TestRequest::new()
+                .with_body(
+                    r#"{"action":"findCards","version":6,"params":{"query":""}}"#,
+                )
+                .into();
+            started_tx.send(()).unwrap();
+            let response = super::read_and_dispatch(
+                &finder_store,
+                media(),
+                &mut request,
+                &finder_scheduler,
+            );
+            done_tx.send(response).unwrap();
+        });
+        started_rx.recv().unwrap();
+
+        let mut version_request: tiny_http::Request = TestRequest::new()
+            .with_body(r#"{"action":"version","version":6}"#)
+            .into();
+        let version = super::read_and_dispatch(
+            &store,
+            media(),
+            &mut version_request,
+            &scheduler,
+        );
+        assert_eq!(version.error, None);
+        assert_eq!(version.result, json!(6));
+        assert!(
+            done_rx.try_recv().is_err(),
+            "findCards finished while the collection lock was held"
+        );
+
+        release_tx.send(()).unwrap();
+        holder.join().unwrap();
+        let found = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        finder.join().unwrap();
+        assert_eq!(found.error, None);
     }
 }

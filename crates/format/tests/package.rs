@@ -490,6 +490,136 @@ fn schema18_export_has_latest_envelope() {
 }
 
 #[test]
+fn legacy_export_writes_json_mapping_for_multiple_media_files() {
+    let fixture = Fixture::new("<img src=alpha.png> <img src=beta.png> front");
+    fs::write(fixture.media.join("alpha.png"), b"first").unwrap();
+    fs::write(fixture.media.join("beta.png"), b"second").unwrap();
+    let package = fixture.dir.path().join("legacy-multiple.apkg");
+    export_apkg_with_options(
+        &fixture.collection,
+        &fixture.media,
+        &package,
+        ExportOptions::default(),
+    )
+    .unwrap();
+
+    assert_eq!(zip_bytes(&package, "0"), b"first");
+    assert_eq!(zip_bytes(&package, "1"), b"second");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&zip_bytes(
+            &package, "media"
+        ))
+        .unwrap(),
+        serde_json::json!({"0": "alpha.png", "1": "beta.png"})
+    );
+    let names: Vec<String> = {
+        let archive =
+            zip::ZipArchive::new(fs::File::open(&package).unwrap()).unwrap();
+        archive
+            .file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect()
+    };
+    assert_eq!(
+        names,
+        [
+            "meta",
+            "collection.anki21",
+            "collection.anki2",
+            "0",
+            "1",
+            "media"
+        ]
+    );
+}
+
+#[test]
+fn latest_export_writes_protobuf_mapping_for_multiple_media_files() {
+    let fixture = Fixture::new("<img src=alpha.png> <img src=beta.png> front");
+    fs::write(fixture.media.join("alpha.png"), b"first").unwrap();
+    fs::write(fixture.media.join("beta.png"), b"second").unwrap();
+    {
+        let connection = Connection::open(&fixture.collection).unwrap();
+        connection
+            .execute("UPDATE col SET ver = 18 WHERE id = 1", [])
+            .unwrap();
+    }
+    let package = fixture.dir.path().join("latest-multiple.apkg");
+    export_apkg_with_options(
+        &fixture.collection,
+        &fixture.media,
+        &package,
+        ExportOptions::default(),
+    )
+    .unwrap();
+
+    let mapping = decode_all(zip_bytes(&package, "media").as_slice()).unwrap();
+    assert_eq!(
+        mapping,
+        media_map(&[
+            ("alpha.png", b"first".as_slice()),
+            ("beta.png", b"second".as_slice())
+        ])
+    );
+    assert_eq!(
+        decode_all(zip_bytes(&package, "0").as_slice()).unwrap(),
+        b"first"
+    );
+    assert_eq!(
+        decode_all(zip_bytes(&package, "1").as_slice()).unwrap(),
+        b"second"
+    );
+    let names: Vec<String> = {
+        let archive =
+            zip::ZipArchive::new(fs::File::open(&package).unwrap()).unwrap();
+        archive
+            .file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect()
+    };
+    assert_eq!(
+        names,
+        [
+            "meta",
+            "collection.anki21b",
+            "collection.anki2",
+            "0",
+            "1",
+            "media"
+        ]
+    );
+}
+
+#[test]
+fn latest_export_rejects_oversized_media() {
+    let fixture = Fixture::new("<img src=huge.bin> front");
+    let oversized = fs::File::create(fixture.media.join("huge.bin")).unwrap();
+    oversized.set_len(u64::from(u32::MAX) + 1).unwrap();
+    drop(oversized);
+    {
+        let connection = Connection::open(&fixture.collection).unwrap();
+        connection
+            .execute("UPDATE col SET ver = 18 WHERE id = 1", [])
+            .unwrap();
+    }
+    let package = fixture.dir.path().join("oversized.apkg");
+    let error = export_apkg_with_options(
+        &fixture.collection,
+        &fixture.media,
+        &package,
+        ExportOptions::default(),
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("media file is too large for a package"),
+        "{error}"
+    );
+    assert!(!package.exists());
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "the export option assertions are clearer together"
@@ -1543,4 +1673,121 @@ fn numeric_string_preset_ids_are_retained() {
     )
     .unwrap();
     assert!(configs.get("9").is_some());
+}
+
+#[test]
+fn restore_replaces_collection_from_extracted_snapshot() {
+    let fixture = Fixture::new("<img src=photo.png> front");
+    fs::write(fixture.media.join("photo.png"), b"image").unwrap();
+    let package = fixture.dir.path().join("replace.colpkg");
+    export_colpkg(&fixture.collection, &fixture.media, &package).unwrap();
+
+    let target = fixture.dir.path().join("replace.anki2");
+    {
+        let mut store = Collection::create(&target).unwrap();
+        store
+            .add_note(&NewNote {
+                model_id: 1,
+                deck_id: 1,
+                fields: vec!["old front".to_owned(), "old back".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap();
+    }
+    let destination_media = fixture.dir.path().join("replace.media");
+    fs::create_dir_all(&destination_media).unwrap();
+    fs::write(destination_media.join("photo.png"), b"old").unwrap();
+
+    let report = restore_colpkg(&package, &target, &destination_media).unwrap();
+    let hashed = hashed_name("photo.png", b"image");
+    let (fields, _, _) = note_row(&target);
+    assert!(fields.contains(&hashed), "{fields}");
+    assert!(!fields.contains("old front"), "{fields}");
+    assert_eq!(fs::read(destination_media.join(&hashed)).unwrap(), b"image");
+
+    let backup = report.backup.expect("restore should back up the old file");
+    let (backup_fields, _, _) = note_row(&backup);
+    assert!(backup_fields.contains("old front"), "{backup_fields}");
+
+    let leftovers: Vec<_> = fs::read_dir(fixture.dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|entry| {
+            let name = entry.to_string_lossy();
+            (name.starts_with(".ranki-restore-")
+                || name.starts_with(".ranki-import-"))
+                && name.ends_with(".anki2")
+        })
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn failed_restore_cleans_up_the_extracted_collection_and_media() {
+    let fixture = Fixture::new("<img src=photo.png> front");
+    fs::write(fixture.media.join("photo.png"), b"image").unwrap();
+    let package = fixture.dir.path().join("failed.colpkg");
+    export_colpkg(&fixture.collection, &fixture.media, &package).unwrap();
+
+    let target = fixture.dir.path().join("target.anki2");
+    fs::create_dir_all(&target).unwrap();
+    let media = fixture.dir.path().join("failed.media");
+    fs::create_dir_all(&media).unwrap();
+
+    let error = restore_colpkg(&package, &target, &media).unwrap_err();
+    assert!(
+        error.to_string().contains("cannot replace collection"),
+        "{error}"
+    );
+    assert!(target.is_dir());
+    assert!(!media.join("photo.png").exists());
+
+    let leftovers: Vec<_> = fs::read_dir(fixture.dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|entry| {
+            let name = entry.to_string_lossy();
+            ((name.starts_with(".ranki-restore-")
+                || name.starts_with(".ranki-import-"))
+                && name.ends_with(".anki2"))
+                || name.contains("pre-restore")
+        })
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn failed_import_still_creates_standard_indexes() {
+    let fixture = Fixture::new("front");
+    let invalid = fixture.dir.path().join("invalid.anki2");
+    fs::copy(&fixture.collection, &invalid).unwrap();
+    {
+        let connection = Connection::open(&invalid).unwrap();
+        connection.execute("UPDATE notes SET id = -1", []).unwrap();
+    }
+    let package = fixture.dir.path().join("invalid-import.apkg");
+    write_zip(
+        &package,
+        &[
+            ("collection.anki21b", zstd(&fs::read(&invalid).unwrap())),
+            ("media", zstd(&media_map(&[]))),
+            ("meta", vec![0x08, 3]),
+        ],
+    );
+    let target = fixture.dir.path().join("failed-import.anki2");
+    let media = fixture.dir.path().join("failed-import.media");
+
+    let error = import_apkg(&package, &target, &media).unwrap_err();
+    assert!(error.to_string().contains("invalid note record"), "{error}");
+
+    let connection = Connection::open(target).unwrap();
+    let count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master \
+             WHERE type = 'index' AND name = 'ix_notes_csum'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
 }

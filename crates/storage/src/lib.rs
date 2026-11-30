@@ -66,6 +66,7 @@ pub use anki::{
 };
 pub use reopening::ReopeningCollection;
 pub use tags::canonify as canonify_tags;
+pub use tags::canonify_batch as canonify_tags_batch;
 
 pub use records::models_from_json;
 pub use records::models_from_tables_with_prefix;
@@ -132,6 +133,8 @@ pub struct Collection {
     timing_config: OnceCell<TimingConfig>,
     timing_now: Cell<Option<(i64, Timing)>>,
     options_cache: RefCell<Option<OptionsCache>>,
+    preset_cache: RefCell<Option<PresetCache>>,
+    tags_cache: RefCell<Option<TagsCache>>,
 }
 
 #[derive(Clone, Copy)]
@@ -144,10 +147,25 @@ struct TimingConfig {
 struct OptionsCache {
     modified: i64,
     decks: Vec<EffectiveDeck>,
+}
+
+struct PresetCache {
+    modified: i64,
     presets: Vec<DeckPreset>,
 }
 
+struct TagsCache {
+    modified: i64,
+    registry: Vec<String>,
+    tags: Vec<String>,
+}
+
 type QueueOptions = (Vec<EffectiveDeck>, Vec<DeckPreset>);
+
+fn col_mod(conn: &Connection) -> Result<i64, StoreError> {
+    conn.query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+        .map_err(backend)
+}
 
 fn timing_config_from_conf(conf: &str) -> TimingConfig {
     let object: Json = serde_json::from_str(conf).unwrap_or(Json::Null);
@@ -420,6 +438,8 @@ impl Collection {
             timing_config: OnceCell::new(),
             timing_now: Cell::new(None),
             options_cache: RefCell::new(None),
+            preset_cache: RefCell::new(None),
+            tags_cache: RefCell::new(None),
         })
     }
 
@@ -430,10 +450,12 @@ impl Collection {
 
     /// Reads all deck presets from the active storage layout.
     ///
+    /// Values come from the cache keyed by `col.mod`.
+    ///
     /// # Errors
     /// Returns an error when collection metadata cannot be read.
     pub fn presets(&self) -> Result<Vec<DeckPreset>, StoreError> {
-        options::presets(&self.conn)
+        self.cached_presets(col_mod(&self.conn)?)
     }
 
     /// Reads one deck preset by id.
@@ -446,21 +468,21 @@ impl Collection {
 
     /// Reads deck identity and overrides from the active storage layout.
     ///
+    /// Values come from the cache keyed by `col.mod`.
+    ///
     /// # Errors
     /// Returns an error when collection metadata cannot be read.
     pub fn effective_decks(&self) -> Result<Vec<EffectiveDeck>, StoreError> {
-        options::effective_decks(&self.conn)
+        Ok(self.queue_options()?.0)
     }
 
     /// Reads the deck and preset state used by the queue builder.
     ///
     /// The cache follows `col.mod`, so local writes and external commits both
-    /// invalidate it.
+    /// invalidate it. Presets use their own cache so unreadable decks do not
+    /// affect preset reads.
     pub(crate) fn queue_options(&self) -> Result<QueueOptions, StoreError> {
-        let modified: i64 = self
-            .conn
-            .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
-            .map_err(backend)?;
+        let modified = col_mod(&self.conn)?;
         if self
             .options_cache
             .borrow()
@@ -471,16 +493,40 @@ impl Collection {
             let Some(cached) = borrowed.as_ref() else {
                 return Err(invalid("options cache disappeared"));
             };
-            return Ok((cached.decks.clone(), cached.presets.clone()));
+            let presets = self.cached_presets(modified).unwrap_or_default();
+            return Ok((cached.decks.clone(), presets));
         }
         let decks = options::effective_decks(&self.conn)?;
-        let presets = options::presets(&self.conn).unwrap_or_default();
+        let presets = self.cached_presets(modified).unwrap_or_default();
         let _ = self.options_cache.borrow_mut().replace(OptionsCache {
             modified,
             decks: decks.clone(),
-            presets: presets.clone(),
         });
         Ok((decks, presets))
+    }
+
+    fn cached_presets(
+        &self,
+        modified: i64,
+    ) -> Result<Vec<DeckPreset>, StoreError> {
+        if self
+            .preset_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cache| cache.modified == modified)
+        {
+            let borrowed = self.preset_cache.borrow();
+            let Some(cached) = borrowed.as_ref() else {
+                return Err(invalid("preset cache disappeared"));
+            };
+            return Ok(cached.presets.clone());
+        }
+        let presets = options::presets(&self.conn)?;
+        let _ = self.preset_cache.borrow_mut().replace(PresetCache {
+            modified,
+            presets: presets.clone(),
+        });
+        Ok(presets)
     }
 
     /// Writes one preset back to the active storage layout.
@@ -960,6 +1006,50 @@ params![stamp.modified, stamp.scm, json],
         search::build(&tokens, &decks, &models, today, learn_cutoff)
     }
 
+    /// Chooses the smallest source that satisfies a card-id search.
+    fn card_source(
+        &self,
+        search: &search::SearchQuery,
+    ) -> Result<&'static str, StoreError> {
+        match search.source {
+            search::SearchSource::Notes => {
+                Ok("cards c JOIN notes n ON n.id = c.nid")
+            }
+            search::SearchSource::Deck if self.deck_is_broad(search)? => {
+                Ok("cards c NOT INDEXED")
+            }
+            search::SearchSource::Deck | search::SearchSource::Cards => {
+                Ok("cards c")
+            }
+        }
+    }
+
+    /// A broad deck filter is cheaper as a rowid scan than as an index lookup
+    /// followed by a sort. Counts are exact and use the deck index.
+    fn deck_is_broad(
+        &self,
+        search: &search::SearchQuery,
+    ) -> Result<bool, StoreError> {
+        let total = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM cards", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(backend)?;
+        if total == 0 {
+            return Ok(false);
+        }
+        let sql =
+            format!("SELECT COUNT(*) FROM cards c WHERE {}", search.clause);
+        let matched = self
+            .conn
+            .query_row(&sql, params_from_iter(search.params.clone()), |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(backend)?;
+        Ok(matched.saturating_mul(2) >= total)
+    }
+
     /// Returns up to `limit` matching card ids starting at `offset`.
     ///
     /// # Errors
@@ -980,9 +1070,9 @@ params![stamp.modified, stamp.scm, json],
         let offset_value =
             i64::try_from(offset).map_err(|_| invalid("offset too large"))?;
         let search = self.search_query_timed(query)?;
+        let source = self.card_source(&search)?;
         let sql = format!(
-            "SELECT c.id FROM cards c JOIN notes n ON n.id = c.nid WHERE {} \
-             ORDER BY c.id LIMIT ? OFFSET ?",
+            "SELECT c.id FROM {source} WHERE {} ORDER BY c.id LIMIT ? OFFSET ?",
             search.clause
         );
         let mut parameters = search.params;
@@ -1143,6 +1233,34 @@ params![stamp.modified, stamp.scm, json],
                     params![target, modified, usn, note.id],
                 )
                 .map_err(backend)?;
+        }
+        transaction.commit().map_err(backend)
+    }
+
+    /// Updates every card in one transaction. Each card uses a savepoint, so a
+    /// failed stale or modification check keeps writes made for earlier cards
+    /// and returns that error.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first card error. Cards before it stay committed.
+    pub fn update_cards(
+        &mut self,
+        cards: &[Card],
+        now_secs: i64,
+    ) -> Result<(), StoreError> {
+        let mut transaction = self.conn.transaction().map_err(backend)?;
+        for card in cards {
+            let mut savepoint = transaction.savepoint().map_err(backend)?;
+            match write_card(&savepoint, card, now_secs) {
+                Ok(()) => savepoint.commit().map_err(backend)?,
+                Err(error) => {
+                    savepoint.rollback().map_err(backend)?;
+                    savepoint.finish().map_err(backend)?;
+                    transaction.commit().map_err(backend)?;
+                    return Err(error);
+                }
+            }
         }
         transaction.commit().map_err(backend)
     }
@@ -1378,7 +1496,24 @@ impl Store for Collection {
     }
 
     fn tags(&self) -> Result<Vec<String>, StoreError> {
-        tags::all(&self.conn)
+        let modified = col_mod(&self.conn)?;
+        let registry = tags::registry_names(&self.conn)?;
+        if self.tags_cache.borrow().as_ref().is_some_and(|cache| {
+            cache.modified == modified && cache.registry == registry
+        }) {
+            let borrowed = self.tags_cache.borrow();
+            let Some(cached) = borrowed.as_ref() else {
+                return Err(invalid("tags cache disappeared"));
+            };
+            return Ok(cached.tags.clone());
+        }
+        let tags = tags::all_from_registry(&self.conn, &registry)?;
+        let _ = self.tags_cache.borrow_mut().replace(TagsCache {
+            modified,
+            registry,
+            tags: tags.clone(),
+        });
+        Ok(tags)
     }
 
     fn ensure_model(
@@ -1390,8 +1525,9 @@ impl Store for Collection {
 
     fn find_cards(&self, query: &str) -> Result<Vec<Id>, StoreError> {
         let search = self.search_query_timed(query)?;
+        let source = self.card_source(&search)?;
         let sql = format!(
-            "SELECT c.id FROM cards c JOIN notes n ON n.id = c.nid WHERE {} ORDER BY c.id",
+            "SELECT c.id FROM {source} WHERE {} ORDER BY c.id",
             search.clause
         );
         let mut statement = self.conn.prepare(&sql).map_err(backend)?;
@@ -1674,14 +1810,8 @@ impl Store for Collection {
         now_secs: i64,
     ) -> Result<(), StoreError> {
         let transaction = self.conn.transaction().map_err(backend)?;
-        let current = card_revision(&transaction, card.id)?;
-        if current != Some((card.modified, card.usn)) {
-            return Err(invalid("card changed since it was loaded"));
-        }
-        let usn = update_col(&transaction, false)?;
-        write_card_row(&transaction, card, now_secs, usn)?;
-        transaction.commit().map_err(backend)?;
-        Ok(())
+        write_card(&transaction, card, now_secs)?;
+        transaction.commit().map_err(backend)
     }
 
     fn undo_review(
@@ -3026,6 +3156,20 @@ fn update_col(conn: &Connection, bump_scm: bool) -> Result<i32, StoreError> {
     Ok(stamp.usn)
 }
 
+fn write_card(
+    conn: &Connection,
+    card: &Card,
+    now_secs: i64,
+) -> Result<(), StoreError> {
+    let current = card_revision(conn, card.id)?;
+    if current != Some((card.modified, card.usn)) {
+        return Err(invalid("card changed since it was loaded"));
+    }
+    let usn = update_col(conn, false)?;
+    write_card_row(conn, card, now_secs, usn)?;
+    Ok(())
+}
+
 /// Collection stamps that every write bumps.
 struct Stamps {
     modified: i64,
@@ -3430,6 +3574,37 @@ mod tests {
 
     use super::Collection;
 
+    #[test]
+    fn card_source_uses_rowid_scan_only_for_broad_deck_filters() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut collection = Collection::create(&path).unwrap();
+        collection
+            .add_note(&NewNote {
+                model_id: 1,
+                deck_id: 1,
+                fields: vec![String::from("front"), String::from("back")],
+                tags: Vec::new(),
+            })
+            .unwrap();
+
+        let deck = collection.search_query_timed("deck:Default").unwrap();
+        assert_eq!(
+            collection.card_source(&deck).unwrap(),
+            "cards c NOT INDEXED"
+        );
+        let due = collection.search_query_timed("is:due").unwrap();
+        assert_eq!(collection.card_source(&due).unwrap(), "cards c");
+        let mixed = collection
+            .search_query_timed("deck:Default is:due")
+            .unwrap();
+        assert_eq!(collection.card_source(&mixed).unwrap(), "cards c");
+        let field = collection.search_query_timed("front").unwrap();
+        assert_eq!(
+            collection.card_source(&field).unwrap(),
+            "cards c JOIN notes n ON n.id = c.nid"
+        );
+    }
     #[test]
     fn review_history_returns_logs_in_card_order() {
         let directory = tempfile::tempdir().unwrap();

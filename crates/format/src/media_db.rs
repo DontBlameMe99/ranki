@@ -56,20 +56,23 @@ pub fn record_media(
             BEGIN;",
         )
         .map_err(db_error("cannot create media database schema"))?;
+    let mut statement = connection
+        .prepare(
+            "INSERT OR REPLACE INTO media (fname, csum, mtime, dirty) VALUES (?1, ?2, ?3, ?4)",
+        )
+        .map_err(db_error("cannot prepare media insert"))?;
     for record in records {
         let checksum = hex(&record.sha1);
-        connection
-            .execute(
-                "INSERT OR REPLACE INTO media (fname, csum, mtime, dirty) VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![
-                    record.name,
-                    checksum,
-                    record.mtime,
-                    i64::from(record.dirty)
-                ],
-            )
+        statement
+            .execute(rusqlite::params![
+                record.name,
+                checksum,
+                record.mtime,
+                i64::from(record.dirty)
+            ])
             .map_err(db_error("cannot record media file"))?;
     }
+    drop(statement);
     connection
         .execute_batch("COMMIT")
         .map_err(db_error("cannot commit media database"))?;
@@ -125,5 +128,69 @@ mod tests {
             )
             .unwrap();
         assert_eq!(dirty, 0);
+    }
+
+    #[test]
+    fn batch_records_keep_values_and_replace_existing_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = media_db_path(&dir.path().join("collection.media"));
+        let records = [
+            MediaRecord {
+                name: "file0.png".to_owned(),
+                sha1: [0; 20],
+                mtime: 100,
+                dirty: false,
+            },
+            MediaRecord {
+                name: "file1.png".to_owned(),
+                sha1: [1; 20],
+                mtime: 101,
+                dirty: true,
+            },
+            MediaRecord {
+                name: "file2.png".to_owned(),
+                sha1: [2; 20],
+                mtime: 102,
+                dirty: false,
+            },
+        ];
+        record_media(&path, &records).unwrap();
+        record_media(
+            &path,
+            &[MediaRecord {
+                name: "file1.png".to_owned(),
+                sha1: [9; 20],
+                mtime: 999,
+                dirty: true,
+            }],
+        )
+        .unwrap();
+
+        let connection = Connection::open(path).unwrap();
+        let mut statement = connection
+            .prepare(
+                "SELECT fname, csum, mtime, dirty FROM media ORDER BY fname",
+            )
+            .unwrap();
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("file0.png".to_owned(), "00".repeat(20), 100, 0),
+                ("file1.png".to_owned(), "09".repeat(20), 999, 1),
+                ("file2.png".to_owned(), "02".repeat(20), 102, 0),
+            ]
+        );
     }
 }

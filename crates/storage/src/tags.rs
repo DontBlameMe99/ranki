@@ -1,10 +1,11 @@
 //! Anki-style tag canonification and registration.
 
+use std::collections::HashMap;
 use std::collections::HashSet;
+use std::collections::hash_map::Entry;
 
 use ranki_model::StoreError;
 use rusqlite::Connection;
-use rusqlite::OptionalExtension;
 use rusqlite::params;
 use serde_json::Map;
 use serde_json::Value as Json;
@@ -33,10 +34,10 @@ pub fn canonify(
     for entry in tags {
         for part in split_tags(entry) {
             let normalized = normalize_name(part);
-            let name = match registry.lookup(&normalized)? {
-                Some(existing) => existing,
-                None => registry.adjust_case(&normalized)?,
-            };
+            let name = registry.lookup(&normalized).map_or_else(
+                || registry.adjust_case(&normalized),
+                str::to_owned,
+            );
             if seen.insert(UniCase::new(name.clone())) {
                 registry.register(&name, usn)?;
                 result.push(name);
@@ -53,16 +54,72 @@ pub fn canonify(
     Ok(canonified)
 }
 
-/// Returns the registered tags, including tags found only on notes.
+/// Canonifies several tag fields in one pass over the tag registry.
+///
+/// Each entry is a raw, space-separated tags field. The matching result is
+/// canonified and sorted, so callers can pair results with their inputs.
+/// Names registered earlier in the batch are visible to later case
+/// adjustments.
 ///
 /// # Errors
 ///
-/// Returns an error when the tag registry or notes cannot be read.
-pub fn all(conn: &Connection) -> Result<Vec<String>, StoreError> {
+/// Returns an error when the tag registry cannot be read or written.
+pub fn canonify_batch(
+    entries: &[String],
+    conn: &Connection,
+    usn: i32,
+) -> Result<Vec<String>, StoreError> {
+    let mut registry = Registry::open(conn)?;
+    let mut result = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let mut seen: HashSet<UniCase<String>> = HashSet::new();
+        for part in split_tags(entry) {
+            let normalized = normalize_name(part);
+            let name = registry.lookup(&normalized).map_or_else(
+                || registry.adjust_case(&normalized),
+                str::to_owned,
+            );
+            if seen.insert(UniCase::new(name.clone())) {
+                registry.register(&name, usn)?;
+            }
+        }
+        let mut sorted: Vec<UniCase<String>> = seen.into_iter().collect();
+        sorted.sort_unstable();
+        result.push(
+            sorted
+                .into_iter()
+                .map(UniCase::into_inner)
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+    }
+    registry.flush()?;
+    Ok(result)
+}
+
+/// Returns the registered tag names in a stable order.
+///
+/// # Errors
+///
+/// Returns an error when the tag registry cannot be read.
+pub fn registry_names(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    let mut names = Registry::open(conn)?.names();
+    names.sort_unstable();
+    Ok(names)
+}
+
+/// Returns the registered tags and tags found only on notes.
+///
+/// # Errors
+///
+/// Returns an error when the notes cannot be read.
+pub fn all_from_registry(
+    conn: &Connection,
+    registry: &[String],
+) -> Result<Vec<String>, StoreError> {
     let mut tags: HashSet<UniCase<String>> = HashSet::new();
-    let registry = Registry::open(conn)?;
-    for name in registry.names()? {
-        tags.insert(UniCase::new(name));
+    for name in registry {
+        tags.insert(UniCase::new(name.clone()));
     }
     let mut statement =
         conn.prepare("SELECT tags FROM notes").map_err(backend)?;
@@ -138,16 +195,33 @@ struct Registry<'a> {
     conn: &'a Connection,
     table: bool,
     col_tags: Option<Map<String, Json>>,
+    names: HashMap<UniCase<String>, String>,
     dirty: bool,
 }
 
 impl<'a> Registry<'a> {
     fn open(conn: &'a Connection) -> Result<Self, StoreError> {
         if records::table_exists(conn, "tags")? {
+            let mut statement = conn
+                .prepare("SELECT tag FROM tags ORDER BY rowid")
+                .map_err(backend)?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(backend)?;
+            let mut names = HashMap::new();
+            for row in rows {
+                let name = row.map_err(backend)?;
+                if let Entry::Vacant(entry) =
+                    names.entry(UniCase::new(name.clone()))
+                {
+                    let _ = entry.insert(name);
+                }
+            }
             return Ok(Self {
                 conn,
                 table: true,
                 col_tags: None,
+                names,
                 dirty: false,
             });
         }
@@ -162,46 +236,38 @@ impl<'a> Registry<'a> {
             .as_object()
             .ok_or_else(|| invalid("collection tags must be an object"))?
             .clone();
+        let mut names = HashMap::new();
+        for name in col_tags.keys() {
+            if let Entry::Vacant(entry) =
+                names.entry(UniCase::new(name.clone()))
+            {
+                let _ = entry.insert(name.clone());
+            }
+        }
         Ok(Self {
             conn,
             table: false,
             col_tags: Some(col_tags),
+            names,
             dirty: false,
         })
     }
 
-    fn lookup(&self, name: &str) -> Result<Option<String>, StoreError> {
-        if self.table {
-            return self
-                .conn
-                .query_row(
-                    "SELECT tag FROM tags WHERE tag = ?1 COLLATE unicase",
-                    [name],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(backend);
-        }
-        Ok(self
-            .col_tags
-            .as_ref()
-            .and_then(|tags| {
-                tags.keys().find(|key| {
-                    UniCase::new(key.as_str()) == UniCase::new(name)
-                })
-            })
-            .cloned())
+    fn lookup(&self, name: &str) -> Option<&str> {
+        self.names
+            .get(&UniCase::new(name.to_owned()))
+            .map(String::as_str)
     }
 
-    fn adjust_case(&self, name: &str) -> Result<String, StoreError> {
+    fn adjust_case(&self, name: &str) -> String {
         let mut parent = parent_name(name);
         while let Some(candidate) = parent {
-            if let Some(existing) = self.lookup(candidate)? {
-                return Ok(adjusted_case(name, &existing));
+            if let Some(existing) = self.lookup(candidate) {
+                return adjusted_case(name, existing);
             }
             parent = parent_name(candidate);
         }
-        Ok(name.to_owned())
+        name.to_owned()
     }
 
     fn register(&mut self, name: &str, usn: i32) -> Result<(), StoreError> {
@@ -212,11 +278,16 @@ impl<'a> Registry<'a> {
                     params![name, usn],
                 )
                 .map_err(backend)?;
-        } else if self.lookup(name)?.is_none()
+        } else if self.lookup(name).is_none()
             && let Some(tags) = self.col_tags.as_mut()
         {
             tags.insert(name.to_owned(), json!(usn));
             self.dirty = true;
+        }
+        if let Entry::Vacant(entry) =
+            self.names.entry(UniCase::new(name.to_owned()))
+        {
+            let _ = entry.insert(name.to_owned());
         }
         Ok(())
     }
@@ -237,20 +308,8 @@ impl<'a> Registry<'a> {
         Ok(())
     }
 
-    fn names(&self) -> Result<Vec<String>, StoreError> {
-        if self.table {
-            let mut statement =
-                self.conn.prepare("SELECT tag FROM tags").map_err(backend)?;
-            let rows = statement
-                .query_map([], |row| row.get::<_, String>(0))
-                .map_err(backend)?;
-            return rows.collect::<Result<Vec<_>, _>>().map_err(backend);
-        }
-        Ok(self
-            .col_tags
-            .as_ref()
-            .map(|tags| tags.keys().cloned().collect())
-            .unwrap_or_default())
+    fn names(&self) -> Vec<String> {
+        self.names.values().cloned().collect()
     }
 }
 

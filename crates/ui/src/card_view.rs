@@ -87,6 +87,8 @@ pub struct Rendered {
     pub text: String,
     pub runs: Vec<TextRun>,
     pub blocks: Vec<CardBlock>,
+    /// Math prepared for this body, kept separately from the global cache.
+    math: math::PreparedMath,
     pub media: Vec<MediaRef>,
     pub masks: Vec<MaskOverlay>,
     /// Image behind image-occlusion masks, if the note has one.
@@ -367,61 +369,22 @@ pub fn render(
 }
 
 fn build(model: &NoteModel, note: &Note, ordinal: u16, side: Side) -> Rendered {
-    let Some(template) = model.template_for(ordinal) else {
+    let Some(rendered_source) = template_output(model, note, ordinal, side)
+    else {
         return Rendered {
             text: String::from("This note has no template."),
             side,
             ..Rendered::default()
         };
     };
-    let source = match side {
-        Side::Question => template.question_format.as_str(),
-        Side::Answer => template.answer_format.as_str(),
-    };
-    let source = if model.is_image_occlusion() {
-        source.replace("{{cloze:Occlusion}}", "")
-    } else {
-        source.to_owned()
-    };
-    let fields = FieldValues::new(&model.fields, &note.fields);
-    let front = if side == Side::Question {
-        let question = if model.is_image_occlusion() {
-            template.question_format.replace("{{cloze:Occlusion}}", "")
-        } else {
-            template.question_format.clone()
-        };
-        render_template(&question, fields, "")
-    } else {
-        String::new()
-    };
-    let rendered_source = render_template(&source, fields, &front);
-    let styled = styled_text(&rendered_source);
-    let source_text = styled
-        .iter()
-        .map(|run| run.text.as_str())
-        .collect::<String>();
-    let runs = if model.is_cloze() {
-        let spans = markup::cloze_spans(&source_text, ordinal, side);
-        cloze_runs(&styled, &spans)
-    } else {
-        styled
-    };
-    let runs = apply_math(normalize_runs(runs));
-    let mut blocks = if model.is_cloze() {
-        let markup = cloze_segments(&rendered_source, ordinal, side)
-            .into_iter()
-            .map(|segment| segment.text)
-            .collect::<String>();
-        card_blocks(&markup)
-    } else {
-        card_blocks(&rendered_source)
-    };
-    prepare_blocks(&mut blocks);
-    let text = if blocks.is_empty() {
-        runs.iter().map(|run| run.text.as_str()).collect::<String>()
-    } else {
-        normalize_newlines(&blocks_text(&blocks))
-    };
+    let mut preparer = math::MathPreparer::default();
+    let (text, runs, blocks) = content(
+        &rendered_source,
+        model.is_cloze(),
+        ordinal,
+        side,
+        Some(&mut preparer),
+    );
     let masks = if model.is_image_occlusion() {
         note.fields
             .iter()
@@ -445,6 +408,7 @@ fn build(model: &NoteModel, note: &Note, ordinal: u16, side: Side) -> Rendered {
         text,
         runs,
         blocks,
+        math: preparer.finish(),
         media,
         masks,
         occlusion,
@@ -452,6 +416,100 @@ fn build(model: &NoteModel, note: &Note, ordinal: u16, side: Side) -> Rendered {
         side,
         text_size: 0.0,
     }
+}
+
+fn template_output(
+    model: &NoteModel,
+    note: &Note,
+    ordinal: u16,
+    side: Side,
+) -> Option<String> {
+    let template = model.template_for(ordinal)?;
+    let source = match side {
+        Side::Question => template.question_format.as_str(),
+        Side::Answer => template.answer_format.as_str(),
+    };
+    let source = if model.is_image_occlusion() {
+        source.replace("{{cloze:Occlusion}}", "")
+    } else {
+        source.to_owned()
+    };
+    let fields = FieldValues::new(&model.fields, &note.fields);
+    let front = if side == Side::Question {
+        let question = if model.is_image_occlusion() {
+            template.question_format.replace("{{cloze:Occlusion}}", "")
+        } else {
+            template.question_format.clone()
+        };
+        render_template(&question, fields, "")
+    } else {
+        String::new()
+    };
+    Some(render_template(&source, fields, &front))
+}
+
+/// Builds only the text and media that the add-card preview draws.
+#[must_use]
+pub fn render_preview(
+    model: &NoteModel,
+    note: &Note,
+    ordinal: u16,
+    side: Side,
+) -> Rendered {
+    let Some(rendered_source) = template_output(model, note, ordinal, side)
+    else {
+        return Rendered {
+            text: String::from("This note has no template."),
+            side,
+            ..Rendered::default()
+        };
+    };
+    let (text, runs, _) =
+        content(&rendered_source, model.is_cloze(), ordinal, side, None);
+    Rendered {
+        text,
+        runs,
+        media: media_refs(&rendered_source),
+        side,
+        ..Rendered::default()
+    }
+}
+
+fn content(
+    rendered_source: &str,
+    cloze: bool,
+    ordinal: u16,
+    side: Side,
+    mut preparer: Option<&mut math::MathPreparer>,
+) -> (String, Vec<TextRun>, Vec<CardBlock>) {
+    let styled = styled_text(rendered_source);
+    let source_text = styled
+        .iter()
+        .map(|run| run.text.as_str())
+        .collect::<String>();
+    let runs = if cloze {
+        let spans = markup::cloze_spans(&source_text, ordinal, side);
+        cloze_runs(&styled, &spans)
+    } else {
+        styled
+    };
+    let runs = apply_math(normalize_runs(runs), preparer.as_deref_mut());
+    let mut blocks = if cloze {
+        let markup = cloze_segments(rendered_source, ordinal, side)
+            .into_iter()
+            .map(|segment| segment.text)
+            .collect::<String>();
+        card_blocks(&markup)
+    } else {
+        card_blocks(rendered_source)
+    };
+    prepare_blocks(&mut blocks, preparer);
+    let text = if blocks.is_empty() {
+        runs.iter().map(|run| run.text.as_str()).collect::<String>()
+    } else {
+        normalize_newlines(&blocks_text(&blocks))
+    };
+    (text, runs, blocks)
 }
 
 /// Applies cloze labels to styled runs without losing their colors.
@@ -588,13 +646,19 @@ fn normalize_runs(runs: Vec<TextRun>) -> Vec<TextRun> {
 }
 
 /// Splits math delimiters into runs that keep the raw TeX for typesetting.
-fn apply_math(runs: Vec<TextRun>) -> Vec<TextRun> {
+fn apply_math(
+    runs: Vec<TextRun>,
+    mut preparer: Option<&mut math::MathPreparer>,
+) -> Vec<TextRun> {
     let mut output: Vec<TextRun> = Vec::new();
     for run in runs {
         for segment in math_segments(&run.text) {
             let is_math = segment.kind != MathKind::Text;
-            if is_math && !segment.source.is_empty() {
-                let _ = math::prepare(&segment.source, segment.kind);
+            if is_math
+                && !segment.source.is_empty()
+                && let Some(preparer) = preparer.as_deref_mut()
+            {
+                preparer.prepare(&segment.source, segment.kind);
             }
             if let Some(last) = output.last_mut()
                 && last.math == is_math
@@ -621,7 +685,10 @@ fn apply_math(runs: Vec<TextRun>) -> Vec<TextRun> {
 }
 
 /// Prepares math inside text blocks before any frame is drawn.
-fn prepare_blocks(blocks: &mut [CardBlock]) {
+fn prepare_blocks(
+    blocks: &mut [CardBlock],
+    mut preparer: Option<&mut math::MathPreparer>,
+) {
     for block in blocks {
         let CardBlock::Text(lines) = block else {
             continue;
@@ -635,8 +702,11 @@ fn prepare_blocks(blocks: &mut [CardBlock]) {
                 }
                 for segment in math_segments(&span.text) {
                     let is_math = segment.kind != MathKind::Text;
-                    if is_math && !segment.source.is_empty() {
-                        let _ = math::prepare(&segment.source, segment.kind);
+                    if is_math
+                        && !segment.source.is_empty()
+                        && let Some(preparer) = preparer.as_deref_mut()
+                    {
+                        preparer.prepare(&segment.source, segment.kind);
                     }
                     line.spans.push(TextSpan {
                         text: segment.text,
@@ -742,7 +812,8 @@ pub fn view(
     }
     if rendered.blocks.is_empty() {
         for line in text_lines(rendered) {
-            body = body.child(runs_line(state, &line, base, size));
+            body =
+                body.child(runs_line(state, &line, &rendered.math, base, size));
         }
         return body;
     }
@@ -750,8 +821,13 @@ pub fn view(
         match content {
             CardBlock::Text(lines) => {
                 for line in lines {
-                    body =
-                        body.child(spans_line(state, &line.spans, base, size));
+                    body = body.child(spans_line(
+                        state,
+                        &line.spans,
+                        &rendered.math,
+                        base,
+                        size,
+                    ));
                 }
             }
             CardBlock::Code { language, lines } => {
@@ -767,7 +843,13 @@ pub fn view(
     body
 }
 
-fn runs_line(state: &AppState, runs: &[TextRun], base: Color, size: f32) -> El {
+fn runs_line(
+    state: &AppState,
+    runs: &[TextRun],
+    prepared: &math::PreparedMath,
+    base: Color,
+    size: f32,
+) -> El {
     let styled = runs
         .iter()
         .map(|run| SpanStyle {
@@ -780,12 +862,13 @@ fn runs_line(state: &AppState, runs: &[TextRun], base: Color, size: f32) -> El {
             code: run.code,
         })
         .collect::<Vec<_>>();
-    styled_line(state, &styled, base, size)
+    styled_line(state, &styled, prepared, base, size)
 }
 
 fn spans_line(
     state: &AppState,
     spans: &[TextSpan],
+    prepared: &math::PreparedMath,
     base: Color,
     size: f32,
 ) -> El {
@@ -801,7 +884,7 @@ fn spans_line(
             code: span.kind == markup::TextSpanKind::Code,
         })
         .collect::<Vec<_>>();
-    styled_line(state, &styled, base, size)
+    styled_line(state, &styled, prepared, base, size)
 }
 
 struct SpanStyle<'a> {
@@ -818,6 +901,7 @@ struct SpanStyle<'a> {
 fn styled_line(
     state: &AppState,
     spans: &[SpanStyle<'_>],
+    prepared: &math::PreparedMath,
     base: Color,
     size: f32,
 ) -> El {
@@ -848,6 +932,7 @@ fn styled_line(
             }
             line = line.child(math::element(
                 state.images.as_ref(),
+                prepared,
                 span.source,
                 span.kind,
                 span.color,
@@ -1266,13 +1351,15 @@ pub const fn image_height(stage_height: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{fmt::Write as _, path::Path, sync::Arc};
 
     use ranki_model::{Card, CardTemplate, Note, NoteKind};
+    use rune::{Color, ImageCache};
 
     use super::{
-        Cache, CardBlock, FieldValues, MediaKind, MediaRef, Rendered, Side,
-        card_blocks, render, render_template, stage_text_sizes,
+        Cache, CardBlock, FieldValues, MathKind, MediaKind, MediaRef, Rendered,
+        Side, card_blocks, math, render, render_preview, render_template,
+        stage_text_sizes,
     };
 
     fn model(
@@ -1374,6 +1461,129 @@ mod tests {
             rendered.text.contains("let x = 1;"),
             "conditional must be included"
         );
+    }
+
+    #[test]
+    fn rendered_math_survives_global_cache_eviction() {
+        const FILLERS: usize = 120;
+        let source = r"\frac{1}{2}";
+        let mut field = format!("\\({source}\\)");
+        for index in 0..FILLERS {
+            let _ = write!(field, " \\(x^{{{index}}}\\)");
+        }
+        let model = model(&["Front"], "{{Front}}", "{{Front}}", false);
+        let rendered = render(
+            &mut Cache::new(),
+            &model,
+            &note(&[&field]),
+            &card(0),
+            Side::Question,
+            Path::new(""),
+        );
+
+        for index in 0..FILLERS {
+            assert!(
+                math::prepare(&format!("y^{{{index}}}"), MathKind::Inline)
+                    .is_some(),
+                "filler {index} must render"
+            );
+        }
+
+        let images = ImageCache::new(Arc::new(|| {}));
+        assert!(
+            math::prepared_element(
+                Some(&images),
+                &rendered.math,
+                source,
+                MathKind::Inline,
+                Color::WHITE,
+                32.0,
+            )
+            .is_some(),
+            "the rendered body must keep its own math after eviction"
+        );
+        assert!(
+            math::prepared_element(
+                Some(&images),
+                &math::PreparedMath::default(),
+                source,
+                MathKind::Inline,
+                Color::WHITE,
+                32.0,
+            )
+            .is_none(),
+            "the global cache no longer holds this expression"
+        );
+    }
+
+    #[test]
+    fn preview_text_and_media_match_rendering() {
+        let cases = [
+            (
+                "basic",
+                model(
+                    &["Front", "Back"],
+                    "{{Front}}",
+                    "{{Front}}: {{Back}}",
+                    false,
+                ),
+                &["one", "two"][..],
+            ),
+            (
+                "cloze",
+                model(&["Text"], "{{Text}}", "{{Text}}", true),
+                &["{{c1::hidden}} tail"][..],
+            ),
+            (
+                "code",
+                model(&["Front"], "{{Front}}", "{{Front}}", false),
+                &[
+                    "`inline`\n<script>hidden</script><pre><code>let x = 1;</code></pre>",
+                ][..],
+            ),
+            (
+                "media",
+                model(&["Front"], "{{Front}}", "{{Front}}", false),
+                &["<img src=\"flag.png\"> [sound:beep.mp3]"][..],
+            ),
+        ];
+        for (name, model, fields) in cases {
+            for side in [Side::Question, Side::Answer] {
+                let full = render(
+                    &mut Cache::new(),
+                    &model,
+                    &note(fields),
+                    &card(0),
+                    side,
+                    Path::new(""),
+                );
+                let preview = render_preview(&model, &note(fields), 0, side);
+                assert_eq!(preview.text, full.text, "{name} {side:?} text");
+                assert_eq!(preview.media, full.media, "{name} {side:?} media");
+            }
+        }
+    }
+
+    #[test]
+    fn preview_runs_keep_colored_markup() {
+        let model = model(&["Front"], "{{Front}}", "{{Front}}", false);
+        let fields = ["<span style=\"color:#ff0000\">Red</span> tail"];
+        for side in [Side::Question, Side::Answer] {
+            let full = render(
+                &mut Cache::new(),
+                &model,
+                &note(&fields),
+                &card(0),
+                side,
+                Path::new(""),
+            );
+            let preview = render_preview(&model, &note(&fields), 0, side);
+            assert_eq!(preview.runs, full.runs, "{side:?} runs");
+            assert!(
+                preview.runs.iter().any(|run| run.foreground.is_some()),
+                "{side:?} must keep the foreground color"
+            );
+        }
     }
 
     #[test]

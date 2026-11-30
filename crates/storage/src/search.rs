@@ -8,9 +8,20 @@ use ranki_model::Id;
 use ranki_model::NoteModel;
 use ranki_model::StoreError;
 use rusqlite::types::Value as SqlValue;
+/// The tables a search clause needs to read.
+pub enum SearchSource {
+    /// The clause reads note fields, tags, or note types.
+    Notes,
+    /// The clause only filters cards by deck.
+    Deck,
+    /// The clause only filters cards by state or matches everything.
+    Cards,
+}
+
 pub struct SearchQuery {
     pub clause: String,
     pub params: Vec<SqlValue>,
+    pub source: SearchSource,
 }
 
 #[expect(
@@ -26,18 +37,22 @@ pub fn build(
 ) -> Result<SearchQuery, StoreError> {
     let mut conditions = Vec::new();
     let mut params = Vec::new();
+    let mut needs_notes = false;
     for token in tokens {
         let condition = match token.split_once(':') {
             Some(("deck", value)) => deck_condition(value, decks, &mut params),
             Some(("tag", value)) => {
+                needs_notes = true;
                 params.push(SqlValue::Text(like_pattern(value, true)));
                 "(' ' || n.tags || ' ') LIKE ? ESCAPE '\\'".into()
             }
             Some(("note", value)) => {
+                needs_notes = true;
                 model_condition(value, models, &mut params)
             }
             Some(("is", value)) => state_condition(value, today, learn_cutoff)?,
             _ => {
+                needs_notes = true;
                 params.push(SqlValue::Text(like_pattern(token, false)));
                 "n.flds LIKE ? ESCAPE '\\'".into()
             }
@@ -47,9 +62,21 @@ pub fn build(
     if conditions.is_empty() {
         conditions.push("1 = 1".into());
     }
+    let source = if needs_notes {
+        SearchSource::Notes
+    } else if tokens.len() == 1
+        && tokens.first().is_some_and(|token| {
+            matches!(token.split_once(':'), Some(("deck", _)))
+        })
+    {
+        SearchSource::Deck
+    } else {
+        SearchSource::Cards
+    };
     Ok(SearchQuery {
         clause: conditions.join(" AND "),
         params,
+        source,
     })
 }
 

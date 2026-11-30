@@ -291,7 +291,13 @@ impl State {
 
     /// Switches screens, persisting the choice.
     pub fn goto(&mut self, view: View, tx: &mut Tx) {
+        if self.view == View::AddCard && view != View::AddCard {
+            add_card::end_session(self);
+        }
         tx.instant();
+        if view != View::Review && self.view == View::Review {
+            review::end_store_session(self);
+        }
         if view == View::Review {
             review::tick(self, self.clock);
         }
@@ -301,7 +307,8 @@ impl State {
         self.options.ui_state.previous_view = self.previous_view.into();
         self.persist_ui();
         match view {
-            View::Decks => decks::refresh(self),
+            View::Decks if decks::needs_refresh(self) => decks::refresh(self),
+            View::Decks | View::Review => {}
             View::Browse => {
                 browse::refresh(self);
                 tx.focus("browse-search-input", true);
@@ -311,7 +318,6 @@ impl State {
                 add_card::refresh(self);
                 tx.focus("add-field-0", true);
             }
-            View::Review => {}
             View::Settings => settings::refresh(self),
         }
     }
@@ -432,6 +438,7 @@ fn confirmed_reload(state: &mut State, tx: &mut Tx) {
         );
         return;
     }
+    review::end_store_session(state);
     add_card::handle(state, UiAction::CancelAdd, tx);
     state.deck_options = deck_options::State::default();
     state.review = review::State::default();
@@ -518,7 +525,7 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
         layer.push(dialog);
     }
     if !state.toasts.is_empty() {
-        layer.push(nav::toasts(state));
+        layer.push(nav::toasts(state, cx));
     }
     layer
 }
@@ -1070,7 +1077,7 @@ fn poll_toast_expiry(state: &mut State, now: f64, tx: &mut Tx) -> bool {
 fn poll_subsystems(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     changed |= state.view == View::Review && review::tick(state, now);
-    changed |= browse::tick(state, now);
+    changed |= browse::tick(state, now, tx);
     changed |= sync::poll(state, now, tx);
     changed |= decks::poll(state);
     changed |= statistics::poll_with_tx(state, tx);

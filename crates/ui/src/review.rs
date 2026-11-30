@@ -1,19 +1,20 @@
 //! Study session: card stage, progress, and rating buttons.
 
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use ranki_model::{
-    Card, CardQueue, CardType, DeckStats, DeckSteps, Id, Note, Rating, Timing,
+    Card, CardQueue, CardType, DeckStats, DeckSteps, Id, Note, Rating,
+    StoreError, Timing,
 };
 use rune::Tx;
 
 use crate::{
     app::{State as AppState, ToastKind, UiAction, View},
     card_view::{self, Side},
-    decks, sync,
+    sync,
 };
 
 const LEARN_AHEAD_SECS: i64 = 20 * 60;
@@ -78,6 +79,8 @@ pub struct State {
     pub previews: [i32; 4],
     pub animation_seq: u64,
     pub session_dirty: bool,
+    /// Whether `begin_session` is active and `end_session` is still owed.
+    pub session_open: bool,
     pub steps: DeckSteps,
     pub more_due: bool,
     pub load_errors: usize,
@@ -218,7 +221,7 @@ fn record_write(state: &mut AppState) {
         state.collection_modified = stamp;
     }
     state.statistics.mark_stale();
-    decks::refresh(state);
+    state.decks_ui.mark_stale();
 }
 
 fn sync_after_session(state: &mut AppState, tx: &mut Tx) {
@@ -227,8 +230,40 @@ fn sync_after_session(state: &mut AppState, tx: &mut Tx) {
         && state.options.sync.auto
         && state.sync.signed_in
     {
+        end_store_session(state);
         sync::handle(state, UiAction::SyncNow, tx);
     }
+}
+
+fn begin_store_session(state: &mut AppState) -> Result<(), StoreError> {
+    if state.review.session_open {
+        return Ok(());
+    }
+    state.store.begin_session()?;
+    state.review.session_open = true;
+    Ok(())
+}
+
+fn reopen_store_session(state: &mut AppState) -> bool {
+    match begin_store_session(state) {
+        Ok(()) => true,
+        Err(error) => {
+            state.toast(
+                ToastKind::Error,
+                format!("Could not reopen study session: {error}"),
+            );
+            false
+        }
+    }
+}
+
+/// Releases the store session once, when one is open.
+pub fn end_store_session(state: &mut AppState) {
+    if !state.review.session_open {
+        return;
+    }
+    state.review.session_open = false;
+    state.store.end_session();
 }
 
 fn timing(state: &AppState, now: i64) -> Timing {
@@ -240,8 +275,17 @@ fn timing(state: &AppState, now: i64) -> Timing {
 /// Starts a session for one deck, or every deck when `deck` is `None`.
 pub fn start(state: &mut AppState, deck: Option<Id>, tx: &mut Tx) {
     let scope_all = deck.is_none();
+    if let Err(error) = begin_store_session(state) {
+        state.toast(
+            ToastKind::Error,
+            format!("Could not open study session: {error}"),
+        );
+        return;
+    }
+    let session_open = state.review.session_open;
     state.review = State {
         scope_all,
+        session_open,
         ..State::default()
     };
     if let Some(id) = deck
@@ -324,11 +368,19 @@ pub fn study_again(state: &mut AppState, tx: &mut Tx) {
 /// Moves to the next deck with cards due, matching the `n` shortcut.
 pub fn next_deck(state: &mut AppState, tx: &mut Tx) {
     let now = now_secs();
+    let totals = state
+        .store
+        .deck_stats(now)
+        .ok()
+        .map(|rows| rows.into_iter().collect::<HashMap<_, _>>());
     let next = state.decks.iter().find_map(|deck| {
         if state.selected == Some(deck.id) {
             return None;
         }
-        let counts = state.store.stats(Some(deck.id), now).ok()?;
+        let counts = match &totals {
+            Some(by_id) => by_id.get(&deck.id).copied().unwrap_or_default(),
+            None => state.store.stats(Some(deck.id), now).ok()?,
+        };
         let due = counts
             .new_cards
             .saturating_add(counts.learning_cards)
@@ -342,6 +394,7 @@ pub fn next_deck(state: &mut AppState, tx: &mut Tx) {
 
 /// Leaves the study screen and clears everything owned by the session.
 pub fn end(state: &mut AppState, tx: &mut Tx) {
+    end_store_session(state);
     state.review.queue.clear();
     state.review.pending.clear();
     state.review.current = None;
@@ -355,18 +408,25 @@ pub fn end(state: &mut AppState, tx: &mut Tx) {
     state.goto(View::Decks, tx);
 }
 
-fn due_learning_card(pending: &VecDeque<Card>, cutoff: i64) -> Option<Card> {
-    pending
-        .iter()
-        .find(|card| card.queue == CardQueue::Learning && card.due <= cutoff)
-        .cloned()
+fn take_due_learning(
+    pending: &mut VecDeque<Card>,
+    cutoff: i64,
+) -> Option<Card> {
+    let index = pending.iter().position(|card| {
+        card.queue == CardQueue::Learning && card.due <= cutoff
+    })?;
+    if index == 0 {
+        pending.pop_front()
+    } else {
+        pending.remove(index)
+    }
 }
 
 fn take_learning_card(state: &mut AppState, cutoff: i64) -> bool {
-    let Some(card) = due_learning_card(&state.review.pending, cutoff) else {
+    let Some(card) = take_due_learning(&mut state.review.pending, cutoff)
+    else {
         return false;
     };
-    state.review.pending.retain(|entry| entry.id != card.id);
     state.review.seen.remove(&card.id);
     if !load_card(state, &card) {
         state.review.load_errors = state.review.load_errors.saturating_add(1);
@@ -416,7 +476,7 @@ fn ensure_current(state: &mut AppState) {
                 .due_cards(scope, 1, now_secs())
                 .is_ok_and(|cards| !cards.is_empty());
         }
-        decks::refresh(state);
+        state.decks_ui.mark_stale();
     }
 }
 
@@ -624,6 +684,7 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     ensure_current(state);
     if session_complete(state) {
         state.review.session_dirty = true;
+        end_store_session(state);
         sync_after_session(state, tx);
     }
 }
@@ -631,7 +692,7 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
 /// Reverses the last grade and restores the card that was on the stage.
 #[expect(
     clippy::excessive_nesting,
-    reason = "undo restores the previous stage and queue in one step"
+    reason = "undo restores the previous stage, queue, and store session in one step"
 )]
 pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
     if state.view != View::Review {
@@ -640,8 +701,15 @@ pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
     let Some(entry) = state.review.last_grade.clone() else {
         return;
     };
+    let was_summary = session_complete(state);
+    if was_summary && !reopen_store_session(state) {
+        return;
+    }
     match state.store.undo_review(&entry.card, entry.revlog_id) {
         Ok(false) => {
+            if was_summary {
+                end_store_session(state);
+            }
             state.review.last_grade = None;
             state.toast(ToastKind::Error, "That review is already gone");
         }
@@ -649,10 +717,6 @@ pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
             record_write(state);
             let before = progress_fraction(state);
             state.review.last_grade = None;
-            if state.review.session_dirty {
-                state.review.session_dirty = false;
-                sync_after_session(state, tx);
-            }
             state.review.answered = state.review.answered.saturating_sub(1);
             if entry.rating == Rating::Again {
                 state.review.again_count =
@@ -694,8 +758,15 @@ pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
             state.review.focused_elapsed = entry.spent;
             state.review.studied =
                 (state.review.studied - entry.spent).max(0.0);
+            if state.review.session_dirty {
+                state.review.session_dirty = false;
+                sync_after_session(state, tx);
+            }
         }
         Err(error) => {
+            if was_summary {
+                end_store_session(state);
+            }
             state.toast(ToastKind::Error, format!("Could not undo: {error}"));
         }
     }
@@ -769,12 +840,17 @@ mod view;
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::{
+        collections::VecDeque,
+        sync::{Arc, Mutex},
+    };
 
-    use ranki_model::{NewNote, StockModelKind, Store, UiView};
+    use ranki_model::{
+        Card, CardQueue, CardType, Id, NewNote, StockModelKind, Store, UiView,
+    };
     use rune::{Env, Runtime};
 
-    use super::{end, start};
+    use super::{end, start, take_due_learning};
     use crate::{
         Options,
         app::{self, Launch, State, View},
@@ -822,5 +898,49 @@ mod tests {
         assert_eq!(rt.state.view, View::Decks);
         assert!(rt.state.review.queue.is_empty());
         assert_eq!(*saved.lock().expect("saved view"), Some(UiView::Decks));
+    }
+
+    #[test]
+    fn take_due_learning_removes_a_middle_match_and_keeps_order() {
+        let mut pending = VecDeque::new();
+        for index in 1..=256_i64 {
+            pending.push_back(Card {
+                id: index,
+                note_id: index,
+                deck_id: 1,
+                ordinal: 0,
+                modified: 0,
+                usn: 0,
+                card_type: CardType::Learning,
+                queue: CardQueue::Learning,
+                due: 2_000 + index,
+                interval: 0,
+                factor: 0,
+                reps: 1,
+                lapses: 0,
+                left: 1,
+                original_due: 0,
+                original_deck_id: 0,
+                flags: 0,
+                data: String::new(),
+            });
+        }
+
+        if let Some(card) = pending.get_mut(128) {
+            card.due = 1_000;
+        }
+
+        let taken = take_due_learning(&mut pending, 1_500).expect("due card");
+        assert_eq!(taken.id, 129);
+        let ids: Vec<Id> = pending.iter().map(|card| card.id).collect();
+        let mut expected: Vec<Id> = (1..=256).collect();
+        expected.remove(128);
+        assert_eq!(ids, expected, "pending order changed");
+
+        pending.front_mut().expect("front").due = 1_000;
+        let front = take_due_learning(&mut pending, 1_500).expect("front card");
+        assert_eq!(front.id, 1);
+        assert_eq!(pending.front().map(|card| card.id), Some(2));
+        assert!(take_due_learning(&mut pending, 1_500).is_none());
     }
 }

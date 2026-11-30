@@ -20,6 +20,8 @@
 )]
 
 use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
@@ -29,8 +31,8 @@ use std::{
 
 use ranki_model::{Deck, DeckStats, Id};
 use rune::{
-    Cx, El, FileDialogOptions, PointerPress, ScrollSpec, TextEdit, Tx, col, el,
-    row, text,
+    Cx, El, FileDialogOptions, GrowthSpec, PointerPress, ScrollSpec, TextEdit,
+    Tx, col, el, row, text,
 };
 use rune_kit as kit;
 
@@ -42,6 +44,8 @@ use crate::{
 };
 
 const FORECAST_DAYS: usize = 7;
+const ROW_HEIGHT_ESTIMATE: f32 = 60.0;
+const EAGER_DECK_ROWS: usize = 128;
 
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -94,7 +98,6 @@ enum ArchiveResult {
     },
 }
 
-#[derive(Default)]
 pub struct State {
     pub search: TextEdit,
     pub menu: Option<MenuState>,
@@ -110,6 +113,34 @@ pub struct State {
     job_result: Arc<Mutex<Option<ArchiveResult>>>,
     pub rename_edit: TextEdit,
     pub create_error: Option<String>,
+    // `view` rebuilds this cache with only `&self`.
+    rows: RefCell<Vec<DeckRow>>,
+    revision: Cell<u64>,
+    dirty: Cell<bool>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            search: TextEdit::new(""),
+            menu: None,
+            stats: Vec::new(),
+            forecast: Vec::new(),
+            totals: DeckStats::default(),
+            collection_start: 0,
+            today: 0,
+            stale: false,
+            create_open: false,
+            rename: None,
+            create_edit: TextEdit::new(""),
+            job_result: Arc::new(Mutex::new(None)),
+            rename_edit: TextEdit::new(""),
+            create_error: None,
+            rows: RefCell::new(Vec::new()),
+            revision: Cell::new(0),
+            dirty: Cell::new(true),
+        }
+    }
 }
 
 /// Recomputes the counts that drive the summary, forecast, and table.
@@ -158,6 +189,18 @@ pub fn refresh(state: &mut AppState) {
         i64::from(state.store.timing(now).map(|t| t.days_elapsed).unwrap_or(0));
     ui.collection_start = state.store.collection_created().unwrap_or(0);
     ui.stale = false;
+    ui.invalidate();
+}
+pub fn needs_refresh(state: &AppState) -> bool {
+    if state.decks_ui.stale {
+        return true;
+    }
+    let today = state
+        .store
+        .timing(unix_now())
+        .map(|timing| i64::from(timing.days_elapsed))
+        .unwrap_or(state.decks_ui.today);
+    today != state.decks_ui.today
 }
 
 /// Adopts a finished `.apkg` job. Returns whether the screen changed.
@@ -197,8 +240,25 @@ pub fn poll(state: &mut AppState) -> bool {
 }
 
 impl State {
+    pub(crate) fn invalidate(&self) {
+        self.revision.set(self.revision.get().wrapping_add(1));
+        self.dirty.set(true);
+    }
+
+    fn sync_rows(&self, state: &AppState) {
+        if !self.dirty.get() {
+            return;
+        }
+        let query = state.decks_ui.search.text.trim().to_lowercase();
+        let rows =
+            visible_rows(&state.decks, &self.stats, &state.expanded, &query);
+        *self.rows.borrow_mut() = rows;
+        self.dirty.set(false);
+    }
+
     pub fn mark_stale(&mut self) {
         self.stale = true;
+        self.invalidate();
     }
 
     pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
@@ -335,7 +395,10 @@ impl State {
                     )
                     .caret(colors.text, theme::alpha(colors.mauve, 0.3))
                     .focus_ring(2.0, 2.0, colors.mauve)
-                    .on_edit(|s: &mut AppState| &mut s.decks_ui.search),
+                    .on_edit(|s: &mut AppState| &mut s.decks_ui.search)
+                    .on_input_change(|s: &mut AppState, _| {
+                        s.decks_ui.invalidate()
+                    }),
             )
             .child(components::keycap(colors, false, "/"));
         let search = if compact {
@@ -585,8 +648,9 @@ impl State {
 
     fn table(&self, state: &AppState, style: Style, compact: bool) -> El {
         let colors = style.colors;
-        let rows = self.visible_rows(state);
-        if rows.is_empty() {
+        self.sync_rows(state);
+        let count = self.rows.borrow().len();
+        if count == 0 {
             return empty(state, style);
         }
         let columns = Columns::for_width(compact);
@@ -622,142 +686,174 @@ impl State {
             .padding(1.0)
             .clip_rounded(theme::PANEL_RADIUS)
             .child(header);
-        for deck_row in &rows {
-            table = table.child(self.row(state, style, deck_row, columns));
+        if count <= EAGER_DECK_ROWS {
+            let rows = self.rows.borrow();
+            for row in rows.iter() {
+                table.push_child(deck_row(state, style, row, columns));
+            }
+        } else {
+            let rows =
+                col()
+                    .key("decks-rows")
+                    .w_full()
+                    .growth(GrowthSpec::default())
+                    .virtual_rows(
+                        count,
+                        ROW_HEIGHT_ESTIMATE,
+                        |state: &AppState, index| {
+                            state.decks_ui.rows.borrow().get(index).map_or(
+                                Cow::Borrowed("deck-row-missing"),
+                                |row| {
+                                    Cow::Owned(format!("deck-row-{}", row.path))
+                                },
+                            )
+                        },
+                        move |state: &AppState, index| {
+                            let rows = state.decks_ui.rows.borrow();
+                            rows.get(index).map_or(el(), |row| {
+                                deck_row(state, style, row, columns)
+                            })
+                        },
+                    )
+                    .virtual_rows_version(self.revision.get());
+            table.push_child(rows);
         }
         table
     }
+}
 
-    fn row(
-        &self,
-        state: &AppState,
-        style: Style,
-        deck_row: &DeckRow,
-        columns: Columns,
-    ) -> El {
-        let colors = style.colors;
-        let depth = deck_row.depth;
-        let selected = deck_row.id.is_some_and(|id| state.selected == Some(id));
-        let row_id = deck_row.id;
-        let fill = row_fill(state, deck_row, colors);
-        let shades = components::Shades {
-            border: theme::alpha(colors.text, 0.0),
-            fill,
-            ink: colors.text,
-            hover: theme::blend(fill, colors.surface1, 0.5),
-            press: theme::blend(fill, colors.surface1, 0.75),
-            focus: colors.mauve,
-        };
-        let mut line = components::pressable(
-            shades,
-            row()
-                .key(format!("deck-row-{}", deck_row.path))
-                .w_full()
-                .min_h(if depth == 0 { 68.0 } else { 56.0 })
-                .items_center()
-                .pt(1.0)
-                .pl(16.0)
-                .pr(12.0)
-                .gap(theme::SPACE_GROUP)
-                .fill(fill)
-                .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                    if let Some(id) = row_id {
-                        study(state, Some(id), tx);
-                    }
-                })
-                .on_secondary_press(
-                    move |state: &mut AppState,
-                          press: PointerPress,
-                          _tx: &mut Tx| {
-                        if let Some(id) = row_id {
-                            state.decks_ui.menu = Some(MenuState {
-                                id,
-                                at: Some(press),
-                            });
-                        }
-                    },
-                ),
-        )
-        .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0);
-        if depth > 0 {
-            line = line.child(
-                el().pin(Some(34.0), Some(0.0), None, Some(0.0))
-                    .w(2.0)
-                    .fill(colors.surface0),
-            );
-        }
-        line = line.child(name_cell(style, deck_row, columns));
-        if !columns.compact {
-            line = line
-                .child(count_cell(
-                    deck_row.stats.new_cards,
-                    colors.blue,
-                    columns.new,
-                    false,
-                    colors,
-                ))
-                .child(count_cell(
-                    deck_row.stats.learning_cards,
-                    colors.red,
-                    columns.learning,
-                    false,
-                    colors,
-                ))
-                .child(count_cell(
-                    deck_row.stats.review_cards,
-                    colors.green,
-                    columns.review,
-                    true,
-                    colors,
-                ));
-        }
-        let line = line.child(row_actions(self.menu, style, deck_row, columns));
-        if selected {
-            line.child(
-                el().absolute(0.0, 0.0)
-                    .w(2.0)
-                    .h(if depth == 0 { 68.0 } else { 56.0 })
-                    .fill(colors.mauve)
-                    .a11y_hidden(),
-            )
-        } else {
-            line
+fn visible_rows(
+    decks: &[Deck],
+    stats: &[DeckStats],
+    expanded: &HashSet<String>,
+    query_lower: &str,
+) -> Vec<DeckRow> {
+    if query_lower.is_empty() {
+        return build_rows(decks, stats, expanded);
+    }
+    let mut search_expanded = decks
+        .iter()
+        .map(|deck| deck.name.clone())
+        .collect::<HashSet<_>>();
+    for deck in decks {
+        for (index, _) in deck.name.match_indices("::") {
+            if let Some(prefix) = deck.name.get(..index) {
+                let _ = search_expanded.insert(prefix.to_owned());
+            }
         }
     }
+    let rows = build_rows(decks, stats, &search_expanded);
+    let mut keep = HashSet::new();
+    for row in &rows {
+        if contains_lowercase(&row.path, query_lower) {
+            let _ = keep.insert(row.path.as_str());
+            for (index, _) in row.path.match_indices("::") {
+                if let Some(prefix) = row.path.get(..index) {
+                    let _ = keep.insert(prefix);
+                }
+            }
+        }
+    }
+    rows.iter()
+        .filter(|row| keep.contains(row.path.as_str()))
+        .cloned()
+        .collect()
+}
 
-    fn visible_rows(&self, state: &AppState) -> Vec<DeckRow> {
-        let query = self.search.text.trim();
-        if query.is_empty() {
-            return build_rows(&state.decks, &self.stats, &state.expanded);
-        }
-        let mut expanded = state
-            .decks
-            .iter()
-            .map(|deck| deck.name.clone())
-            .collect::<HashSet<_>>();
-        for deck in &state.decks {
-            for (index, _) in deck.name.match_indices("::") {
-                if let Some(prefix) = deck.name.get(..index) {
-                    let _ = expanded.insert(prefix.to_owned());
+fn deck_row(
+    state: &AppState,
+    style: Style,
+    deck_row: &DeckRow,
+    columns: Columns,
+) -> El {
+    let colors = style.colors;
+    let depth = deck_row.depth;
+    let selected = deck_row.id.is_some_and(|id| state.selected == Some(id));
+    let row_id = deck_row.id;
+    let fill = row_fill(state, deck_row, colors);
+    let shades = components::Shades {
+        border: theme::alpha(colors.text, 0.0),
+        fill,
+        ink: colors.text,
+        hover: theme::blend(fill, colors.surface1, 0.5),
+        press: theme::blend(fill, colors.surface1, 0.75),
+        focus: colors.mauve,
+    };
+    let mut line = components::pressable(
+        shades,
+        row()
+            .key(format!("deck-row-{}", deck_row.path))
+            .w_full()
+            .min_h(if depth == 0 { 68.0 } else { 56.0 })
+            .items_center()
+            .pt(1.0)
+            .pl(16.0)
+            .pr(12.0)
+            .gap(theme::SPACE_GROUP)
+            .fill(fill)
+            .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                if let Some(id) = row_id {
+                    study(state, Some(id), tx);
                 }
-            }
-        }
-        let rows = build_rows(&state.decks, &self.stats, &expanded);
-        let mut keep = HashSet::new();
-        for row in &rows {
-            if contains_lowercase(&row.path, query) {
-                let _ = keep.insert(row.path.as_str());
-                for (index, _) in row.path.match_indices("::") {
-                    if let Some(prefix) = row.path.get(..index) {
-                        let _ = keep.insert(prefix);
+            })
+            .on_secondary_press(
+                move |state: &mut AppState,
+                      press: PointerPress,
+                      _tx: &mut Tx| {
+                    if let Some(id) = row_id {
+                        state.decks_ui.menu = Some(MenuState {
+                            id,
+                            at: Some(press),
+                        });
                     }
-                }
-            }
-        }
-        rows.iter()
-            .filter(|row| keep.contains(row.path.as_str()))
-            .cloned()
-            .collect()
+                },
+            ),
+    )
+    .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0);
+    if depth > 0 {
+        line = line.child(
+            el().pin(Some(34.0), Some(0.0), None, Some(0.0))
+                .w(2.0)
+                .fill(colors.surface0),
+        );
+    }
+    line = line.child(name_cell(style, deck_row, columns));
+    if !columns.compact {
+        line = line
+            .child(count_cell(
+                deck_row.stats.new_cards,
+                colors.blue,
+                columns.new,
+                false,
+                colors,
+            ))
+            .child(count_cell(
+                deck_row.stats.learning_cards,
+                colors.red,
+                columns.learning,
+                false,
+                colors,
+            ))
+            .child(count_cell(
+                deck_row.stats.review_cards,
+                colors.green,
+                columns.review,
+                true,
+                colors,
+            ));
+    }
+    let line =
+        line.child(row_actions(state.decks_ui.menu, style, deck_row, columns));
+    if selected {
+        line.child(
+            el().absolute(0.0, 0.0)
+                .w(2.0)
+                .h(if depth == 0 { 68.0 } else { 56.0 })
+                .fill(colors.mauve)
+                .a11y_hidden(),
+        )
+    } else {
+        line
     }
 }
 
@@ -1117,6 +1213,7 @@ fn empty(state: &AppState, style: Style) -> El {
             .key("decks-empty-action")
             .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
                 state.decks_ui.search = TextEdit::new("");
+                state.decks_ui.invalidate();
             })
     };
     col()
@@ -1554,6 +1651,7 @@ fn toggle_deck(state: &mut AppState, path: String) {
         let _ = state.expanded.insert(path);
     }
     state.decks_ui.menu = None;
+    state.decks_ui.invalidate();
     state.persist_ui();
 }
 
@@ -1802,8 +1900,8 @@ fn forecast_height(count: usize) -> f32 {
     count.saturating_mul(6).min(126) as f32
 }
 
-fn contains_lowercase(haystack: &str, needle: &str) -> bool {
-    haystack.to_lowercase().contains(&needle.to_lowercase())
+fn contains_lowercase(haystack: &str, needle_lower: &str) -> bool {
+    haystack.to_lowercase().contains(needle_lower)
 }
 
 fn unix_now() -> i64 {

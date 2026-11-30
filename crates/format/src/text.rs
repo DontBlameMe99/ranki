@@ -55,6 +55,21 @@ static SOUND_TAGS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)\[sound:(.+?)\]").expect("valid sound tag pattern")
 });
 
+const HTML_TAG_MARKERS: [&str; 5] =
+    ["<img", "<audio", "<video", "<object", "<source"];
+
+fn has_html_media_tag(lower: &str) -> bool {
+    HTML_TAG_MARKERS.iter().any(|marker| lower.contains(marker))
+}
+
+fn lowercase_markers(text: &str) -> Cow<'_, str> {
+    if text.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        Cow::Owned(text.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 /// Removes HTML tags and decodes the entities Anki uses in note fields.
 #[cfg(test)]
 pub fn strip_html(input: &str) -> String {
@@ -138,6 +153,7 @@ pub fn encode_entities(input: &str) -> String {
 /// Returns every media filename mentioned by a media tag or sound tag.
 pub fn media_reference_names(text: &str, allow_css: bool) -> Vec<String> {
     let mut names = Vec::new();
+    let lower = lowercase_markers(text);
     let mut push = |raw: &str| {
         let decoded = decode_entities(raw);
         names.push(decoded.as_ref().to_owned());
@@ -146,26 +162,31 @@ pub fn media_reference_names(text: &str, allow_css: bool) -> Vec<String> {
             names.push(unescaped);
         }
     };
-    for captures in HTML_MEDIA_TAGS.captures_iter(text) {
-        if let Some(name) = captures
-            .get(2)
-            .or_else(|| captures.get(3))
-            .or_else(|| captures.get(4))
-        {
+    if has_html_media_tag(&lower) {
+        for name in HTML_MEDIA_TAGS.captures_iter(text).filter_map(|captures| {
+            captures
+                .get(2)
+                .or_else(|| captures.get(3))
+                .or_else(|| captures.get(4))
+        }) {
             push(name.as_str());
         }
     }
-    for captures in CSS_URLS.captures_iter(text).filter(|_| allow_css) {
-        if let Some(name) = captures
-            .get(1)
-            .or_else(|| captures.get(2))
-            .or_else(|| captures.get(3))
-        {
+    if allow_css && lower.contains("url(") {
+        for name in CSS_URLS.captures_iter(text).filter_map(|captures| {
+            captures
+                .get(1)
+                .or_else(|| captures.get(2))
+                .or_else(|| captures.get(3))
+        }) {
             push(name.as_str());
         }
     }
-    for captures in SOUND_TAGS.captures_iter(text) {
-        if let Some(name) = captures.get(1) {
+    if lower.contains("[sound:") {
+        for name in SOUND_TAGS
+            .captures_iter(text)
+            .filter_map(|captures| captures.get(1))
+        {
             push(name.as_str());
         }
     }
@@ -182,7 +203,14 @@ pub fn rewrite_media_references<'a>(
     lookup: &Lookup<'_>,
     allow_css: bool,
 ) -> Cow<'a, str> {
-    let html =
+    let lower = lowercase_markers(text);
+    if !(has_html_media_tag(&lower)
+        || allow_css && lower.contains("url(")
+        || lower.contains("[sound:"))
+    {
+        return Cow::Borrowed(text);
+    }
+    let html = if has_html_media_tag(&lower) {
         HTML_MEDIA_TAGS.replace_all(text, |captures: &regex::Captures| {
             let whole = captures.get(0).map_or("", |value| value.as_str());
             for group in 2..=4 {
@@ -195,17 +223,26 @@ pub fn rewrite_media_references<'a>(
                 }
             }
             whole.to_owned()
-        });
-    let css = if allow_css {
+        })
+    } else {
+        Cow::Borrowed(text)
+    };
+    let html_lower = lowercase_markers(&html);
+    let css = if allow_css && html_lower.contains("url(") {
         CSS_URLS.replace_all(&html, |captures: &regex::Captures| {
             replace_capture(captures, lookup)
         })
     } else {
         html
     };
-    let sound = SOUND_TAGS.replace_all(&css, |captures: &regex::Captures| {
-        replace_capture(captures, lookup)
-    });
+    let css_lower = lowercase_markers(&css);
+    let sound = if css_lower.contains("[sound:") {
+        SOUND_TAGS.replace_all(&css, |captures: &regex::Captures| {
+            replace_capture(captures, lookup)
+        })
+    } else {
+        css
+    };
     if sound == text {
         Cow::Borrowed(text)
     } else {
@@ -228,10 +265,19 @@ fn replace_capture(captures: &regex::Captures, lookup: &Lookup) -> String {
 
 fn reference_replacement(old: &str, lookup: &Lookup) -> Option<String> {
     let decoded = decode_entities(old);
-    let replacement = lookup(decoded.as_ref())
-        .or_else(|| lookup(old))
-        .or_else(|| lookup(&percent_decode(decoded.as_ref())))?;
-    if decoded.as_ref() != old {
+    let decoded_text = decoded.as_ref();
+    let mut found = lookup(decoded_text);
+    if decoded_text != old {
+        found = found.or_else(|| lookup(old));
+    }
+    if found.is_none() && decoded_text.contains('%') {
+        let unescaped = percent_decode(decoded_text);
+        if unescaped != decoded_text {
+            found = lookup(&unescaped);
+        }
+    }
+    let replacement = found?;
+    if decoded_text != old {
         Some(encode_entities(&replacement))
     } else if old.contains('%') || old.chars().any(char::is_whitespace) {
         Some(percent_encode(&replacement))
@@ -267,6 +313,8 @@ mod tests {
     use super::media_reference_names;
     use super::rewrite_media_references;
     use super::strip_html;
+
+    use std::borrow::Cow;
 
     #[test]
     fn strips_tags_and_decodes_entities() {
@@ -337,5 +385,57 @@ mod tests {
             rewrite_media_references(text, &lookup, false),
             "one.png <img src=new.png> <div>one.png</div> [sound:new.png]"
         );
+    }
+
+    #[test]
+    fn finds_uppercase_and_encoded_references() {
+        let text =
+            "<IMG SRC=\"old%20pic.png\"> [SOUND:clip.mp3] URL(\"a&amp;b.png\")";
+        assert_eq!(
+            media_reference_names(text, true),
+            ["old%20pic.png", "old pic.png", "a&b.png", "clip.mp3"]
+        );
+    }
+
+    #[test]
+    fn rewrites_uppercase_markers() {
+        let lookup = |name: &str| match name {
+            "pic.png" => Some("new.png".to_owned()),
+            "logo.png" => Some("brand.png".to_owned()),
+            "clip.mp3" => Some("new.mp3".to_owned()),
+            _ => None,
+        };
+        let text = "<IMG SRC=pic.png> [SOUND:clip.mp3] URL('logo.png')";
+        assert_eq!(
+            rewrite_media_references(text, &lookup, true),
+            "<IMG SRC=new.png> [SOUND:new.mp3] URL('brand.png')"
+        );
+    }
+
+    #[test]
+    fn rewrites_encoded_and_entity_references() {
+        let lookup = |name: &str| match name {
+            "old file.png" => Some("new sound.mp3".to_owned()),
+            "a&amp;b.png" => Some("x&y.png".to_owned()),
+            _ => None,
+        };
+        let text = "<img src=\"old%20file.png\"> <img src=\"a&amp;b.png\">";
+        assert_eq!(
+            rewrite_media_references(text, &lookup, false),
+            "<img src=\"new%20sound.mp3\"> <img src=\"x&amp;y.png\">"
+        );
+    }
+
+    #[test]
+    fn skips_regex_work_without_markers() {
+        let text = "plain <div>image</div> sound: clip.png url logo.png";
+        assert_eq!(media_reference_names(text, true), Vec::<String>::new());
+        let rewritten = rewrite_media_references(
+            text,
+            &|_| Some("changed".to_owned()),
+            true,
+        );
+        assert!(matches!(&rewritten, Cow::Borrowed(_)));
+        assert_eq!(rewritten, text);
     }
 }

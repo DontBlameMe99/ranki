@@ -525,6 +525,28 @@ fn stdio_rejects_unconfirmed_and_invalid_calls() {
 }
 
 #[test]
+fn stdio_reports_malformed_arguments_as_tool_errors() {
+    let (_dir, mut client) = fixture();
+    for (name, arguments) in [
+        ("due_cards", json!({"limit": "many"})),
+        ("import_apkg", json!({"path": 42, "confirm": true})),
+    ] {
+        let response = client.request(
+            "tools/call",
+            json!({"name": name, "arguments": arguments}),
+        );
+        assert!(response.get("error").is_none(), "{response}");
+        assert_eq!(response["result"]["isError"], json!(true), "{response}");
+        let message =
+            response["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            message.contains("failed to deserialize parameters"),
+            "{response}"
+        );
+    }
+}
+
+#[test]
 fn stdio_exports_and_imports_within_the_collection_directory() {
     let dir = tempfile::tempdir().unwrap();
     let (source, source_collection) = collection(&dir, "source");

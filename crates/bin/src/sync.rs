@@ -395,9 +395,10 @@ pub(super) fn sync_once<T: SyncTransport>(
 fn refresh_media<T: SyncTransport>(
     client: &mut SyncClient<T>,
     outcome: &SyncOutcome,
+    media_usn: i32,
 ) -> Result<(), SyncError> {
     if outcome.is_settled() {
-        client.sync_media()?;
+        client.sync_media_with_usn(media_usn)?;
     }
     Ok(())
 }
@@ -462,8 +463,10 @@ pub(super) fn manual_sync<T: SyncTransport>(
             })
         }
         SyncMode::Safe => {
-            let outcome = client
-                .sync(auth.and_then(|credentials| credentials.login.clone()))?;
+            let synced = client.sync_with_media_usn(
+                auth.and_then(|credentials| credentials.login.clone()),
+            )?;
+            let outcome = synced.outcome;
             match &outcome {
                 SyncOutcome::Conflict { reason } => {
                     return Err(ManualSyncError::Conflict(reason.clone()));
@@ -478,7 +481,12 @@ pub(super) fn manual_sync<T: SyncTransport>(
             }
             Ok(ManualSyncReport {
                 text: outcome_text(&outcome),
-                media_error: refresh_media(&mut client, &outcome).err(),
+                media_error: refresh_media(
+                    &mut client,
+                    &outcome,
+                    synced.media_usn,
+                )
+                .err(),
                 json: None,
             })
         }
@@ -617,12 +625,17 @@ mod tests {
     }
 
     fn meta(empty: bool) -> MockResponse {
+        meta_with_media(empty, 0)
+    }
+
+    fn meta_with_media(empty: bool, media_usn: i32) -> MockResponse {
         MockResponse::ok_json(&serde_json::json!({
             "mod": 1_700_000_000_000_i64,
             "scm": 1_700_000_000_000_i64,
             "usn": 7,
             "ts": now_secs(),
             "empty": empty,
+            "media_usn": media_usn,
         }))
         .unwrap()
     }
@@ -638,6 +651,24 @@ mod tests {
             "err": ""
         }))
         .unwrap()
+    }
+
+    fn media_zip() -> MockResponse {
+        const BYTES: &[u8] = &[
+            80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 66, 148, 125, 93, 197, 93, 206,
+            104, 9, 0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0, 48, 110, 101, 119, 32,
+            109, 101, 100, 105, 97, 80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 66, 148,
+            125, 93, 243, 72, 178, 254, 16, 0, 0, 0, 16, 0, 0, 0, 5, 0, 0, 0,
+            95, 109, 101, 116, 97, 123, 34, 48, 34, 58, 34, 102, 108, 97, 103,
+            46, 112, 110, 103, 34, 125, 80, 75, 1, 2, 20, 3, 20, 0, 0, 0, 0, 0,
+            66, 148, 125, 93, 197, 93, 206, 104, 9, 0, 0, 0, 9, 0, 0, 0, 1, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 1, 0, 0, 0, 0, 48, 80, 75, 1, 2,
+            20, 3, 20, 0, 0, 0, 0, 0, 66, 148, 125, 93, 243, 72, 178, 254, 16,
+            0, 0, 0, 16, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 1,
+            40, 0, 0, 0, 95, 109, 101, 116, 97, 80, 75, 5, 6, 0, 0, 0, 0, 2, 0,
+            2, 0, 98, 0, 0, 0, 91, 0, 0, 0, 0, 0,
+        ];
+        MockResponse::ok_bytes(BYTES.to_vec()).unwrap()
     }
 
     fn collection_with_cards(path: &Path) {
@@ -1017,7 +1048,75 @@ mod tests {
     }
 
     #[test]
-    fn manual_safe_sync_refreshes_media() {
+    fn manual_safe_sync_reuses_media_usn() {
+        let directory = tempfile::tempdir().unwrap();
+        collection_with_cards(directory.path());
+        let settings = settings(directory.path());
+        fs::write(
+            &settings.paths.sync_state,
+            serde_json::json!({
+                "version": 1,
+                "endpoint": ranki_sync::DEFAULT_ENDPOINT,
+                "host_key": "stored-hkey",
+                "last_mod": 1_700_000_000_000_i64,
+                "last_scm": 1_700_000_000_000_i64,
+                "last_usn": 0,
+                "last_media_usn": 1,
+                "media_scan_usn": 1,
+                "last_success": null,
+                "failures": 0,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut transport = MockTransport::new()
+            .with_response(SyncMethod::Meta, meta_with_media(false, 2))
+            .with_response(
+                SyncMethod::Upload,
+                MockResponse::ok_bytes(b"OK".to_vec()).unwrap(),
+            )
+            .with_response(SyncMethod::Meta, meta_with_media(false, 2))
+            .with_response(
+                SyncMethod::MediaChanges,
+                MockResponse::ok_json(&serde_json::json!({
+                    "data": [["flag.png", 2, "b297e6188e634a5e3ec2d366d8ec7cf3564af58a"]],
+                    "err": ""
+                }))
+                .unwrap(),
+            )
+            .with_response(SyncMethod::MediaDownload, media_zip());
+        let report = manual_sync(
+            TransportRef(&mut transport),
+            &settings,
+            Some(&host_key_auth()),
+            SyncMode::Safe,
+        )
+        .unwrap();
+        assert_eq!(report.text, "uploaded");
+        assert!(report.media_error.is_none());
+        assert_eq!(
+            fs::read(settings.paths.media_dir.join("flag.png")).unwrap(),
+            b"new media"
+        );
+        let methods: Vec<SyncMethod> = transport
+            .requests()
+            .iter()
+            .map(|request| request.method)
+            .collect();
+        assert_eq!(
+            methods,
+            [
+                SyncMethod::Meta,
+                SyncMethod::Upload,
+                SyncMethod::Meta,
+                SyncMethod::MediaChanges,
+                SyncMethod::MediaDownload,
+            ]
+        );
+    }
+
+    #[test]
+    fn manual_safe_sync_unchanged_media_skips_media_begin() {
         let directory = tempfile::tempdir().unwrap();
         collection_with_cards(directory.path());
         let settings = settings(directory.path());
@@ -1043,8 +1142,7 @@ mod tests {
                 SyncMethod::Upload,
                 MockResponse::ok_bytes(b"OK".to_vec()).unwrap(),
             )
-            .with_response(SyncMethod::Meta, meta(false))
-            .with_response(SyncMethod::MediaBegin, media_begin());
+            .with_response(SyncMethod::Meta, meta(false));
         let report = manual_sync(
             TransportRef(&mut transport),
             &settings,
@@ -1061,12 +1159,7 @@ mod tests {
             .collect();
         assert_eq!(
             methods,
-            [
-                SyncMethod::Meta,
-                SyncMethod::Upload,
-                SyncMethod::Meta,
-                SyncMethod::MediaBegin
-            ]
+            [SyncMethod::Meta, SyncMethod::Upload, SyncMethod::Meta]
         );
     }
 

@@ -9,6 +9,9 @@ use std::fs;
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 
@@ -19,14 +22,18 @@ use ranki_model::{DataPaths, Id};
 use ranki_storage::Collection;
 use rmcp::ErrorData;
 use rmcp::Json;
+use rmcp::RoleServer;
 use rmcp::ServiceExt;
 use rmcp::handler::server::tool::IntoCallToolResult;
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::CallToolRequestParams;
 use rmcp::model::CallToolResponse;
 use rmcp::model::CallToolResult;
 use rmcp::model::ContentBlock;
 use rmcp::schemars;
 use rmcp::schemars::JsonSchema;
+use rmcp::service::RequestContext;
 use rmcp::tool;
 use rmcp::tool_handler;
 use rmcp::tool_router;
@@ -34,12 +41,17 @@ use rmcp::transport::stdio;
 use serde::Deserialize;
 use serde::Serialize;
 use tokio::runtime::Builder;
+use tokio::runtime::Handle;
+use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::Semaphore;
+use tokio::task::spawn_blocking;
 
 use crate::CliError;
 use crate::CliResult;
 use crate::error::{ErrorCode, InterfaceError};
 
 const MAX_DUE_LIMIT: usize = 200;
+const MAX_BLOCKING_TOOLS: usize = 4;
 
 const MAX_BATCH_IDS: usize = 200;
 const MAX_ELAPSED_MS: u64 = 4_294_967_295;
@@ -810,11 +822,56 @@ const fn revlog_view(log: &ranki_model::RevLog) -> RevLogView {
     }
 }
 
+#[derive(Clone)]
 struct RankiMcp {
-    collection: Mutex<Collection>,
-    paths: DataPaths,
-    root: PathBuf,
-    scheduler: FsrsScheduler,
+    collection: Arc<Mutex<Collection>>,
+    paths: Arc<DataPaths>,
+    root: Arc<Path>,
+    scheduler: Arc<FsrsScheduler>,
+    blocking: Arc<Semaphore>,
+    #[cfg(test)]
+    package_gate: Option<Arc<PackageGate>>,
+}
+
+#[cfg(test)]
+struct PackageGate {
+    state: Mutex<(usize, bool)>,
+    changed: Condvar,
+}
+
+#[cfg(test)]
+impl PackageGate {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new((0, false)),
+            changed: Condvar::new(),
+        })
+    }
+
+    fn wait(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.0 = state.0.saturating_add(1);
+        self.changed.notify_all();
+        while !state.1 {
+            state = self.changed.wait(state).unwrap();
+        }
+    }
+
+    fn entered_by(&self, count: usize) -> bool {
+        self.state.lock().unwrap().0 >= count
+    }
+
+    fn open(&self) {
+        self.state.lock().unwrap().1 = true;
+        self.changed.notify_all();
+    }
+}
+
+#[cfg(test)]
+impl Drop for PackageGate {
+    fn drop(&mut self) {
+        self.open();
+    }
 }
 
 impl RankiMcp {
@@ -828,10 +885,13 @@ impl RankiMcp {
         let root =
             fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
         Self {
-            collection: Mutex::new(collection),
-            paths,
-            root,
-            scheduler,
+            collection: Arc::new(Mutex::new(collection)),
+            paths: Arc::new(paths),
+            root: Arc::from(root),
+            scheduler: Arc::new(scheduler),
+            blocking: Arc::new(Semaphore::new(MAX_BLOCKING_TOOLS)),
+            #[cfg(test)]
+            package_gate: None,
         }
     }
 
@@ -854,7 +914,7 @@ impl RankiMcp {
             .file_name()
             .ok_or_else(|| ToolError::call("path must name a file"))?;
         let resolved = canonical_parent.join(name);
-        if !resolved.starts_with(&self.root) {
+        if !resolved.starts_with(&*self.root) {
             return Err(ToolError::call(
                 "path is outside the collection directory",
             ));
@@ -871,6 +931,32 @@ impl RankiMcp {
 
     fn media_dir(&self) -> PathBuf {
         self.paths.media_dir.clone()
+    }
+}
+
+fn needs_blocking(name: &str) -> bool {
+    matches!(name, "import_apkg" | "export_apkg")
+}
+
+impl RankiMcp {
+    async fn run_blocking<F, T>(&self, job: F) -> Result<T, ToolError>
+    where
+        F: FnOnce(&Self) -> Result<T, ToolError> + Send + 'static,
+        T: Send + 'static,
+    {
+        let permit: OwnedSemaphorePermit = Arc::clone(&self.blocking)
+            .acquire_owned()
+            .await
+            .map_err(|_| ToolError::call("tool worker shut down"))?;
+        let server = self.clone();
+        spawn_blocking(move || {
+            let _permit = permit;
+            job(&server)
+        })
+        .await
+        .map_err(|error| {
+            ToolError::call(format!("tool worker failed: {error}"))
+        })?
     }
 }
 
@@ -1367,6 +1453,10 @@ impl RankiMcp {
         Parameters(input): Parameters<PackageInput>,
     ) -> Result<Json<ImportResult>, ToolError> {
         require_confirm(input.confirm)?;
+        #[cfg(test)]
+        if let Some(gate) = &self.package_gate {
+            gate.wait();
+        }
         let path = self.file(&input.path)?;
         if !path.is_file() {
             return Err(ToolError::call(format!(
@@ -1438,7 +1528,39 @@ impl RankiMcp {
     name = "Ranki",
     instructions = "Ranki manages an Anki-compatible collection. Use list_models to find note types, due_cards to study, and confirm: true for writes. Package paths are relative to the collection directory."
 )]
-impl rmcp::ServerHandler for RankiMcp {}
+impl rmcp::ServerHandler for RankiMcp {
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "tool dispatch keeps blocking and inline routes in one place"
+    )]
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let router = Self::tool_router();
+        if needs_blocking(request.name.as_ref()) {
+            let job = move |server: &Self| {
+                let call = ToolCallContext::new(server, request, context);
+                Handle::current()
+                    .block_on(router.call(call))
+                    .map_err(ToolError::Protocol)
+            };
+            match self.run_blocking(job).await {
+                Ok(result) => Ok(result),
+                Err(error) => error.into_call_tool_result(),
+            }
+        } else {
+            let call = ToolCallContext::new(self, request, context);
+            match router.call(call).await {
+                Ok(result) => Ok(result),
+                Err(error) => {
+                    ToolError::Protocol(error).into_call_tool_result()
+                }
+            }
+        }
+    }
+}
 
 pub fn collection_path(paths: &DataPaths) -> CliResult<PathBuf> {
     let path = paths.collection.clone();
@@ -1462,11 +1584,13 @@ pub fn serve(paths: &DataPaths, scheduler: FsrsScheduler) -> CliResult<()> {
         collection: path.clone(),
         ..paths.clone()
     };
-    let runtime = Builder::new_current_thread()
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
+        .max_blocking_threads(MAX_BLOCKING_TOOLS)
         .build()
         .map_err(|error| CliError::Message(error.to_string()))?;
-    runtime.block_on(async move {
+    let result = runtime.block_on(async move {
         let collection = Collection::open(&path)?;
         let server = RankiMcp::new(collection, resolved_paths, scheduler);
         let service = server.serve(stdio()).await.map_err(|error| {
@@ -1476,19 +1600,35 @@ pub fn serve(paths: &DataPaths, scheduler: FsrsScheduler) -> CliResult<()> {
             CliError::Message(format!("mcp server: {error}"))
         })?;
         Ok(())
-    })
+    });
+    runtime.shutdown_background();
+    result
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::excessive_nesting,
+    clippy::shadow_reuse,
+    reason = "concurrency tests use nested async blocks and shared handles"
+)]
 mod tests {
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    use tokio::time::timeout;
 
     use super::IntoCallToolResult;
     use super::Json;
+    use super::MAX_BLOCKING_TOOLS;
+    use super::PackageGate;
     use super::RankiMcp;
     use super::ToolError;
     use super::card_view;
+    use super::needs_blocking;
     use super::page_items;
     use super::validate_card_ids;
     use super::validate_deck_name;
@@ -2360,5 +2500,141 @@ mod tests {
         };
         assert!(error.to_string().contains("must not be a symlink"));
         assert_eq!(fs::read(&target).unwrap(), b"outside");
+    }
+    struct GateGuard(Arc<PackageGate>);
+
+    impl Drop for GateGuard {
+        fn drop(&mut self) {
+            self.0.open();
+        }
+    }
+
+    async fn gated_import(
+        server: Arc<RankiMcp>,
+    ) -> Result<Json<super::ImportResult>, ToolError> {
+        server
+            .run_blocking(move |server| {
+                server.import_apkg(Parameters(PackageInput {
+                    path: String::from("blocked.apkg"),
+                    confirm: true,
+                }))
+            })
+            .await
+    }
+    #[test]
+    fn only_package_tools_use_blocking_slots() {
+        assert!(needs_blocking("import_apkg"));
+        assert!(needs_blocking("export_apkg"));
+        assert!(!needs_blocking("list_decks"));
+        assert!(!needs_blocking("list_models"));
+        assert!(!needs_blocking("find_cards"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn blocked_package_tool_does_not_stall_lightweight_work() {
+        let gate = PackageGate::new();
+        let _guard = GateGuard(Arc::clone(&gate));
+        let watchdog = {
+            let gate = Arc::clone(&gate);
+            thread::spawn(move || {
+                thread::sleep(Duration::from_secs(2));
+                gate.open();
+            })
+        };
+        let (_directory, core) = mcp_server();
+        let server = Arc::new(RankiMcp {
+            package_gate: Some(Arc::clone(&gate)),
+            ..core
+        });
+
+        let blocked: Vec<_> = (0..MAX_BLOCKING_TOOLS)
+            .map(|_| {
+                let server = Arc::clone(&server);
+                tokio::spawn(async move { gated_import(server).await })
+            })
+            .collect();
+        for _ in 0..100 {
+            if gate.entered_by(MAX_BLOCKING_TOOLS) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            gate.entered_by(MAX_BLOCKING_TOOLS),
+            "all imports must reach the gate"
+        );
+
+        let (sender, receiver) = mpsc::channel();
+        let light = tokio::spawn({
+            let server = Arc::clone(&server);
+            async move {
+                let listed =
+                    ok(server.list_decks(Parameters(ListDecksInput {})));
+                let _ = sender.send(listed.decks.len());
+            }
+        });
+        let responsive = receiver.recv_timeout(Duration::from_millis(300)).ok();
+        gate.open();
+        assert!(
+            responsive.is_some_and(|count| count > 0),
+            "lightweight work must continue while all blocking slots are busy"
+        );
+
+        for task in blocked {
+            let result = timeout(Duration::from_secs(5), task)
+                .await
+                .expect("import must finish after the gate opens")
+                .expect("import task must not panic");
+            assert!(result.is_err());
+        }
+        let _ = light.await;
+        let _ = watchdog.join();
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_package_tool_releases_its_blocking_slot() {
+        let gate = PackageGate::new();
+        let _guard = GateGuard(Arc::clone(&gate));
+        let (_directory, core) = mcp_server();
+        let server = Arc::new(RankiMcp {
+            package_gate: Some(Arc::clone(&gate)),
+            ..core
+        });
+
+        let blocked = tokio::spawn({
+            let server = Arc::clone(&server);
+            async move { gated_import(server).await }
+        });
+        for _ in 0..100 {
+            if gate.entered_by(1) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(gate.entered_by(1), "import must reach the gate");
+
+        blocked.abort();
+        let cancelled = timeout(Duration::from_secs(5), blocked)
+            .await
+            .expect("aborted import must settle");
+        assert!(matches!(cancelled, Err(error) if error.is_cancelled()));
+        gate.open();
+
+        for _ in 0..100 {
+            if server.blocking.available_permits() == MAX_BLOCKING_TOOLS {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            server.blocking.available_permits(),
+            MAX_BLOCKING_TOOLS,
+            "cancelled work must release its slot"
+        );
+        let listed = ok(server
+            .run_blocking(|server| {
+                server.list_decks(Parameters(ListDecksInput {}))
+            })
+            .await);
+        assert!(!listed.decks.is_empty());
     }
 }

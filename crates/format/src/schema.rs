@@ -82,6 +82,14 @@ CREATE INDEX IF NOT EXISTS ix_cards_nid ON cards (nid);
 CREATE INDEX IF NOT EXISTS ix_revlog_cid ON revlog (cid);
 ";
 
+const DEFERRED_INDEXES: &str = "
+CREATE INDEX IF NOT EXISTS ix_notes_csum ON notes (csum);
+CREATE INDEX IF NOT EXISTS ix_notes_usn ON notes (usn);
+CREATE INDEX IF NOT EXISTS ix_cards_sched ON cards (did, queue, due);
+CREATE INDEX IF NOT EXISTS ix_cards_usn ON cards (usn);
+CREATE INDEX IF NOT EXISTS ix_revlog_usn ON revlog (usn);
+";
+
 pub fn ensure_parent(path: &Path) -> Result<(), FormatError> {
     let Some(parent) = path
         .parent()
@@ -99,11 +107,26 @@ pub fn ensure_parent(path: &Path) -> Result<(), FormatError> {
 ///
 /// Import callers pass the source collection's creation time. A standalone
 /// collection gets the current Unix time.
+#[cfg(test)]
 pub fn open_or_create(
     path: &Path,
     crt: Option<i64>,
 ) -> Result<Connection, FormatError> {
-    ensure_parent(path)?;
+    open_or_create_inner(path, crt, true)
+}
+
+pub fn open_or_create_for_import(
+    path: &Path,
+    crt: Option<i64>,
+) -> Result<Connection, FormatError> {
+    open_or_create_inner(path, crt, false)
+}
+
+fn open_or_create_inner(
+    path: &Path,
+    crt: Option<i64>,
+    standard_indexes: bool,
+) -> Result<Connection, FormatError> {
     let mut connection = Connection::open(path).map_err(db_error(format!(
         "cannot open collection {}",
         path.display()
@@ -132,7 +155,23 @@ pub fn open_or_create(
     transaction
         .commit()
         .map_err(db_error("cannot commit collection schema"))?;
+    if standard_indexes {
+        ensure_standard_indexes(&connection)?;
+    }
     Ok(connection)
+}
+
+/// Adds indexes after bulk imports so row inserts do not maintain them.
+///
+/// # Errors
+///
+/// Returns an error when SQLite cannot create an index.
+pub fn ensure_standard_indexes(
+    connection: &Connection,
+) -> Result<(), FormatError> {
+    connection
+        .execute_batch(DEFERRED_INDEXES)
+        .map_err(db_error("cannot create collection indexes"))
 }
 
 fn insert_default_col(
@@ -234,7 +273,9 @@ fn default_decks() -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::open_or_create;
+    use super::{
+        ensure_standard_indexes, open_or_create, open_or_create_for_import,
+    };
 
     #[test]
     fn created_collections_use_integer_sort_field_and_shared_defaults() {
@@ -261,5 +302,80 @@ mod tests {
         let parsed: serde_json::Value =
             serde_json::from_str(&conf).expect("JSON");
         assert_eq!(parsed, ranki_storage::schema11_default_conf(Some(0)));
+    }
+
+    #[test]
+    fn created_collections_have_standard_indexes_for_duplicate_checks() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("collection.anki2");
+        let connection =
+            open_or_create(&path, Some(1_700_000_000)).expect("create");
+        let indexes = connection
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'index' \
+                 ORDER BY name",
+            )
+            .expect("prepare")
+            .query_map([], |row| row.get::<_, String>(0))
+            .expect("query")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("indexes");
+        assert_eq!(
+            indexes.iter().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "ix_cards_nid",
+                "ix_cards_sched",
+                "ix_cards_usn",
+                "ix_notes_csum",
+                "ix_notes_guid",
+                "ix_notes_usn",
+                "ix_revlog_cid",
+                "ix_revlog_usn",
+            ]
+        );
+        let plan = connection
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT id, flds FROM notes \
+                 WHERE (csum = ?1 OR csum = ?2) AND mid = ?3",
+            )
+            .expect("prepare")
+            .query_map(rusqlite::params![1_i64, 2_i64, 1_i64], |row| {
+                row.get::<_, String>(3)
+            })
+            .expect("query")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("plan");
+        assert!(
+            plan.iter().any(|line| line.contains("ix_notes_csum")),
+            "duplicate check plan: {plan:?}"
+        );
+    }
+
+    #[test]
+    fn import_schema_defers_standard_indexes_until_after_bulk_writes() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("collection.anki2");
+        let connection = open_or_create_for_import(&path, Some(1_700_000_000))
+            .expect("create");
+        let count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master \
+                 WHERE type = 'index' AND name = 'ix_notes_csum'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("index count");
+        assert_eq!(count, 0);
+
+        ensure_standard_indexes(&connection).expect("indexes");
+        let count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master \
+                 WHERE type = 'index' AND name = 'ix_notes_csum'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("index count");
+        assert_eq!(count, 1);
     }
 }

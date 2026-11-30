@@ -1058,3 +1058,118 @@ fn schema18_writes_collection_flag_to_the_config_table() {
         .expect("found");
     assert!(read.new_cards_ignore_review_limit);
 }
+
+#[test]
+fn preset_and_deck_reads_use_the_col_mod_cache() {
+    let (_directory, path) = fixture();
+    let store = Collection::open(&path).expect("open");
+
+    let original_preset = store.preset(1).expect("preset").expect("found");
+    let original_decks = store.effective_decks().expect("decks");
+    let original_max_taken = store.max_taken_secs(1).expect("max taken");
+    assert_eq!(original_preset.name, "Default");
+    assert_eq!(original_decks[0].name, "Default");
+
+    {
+        let conn = open(&path);
+        let text: String = conn
+            .query_row("SELECT dconf FROM col WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .expect("dconf");
+        let mut dconf: Value =
+            serde_json::from_str(&text).expect("parse dconf");
+        dconf["1"]["name"] = json!("External preset");
+        dconf["1"]["maxTaken"] = json!(45);
+
+        let text: String = conn
+            .query_row("SELECT decks FROM col WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .expect("decks");
+        let mut decks: Value =
+            serde_json::from_str(&text).expect("parse decks");
+        decks["1"]["name"] = json!("External deck");
+
+        conn.execute(
+            "UPDATE col SET dconf = ?1, decks = ?2 WHERE id = 1",
+            params![dconf.to_string(), decks.to_string()],
+        )
+        .expect("write metadata");
+    }
+
+    assert_eq!(store.presets().expect("presets")[0].name, "Default");
+    assert_eq!(
+        store.preset(1).expect("preset").expect("found").name,
+        "Default"
+    );
+    assert_eq!(store.effective_decks().expect("decks")[0].name, "Default");
+    assert_eq!(
+        store.max_taken_secs(1).expect("max taken"),
+        original_max_taken
+    );
+
+    {
+        let conn = open(&path);
+        let modified: i64 = conn
+            .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+            .expect("mod");
+        conn.execute(
+            "UPDATE col SET mod = ?1 WHERE id = 1",
+            params![modified + 1],
+        )
+        .expect("bump mod");
+    }
+
+    assert_eq!(store.presets().expect("presets")[0].name, "External preset");
+    assert_eq!(
+        store.preset(1).expect("preset").expect("found").name,
+        "External preset"
+    );
+    assert_eq!(
+        store.effective_decks().expect("decks")[0].name,
+        "External deck"
+    );
+    assert_eq!(store.max_taken_secs(1).expect("max taken"), 45);
+}
+
+#[test]
+fn malformed_presets_still_error_from_public_reads() {
+    let (_directory, path) = fixture();
+    let store = Collection::open(&path).expect("open");
+    {
+        let conn = open(&path);
+        conn.execute(
+            "UPDATE col SET dconf = ?1 WHERE id = 1",
+            params!["not json"],
+        )
+        .expect("corrupt dconf");
+    }
+
+    assert!(store.presets().is_err());
+    assert!(store.preset(1).is_err());
+    assert!(store.max_taken_secs(1).is_err());
+}
+
+#[test]
+fn presets_read_when_decks_are_malformed() {
+    let (_directory, path) = fixture();
+    let store = Collection::open(&path).expect("open");
+    {
+        let conn = open(&path);
+        conn.execute(
+            "UPDATE col SET decks = ?1 WHERE id = 1",
+            params!["not json"],
+        )
+        .expect("corrupt decks");
+    }
+
+    let presets = store.presets().expect("presets");
+    assert_eq!(presets.len(), 1);
+    assert_eq!(presets[0].name, "Default");
+    assert_eq!(
+        store.preset(1).expect("preset").expect("found").name,
+        "Default"
+    );
+    assert!(store.effective_decks().is_err());
+}

@@ -1,6 +1,7 @@
 //! Anki's due-queue model: limits, gather order, mixing and sibling burying.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use rand::RngExt as _;
@@ -69,6 +70,7 @@ impl Remaining {
 struct Limits {
     remaining: HashMap<Id, Remaining>,
     parents: HashMap<Id, Id>,
+    children: HashMap<Id, Vec<Id>>,
     cap_new_to_review: bool,
 }
 
@@ -78,42 +80,46 @@ impl Limits {
         reason = "limit construction needs decks, presets and today's state"
     )]
     fn build(
-        decks: &[EffectiveDeck],
-        presets: &[DeckPreset],
+        lookup: &DeckLookup<'_>,
         active: &[Id],
         today: u32,
         new_cards_ignore_review_limit: bool,
     ) -> Self {
-        let mut parents = HashMap::new();
-        for deck in decks {
+        let mut parents = HashMap::with_capacity(lookup.decks.len());
+        for deck in lookup.decks {
             if let Some((parent, _)) = deck.name.rsplit_once("::")
-                && let Some(id) = decks
-                    .iter()
-                    .find(|candidate| candidate.name == parent)
-                    .map(|candidate| candidate.id)
+                && let Some(id) = lookup.by_name.get(parent).copied()
             {
                 let _ = parents.insert(deck.id, id);
             }
         }
-        let mut remaining = HashMap::new();
+        let mut children: HashMap<Id, Vec<Id>> = HashMap::new();
+        for deck in lookup.decks {
+            if let Some(parent) = parents.get(&deck.id) {
+                children.entry(*parent).or_default().push(deck.id);
+            }
+        }
+        let mut remaining = HashMap::with_capacity(active.len());
         for id in active {
-            let Some(deck) = decks.iter().find(|deck| deck.id == *id) else {
+            let Some(deck) = lookup.by_id.get(id) else {
                 continue;
             };
-            let preset = presets
-                .iter()
-                .find(|preset| preset.id == deck.preset_id)
-                .cloned()
-                .unwrap_or_default();
+            let preset = lookup.presets.get(&deck.preset_id).copied();
+            let new_per_day = preset.map_or_else(
+                || DeckPreset::default().new_per_day,
+                |entry| entry.new_per_day,
+            );
+            let reviews_per_day = preset.map_or_else(
+                || DeckPreset::default().reviews_per_day,
+                |entry| entry.reviews_per_day,
+            );
             let new_day = current_limit(&deck.overrides.new_today, today)
                 .unwrap_or_else(|| {
-                    deck.overrides.new_limit.unwrap_or(preset.new_per_day)
+                    deck.overrides.new_limit.unwrap_or(new_per_day)
                 });
             let review_day = current_limit(&deck.overrides.review_today, today)
                 .unwrap_or_else(|| {
-                    deck.overrides
-                        .review_limit
-                        .unwrap_or(preset.reviews_per_day)
+                    deck.overrides.review_limit.unwrap_or(reviews_per_day)
                 });
             let studied_today = deck.common.last_day_studied == today;
             let new_done = if studied_today {
@@ -137,6 +143,7 @@ impl Limits {
         Self {
             remaining,
             parents,
+            children,
             cap_new_to_review: !new_cards_ignore_review_limit,
         }
     }
@@ -156,7 +163,16 @@ impl Limits {
         false
     }
 
-    fn decrement(&mut self, deck_id: Id, kind: LimitKind) {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "limit decrements report every ancestor that changed"
+    )]
+    fn decrement(
+        &mut self,
+        deck_id: Id,
+        kind: LimitKind,
+        mut changed: impl FnMut(Id),
+    ) {
         let mut current = Some(deck_id);
         while let Some(id) = current {
             if let Some(entry) = self.remaining.get_mut(&id) {
@@ -165,6 +181,7 @@ impl Limits {
                 if kind == LimitKind::Review && self.cap_new_to_review {
                     entry.new = entry.new.min(after);
                 }
+                changed(id);
             }
             current = self.parents.get(&id).copied();
         }
@@ -194,19 +211,16 @@ struct BuryRule {
 }
 
 impl BuryRule {
-    fn of(deck_id: Id, by_deck: &HashMap<Id, DeckPreset>) -> Self {
-        by_deck.get(&deck_id).map_or_else(
-            || Self {
-                new: false,
-                review: false,
-                interday: false,
-            },
-            |preset| Self {
-                new: preset.bury_new,
-                review: preset.bury_reviews,
-                interday: preset.bury_interday_learning,
-            },
-        )
+    const fn from_preset(preset: &DeckPreset) -> Self {
+        Self {
+            new: preset.bury_new,
+            review: preset.bury_reviews,
+            interday: preset.bury_interday_learning,
+        }
+    }
+
+    fn of(deck_id: Id, by_deck: &HashMap<Id, Self>) -> Self {
+        by_deck.get(&deck_id).copied().unwrap_or_default()
     }
 
     const fn merge(&mut self, other: Self) {
@@ -226,12 +240,50 @@ impl BuryRule {
     }
 }
 
+struct DeckLookup<'a> {
+    decks: &'a [EffectiveDeck],
+    by_id: HashMap<Id, &'a EffectiveDeck>,
+    by_name: HashMap<&'a str, Id>,
+    presets: HashMap<Id, &'a DeckPreset>,
+    bury_rules: HashMap<Id, BuryRule>,
+}
+
+impl<'a> DeckLookup<'a> {
+    fn new(decks: &'a [EffectiveDeck], presets: &'a [DeckPreset]) -> Self {
+        let mut by_id = HashMap::with_capacity(decks.len());
+        let mut by_name = HashMap::with_capacity(decks.len());
+        for deck in decks {
+            let _ = by_id.entry(deck.id).or_insert(deck);
+            let _ = by_name.entry(deck.name.as_str()).or_insert(deck.id);
+        }
+        let mut preset_by_id = HashMap::with_capacity(presets.len());
+        for preset in presets {
+            let _ = preset_by_id.entry(preset.id).or_insert(preset);
+        }
+        let bury_rules = decks
+            .iter()
+            .filter_map(|deck| {
+                preset_by_id
+                    .get(&deck.preset_id)
+                    .map(|preset| (deck.id, BuryRule::from_preset(preset)))
+            })
+            .collect();
+        Self {
+            decks,
+            by_id,
+            by_name,
+            presets: preset_by_id,
+            bury_rules,
+        }
+    }
+}
+
 struct Gather<'a> {
     conn: &'a Connection,
     filter: String,
     params: Vec<SqlValue>,
     limits: Limits,
-    presets: HashMap<Id, DeckPreset>,
+    bury_rules: HashMap<Id, BuryRule>,
     seen_notes: HashMap<Id, BuryRule>,
     intraday: Vec<Card>,
     day_learning: Vec<Card>,
@@ -246,13 +298,77 @@ impl Gather<'_> {
         self.root.is_some_and(|id| self.limits.reached(id, kind))
     }
 
-    fn note_seen(&mut self, card: &Card) {
-        let rule = BuryRule::of(
-            home_deck(card.deck_id, card.original_deck_id),
-            &self.presets,
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a branch probe needs its queue, due day and limit kind"
+    )]
+    fn pending_decks(
+        &self,
+        queue: i64,
+        today: i64,
+        kind: LimitKind,
+    ) -> Result<HashSet<Id>, StoreError> {
+        let sql = format!(
+            "SELECT DISTINCT c.did FROM cards c WHERE c.queue = ? \
+             AND c.due <= ? AND {}",
+            self.filter
         );
-        let entry = self.seen_notes.entry(card.note_id).or_insert(rule);
+        let mut parameters =
+            vec![SqlValue::Integer(queue), SqlValue::Integer(today)];
+        parameters.extend(self.params.iter().cloned());
+        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let rows = statement
+            .query_map(params_from_iter(parameters), |row| row.get::<_, Id>(0))
+            .map_err(backend)?;
+        let mut with_cards = HashSet::new();
+        for row in rows {
+            let _ = with_cards.insert(row.map_err(backend)?);
+        }
+        Ok(self
+            .deck_order
+            .iter()
+            .copied()
+            .filter(|id| {
+                with_cards.contains(id) && !self.limits.reached(*id, kind)
+            })
+            .collect())
+    }
+
+    fn note_home_seen(&mut self, note_id: Id, home_deck: Id) {
+        let rule = BuryRule::of(home_deck, &self.bury_rules);
+        let entry = self.seen_notes.entry(note_id).or_insert(rule);
         entry.merge(rule);
+    }
+
+    fn note_seen(&mut self, card: &Card) {
+        self.note_home_seen(
+            card.note_id,
+            home_deck(card.deck_id, card.original_deck_id),
+        );
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "pending pruning needs the branch set, changed ids and limit kind"
+    )]
+    fn prune_pending(
+        &self,
+        pending: &mut HashSet<Id>,
+        changed: &[Id],
+        kind: LimitKind,
+    ) {
+        for id in changed {
+            if !self.limits.reached(*id, kind) {
+                continue;
+            }
+            let mut stack = vec![*id];
+            while let Some(id) = stack.pop() {
+                let _ = pending.remove(&id);
+                if let Some(children) = self.limits.children.get(&id) {
+                    stack.extend(children.iter().copied());
+                }
+            }
+        }
     }
 
     #[expect(
@@ -265,21 +381,51 @@ impl Gather<'_> {
         !previous.is_some_and(|rule| rule.buries(kind, interday))
     }
 
-    fn gather_intraday(&mut self, cutoff: i64) -> Result<(), StoreError> {
-        let sql = format!(
-            "{CARD_COLUMNS}WHERE c.queue = 1 AND c.due <= ? AND {} ORDER BY (c.reps = 0), c.due, c.id",
+    fn gather_intraday(
+        &mut self,
+        cutoff: i64,
+        limit: usize,
+    ) -> Result<(), StoreError> {
+        let source = format!(
+            "FROM cards c WHERE c.queue = 1 AND c.due <= ? AND {}",
             self.filter
+        );
+        let order = "ORDER BY (c.reps = 0), c.due, c.id";
+        let cheap_sql = format!("SELECT c.nid, c.did, c.odid {source} {order}");
+        let mut parameters = vec![SqlValue::Integer(cutoff)];
+        parameters.extend(self.params.iter().cloned());
+        let mut statement = self.conn.prepare(&cheap_sql).map_err(backend)?;
+        let rows = statement
+            .query_map(params_from_iter(parameters.clone()), |row| {
+                Ok((
+                    row.get::<_, Id>(0)?,
+                    row.get::<_, Id>(1)?,
+                    row.get::<_, Id>(2)?,
+                ))
+            })
+            .map_err(backend)?;
+        for row in rows {
+            let (note_id, deck_id, original_deck_id) = row.map_err(backend)?;
+            let home = home_deck(deck_id, original_deck_id);
+            self.note_home_seen(note_id, home);
+        }
+        drop(statement);
+
+        let full_sql = format!(
+            "SELECT c.id, c.nid, c.did, c.ord, c.mod, c.usn, c.type, c.queue, c.due, c.ivl, \
+             c.factor, c.reps, c.lapses, c.left, c.odue, c.odid, c.flags, c.data \
+             {source} {order} LIMIT ?"
         );
         let mut parameters = vec![SqlValue::Integer(cutoff)];
         parameters.extend(self.params.iter().cloned());
-        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        parameters
+            .push(SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
+        let mut statement = self.conn.prepare(&full_sql).map_err(backend)?;
         let rows = statement
             .query_map(params_from_iter(parameters), card_from_row)
             .map_err(backend)?;
         for row in rows {
-            let card = row.map_err(backend)?;
-            self.note_seen(&card);
-            self.intraday.push(card);
+            self.intraday.push(row.map_err(backend)?);
         }
         Ok(())
     }
@@ -298,6 +444,11 @@ impl Gather<'_> {
         if self.root_reached(LimitKind::Review) {
             return Ok(());
         }
+        let mut pending =
+            self.pending_decks(queue, today, LimitKind::Review)?;
+        if pending.is_empty() {
+            return Ok(());
+        }
         let sql = format!(
             "{CARD_COLUMNS}WHERE c.queue = ? AND c.due <= ? AND {} ORDER BY {}",
             self.filter, order
@@ -309,6 +460,7 @@ impl Gather<'_> {
         let rows = statement
             .query_map(params_from_iter(parameters), card_from_row)
             .map_err(backend)?;
+        let mut changed = Vec::new();
         for row in rows {
             let card = row.map_err(backend)?;
             if self.limits.reached(card.deck_id, LimitKind::Review)
@@ -316,13 +468,21 @@ impl Gather<'_> {
             {
                 continue;
             }
-            self.limits.decrement(card.deck_id, LimitKind::Review);
+            changed.clear();
+            self.limits
+                .decrement(card.deck_id, LimitKind::Review, |id| {
+                    changed.push(id);
+                });
             let target = if queue == 3 {
                 &mut self.day_learning
             } else {
                 &mut self.review
             };
             target.push(card);
+            self.prune_pending(&mut pending, &changed, LimitKind::Review);
+            if pending.is_empty() {
+                break;
+            }
             if self.root_reached(LimitKind::Review) {
                 break;
             }
@@ -343,11 +503,18 @@ impl Gather<'_> {
         if self.root_reached(LimitKind::New) {
             return Ok(());
         }
+        let mut pending = self.pending_decks(0, i64::MAX, LimitKind::New)?;
+        if pending.is_empty() {
+            return Ok(());
+        }
         let salt = today.wrapping_mul(2_654_435_761);
         let by_deck = matches!(priority, 0 | 5);
         if by_deck {
             let decks = self.deck_order.clone();
             for deck_id in decks {
+                if pending.is_empty() {
+                    break;
+                }
                 if self.root_reached(LimitKind::New) {
                     break;
                 }
@@ -356,7 +523,7 @@ impl Gather<'_> {
                 } else {
                     String::from("c.due, c.ord")
                 };
-                self.gather_new_deck(deck_id, &order)?;
+                self.gather_new_deck(deck_id, &order, &mut pending)?;
             }
         } else {
             let order = match priority {
@@ -365,7 +532,7 @@ impl Gather<'_> {
                 4 => format!("fnvhash(c.id, {salt})"),
                 _ => String::from("c.due, c.ord"),
             };
-            self.gather_new_deck(0, &order)?;
+            self.gather_new_deck(0, &order, &mut pending)?;
         }
         match sort_order {
             0 => self.new.sort_by_key(|card| card.ordinal),
@@ -383,11 +550,22 @@ impl Gather<'_> {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "new-card gathering needs its deck, order and pending branches"
+    )]
     fn gather_new_deck(
         &mut self,
         deck_id: Id,
         order: &str,
+        pending: &mut HashSet<Id>,
     ) -> Result<(), StoreError> {
+        if pending.is_empty()
+            || (deck_id != 0 && self.limits.reached(deck_id, LimitKind::New))
+            || self.root_reached(LimitKind::New)
+        {
+            return Ok(());
+        }
         let filter = if deck_id == 0 {
             self.filter.clone()
         } else {
@@ -404,6 +582,7 @@ impl Gather<'_> {
         let rows = statement
             .query_map(params_from_iter(parameters), card_from_row)
             .map_err(backend)?;
+        let mut changed = Vec::new();
         for row in rows {
             let card = row.map_err(backend)?;
             if self.limits.reached(card.deck_id, LimitKind::New)
@@ -411,9 +590,17 @@ impl Gather<'_> {
             {
                 continue;
             }
-            self.limits.decrement(card.deck_id, LimitKind::New);
+            changed.clear();
+            self.limits.decrement(card.deck_id, LimitKind::New, |id| {
+                changed.push(id);
+            });
             self.new.push(card);
-            if self.root_reached(LimitKind::New) {
+            self.prune_pending(&mut *pending, &changed, LimitKind::New);
+            if pending.is_empty()
+                || (deck_id != 0
+                    && self.limits.reached(deck_id, LimitKind::New))
+                || self.root_reached(LimitKind::New)
+            {
                 break;
             }
         }
@@ -465,10 +652,13 @@ fn intersperse(one: Vec<Card>, two: Vec<Card>) -> Vec<Card> {
     let ratio =
         (one_len.saturating_add(1)) as f32 / (two_len.saturating_add(1)) as f32;
     let mut result = Vec::with_capacity(one_len.saturating_add(two_len));
+    let mut one_iter = one.into_iter().peekable();
+    let mut two_iter = two.into_iter().peekable();
     let mut one_idx = 0_usize;
     let mut two_idx = 0_usize;
-    while one_idx < one_len || two_idx < two_len {
-        let take_two = if one_idx < one_len && two_idx < two_len {
+    while one_iter.peek().is_some() || two_iter.peek().is_some() {
+        let take_two = if one_iter.peek().is_some() && two_iter.peek().is_some()
+        {
             #[expect(
                 clippy::cast_precision_loss,
                 reason = "Anki's queue mixer uses f32 ratios"
@@ -481,13 +671,15 @@ fn intersperse(one: Vec<Card>, two: Vec<Card>) -> Vec<Card> {
             let limit = (one_idx.saturating_add(1)) as f32;
             position < limit
         } else {
-            two_idx < two_len
+            two_iter.peek().is_some()
         };
-        if take_two && let Some(card) = two.get(two_idx) {
-            result.push(card.clone());
-            two_idx = two_idx.saturating_add(1);
-        } else if let Some(card) = one.get(one_idx) {
-            result.push(card.clone());
+        if take_two {
+            if let Some(card) = two_iter.next() {
+                result.push(card);
+                two_idx = two_idx.saturating_add(1);
+            }
+        } else if let Some(card) = one_iter.next() {
+            result.push(card);
             one_idx = one_idx.saturating_add(1);
         }
     }
@@ -732,29 +924,17 @@ fn unbury_if_day_rolled_over(
     if last >= i64::from(today) && last <= i64::from(today.saturating_add(7)) {
         return Ok(());
     }
-    let mut statement = transaction
-        .prepare("SELECT id, type, due FROM cards WHERE queue IN (-2, -3)")
+    transaction
+        .execute(
+            "UPDATE cards SET queue = CASE \
+             WHEN type = 2 THEN 2 \
+             WHEN type IN (1, 3) AND due > ?1 THEN 1 \
+             WHEN type IN (1, 3) THEN 3 \
+             ELSE 0 END \
+             WHERE queue IN (-2, -3)",
+            [UNIX_DUE_THRESHOLD],
+        )
         .map_err(backend)?;
-    let rows = statement
-        .query_map([], |row| {
-            let card_type: i64 = row.get(1)?;
-            Ok((row.get::<_, Id>(0)?, card_type, row.get::<_, i64>(2)?))
-        })
-        .map_err(backend)?;
-    let mut restored = Vec::new();
-    for row in rows {
-        let (id, card_type, due) = row.map_err(backend)?;
-        restored.push((id, restore_queue(CardType::from_code(card_type), due)));
-    }
-    drop(statement);
-    for (id, queue) in restored {
-        transaction
-            .execute(
-                "UPDATE cards SET queue = ?1 WHERE id = ?2",
-                params![queue, id],
-            )
-            .map_err(backend)?;
-    }
     set_config_number(&transaction, "lastUnburied", i64::from(today))?;
     transaction.commit().map_err(backend)
 }
@@ -788,6 +968,7 @@ pub fn gather_due_cards(
     if deck_id.is_some() && root.is_none() {
         return Ok(Vec::new());
     }
+    let lookup = DeckLookup::new(decks, presets);
     let candidates: Vec<Id> = root.map_or_else(
         || decks.iter().map(|deck| deck.id).collect(),
         |selected| {
@@ -803,16 +984,9 @@ pub fn gather_due_cards(
     );
     let mut limit_ids = candidates.clone();
     if all_parent_limits && let Some(selected) = root {
-        for (index, _) in selected.name.char_indices() {
-            if selected
-                .name
-                .get(index..)
-                .is_some_and(|tail| tail.starts_with("::"))
-                && let Some(parent) = decks
-                    .iter()
-                    .find(|deck| deck.name == selected.name[..index])
-            {
-                limit_ids.push(parent.id);
+        for (index, _) in selected.name.match_indices("::") {
+            if let Some(parent) = lookup.by_name.get(&selected.name[..index]) {
+                limit_ids.push(*parent);
             }
         }
     }
@@ -829,42 +1003,26 @@ pub fn gather_due_cards(
     let params: Vec<SqlValue> =
         candidates.iter().map(|id| SqlValue::Integer(*id)).collect();
     let limits = Limits::build(
-        decks,
-        presets,
+        &lookup,
         &limit_ids,
         timing.days_elapsed,
         new_ignores_review,
     );
-    let by_deck: HashMap<Id, DeckPreset> = decks
+    let candidate_set: HashSet<Id> = candidates.iter().copied().collect();
+    let mut keyed: Vec<(Vec<&str>, Id)> = decks
         .iter()
-        .filter_map(|deck| {
-            presets
-                .iter()
-                .find(|preset| preset.id == deck.preset_id)
-                .cloned()
-                .map(|preset| (deck.id, preset))
-        })
+        .filter(|deck| candidate_set.contains(&deck.id))
+        .map(|deck| (deck.name.split("::").collect(), deck.id))
         .collect();
-    let mut keyed: Vec<(String, Id)> = decks
-        .iter()
-        .filter(|deck| candidates.contains(&deck.id))
-        .map(|deck| (deck.name.clone(), deck.id))
-        .collect();
-    keyed.sort_by(|left, right| {
-        left.0
-            .split("::")
-            .collect::<Vec<_>>()
-            .cmp(&right.0.split("::").collect::<Vec<_>>())
-    });
+    keyed.sort_by(|left, right| left.0.cmp(&right.0));
     let deck_order: Vec<Id> = keyed.into_iter().map(|(_, id)| id).collect();
-
     let rank_sql = deck_rank_sql(&deck_order);
     let mut gather = Gather {
         conn,
         filter,
         params,
         limits,
-        presets: by_deck,
+        bury_rules: lookup.bury_rules,
         seen_notes: HashMap::new(),
         intraday: Vec::new(),
         day_learning: Vec::new(),
@@ -873,12 +1031,11 @@ pub fn gather_due_cards(
         deck_order,
         root: root.map(|deck| deck.id),
     };
-    gather.gather_intraday(now_secs.saturating_add(learn_ahead))?;
+    gather.gather_intraday(now_secs.saturating_add(learn_ahead), limit)?;
     let sort_root =
         root.or_else(|| decks.iter().find(|deck| deck.id == DEFAULT_DECK_ID));
-    let root_preset = sort_root.and_then(|deck| {
-        presets.iter().find(|preset| preset.id == deck.preset_id)
-    });
+    let root_preset =
+        sort_root.and_then(|deck| lookup.presets.get(&deck.preset_id).copied());
     let review_order = root_preset.map_or(0, |preset| preset.review_order);
     let order = review_order_sql(review_order, today, &rank_sql);
     gather.gather_due(3, LimitKind::Review, &order, today)?;
@@ -918,9 +1075,27 @@ pub fn new_card_position(next: i64, offset: i64, random: bool) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        unsafe_code,
+        reason = "SQLite's progress callback is not exposed without a feature flag"
+    )]
     use super::intersperse;
     use super::random_position;
+    use super::{DeckLookup, Limits, gather_due_cards};
+    use crate::Collection;
     use ranki_model::Card;
+    use ranki_model::Store as _;
+    use rusqlite::Connection;
+    use rusqlite::ffi;
+    use rusqlite::params;
+    use std::ffi::c_int;
+    use std::ffi::c_void;
+    use std::ptr::null_mut;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+    use std::time::SystemTime;
+    use std::time::UNIX_EPOCH;
 
     #[test]
     fn random_positions_match_anki() {
@@ -956,5 +1131,250 @@ mod tests {
         let ids: Vec<_> =
             intersperse(one, two).iter().map(|card| card.id).collect();
         assert_eq!(ids, [0, 10, 1, 11, 2, 12]);
+    }
+
+    #[test]
+    fn intraday_siblings_past_fetched_rows_still_bury_new_cards() {
+        use super::{DeckLookup, Gather, Limits};
+        use std::collections::HashMap;
+
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("collection.anki2");
+        let store = Collection::create(&path).expect("create");
+        let mut preset = store.presets().expect("presets").remove(0);
+        preset.bury_new = true;
+        store.write_preset(&preset).expect("bury new");
+        let now = test_now();
+        {
+            let conn = Connection::open(&path).expect("write connection");
+            for index in 0..5 {
+                conn.execute(
+                    INSERT_CARD_SQL,
+                    params![100 + index, 100 + index, 1, 1, 1, now - 5 + index],
+                )
+                .expect("fill intraday queue");
+            }
+            conn.execute(INSERT_CARD_SQL, params![200, 999, 1, 1, 1, now + 10])
+                .expect("late intraday sibling");
+            conn.execute(INSERT_CARD_SQL, params![201, 999, 1, 0, 0, 0])
+                .expect("new sibling");
+        }
+        let (decks, presets) = store.queue_options().expect("queue options");
+        let lookup = DeckLookup::new(&decks, &presets);
+        let limits = Limits::build(&lookup, &[1], 0, false);
+        let mut gather = Gather {
+            conn: &store.conn,
+            filter: String::from("1 = 1"),
+            params: Vec::new(),
+            limits,
+            bury_rules: lookup.bury_rules,
+            seen_notes: HashMap::new(),
+            intraday: Vec::new(),
+            day_learning: Vec::new(),
+            review: Vec::new(),
+            new: Vec::new(),
+            deck_order: vec![1],
+            root: None,
+        };
+        gather
+            .gather_intraday(now.saturating_add(1_200), 2)
+            .expect("intraday");
+        assert_eq!(gather.intraday.len(), 2, "only two full rows fetched");
+        gather.gather_new(0, 0, 0).expect("new");
+        assert!(
+            gather.new.is_empty(),
+            "the unseen intraday sibling still buries its new card"
+        );
+    }
+
+    #[test]
+    fn many_nested_decks_gather_the_late_deck() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).expect("create");
+        store.create_deck("Root").expect("root deck");
+        let mut last = 0;
+        for index in 0..1_000 {
+            last = store
+                .create_deck(&format!("Root::Deck {index:04}"))
+                .expect("child deck")
+                .id;
+        }
+        {
+            let conn = Connection::open(&path).expect("write connection");
+            insert_queue_card(&conn, 500, 500, last, 2, 0);
+        }
+        let now = test_now();
+        let ids: Vec<_> = store
+            .due_cards(None, 20, now)
+            .expect("due")
+            .into_iter()
+            .map(|card| card.id)
+            .collect();
+        assert_eq!(ids, [500]);
+    }
+    #[test]
+    fn missing_presets_keep_default_daily_limits() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("collection.anki2");
+        let store = Collection::create(&path).expect("create");
+        let (mut decks, presets) =
+            store.queue_options().expect("queue options");
+        if let Some(deck) = decks.first_mut() {
+            deck.preset_id = 999;
+        }
+        let lookup = DeckLookup::new(&decks, &presets);
+        let limits = Limits::build(&lookup, &[1], 0, false);
+
+        assert!(
+            limits
+                .remaining
+                .get(&1)
+                .is_some_and(|entry| { entry.new > 0 && entry.review > 0 })
+        );
+    }
+
+    const EXHAUSTED_STEP_LIMIT: usize = 20_000;
+
+    const INSERT_CARD_SQL: &str = "INSERT INTO cards \
+         (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, \
+         odue, odid, flags, data) VALUES (?1, ?2, ?3, 0, 0, 0, ?4, ?5, ?6, 1, 2500, 0, 0, 0, 0, \
+         0, 0, '')";
+
+    fn test_now() -> i64 {
+        let elapsed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_secs();
+        i64::try_from(elapsed).expect("timestamp")
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the fixture inserts one complete card row"
+    )]
+    fn insert_queue_card(
+        conn: &Connection,
+        id: i64,
+        note_id: i64,
+        deck_id: i64,
+        queue: i64,
+        due: i64,
+    ) {
+        let card_type = if queue == 2 { 2 } else { 0 };
+        conn.execute(
+            INSERT_CARD_SQL,
+            params![id, note_id, deck_id, card_type, queue, due],
+        )
+        .expect("insert card");
+    }
+
+    unsafe extern "C" fn count_step(context: *mut c_void) -> c_int {
+        // SAFETY: `context` points at the `AtomicUsize` kept alive by the caller.
+        let steps = unsafe { &*context.cast::<AtomicUsize>() };
+        let _ = steps.fetch_add(1, Ordering::Relaxed);
+        0
+    }
+
+    fn gather_all_decks(
+        store: &mut Collection,
+        now: i64,
+    ) -> (Vec<Card>, usize) {
+        let (decks, presets) = store.queue_options().expect("queue options");
+        let timing = store.timing(now).expect("timing");
+        let real_today = timing.days_elapsed;
+        let steps = Arc::new(AtomicUsize::new(0));
+        // SAFETY: `handle` belongs to the live connection and is used only here.
+        let handle = unsafe { store.conn.handle() };
+        let context = Arc::as_ptr(&steps).cast_mut().cast::<c_void>();
+        // SAFETY: `count_step` reads `context` only while `steps` is alive, and the
+        // handler is cleared before this function returns.
+        unsafe {
+            ffi::sqlite3_progress_handler(handle, 1, Some(count_step), context);
+        }
+        let result = gather_due_cards(
+            &store.conn,
+            None,
+            20,
+            now,
+            timing,
+            real_today,
+            &decks,
+            &presets,
+        );
+        // SAFETY: the connection handle is still live and owned by `store`.
+        unsafe {
+            ffi::sqlite3_progress_handler(handle, 1, None, null_mut());
+        }
+        (result.expect("gather"), steps.load(Ordering::Relaxed))
+    }
+
+    #[test]
+    fn new_gather_stops_when_every_deck_limit_is_spent() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).expect("create");
+        let first = store.create_deck("First").expect("first deck");
+        let second = store.create_deck("Second").expect("second deck");
+        let mut preset = store.presets().expect("presets").remove(0);
+        preset.new_per_day = 2;
+        store.write_preset(&preset).expect("write preset");
+        {
+            let conn = Connection::open(&path).expect("write connection");
+            for id in 10..2_010 {
+                insert_queue_card(&conn, id, id, first.id, 0, id);
+            }
+            for id in 10_000..12_000 {
+                insert_queue_card(&conn, id, id, second.id, 0, id);
+            }
+        }
+
+        let now = test_now();
+        let (cards, steps) = gather_all_decks(&mut store, now);
+        let ids: Vec<_> = cards.iter().map(|card| card.id).collect();
+        assert_eq!(ids, [10, 11, 10_000, 10_001]);
+        assert!(steps < EXHAUSTED_STEP_LIMIT, "gather used {steps} VM steps");
+    }
+
+    #[test]
+    fn review_gather_keeps_each_deck_budget_when_exhausted() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).expect("create");
+        let first = store.create_deck("First").expect("first deck");
+        let second = store.create_deck("Second").expect("second deck");
+        let third = store.create_deck("Third").expect("third deck");
+        let mut preset = store.presets().expect("presets").remove(0);
+        preset.reviews_per_day = 2;
+        store.write_preset(&preset).expect("write preset");
+        {
+            let conn = Connection::open(&path).expect("write connection");
+            for (index, deck) in
+                [first.id, second.id, third.id].into_iter().enumerate()
+            {
+                let offset = i64::try_from(index).expect("offset");
+                for id in 1_000..2_000 {
+                    insert_queue_card(
+                        &conn,
+                        (offset + 1) * 10_000 + id,
+                        id + offset * 1_000,
+                        deck,
+                        2,
+                        0,
+                    );
+                }
+            }
+        }
+
+        let now = test_now();
+        let (cards, _steps) = gather_all_decks(&mut store, now);
+        assert_eq!(cards.len(), 6);
+        for deck in [first.id, second.id, third.id] {
+            assert_eq!(
+                cards.iter().filter(|card| card.deck_id == deck).count(),
+                2,
+                "each deck keeps its review budget"
+            );
+        }
     }
 }

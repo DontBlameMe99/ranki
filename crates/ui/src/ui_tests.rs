@@ -3,22 +3,28 @@
 
 use std::{
     collections::HashSet,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use ranki_model::{
-    CardQueue, CardType, Id, NewNote, Rating, Settings, StockModelKind, Store,
+    BrowseCard, Card, CardQueue, CardType, CardWithNote, Deck, DeckStats,
+    DeckSteps, DeckTotals, Id, NewNote, Note, NoteModel, Rating,
+    ReviewDecision, Settings, StockModelKind, Store, StoreError, Timing,
 };
 use rune::{Color, ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::{
     Options, SettingsSaver, ThemeChoice, add_card,
     app::{
-        self, Confirmation, Launch, State, UiAction, View, dispatch,
+        self, Confirmation, Launch, State, ToastKind, UiAction, View, dispatch,
         display_answer_key,
     },
-    browse, decks,
+    browse::{self, QueryResult},
+    decks, nav,
     review::{self, Phase},
     theme,
 };
@@ -35,7 +41,194 @@ struct Fixture {
     cards: Vec<Id>,
 }
 
-fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
+type Seed = (tempfile::TempDir, ranki_storage::Collection, Id, Vec<Id>);
+
+#[derive(Clone, Default)]
+struct DeckCalls {
+    totals: Arc<AtomicUsize>,
+    forecast: Arc<AtomicUsize>,
+    browse: Arc<AtomicUsize>,
+    fail_rows: Arc<AtomicBool>,
+}
+
+impl DeckCalls {
+    fn totals(&self) -> usize {
+        self.totals.load(Ordering::SeqCst)
+    }
+
+    fn forecast(&self) -> usize {
+        self.forecast.load(Ordering::SeqCst)
+    }
+    fn browse_queries(&self) -> usize {
+        self.browse.load(Ordering::SeqCst)
+    }
+}
+
+#[derive(Clone, Default)]
+struct SessionCalls {
+    begin_count: Arc<AtomicUsize>,
+    end_count: Arc<AtomicUsize>,
+    fail_begin: Arc<AtomicBool>,
+}
+
+impl SessionCalls {
+    fn begins(&self) -> usize {
+        self.begin_count.load(Ordering::SeqCst)
+    }
+
+    fn ends(&self) -> usize {
+        self.end_count.load(Ordering::SeqCst)
+    }
+}
+
+struct CountingStore {
+    inner: ranki_storage::Collection,
+    calls: DeckCalls,
+    sessions: SessionCalls,
+    fail_rows: Arc<AtomicBool>,
+}
+
+impl Store for CountingStore {
+    fn begin_session(&self) -> Result<(), StoreError> {
+        self.sessions.begin_count.fetch_add(1, Ordering::SeqCst);
+        if self.sessions.fail_begin.load(Ordering::SeqCst) {
+            return Err(StoreError::Backend("session unavailable".to_owned()));
+        }
+        self.inner.begin_session()
+    }
+
+    fn end_session(&self) {
+        self.sessions.end_count.fetch_add(1, Ordering::SeqCst);
+        self.inner.end_session();
+    }
+
+    fn decks(&self) -> Result<Vec<Deck>, StoreError> {
+        self.inner.decks()
+    }
+
+    fn create_deck(&mut self, name: &str) -> Result<Deck, StoreError> {
+        self.inner.create_deck(name)
+    }
+
+    fn find_cards(&self, query: &str) -> Result<Vec<Id>, StoreError> {
+        self.inner.find_cards(query)
+    }
+
+    fn browse_cards(&self, query: &str) -> Result<Vec<BrowseCard>, StoreError> {
+        self.calls.browse.fetch_add(1, Ordering::SeqCst);
+        self.inner.browse_cards(query)
+    }
+
+    fn models(&self) -> Result<Vec<NoteModel>, StoreError> {
+        self.inner.models()
+    }
+
+    fn due_cards(
+        &self,
+        deck_id: Option<Id>,
+        limit: usize,
+        now_secs: i64,
+    ) -> Result<Vec<Card>, StoreError> {
+        self.inner.due_cards(deck_id, limit, now_secs)
+    }
+
+    fn learn_ahead_secs(&self) -> Result<i64, StoreError> {
+        self.inner.learn_ahead_secs()
+    }
+
+    fn deck_steps(&self, deck_id: Id) -> Result<DeckSteps, StoreError> {
+        self.inner.deck_steps(deck_id)
+    }
+
+    fn max_taken_secs(&self, deck_id: Id) -> Result<u32, StoreError> {
+        self.inner.max_taken_secs(deck_id)
+    }
+
+    fn last_review_secs(&self, card_id: Id) -> Result<Option<i64>, StoreError> {
+        self.inner.last_review_secs(card_id)
+    }
+
+    fn undo_review(
+        &mut self,
+        before: &Card,
+        revlog_id: Id,
+    ) -> Result<bool, StoreError> {
+        self.inner.undo_review(before, revlog_id)
+    }
+
+    fn card(&self, id: Id) -> Result<Option<Card>, StoreError> {
+        self.inner.card(id)
+    }
+
+    fn note(&self, id: Id) -> Result<Option<Note>, StoreError> {
+        self.inner.note(id)
+    }
+
+    fn cards_with_notes(
+        &self,
+        ids: &[Id],
+    ) -> Result<Vec<CardWithNote>, StoreError> {
+        if self.fail_rows.load(Ordering::SeqCst) {
+            return Err(StoreError::Backend(String::from("rows unreadable")));
+        }
+        self.inner.cards_with_notes(ids)
+    }
+
+    fn add_note(&mut self, note: &NewNote) -> Result<Vec<Id>, StoreError> {
+        self.inner.add_note(note)
+    }
+
+    fn update_note(
+        &mut self,
+        note: &Note,
+        deck_id: Id,
+    ) -> Result<(), StoreError> {
+        self.inner.update_note(note, deck_id)
+    }
+
+    fn apply_review(
+        &mut self,
+        decision: &ReviewDecision,
+    ) -> Result<Id, StoreError> {
+        self.inner.apply_review(decision)
+    }
+
+    fn stats(
+        &self,
+        deck_id: Option<Id>,
+        now_secs: i64,
+    ) -> Result<DeckStats, StoreError> {
+        self.inner.stats(deck_id, now_secs)
+    }
+
+    fn deck_stats(&self, now_secs: i64) -> Result<DeckTotals, StoreError> {
+        self.calls.totals.fetch_add(1, Ordering::SeqCst);
+        self.inner.deck_stats(now_secs)
+    }
+
+    fn due_forecast(
+        &self,
+        days: usize,
+        now_secs: i64,
+    ) -> Result<Vec<usize>, StoreError> {
+        self.calls.forecast.fetch_add(1, Ordering::SeqCst);
+        self.inner.due_forecast(days, now_secs)
+    }
+
+    fn collection_modified(&self) -> Result<i64, StoreError> {
+        self.inner.collection_modified()
+    }
+
+    fn collection_created(&self) -> Result<i64, StoreError> {
+        self.inner.collection_created()
+    }
+
+    fn timing(&self, now_secs: i64) -> Result<Timing, StoreError> {
+        self.inner.timing(now_secs)
+    }
+}
+
+fn create_collection(count: usize) -> Result<Seed, String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let path = dir.path().join("collection.anki2");
     let mut store = ranki_storage::Collection::create(&path)
@@ -59,9 +252,16 @@ fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
         };
         cards.extend(store.add_note(&note).map_err(|error| error.to_string())?);
     }
+    Ok((dir, store, deck.id, cards))
+}
+
+fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
+    let (dir, store, deck, cards) = create_collection(count)?;
+    let mut options = Options::default();
+    options.paths.collection = dir.path().join("collection.anki2");
     let state = State::launch(Launch {
         store: Box::new(store),
-        options: Options::default(),
+        options,
         save_settings,
         sync_at_startup: false,
         startup_sync_result: Arc::new(Mutex::new(None)),
@@ -70,7 +270,7 @@ fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
     Ok(Fixture {
         dir,
         rt,
-        deck: deck.id,
+        deck,
         cards,
     })
 }
@@ -85,6 +285,39 @@ fn runtime_at(state: State, viewport: (f32, f32)) -> Rt {
     rt.on_key = Some(app::on_key);
     rt.frame(0.0);
     rt
+}
+
+fn toast_view(state: &State, cx: &mut rune::Cx<State>) -> rune::El {
+    nav::toasts(state, cx)
+}
+
+/// A runtime that draws only the toast stack, so any animating frame comes
+/// from the toast itself rather than another screen.
+fn toast_runtime(
+    reduce_motion: bool,
+) -> Result<(tempfile::TempDir, Rt), String> {
+    let (dir, store, _, _) = create_collection(0)?;
+    let options = Options {
+        reduce_motion: Some(reduce_motion),
+        ..Options::default()
+    };
+    let state = State::launch(Launch {
+        store: Box::new(store),
+        options,
+        save_settings: no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+    });
+    let mut rt =
+        Runtime::new(state, toast_view, (1280.0, 800.0), Env::new(true, 1.0));
+    rt.poll = Some(app::poll);
+    rt.frame(0.0);
+    rt.update(|state, _tx| {
+        state.toast(app::ToastKind::Success, "Saved");
+    });
+    rt.frame(0.05);
+    rt.settle_all();
+    Ok((dir, rt))
 }
 
 fn no_save() -> SettingsSaver {
@@ -147,6 +380,13 @@ fn row_count(rt: &Rt, prefix: &str) -> usize {
                     .is_some_and(|key| key.starts_with(prefix))
         })
         .count()
+}
+
+fn scroll_browse_to(rt: &mut Rt, row: usize) {
+    let row_f = f32::from(u16::try_from(row).unwrap_or(u16::MAX));
+    let y = row_f * 60.0 + 80.0;
+    rt.update(|_, tx| tx.scroll_to_y("browse-table", y));
+    rt.frame(STEP);
 }
 
 const EPS: f32 = 0.01;
@@ -300,10 +540,207 @@ fn assert_color(actual: Color, expected: &str, label: &str) {
         "{label} has the wrong color"
     );
 }
+
+fn large_decks_fixture() -> Result<Fixture, String> {
+    let mut f = seed(0, no_save())?;
+    for index in 0..400 {
+        let _ =
+            f.rt.state
+                .store
+                .create_deck(&format!("Aaa {index:04}"))
+                .map_err(|error| error.to_string())?;
+    }
+    for index in 0..10 {
+        let _ =
+            f.rt.state
+                .store
+                .create_deck(&format!("000 Parent::Child {index:02}"))
+                .map_err(|error| error.to_string())?;
+    }
+    let _ =
+        f.rt.state
+            .store
+            .create_deck("Zzz Parent")
+            .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| {
+        state.reload_collection();
+        decks::refresh(state);
+    });
+    f.rt.frame(STEP);
+    Ok(f)
+}
+
 fn start_review(f: &mut Fixture) {
     let deck = f.deck;
     f.rt.update(|state, tx| review::start(state, Some(deck), tx));
     f.rt.frame(STEP);
+}
+
+fn counting_seed(
+    count: usize,
+) -> Result<(Fixture, DeckCalls, SessionCalls), String> {
+    counting_seed_with(count, false)
+}
+
+fn counting_seed_with(
+    count: usize,
+    fail_begin: bool,
+) -> Result<(Fixture, DeckCalls, SessionCalls), String> {
+    let (dir, store, deck, cards) = create_collection(count)?;
+    let calls = DeckCalls::default();
+    let sessions = SessionCalls {
+        fail_begin: Arc::new(AtomicBool::new(fail_begin)),
+        ..SessionCalls::default()
+    };
+    let state = State::launch(Launch {
+        store: Box::new(CountingStore {
+            inner: store,
+            calls: calls.clone(),
+            sessions: sessions.clone(),
+            fail_rows: Arc::clone(&calls.fail_rows),
+        }),
+        options: Options::default(),
+        save_settings: no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+    });
+    let rt = runtime(state);
+    Ok((
+        Fixture {
+            dir,
+            rt,
+            deck,
+            cards,
+        },
+        calls,
+        sessions,
+    ))
+}
+
+#[test]
+fn next_deck_uses_one_batch_query_and_matches_per_deck_stats()
+-> Result<(), String> {
+    let (mut f, calls, _sessions) = counting_seed(1)?;
+    let parent =
+        f.rt.state
+            .store
+            .create_deck("Parent")
+            .map_err(|error| error.to_string())?;
+    let child =
+        f.rt.state
+            .store
+            .create_deck("Parent::Child")
+            .map_err(|error| error.to_string())?;
+    let model_id = f.rt.state.models[0].id;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id,
+            deck_id: child.id,
+            fields: vec!["Child?".to_owned(), "Child!".to_owned()],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| state.reload_collection());
+
+    let seeded = f.deck;
+    let decks = f.rt.state.decks.clone();
+    let find = |id| {
+        decks
+            .iter()
+            .find(|deck| deck.id == id)
+            .cloned()
+            .ok_or_else(|| format!("missing deck {id}"))
+    };
+    f.rt.state.decks = vec![find(seeded)?, find(parent.id)?, find(child.id)?];
+    f.rt.state.selected = Some(seeded);
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_secs()
+        .try_into()
+        .map_err(|_| "current time does not fit in i64")?;
+    let expected = f.rt.state.decks.iter().find_map(|deck| {
+        if f.rt.state.selected == Some(deck.id) {
+            return None;
+        }
+        let counts = f.rt.state.store.stats(Some(deck.id), now).ok()?;
+        let due = counts
+            .new_cards
+            .saturating_add(counts.learning_cards)
+            .saturating_add(counts.review_cards);
+        (due > 0).then_some(deck.id)
+    });
+
+    let before = calls.totals();
+    f.rt.update(review::next_deck);
+    assert_eq!(
+        calls.totals(),
+        before + 1,
+        "next_deck should use a single batch query"
+    );
+    assert_eq!(f.rt.state.selected, expected);
+    assert_eq!(f.rt.state.selected, Some(parent.id));
+    Ok(())
+}
+#[test]
+fn grading_invalidates_deck_stats_until_decks_is_shown() -> Result<(), String> {
+    let (mut f, calls, _) = counting_seed(4)?;
+    start_review(&mut f);
+    let totals = calls.totals();
+    let forecast = calls.forecast();
+    assert!(!f.rt.state.decks_ui.stale);
+
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("3".into()), Mods::default());
+    assert_eq!(f.rt.state.review.answered, 1);
+    assert!(f.rt.state.decks_ui.stale);
+    assert_eq!(calls.totals(), totals, "grading recomputed deck stats");
+    assert_eq!(
+        calls.forecast(),
+        forecast,
+        "grading recomputed the forecast"
+    );
+
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    f.rt.frame(0.05);
+    assert_eq!(calls.totals(), totals + 1);
+    assert_eq!(calls.forecast(), forecast + 1);
+    assert!(!f.rt.state.decks_ui.stale);
+    Ok(())
+}
+
+#[test]
+fn returning_to_decks_after_midnight_refreshes_counts() -> Result<(), String> {
+    let (mut f, calls, _) = counting_seed(1)?;
+    f.rt.frame(0.05);
+    let totals = calls.totals();
+    f.rt.state.decks_ui.today -= 1;
+
+    f.rt.update(|state, tx| state.goto(View::Review, tx));
+    f.rt.frame(0.05);
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    f.rt.frame(0.05);
+
+    assert_eq!(calls.totals(), totals + 1);
+    assert_ne!(f.rt.state.decks_ui.today, -1);
+    Ok(())
+}
+
+#[test]
+fn returning_to_a_fresh_decks_screen_keeps_its_counts() -> Result<(), String> {
+    let (mut f, calls, _) = counting_seed(1)?;
+    f.rt.frame(0.05);
+    let totals = calls.totals();
+    assert!(!f.rt.state.decks_ui.stale);
+    f.rt.update(|state, tx| state.goto(View::Review, tx));
+    f.rt.frame(0.05);
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    f.rt.frame(0.05);
+    assert_eq!(calls.totals(), totals);
+    assert!(!f.rt.state.decks_ui.stale);
+    Ok(())
 }
 
 #[test]
@@ -539,6 +976,102 @@ fn ctrl_z_restores_the_graded_card_and_counters() -> Result<(), String> {
 }
 
 #[test]
+fn study_session_opens_once_and_grades_reuse_it() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed(2)?;
+    let deck = f.deck;
+    f.rt.update(|state, tx| {
+        review::start(state, Some(deck), tx);
+        review::start(state, Some(deck), tx);
+    });
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.view, View::Review);
+    assert_eq!(sessions.begins(), 1, "repeated starts reuse the session");
+    assert_eq!(sessions.ends(), 0);
+
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("1".into()), Mods::default());
+    assert_eq!(f.rt.state.review.answered, 1);
+    assert_eq!(f.rt.state.review.pending.len(), 1);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0, "a learning repeat keeps the session");
+    Ok(())
+}
+
+#[test]
+fn summary_and_end_release_the_store_session() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed(1)?;
+    start_review(&mut f);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0);
+
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(f.rt.state.review.answered, 1);
+    assert!(f.rt.state.review.current.is_none());
+    assert_eq!(sessions.ends(), 1, "the summary releases the session");
+    assert!(!f.rt.state.review.session_open);
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::EndSession, tx));
+    assert_eq!(f.rt.state.view, View::Decks);
+    assert_eq!(sessions.ends(), 1, "end does not release it twice");
+    Ok(())
+}
+
+#[test]
+fn undo_from_summary_reopens_the_store_session() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed(1)?;
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 1);
+
+    press(&mut f.rt, Key::Command('z'), Mods::default());
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(f.cards[0])
+    );
+    assert!(f.rt.state.review.session_open);
+    assert_eq!(sessions.begins(), 2);
+    assert_eq!(sessions.ends(), 1);
+    Ok(())
+}
+
+#[test]
+fn failed_begin_keeps_the_app_out_of_review() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed_with(1, true)?;
+    let deck = f.deck;
+    f.rt.update(|state, tx| review::start(state, Some(deck), tx));
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.view, View::Decks);
+    assert!(!f.rt.state.review.session_open);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0);
+    assert!(f.rt.state.toasts.iter().any(|toast| {
+        toast.kind == ToastKind::Error
+            && toast.text.contains("Could not open study session")
+    }));
+    Ok(())
+}
+
+#[test]
+fn confirmed_reload_releases_the_store_session() -> Result<(), String> {
+    let (mut f, _calls, sessions) = counting_seed(1)?;
+    start_review(&mut f);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0);
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::Reload, tx));
+    assert!(f.rt.state.confirmation.is_some());
+    f.rt.update(|state, tx| dispatch(state, UiAction::Confirm, tx));
+    assert_eq!(f.rt.state.view, View::Decks);
+    assert_eq!(sessions.ends(), 1);
+    Ok(())
+}
+
+#[test]
 fn escape_ends_the_study_session_on_decks() -> Result<(), String> {
     let mut f = seed(2, no_save())?;
     start_review(&mut f);
@@ -718,13 +1251,266 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
     click_key(&mut f.rt, "browse-search")?;
     text(&mut f.rt, "Question 1");
     assert_eq!(f.rt.state.browse.search.text, "Question 1");
-    let now = f.rt.state.clock + 1.0;
-    f.rt.update(|state, _| {
-        browse::tick(state, now);
-    });
-    f.rt.frame(STEP);
-    assert_eq!(f.rt.state.browse.hits.len(), 1);
+    let mut hits = f.rt.state.browse.hits.len();
+    for _ in 0..40 {
+        let now = f.rt.state.clock + 0.05;
+        f.rt.update(|state, tx| {
+            browse::tick(state, now, tx);
+        });
+        f.rt.frame(0.05);
+        hits = f.rt.state.browse.hits.len();
+        if hits == 1 {
+            break;
+        }
+    }
+    assert_eq!(hits, 1, "the debounced query commits its result");
     assert_eq!(row_count(&f.rt, "browse-row-"), 1);
+    Ok(())
+}
+
+#[test]
+fn browse_async_tick_commits_a_worker_result() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, tx| dispatch(state, UiAction::ClearBrowseSearch, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    let modified = f.rt.state.collection_modified;
+    let matches =
+        f.rt.state
+            .store
+            .browse_cards("Question 1")
+            .map_err(|error| error.to_string())?;
+    let card_id = matches[0].card_id;
+    assert!(f.rt.state.browse.loading, "the edit is shown as loading");
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation,
+            query: String::from("Question 1"),
+            modified,
+            result: Ok(matches),
+        },
+    );
+    let now = f.rt.state.clock;
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    assert_eq!(f.rt.state.browse.hits.len(), 1);
+    assert_eq!(f.rt.state.browse.selected, Some(card_id));
+    assert!(f.rt.state.browse.rows.contains_key(&card_id));
+    assert_eq!(f.rt.state.browse.query.as_deref(), Some("Question 1"));
+    assert_eq!(f.rt.state.browse.modified, Some(modified));
+    assert!(!f.rt.state.browse.loading);
+    assert_eq!(f.rt.state.browse.error, None);
+    Ok(())
+}
+
+#[test]
+fn browse_async_tick_drops_a_stale_generation() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let original = f.rt.state.browse.hits.len();
+    f.rt.update(|state, tx| dispatch(state, UiAction::ClearBrowseSearch, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    let modified = f.rt.state.collection_modified;
+    let matches =
+        f.rt.state
+            .store
+            .browse_cards("Question 1")
+            .map_err(|error| error.to_string())?;
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation: generation.saturating_sub(1),
+            query: String::from("Question 1"),
+            modified,
+            result: Ok(matches.clone()),
+        },
+    );
+    let now = f.rt.state.clock;
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    assert_eq!(
+        f.rt.state.browse.hits.len(),
+        original,
+        "stale result ignored"
+    );
+    assert!(f.rt.state.browse.loading, "the newer query still loads");
+
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation,
+            query: String::from("Question 1"),
+            modified,
+            result: Ok(matches),
+        },
+    );
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    assert_eq!(f.rt.state.browse.hits.len(), 1);
+    assert!(!f.rt.state.browse.loading);
+    Ok(())
+}
+
+#[test]
+fn browse_async_tick_reports_a_worker_query_error() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    assert!(!f.rt.state.browse.expanded.is_empty());
+    f.rt.update(|state, tx| dispatch(state, UiAction::ClearBrowseSearch, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    let modified = f.rt.state.collection_modified;
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation,
+            query: String::from("Question 1"),
+            modified,
+            result: Err(String::from("collection unreadable")),
+        },
+    );
+    let now = f.rt.state.clock;
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    assert_eq!(
+        f.rt.state.browse.error.as_deref(),
+        Some("Could not search cards: collection unreadable")
+    );
+    assert!(f.rt.state.browse.hits.is_empty());
+    assert!(f.rt.state.browse.entries.is_empty());
+    assert!(f.rt.state.browse.rows.is_empty());
+    assert!(f.rt.state.browse.expanded.is_empty());
+    assert_eq!(f.rt.state.browse.selected, None);
+    assert_eq!(f.rt.state.browse.query, None);
+    assert!(!f.rt.state.browse.loading);
+    Ok(())
+}
+
+#[test]
+fn browse_async_tick_dispatches_once_and_not_outside_browse()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let before = f.rt.state.browse.dispatches;
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let now = f.rt.state.clock + 1.0;
+    f.rt.update(|state, tx| {
+        assert!(!browse::tick(state, now, tx));
+    });
+    assert_eq!(f.rt.state.browse.dispatches, before, "no query off-screen");
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    assert_eq!(
+        f.rt.state.browse.dispatches, before,
+        "refresh stays synchronous"
+    );
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 0");
+    });
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    assert_eq!(f.rt.state.browse.dispatches, before + 1);
+    Ok(())
+}
+#[test]
+fn browse_hidden_screen_does_not_commit_worker_result() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let original = f.rt.state.browse.hits.len();
+    f.rt.update(|state, tx| dispatch(state, UiAction::ClearBrowseSearch, tx));
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    let modified = f.rt.state.collection_modified;
+    let matches =
+        f.rt.state
+            .store
+            .browse_cards("Question 1")
+            .map_err(|error| error.to_string())?;
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation,
+            query: String::from("Question 1"),
+            modified,
+            result: Ok(matches),
+        },
+    );
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    let now = f.rt.state.clock + 1.0;
+    f.rt.update(|state, tx| {
+        assert!(!browse::tick(state, now, tx));
+    });
+    assert_eq!(
+        f.rt.state.browse.hits.len(),
+        original,
+        "a hidden screen does not commit the result"
+    );
+    assert!(f.rt.state.browse.loading, "the result stays pending");
+    Ok(())
+}
+
+#[test]
+fn browse_in_flight_query_keeps_requesting_wakes() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 1");
+    });
+    let generation = f.rt.state.browse.generation;
+    f.rt.frame(0.0);
+    assert_eq!(f.rt.state.browse.dispatches, 1);
+    let first =
+        f.rt.wake_deadline()
+            .expect("a dispatched query arms a wake");
+
+    f.rt.update(|state, _| {
+        browse::queue_result(
+            state,
+            QueryResult {
+                generation: generation.wrapping_add(1),
+                query: String::from("Question 1"),
+                modified: state.collection_modified,
+                result: Ok(Vec::new()),
+            },
+        );
+    });
+    f.rt.frame(0.5);
+    assert_eq!(f.rt.state.browse.dispatches, 1, "no duplicate dispatch");
+    let next = f.rt.wake_deadline().expect("in-flight query keeps waking");
+    assert!(next > first, "wake re-armed: {first} -> {next}");
+    assert!(
+        next <= f.rt.state.clock + 0.1,
+        "wake follows the current poll: {next}"
+    );
     Ok(())
 }
 #[test]
@@ -1072,6 +1858,146 @@ fn browse_keeps_narrow_row_text_readable() -> Result<(), String> {
 }
 
 #[test]
+fn browse_row_cache_evicts_old_rows_across_many_windows() -> Result<(), String>
+{
+    let mut f = seed(600, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+
+    for row in [80, 160, 240, 320, 400, 480, 560] {
+        scroll_browse_to(&mut f.rt, row);
+        let state = &f.rt.state;
+        assert!(
+            state.browse.rows.len() <= 80,
+            "cached rows at {row}: {}",
+            state.browse.rows.len()
+        );
+        assert!(
+            !state.browse.rows.contains_key(&ids[40]),
+            "row 40 survives the window at {row}"
+        );
+        // The seeded collection has one deck group before its cards.
+        let visible_ids = state
+            .browse
+            .visible
+            .clone()
+            .filter_map(|index| ids.get(index.checked_sub(1)?).copied())
+            .collect::<Vec<_>>();
+        assert!(!visible_ids.is_empty(), "no visible card row at {row}");
+        assert!(
+            visible_ids
+                .iter()
+                .all(|id| state.browse.rows.contains_key(id)),
+            "a visible row at {row} has no cached data"
+        );
+    }
+
+    for row in [320, 160, 20] {
+        scroll_browse_to(&mut f.rt, row);
+        let state = &f.rt.state;
+        assert!(
+            state.browse.rows.contains_key(&ids[row]),
+            "row {row} is missing after scrolling back"
+        );
+        assert!(
+            !state.browse.rows.contains_key(&ids[560]),
+            "row 560 survives scrolling back to {row}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn browse_row_cache_keeps_the_selected_card_and_its_preview()
+-> Result<(), String> {
+    let mut f = seed(600, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let first = f.rt.state.browse.hits[0].card_id;
+    assert_eq!(f.rt.state.browse.selected, Some(first));
+
+    scroll_browse_to(&mut f.rt, 400);
+    let state = &f.rt.state;
+    assert!(
+        state.browse.visible.start > 200,
+        "the table did not scroll away from the selection"
+    );
+    assert!(state.browse.rows.contains_key(&first));
+    assert!(
+        !state
+            .browse
+            .rows
+            .contains_key(&f.rt.state.browse.hits[100].card_id)
+    );
+    assert_eq!(state.browse.error, None);
+    let detail = by_key(&f.rt, &format!("browse-detail-{first}"));
+    text_in(&f.rt, "Question 0?", &detail);
+
+    press(&mut f.rt, Key::Down, Mods::default());
+    let moved = f.rt.state.browse.selected.ok_or("no card selected")?;
+    assert_ne!(moved, first, "Down did not move keyboard selection");
+    assert!(
+        f.rt.state.browse.rows.contains_key(&moved),
+        "the new keyboard selection was not loaded"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_row_cache_keeps_an_open_menu_card() -> Result<(), String> {
+    let mut f = seed(600, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let first = f.rt.state.browse.hits[0].card_id;
+    click_key(&mut f.rt, &format!("browse-menu-{first}"))?;
+    assert_eq!(f.rt.state.browse.menu_id(), Some(first));
+
+    scroll_browse_to(&mut f.rt, 400);
+    let state = &f.rt.state;
+    assert!(state.browse.visible.start > 200);
+    assert_eq!(state.browse.menu_id(), Some(first));
+    assert!(state.browse.rows.contains_key(&first));
+    assert!(
+        !state
+            .browse
+            .rows
+            .contains_key(&state.browse.hits[100].card_id)
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_row_cache_keeps_rows_when_a_window_fails_to_load()
+-> Result<(), String> {
+    let (mut f, calls, _sessions) = counting_seed(600)?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let first = f.rt.state.browse.hits[0].card_id;
+    let cached = f.rt.state.browse.rows.len();
+    calls.fail_rows.store(true, Ordering::SeqCst);
+
+    scroll_browse_to(&mut f.rt, 400);
+    let state = &f.rt.state;
+    assert_eq!(
+        state.browse.error.as_deref(),
+        Some("Could not load some cards")
+    );
+    assert!(
+        state.browse.rows.contains_key(&first),
+        "a failed load evicted cached rows"
+    );
+    assert_eq!(state.browse.rows.len(), cached);
+    Ok(())
+}
+
+#[test]
 fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
@@ -1110,6 +2036,160 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
         texts.iter().any(|value| value == "Added 1 card"),
         "the save reports what was written"
     );
+    Ok(())
+}
+
+#[test]
+fn opening_add_card_starts_one_session() -> Result<(), String> {
+    let (mut f, _, sessions) = counting_seed(1)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.begins(), 1, "opening the form starts a session");
+    assert_eq!(sessions.ends(), 0, "the form holds the session open");
+    assert_eq!(f.rt.state.view, View::AddCard);
+    Ok(())
+}
+
+#[test]
+fn editing_a_note_starts_a_session() -> Result<(), String> {
+    let (mut f, _, sessions) = counting_seed(1)?;
+    let card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    let card_id = card.id;
+    let note_id = card.note_id;
+    f.rt.update(|state, tx| {
+        add_card::edit_note(state, card_id, note_id, tx);
+    });
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.view, View::AddCard);
+    assert_eq!(sessions.begins(), 1, "editing starts one session");
+    assert_eq!(sessions.ends(), 0);
+    Ok(())
+}
+
+#[test]
+fn cancel_and_navigation_end_the_add_card_session() -> Result<(), String> {
+    let (mut f, _, sessions) = counting_seed(1)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.begins(), 1);
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::CancelAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.ends(), 1, "cancel ends the session");
+    assert_ne!(f.rt.state.view, View::AddCard);
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.begins(), 2, "reopening starts a new session");
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenBrowse, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.ends(), 2, "navigation ends the session");
+    assert_eq!(f.rt.state.view, View::Browse);
+    Ok(())
+}
+
+#[test]
+fn saving_a_new_note_ends_the_session_without_hidden_refreshes()
+-> Result<(), String> {
+    let (mut f, calls, sessions) = counting_seed(1)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "Session note");
+    click_key(&mut f.rt, "add-field-1")?;
+    text(&mut f.rt, "Session back");
+
+    let totals = calls.totals();
+    let forecast = calls.forecast();
+    let browse = calls.browse_queries();
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 1, "a successful save ends the session");
+    assert_eq!(calls.totals(), totals, "save recomputed hidden deck counts");
+    assert_eq!(calls.forecast(), forecast, "save recomputed the forecast");
+    assert_eq!(calls.browse_queries(), browse, "save queried hidden browse");
+    assert!(f.rt.state.decks_ui.stale, "decks wait until they are shown");
+    assert!(
+        f.rt.state.browse.query.is_none(),
+        "browse waits until it is shown"
+    );
+    let hits =
+        f.rt.state
+            .store
+            .browse_cards("Session note")
+            .map_err(|error| error.to_string())?;
+    assert_eq!(hits.len(), 1, "the note was saved");
+    Ok(())
+}
+
+#[test]
+fn saving_an_edit_ends_the_session_and_refreshes_browse() -> Result<(), String>
+{
+    let (mut f, calls, sessions) = counting_seed(1)?;
+    let card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    let card_id = card.id;
+    let note_id = card.note_id;
+    f.rt.update(|state, tx| add_card::edit_note(state, card_id, note_id, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "Edited front");
+
+    let browse = calls.browse_queries();
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    assert_eq!(sessions.ends(), 1, "saving an edit ends the session");
+    assert_eq!(f.rt.state.view, View::Browse);
+    assert_eq!(
+        calls.browse_queries(),
+        browse + 1,
+        "visible browse refreshes"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_failed_session_begin_keeps_the_form_usable() -> Result<(), String> {
+    let (mut f, _, sessions) = counting_seed_with(1, true)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(sessions.begins(), 1);
+    assert_eq!(sessions.ends(), 0, "no session was started to end");
+    assert!(
+        f.rt.state.toasts.iter().any(|toast| {
+            toast.kind == ToastKind::Error && toast.text.contains("session")
+        }),
+        "the failed begin is reported"
+    );
+
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "Per call note");
+    click_key(&mut f.rt, "add-field-1")?;
+    text(&mut f.rt, "Per call back");
+    press(
+        &mut f.rt,
+        Key::Enter,
+        Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    );
+    let hits =
+        f.rt.state
+            .store
+            .browse_cards("Per call note")
+            .map_err(|error| error.to_string())?;
+    assert_eq!(hits.len(), 1, "the form still saves per call");
+    assert_eq!(sessions.ends(), 0);
     Ok(())
 }
 
@@ -1937,6 +3017,37 @@ fn statistics_large_totals_are_grouped_in_subtitles() -> Result<(), String> {
             .any(|text| text == "168 days, 41,148 reviews, max 41,148/day"),
         "activity subtitle groups thousands, got {activity_texts:?}"
     );
+
+    Ok(())
+}
+
+#[test]
+fn reduced_motion_toast_needs_no_continuous_frames() -> Result<(), String> {
+    let (_dir, mut reduced) = toast_runtime(true)?;
+    let mut animating_frames = 0;
+    for _ in 0..60 {
+        animating_frames += usize::from(reduced.frame(1.0 / 60.0));
+        assert!(
+            reduced
+                .elements()
+                .iter()
+                .any(|element| element.key.as_deref() == Some("toast-card-1")
+                    && !element.exiting),
+            "the toast stays visible while frames are counted"
+        );
+    }
+    assert_eq!(
+        animating_frames, 0,
+        "a static countdown must not request animating frames"
+    );
+
+    let (_dir, mut normal) = toast_runtime(false)?;
+    let animating_frames: usize =
+        (0..10).map(|_| usize::from(normal.frame(1.0 / 60.0))).sum();
+    assert_eq!(
+        animating_frames, 10,
+        "normal motion still animates the countdown"
+    );
     Ok(())
 }
 
@@ -2273,5 +3384,69 @@ fn add_card_scroll_view_has_a_scroll_bar_and_bottom_padding()
         near(bottom, 436.0),
         "the save button keeps 64 points of bottom padding: {bottom}"
     );
+    Ok(())
+}
+
+#[test]
+fn decks_table_mounts_only_a_window_of_rows() -> Result<(), String> {
+    let mut f = large_decks_fixture()?;
+    let mounted = row_count(&f.rt, "deck-row-");
+    assert!(mounted > 0 && mounted < 120, "mounted deck rows: {mounted}");
+    assert!(f.rt.find("deck-row-000 Parent").is_some());
+    assert!(f.rt.find("deck-row-Zzz Parent").is_none());
+
+    f.rt.update(|_, tx| tx.scroll_to_bottom_instant("decks-scroll"));
+    f.rt.frame(STEP);
+    assert!(f.rt.find("deck-row-Zzz Parent").is_some());
+    let mounted = row_count(&f.rt, "deck-row-");
+    assert!(mounted < 120, "mounted deck rows at the end: {mounted}");
+    Ok(())
+}
+
+#[test]
+fn virtual_decks_search_keeps_deep_ancestors() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.state
+        .store
+        .create_deck("Parent::Child::Grand")
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| {
+        state.reload_collection();
+        decks::refresh(state);
+    });
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "decks-search")?;
+    text(&mut f.rt, "Grand");
+
+    assert_eq!(row_count(&f.rt, "deck-row-"), 3);
+    assert!(f.rt.find("deck-row-Parent").is_some());
+    assert!(f.rt.find("deck-row-Parent::Child").is_some());
+    assert!(f.rt.find("deck-row-Parent::Child::Grand").is_some());
+    Ok(())
+}
+
+#[test]
+fn virtual_decks_search_and_expansion_still_find_rows() -> Result<(), String> {
+    let mut f = large_decks_fixture()?;
+    click_key(&mut f.rt, "decks-search")?;
+    text(&mut f.rt, "CHILD 09");
+    assert_eq!(
+        row_count(&f.rt, "deck-row-"),
+        2,
+        "search keeps its ancestor"
+    );
+    assert!(f.rt.find("deck-row-000 Parent").is_some());
+    assert!(f.rt.find("deck-row-000 Parent::Child 09").is_some());
+
+    f.rt.update(|state, _| {
+        state.decks_ui.search.clear();
+        state.decks_ui.invalidate();
+    });
+    f.rt.frame(STEP);
+    assert!(f.rt.find("deck-row-000 Parent::Child 09").is_none());
+
+    click_key(&mut f.rt, "decks-chevron-000 Parent")?;
+    f.rt.frame(STEP);
+    assert!(f.rt.find("deck-row-000 Parent::Child 09").is_some());
     Ok(())
 }
