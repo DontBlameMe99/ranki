@@ -1,7 +1,6 @@
 //! Study screen: top bar, card stage, controls, and the session summary.
 
 use rune::{Curve, Cx, El, ScrollSpec, TextStyle, Transition, col, text};
-use rune_kit::{ScrollBar as _, ScrollBarStyle};
 
 use crate::{
     app::State as AppState,
@@ -137,6 +136,7 @@ impl State {
                 .items_center()
                 .justify_center()
                 .gap(theme::SPACE_BLOCK)
+                .pb(theme::SPACE_BLOCK)
                 .children((review.phase == Phase::Question).then(|| {
                     widgets::overline("RECALL THE MEANING", colors.subtext)
                 }))
@@ -181,16 +181,24 @@ impl State {
                 content = content.child(answer_group);
             }
             let shifted_content = content;
-            let kit = state.kit();
-            let scroll = col()
+            let mut kit = state.kit();
+            kit.c.border_base = colors.surface1;
+            let viewport = col()
                 .key("review-stage-scroll")
                 .w_full()
                 .grow(1.0)
-                .shrink()
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
                 .child(shifted_content);
+            let scroll = rune_kit::scroll_bar(
+                &kit,
+                "review-stage-scroll-area",
+                "review-stage-scroll",
+                viewport,
+            )
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0);
             let panel = col()
                 .key(format!("review-stage-{card_id}-{}", review.animation_seq))
                 .w(card_width)

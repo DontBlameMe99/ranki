@@ -3897,5 +3897,86 @@ fn wheel_outside_screen_content_scrolls_the_page() -> Result<(), String> {
             "{view:?} did not scroll from outside its content: {before} -> {after}"
         );
     }
+
+    Ok(())
+}
+
+#[test]
+fn long_review_card_keeps_bottom_padding_when_scrolled() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("seeded card is missing")?;
+    let mut note =
+        f.rt.state
+            .store
+            .note(card.note_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("seeded note is missing")?;
+    let line = "Beispiel: Wir wissen, dass die practicing developers ihre Karten \
+        wiederholen müssen, und wir fordern, dass die Übungen lang genug sind, \
+        damit der Text im Fenster umbricht.";
+    note.fields[0] = format!("{line}\n").repeat(80);
+    f.rt.state
+        .store
+        .update_note(&note, f.deck)
+        .map_err(|error| error.to_string())?;
+    start_review(&mut f);
+
+    let viewport = by_key(&f.rt, "review-stage-scroll");
+    assert!(
+        by_key(&f.rt, "review-stage-content").rect[3] > viewport.rect[3],
+        "the long card overflows the stage"
+    );
+    f.rt.update(|_, tx| tx.scroll_to_bottom_instant("review-stage-scroll"));
+    f.rt.frame(STEP);
+    assert!(
+        by_key(&f.rt, "review-stage-content").rect[1] < viewport.rect[1],
+        "the stage scrolled to the end"
+    );
+
+    let scroll = by_key(&f.rt, "review-stage-scroll-area");
+    let last =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| element.text.as_deref() == Some(line))
+            .map(|element| element.rect[1] + element.rect[3])
+            .fold(f32::NEG_INFINITY, f32::max);
+    let viewport_bottom = scroll.rect[1] + scroll.rect[3];
+    assert!(
+        viewport_bottom - last >= theme::SPACE_BLOCK,
+        "the last line has bottom padding inside the viewport"
+    );
+    let panel =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.key.as_deref().is_some_and(|key| {
+                    key.starts_with("review-stage-") && !key.contains("scroll")
+                })
+            })
+            .ok_or("the review stage has no panel")?;
+    assert!(
+        panel.rect[1] + panel.rect[3] - last
+            >= theme::SPACE_GUTTER + theme::SPACE_BLOCK,
+        "the last line keeps clear of the panel border"
+    );
+
+    let thumb =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.key.as_deref() == Some("thumb")
+                    && element.path.contains("review-stage-scroll-area")
+            })
+            .ok_or("the review stage has no scroll bar thumb")?;
+    assert!(thumb.rect[3] > 0.0, "the scroll bar thumb is visible");
+    assert!(
+        !color_near(thumb.fill, f.rt.state.colors().surface0),
+        "the scroll bar thumb contrasts with the panel"
+    );
     Ok(())
 }
