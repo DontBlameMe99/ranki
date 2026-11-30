@@ -1970,6 +1970,52 @@ fn browse_question_keeps_the_full_text() -> Result<(), String> {
 }
 
 #[test]
+fn browse_preview_typesets_math() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    app::setup(&mut f.rt.state, Arc::new(|| {}));
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let question = r"Area \(\frac{1}{2}\) here";
+    let cards =
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id,
+                deck_id: f.deck,
+                fields: vec![question.to_owned(), String::from("Answer")],
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    let card_id = *cards.first().ok_or("new note has no card")?;
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    f.rt.update(|state, _| state.browse.selected = Some(card_id));
+    f.rt.frame(STEP);
+
+    let front = by_key(&f.rt, "browse-preview-front");
+    assert!(
+        !front.text.as_deref().unwrap_or("").contains('\\'),
+        "browse preview still shows raw TeX"
+    );
+    let math = by_key(&f.rt, "browse-preview-front-math-0");
+    assert!(
+        math.text.is_none(),
+        "browse preview draws math instead of source glyphs"
+    );
+    assert!(
+        math.rect[2] > 0.0 && math.rect[3] > 0.0,
+        "typeset math has no drawn size"
+    );
+    Ok(())
+}
+
+#[test]
 fn browse_header_stacks_and_table_fills_mobile_width() -> Result<(), String> {
     let f = seed(2, no_save())?;
     let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
