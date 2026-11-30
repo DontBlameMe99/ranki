@@ -300,6 +300,7 @@ pub(super) fn update_preview(state: &mut AppState) {
                 return;
             }
         };
+    state.add.errors.retain(|key, _| !key.starts_with("field:"));
     if stored_fields.iter().all(|value| value.trim().is_empty()) {
         state.add.preview = None;
         return;

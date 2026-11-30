@@ -4233,3 +4233,25 @@ fn an_open_typst_draft_keeps_its_delimiters_after_the_setting_changes()
     );
     Ok(())
 }
+
+#[test]
+fn a_mode_change_clears_a_stale_math_error() -> Result<(), String> {
+    let mut f = math_fixture(0, MathSyntax::Typst)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "$x^2");
+    assert!(
+        f.rt.state.add.errors.contains_key("field:0"),
+        "an unclosed span reports a field error"
+    );
+
+    f.rt.update(|state, _| state.options.math_syntax = MathSyntax::Latex);
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert!(
+        !f.rt.state.add.errors.contains_key("field:0"),
+        "the field is valid again and must not keep the old error"
+    );
+    Ok(())
+}

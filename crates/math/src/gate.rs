@@ -11,6 +11,8 @@ use crate::{ALLOWED_ENVIRONMENTS, REJECTED_COMMANDS};
 
 /// Rejects LaTeX that Anki cannot render inside a note field.
 pub fn check_mathjax(latex: &str) -> Result<(), String> {
+    // A dollar stays rejected even inside `\text{...}`: Anki's and Ranki's own
+    // scanners would read a `$$` there as a display delimiter.
     if latex.contains('$') {
         return Err(String::from(
             "math uses dollar delimiters; Anki only renders \\(...\\) and \\[...\\]",
@@ -27,6 +29,7 @@ pub fn check_mathjax(latex: &str) -> Result<(), String> {
             "math spans more than one line, which Anki will not render",
         ));
     }
+    check_braces(latex)?;
     let scanned = mask_text_bodies(latex);
     if scanned.contains('#') {
         return Err(String::from("math contains Typst code"));
@@ -35,11 +38,50 @@ pub fn check_mathjax(latex: &str) -> Result<(), String> {
     check_commands(&scanned)
 }
 
+/// Rejects a span whose braces do not nest.
+///
+/// `MathJax` renders `\text{...}` literally, so a brace quoted inside it can
+/// still unbalance the span.
+fn check_braces(latex: &str) -> Result<(), String> {
+    let mut depth = 0usize;
+    let mut escaped = false;
+    for character in latex.chars() {
+        depth = brace_step(character, &mut escaped, depth)?;
+    }
+    if depth == 0 {
+        Ok(())
+    } else {
+        Err(String::from("math has an unbalanced brace"))
+    }
+}
+
+fn brace_step(
+    character: char,
+    escaped: &mut bool,
+    depth: usize,
+) -> Result<usize, String> {
+    if *escaped {
+        *escaped = false;
+        return Ok(depth);
+    }
+    match character {
+        '\\' => {
+            *escaped = true;
+            Ok(depth)
+        }
+        '{' => Ok(depth.saturating_add(1)),
+        '}' => depth
+            .checked_sub(1)
+            .ok_or_else(|| String::from("math has an unbalanced brace")),
+        _ => Ok(depth),
+    }
+}
+
 /// Blanks every `\text{...}` span.
 ///
 /// `MathJax` renders `\text` as literal text, so a `#`, a backslash command, or
 /// a `\begin` inside it is content rather than math structure.
-fn mask_text_bodies(latex: &str) -> String {
+pub fn mask_text_bodies(latex: &str) -> String {
     let chars: Vec<char> = latex.chars().collect();
     let mut masked = String::with_capacity(latex.len());
     let mut index = 0usize;
@@ -74,7 +116,7 @@ fn text_span_end(chars: &[char], index: usize) -> Option<usize> {
             return Some(cursor);
         }
     }
-    Some(cursor)
+    None
 }
 
 fn check_commands(latex: &str) -> Result<(), String> {

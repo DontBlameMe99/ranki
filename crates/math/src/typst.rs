@@ -7,7 +7,7 @@ use typst_syntax::ast::AstNode;
 use typst_syntax::{SyntaxKind, SyntaxNode, ast};
 
 use crate::cloze_signature;
-use crate::gate::check_mathjax;
+use crate::gate::{check_mathjax, mask_text_bodies};
 
 /// One Typst equation found in a field.
 struct Equation {
@@ -83,7 +83,7 @@ fn flatten(latex: &str) -> String {
 /// alignment tab outside an environment, so the row becomes an `aligned`
 /// block.
 fn align_rows(latex: &str) -> String {
-    if !has_bare_alignment(latex) {
+    if !needs_environment(latex) {
         return latex.to_owned();
     }
     let mut wrapped = String::with_capacity(
@@ -97,10 +97,14 @@ fn align_rows(latex: &str) -> String {
     wrapped
 }
 
-/// True when an alignment tab sits outside every `\begin{...}` environment.
-fn has_bare_alignment(latex: &str) -> bool {
+/// True when an alignment tab or a row break sits outside every environment.
+///
+/// Quoted text is masked first: `&` and `\\` inside `\text{...}` are content,
+/// and a `\begin` inside it does not open a real environment.
+fn needs_environment(latex: &str) -> bool {
+    let masked = mask_text_bodies(latex);
     let mut depth = 0usize;
-    let mut rest = latex;
+    let mut rest = masked.as_str();
     while let Some(offset) = rest.find(['&', '\\']) {
         let window = rest.get(offset..).unwrap_or_default();
         let starts_environment = window
@@ -109,7 +113,8 @@ fn has_bare_alignment(latex: &str) -> bool {
         let ends_environment = window
             .strip_prefix('\\')
             .is_some_and(|after| after.starts_with("end{"));
-        if window.starts_with('&') && depth == 0 {
+        if (window.starts_with('&') || window.starts_with("\\\\")) && depth == 0
+        {
             return true;
         }
         if ends_environment {

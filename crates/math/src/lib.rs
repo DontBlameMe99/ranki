@@ -237,6 +237,12 @@ mod tests {
             "answer: \\(x^2\\) and \\[y^2\\]",
         ),
         ("$\"C#\"$", "\\(\\text{C#}\\)"),
+        ("$\"a & b\"$", "\\(\\text{a & b}\\)"),
+        (
+            "$\"\\begin{matrix}\" & x$",
+            "\\(\\begin{aligned} \\text{\\begin{matrix}} & x \\end{aligned}\\)",
+        ),
+        (r"$x\ y$", "\\(\\begin{aligned} x \\\\ y \\end{aligned}\\)"),
         ("$\"a b\"$", "\\(\\text{a b}\\)"),
         (
             "$ mat(1, 2; 3, 4) & mat(5, 6; 7, 8) $",
@@ -257,6 +263,7 @@ mod tests {
         "$frac(1, 2",
         "a $ b $ c $",
         "{{c1::$\"}}\"$}}",
+        "$\"}\"$",
     ];
 
     #[test]
@@ -277,7 +284,8 @@ mod tests {
     ///
     /// `latex-rust` rejects `#` inside `\\text`, which `MathJax` renders, so the
     /// app falls back to source while Anki shows the character.
-    const RENDER_FALLBACK: &[&str] = &["$\"C#\"$"];
+    const RENDER_FALLBACK: &[&str] =
+        &["$\"C#\"$", "$\"a & b\"$", "$\"\\begin{matrix}\" & x$"];
 
     #[test]
     fn generated_latex_renders_in_the_in_app_renderer() {
