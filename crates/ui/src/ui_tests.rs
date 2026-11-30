@@ -1531,6 +1531,111 @@ fn browse_async_tick_reports_a_worker_query_error() -> Result<(), String> {
     Ok(())
 }
 
+fn browse_collapse_fixture() -> Result<Fixture, String> {
+    let mut f = seed(1, no_save())?;
+    let model =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?;
+    let child =
+        f.rt.state
+            .store
+            .create_deck("Seeded::Child")
+            .map_err(|error| error.to_string())?;
+    let below =
+        f.rt.state
+            .store
+            .create_deck("Zulu")
+            .map_err(|error| error.to_string())?;
+    for deck in [child.id, below.id] {
+        for index in 0..2 {
+            let note = NewNote {
+                model_id: model.id,
+                deck_id: deck,
+                fields: vec![
+                    format!("Card {index} in {deck}?"),
+                    String::from("Answer"),
+                ],
+                tags: Vec::new(),
+            };
+            let _ =
+                f.rt.state
+                    .store
+                    .add_note(&note)
+                    .map_err(|error| error.to_string())?;
+        }
+    }
+    f.rt.update(|state, tx| {
+        state.reload_collection();
+        state.goto(View::Browse, tx);
+    });
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    f.rt.frame(STEP);
+    Ok(f)
+}
+
+#[test]
+fn closing_a_browse_deck_fades_its_cards_while_the_next_deck_rises()
+-> Result<(), String> {
+    let mut f = browse_collapse_fixture()?;
+    let card =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .filter(|hit| hit.deck_path == "Seeded::Child")
+            .map(|hit| hit.card_id)
+            .nth(1)
+            .ok_or("no card in the child deck")?;
+    let card_key = format!("browse-row-{card}");
+    let card_y = by_key(&f.rt, &card_key).rect[1];
+    let below_y = by_key(&f.rt, "browse-group-Zulu").rect[1];
+
+    click_key(&mut f.rt, "browse-group-Seeded")?;
+
+    let exiting =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(card_key.as_str()))
+            .ok_or("the closing card is gone before its fade")?;
+    assert!(exiting.exiting, "the closing card is not fading");
+    assert!(
+        exiting.opacity > 0.0 && exiting.opacity < 1.0,
+        "the closing card should be partway through its fade"
+    );
+    assert!(
+        exiting.rect[1] < card_y,
+        "the closing card should rise toward its deck header"
+    );
+    let rising = by_key(&f.rt, "browse-group-Zulu").rect[1];
+    assert!(
+        rising < below_y - 10.0,
+        "the next deck should rise while cards are still fading"
+    );
+
+    for _ in 0..4 {
+        f.rt.frame(0.05);
+    }
+    assert!(
+        !f.rt.elements().iter().any(|element| {
+            element.exiting
+                && element
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("browse-row-"))
+        }),
+        "card exits should finish in about a quarter second"
+    );
+    let settled = by_key(&f.rt, "browse-group-Zulu").rect[1];
+    assert!(
+        settled < below_y - 150.0,
+        "the next deck should have nearly reached the closed header"
+    );
+    Ok(())
+}
+
 #[test]
 fn browse_async_tick_dispatches_once_and_not_outside_browse()
 -> Result<(), String> {

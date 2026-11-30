@@ -13,8 +13,9 @@ use std::thread;
 use ranki_model::{BrowseCard, Id, Store};
 use ranki_storage::ReopeningCollection;
 use rune::{
-    Align, Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec,
-    TextEdit, TextStyle, Tx, col, el, row, text, text_input,
+    Align, Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, Spring,
+    SpringPair, TextEdit, TextStyle, Transition, Tx, col, el, row, text,
+    text_input,
 };
 use rune_kit as kit;
 use rune_kit::ScrollBar;
@@ -53,6 +54,10 @@ const INITIAL_ROWS: usize = 64;
 const MIN_WIDE_TABLE_WIDTH: f32 = 420.0;
 /// How often a visible Browse screen asks to be woken while a query is in flight.
 const IN_FLIGHT_POLL_SECONDS: f64 = 0.05;
+/// Layout spring for a deck closing in the browse table, about half the default reflow.
+const COLLAPSE_MOTION: Spring = Spring::new(0.2, 0.0);
+/// Presence spring for rows leaving with a closed deck, matched to the reflow.
+const COLLAPSE_EXIT_MOTION: Spring = Spring::new(0.16, 0.0);
 
 pub type BrowseResult = Result<Vec<BrowseCard>, String>;
 
@@ -567,6 +572,7 @@ impl State {
             .scroll(ScrollSpec::default())
             .child(header_row(columns, colors));
         let line_columns = columns;
+        let exit_offsets = collapse_offsets(state);
         let rows = col()
             .key("browse-rows")
             .w_full()
@@ -596,9 +602,11 @@ impl State {
                         return el();
                     };
                     let colors = app.colors();
+                    let exit_offset =
+                        exit_offsets.get(index).copied().unwrap_or(0.0);
                     match entry {
                         BrowseEntry::Group(group) => {
-                            group_row(group, line_columns, colors)
+                            group_row(group, line_columns, colors, exit_offset)
                         }
                         BrowseEntry::Card { row } => {
                             let Some(id) = app
@@ -618,6 +626,7 @@ impl State {
                                 app.browse.selected == Some(id),
                                 line_columns,
                                 colors,
+                                exit_offset,
                             )
                         }
                     }
@@ -901,13 +910,60 @@ fn crumb_text(segment: &str, first: bool, colors: theme::Palette) -> El {
     )
 }
 
-fn toggle_group(state: &mut AppState, path: &str) {
+fn under(path: &str, parent: &str) -> bool {
+    path == parent
+        || path
+            .strip_prefix(parent)
+            .is_some_and(|rest| rest.starts_with("::"))
+}
+
+/// How far each row travels toward its deck header when that header closes.
+fn collapse_offsets(state: &AppState) -> Vec<f32> {
+    let entries = &state.browse.entries;
+    let hits = &state.browse.hits;
+    let mut groups: Vec<(usize, &str)> = Vec::new();
+    let mut offsets = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.iter().enumerate() {
+        let path = match entry {
+            BrowseEntry::Group(group) => group.path.as_str(),
+            BrowseEntry::Card { row } => {
+                hits.get(*row).map_or("", |hit| hit.deck_path.as_str())
+            }
+        };
+        while groups
+            .last()
+            .is_some_and(|(_, parent)| !under(path, parent))
+        {
+            groups.pop();
+        }
+        let steps = groups.last().map_or(0, |(group, _)| {
+            index.saturating_sub(group.saturating_add(1))
+        });
+        let below = u16::try_from(steps).unwrap_or(u16::MAX);
+        offsets.push(-(f32::from(below) * ROW_MIN_HEIGHT));
+        if let BrowseEntry::Group(group) = entry {
+            groups.push((index, &group.path));
+        }
+    }
+    offsets
+}
+
+fn row_exit(offset: f32) -> Transition {
+    Transition::asymmetric(
+        Transition::opacity(),
+        Transition::offset(0.0, offset).combined(Transition::opacity()),
+    )
+    .springs(SpringPair::new(COLLAPSE_MOTION, COLLAPSE_EXIT_MOTION))
+}
+
+fn toggle_group(state: &mut AppState, path: &str, tx: &mut Tx) {
     if !state.browse.expanded.remove(path) {
         let _ = state.browse.expanded.insert(path.to_owned());
     }
     rebuild_browse_entries(state);
     let visible = state.browse.visible.clone();
     let _ = load_visible_rows(state, visible);
+    tx.motion(COLLAPSE_MOTION);
 }
 
 fn select_card(state: &mut AppState, id: Id) {
