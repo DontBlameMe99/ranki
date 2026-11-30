@@ -306,20 +306,16 @@ impl Default for DeckPreset {
 
 /// Values shown in a deck's options editor.
 ///
-/// Anki keeps limits and steps on the preset, and stores per-deck limit and
-/// desired-retention overrides on the deck. The ignore flag is collection-wide.
+/// Every field applies to one deck. The store backs these with a private
+/// Anki preset because Anki keeps most scheduling values on presets.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeckSettings {
     pub new_per_day: u32,
     pub reviews_per_day: u32,
-    pub new_limit: Option<u32>,
-    pub review_limit: Option<u32>,
     pub learning_steps: Vec<f32>,
     pub relearning_steps: Vec<f32>,
     pub desired_retention: f32,
-    pub desired_retention_override: Option<f32>,
-    pub new_cards_ignore_review_limit: bool,
 }
 
 impl Default for DeckSettings {
@@ -328,13 +324,9 @@ impl Default for DeckSettings {
         Self {
             new_per_day: preset.new_per_day,
             reviews_per_day: preset.reviews_per_day,
-            new_limit: None,
-            review_limit: None,
             learning_steps: preset.learning_steps,
             relearning_steps: preset.relearning_steps,
             desired_retention: preset.desired_retention,
-            desired_retention_override: None,
-            new_cards_ignore_review_limit: false,
         }
     }
 }

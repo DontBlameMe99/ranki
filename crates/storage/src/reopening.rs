@@ -280,7 +280,6 @@ impl Store for ReopeningCollection {
         rename_deck(id: Id, name: &str) -> Result<Deck, StoreError>;
         write_deck_settings(id: Id, settings: &DeckSettings)
             -> Result<(), StoreError>;
-        make_deck_preset_exclusive(id: Id) -> Result<(), StoreError>;
         ensure_model(kind: StockModelKind) -> Result<NoteModel, StoreError>;
         set_rollover(hour: u8) -> Result<(), StoreError>;
         write_preset(preset: &DeckPreset) -> Result<(), StoreError>;

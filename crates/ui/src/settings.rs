@@ -4,16 +4,14 @@ pub mod widgets;
 
 mod study;
 
-use ranki_model::{Id, LeechAction};
+use ranki_model::LeechAction;
 use rune::tok::TextStyle;
-use rune::{
-    Align, Color, Cursor, Cx, El, HasPopup, Tx, col, edit_access, el, row, text,
-};
+use rune::{Align, Color, Cursor, Cx, El, Tx, col, edit_access, el, row, text};
 use rune_kit as kit;
 
 use study::{
-    DAYS, RATINGS, easy_day_choice, selected_preset, set_answer_key,
-    set_leech_action, set_leech_enabled, set_leech_threshold, set_rollover,
+    DAYS, RATINGS, easy_day_choice, set_answer_key, set_leech_action,
+    set_leech_enabled, set_leech_threshold, set_rollover,
 };
 pub use study::{State, refresh};
 
@@ -22,13 +20,13 @@ use crate::{
     app::{self, State as AppState, UiAction},
     components, icons, sync,
     theme::{
-        CONTROL_RADIUS, Palette, SPACE_SECTION, Style, page_padding,
-        parse_hex_color, text_style,
+        CONTROL_RADIUS, Palette, SPACE_SECTION, page_padding, parse_hex_color,
+        text_style,
     },
 };
 
 use widgets::{
-    button, card, note, segmented, setting_row, stepper, subsection, switch,
+    card, note, segmented, setting_row, stepper, subsection, switch,
 };
 
 impl State {
@@ -187,47 +185,6 @@ impl State {
     reason = "the study card keeps its controls and handlers in one measured sequence"
 )]
 fn study_card(state: &AppState, colors: Palette, compact: bool) -> El {
-    let style = Style::new(colors, state.theme());
-    let selected = selected_preset(state);
-    let preset_name =
-        selected.map_or("Default", |candidate| candidate.name.as_str());
-
-    let ids = state
-        .settings
-        .presets
-        .iter()
-        .map(|candidate| candidate.id)
-        .collect::<Vec<Id>>();
-    let choice = ids
-        .iter()
-        .position(|id| Some(*id) == state.settings.preset_id);
-    let next = move |s: &mut AppState, _tx: &mut Tx| {
-        if ids.is_empty() {
-            return;
-        }
-        let index = choice.map_or(0, |index| {
-            let next = index.saturating_add(1);
-            next.checked_rem(ids.len()).unwrap_or(0)
-        });
-        study::select_preset_at(s, &ids, index);
-    };
-    let preset_control = col()
-        .key("study-preset")
-        .role("group")
-        .label("Options preset")
-        .child(
-            button(
-                "study-preset-select",
-                preset_name.to_owned(),
-                components::ButtonTone::Neutral,
-                style,
-                Some(components::icon(&icons::CHEVRON_DOWN, 16.0, colors.text)),
-                Some(200.0),
-                next,
-            )
-            .has_popup(HasPopup::Listbox),
-        );
-
     let leech_enabled = state.options.study.leech_enabled;
     let leech_control = switch(
         "study-leech",
@@ -237,7 +194,7 @@ fn study_card(state: &AppState, colors: Palette, compact: bool) -> El {
         colors,
     );
 
-    let threshold = selected.map_or(8, |candidate| candidate.leech_threshold);
+    let threshold = state.settings.leech_threshold;
     let threshold_control = stepper(
         "study-threshold",
         threshold.to_string(),
@@ -249,8 +206,7 @@ fn study_card(state: &AppState, colors: Palette, compact: bool) -> El {
         colors,
     );
 
-    let configured_action = selected
-        .map_or(LeechAction::TagOnly, |candidate| candidate.leech_action);
+    let configured_action = state.settings.leech_action;
     let action_control = segmented(
         "study-action",
         "Leech action",
@@ -292,13 +248,6 @@ fn study_card(state: &AppState, colors: Palette, compact: bool) -> El {
                 &icons::BOOK_SETTINGS,
                 "Study",
                 None,
-            ),
-            setting_row(
-                compact,
-                "Options preset",
-                Some("Applies to the deck you are studying."),
-                preset_control,
-                colors,
             ),
             subsection(colors, "Leeches"),
             without_border(setting_row(
@@ -456,11 +405,7 @@ fn answer_keys_card(state: &AppState, colors: Palette, compact: bool) -> El {
     reason = "the easy-days table is one measured grid with per-cell handlers"
 )]
 fn easy_days_card(state: &AppState, colors: Palette, compact: bool) -> El {
-    let default_days = [1.0_f32; 7];
-    let stored = selected_preset(state)
-        .map_or(&default_days[..], |candidate| {
-            candidate.easy_days_percentages.as_slice()
-        });
+    let stored = &state.settings.easy_days_percentages;
 
     let labels = ["Minimum", "Reduced", "Normal"];
     let full_days = [
@@ -819,10 +764,10 @@ mod tests {
 
         let cards = [
             ("settings-appearance", 102.0, 323.0),
-            ("settings-study", 449.0, 562.0),
-            ("settings-answer-keys", 1035.0, 206.0),
-            ("settings-easy-days", 1265.0, 281.0),
-            ("settings-sync", 1570.0, 232.0),
+            ("settings-study", 449.0, 486.0),
+            ("settings-answer-keys", 959.0, 206.0),
+            ("settings-easy-days", 1189.0, 281.0),
+            ("settings-sync", 1494.0, 232.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
