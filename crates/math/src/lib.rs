@@ -488,6 +488,14 @@ mod tests {
             storage("x < 5 and $y$").as_deref(),
             Ok("x < 5 and \\(y\\)")
         );
+        assert_eq!(
+            storage("<b>bold</b> $y$").as_deref(),
+            Ok("<b>bold</b> \\(y\\)")
+        );
+        assert_eq!(
+            storage("x<y and $a$>$b$").as_deref(),
+            Ok("x<y and \\(a\\)>\\(b\\)")
+        );
     }
 
     #[test]

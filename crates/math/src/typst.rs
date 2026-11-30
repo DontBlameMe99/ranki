@@ -195,7 +195,7 @@ fn tag_ranges(field: &str) -> Vec<Range<usize>> {
             break;
         };
         let body = rest.get(1..end).unwrap_or_default();
-        if body.contains('<') {
+        if !looks_like_tag(body) {
             cursor = start.saturating_add(1);
             continue;
         }
@@ -204,6 +204,30 @@ fn tag_ranges(field: &str) -> Vec<Range<usize>> {
         cursor = stop;
     }
     ranges
+}
+
+/// A tag body is a name, a closer, or a name with `key="value"` attributes.
+///
+/// `x<y and $a$>z` is math around a comparison, not a tag, because its body
+/// holds neither `=` nor a closing slash, so its `$` still converts.
+fn looks_like_tag(body: &str) -> bool {
+    if body.contains('<') {
+        return false;
+    }
+    let marker = usize::from(body.starts_with('/') || body.starts_with('!'));
+    let after_marker = body.get(marker..).unwrap_or_default();
+    let name: String = after_marker
+        .chars()
+        .take_while(char::is_ascii_alphanumeric)
+        .collect();
+    if name.is_empty() {
+        return false;
+    }
+    let Some(rest) = after_marker.get(name.len()..) else {
+        return false;
+    };
+    let trimmed = rest.trim();
+    trimmed.is_empty() || trimmed == "/" || rest.contains('=')
 }
 
 fn inside(ranges: &[Range<usize>], at: usize) -> bool {
