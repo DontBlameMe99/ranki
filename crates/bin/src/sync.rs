@@ -20,6 +20,7 @@ pub(super) use automatic::warn_outcome;
 pub(super) use command::SyncMode;
 pub(super) use command::manual_sync;
 pub(super) use credentials::SyncAuth;
+#[cfg(feature = "desktop")]
 pub(super) use credentials::has_stored_key;
 pub(super) use credentials::startup_credentials;
 pub(super) use transport::TransportRef;
