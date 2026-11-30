@@ -64,9 +64,10 @@ the Gradle plugins, the Kotlin host files and the script's cargo and Gradle
 arguments with stubbed tools; CI runs it on every change.
 
 `RANKI_VERSION` sets `versionName`, and `versionCode` follows it as
-`major * 10000 + minor * 100 + patch`. Release `0.1.0` is version code 100, so a
-newer release installs over an older one. Without `RANKI_VERSION` both come from
-the workspace version in `Cargo.toml`.
+`major * 1000000 + minor * 1000 + patch`, so a newer release installs over an
+older one while minor and patch stay under 1000. Release `0.1.0` is version code
+1000, and `0.1.101` is 1101, below `0.2.0` at 2000. Without `RANKI_VERSION` both
+come from the workspace version in `Cargo.toml`.
 
 ## Releases
 

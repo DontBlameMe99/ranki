@@ -17,7 +17,7 @@ on:
         default: patch
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -29,6 +29,8 @@ env:
 jobs:
   prepare:
     name: Bump version
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -269,6 +271,8 @@ jobs:
 
   publish:
     name: Publish the release
+    permissions:
+      contents: write
     needs: [prepare, desktop, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -294,16 +298,18 @@ jobs:
         run: |
           set -euo pipefail
           tag="v$VERSION"
+          # The builds take a while, so make sure nobody else claimed the tag in
+          # the meantime: a release would otherwise point at another commit than
+          # the artifacts in dist.
+          if gh api "repos/$REPO/git/ref/tags/$tag" > /dev/null 2>&1; then
+            echo "tag $tag already exists" >&2
+            exit 1
+          fi
           if [[ -n "${KEYSTORE:-}" ]]; then
             signing="signed with the project release key"
           else
             signing="signed with a throwaway key, so uninstall an earlier build before installing it"
           fi
-          gh release create "$tag" \
-            --target "$SHA" \
-            --title "Ranki $tag" \
-            --generate-notes \
-            dist/*
           {
             printf '## Artifacts\n\n'
             printf '| File | Platform |\n| --- | --- |\n'
@@ -315,6 +321,10 @@ jobs:
             printf 'LICENSE and README.md; unpack and run ranki. SHA256SUMS lists\n'
             printf 'every file. Nix users can keep installing straight from the flake.\n'
           } > "$RUNNER_TEMP/notes.md"
-          body="$(gh release view "$tag" --repo "$REPO" --json body --jq .body)"
-          printf '%s\n\n' "$body" >> "$RUNNER_TEMP/notes.md"
-          gh release edit "$tag" --repo "$REPO" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" \
+            --repo "$REPO" \
+            --target "$SHA" \
+            --title "Ranki $tag" \
+            --notes "$(cat "$RUNNER_TEMP/notes.md")" \
+            --generate-notes \
+            dist/*

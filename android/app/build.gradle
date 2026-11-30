@@ -4,8 +4,9 @@ plugins {
 }
 
 // A release passes the workspace version in RANKI_VERSION so the APK carries
-// the tag's number; a plain build reads it from the workspace manifest. The
-// versionCode grows with the version so a release installs over an older one.
+// the tag's number; a plain build reads it from the workspace manifest.
+// versionCode is major * 1000000 + minor * 1000 + patch, so it grows with the
+// version while minor and patch stay under 1000.
 def workspaceManifest = new File(rootProject.projectDir, "../Cargo.toml").text
 def workspaceVersion = (workspaceManifest =~ /(?m)^version[ \t]*=[ \t]*"([^"]+)"/)[0][1]
 def releaseVersion = System.getenv("RANKI_VERSION") ?: workspaceVersion
@@ -20,7 +21,7 @@ android {
         applicationId "dev.ranki.android"
         minSdk 26
         targetSdk 36
-        versionCode versionMajor * 10000 + versionMinor * 100 + versionPatch
+        versionCode versionMajor * 1000000 + versionMinor * 1000 + versionPatch
         versionName releaseVersion
     }
 

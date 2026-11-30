@@ -111,7 +111,7 @@ export CARGO="$TMP/bin/cargo"
 export CARGO_LOG="$TMP/cargo.log"
 export GRADLE_LOG="$TMP/gradle.log"
 export ANDROID_HOME="$SDK"
-unset ANDROID_SDK_ROOT ANDROID_NDK_HOME NDK_HOME
+unset ANDROID_SDK_ROOT ANDROID_NDK_HOME NDK_HOME RANKI_ABIS
 
 : > "$CARGO_LOG"
 : > "$GRADLE_LOG"
