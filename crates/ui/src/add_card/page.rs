@@ -53,6 +53,11 @@ impl State {
             theme::page_width(state.width, nav_width)
         };
         let wide = !mobile && content_width >= s::NARROW_WIDTH;
+        let form_width = if wide && !occlusion_mode {
+            content_width - s::PREVIEW_W - s::PAGE_GAP
+        } else {
+            content_width.min(s::PAGE_MAX_WIDTH)
+        };
         let tabs = note_tabs(&state.models);
         let title = add
             .edit
@@ -179,7 +184,7 @@ impl State {
                     .w_full()
                     .gap(s::PAGE_GAP)
                     .items_start()
-                    .child(editor.w(content_width - s::PREVIEW_W - s::PAGE_GAP))
+                    .child(editor.w(form_width))
                     .child(preview_panel(state, colors, s::PREVIEW_W))
             } else {
                 col()
@@ -205,7 +210,13 @@ impl State {
                     add_shortcuts(s, event, tx)
                 },
             )
-            .child(page.child(footer(state, style, colors, add.edit.is_some())))
+            .child(page.child(footer(
+                state,
+                style,
+                colors,
+                add.edit.is_some(),
+                form_width,
+            )))
             .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
     }
 
@@ -257,11 +268,13 @@ pub(super) fn footer(
     style: theme::Style,
     colors: Palette,
     editing: bool,
+    width: f32,
 ) -> El {
     row()
+        .key("add-footer")
         .pt(s::FOOTER_PAD_TOP)
         .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
-        .w_full()
+        .w(width)
         .gap(16.0)
         .flex_wrap()
         .items_center()
