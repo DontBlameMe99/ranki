@@ -74,8 +74,12 @@ then `~/.config/ranki`. The module writes under `xdg.configHome`, which is
 hides the managed file. The collection and media live in the XDG data directory,
 which the module leaves alone.
 
-`settings` is a freeform Nix attribute set that the module renders as TOML. It is
-written in Nix, so a float needs a decimal point:
+`settings` is a freeform Nix attribute set that the module renders as TOML. Key
+names are the ones Ranki reads from `config.toml`, in `snake_case`, and any other
+name fails the build, so a typo is caught at `home-manager switch` instead of
+becoming a warning at run time.
+
+Values are written in Nix, so a float needs a decimal point:
 `settings.ui.font_size = 16.0;`. The generated file holds these keys:
 
 ```toml
@@ -129,17 +133,17 @@ to skip the work.
 
 The answer keys in `[study]` are the shortcuts for each rating, one shortcut per
 value and at most 24 characters. Set one to an empty string to turn that shortcut
-off. Anki's Home Manager names work for sync too:
+off. `key_file` takes a path, so a secret's path works:
 
 ```nix
 programs.ranki.settings.sync = {
-  autoSync = true;
-  keyFile = config.age.secrets."anki/sync-key".path;
+  auto_sync = true;
+  key_file = config.age.secrets."anki/sync-key".path;
 };
 ```
 
-The module writes those as `auto_sync` and `key_file`. Sync turns on when
-`auto_sync` is true or a key file or username is set, unless `enabled = false`.
+Sync turns on when `auto_sync` is true or a key file or username is set, unless
+`enabled = false`.
 Auto sync also needs credentials at run time: a usable key file,
 `--sync-hkey-file`, `RANKI_SYNC_HKEY`, `RANKI_SYNC_USERNAME` with
 `RANKI_SYNC_PASSWORD`, or the host key a sign-in in the window saved. A key is
