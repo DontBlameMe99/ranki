@@ -23,7 +23,7 @@ use rune_kit::ScrollBar;
 use self::{
     data::{
         BrowseEntry, BrowseHit, BrowserRow, build_browse_entries,
-        ensure_card_loaded, load_visible_rows, plain_text, sort_browse_cards,
+        ensure_card_loaded, load_visible_rows, sort_browse_cards,
     },
     metrics::{
         FIELD_PAD_X, FIELD_PAD_Y, GRID_GAP, HEADER_GAP,
@@ -872,18 +872,15 @@ fn field_preview(
     } else {
         (15.0, 400.0, colors.text, 22.5)
     };
-    let mut content = plain_text(value);
+    let mut content = value.to_owned();
     if let Some(tag) = source_tag {
         content.push_str(" (");
         content.push_str(tag);
         content.push(')');
     }
-    let rendered_value = text(content)
-        .key(key)
-        .font(TextStyle::new(size, weight).lh(line_height))
-        .color(ink)
-        .wrap()
-        .w_full();
+    let style = TextStyle::new(size, weight).lh(line_height);
+    let rendered_value =
+        card_view::field_view(state, &content, key, style, ink);
     let mut field_box = col()
         .w_full()
         .gap(theme::SPACE_RELATED)
