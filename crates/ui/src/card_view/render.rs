@@ -88,7 +88,17 @@ pub fn render(
     rendered
 }
 
-fn build(model: &NoteModel, note: &Note, ordinal: u16, side: Side) -> Rendered {
+/// Builds one side of a card, with its math rasterized and ready to draw.
+///
+/// [`render`] adds the frame cache on top of this. The add-card preview calls
+/// it directly so it draws the body a card draws.
+#[must_use]
+pub fn build(
+    model: &NoteModel,
+    note: &Note,
+    ordinal: u16,
+    side: Side,
+) -> Rendered {
     let Some(rendered_source) = template_output(model, note, ordinal, side)
     else {
         return Rendered {
@@ -168,40 +178,13 @@ fn template_output(
     Some(render_template(&source, fields, &front))
 }
 
-/// Builds only the text and media that the add-card preview draws.
-#[must_use]
-pub fn render_preview(
-    model: &NoteModel,
-    note: &Note,
-    ordinal: u16,
-    side: Side,
-) -> Rendered {
-    let Some(rendered_source) = template_output(model, note, ordinal, side)
-    else {
-        return Rendered {
-            text: String::from("This note has no template."),
-            side,
-            ..Rendered::default()
-        };
-    };
-    let (text, runs, _) =
-        parse_content(&rendered_source, model.is_cloze(), ordinal, side, None);
-    Rendered {
-        text,
-        runs,
-        media: media_refs(&rendered_source),
-        side,
-        ..Rendered::default()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::{fmt::Write as _, path::Path, sync::Arc};
 
     use rune::{Color, ImageCache};
 
-    use super::{Cache, render, render_preview};
+    use super::{Cache, build, render};
     use crate::card_view::{
         content::{CardBlock, MathKind, Side},
         fixtures::{card, model, note},
@@ -333,10 +316,24 @@ mod tests {
                     side,
                     Path::new(""),
                 );
-                let preview = render_preview(&model, &note(fields), 0, side);
+                let preview = build(&model, &note(fields), 0, side);
                 assert_eq!(preview.text, full.text, "{name} {side:?} text");
                 assert_eq!(preview.media, full.media, "{name} {side:?} media");
             }
+        }
+    }
+
+    #[test]
+    fn preview_bodies_carry_the_math_a_card_typesets() {
+        let model = model(&["Front"], "{{Front}}", "{{Front}}", false);
+        let expression = r"\sum_{n = 0}^8 (-1)^n";
+        let fields = [r"\(\sum_{n = 0}^8 (-1)^n\)"];
+        for side in [Side::Question, Side::Answer] {
+            let preview = build(&model, &note(&fields), 0, side);
+            assert!(
+                preview.math.holds(expression, MathKind::Inline),
+                "{side:?} preview must rasterize its math"
+            );
         }
     }
 
@@ -353,7 +350,7 @@ mod tests {
                 side,
                 Path::new(""),
             );
-            let preview = render_preview(&model, &note(&fields), 0, side);
+            let preview = build(&model, &note(&fields), 0, side);
             assert_eq!(preview.runs, full.runs, "{side:?} runs");
             assert!(
                 preview.runs.iter().any(|run| run.foreground.is_some()),

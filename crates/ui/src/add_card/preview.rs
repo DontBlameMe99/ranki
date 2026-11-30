@@ -1,11 +1,11 @@
 //! Live preview of the draft: both card sides and their media.
 
 use ranki_model::{Card, CardQueue, CardType, Note};
-use rune::{Color, El, Span, col, rich, row, text};
+use rune::{Color, El, col, row, text};
 
 use crate::{
     app::State as AppState,
-    card_view::{self, Side, TextRun},
+    card_view::{self, Side},
     components,
     theme::Palette,
 };
@@ -17,7 +17,11 @@ use super::style as s;
     clippy::too_many_lines,
     reason = "preview panel composes the two card sides and their media"
 )]
-pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
+pub(super) fn preview_panel(
+    state: &AppState,
+    colors: Palette,
+    width: f32,
+) -> El {
     let fields: Vec<String> = state
         .add
         .fields
@@ -30,6 +34,7 @@ pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
         .map_or(0, |model| model.card_ordinals(&fields).len());
     let mut panel = col()
         .key("add-preview")
+        .w(width)
         .gap(s::PREVIEW_GAP)
         .padding(s::PREVIEW_PAD)
         .radius(s::PREVIEW_RADIUS)
@@ -75,18 +80,13 @@ pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
                 .w_full(),
         );
     };
-    let max_width = s::PREVIEW_W - 2.0 * s::PREVIEW_PAD;
-    let mut question_spans =
-        run_spans(&preview.question.text, &preview.question.runs);
-    for span in bracket_spans(&preview.question.text, colors.mauve) {
-        question_spans.push(span);
-    }
-    question_spans.sort_by_key(|span| span.start);
+    let max_width = width - 2.0 * s::PREVIEW_PAD;
     panel = panel.child(preview_body(
-        &preview.question.text,
-        question_spans,
+        state,
+        &preview.question,
         colors.text,
         s::PREVIEW_QUESTION_MIN_H,
+        max_width,
     ));
     if !preview.question.media.is_empty() {
         panel = panel.child(card_view::media_column(
@@ -101,14 +101,11 @@ pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
         panel
             .child(components::divider(colors.surface1))
             .child(preview_body(
-                &preview.answer.text,
-                answer_spans(
-                    &preview.question.text,
-                    &preview.answer.text,
-                    colors.mauve,
-                ),
+                state,
+                &preview.answer,
                 colors.text,
                 0.0,
+                max_width,
             ));
     if !preview.answer.media.is_empty() {
         panel = panel.child(card_view::media_column(
@@ -121,110 +118,29 @@ pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
     }
     panel
 }
+/// Draws one preview half the way a card draws it, so math is typeset.
 #[expect(
     clippy::too_many_arguments,
-    reason = "preview text, spans, ink, and height belong together"
+    reason = "a preview body needs its state, rendering, ink, height, and width"
 )]
 fn preview_body(
-    content: &str,
-    spans: Vec<Span>,
+    state: &AppState,
+    rendered: &card_view::Rendered,
     base: Color,
     min_height: f32,
+    max_width: f32,
 ) -> El {
-    rich(content.to_owned(), spans)
-        .font(s::preview_body())
-        .color(base)
-        .wrap_anywhere()
-        .w_full()
-        .min_h(min_height)
-}
-
-fn run_spans(content: &str, runs: &[TextRun]) -> Vec<Span> {
-    let mut spans = Vec::new();
-    let mut cursor = 0usize;
-    for run in runs {
-        let start = cursor;
-        cursor = cursor.saturating_add(run.text.len());
-        if start >= content.len() {
-            break;
-        }
-        if let Some(color) = run.foreground {
-            spans
-                .push(Span::new(start, cursor.min(content.len())).color(color));
-        }
+    let mut body = col().w_full().min_h(min_height);
+    for part in card_view::body_parts(
+        state,
+        rendered,
+        base,
+        s::preview_body(),
+        max_width,
+    ) {
+        body = body.child(part);
     }
-    spans
-}
-
-fn bracket_spans(content: &str, ink: Color) -> Vec<Span> {
-    let mut spans = Vec::new();
-    let mut cursor = 0usize;
-    while let Some(relative) =
-        content.get(cursor..).and_then(|rest| rest.find('['))
-    {
-        let open = cursor.saturating_add(relative);
-        let Some(close) = content
-            .get(open..)
-            .and_then(|rest| rest.find(']'))
-            .map(|at| open.saturating_add(at).saturating_add(1))
-        else {
-            break;
-        };
-        spans.push(Span::new(open, close).color(ink).weight(600.0));
-        cursor = close;
-    }
-    spans
-}
-
-fn answer_spans(question: &str, answer: &str, ink: Color) -> Vec<Span> {
-    let mut spans = Vec::new();
-    let mut q = 0usize;
-    let mut a = 0usize;
-    while let Some(relative) = question.get(q..).and_then(|rest| rest.find('['))
-    {
-        let open = q.saturating_add(relative);
-        let Some(close) = question
-            .get(open..)
-            .and_then(|rest| rest.find(']'))
-            .map(|at| open.saturating_add(at).saturating_add(1))
-        else {
-            break;
-        };
-        let before = question.get(q..open).unwrap_or("");
-        a = after_text(answer, before, a);
-        let next = question
-            .get(close..)
-            .and_then(|rest| rest.find('['))
-            .map_or(question.len(), |at| close.saturating_add(at));
-        let after = question.get(close..next).unwrap_or("");
-        let end = if after.is_empty() {
-            answer.len()
-        } else {
-            find_text(answer, after, a).unwrap_or(answer.len())
-        };
-        if a < end {
-            spans.push(Span::new(a, end).color(ink).weight(700.0));
-        }
-        a = end;
-        q = next;
-    }
-    spans
-}
-
-fn find_text(haystack: &str, needle: &str, from: usize) -> Option<usize> {
-    if needle.is_empty() {
-        return Some(from);
-    }
-    haystack
-        .get(from..)
-        .and_then(|rest| rest.find(needle))
-        .map(|at| from.saturating_add(at))
-}
-
-fn after_text(haystack: &str, needle: &str, from: usize) -> usize {
-    find_text(haystack, needle, from).map_or(from, |at| {
-        at.saturating_add(needle.len()).min(haystack.len())
-    })
+    body
 }
 
 /// Reparses the draft into card bodies for the preview rail.
@@ -297,8 +213,7 @@ pub(super) fn update_preview(state: &mut AppState) {
         data: String::new(),
     };
     let question =
-        card_view::render_preview(&model, &note, card.ordinal, Side::Question);
-    let answer =
-        card_view::render_preview(&model, &note, card.ordinal, Side::Answer);
+        card_view::build(&model, &note, card.ordinal, Side::Question);
+    let answer = card_view::build(&model, &note, card.ordinal, Side::Answer);
     state.add.preview = Some(Preview { question, answer });
 }

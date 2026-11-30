@@ -197,7 +197,7 @@ jobs:
     name: Measure shard
     needs: [plan, build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -262,12 +262,27 @@ jobs:
               cd "$GITHUB_WORKSPACE"
               # shellcheck disable=SC2016
               nix develop --command bash -c '
+                set -euo pipefail
                 root="$1"
                 round="$2"
-                while read -r sha dir prefix; do
+                while read -r sha dir prefix || [ -n "$sha" ]; do
                   export RANKI_BIN="$root/$dir/ranki"
+                  report="$prefix-$round.json"
                   echo "Measuring $sha round $round"
-                  "$root/$dir/ranki-bench" measure --out "$prefix-$round.json"
+                  attempt=1
+                  until "$root/$dir/ranki-bench" measure --out "$report"; do
+                    rm -f "$report"
+                    if [ "$attempt" -ge 2 ]; then
+                      echo "Measurement for $sha round $round failed" >&2
+                      exit 1
+                    fi
+                    attempt=$((attempt + 1))
+                    echo "Retrying $sha round $round" >&2
+                  done
+                  if [ ! -s "$report" ]; then
+                    echo "No report for $sha round $round" >&2
+                    exit 1
+                  fi
                 done < "$3"
               ' _ "$GITHUB_WORKSPACE" "$round" "$RUNNER_TEMP/measure.tsv"
             )
