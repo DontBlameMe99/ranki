@@ -1009,3 +1009,50 @@ fn add_preview_typesets_math_inside_its_panel() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn every_note_type_tab_explains_itself_on_hover() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    for kind in StockModelKind::ALL {
+        f.rt.state
+            .store
+            .ensure_model(kind)
+            .map_err(|error| error.to_string())?;
+    }
+    f.rt.state.reload_collection();
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+
+    let tabs: Vec<ElementInfo> =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| {
+                !element.exiting
+                    && element
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("add-model-tab-"))
+            })
+            .collect();
+    assert_eq!(tabs.len(), 5, "one tab per note type the form offers");
+    for tab in &tabs {
+        let help = tab.help.as_deref().unwrap_or_default();
+        assert!(
+            !help.is_empty(),
+            "{:?} has no tooltip explaining the type",
+            tab.label
+        );
+    }
+
+    let basic = &tabs[0];
+    f.rt.pointer_move(
+        basic.rect[0] + basic.rect[2] * 0.5,
+        basic.rect[1] + basic.rect[3] * 0.5,
+    );
+    for _ in 0..24 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    let (tip, _) = f.rt.help_tooltip().expect("a tooltip on the resting tab");
+    assert_eq!(tip, "Shows a front, then its back.");
+    Ok(())
+}
