@@ -3,11 +3,11 @@
 
 use super::{
     EPS, Fixture, Rt, STEP, assert_close, assert_near, by_key, click_key,
-    counting_seed, descendants, expand_browse_decks, no_save, press, row_count,
-    runtime_at, seed, text, text_in,
+    click_key_with, counting_seed, descendants, expand_browse_decks, no_save,
+    press, row_count, runtime_at, seed, text, text_in,
 };
 use crate::{
-    app::{self, Confirmation, UiAction, View, dispatch},
+    app::{self, Confirmation, ToastKind, UiAction, View, dispatch},
     browse::{self, QueryResult},
 };
 use ranki_model::{NewNote, StockModelKind};
@@ -38,7 +38,12 @@ fn browse_card_menus_open_from_the_row_and_actions_button() -> Result<(), String
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
     expand_browse_decks(&mut f.rt)?;
-    let id = f.rt.state.browse.selected.ok_or("no selected card")?;
+    let id =
+        f.rt.state
+            .browse
+            .selected
+            .primary()
+            .ok_or("no selected card")?;
 
     let menu_button = format!("browse-menu-{id}");
     click_key(&mut f.rt, &menu_button)?;
@@ -68,7 +73,7 @@ fn browse_card_menus_open_from_the_row_and_actions_button() -> Result<(), String
     assert!(
         matches!(
             f.rt.state.confirmation,
-            Some(Confirmation::RemoveCard { id: removed, .. }) if removed == id
+            Some(Confirmation::RemoveCards { ref ids, .. }) if ids.as_slice() == [id]
         ),
         "the right-click menu acts on the card"
     );
@@ -84,12 +89,16 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
     assert_eq!(f.rt.state.browse.hits.len(), 2);
     assert_eq!(row_count(&f.rt, "browse-row-"), 2);
 
-    let selected = f.rt.state.browse.selected;
+    let selected = f.rt.state.browse.selected.primary();
     press(&mut f.rt, Key::Down, Mods::default());
-    let down = f.rt.state.browse.selected;
+    let down = f.rt.state.browse.selected.primary();
     assert_ne!(down, selected, "Down selects the next card");
     press(&mut f.rt, Key::Up, Mods::default());
-    assert_eq!(f.rt.state.browse.selected, selected, "Up restores it");
+    assert_eq!(
+        f.rt.state.browse.selected.primary(),
+        selected,
+        "Up restores it"
+    );
 
     click_key(&mut f.rt, "browse-search")?;
     text(&mut f.rt, "Question 1");
@@ -166,7 +175,7 @@ fn browse_async_tick_commits_a_worker_result() -> Result<(), String> {
         browse::tick(state, now, tx);
     });
     assert_eq!(f.rt.state.browse.hits.len(), 1);
-    assert_eq!(f.rt.state.browse.selected, Some(card_id));
+    assert_eq!(f.rt.state.browse.selected.primary(), Some(card_id));
     assert!(f.rt.state.browse.rows.contains_key(&card_id));
     assert_eq!(f.rt.state.browse.query.as_deref(), Some("Question 1"));
     assert_eq!(f.rt.state.browse.modified, Some(modified));
@@ -262,7 +271,7 @@ fn browse_async_tick_reports_a_worker_query_error() -> Result<(), String> {
     assert!(f.rt.state.browse.entries.is_empty());
     assert!(f.rt.state.browse.rows.is_empty());
     assert!(f.rt.state.browse.expanded.is_empty());
-    assert_eq!(f.rt.state.browse.selected, None);
+    assert_eq!(f.rt.state.browse.selected.ids().len(), 0);
     assert_eq!(f.rt.state.browse.query, None);
     assert!(!f.rt.state.browse.loading);
     Ok(())
@@ -600,7 +609,12 @@ fn browse_style_matches_the_design_tokens() -> Result<(), String> {
             .iter()
             .map(|hit| hit.card_id)
             .collect::<Vec<_>>();
-    let selected = f.rt.state.browse.selected.ok_or("no selected card")?;
+    let selected =
+        f.rt.state
+            .browse
+            .selected
+            .primary()
+            .ok_or("no selected card")?;
     let question = by_key(&f.rt, &format!("browse-question-{selected}"));
     let question_style = question
         .text_style
@@ -746,7 +760,7 @@ fn browse_names_and_draws_image_occlusion_cards() -> Result<(), String> {
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
     expand_browse_decks(&mut f.rt)?;
-    f.rt.update(|state, _| state.browse.selected = Some(card_id));
+    f.rt.update(|state, _| state.browse.selected.select(card_id));
     f.rt.frame(STEP);
 
     let row = by_key(&f.rt, &format!("browse-question-{card_id}"));
@@ -826,7 +840,7 @@ fn browse_preview_typesets_math() -> Result<(), String> {
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
     expand_browse_decks(&mut f.rt)?;
-    f.rt.update(|state, _| state.browse.selected = Some(card_id));
+    f.rt.update(|state, _| state.browse.selected.select(card_id));
     f.rt.frame(STEP);
 
     let front = by_key(&f.rt, "browse-preview-front");
@@ -880,7 +894,7 @@ fn preview_math_edges(viewport: (f32, f32)) -> Result<Vec<MathEdge>, String> {
     rt.update(|state, tx| state.goto(View::Browse, tx));
     rt.frame(STEP);
     expand_browse_decks(&mut rt)?;
-    rt.update(|state, _| state.browse.selected = Some(card_id));
+    rt.update(|state, _| state.browse.selected.select(card_id));
     rt.frame(STEP);
 
     let elements = rt.elements();
@@ -956,7 +970,12 @@ fn browse_header_stacks_and_table_fills_mobile_width() -> Result<(), String> {
         search.rect[1]
     );
     assert_near(table.rect[2], 358.0, "mobile table width");
-    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let selected = rt
+        .state
+        .browse
+        .selected
+        .primary()
+        .ok_or("no selected card")?;
     let preview = by_key(&rt, &format!("browse-detail-{selected}"));
     assert!(
         preview.rect[3] > 220.0,
@@ -1042,7 +1061,12 @@ fn browse_phone_keeps_the_preview_on_screen_at_568() -> Result<(), String> {
     rt.frame(STEP);
     expand_browse_decks(&mut rt)?;
 
-    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let selected = rt
+        .state
+        .browse
+        .selected
+        .primary()
+        .ok_or("no selected card")?;
     let preview = by_key(&rt, &format!("browse-detail-{selected}"));
     assert!(
         preview.rect[1] + preview.rect[3] <= 568.0 - 56.0,
@@ -1061,7 +1085,12 @@ fn browse_preview_keeps_a_usable_height_on_short_phones() -> Result<(), String>
     rt.frame(STEP);
     expand_browse_decks(&mut rt)?;
 
-    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let selected = rt
+        .state
+        .browse
+        .selected
+        .primary()
+        .ok_or("no selected card")?;
     let preview = by_key(&rt, &format!("browse-detail-{selected}"));
     assert!(
         preview.rect[3] >= 160.0 - EPS,
@@ -1080,7 +1109,12 @@ fn browse_short_phone_wheel_over_table_scrolls_the_page() -> Result<(), String>
     rt.frame(STEP);
     expand_browse_decks(&mut rt)?;
 
-    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let selected = rt
+        .state
+        .browse
+        .selected
+        .primary()
+        .ok_or("no selected card")?;
     let preview_key = format!("browse-detail-{selected}");
     let table = by_key(&rt, "browse-table");
     let before = by_key(&rt, &preview_key).rect[1];
@@ -1255,7 +1289,7 @@ fn browse_row_cache_keeps_the_selected_card_and_its_preview()
     f.rt.frame(STEP);
     expand_browse_decks(&mut f.rt)?;
     let first = f.rt.state.browse.hits[0].card_id;
-    assert_eq!(f.rt.state.browse.selected, Some(first));
+    assert_eq!(f.rt.state.browse.selected.primary(), Some(first));
 
     scroll_browse_to(&mut f.rt, 400);
     let state = &f.rt.state;
@@ -1275,7 +1309,12 @@ fn browse_row_cache_keeps_the_selected_card_and_its_preview()
     text_in(&f.rt, "Question 0?", &detail);
 
     press(&mut f.rt, Key::Down, Mods::default());
-    let moved = f.rt.state.browse.selected.ok_or("no card selected")?;
+    let moved =
+        f.rt.state
+            .browse
+            .selected
+            .primary()
+            .ok_or("no card selected")?;
     assert_ne!(moved, first, "Down did not move keyboard selection");
     assert!(
         f.rt.state.browse.rows.contains_key(&moved),
@@ -1330,5 +1369,251 @@ fn browse_row_cache_keeps_rows_when_a_window_fails_to_load()
         "a failed load evicted cached rows"
     );
     assert_eq!(state.browse.rows.len(), cached);
+    Ok(())
+}
+
+#[test]
+fn browse_ctrl_click_selects_several_cards_and_removes_them()
+-> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let cards =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+
+    click_key(&mut f.rt, &format!("browse-row-{}", cards[0]))?;
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    click_key_with(&mut f.rt, &format!("browse-row-{}", cards[2]), ctrl)?;
+    assert_eq!(f.rt.state.browse.selected.ids(), &[cards[0], cards[2]]);
+    assert_eq!(
+        f.rt.state.browse.selected.primary(),
+        Some(cards[2]),
+        "the last click owns the preview"
+    );
+
+    let (x, y) =
+        f.rt.find(&format!("browse-question-{}", cards[2]))
+            .ok_or("no card question")?;
+    f.rt.secondary_down(x, y);
+    f.rt.secondary_up(x, y);
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.find("browse-edit").is_none(),
+        "several cards cannot be edited at once"
+    );
+    click_key(&mut f.rt, "browse-remove")?;
+    assert!(
+        matches!(
+            f.rt.state.confirmation,
+            Some(Confirmation::RemoveCards { ref ids, .. })
+                if ids.as_slice() == [cards[0], cards[2]]
+        ),
+        "the menu removes every selected card"
+    );
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::Confirm, tx));
+    f.rt.frame(STEP);
+    let remaining =
+        f.rt.state
+            .store
+            .browse_cards("")
+            .map_err(|error| error.to_string())?;
+    assert_eq!(
+        remaining
+            .iter()
+            .map(|card| card.card_id)
+            .collect::<Vec<_>>(),
+        vec![cards[1]],
+        "only the unselected card is left"
+    );
+    assert_eq!(f.rt.state.browse.hits.len(), 1);
+    assert_eq!(
+        f.rt.state.browse.selected.ids(),
+        &[cards[1]],
+        "the reload selects the card that is left"
+    );
+    assert!(f.rt.state.toasts.iter().any(|toast| {
+        toast.kind == ToastKind::Success && toast.text == "Removed 2 cards"
+    }));
+    Ok(())
+}
+
+#[test]
+fn browse_shift_click_extends_the_selection_from_the_anchor()
+-> Result<(), String> {
+    let mut f = seed(4, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+
+    click_key(&mut f.rt, &format!("browse-row-{}", ids[1]))?;
+    click_key_with(&mut f.rt, &format!("browse-row-{}", ids[3]), shift)?;
+    assert_eq!(f.rt.state.browse.selected.ids(), &ids[1..=3]);
+
+    click_key_with(&mut f.rt, &format!("browse-row-{}", ids[0]), shift)?;
+    assert_eq!(
+        f.rt.state.browse.selected.ids(),
+        &ids[0..=1],
+        "a second Shift-click re-measures from the same anchor"
+    );
+    assert_eq!(f.rt.state.browse.selected.primary(), Some(ids[1]));
+    Ok(())
+}
+
+#[test]
+fn browse_ctrl_click_toggles_a_card_out_of_the_selection() -> Result<(), String>
+{
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+
+    click_key(&mut f.rt, &format!("browse-row-{}", ids[0]))?;
+    click_key_with(&mut f.rt, &format!("browse-row-{}", ids[1]), ctrl)?;
+    assert_eq!(f.rt.state.browse.selected.ids(), &[ids[0], ids[1]]);
+
+    click_key_with(&mut f.rt, &format!("browse-row-{}", ids[1]), ctrl)?;
+    assert_eq!(f.rt.state.browse.selected.ids(), &[ids[0]]);
+    assert_eq!(f.rt.state.browse.selected.primary(), Some(ids[0]));
+    Ok(())
+}
+
+#[test]
+fn browse_plain_click_collapses_a_multi_selection() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+
+    f.rt.update(|state, _| {
+        state.browse.selected.select(ids[0]);
+        state.browse.selected.click(
+            ids[1],
+            &[ids[0], ids[1]],
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        );
+    });
+    assert_eq!(f.rt.state.browse.selected.ids(), &[ids[0], ids[1]]);
+
+    click_key(&mut f.rt, &format!("browse-row-{}", ids[0]))?;
+    assert_eq!(f.rt.state.browse.selected.ids(), &[ids[0]]);
+    Ok(())
+}
+
+#[test]
+fn browse_ctrl_click_inside_a_range_keeps_the_anchor() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+
+    click_key(&mut f.rt, &format!("browse-row-{}", ids[0]))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{}", ids[2]),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    )?;
+    assert_eq!(f.rt.state.browse.selected.ids(), &ids[0..=2]);
+
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{}", ids[1]),
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    )?;
+    assert_eq!(f.rt.state.browse.selected.ids(), &[ids[0], ids[2]]);
+    assert_eq!(
+        f.rt.state.browse.selected.primary(),
+        Some(ids[0]),
+        "dropping a card inside the range leaves the anchor alone"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_dropping_the_anchor_loads_the_next_one() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+
+    click_key(&mut f.rt, &format!("browse-row-{}", ids[0]))?;
+    click_key_with(&mut f.rt, &format!("browse-row-{}", ids[1]), ctrl)?;
+    assert_eq!(f.rt.state.browse.selected.primary(), Some(ids[1]));
+
+    f.rt.update(|state, _| {
+        let _ = state.browse.rows.remove(&ids[0]);
+    });
+    click_key_with(&mut f.rt, &format!("browse-row-{}", ids[1]), ctrl)?;
+
+    assert_eq!(f.rt.state.browse.selected.primary(), Some(ids[0]));
+    assert!(
+        f.rt.state.browse.rows.contains_key(&ids[0]),
+        "the card the preview falls back to is loaded"
+    );
     Ok(())
 }

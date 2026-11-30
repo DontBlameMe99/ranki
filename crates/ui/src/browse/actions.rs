@@ -57,23 +57,13 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
 
 /// Moves the table selection by `step` card rows, skipping group rows.
 fn move_selection(state: &mut AppState, step: isize, tx: &mut Tx) {
-    let cards = state
-        .browse
-        .entries
-        .iter()
-        .filter_map(|entry| match entry {
-            BrowseEntry::Card { row } => {
-                state.browse.hits.get(*row).map(|hit| hit.card_id)
-            }
-            BrowseEntry::Group(_) => None,
-        })
-        .collect::<Vec<_>>();
+    let cards = visible_cards(state);
     if cards.is_empty() {
         return;
     }
     let selected = cards
         .iter()
-        .position(|id| Some(*id) == state.browse.selected);
+        .position(|id| Some(*id) == state.browse.selected.primary());
     let last = cards.len().saturating_sub(1);
     let next = match selected {
         Some(position) if step < 0 => {
@@ -86,9 +76,25 @@ fn move_selection(state: &mut AppState, step: isize, tx: &mut Tx) {
         None => 0,
     };
     if let Some(id) = cards.get(next) {
-        select_card(state, *id);
+        state.browse.selected.select(*id);
+        let _ = ensure_card_loaded(state, *id);
         tx.scroll_into_view_in("browse-rows", format!("browse-row-{id}"));
     }
+}
+
+/// The card ids of the table lines, in the order they appear on screen.
+fn visible_cards(state: &AppState) -> Vec<Id> {
+    state
+        .browse
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            BrowseEntry::Card { row } => {
+                state.browse.hits.get(*row).map(|hit| hit.card_id)
+            }
+            BrowseEntry::Group(_) => None,
+        })
+        .collect()
 }
 
 pub(super) fn toggle_group(state: &mut AppState, path: &str, tx: &mut Tx) {
@@ -101,10 +107,12 @@ pub(super) fn toggle_group(state: &mut AppState, path: &str, tx: &mut Tx) {
     tx.motion(COLLAPSE_MOTION);
 }
 
-pub(super) fn select_card(state: &mut AppState, id: Id) {
-    if state.browse.selected != Some(id) {
-        state.browse.selected = Some(id);
-        let _ = ensure_card_loaded(state, id);
+pub(super) fn select_card(state: &mut AppState, id: Id, tx: &Tx) {
+    let order = visible_cards(state);
+    state.browse.selected.click(id, &order, tx.mods());
+    let _ = ensure_card_loaded(state, id);
+    if let Some(anchor) = state.browse.selected.primary() {
+        let _ = ensure_card_loaded(state, anchor);
     }
 }
 
@@ -123,31 +131,48 @@ pub(super) fn open_card_menu(state: &mut AppState, id: Id, at: PointerPress) {
     }) else {
         return;
     };
-    state.browse.selected = Some(id);
+    if !state.browse.selected.contains(id) {
+        state.browse.selected.select(id);
+    }
     state.browse.menu = Some(CardMenu {
         id,
         note_id,
         front,
+        ids: state.browse.selected.ids().to_vec(),
         at,
     });
 }
 
-/// Removes a card, reloads the collection, and reports the result.
-pub fn remove_card(state: &mut AppState, id: Id, _tx: &mut Tx) {
-    match state.store.remove_card(id) {
-        Ok(()) => {
-            state.browse.selected = None;
-            let _ = state.browse.rows.remove(&id);
-            state.browse.menu = None;
-            state.reload_collection();
-            refresh(state);
-            state.toast(ToastKind::Success, "Card removed");
+/// Removes cards, reloads the collection, and reports the result.
+pub fn remove_cards(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
+    if ids.is_empty() {
+        return;
+    }
+    let mut removed = 0_usize;
+    let mut failure = None;
+    for id in ids {
+        match state.store.remove_card(*id) {
+            Ok(()) => {
+                removed = removed.saturating_add(1);
+                let _ = state.browse.rows.remove(id);
+            }
+            Err(error) => failure = Some(error),
         }
-        Err(error) => {
-            state.toast(
-                ToastKind::Error,
-                format!("Could not remove card: {error}"),
-            );
-        }
+    }
+    if removed > 0 {
+        state.browse.selected.clear();
+        state.browse.menu = None;
+        state.reload_collection();
+        refresh(state);
+        let message = if removed == 1 {
+            String::from("Card removed")
+        } else {
+            format!("Removed {removed} cards")
+        };
+        state.toast(ToastKind::Success, message);
+    }
+    if let Some(error) = failure {
+        state
+            .toast(ToastKind::Error, format!("Could not remove card: {error}"));
     }
 }

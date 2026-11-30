@@ -166,7 +166,7 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
             if query_changed {
                 state.browse.expanded.clear();
             }
-            state.browse.selected = None;
+            state.browse.selected.clear();
             state.browse.error =
                 Some(format!("Could not search cards: {error}"));
             state.browse.query = None;
@@ -192,11 +192,14 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
         })
         .collect::<Vec<_>>();
 
-    if !hits
-        .iter()
-        .any(|hit| state.browse.selected == Some(hit.card_id))
+    state
+        .browse
+        .selected
+        .retain(|id| hits.iter().any(|hit| hit.card_id == id));
+    if state.browse.selected.primary().is_none()
+        && let Some(first) = hits.first()
     {
-        state.browse.selected = hits.first().map(|hit| hit.card_id);
+        state.browse.selected.select(first.card_id);
     }
     if query_changed {
         state.browse.expanded.clear();
@@ -207,7 +210,7 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
     rebuild_browse_entries(state);
     state.browse.error = None;
     let _ = load_visible_rows(state, 0..INITIAL_ROWS);
-    if let Some(id) = state.browse.selected {
+    if let Some(id) = state.browse.selected.primary() {
         let _ = ensure_card_loaded(state, id);
     }
     if state.browse.generation != generation {

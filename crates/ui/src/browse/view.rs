@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use ranki_model::Id;
 use rune::{
     Align, Cx, El, GrowthSpec, ScrollSpec, TextStyle, Tx, col, el, row,
     text_input,
@@ -307,7 +308,7 @@ impl super::State {
                             card_row(
                                 id,
                                 row,
-                                app.browse.selected == Some(id),
+                                app.browse.selected.contains(id),
                                 line_columns,
                                 colors,
                                 exit_offset,
@@ -345,37 +346,47 @@ impl super::State {
         let Some(menu) = &self.menu else {
             return;
         };
-        let id = menu.id;
-        let note_id = menu.note_id;
-        let front = menu.front.clone();
-        let _ = kit::Menu::new(format!("browse-card-menu-{id}"))
-            .label("Card actions")
-            .open(true)
-            .at(menu.at.x, menu.at.y)
-            .item(
-                kit::MenuItem::new("Edit")
-                    .key("browse-edit")
-                    .icon(&PENCIL)
-                    .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
-                        state.browse.menu = None;
-                        add_card::edit_note(state, id, note_id, tx);
-                    }),
-            )
-            .separator()
-            .item(
-                kit::MenuItem::new("Remove")
-                    .key("browse-remove")
-                    .icon(&TRASH)
-                    .danger(true)
-                    .on_select_tx(move |state: &mut AppState, _tx: &mut Tx| {
-                        state.browse.menu = None;
-                        state.confirmation = Some(Confirmation::RemoveCard {
-                            id,
-                            front: front.clone(),
-                        });
-                    }),
-            )
+        let mut card_menu =
+            kit::Menu::new(format!("browse-card-menu-{}", menu.id))
+                .label("Card actions")
+                .open(true)
+                .at(menu.at.x, menu.at.y);
+        if menu.ids.len() == 1 {
+            card_menu =
+                card_menu.item(edit_item(menu.id, menu.note_id)).separator();
+        }
+        let _ = card_menu
+            .item(remove_item(menu.ids.clone(), menu.front.clone()))
             .on_close(|state: &mut AppState| state.browse.menu = None)
             .build(kit, layer);
     }
+}
+
+fn edit_item(id: Id, note_id: Id) -> kit::MenuItem {
+    kit::MenuItem::new("Edit")
+        .key("browse-edit")
+        .icon(&PENCIL)
+        .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+            state.browse.menu = None;
+            add_card::edit_note(state, id, note_id, tx);
+        })
+}
+
+fn remove_item(ids: Vec<Id>, front: String) -> kit::MenuItem {
+    let label = if ids.len() > 1 {
+        format!("Remove {} cards", ids.len())
+    } else {
+        String::from("Remove")
+    };
+    kit::MenuItem::new(label)
+        .key("browse-remove")
+        .icon(&TRASH)
+        .danger(true)
+        .on_select_tx(move |state: &mut AppState, _tx: &mut Tx| {
+            state.browse.menu = None;
+            state.confirmation = Some(Confirmation::RemoveCards {
+                ids: ids.clone(),
+                front: front.clone(),
+            });
+        })
 }

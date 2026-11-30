@@ -24,7 +24,7 @@ use ranki_model::{
     NewNote, Note, NoteModel, ReviewDecision, StockModelKind, Store,
     StoreError, Timing,
 };
-use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
+use rune::{ElementInfo, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -306,6 +306,20 @@ fn click_key(rt: &mut Rt, key: &str) -> Result<(), String> {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.05);
+    Ok(())
+}
+
+/// Clicks with modifiers held, as a Shift or Ctrl click arrives.
+fn click_key_with(rt: &mut Rt, key: &str, mods: Mods) -> Result<(), String> {
+    let (x, y) = rt
+        .find(key)
+        .ok_or_else(|| format!("no element with key {key}"))?;
+    rt.physical_input(PhysicalInput::Modifiers(mods));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.05);
+    rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
     Ok(())
 }
 
