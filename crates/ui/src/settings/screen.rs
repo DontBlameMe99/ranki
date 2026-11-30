@@ -345,7 +345,7 @@ mod tests {
         let appearance = by_key(&rt, "settings-appearance");
         near(appearance.rect[0], 16.0, "phone card x");
         near(appearance.rect[2], 358.0, "phone card width");
-        near(appearance.rect[3], 506.0, "phone appearance height");
+        near(appearance.rect[3], 490.0, "phone appearance height");
 
         let first = by_key(&rt, "study-answer-0");
         let second = by_key(&rt, "study-answer-1");

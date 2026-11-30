@@ -95,9 +95,7 @@ pub(super) fn appearance_card(
             setting_row(
                 compact,
                 "Math syntax",
-                Some(
-                    "How math is written in note fields. Anki always stores LaTeX.",
-                ),
+                Some("How math is written in note fields."),
                 segmented(
                     "appearance-math-syntax",
                     "Math syntax",
