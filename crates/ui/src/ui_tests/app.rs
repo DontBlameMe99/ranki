@@ -282,6 +282,13 @@ fn animations_off_leaves_no_frame_to_animate() -> Result<(), String> {
     f.rt.frame(0.0);
     assert_eq!(moving_frames(&mut f.rt), 0, "a hover lands at once");
 
+    // A press released off the button: the tint lands back at once.
+    f.rt.pointer_down(x, y);
+    f.rt.pointer_move(x, y + 300.0);
+    f.rt.pointer_up(x, y + 300.0);
+    f.rt.frame(0.0);
+    assert_eq!(moving_frames(&mut f.rt), 0, "a release lands at once");
+
     // Study: the answer appears whole, and a grade moves the progress bar.
     start_review(&mut f);
     press(&mut f.rt, Key::Text(" ".into()), Mods::default());
