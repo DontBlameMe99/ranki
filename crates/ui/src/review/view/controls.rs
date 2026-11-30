@@ -10,7 +10,11 @@ use crate::{
     theme::{self, Style},
 };
 
-use super::{COMPACT_RATING_CELL_HEIGHT, compact_review};
+use super::COMPACT_RATING_CELL_HEIGHT;
+
+/// Window width where the footer's long labels and keycaps fit side by side,
+/// including Undo's Ctrl Z keycap once a grade can be undone.
+const FULL_FOOTER_WIDTH: f32 = 600.0;
 
 pub(super) fn reveal_button(style: Style, card_width: f32) -> El {
     components::pressable(
@@ -136,10 +140,11 @@ pub(super) fn rating_row(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "a footer action carries its label, hint, icon, and handler"
+    reason = "a footer action carries its key, label, hint, icon, and handler"
 )]
 fn footer_action<F>(
     style: Style,
+    id: &'static str,
     label: &'static str,
     key: Option<&'static str>,
     icon: Option<&'static Icon>,
@@ -166,7 +171,7 @@ where
         theme::SPACE_RELATED
     };
     let mut button = row()
-        .key(format!("footer-{label}"))
+        .key(format!("footer-{id}"))
         .role("button")
         .label(label)
         .h(36.0)
@@ -196,7 +201,12 @@ where
 
 pub(super) fn footer(state: &AppState) -> El {
     let style = Style::new(state.colors(), state.theme());
-    let compact = compact_review(state.width);
+    let full = state.width >= FULL_FOOTER_WIDTH;
+    let (edit, add) = if full {
+        ("Edit card", "Add card")
+    } else {
+        ("Edit", "Add")
+    };
     row()
         .h(theme::FOOTER_HEIGHT)
         .w_full()
@@ -207,7 +217,8 @@ pub(super) fn footer(state: &AppState) -> El {
             footer_action(
                 style,
                 "Undo",
-                (!compact).then_some("Ctrl Z"),
+                "Undo",
+                full.then_some("Ctrl Z"),
                 Some(&icons::UNDO),
                 state.review.last_grade.is_some(),
                 |app: &mut AppState, tx: &mut Tx| {
@@ -217,7 +228,8 @@ pub(super) fn footer(state: &AppState) -> El {
             footer_action(
                 style,
                 "Shortcuts",
-                (!compact).then_some("?"),
+                "Shortcuts",
+                full.then_some("?"),
                 None,
                 true,
                 |app: &mut AppState, _tx: &mut Tx| {
@@ -225,14 +237,28 @@ pub(super) fn footer(state: &AppState) -> El {
                 },
             ),
         ]))
-        .child(row().gap(theme::SPACE_INLINE).child(footer_action(
-            style,
-            "Add card",
-            (!compact).then_some("A"),
-            Some(&icons::PLUS),
-            true,
-            |app: &mut AppState, tx: &mut Tx| {
-                dispatch(app, UiAction::OpenAdd, tx);
-            },
-        )))
+        .child(row().gap(theme::SPACE_INLINE).children(vec![
+            footer_action(
+                style,
+                "Edit",
+                edit,
+                full.then_some("E"),
+                Some(&icons::PENCIL),
+                state.review.current.is_some(),
+                |app: &mut AppState, tx: &mut Tx| {
+                    dispatch(app, UiAction::EditCard, tx);
+                },
+            ),
+            footer_action(
+                style,
+                "Add",
+                add,
+                full.then_some("A"),
+                Some(&icons::PLUS),
+                true,
+                |app: &mut AppState, tx: &mut Tx| {
+                    dispatch(app, UiAction::OpenAdd, tx);
+                },
+            ),
+        ]))
 }

@@ -2,9 +2,9 @@
 //! undo.
 
 use super::{
-    Fixture, Rt, STEP, assert_close, by_key, color_near, counting_seed,
-    counting_seed_with, no_save, press, runtime_at, seed, start_review,
-    stats_descendants, stats_element,
+    EPS, Fixture, Rt, STEP, assert_close, by_key, click_key, color_near,
+    counting_seed, counting_seed_with, no_save, press, runtime_at, seed,
+    start_review, stats_descendants, stats_element, text,
 };
 use crate::{
     app::{
@@ -13,7 +13,10 @@ use crate::{
     review::{self, Phase},
     theme,
 };
-use ranki_model::{NewNote, Rating};
+use ranki_model::occlusion::{
+    MaskShape, NormalizedRect, OcclusionMask, image_occlusion_fields,
+};
+use ranki_model::{NewNote, Rating, StockModelKind};
 use rune::{ElementInfo, Key, KeyEvent, Mods};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -411,6 +414,194 @@ fn escape_ends_the_study_session_on_decks() -> Result<(), String> {
     assert!(f.rt.state.review.current.is_none());
     assert!(f.rt.state.review.queue.is_empty());
     Ok(())
+}
+
+#[test]
+fn edit_card_opens_the_studied_card_in_the_form() -> Result<(), String> {
+    let (mut f, _, sessions) = counting_seed(1)?;
+    start_review(&mut f);
+    let card = f.rt.state.review.current.clone().ok_or("no current card")?;
+
+    click_key(&mut f.rt, "footer-Edit")?;
+    assert_eq!(f.rt.state.view, View::AddCard);
+    assert!(
+        f.rt.elements()
+            .iter()
+            .any(|element| element.text.as_deref() == Some("Question 0?")),
+        "the form shows the studied card's front"
+    );
+    assert_eq!(
+        f.rt.state.previous_view,
+        View::Browse,
+        "leaving the form lands on Browse"
+    );
+    assert_eq!(sessions.ends(), 1, "the study session closes for the form");
+
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, " edited");
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.view, View::Browse);
+    let saved =
+        f.rt.state
+            .store
+            .card(card.id)
+            .map_err(|error| error.to_string())?
+            .ok_or("the edited card is gone")?;
+    let note =
+        f.rt.state
+            .store
+            .note(saved.note_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("the edited note is gone")?;
+    assert_eq!(
+        note.fields.first().map(String::as_str),
+        Some("Question 0? edited"),
+        "the form wrote back to the studied card's note"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_e_key_edits_the_studied_card_and_escape_returns_to_browse()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    start_review(&mut f);
+
+    press(&mut f.rt, Key::Text("e".into()), Mods::default());
+    assert_eq!(f.rt.state.view, View::AddCard);
+    assert!(
+        f.rt.elements()
+            .iter()
+            .any(|element| element.text.as_deref() == Some("Question 0?")),
+        "the form holds the studied card"
+    );
+
+    press(&mut f.rt, Key::Escape, Mods::default());
+    assert_eq!(f.rt.state.view, View::Browse);
+    Ok(())
+}
+
+#[test]
+fn an_occlusion_card_cannot_be_edited_and_keeps_the_session()
+-> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    let model =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::ImageOcclusion)
+            .map_err(|error| error.to_string())?;
+    let fields = image_occlusion_fields(
+        "Label",
+        "Back",
+        "",
+        "occlusion.png",
+        &[OcclusionMask {
+            shape: MaskShape::Rect,
+            rect: NormalizedRect {
+                left: 0.1,
+                top: 0.1,
+                width: 0.2,
+                height: 0.2,
+            },
+        }],
+    );
+    let deck = f.deck;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: deck,
+            fields,
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| state.reload_collection());
+    start_review(&mut f);
+    assert!(
+        f.rt.state.review.current.is_some(),
+        "the occlusion card is on the stage"
+    );
+
+    press(&mut f.rt, Key::Text("e".into()), Mods::default());
+    assert_eq!(f.rt.state.view, View::Review);
+    assert!(
+        f.rt.state.review.session_open,
+        "the study session survives the refusal"
+    );
+    assert!(
+        f.rt.state.toasts.iter().any(|toast| {
+            toast.kind == ToastKind::Error
+                && toast.text.contains("cannot be edited")
+        }),
+        "the form explains why it refused"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_footer_fits_every_window_width() -> Result<(), String> {
+    for viewport in [
+        (320.0, 480.0),
+        (320.0, 568.0),
+        (360.0, 640.0),
+        (390.0, 844.0),
+        (400.0, 800.0),
+        (480.0, 800.0),
+        (520.0, 800.0),
+        (539.0, 800.0),
+        (540.0, 800.0),
+        (600.0, 800.0),
+        (1280.0, 800.0),
+    ] {
+        let mut f = seed(1, no_save())?;
+        let state = f.rt.state;
+        f.rt = runtime_at(state, viewport);
+        start_review(&mut f);
+        assert_footer_fits(&f.rt, viewport);
+        press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+        press(&mut f.rt, Key::Text("3".into()), Mods::default());
+        assert!(f.rt.state.review.last_grade.is_some(), "a grade can undo");
+        assert_footer_fits(&f.rt, viewport);
+    }
+    Ok(())
+}
+
+/// Every footer action stays inside the page padding, side by side.
+fn assert_footer_fits(rt: &Rt, viewport: (f32, f32)) {
+    let width = viewport.0;
+    let actions = rt
+        .elements()
+        .into_iter()
+        .filter(|element| !element.exiting)
+        .filter(|element| {
+            element
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("footer-"))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(actions.len(), 4, "the footer shows every action");
+    let mut right_edge: f32 = 0.0;
+    for action in &actions {
+        let key = action.key.as_deref().map_or("", |key| key);
+        let (x, w) = (action.rect[0], action.rect[2]);
+        assert!(
+            x >= theme::PAGE_X - EPS,
+            "{key} starts at {x}pt in a {width}pt window"
+        );
+        assert!(
+            x + w <= width - theme::PAGE_X + EPS,
+            "{key} ends at {}pt in a {width}pt window",
+            x + w
+        );
+        right_edge = right_edge.max(x + w);
+    }
+    assert_close(
+        right_edge,
+        width - theme::PAGE_X,
+        &format!("right edge in a {width}pt window"),
+    );
 }
 
 #[test]

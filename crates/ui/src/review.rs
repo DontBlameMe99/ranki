@@ -14,6 +14,7 @@ use ranki_model::{Card, DeckSteps, Id, Note, Rating};
 use rune::Tx;
 
 use crate::{
+    add_card,
     app::{State as AppState, UiAction, View},
     card_view,
 };
@@ -22,6 +23,7 @@ use self::{
     grade::{grade, toggle_reveal, undo_grade},
     progress::{session_complete, session_elapsed, whole_seconds},
     session::{end, study_again},
+    store::reopen_store_session,
 };
 
 pub use self::{
@@ -156,7 +158,20 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
             }
         }
         UiAction::EndSession => end(state, tx),
+        UiAction::EditCard => edit_card(state, tx),
         UiAction::NextDeck => next_deck(state, tx),
         _ => {}
+    }
+}
+
+/// Opens the studied card in the edit form, which saves back to Browse.
+fn edit_card(state: &mut AppState, tx: &mut Tx) {
+    let Some(card) = state.review.current.clone() else {
+        return;
+    };
+    end_store_session(state);
+    add_card::edit_note(state, card.id, card.note_id, tx);
+    if state.view != View::AddCard {
+        let _ = reopen_store_session(state);
     }
 }
