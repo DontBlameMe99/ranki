@@ -43,7 +43,7 @@ jobs:
       - name: Android target check
         run: |
           nix develop --command bash -lc \
-            'nix shell nixpkgs#cargo-ndk --command cargo ndk --target arm64-v8a --platform 26 check --package ranki --no-default-features --lib'
+            'nix shell nixpkgs#cargo-ndk --command cargo ndk --target arm64-v8a --target x86_64 --platform 26 check --package ranki --no-default-features --lib'
 
       - name: Android packaging checks
         run: bash android/scripts/test-build-apk.sh

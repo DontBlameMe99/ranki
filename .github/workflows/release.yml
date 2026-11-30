@@ -1,0 +1,320 @@
+name: Release
+
+# Manual release pipeline. Picking patch, minor or major bumps the workspace
+# version on main, builds the desktop binaries for Linux, macOS and Windows plus
+# the Android APK for both packaged ABIs, and publishes one GitHub release with
+# the tag, generated notes, every artifact and a SHA256SUMS file.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+        default: patch
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Bump version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      # main only takes pushes that bypass its ruleset, and the bypass it allows
+      # is a deploy key. Without one the bump cannot land, so say so up front
+      # instead of failing inside a push.
+      - name: Check the deploy key
+        env:
+          DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DEPLOY_KEY:-}" ]]; then
+            printf 'RELEASE_DEPLOY_KEY is empty. Add a deploy key with write access to the repository and store its private key as this secret.\n' >&2
+            exit 1
+          fi
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Compute the next version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force --quiet
+          tag_version="$(git tag --list 'v*' --sort=-v:refname | head -n1 | sed 's/^v//')"
+          manifest_version="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml | head -n1)"
+          for candidate in "$tag_version" "$manifest_version"; do
+            if [[ -n "$candidate" && ! "$candidate" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "cannot read a version from '$candidate'" >&2
+              exit 1
+            fi
+          done
+          # The workspace version wins when it is ahead, so a release that
+          # failed after its bump can be retried without lowering or skipping.
+          current="$manifest_version"
+          if [[ -n "$tag_version" ]]; then
+            current="$(printf '%s\n%s\n' "$tag_version" "$manifest_version" | sort -V | tail -n1)"
+          fi
+          IFS=. read -r major minor patch <<< "$current"
+          case "$BUMP" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+            *) echo "unknown bump: $BUMP" >&2; exit 1 ;;
+          esac
+          next="$major.$minor.$patch"
+          if git rev-parse --quiet --verify "refs/tags/v$next" > /dev/null; then
+            echo "tag v$next already exists" >&2
+            exit 1
+          fi
+          echo "version=$next" >> "$GITHUB_OUTPUT"
+          printf 'Bumping %s -> %s (%s)\n' "$current" "$next" "$BUMP"
+
+      - name: Bump the workspace version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          sed -i -E "0,/^version[[:space:]]*=[[:space:]]*\"[^\"]*\"/s//version    = \"$VERSION\"/" Cargo.toml
+          nix develop --command cargo update --workspace
+          python3 -c 'import sys; v = sys.argv[1]; manifest = open("Cargo.toml").read(); lock = open("Cargo.lock").read(); assert "version    = \"%s\"" % v in manifest, "Cargo.toml did not take the bump"; assert "name = \"ranki\"\nversion = \"%s\"" % v in lock, "Cargo.lock did not follow the bump"' "$VERSION"
+
+      - name: Commit and push the bump
+        id: commit
+        env:
+          DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/deploy_key"
+          (umask 077; printf '%s\n' "$DEPLOY_KEY" > "$key")
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git config user.name "ranki release"
+          git config user.email "release@users.noreply.github.com"
+          git add Cargo.toml Cargo.lock
+          git commit -m "chore(release): v$VERSION"
+          git remote set-url origin "git@github.com:$REPOSITORY.git"
+          git push origin HEAD:main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  desktop:
+    name: Build ${{ matrix.name }}
+    needs: prepare
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            suite: linux-x86_64
+            runs-on: ubuntu-24.04
+          - name: macOS arm64
+            suite: macos-aarch64
+            runs-on: macos-14
+          - name: Windows x86_64
+            suite: windows-x86_64
+            runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: Install the Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev libfontconfig1-dev libx11-dev libx11-xcb-dev \
+            libxcb1-dev libxrandr-dev libxi-dev libxcursor-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.suite }}
+
+      - name: Build the desktop app
+        run: cargo build --release --package ranki
+
+      - name: Package the tarball
+        if: runner.os != 'Windows'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          install -m 755 target/release/ranki "$stage/ranki"
+          install -m 644 LICENSE README.md "$stage/"
+          tar -czf "ranki-${VERSION}-${SUITE}.tar.gz" -C "$stage" .
+
+      - name: Package the zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          New-Item -ItemType Directory -Path stage | Out-Null
+          Copy-Item target/release/ranki.exe stage/
+          Copy-Item LICENSE, README.md stage/
+          Compress-Archive -Path stage/* -DestinationPath "ranki-$env:VERSION-$env:SUITE.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ranki-${{ matrix.suite }}
+          path: ranki-*
+          if-no-files-found: error
+
+  android:
+    name: Build the Android APK
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build the release APK
+        env:
+          RANKI_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          nix develop --command bash -lc \
+            'nix shell nixpkgs#cargo-ndk --command android/scripts/build-apk.sh release'
+      - name: Sign the APK
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          build_tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          unsigned="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          apk="ranki-${VERSION}-android.apk"
+          work="$(mktemp -d)"
+          if [[ -n "${KEYSTORE_BASE64:-}" ]]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$work/release.keystore"
+            alias_name="${KEY_ALIAS:?ANDROID_KEY_ALIAS is required with a keystore}"
+            store_pass="${KEYSTORE_PASSWORD:?ANDROID_KEYSTORE_PASSWORD is required}"
+            key_pass="${KEY_PASSWORD:-$store_pass}"
+          else
+            # No release keystore is configured, so sign with a throwaway key:
+            # the APK installs, and a later release cannot upgrade over it.
+            keytool -genkeypair -keystore "$work/release.keystore" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Ranki Release, O=Ranki" > /dev/null 2>&1
+            alias_name=androiddebugkey
+            store_pass=android
+            key_pass=android
+          fi
+          "$build_tools/zipalign" -f 4 "$unsigned" "$work/aligned.apk"
+          "$build_tools/apksigner" sign \
+            --ks "$work/release.keystore" \
+            --ks-pass "pass:$store_pass" \
+            --ks-key-alias "$alias_name" \
+            --key-pass "pass:$key_pass" \
+            --out "$apk" "$work/aligned.apk"
+          "$build_tools/zipalign" -c 4 "$apk"
+          "$build_tools/apksigner" verify --print-certs "$apk" | head -n 3
+          ls -lh "$apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ranki-android
+          path: ranki-*-android.apk
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [prepare, desktop, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write the checksums
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          REPO: ${{ github.repository }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if [[ -n "${KEYSTORE:-}" ]]; then
+            signing="signed with the project release key"
+          else
+            signing="signed with a throwaway key, so uninstall an earlier build before installing it"
+          fi
+          gh release create "$tag" \
+            --target "$SHA" \
+            --title "Ranki $tag" \
+            --generate-notes \
+            dist/*
+          {
+            printf '## Artifacts\n\n'
+            printf '| File | Platform |\n| --- | --- |\n'
+            printf '| ranki-%s-linux-x86_64.tar.gz | Linux, x86_64 |\n' "$VERSION"
+            printf '| ranki-%s-macos-aarch64.tar.gz | macOS, Apple silicon |\n' "$VERSION"
+            printf '| ranki-%s-windows-x86_64.zip | Windows, x86_64 |\n' "$VERSION"
+            printf '| ranki-%s-android.apk | Android, arm64-v8a and x86_64 |\n' "$VERSION"
+            printf '\nThe APK is %s. The desktop archives hold the ranki binary,\n' "$signing"
+            printf 'LICENSE and README.md; unpack and run ranki. SHA256SUMS lists\n'
+            printf 'every file. Nix users can keep installing straight from the flake.\n'
+          } > "$RUNNER_TEMP/notes.md"
+          body="$(gh release view "$tag" --repo "$REPO" --json body --jq .body)"
+          printf '%s\n\n' "$body" >> "$RUNNER_TEMP/notes.md"
+          gh release edit "$tag" --repo "$REPO" --notes-file "$RUNNER_TEMP/notes.md"

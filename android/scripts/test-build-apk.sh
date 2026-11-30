@@ -64,16 +64,23 @@ if [[ "${1:-}" == ndk && "${2:-}" == --version ]]; then
 fi
 output=""
 previous=""
+targets=()
 for arg in "$@"; do
-  if [[ "$previous" == "--output-dir" || "$previous" == "-o" ]]; then
-    output="$arg"
-  fi
+  case "$previous" in
+    --output-dir|-o) output="$arg" ;;
+    --target|-t) targets+=("$arg") ;;
+  esac
   previous="$arg"
 done
 [[ -n "$output" ]] || exit 1
-[[ ! -e "$output/arm64-v8a/libranki.so" ]] || exit 1
-mkdir -p "$output/arm64-v8a"
-: > "$output/arm64-v8a/libranki.so"
+[[ ${#targets[@]} -gt 0 ]] || exit 1
+for target in "${targets[@]}"; do
+  [[ ! -e "$output/$target/libranki.so" ]] || exit 1
+done
+for target in "${targets[@]}"; do
+  mkdir -p "$output/$target"
+  : > "$output/$target/libranki.so"
+done
 STUB
 
 cat > "$PROJECT/android/gradlew" <<'STUB'
@@ -110,17 +117,37 @@ unset ANDROID_SDK_ROOT ANDROID_NDK_HOME NDK_HOME
 : > "$GRADLE_LOG"
 "$SCRIPT" debug > "$TMP/output.log"
 assert_contains "$CARGO_LOG" "NDK=$SDK/ndk/27.1.12297006"
-assert_contains "$CARGO_LOG" "CARGO=ndk --target arm64-v8a --platform 26 --output-dir $PROJECT/android/app/src/main/jniLibs build --manifest-path $PROJECT/Cargo.toml --package ranki --no-default-features --lib"
-assert_not_contains "$CARGO_LOG" "CARGO=ndk --target arm64-v8a --platform 26 --output-dir $PROJECT/android/app/src/main/jniLibs build --manifest-path $PROJECT/Cargo.toml --package ranki --no-default-features --lib --release"
+assert_contains "$CARGO_LOG" "CARGO=ndk --target arm64-v8a --target x86_64 --platform 26 --output-dir $PROJECT/android/app/src/main/jniLibs build --manifest-path $PROJECT/Cargo.toml --package ranki --no-default-features --lib"
+assert_not_contains "$CARGO_LOG" "CARGO=ndk --target arm64-v8a --target x86_64 --platform 26 --output-dir $PROJECT/android/app/src/main/jniLibs build --manifest-path $PROJECT/Cargo.toml --package ranki --no-default-features --lib --release"
 assert_contains "$GRADLE_LOG" "GRADLE=-p $PROJECT/android --no-daemon assembleDebug"
 assert_contains "$TMP/output.log" "APK: $PROJECT/android/app/build/outputs/apk/debug/app-debug.apk"
+assert_contains "$TMP/output.log" "Rust -> $PROJECT/android/app/src/main/jniLibs/x86_64/libranki.so"
 
 : > "$CARGO_LOG"
 : > "$GRADLE_LOG"
 "$SCRIPT" release > "$TMP/output.log"
-assert_contains "$CARGO_LOG" "CARGO=ndk --target arm64-v8a --platform 26 --output-dir $PROJECT/android/app/src/main/jniLibs build --manifest-path $PROJECT/Cargo.toml --package ranki --no-default-features --lib --release"
+assert_contains "$CARGO_LOG" "CARGO=ndk --target arm64-v8a --target x86_64 --platform 26 --output-dir $PROJECT/android/app/src/main/jniLibs build --manifest-path $PROJECT/Cargo.toml --package ranki --no-default-features --lib --release"
 assert_contains "$GRADLE_LOG" "GRADLE=-p $PROJECT/android --no-daemon assembleRelease"
 assert_contains "$TMP/output.log" "APK: $PROJECT/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+
+: > "$CARGO_LOG"
+RANKI_ABIS="x86_64" "$SCRIPT" debug > /dev/null
+assert_contains "$CARGO_LOG" "CARGO=ndk --target x86_64 --platform 26"
+assert_not_contains "$CARGO_LOG" "--target arm64-v8a"
+
+mkdir -p "$PROJECT/android/app/src/main/jniLibs/arm64-v8a"
+: > "$PROJECT/android/app/src/main/jniLibs/arm64-v8a/libranki.so"
+: > "$PROJECT/android/app/src/main/jniLibs/arm64-v8a/stale.so"
+RANKI_ABIS="x86_64" "$SCRIPT" debug > /dev/null
+[[ ! -e "$PROJECT/android/app/src/main/jniLibs/arm64-v8a" ]] \
+  || fail "libraries from an earlier build were left for packaging"
+
+: > "$CARGO_LOG"
+if RANKI_ABIS="mips" "$SCRIPT" debug 2> "$TMP/error.log" > /dev/null; then
+  fail "unsupported ABI was accepted"
+fi
+assert_contains "$TMP/error.log" "unsupported ABI in RANKI_ABIS: mips"
+assert_not_contains "$CARGO_LOG" "CARGO=ndk --target"
 
 : > "$GRADLE_LOG"
 if "$SCRIPT" staging > /dev/null 2>&1; then
