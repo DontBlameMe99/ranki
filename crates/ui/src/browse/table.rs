@@ -7,6 +7,7 @@ use rune::{
 };
 
 use super::{
+    COLLAPSE_MOTION,
     data::{BrowseGroup, BrowserRow},
     icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
     metrics::{
@@ -16,7 +17,7 @@ use super::{
         TILE_ICON_SIZE, TILE_RADIUS, TILE_SIZE, TILE_SMALL_ICON_SIZE,
         TILE_SMALL_RADIUS, TILE_SMALL_SIZE,
     },
-    open_card_menu, select_card, toggle_group,
+    open_card_menu, row_exit, select_card, toggle_group,
 };
 use crate::{
     app::{State as AppState, UiAction, dispatch},
@@ -133,10 +134,15 @@ fn group_fill(group: &BrowseGroup, sub: bool, colors: theme::Palette) -> Color {
     clippy::too_many_lines,
     reason = "one deck row builds the chevron, tile, name, and grid cells"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "group rows need their content, columns, palette, and exit offset"
+)]
 pub(super) fn group_row(
     group: &BrowseGroup,
     columns: (f32, f32, f32),
     colors: theme::Palette,
+    exit_offset: f32,
 ) -> El {
     let path = group.path.clone();
     let toggle_path = group.path.clone();
@@ -193,8 +199,8 @@ pub(super) fn group_row(
                     "{} deck {chevron_label}",
                     if group.expanded { "Collapse" } else { "Expand" }
                 ))
-                .on_press_tx(move |state: &mut AppState, _tx| {
-                    toggle_group(state, &chevron_path);
+                .on_press_tx(move |state: &mut AppState, tx| {
+                    toggle_group(state, &chevron_path, tx);
                 })
                 .child(components::icon(
                     if group.expanded {
@@ -213,6 +219,8 @@ pub(super) fn group_row(
     }
     let mut line = row()
         .key(format!("browse-group-{path}"))
+        .transition(row_exit(exit_offset))
+        .fold_glide(COLLAPSE_MOTION)
         .min_h(ROW_MIN_HEIGHT)
         .w_full()
         .pl(ROW_PAD_LEFT)
@@ -225,8 +233,8 @@ pub(super) fn group_row(
         .cursor(rune::Cursor::Pointer)
         .role("button")
         .label(format!("Toggle deck {path}"))
-        .on_press_tx(move |state: &mut AppState, _tx| {
-            toggle_group(state, &toggle_path);
+        .on_press_tx(move |state: &mut AppState, tx| {
+            toggle_group(state, &toggle_path, tx);
         })
         .child(first)
         .child(
@@ -287,6 +295,7 @@ pub(super) fn card_row(
     active: bool,
     columns: (f32, f32, f32),
     colors: theme::Palette,
+    exit_offset: f32,
 ) -> El {
     let question = row_data.question.clone();
     let fill = if active {
@@ -304,6 +313,8 @@ pub(super) fn card_row(
     };
     row()
         .key(format!("browse-row-{id}"))
+        .transition(row_exit(exit_offset))
+        .fold_glide(COLLAPSE_MOTION)
         .min_h(ROW_MIN_HEIGHT)
         .w_full()
         .pl(ROW_PAD_LEFT + CARD_INDENT)
