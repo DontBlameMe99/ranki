@@ -12,7 +12,7 @@ use std::{
 
 use ranki_model::{
     BrowseCard, Card, CardQueue, CardType, CardWithNote, Deck, DeckStats,
-    DeckSteps, DeckTotals, Id, NewNote, Note, NoteModel, Rating,
+    DeckSteps, DeckTotals, Id, MathSyntax, NewNote, Note, NoteModel, Rating,
     ReviewDecision, Settings, StockModelKind, Store, StoreError, Timing,
 };
 use rune::{Color, ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
