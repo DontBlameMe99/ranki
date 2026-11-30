@@ -89,7 +89,7 @@ self: {
     && validOrNull (value: builtins.elem value ["latex" "typst"]) (
       ui.math_syntax or null
     )
-    && validOrNull (value: builtins.isFloat value && value >= 0.5 && value <= 0.999) (
+    && validOrNull (value: builtins.isFloat value && value >= 0.7 && value <= 0.99) (
       scheduler.desired_retention or null
     )
     && validOrNull builtins.isBool syncAuto
