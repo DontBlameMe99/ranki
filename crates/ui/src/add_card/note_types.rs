@@ -94,11 +94,12 @@ fn tab_help(state: &AppState, index: usize) -> String {
 }
 
 /// Imported note types have no known behavior, so the tooltip gives their shape.
+/// Templates rather than cards: a cloze model's card count depends on its text.
 fn custom_help(model: &NoteModel) -> String {
     format!(
         "Custom note type with {} and {}.",
         counted(model.fields.len(), "field"),
-        counted(model.templates.len(), "card")
+        counted(model.templates.len(), "card template")
     )
 }
 
@@ -261,5 +262,20 @@ pub(super) fn select_model(state: &mut AppState, index: usize) {
                 format!("Could not install {}: {error}", model.name),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::custom_help;
+    use ranki_model::StockModelKind;
+
+    #[test]
+    fn a_custom_type_tooltip_counts_templates_not_cards() {
+        let model = StockModelKind::Cloze.definition();
+        assert_eq!(
+            custom_help(&model),
+            "Custom note type with 2 fields and 1 card template."
+        );
     }
 }
