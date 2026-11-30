@@ -781,6 +781,7 @@ impl State {
         let front = menu.front.clone();
         let _ = kit::Menu::new(format!("browse-card-menu-{id}"))
             .label("Card actions")
+            .open(true)
             .at(menu.at.x, menu.at.y)
             .item(
                 kit::MenuItem::new("Edit")

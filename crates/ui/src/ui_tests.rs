@@ -1232,6 +1232,48 @@ fn creating_renaming_and_removing_a_deck_through_dialogs() -> Result<(), String>
     assert!(f.rt.find("deck-row-Renamed").is_none());
     Ok(())
 }
+#[test]
+fn browse_card_menus_open_from_the_row_and_actions_button() -> Result<(), String>
+{
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let id = f.rt.state.browse.selected.ok_or("no selected card")?;
+
+    let menu_button = format!("browse-menu-{id}");
+    click_key(&mut f.rt, &menu_button)?;
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.find("browse-edit").is_some(),
+        "three-dot renders the card menu"
+    );
+
+    press(&mut f.rt, Key::Escape, Mods::default());
+    assert!(
+        f.rt.find("browse-edit").is_none(),
+        "Escape closes the card menu"
+    );
+
+    let (x, y) =
+        f.rt.find(&format!("browse-question-{id}"))
+            .ok_or("no card question")?;
+    f.rt.secondary_down(x, y);
+    f.rt.secondary_up(x, y);
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.find("browse-edit").is_some(),
+        "right click renders the card menu"
+    );
+    click_key(&mut f.rt, "browse-remove")?;
+    assert!(
+        matches!(
+            f.rt.state.confirmation,
+            Some(Confirmation::RemoveCard { id: removed, .. }) if removed == id
+        ),
+        "the right-click menu acts on the card"
+    );
+    Ok(())
+}
 
 #[test]
 fn typing_in_browse_search_filters_rows() -> Result<(), String> {
