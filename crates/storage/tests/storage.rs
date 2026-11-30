@@ -2634,6 +2634,35 @@ fn tags_are_registered_in_schema18_tags_table() {
 }
 
 #[test]
+fn tags_are_registered_in_schema18_without_rowid_tags_table() {
+    let (_directory, path) = fixture();
+    {
+        let conn = Connection::open(&path).expect("open");
+        ranki_storage::register_collations(&conn).expect("collations");
+        conn.execute_batch(
+            "CREATE TABLE tags (
+                 tag TEXT NOT NULL PRIMARY KEY COLLATE unicase,
+                 usn INTEGER NOT NULL,
+                 collapsed INTEGER NOT NULL,
+                 config BLOB
+             ) WITHOUT ROWID;
+             INSERT INTO tags (tag, usn, collapsed) VALUES ('Existing', 1, 0);
+             UPDATE col SET ver = 18 WHERE id = 1;",
+        )
+        .expect("schema-18 tags table");
+    }
+    let mut store = Collection::open(&path).expect("open");
+    store
+        .add_note(&note(&["front", "back"], &["existing::child"]))
+        .expect("add note");
+    let card = store.find_cards("").expect("find")[0];
+    let saved = store.card(card).expect("card").expect("exists");
+    let note = store.note(saved.note_id).expect("note").expect("exists");
+    assert_eq!(note.tags, ["Existing::child"]);
+    assert_eq!(store.tags().expect("tags"), ["Existing", "Existing::child"]);
+}
+
+#[test]
 fn batch_canonify_adjusts_case_deduplicates_and_sorts_legacy_tags() {
     let (_directory, path) = fixture();
     let conn = Connection::open(&path).expect("open");

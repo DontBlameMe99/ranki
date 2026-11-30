@@ -202,9 +202,11 @@ struct Registry<'a> {
 impl<'a> Registry<'a> {
     fn open(conn: &'a Connection) -> Result<Self, StoreError> {
         if records::table_exists(conn, "tags")? {
-            let mut statement = conn
-                .prepare("SELECT tag FROM tags ORDER BY rowid")
-                .map_err(backend)?;
+            // Modern Anki collections declare `tags` WITHOUT ROWID, so the
+            // query cannot order by rowid. Consumers sort or hash these
+            // names, so the read needs no order of its own.
+            let mut statement =
+                conn.prepare("SELECT tag FROM tags").map_err(backend)?;
             let rows = statement
                 .query_map([], |row| row.get::<_, String>(0))
                 .map_err(backend)?;
