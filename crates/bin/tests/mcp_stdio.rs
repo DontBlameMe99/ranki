@@ -155,15 +155,22 @@ impl McpClient {
 struct Isolated {
     data: PathBuf,
     config: PathBuf,
+    cache: PathBuf,
 }
 
 fn isolated(dir: &TempDir, name: &str) -> Isolated {
     let root = dir.path().join(name);
     let data = root.join("xdg/data");
     let config = root.join("xdg/config");
+    let cache = root.join("xdg/cache");
     fs::create_dir_all(&data).unwrap();
     fs::create_dir_all(config.join("ranki")).unwrap();
-    Isolated { data, config }
+    fs::create_dir_all(cache.join("ranki")).unwrap();
+    Isolated {
+        data,
+        config,
+        cache,
+    }
 }
 
 fn command(app: &Isolated) -> Command {
@@ -172,7 +179,8 @@ fn command(app: &Isolated) -> Command {
         .env_clear()
         .env("HOME", &app.config)
         .env("XDG_DATA_HOME", &app.data)
-        .env("XDG_CONFIG_HOME", &app.config);
+        .env("XDG_CONFIG_HOME", &app.config)
+        .env("XDG_CACHE_HOME", &app.cache);
     command
 }
 

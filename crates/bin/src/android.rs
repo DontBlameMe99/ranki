@@ -28,20 +28,30 @@ pub fn start() {
         eprintln!("ranki: cannot resolve the config directory on Android");
         return;
     };
+    // Window state is not worth refusing to start over, which is also how the
+    // desktop build treats a missing cache directory.
+    let cache_dir = cache_dir();
+    if cache_dir.is_none() {
+        eprintln!(
+            "ranki: cannot resolve the cache directory on Android; window state will not persist"
+        );
+    }
     if let Err(error) = prepare(&data_dir, &config_dir) {
         eprintln!("ranki: cannot prepare storage: {error}");
         return;
     }
 
     let paths = DataPaths::new(&data_dir);
-    let saved_ui = load_ui_state(&config_dir);
-    let mut config = load_config(&config_dir);
-    saved_ui.apply_to_config(&mut config);
+    let saved_ui = cache_dir
+        .as_deref()
+        .map_or_else(UiState::default, load_ui_state);
+    let config = load_config(&config_dir);
     let mut settings = Settings::resolve(&config, paths);
     settings.ui_state = saved_ui;
 
-    let save_settings: ranki_ui::SettingsSaver =
-        Arc::new(move |current| save_settings(&config_dir, current));
+    let save_settings: ranki_ui::SettingsSaver = Arc::new(move |current| {
+        save_settings(&config_dir, cache_dir.as_deref(), current)
+    });
     let store = ReopeningCollection::new(&settings.paths.collection);
     ranki_ui::run(
         Box::new(store),
@@ -69,6 +79,15 @@ fn config_dir() -> Option<PathBuf> {
         })
         .or_else(|| xdg_dir("XDG_CONFIG_HOME", "ranki"))
         .or_else(|| home_dir(Path::new(".config/ranki")))
+}
+
+fn cache_dir() -> Option<PathBuf> {
+    explicit_dir("RANKI_CACHE_DIR")
+        .or_else(|| {
+            package_files_dir().map(|files| files.join("cache").join("ranki"))
+        })
+        .or_else(|| xdg_dir("XDG_CACHE_HOME", "ranki"))
+        .or_else(|| home_dir(Path::new(".cache/ranki")))
 }
 
 /// The app's private files folder. Android names the process after the
@@ -126,15 +145,26 @@ fn load_config(config_dir: &Path) -> Config {
         .map_or_else(Config::default, |text| parse(&text))
 }
 
-fn load_ui_state(config_dir: &Path) -> UiState {
-    let path = config_dir.join("ui-state.toml");
-    let Some(text) = read_text(&path, "ui state") else {
-        return UiState::default();
-    };
-    toml::from_str(&text).unwrap_or_else(|error| {
-        eprintln!("ranki: ui state: cannot read {}: {error}", path.display());
-        UiState::default()
-    })
+fn load_ui_state(cache_dir: &Path) -> UiState {
+    let path = cache_dir.join("ui-state.json");
+    match fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
+            eprintln!(
+                "ranki: ui state: cannot read {}: {error}",
+                path.display()
+            );
+            UiState::default()
+        }),
+        Err(error) => {
+            if error.kind() != io::ErrorKind::NotFound {
+                eprintln!(
+                    "ranki: ui state: cannot read {}: {error}",
+                    path.display()
+                );
+            }
+            UiState::default()
+        }
+    }
 }
 
 /// Reads a config file that may be absent, reporting only real I/O failures.
@@ -153,15 +183,23 @@ fn read_text(path: &Path, label: &str) -> Option<String> {
     }
 }
 
-fn save_settings(config_dir: &Path, current: &Settings) -> Result<(), String> {
+fn save_settings(
+    config_dir: &Path,
+    cache_dir: Option<&Path>,
+    current: &Settings,
+) -> Result<(), String> {
     let config_path = config_dir.join("config.toml");
     let mut config = load_config(config_dir);
     config.sync.enabled = current.sync.enabled;
+    config.sync.auto_sync = current.sync.auto;
     config.sync.username.clone_from(&current.sync.username);
     // Android writes the whole file on every save, so the change flag is moot.
     let _ = ranki_model::config::apply_ui_settings(&mut config, current);
     write_toml(&config_path, &config)?;
-    write_toml(&config_dir.join("ui-state.toml"), &current.ui_state)
+    match cache_dir {
+        Some(dir) => write_json(&dir.join("ui-state.json"), &current.ui_state),
+        None => Ok(()),
+    }
 }
 
 fn write_toml<T: serde::Serialize>(
@@ -169,6 +207,19 @@ fn write_toml<T: serde::Serialize>(
     value: &T,
 ) -> Result<(), String> {
     let text = toml::to_string(value).map_err(|error| error.to_string())?;
+    write_file(path, &text)
+}
+
+fn write_json<T: serde::Serialize>(
+    path: &Path,
+    value: &T,
+) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(value)
+        .map_err(|error| error.to_string())?;
+    write_file(path, &format!("{text}\n"))
+}
+
+fn write_file(path: &Path, text: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }

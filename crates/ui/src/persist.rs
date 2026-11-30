@@ -1,11 +1,15 @@
-//! One snapshot for every window-owned setting and durable UI choice.
+//! One snapshot of the durable window state.
 //!
-//! The snapshot lives in `UiState`, which is written to `ui-state.toml` by the
-//! injected saver. [`super::app::poll`] captures it after every change, so
-//! screens never need their own save calls. The exhaustive destructuring below
-//! makes a new root field a compile error until it is classified here.
+//! The snapshot lives in `UiState`, which is written to `ui-state.json` in the
+//! cache directory by the injected saver. [`super::app::poll`] captures it
+//! after every change, so screens never need their own save calls. The
+//! exhaustive destructuring below makes a new root field a compile error until
+//! it is classified here.
+//!
+//! Settings are not part of the snapshot. Theme, motion and auto sync are
+//! written to `config.toml` by the saver instead, so each value has one home.
 
-use ranki_model::{MotionChoice, UiState};
+use ranki_model::UiState;
 use rune::TextEdit;
 
 use crate::app::{State, View};
@@ -57,9 +61,6 @@ pub fn capture(state: &State) -> UiState {
     UiState {
         view: (*view).into(),
         previous_view: (*previous_view).into(),
-        theme: Some(options.theme),
-        motion: Some(MotionChoice::from_setting(options.reduce_motion)),
-        sync_auto: Some(options.sync.auto),
         nav_width: nav.width.or(options.ui_state.nav_width),
         nav_expanded_width: nav.expanded_width(),
         selected_deck: *selected,

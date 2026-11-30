@@ -32,7 +32,15 @@ Config file:
 2. `XDG_CONFIG_HOME/ranki/config.toml`
 3. `HOME/.config/ranki/config.toml`
 
-GUI layout state lives in `ui-state.toml` beside `config.toml`. A missing config file means defaults.
+A missing config file means defaults.
+
+Cache directory:
+
+1. `RANKI_CACHE_DIR`
+2. `XDG_CACHE_HOME/ranki`
+3. `HOME/.cache/ranki`
+
+The cache directory holds `ui-state.json`, which is window state only: the last screen, the layout, the deck and browse filters, and the Add Card draft. Settings do not live there. The theme, animation and auto sync choice are written to `config.toml`. Deleting `ui-state.json` resets the layout and filters and discards the draft. Set `RANKI_CACHE_DIR` when neither `HOME` nor `XDG_CACHE_HOME` is available, otherwise the GUI runs but keeps no state between launches.
 
 ```bash
 RANKI_DATA_DIR=./ranki-data RANKI_CONFIG_DIR=./ranki-config ranki check

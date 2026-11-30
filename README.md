@@ -172,14 +172,16 @@ one file with owner-only permissions holding one short printable line. An empty,
 unreadable, or group or world readable key file disables auto sync instead of
 falling back to an older key.
 
-The window keeps `ui-state.toml` beside `config.toml`: sidebar width, expanded
-decks, filters, and the Add Card draft. Home Manager does not manage that file,
-so switching generations keeps the layout. It also saves the resolved theme,
-animation, and auto sync choices at the end of every session, and those saved
-values override `config.toml` from then on. After changing them in Nix, delete
-`ui-state.toml` once so the managed values apply. The window's Settings screen
-also writes `config.toml`, which fails on a store link. Change managed settings
-in your Home Manager configuration instead.
+The window keeps `ui-state.json` in the cache directory, `$RANKI_CACHE_DIR`,
+`$XDG_CACHE_HOME/ranki`, or `~/.cache/ranki`. It holds window state only:
+sidebar width, expanded decks, filters, and the Add Card draft. That is outside
+the config directory, so Home Manager does not manage it and switching
+generations keeps the layout.
+
+Settings are not part of that file. Choosing a theme, an animation preference or
+auto sync in the window writes `config.toml` instead, so each setting has one
+home. That write fails when `config.toml` is a store link, which is why managed
+settings belong in your Home Manager configuration.
 
 ## Command line
 

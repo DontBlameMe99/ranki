@@ -24,7 +24,6 @@ pub use sync::read_sync_key;
 pub use sync::valid_sync_key;
 pub use ui::AddCardUi;
 pub use ui::MathSyntax;
-pub use ui::MotionChoice;
 pub use ui::ThemeChoice;
 pub use ui::UiConfig;
 pub use ui::UiState;

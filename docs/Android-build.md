@@ -101,13 +101,24 @@ upgrade over a release signed with another key.
 ## Storage
 
 Android resolves the app's private folders the same way the desktop resolves
-XDG folders: `RANKI_DATA_DIR` and `RANKI_CONFIG_DIR` win when set. Otherwise the
-entry point reads the package name from `/proc/self/cmdline` and uses
-`/data/user/0/<package>/files/ranki` for the collection and
-`/data/user/0/<package>/files/config/ranki` for settings. Only the package folder
-exists after an install, so the first launch appends `files` itself and creates
-both trees. Rune's Kotlin host does not hand its `Context` to Rust, so this is the
-only path the app can open without a platform-specific bridge.
+XDG folders: `RANKI_DATA_DIR`, `RANKI_CONFIG_DIR` and `RANKI_CACHE_DIR` win
+when set. Otherwise the entry point reads the package name from
+`/proc/self/cmdline` and uses `/data/user/0/<package>/files/ranki` for the
+collection, `/data/user/0/<package>/files/config/ranki` for settings and
+`/data/user/0/<package>/files/cache/ranki` for the UI state file. When the
+package path cannot be derived, the cache falls back to `XDG_CACHE_HOME/ranki`
+and then `HOME/.cache/ranki`. Only the package folder exists after an install,
+so the first launch appends `files` itself and creates both trees. The cache
+folder appears when the window first saves its state, and it is a private
+subdirectory of `files`, not the platform `cacheDir`. Losing it costs the
+window layout and the Add Card draft. Settings are not kept there.
+
+An upgraded install keeps any old `files/config/ranki/ui-state.toml` where it
+is, and it is not read. A cache path that cannot be resolved is not fatal: the
+window then starts from defaults and skips saving state. A missing cache folder
+is different, and is recreated by the first save. Rune's Kotlin host does not
+hand its `Context` to Rust, so these are the only paths the app can open without
+a platform-specific bridge.
 
 Keep the activity name, the `dev.rune.lib_name` metadata and
 `windowSoftInputMode="adjustNothing"` in the manifest as they are: Rune's host

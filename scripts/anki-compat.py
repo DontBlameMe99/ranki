@@ -152,9 +152,12 @@ def ranki_env(path):
         path.symlink_to(collection)
     config = WORK / "config"
     (config / "ranki").mkdir(parents=True, exist_ok=True)
+    cache = WORK / "cache"
+    (cache / "ranki").mkdir(parents=True, exist_ok=True)
     return {
         "XDG_CONFIG_HOME": str(config),
         "XDG_DATA_HOME": str(data),
+        "XDG_CACHE_HOME": str(cache),
         "RANKI_DEV_NOW_SECS": str(NOW),
     }
 
