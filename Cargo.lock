@@ -3468,6 +3468,7 @@ dependencies = [
  "clap",
  "ranki-core",
  "ranki-format",
+ "ranki-math",
  "ranki-model",
  "ranki-storage",
  "ranki-sync",

@@ -234,6 +234,7 @@ mod tests {
     };
     use ranki_model::config::parse as parse_config;
     use crate::Cli;
+    use ranki_model::config::parse;
 
     fn cli(args: &[&str]) -> Cli {
         Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
@@ -463,9 +464,6 @@ mod tests {
         };
         assert!(apply_ui_settings(&mut config, &settings));
         let text = toml::to_string(&config).expect("serialize config");
-        assert_eq!(
-            parse_config(&text).ui.math_syntax,
-            MathSyntax::Typst
-        );
+        assert_eq!(parse_config(&text).ui.math_syntax, MathSyntax::Typst);
     }
 }

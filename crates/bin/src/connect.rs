@@ -18,6 +18,7 @@ use std::thread;
 use unicode_normalization::UnicodeNormalization;
 
 use ranki_core::FsrsScheduler;
+use ranki_math::FieldError;
 use ranki_model::AddNoteOptions;
 use ranki_model::Card;
 use ranki_model::CardQueue;
@@ -25,6 +26,7 @@ use ranki_model::CardType;
 use ranki_model::Deck;
 use ranki_model::DuplicateScope;
 use ranki_model::Id;
+use ranki_model::MathSyntax;
 use ranki_model::Note;
 use ranki_model::NoteModel;
 use ranki_model::Rating;
@@ -133,6 +135,19 @@ impl RpcResponse {
     }
 }
 
+fn math_rpc_error(errors: &[FieldError]) -> RpcError {
+    let messages = errors
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ");
+    InterfaceError::new(
+        ErrorCode::InvalidData,
+        format!("invalid math: {messages}"),
+    )
+    .into()
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "the HTTP entry point takes its collection, media directory, port, and scheduler"
@@ -142,6 +157,7 @@ pub fn serve(
     port: u16,
     media_dir: &Path,
     scheduler: &FsrsScheduler,
+    math_syntax: MathSyntax,
 ) -> CliResult<()> {
     let address = ("127.0.0.1", port);
     let server = Server::http(address).map_err(|error| {
@@ -149,7 +165,7 @@ pub fn serve(
     })?;
     let store = Arc::new(Mutex::new(Collection::open(path)?));
     eprintln!("listening on {}", server.server_addr());
-    serve_incoming(&server, &store, media_dir, scheduler)
+    serve_incoming(&server, &store, media_dir, scheduler, math_syntax)
 }
 
 #[expect(
@@ -161,6 +177,7 @@ fn serve_incoming(
     store: &Arc<Mutex<Collection>>,
     media_dir: &Path,
     scheduler: &FsrsScheduler,
+    math_syntax: MathSyntax,
 ) -> CliResult<()> {
     let header =
         Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..])
@@ -181,6 +198,7 @@ fn serve_incoming(
                 media_dir: worker_media_dir,
                 scheduler: worker_scheduler,
                 header: worker_header,
+                math_syntax,
             };
             scope.spawn(move || worker.run());
         }
@@ -210,6 +228,7 @@ struct Worker {
     media_dir: PathBuf,
     scheduler: FsrsScheduler,
     header: Header,
+    math_syntax: MathSyntax,
 }
 
 impl Worker {
@@ -221,6 +240,7 @@ impl Worker {
                 request,
                 &self.scheduler,
                 &self.header,
+                self.math_syntax,
             );
         }
     }
@@ -274,8 +294,15 @@ fn respond(
     mut request: Request,
     scheduler: &FsrsScheduler,
     header: &Header,
+    math_syntax: MathSyntax,
 ) {
-    let response = read_and_dispatch(store, media_dir, &mut request, scheduler);
+    let response = read_and_dispatch(
+        store,
+        media_dir,
+        &mut request,
+        scheduler,
+        math_syntax,
+    );
     let body = serde_json::to_string(&response).unwrap_or_else(|error| {
         let fallback =
             RpcResponse::error(format!("cannot encode response: {error}"));
@@ -296,6 +323,7 @@ fn read_and_dispatch(
     media_dir: &Path,
     request: &mut Request,
     scheduler: &FsrsScheduler,
+    math_syntax: MathSyntax,
 ) -> RpcResponse {
     let mut body = Vec::new();
     let limit = u64::try_from(MAX_BODY_BYTES).unwrap_or(u64::MAX);
@@ -321,7 +349,7 @@ fn read_and_dispatch(
     let Ok(mut guard) = store.lock() else {
         return RpcResponse::error("collection lock poisoned");
     };
-    dispatch_request(&mut guard, media_dir, &request, scheduler)
+    dispatch_request(&mut guard, media_dir, &request, scheduler, math_syntax)
 }
 
 #[cfg(test)]
@@ -334,12 +362,13 @@ fn handle_body(
     media_dir: &Path,
     body: &[u8],
     scheduler: &FsrsScheduler,
+    math_syntax: MathSyntax,
 ) -> RpcResponse {
     let request = match parse_request(body) {
         Ok(request) => request,
         Err(response) => return response,
     };
-    dispatch_request(store, media_dir, &request, scheduler)
+    dispatch_request(store, media_dir, &request, scheduler, math_syntax)
 }
 
 fn parse_request(body: &[u8]) -> Result<RpcRequest, RpcResponse> {
@@ -372,9 +401,17 @@ fn dispatch_request(
     media_dir: &Path,
     request: &RpcRequest,
     scheduler: &FsrsScheduler,
+    math_syntax: MathSyntax,
 ) -> RpcResponse {
     let params = request.params.as_ref().unwrap_or(&EMPTY_PARAMS);
-    match dispatch(store, media_dir, &request.action, params, scheduler) {
+    match dispatch(
+        store,
+        media_dir,
+        &request.action,
+        params,
+        scheduler,
+        math_syntax,
+    ) {
         Ok(result) => RpcResponse::ok(result),
         Err(error) => RpcResponse::error(error),
     }
@@ -390,6 +427,7 @@ fn dispatch(
     action: &str,
     params: &Value,
     scheduler: &FsrsScheduler,
+    math_syntax: MathSyntax,
 ) -> Result<Value, RpcError> {
     if let Some(result) = dispatch_without_store(action) {
         return result;
@@ -402,7 +440,8 @@ fn dispatch(
             store.models()?.iter().map(|model| model.name.as_str())
         ))),
         "modelFieldNames" => model_field_names(store, params),
-        "addNote" => add_note(store, media_dir, params),
+        "addNote" => add_note(store, media_dir, params, math_syntax),
+        "updateNoteFields" => update_note_fields(store, math_syntax, params),
         "findCards" => {
             Ok(json!(store.find_cards(param_str(params, "query")?)?))
         }
@@ -529,10 +568,15 @@ fn ordered_fields(
         .collect()
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "conversion syntax is threaded with the note request"
+)]
 fn add_note(
     store: &mut Collection,
     media_dir: &Path,
     params: &Value,
+    math_syntax: MathSyntax,
 ) -> Result<Value, RpcError> {
     let NoteRequest {
         note,
@@ -564,6 +608,8 @@ fn add_note(
     if ordered.first().is_none_or(|value| value.trim().is_empty()) {
         return Err("empty question".into());
     }
+    let fields = ranki_math::to_storage(math_syntax, &ordered, &[])
+        .map_err(|errors| math_rpc_error(&errors))?;
     let tags = note_tags(note)?;
     let (stage, staged) = stage_media(&media, media_dir)?;
     let published = match publish_media(&media, &staged, &stage, media_dir) {
@@ -577,7 +623,7 @@ fn add_note(
         &ranki_model::NewNote {
             model_id: model.id,
             deck_id: deck.id,
-            fields: ordered,
+            fields,
             tags,
         },
         &options,
@@ -602,6 +648,63 @@ fn add_note(
         return Err(media_cleanup_error(error, note_id));
     }
     Ok(note_id.map_or(Value::Null, |id| json!(id)))
+}
+
+#[expect(
+    clippy::excessive_nesting,
+    reason = "field lookup, validation, and conversion stay in one small handler"
+)]
+fn update_note_fields(
+    store: &mut Collection,
+    math_syntax: MathSyntax,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let note = member(params, "note")?;
+    let id = member(note, "id")?
+        .as_i64()
+        .ok_or("invalid parameter: id")?;
+    let supplied = member(note, "fields")?
+        .as_object()
+        .ok_or("invalid parameter: fields")?;
+    let mut stored = store
+        .note(id)?
+        .ok_or_else(|| format!("note not found: {id}"))?;
+    let model = store
+        .models()?
+        .into_iter()
+        .find(|model| model.id == stored.model_id)
+        .ok_or_else(|| format!("model not found: {}", stored.model_id))?;
+    for key in supplied.keys() {
+        if !model
+            .fields
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(key))
+        {
+            return Err(format!("unknown field: {key}").into());
+        }
+    }
+    let loaded = ranki_math::to_editor(math_syntax, &stored.fields);
+    let mut authored = loaded
+        .iter()
+        .map(|known| known.editor.clone())
+        .collect::<Vec<_>>();
+    for (index, name) in model.fields.iter().enumerate() {
+        if let Some((_, value)) = supplied
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        {
+            let text = value.as_str().ok_or("invalid parameter: fields")?;
+            let Some(slot) = authored.get_mut(index) else {
+                continue;
+            };
+            slot.clear();
+            slot.push_str(text);
+        }
+    }
+    stored.fields = ranki_math::to_storage(math_syntax, &authored, &loaded)
+        .map_err(|errors| math_rpc_error(&errors))?;
+    store.update_note_checked(&stored, None, None)?;
+    Ok(Value::Null)
 }
 
 fn bool_option(
@@ -1282,6 +1385,7 @@ mod tests {
     use super::dispatch;
     use super::handle_body;
     use crate::answer_card;
+    use ranki_model::MathSyntax;
     use ranki_model::Rating;
     use ranki_model::Store;
     use ranki_storage::Collection;
@@ -1310,7 +1414,8 @@ mod tests {
             "action": action, "version": 6, "params": params,
         }))
         .unwrap();
-        let response = handle_body(store, media(), &body, &scheduler());
+        let response =
+            handle_body(store, media(), &body, &scheduler(), MathSyntax::Latex);
         assert_eq!(response.error, None);
         response.result
     }
@@ -1348,6 +1453,7 @@ mod tests {
             &dir.path().join("collection.media"),
             &body,
             &scheduler(),
+            MathSyntax::Latex,
         )
     }
 
@@ -1368,8 +1474,13 @@ mod tests {
         let bytes: Vec<String> = bodies
             .iter()
             .map(|body| {
-                let response =
-                    handle_body(&mut store, media(), body, &scheduler());
+                let response = handle_body(
+                    &mut store,
+                    media(),
+                    body,
+                    &scheduler(),
+                    MathSyntax::Latex,
+                );
                 serde_json::to_string(&response).unwrap()
             })
             .collect();
@@ -1444,6 +1555,7 @@ mod tests {
             "addNote",
             &json!({"note": payload}),
             &scheduler(),
+            MathSyntax::Latex,
         )
         .unwrap_err();
         assert!(error.to_string().contains("unknown field"));
@@ -1507,6 +1619,7 @@ mod tests {
             "answerCards",
             &json!({"answers": [{"cardId": 1, "ease": 9}]}),
             &scheduler(),
+            MathSyntax::Latex,
         )
         .unwrap_err();
         assert!(error.to_string().contains("ease"));
@@ -1598,11 +1711,17 @@ mod tests {
             media(),
             br#"{"action":"nope","version":6,"params":{}}"#,
             &scheduler(),
+            MathSyntax::Latex,
         );
         assert_eq!(response.result, Value::Null);
         assert_eq!(response.error.as_deref(), Some("unsupported action: nope"));
-        let response =
-            handle_body(&mut store, media(), b"not json", &scheduler());
+        let response = handle_body(
+            &mut store,
+            media(),
+            b"not json",
+            &scheduler(),
+            MathSyntax::Latex,
+        );
         assert!(response.error.unwrap_or_default().contains("invalid JSON"));
     }
 
@@ -1626,9 +1745,15 @@ mod tests {
     #[test]
     fn transport_errors_keep_a_stable_code() {
         let (_dir, mut store) = fixture();
-        let error =
-            dispatch(&mut store, media(), "cardInfo", &json!({}), &scheduler())
-                .unwrap_err();
+        let error = dispatch(
+            &mut store,
+            media(),
+            "cardInfo",
+            &json!({}),
+            &scheduler(),
+            MathSyntax::Latex,
+        )
+        .unwrap_err();
         assert_eq!(error.0.code(), ErrorCode::Unsupported);
 
         let response = RpcResponse::error(ranki_model::StoreError::NotFound(
@@ -1692,7 +1817,13 @@ mod tests {
             ),
         ];
         for (body, expected) in cases {
-            let response = handle_body(&mut store, media(), body, &scheduler());
+            let response = handle_body(
+                &mut store,
+                media(),
+                body,
+                &scheduler(),
+                MathSyntax::Latex,
+            );
             assert_eq!(response.result, Value::Null);
             assert_eq!(response.error_code, expected, "{body:?}");
         }
@@ -1705,7 +1836,13 @@ mod tests {
             "action": "version", "version": 7, "params": {},
         });
         let body = serde_json::to_vec(&request).unwrap();
-        let response = handle_body(&mut store, media(), &body, &scheduler());
+        let response = handle_body(
+            &mut store,
+            media(),
+            &body,
+            &scheduler(),
+            MathSyntax::Latex,
+        );
         assert_eq!(
             response.error.as_deref(),
             Some("unsupported protocol version: 7")
@@ -1755,8 +1892,13 @@ mod tests {
         ];
         for (request, expected) in cases {
             let body = serde_json::to_vec(&request).unwrap();
-            let response =
-                handle_body(&mut store, media(), &body, &scheduler());
+            let response = handle_body(
+                &mut store,
+                media(),
+                &body,
+                &scheduler(),
+                MathSyntax::Latex,
+            );
             assert_eq!(response.error.as_deref(), Some(expected), "{request}");
         }
     }
@@ -2123,6 +2265,7 @@ mod tests {
                 "answerCards",
                 &params,
                 &scheduler(),
+                MathSyntax::Latex,
             )
             .unwrap_err();
             assert!(error.to_string().contains("invalid parameter"), "{error}");
@@ -2145,6 +2288,7 @@ mod tests {
                 {"cardId": card_id, "ease": 9}
             ]}),
             &scheduler(),
+            MathSyntax::Latex,
         )
         .unwrap_err();
         assert!(error.to_string().contains("ease"), "{error}");
@@ -2184,6 +2328,7 @@ mod tests {
             media(),
             &mut request,
             &scheduler(),
+            MathSyntax::Latex,
         );
         assert!(response.error.unwrap_or_default().contains("too large"));
         assert_eq!(response.result, Value::Null);
@@ -2215,7 +2360,13 @@ mod tests {
 
         thread::scope(|scope| {
             let runner = scope.spawn(|| {
-                super::serve_incoming(&server, &store, media(), &scheduler)
+                super::serve_incoming(
+                    &server,
+                    &store,
+                    media(),
+                    &scheduler,
+                    MathSyntax::Latex,
+                )
             });
 
             let mut stop = StopServer {
@@ -2290,6 +2441,7 @@ mod tests {
                 media(),
                 &mut request,
                 &finder_scheduler,
+                MathSyntax::Latex,
             );
             done_tx.send(response).unwrap();
         });
@@ -2303,6 +2455,7 @@ mod tests {
             media(),
             &mut version_request,
             &scheduler,
+            MathSyntax::Latex,
         );
         assert_eq!(version.error, None);
         assert_eq!(version.result, json!(6));
@@ -2316,5 +2469,71 @@ mod tests {
         let found = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         finder.join().unwrap();
         assert_eq!(found.error, None);
+    }
+
+    fn typst_call(
+        store: &mut Collection,
+        action: &str,
+        params: &Value,
+    ) -> RpcResponse {
+        let body = serde_json::to_vec(&json!({
+            "action": action, "version": 6, "params": params,
+        }))
+        .unwrap();
+        handle_body(store, media(), &body, &scheduler(), MathSyntax::Typst)
+    }
+
+    #[test]
+    fn typst_add_note_converts_math_and_reports_invalid_math() {
+        let (_dir, mut store) = fixture();
+        let mut payload = note("Default");
+        payload["fields"]["Front"] = json!("$x^2$");
+        let response =
+            typst_call(&mut store, "addNote", &json!({"note": payload}));
+        assert_eq!(response.error, None);
+        let card_id = store.find_cards("").unwrap()[0];
+        let note_id = store.card(card_id).unwrap().unwrap().note_id;
+        assert_eq!(
+            store.note(note_id).unwrap().unwrap().fields,
+            ["\\(x^2\\)", "Answer"]
+        );
+
+        let mut invalid = note("Default");
+        invalid["fields"]["Front"] = json!("$x^2");
+        let invalid_response =
+            typst_call(&mut store, "addNote", &json!({"note": invalid}));
+        assert_eq!(invalid_response.error_code, Some("invalid_data"));
+        let message = invalid_response.error.unwrap_or_default();
+        assert!(message.contains("field 1"), "{message}");
+        assert_eq!(store.find_cards("").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn update_note_fields_converts_and_persists_math() {
+        let (_dir, mut store) = fixture();
+        let note_id = add_card(&mut store);
+        let response = typst_call(
+            &mut store,
+            "updateNoteFields",
+            &json!({"note": {"id": note_id, "fields": {"Front": "$y^2$"}}}),
+        );
+        assert_eq!(response.error, None);
+        assert_eq!(response.result, json!(null));
+        assert_eq!(
+            store.note(note_id).unwrap().unwrap().fields,
+            ["\\(y^2\\)", "Answer"]
+        );
+
+        let unknown = typst_call(
+            &mut store,
+            "updateNoteFields",
+            &json!({"note": {"id": note_id, "fields": {"Missing": "x"}}}),
+        );
+        assert!(
+            unknown
+                .error
+                .unwrap_or_default()
+                .contains("unknown field: Missing")
+        );
     }
 }

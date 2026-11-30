@@ -29,6 +29,7 @@ ranki-core.workspace    = true
 ranki-storage.workspace = true
 ranki-sync              = { path = "../sync" }
 ranki-format.workspace  = true
+ranki-math.workspace     = true
 ranki-ui                = { workspace = true, optional = true }
 clap.workspace          = true
 serde.workspace         = true

@@ -24,6 +24,7 @@ use ranki_model::Note;
 use ranki_model::Store;
 use ranki_storage::Collection;
 use serde_json::Value;
+use serde_json::json;
 use tempfile::TempDir;
 
 struct Isolated {
@@ -1500,4 +1501,39 @@ fn shown_note_modified(output: &str) -> i64 {
     let columns: Vec<_> = line.split('\t').collect();
     assert_eq!(columns.get(5), Some(&"modified"), "{line}");
     columns.get(6).unwrap().parse().unwrap()
+}
+
+#[test]
+fn json_math_failure_reports_failing_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "math-json");
+    fs::write(
+        app.config.join("ranki/config.toml"),
+        "[ui]\nmath_syntax = 'typst'\n",
+    )
+    .unwrap();
+
+    let output = app
+        .command()
+        .args([
+            "add-note", "--model", "1", "--deck", "1", "--field", "$x^2",
+            "--field", "Back", "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let value = json_output(&String::from_utf8(output.stdout).unwrap());
+    assert_eq!(value["error"], json!("invalid math"));
+    assert_eq!(value["fields"][0]["field"], json!(0));
+    assert!(
+        value["fields"][0]["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("math"))
+    );
+    assert!(!app.collection().exists() || stored_note_count(&app) == 0);
+}
+
+fn stored_note_count(app: &Isolated) -> usize {
+    let store = Collection::open(&app.collection()).unwrap();
+    store.find_cards("").unwrap().len()
 }
