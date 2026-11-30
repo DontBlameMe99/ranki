@@ -656,9 +656,7 @@ where
     }
 }
 
-fn math_syntax_field<'de, D>(
-    deserializer: D,
-) -> Result<MathSyntax, D::Error>
+fn math_syntax_field<'de, D>(deserializer: D) -> Result<MathSyntax, D::Error>
 where
     D: Deserializer<'de>,
 {

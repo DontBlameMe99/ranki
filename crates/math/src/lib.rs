@@ -203,10 +203,12 @@ mod tests {
     fn storage(field: &str) -> Result<String, String> {
         to_storage(MathSyntax::Typst, &[field.to_owned()], &[])
             .map(|fields| fields.into_iter().next().unwrap_or_default())
-            .map_err(|errors| errors.into_iter().next().map_or_else(
-                String::new,
-                |error| error.message,
-            ))
+            .map_err(|errors| {
+                errors
+                    .into_iter()
+                    .next()
+                    .map_or_else(String::new, |error| error.message)
+            })
     }
 
     /// Typst input and the LaTeX Anki must receive for it.
@@ -224,7 +226,10 @@ mod tests {
         ),
         ("$vec(1, 2)$", "\\(\\vec{1}{2}\\)"),
         ("$ x \"and\" y $", "\\[x \\text{and} y\\]"),
-        ("$ integral_0^1 f(x) dif x $", "\\[\\int_0^1 f\\left(x\\right) \\mathrm{d} x\\]"),
+        (
+            "$ integral_0^1 f(x) dif x $",
+            "\\[\\int_0^1 f\\left(x\\right) \\mathrm{d} x\\]",
+        ),
         ("$upright(A)$", "\\(\\mathrm{A}\\)"),
         ("$arrow(v)$", "\\(\\overrightarrow{v}\\)"),
         (
@@ -308,13 +313,17 @@ mod tests {
     fn next_span_at(text: &str, cursor: usize) -> Option<FoundSpan<'_>> {
         let rest = text.get(cursor..)?;
         let opening = next_span(rest)?;
-        let start = cursor.saturating_add(opening.at).saturating_add(opening.open.len());
+        let start = cursor
+            .saturating_add(opening.at)
+            .saturating_add(opening.open.len());
         let tail = text.get(start..)?;
         let end = tail.find(opening.close)?;
         Some(FoundSpan {
             body: tail.get(..end)?,
             style: opening.style,
-            next: start.saturating_add(end).saturating_add(opening.close.len()),
+            next: start
+                .saturating_add(end)
+                .saturating_add(opening.close.len()),
         })
     }
 
@@ -362,10 +371,7 @@ mod tests {
     fn a_closing_brace_inside_math_does_not_end_a_cloze() {
         let field = "{{c1::value $sqrt(frac(1, 2))$ math}}";
         let converted = storage(field).expect("converted");
-        assert_eq!(
-            converted,
-            "{{c1::value \\(\\sqrt{\\frac{1}{2}}\\) math}}"
-        );
+        assert_eq!(converted, "{{c1::value \\(\\sqrt{\\frac{1}{2}}\\) math}}");
         assert!(converted.contains("}}"), "{converted}");
         let markers = ranki_model::cloze_markers(&converted);
         assert_eq!(markers.len(), 1);
@@ -383,7 +389,8 @@ mod tests {
             String::from("\\(x^2\\)"),
             String::from("{{c1::a $ b}}"),
         ];
-        let converted = to_storage(MathSyntax::Latex, &fields, &[]).expect("latex");
+        let converted =
+            to_storage(MathSyntax::Latex, &fields, &[]).expect("latex");
         assert_eq!(converted, fields);
     }
 
@@ -395,13 +402,12 @@ mod tests {
             loaded.first().map(|field| field.editor.as_str()),
             Some("\\(\\frac{a}{b}\\) and $x$")
         );
-        let edited = vec![loaded.first().map_or_else(String::new, |field| {
-            field.editor.clone()
-        })];
-        assert_eq!(
-            to_storage(MathSyntax::Typst, &edited, &loaded),
-            Ok(stored)
-        );
+        let edited = vec![
+            loaded
+                .first()
+                .map_or_else(String::new, |field| field.editor.clone()),
+        ];
+        assert_eq!(to_storage(MathSyntax::Typst, &edited, &loaded), Ok(stored));
     }
 
     #[test]
@@ -414,8 +420,7 @@ mod tests {
         );
         let edited = vec![String::from("$a/b$ plus $c$")];
         assert_eq!(
-            to_storage(MathSyntax::Typst, &edited, &loaded)
-                .expect("converted"),
+            to_storage(MathSyntax::Typst, &edited, &loaded).expect("converted"),
             vec![String::from("\\(\\frac{a}{b}\\) plus \\(c\\)")]
         );
     }
@@ -442,16 +447,14 @@ mod tests {
             loaded.first().map(|field| field.editor.as_str()),
             Some("$ sum_(i = 1)^(n) i $")
         );
-        assert_eq!(
-            to_storage(MathSyntax::Typst, &stored, &loaded),
-            Ok(stored)
-        );
+        assert_eq!(to_storage(MathSyntax::Typst, &stored, &loaded), Ok(stored));
     }
 
     #[test]
     fn errors_name_the_field_that_failed() {
         let fields = vec![String::from("$x$"), String::from("$y")];
-        let errors = to_storage(MathSyntax::Typst, &fields, &[]).expect_err("rejected");
+        let errors =
+            to_storage(MathSyntax::Typst, &fields, &[]).expect_err("rejected");
         assert_eq!(
             errors,
             vec![FieldError {

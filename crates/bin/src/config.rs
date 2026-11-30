@@ -245,8 +245,8 @@ mod tests {
     #[cfg(feature = "desktop")]
     use super::UiState;
     use super::{
-        Config, DataPaths, Settings, apply_study_settings,
-        apply_ui_settings, config_path, data_dir_path, resolve_settings,
+        Config, DataPaths, Settings, apply_study_settings, apply_ui_settings,
+        config_path, data_dir_path, resolve_settings,
     };
     use crate::Cli;
 

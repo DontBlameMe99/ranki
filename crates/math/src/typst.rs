@@ -2,9 +2,9 @@
 
 use std::ops::Range;
 
+use tylax::T2LOptions;
 use typst_syntax::ast::AstNode;
 use typst_syntax::{SyntaxKind, SyntaxNode, ast};
-use tylax::T2LOptions;
 
 use crate::cloze_signature;
 use crate::gate::check_mathjax;
@@ -102,12 +102,15 @@ fn collect(
     Ok(())
 }
 
-fn read_equation(node: &SyntaxNode, range: Range<usize>) -> Result<Equation, String> {
+fn read_equation(
+    node: &SyntaxNode,
+    range: Range<usize>,
+) -> Result<Equation, String> {
     let mut children = node.children();
     let opens =
         children.next().map(SyntaxNode::kind) == Some(SyntaxKind::Dollar);
-    let closes = children.next_back().map(SyntaxNode::kind)
-        == Some(SyntaxKind::Dollar);
+    let closes =
+        children.next_back().map(SyntaxNode::kind) == Some(SyntaxKind::Dollar);
     if !opens || !closes {
         return Err(String::from(
             "unclosed math: a `$` in this field starts math that never ends",

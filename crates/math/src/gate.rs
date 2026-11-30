@@ -97,3 +97,93 @@ fn environment_names<'a>(
     }
     Ok(names)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::check_mathjax;
+
+    /// LaTeX Anki renders with its default `MathJax` packages.
+    const ACCEPTED: &[&str] = &[
+        r"x^2",
+        r"\frac{a}{b}",
+        r"\sqrt[n]{x}",
+        r"\sum_{i=1}^{n} i",
+        r"\int_0^1 f(x)\,\mathrm{d}x",
+        r"\alpha \leq \beta \to \infty",
+        r"\mathbb{R} \subseteq \mathbb{C}",
+        r"\left(\frac{a}{b}\right)",
+        r"\begin{matrix} 1 & 2 \\ 3 & 4 \end{matrix}",
+        r"\begin{pmatrix}a&b\\c&d\end{pmatrix}",
+        r"\begin{cases} 1 & x > 0 \\ 0 & \text{else} \end{cases}",
+        r"\text{if } x > 0",
+        r"\operatorname{sgn}(x)",
+        r"\color{red}{x}",
+        r"\cancel{x}",
+        r"\boxed{x}",
+        r"\overline{x} \underbrace{y}",
+        r"\binom{n}{k}",
+        r"\lVert x \rVert",
+    ];
+
+    /// LaTeX that needs a package Anki does not ship, or leaves the math block.
+    const REJECTED: &[(&str, &str)] = &[
+        (r"$x$", "$"),
+        (r"\require{color}", "require"),
+        (r"\usepackage{amsmath}", "usepackage"),
+        (r"\documentclass{article}", "documentclass"),
+        (r"\label{eq:1}", "label"),
+        (r"\ref{eq:1}", "ref"),
+        (r"\eqref{eq:1}", "eqref"),
+        (r"\tag{1}", "tag"),
+        (r"\SI{3}{\metre}", "SI"),
+        (r"\num{3}", "num"),
+        (r"\textbf{bold}", "textbf"),
+        (r"\textit{ital}", "textit"),
+        (r"\emph{em}", "emph"),
+        (r"\section{One}", "section"),
+        (r"\bibliography{refs}", "bibliography"),
+        (r"\cite{key}", "cite"),
+        (r"\includegraphics{x.png}", "includegraphics"),
+        (r"\begin{tikzpicture}\end{tikzpicture}", "tikzpicture"),
+        (r"\begin{document}x\end{document}", "document"),
+        (r"\input{x}", "input"),
+        (r"\def\a{1}", "def"),
+        (r"\newcommand{\a}{1}", "newcommand"),
+        (r"\ce{H2O}", "ce"),
+        (r"\newline", "newline"),
+        ("x\ny", "newline"),
+        (r"\(x\)", "delimiter"),
+        (r"\begin{matrix} 1 & 2", "open"),
+        (r"\end{matrix}", "close"),
+    ];
+
+    #[test]
+    fn anki_safe_latex_is_accepted() {
+        for latex in ACCEPTED {
+            assert_eq!(check_mathjax(latex), Ok(()), "{latex}");
+        }
+    }
+
+    #[test]
+    fn package_dependent_latex_is_rejected() {
+        for (latex, expected) in REJECTED {
+            let message = check_mathjax(latex).expect_err(latex);
+            assert!(
+                message.contains(expected)
+                    || message.contains("line")
+                    || message.contains("environment")
+                    || message.contains("delimiter"),
+                "{latex}: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_rejected_command_names_the_command() {
+        for command in crate::REJECTED_COMMANDS {
+            let latex = format!("\\{command}{{x}}");
+            let message = check_mathjax(&latex).expect_err(&latex);
+            assert!(message.contains(command), "{latex}: {message}");
+        }
+    }
+}

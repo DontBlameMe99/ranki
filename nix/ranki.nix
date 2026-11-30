@@ -31,6 +31,9 @@ self: {
       ui.review_batch_size or null
     )
     && validOrNull builtins.isBool (ui.show_keyboard_hints or null)
+    && validOrNull (value: builtins.elem value ["latex" "typst"]) (
+      ui.math_syntax or null
+    )
     && validOrNull (value: builtins.isFloat value && value >= 0.5 && value <= 0.999) (
       scheduler.desired_retention or null
     )
@@ -77,13 +80,16 @@ in {
         ui.font_size = 16.0;
         ui.review_batch_size = 20;
         ui.show_keyboard_hints = true;
+        ui.math_syntax = "latex";
         scheduler.desired_retention = 0.9;
         sync.auto_sync = true;
         sync.key_file = "/run/agenix/anki/sync-key";
       };
       description = ''
         Freeform TOML attribute set written to ~/.config/ranki/config.toml.
-        Recognized sections are ui, scheduler, and sync. Sync keys accept the
+        Recognized sections are ui, scheduler, and sync. `ui.math_syntax` is
+        "latex" or "typst" and sets how math is written in note fields. Sync
+        keys accept the
         camelCase aliases autoSync and keyFile, like Anki's Home Manager module.
       '';
     };
