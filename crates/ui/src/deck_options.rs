@@ -19,13 +19,9 @@ pub struct State {
     name: String,
     pub new_per_day: TextEdit,
     pub reviews_per_day: TextEdit,
-    pub new_limit: TextEdit,
-    pub review_limit: TextEdit,
     pub learning_steps: TextEdit,
     pub relearning_steps: TextEdit,
     pub desired_retention: TextEdit,
-    pub desired_retention_override: TextEdit,
-    pub ignore_review_limit: bool,
     pub error: Option<String>,
 }
 
@@ -44,27 +40,11 @@ pub fn open(state: &mut AppState, deck: Id) {
     ui.name = name;
     ui.new_per_day = TextEdit::new(settings.new_per_day.to_string());
     ui.reviews_per_day = TextEdit::new(settings.reviews_per_day.to_string());
-    ui.new_limit = TextEdit::new(
-        settings
-            .new_limit
-            .map_or_else(String::new, |value| value.to_string()),
-    );
-    ui.review_limit = TextEdit::new(
-        settings
-            .review_limit
-            .map_or_else(String::new, |value| value.to_string()),
-    );
     ui.learning_steps = TextEdit::new(format_steps(&settings.learning_steps));
     ui.relearning_steps =
         TextEdit::new(format_steps(&settings.relearning_steps));
     ui.desired_retention =
         TextEdit::new(settings.desired_retention.to_string());
-    ui.desired_retention_override = TextEdit::new(
-        settings
-            .desired_retention_override
-            .map_or_else(String::new, |value| value.to_string()),
-    );
-    ui.ignore_review_limit = settings.new_cards_ignore_review_limit;
     ui.error = None;
 }
 
@@ -148,16 +128,6 @@ fn body(ui: &State, kit: &kit::Kit, colors: theme::Palette) -> El {
         .gap(theme::SPACE_RELATED)
         .child(section(colors, "Daily limits"))
         .child(daily_fields(kit, ui))
-        .child(
-            kit::Checkbox::new(ui.ignore_review_limit)
-                .label("New cards ignore review limit")
-                .on_toggle(|app: &mut AppState| {
-                    let options = &mut app.deck_options;
-                    options.ignore_review_limit = !options.ignore_review_limit;
-                })
-                .build(kit)
-                .key("deck-options-ignore"),
-        )
         .child(section(colors, "Learning steps"))
         .child(learning_fields(kit, ui))
         .child(section(colors, "FSRS"))
@@ -181,20 +151,6 @@ fn daily_fields(kit: &kit::Kit, ui: &State) -> El {
             "200",
             |app: &mut AppState| &mut app.deck_options.reviews_per_day,
         ))
-        .child(labeled_field(
-            kit,
-            "New cards/day this deck only",
-            &ui.new_limit,
-            "Preset",
-            |app: &mut AppState| &mut app.deck_options.new_limit,
-        ))
-        .child(labeled_field(
-            kit,
-            "Reviews/day this deck only",
-            &ui.review_limit,
-            "Preset",
-            |app: &mut AppState| &mut app.deck_options.review_limit,
-        ))
 }
 
 fn learning_fields(kit: &kit::Kit, ui: &State) -> El {
@@ -217,35 +173,16 @@ fn learning_fields(kit: &kit::Kit, ui: &State) -> El {
 }
 
 fn fsrs_fields(kit: &kit::Kit, ui: &State) -> El {
-    col()
-        .gap(theme::SPACE_RELATED)
-        .child(labeled_field(
-            kit,
-            "Desired retention (preset)",
-            &ui.desired_retention,
-            "0.9",
-            |app: &mut AppState| &mut app.deck_options.desired_retention,
-        ))
-        .child(labeled_field(
-            kit,
-            "Desired retention (this deck only)",
-            &ui.desired_retention_override,
-            "Preset",
-            |app: &mut AppState| {
-                &mut app.deck_options.desired_retention_override
-            },
-        ))
+    col().gap(theme::SPACE_RELATED).child(labeled_field(
+        kit,
+        "Desired retention",
+        &ui.desired_retention,
+        "0.9",
+        |app: &mut AppState| &mut app.deck_options.desired_retention,
+    ))
 }
 
 fn footer(style: Style, narrow: bool) -> El {
-    let copy = components::dialog_button(
-        style,
-        ButtonTone::Neutral,
-        "deck-options-copy",
-        "Copy preset for this deck",
-        None,
-    )
-    .on_press_tx(|app: &mut AppState, _tx: &mut Tx| copy_preset(app));
     let cancel = components::dialog_button(
         style,
         ButtonTone::Neutral,
@@ -266,21 +203,14 @@ fn footer(style: Style, narrow: bool) -> El {
         col()
             .w_full()
             .gap(theme::SPACE_RELATED)
-            .child(row().justify_end().child(copy))
-            .child(
-                row()
-                    .justify_end()
-                    .gap(theme::SPACE_RELATED)
-                    .child(cancel)
-                    .child(save),
-            )
+            .child(row().justify_end().child(cancel))
+            .child(row().justify_end().child(save))
     } else {
         row()
             .w_full()
             .flex_wrap()
             .justify_end()
             .gap(theme::SPACE_RELATED)
-            .child(copy)
             .child(cancel)
             .child(save)
     }
@@ -353,15 +283,9 @@ fn settings_from_form(state: &AppState) -> Result<DeckSettings, String> {
     Ok(DeckSettings {
         new_per_day: required_limit(&ui.new_per_day.text)?,
         reviews_per_day: required_limit(&ui.reviews_per_day.text)?,
-        new_limit: optional_limit(&ui.new_limit.text)?,
-        review_limit: optional_limit(&ui.review_limit.text)?,
         learning_steps,
         relearning_steps,
         desired_retention: retention_value(&ui.desired_retention.text)?,
-        desired_retention_override: optional_retention(
-            &ui.desired_retention_override.text,
-        )?,
-        new_cards_ignore_review_limit: ui.ignore_review_limit,
     })
 }
 
@@ -394,14 +318,6 @@ fn retention_value(text: &str) -> Result<f32, String> {
     Ok(value)
 }
 
-fn optional_retention(text: &str) -> Result<Option<f32>, String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    retention_value(trimmed).map(Some)
-}
-
 fn save(state: &mut AppState) {
     let Some(deck) = state.deck_options.deck else {
         return;
@@ -423,33 +339,6 @@ fn save(state: &mut AppState) {
     state.toast(ToastKind::Success, "Deck options saved");
 }
 
-fn copy_preset(state: &mut AppState) {
-    let Some(deck) = state.deck_options.deck else {
-        return;
-    };
-    let settings = match settings_from_form(state) {
-        Ok(settings) => settings,
-        Err(error) => {
-            state.deck_options.error = Some(error);
-            return;
-        }
-    };
-    if let Err(error) = state.store.make_deck_preset_exclusive(deck) {
-        state.deck_options.error =
-            Some(format!("Could not copy preset: {error}"));
-        return;
-    }
-    if let Err(error) = state.store.write_deck_settings(deck, &settings) {
-        state.deck_options.error =
-            Some(format!("Could not save options: {error}"));
-        return;
-    }
-    close(state);
-    state.reload_collection();
-    open(state, deck);
-    state.toast(ToastKind::Success, "Preset copied for this deck");
-}
-
 #[cfg(test)]
 mod tests {
     use crate::decks;
@@ -458,7 +347,7 @@ mod tests {
     use ranki_model::{NewNote, StockModelKind, Store};
     use rune::{Env, Runtime};
 
-    use super::{copy_preset, open, save};
+    use super::{open, save};
     use crate::app::{Launch, State, view as app_view};
 
     fn seeded() -> (tempfile::TempDir, State, ranki_model::Id) {
@@ -498,8 +387,6 @@ mod tests {
         assert_eq!(ui.learning_steps.text, "1m 10m");
         assert_eq!(ui.relearning_steps.text, "10m");
         assert_eq!(ui.desired_retention.text, "0.9");
-        assert_eq!(ui.new_limit.text, "");
-        assert_eq!(ui.desired_retention_override.text, "");
     }
 
     #[test]
@@ -507,8 +394,6 @@ mod tests {
         let (_dir, mut state, deck) = seeded();
         open(&mut state, deck);
         state.deck_options.new_per_day = rune::TextEdit::new("12");
-        state.deck_options.new_limit = rune::TextEdit::new("7");
-        state.deck_options.ignore_review_limit = true;
         save(&mut state);
 
         assert_eq!(state.deck_options.deck, None);
@@ -524,33 +409,45 @@ mod tests {
             .expect("settings")
             .expect("deck settings");
         assert_eq!(settings.new_per_day, 12);
-        assert_eq!(settings.new_limit, Some(7));
-        assert!(settings.new_cards_ignore_review_limit);
     }
 
     #[test]
-    fn copy_creates_an_exclusive_preset_and_reopens() {
+    fn save_gives_the_deck_its_own_preset() {
         let (_dir, mut state, deck) = seeded();
-        open(&mut state, deck);
-        state.deck_options.review_limit = rune::TextEdit::new("33");
-        copy_preset(&mut state);
-
-        assert_eq!(state.deck_options.deck, Some(deck));
-        assert_eq!(state.deck_options.review_limit.text, "33");
-        assert!(
-            state
-                .toasts
-                .iter()
-                .any(|toast| toast.text == "Preset copied for this deck")
-        );
-        let settings = state
+        let other = state.store.create_deck("Other").expect("other deck");
+        let before = state
             .store
-            .deck_settings(deck)
-            .expect("settings")
-            .expect("deck settings");
-        assert_eq!(settings.review_limit, Some(33));
-    }
+            .deck_settings(other.id)
+            .expect("other settings")
+            .expect("found");
+        let mut default = state
+            .store
+            .deck_presets()
+            .expect("presets")
+            .into_iter()
+            .find(|preset| preset.id == 1)
+            .expect("default preset");
+        default.fsrs_params_6 = vec![100.0; 19];
+        state.store.write_preset(&default).expect("write params");
 
+        open(&mut state, deck);
+        state.deck_options.desired_retention = rune::TextEdit::new("0.95");
+        save(&mut state);
+
+        assert_eq!(
+            state.store.deck_settings(other.id).expect("other settings"),
+            Some(before)
+        );
+        let private = state
+            .store
+            .deck_presets()
+            .expect("presets")
+            .into_iter()
+            .find(|preset| preset.name == "Seeded options")
+            .expect("private preset");
+        assert!((private.desired_retention - 0.95).abs() < 0.001);
+        assert_eq!(private.fsrs_params_6, vec![100.0; 19]);
+    }
     #[test]
     fn invalid_input_keeps_the_dialog_open_with_an_error() {
         let (_dir, mut state, deck) = seeded();
@@ -584,12 +481,10 @@ mod tests {
         };
         let modal = by_key("deck-options-modal");
         let nav = by_key("mobile-nav");
-        let copy = by_key("deck-options-copy");
         let cancel = by_key("deck-options-cancel");
         let save = by_key("deck-options-save");
         assert!(modal.rect[1] + modal.rect[3] <= nav.rect[1]);
-        assert!(copy.rect[1] + copy.rect[3] <= cancel.rect[1]);
-        assert_eq!(cancel.rect[1], save.rect[1]);
+        assert!(cancel.rect[1] + cancel.rect[3] <= save.rect[1]);
         assert!(save.rect[0] + save.rect[2] <= modal.rect[0] + modal.rect[2]);
     }
 }

@@ -26,7 +26,6 @@ use crate::anki;
 use crate::backend;
 use crate::fnv_hash;
 use crate::home_deck;
-use crate::options;
 use crate::records;
 use crate::records::card_from_row;
 use ranki_model::DEFAULT_DECK_ID;
@@ -861,46 +860,6 @@ fn set_config_number(
     }
     let text = serde_json::to_string(&config).map_err(backend)?;
     conn.execute("UPDATE col SET conf = ?1 WHERE id = 1", [text])
-        .map_err(backend)?;
-    Ok(())
-}
-
-/// Reads Anki's collection-wide `newCardsIgnoreReviewLimit` flag.
-pub fn new_cards_ignore_review_limit(conn: &Connection) -> bool {
-    queue_config(conn).new_ignores_review
-}
-
-/// Writes Anki's collection-wide `newCardsIgnoreReviewLimit` flag.
-///
-/// Anki stores this flag in the collection config rather than on a deck
-/// preset, so the deck options editor can show it but cannot scope it to one
-/// deck.
-pub fn write_new_cards_ignore_review_limit(
-    conn: &Connection,
-    value: bool,
-) -> Result<(), StoreError> {
-    const KEY: &str = "newCardsIgnoreReviewLimit";
-    let encoded = serde_json::to_vec(&json!(value)).map_err(backend)?;
-    if options::normalized(conn)? && records::table_exists(conn, "config")? {
-        conn.execute(
-            "INSERT INTO config (key, usn, mtime_secs, val) VALUES (?1, -1, ?2, ?3) \
-             ON CONFLICT(key) DO UPDATE SET val = excluded.val, \
-             mtime_secs = excluded.mtime_secs",
-            params![KEY, anki::now_secs()?, encoded],
-        )
-        .map_err(backend)?;
-    } else {
-        let col = records::read_col(conn)?;
-        let mut config = crate::parse_conf(&col.conf)?;
-        if let Some(object) = config.as_object_mut() {
-            let _ = object.insert(KEY.to_owned(), json!(value));
-        }
-        let text = serde_json::to_string(&config).map_err(backend)?;
-        conn.execute("UPDATE col SET conf = ?1 WHERE id = 1", [text])
-            .map_err(backend)?;
-    }
-    let stamp = crate::col_stamp(&records::read_col(conn)?)?;
-    conn.execute("UPDATE col SET mod = ?1 WHERE id = 1", [stamp.modified])
         .map_err(backend)?;
     Ok(())
 }

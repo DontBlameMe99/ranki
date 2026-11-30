@@ -116,7 +116,6 @@ pub struct UiState {
     pub motion: Option<MotionChoice>,
     /// `None` lets the configured auto-sync flag win.
     pub sync_auto: Option<bool>,
-    pub study_preset: Option<Id>,
     pub nav_expanded_width: Option<f32>,
     pub browse_expanded: Vec<String>,
     pub browse_selected: Option<Id>,
@@ -1004,7 +1003,7 @@ mod tests {
              theme = 'light'\nnav_width = 140.0\nselected_deck = 42\n\
              expanded_decks = ['Topic', 'Other']\ndeck_query = 'foo'\n\
              browse_query = 'bar'\nreview_all_decks = true\n\
-             motion = 'reduce'\nsync_auto = false\nstudy_preset = 7\n\
+             motion = 'reduce'\nsync_auto = false\n\
              nav_expanded_width = 220.0\n\
              browse_expanded = ['Deck']\nbrowse_selected = 9\n\
              [add_card]\ndeck = 3\nmodel_index = 1\nfields = ['front']\n\
@@ -1023,7 +1022,6 @@ mod tests {
         assert!(state.review_all_decks);
         assert_eq!(state.motion, Some(super::MotionChoice::Reduce));
         assert_eq!(state.sync_auto, Some(false));
-        assert_eq!(state.study_preset, Some(7));
         assert_eq!(state.nav_expanded_width, Some(220.0));
         assert_eq!(state.browse_expanded, ["Deck"]);
         assert_eq!(state.browse_selected, Some(9));

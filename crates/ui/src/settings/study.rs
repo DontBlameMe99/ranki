@@ -1,6 +1,8 @@
-//! Study settings: presets, leeches, rollover, and answer keys.
+//! Study settings: global study values, rollover, and answer keys.
 
-use ranki_model::{DeckPreset, Id, LeechAction, Rating};
+use std::array;
+
+use ranki_model::{DeckPreset, LeechAction, Rating};
 use rune::TextEdit;
 
 use crate::app::{
@@ -20,13 +22,27 @@ const MAX_KEY_CHARS: usize = 24;
 const MAX_LEECH_THRESHOLD: u32 = 9999;
 
 /// Cached values for the study panel. Refreshed when the screen opens.
-#[derive(Default)]
 pub struct State {
     pub loaded: bool,
-    pub presets: Vec<DeckPreset>,
-    pub preset_id: Option<Id>,
+    pub leech_threshold: u32,
+    pub leech_action: LeechAction,
+    pub easy_days_percentages: Vec<f32>,
     pub rollover: u8,
     pub answer_fields: [TextEdit; 4],
+}
+
+impl Default for State {
+    fn default() -> Self {
+        let preset = DeckPreset::default();
+        Self {
+            loaded: false,
+            leech_threshold: preset.leech_threshold,
+            leech_action: preset.leech_action,
+            easy_days_percentages: preset.easy_days_percentages,
+            rollover: 0,
+            answer_fields: array::from_fn(|_| TextEdit::new(String::new())),
+        }
+    }
 }
 
 /// Rating's slot in the answer key fields.
@@ -61,40 +77,34 @@ pub const fn answer_field_mut(
     &mut state.settings.answer_fields[slot]
 }
 
-/// The preset shown by the study panel.
-#[must_use]
-pub fn selected_preset(state: &AppState) -> Option<&DeckPreset> {
-    state
-        .settings
-        .presets
-        .iter()
-        .find(|preset| Some(preset.id) == state.settings.preset_id)
+fn easy_days(preset: &DeckPreset) -> Vec<f32> {
+    if preset.easy_days_percentages.is_empty() {
+        vec![1.0; DAYS.len()]
+    } else {
+        preset.easy_days_percentages.clone()
+    }
 }
-
-/// Reads the presets, rollover hour, and answer keys when the screen opens.
+/// Reads global study values, rollover hour, and answer keys when the screen
+/// opens.
 pub fn refresh(state: &mut AppState) {
     match state.store.deck_presets() {
-        Ok(presets) => state.settings.presets = presets,
+        Ok(presets) => {
+            let source = presets
+                .iter()
+                .find(|preset| preset.id == 1)
+                .or_else(|| presets.first());
+            if let Some(preset) = source {
+                state.settings.leech_threshold = preset.leech_threshold;
+                state.settings.leech_action = preset.leech_action;
+                state.settings.easy_days_percentages = easy_days(preset);
+            }
+        }
         Err(error) => {
             state.toast(
                 ToastKind::Error,
                 format!("Could not load study options: {error}"),
             );
         }
-    }
-    if !state
-        .settings
-        .presets
-        .iter()
-        .any(|preset| Some(preset.id) == state.settings.preset_id)
-    {
-        state.settings.preset_id = state
-            .settings
-            .presets
-            .iter()
-            .find(|preset| preset.id == 1)
-            .or_else(|| state.settings.presets.first())
-            .map(|preset| preset.id);
     }
     match state.store.anki_config() {
         Ok(config) => state.settings.rollover = config.rollover.min(23),
@@ -130,41 +140,36 @@ fn persist_options(state: &mut AppState) {
     }
 }
 
-fn write_preset(state: &mut AppState, preset: &DeckPreset) {
-    if selected_preset(state) == Some(preset) || stale(state) {
-        return;
+fn write_global_preset_values(
+    state: &mut AppState,
+    change: impl Fn(&mut DeckPreset),
+) -> bool {
+    if stale(state) {
+        return false;
     }
-    match state.store.write_preset(preset) {
-        Ok(()) => {
-            app::note_collection_change(state);
-            if let Ok(presets) = state.store.deck_presets() {
-                state.settings.presets = presets;
-            }
-        }
+    let presets = match state.store.deck_presets() {
+        Ok(presets) => presets,
         Err(error) => {
             state.toast(
                 ToastKind::Error,
                 format!("Could not save study options: {error}"),
             );
+            return false;
+        }
+    };
+    for mut preset in presets {
+        change(&mut preset);
+        if let Err(error) = state.store.write_preset(&preset) {
+            state.toast(
+                ToastKind::Error,
+                format!("Could not save study options: {error}"),
+            );
+            return false;
         }
     }
+    app::note_collection_change(state);
+    true
 }
-
-/// Selects which preset the panel edits.
-pub fn select_preset(state: &mut AppState, id: Id) {
-    if state.settings.presets.iter().any(|preset| preset.id == id) {
-        state.settings.preset_id = Some(id);
-    }
-}
-
-/// Selects a preset by its position in the segmented control.
-pub fn select_preset_at(state: &mut AppState, ids: &[Id], index: usize) {
-    let Some(id) = ids.get(index).copied() else {
-        return;
-    };
-    select_preset(state, id);
-}
-
 /// Turns leech marking on or off for future reviews.
 pub fn set_leech_enabled(state: &mut AppState, enabled: bool) {
     if state.options.study.leech_enabled == enabled {
@@ -176,20 +181,27 @@ pub fn set_leech_enabled(state: &mut AppState, enabled: bool) {
 
 /// Sets the number of Again presses that marks a review card as a leech.
 pub fn set_leech_threshold(state: &mut AppState, threshold: u32) {
-    let Some(mut preset) = selected_preset(state).cloned() else {
+    let bounded = threshold.clamp(1, MAX_LEECH_THRESHOLD);
+    if bounded == state.settings.leech_threshold {
         return;
-    };
-    preset.leech_threshold = threshold.clamp(1, MAX_LEECH_THRESHOLD);
-    write_preset(state, &preset);
+    }
+    if write_global_preset_values(state, |preset| {
+        preset.leech_threshold = bounded;
+    }) {
+        state.settings.leech_threshold = bounded;
+    }
 }
 
 /// Chooses tagging or suspending when a card becomes a leech.
 pub fn set_leech_action(state: &mut AppState, action: LeechAction) {
-    let Some(mut preset) = selected_preset(state).cloned() else {
+    if action == state.settings.leech_action {
         return;
-    };
-    preset.leech_action = action;
-    write_preset(state, &preset);
+    }
+    if write_global_preset_values(state, |preset| {
+        preset.leech_action = action;
+    }) {
+        state.settings.leech_action = action;
+    }
 }
 
 /// Sets one weekday's easy-day percentage, from 0 to 7 for Mon to Sun.
@@ -197,16 +209,24 @@ pub fn set_easy_day(state: &mut AppState, day: usize, value: f32) {
     if day >= DAYS.len() {
         return;
     }
-    let Some(mut preset) = selected_preset(state).cloned() else {
+    let mut percentages = state.settings.easy_days_percentages.clone();
+    if percentages.len() < DAYS.len() {
+        percentages.resize(DAYS.len(), 1.0);
+    }
+    let bounded = value.clamp(0.0, 1.0);
+    let Some(percent) = percentages.get_mut(day) else {
         return;
     };
-    if preset.easy_days_percentages.len() < DAYS.len() {
-        preset.easy_days_percentages.resize(DAYS.len(), 1.0);
+    if (*percent - bounded).abs() < f32::EPSILON {
+        return;
     }
-    if let Some(percent) = preset.easy_days_percentages.get_mut(day) {
-        *percent = value.clamp(0.0, 1.0);
+    *percent = bounded;
+    let stored = percentages.clone();
+    if write_global_preset_values(state, move |preset| {
+        preset.easy_days_percentages.clone_from(&stored);
+    }) {
+        state.settings.easy_days_percentages = percentages;
     }
-    write_preset(state, &preset);
 }
 
 /// Sets an easy-day value by its position in the segmented control.
@@ -309,9 +329,8 @@ mod tests {
     use rune::TextEdit;
 
     use super::{
-        commit_answer_key, refresh, select_preset, select_preset_at,
-        set_answer_key, set_easy_day, set_leech_action, set_leech_enabled,
-        set_leech_threshold, set_rollover,
+        commit_answer_key, refresh, set_answer_key, set_easy_day,
+        set_leech_action, set_leech_enabled, set_leech_threshold, set_rollover,
     };
     use crate::app::{Launch, State};
 
@@ -333,21 +352,56 @@ mod tests {
     }
 
     #[test]
-    fn opening_the_screen_loads_presets_and_answer_keys() {
+    fn opening_the_screen_loads_study_values_and_answer_keys() {
         let (_dir, mut state) = seeded();
         refresh(&mut state);
         assert!(state.settings.loaded);
-        assert!(state.settings.preset_id.is_some());
         assert_eq!(state.settings.answer_fields[0].text, "1");
         assert_eq!(state.settings.answer_fields[3].text, "4");
+    }
+
+    #[test]
+    fn a_stale_collection_keeps_the_cached_study_values() {
+        let (_dir, mut state) = seeded();
+        refresh(&mut state);
+        let threshold = state.settings.leech_threshold;
+        let easy_days = state.settings.easy_days_percentages.clone();
+        state.stale_external = true;
+
+        set_leech_threshold(&mut state, 12);
+        set_leech_action(&mut state, LeechAction::Suspend);
+        set_easy_day(&mut state, 0, 0.0);
+
+        assert_eq!(state.settings.leech_threshold, threshold);
+        assert_eq!(state.settings.leech_action, LeechAction::TagOnly);
+        assert_eq!(state.settings.easy_days_percentages, easy_days);
+        let preset = state
+            .store
+            .deck_presets()
+            .expect("presets")
+            .into_iter()
+            .next()
+            .expect("default preset");
+        assert_eq!(preset.leech_threshold, threshold);
+        assert_eq!(preset.leech_action, LeechAction::TagOnly);
+        assert_eq!(preset.easy_days_percentages, easy_days);
     }
 
     #[test]
     fn study_changes_reach_the_store_and_the_settings_saver() {
         let (_dir, mut state) = seeded();
         refresh(&mut state);
-        let id = state.settings.preset_id.expect("selected preset");
-
+        let mut alternate = state
+            .store
+            .deck_presets()
+            .expect("presets")
+            .first()
+            .cloned()
+            .expect("default preset");
+        alternate.id = 42;
+        alternate.name = String::from("Alternate");
+        state.store.write_preset(&alternate).expect("write preset");
+        refresh(&mut state);
         set_leech_enabled(&mut state, false);
         assert!(!state.options.study.leech_enabled);
         set_leech_threshold(&mut state, 12);
@@ -355,17 +409,14 @@ mod tests {
         set_easy_day(&mut state, 0, 0.0);
         set_easy_day(&mut state, 6, 0.5);
 
-        let preset = state
-            .store
-            .deck_presets()
-            .expect("presets")
-            .into_iter()
-            .find(|preset| preset.id == id)
-            .expect("written preset");
-        assert_eq!(preset.leech_threshold, 12);
-        assert_eq!(preset.leech_action, LeechAction::Suspend);
-        assert_eq!(preset.easy_days_percentages[0], 0.0);
-        assert_eq!(preset.easy_days_percentages[6], 0.5);
+        let presets = state.store.deck_presets().expect("presets");
+        assert_eq!(presets.len(), 2);
+        for preset in presets {
+            assert_eq!(preset.leech_threshold, 12);
+            assert_eq!(preset.leech_action, LeechAction::Suspend);
+            assert_eq!(preset.easy_days_percentages[0], 0.0);
+            assert_eq!(preset.easy_days_percentages[6], 0.5);
+        }
 
         set_rollover(&mut state, 6);
         assert_eq!(state.store.anki_config().expect("config").rollover, 6);
@@ -444,42 +495,5 @@ mod tests {
         commit_answer_key(&mut state, Rating::Again, "ctrl+shift+a");
         assert_eq!(state.settings.answer_fields[0].text, "ctrl+shift+a");
         assert!(state.toasts.is_empty());
-    }
-
-    #[test]
-    fn changing_the_selected_preset_switches_the_edited_preset() {
-        let (_dir, mut state) = seeded();
-        refresh(&mut state);
-        let presets = state.store.deck_presets().expect("presets");
-        if let Some(other) = presets.iter().find(|preset| preset.id != 1) {
-            select_preset(&mut state, other.id);
-            assert_eq!(state.settings.preset_id, Some(other.id));
-        }
-    }
-    #[test]
-    fn a_second_preset_can_be_selected_from_the_segmented_control() {
-        let (_dir, mut state) = seeded();
-        let mut alternate = state
-            .store
-            .deck_presets()
-            .expect("presets")
-            .first()
-            .cloned()
-            .expect("default preset");
-        alternate.id = 42;
-        alternate.name = String::from("Alternate");
-        state.store.write_preset(&alternate).expect("write preset");
-
-        refresh(&mut state);
-        let ids = state
-            .settings
-            .presets
-            .iter()
-            .map(|preset| preset.id)
-            .collect::<Vec<_>>();
-        assert_eq!(ids.len(), 2);
-        let index = ids.iter().position(|id| *id == 42).expect("alternate");
-        select_preset_at(&mut state, &ids, index);
-        assert_eq!(state.settings.preset_id, Some(42));
     }
 }

@@ -545,6 +545,39 @@ impl Collection {
         options::write_deck(&self.conn, deck)
     }
 
+    /// Points a deck at a preset used by no other deck.
+    fn ensure_private_preset(
+        &self,
+        deck: &mut EffectiveDeck,
+    ) -> Result<(), StoreError> {
+        let presets = self.presets()?;
+        let Some(current) = presets.iter().find(|p| p.id == deck.preset_id)
+        else {
+            return Err(StoreError::NotFound(format!(
+                "preset {}",
+                deck.preset_id
+            )));
+        };
+        let shared = self.effective_decks()?.iter().any(|other| {
+            other.id != deck.id && other.preset_id == deck.preset_id
+        });
+        let expected = format!("{} options", deck.name);
+        if !shared
+            && current.id != 1
+            && (current.name == expected || current.name.ends_with(" options"))
+        {
+            return Ok(());
+        }
+        let mut copy = current.clone();
+        copy.id = ranki_model::next_id(anki::now_ms()?);
+        copy.name = expected;
+        copy.mtime_secs = anki::now_secs()?;
+        copy.usn = -1;
+        self.write_preset(&copy)?;
+        deck.preset_id = copy.id;
+        Ok(())
+    }
+
     /// Installs a stock note type and returns the stored model.
     ///
     /// The existing model is returned when the collection already has that
@@ -2026,16 +2059,17 @@ impl Store for Collection {
             return Ok(None);
         };
         Ok(Some(DeckSettings {
-            new_per_day: preset.new_per_day,
-            reviews_per_day: preset.reviews_per_day,
-            new_limit: deck.overrides.new_limit,
-            review_limit: deck.overrides.review_limit,
+            new_per_day: deck.overrides.new_limit.unwrap_or(preset.new_per_day),
+            reviews_per_day: deck
+                .overrides
+                .review_limit
+                .unwrap_or(preset.reviews_per_day),
             learning_steps: preset.learning_steps.clone(),
             relearning_steps: preset.relearning_steps.clone(),
-            desired_retention: clamped_retention(preset.desired_retention),
-            desired_retention_override: deck.overrides.desired_retention,
-            new_cards_ignore_review_limit: queue::new_cards_ignore_review_limit(
-                &self.conn,
+            desired_retention: clamped_retention(
+                deck.overrides
+                    .desired_retention
+                    .unwrap_or(preset.desired_retention),
             ),
         }))
     }
@@ -2053,20 +2087,13 @@ impl Store for Collection {
                     && *step <= ranki_model::MAX_STEP_MINUTES
             })
         };
-        let valid_limit =
-            |limit: Option<u32>| limit.is_none_or(|value| value <= 9999);
         if !valid_retention(settings.desired_retention)
-            || settings
-                .desired_retention_override
-                .is_some_and(|value| !valid_retention(value))
-            || !valid_steps(&settings.learning_steps)
             || settings.learning_steps.is_empty()
-            || !valid_steps(&settings.relearning_steps)
             || settings.relearning_steps.is_empty()
+            || !valid_steps(&settings.learning_steps)
+            || !valid_steps(&settings.relearning_steps)
             || settings.new_per_day > 9999
             || settings.reviews_per_day > 9999
-            || !valid_limit(settings.new_limit)
-            || !valid_limit(settings.review_limit)
         {
             return Err(invalid("invalid deck settings"));
         }
@@ -2075,6 +2102,7 @@ impl Store for Collection {
         else {
             return Err(StoreError::NotFound(format!("deck {deck_id}")));
         };
+        self.ensure_private_preset(&mut deck)?;
         let Some(mut preset) = self.preset(deck.preset_id)? else {
             return Err(StoreError::NotFound(format!(
                 "preset {}",
@@ -2088,40 +2116,12 @@ impl Store for Collection {
             .relearning_steps
             .clone_from(&settings.relearning_steps);
         preset.desired_retention = settings.desired_retention;
-        deck.overrides.new_limit = settings.new_limit;
-        deck.overrides.review_limit = settings.review_limit;
-        deck.overrides.desired_retention = settings.desired_retention_override;
+        deck.overrides.new_limit = Some(settings.new_per_day);
+        deck.overrides.review_limit = Some(settings.reviews_per_day);
+        deck.overrides.desired_retention = Some(settings.desired_retention);
         self.write_preset(&preset)?;
         self.write_deck(&deck)?;
-        queue::write_new_cards_ignore_review_limit(
-            &self.conn,
-            settings.new_cards_ignore_review_limit,
-        )
-    }
-
-    fn make_deck_preset_exclusive(
-        &mut self,
-        deck_id: Id,
-    ) -> Result<(), StoreError> {
-        let decks = self.effective_decks()?;
-        let Some(mut deck) = decks.into_iter().find(|deck| deck.id == deck_id)
-        else {
-            return Err(StoreError::NotFound(format!("deck {deck_id}")));
-        };
-        let Some(preset) = self.preset(deck.preset_id)? else {
-            return Err(StoreError::NotFound(format!(
-                "preset {}",
-                deck.preset_id
-            )));
-        };
-        let mut copy = preset;
-        copy.id = ranki_model::next_id(anki::now_ms()?);
-        copy.name = format!("{} (copy)", copy.name);
-        copy.mtime_secs = anki::now_secs()?;
-        copy.usn = -1;
-        self.write_preset(&copy)?;
-        deck.preset_id = copy.id;
-        self.write_deck(&deck)
+        Ok(())
     }
 
     fn last_review_secs(&self, card_id: Id) -> Result<Option<i64>, StoreError> {

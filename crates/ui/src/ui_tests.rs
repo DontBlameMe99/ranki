@@ -2692,7 +2692,6 @@ fn every_window_change_is_saved_once_and_restored() -> Result<(), String> {
         state.browse.search = rune::TextEdit::new("card needle");
         state.browse.selected = Some(deck);
         state.browse.expanded.insert("group".into());
-        state.settings.preset_id = Some(42);
         state.nav.set_expanded_width(Some(222.0));
         state.add.restore_draft(&ranki_model::AddCardUi {
             deck: Some(deck),
@@ -2727,7 +2726,6 @@ fn every_window_change_is_saved_once_and_restored() -> Result<(), String> {
     assert_eq!(snapshot.ui_state.browse_query, "card needle");
     assert_eq!(snapshot.ui_state.browse_selected, Some(deck));
     assert_eq!(snapshot.ui_state.browse_expanded, ["group"]);
-    assert_eq!(snapshot.ui_state.study_preset, Some(42));
     assert_eq!(snapshot.ui_state.nav_expanded_width, Some(222.0));
     assert_eq!(snapshot.ui_state.add_card.fields, ["front"]);
 
@@ -2758,7 +2756,6 @@ fn every_window_change_is_saved_once_and_restored() -> Result<(), String> {
     assert_eq!(restored.browse.search.text, "card needle");
     assert_eq!(restored.browse.selected, Some(deck));
     assert!(restored.browse.expanded.contains("group"));
-    assert_eq!(restored.settings.preset_id, Some(42));
     assert_eq!(restored.nav.expanded_width(), Some(222.0));
     assert_eq!(restored.add.draft().fields, ["front"]);
     add_card::refresh(&mut restored);
@@ -4192,7 +4189,7 @@ fn wheel_outside_screen_content_scrolls_the_page() -> Result<(), String> {
         (View::Decks, "decks-table"),
         (View::Browse, "browse-rows"),
         (View::AddCard, "add-header"),
-        (View::Settings, "study-preset"),
+        (View::Settings, "settings-study"),
         (View::Statistics, "stats-card-activity"),
     ] {
         f.rt.update(|state, tx| state.goto(view, tx));
