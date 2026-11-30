@@ -6,7 +6,7 @@ use super::{
     counting_seed, near, no_save, press, row_count, runtime_at, seed,
     start_review, style, text, text_in,
 };
-use crate::{ThemeChoice, app::View, decks};
+use crate::{ThemeChoice, app::View, decks, theme};
 use ranki_model::{CardQueue, CardType};
 use rune::{ElementInfo, Key, Mods};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -36,6 +36,17 @@ fn count_in(rt: &Rt, row: &ElementInfo, value: &str) -> ElementInfo {
                 && contains(row.rect, element.rect)
         })
         .unwrap_or_else(|| panic!("no count {value:?} in {:?}", row.key))
+}
+
+/// Any Study control drawn inside a deck row.
+fn row_study_button(rt: &Rt, row: &ElementInfo) -> Option<ElementInfo> {
+    rt.elements().into_iter().find(|element| {
+        element
+            .key
+            .as_deref()
+            .is_some_and(|key| key.starts_with("decks-study-"))
+            && contains(row.rect, element.rect)
+    })
 }
 
 #[expect(
@@ -416,11 +427,10 @@ fn decks_table_and_rows_match_the_redesign() -> Result<(), String> {
     assert_near(tile.rect[3], 36.0, "root tile height");
     assert_near(tile.radius, 10.0, "root tile radius");
 
-    let study = by_key(&f.rt, "decks-study-Seeded");
-    assert!(contains(root.rect, study.rect), "Study button in root row");
-    assert_near(study.rect[3], 44.0, "Study button height");
-    assert_near(study.radius, 12.0, "Study button radius");
-    assert_eq!(study.fill, colors.mauve, "Study button fill");
+    assert!(
+        row_study_button(&f.rt, &root).is_none(),
+        "deck rows carry no Study button"
+    );
 
     let menu =
         f.rt.elements()
@@ -470,6 +480,16 @@ fn a_studied_deck_row_is_not_marked() -> Result<(), String> {
             && contains(row.rect, element.rect)
     });
     assert!(!marked, "no accent line marks the studied row");
+    Ok(())
+}
+
+#[test]
+fn pressing_a_deck_row_starts_its_review() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "deck-row-Seeded")?;
+    assert_eq!(f.rt.state.view, View::Review, "row press opens the review");
+    assert_eq!(f.rt.state.selected, Some(f.deck));
     Ok(())
 }
 
@@ -572,10 +592,19 @@ fn decks_phone_table_hides_queue_columns() -> Result<(), String> {
             row.key
         );
     }
-    let study = by_key(
+    let row = by_key(
         &f.rt,
-        "decks-study-Parent::this_is_a_very_long_nested_deck_name",
+        "deck-row-Parent::this_is_a_very_long_nested_deck_name",
     );
+    let menu =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.key.as_deref().is_some_and(|key| {
+                    key.starts_with("decks-menu-") && key.ends_with("-trigger")
+                }) && contains(row.rect, element.rect)
+            })
+            .ok_or("no long nested deck menu trigger")?;
     let name =
         f.rt.elements()
             .into_iter()
@@ -587,11 +616,12 @@ fn decks_phone_table_hides_queue_columns() -> Result<(), String> {
                     })
             })
             .ok_or("no long nested deck label")?;
+    let actions_left = menu.rect[0] + menu.rect[2] - theme::ACTION_COLUMN_WIDTH;
     assert!(
-        name.rect[0] + name.rect[2] <= study.rect[0] + 1.0,
-        "long nested name ends at {}, study starts at {}",
+        name.rect[0] + name.rect[2] <= actions_left + 1.0,
+        "long nested name ends at {}, actions column starts at {}",
         name.rect[0] + name.rect[2],
-        study.rect[0]
+        actions_left
     );
     Ok(())
 }
