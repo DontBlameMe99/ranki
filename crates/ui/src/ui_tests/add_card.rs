@@ -399,6 +399,24 @@ fn add_card_geometry_and_styles_match_the_measurements() -> Result<(), String> {
 }
 
 #[test]
+fn tag_box_centers_its_row_vertically() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+
+    let tags = by_key(&f.rt, "add-tags");
+    assert!(near(tags.rect[3], 60.0), "tags height: {}", tags.rect[3]);
+    let row = by_key(&f.rt, "add-tags-input");
+    let above = row.rect[1] - tags.rect[1];
+    let below = tags.rect[1] + tags.rect[3] - (row.rect[1] + row.rect[3]);
+    assert!(
+        near(above, below),
+        "tags row sits {above} above and {below} below"
+    );
+    Ok(())
+}
+
+#[test]
 fn ctrl_shift_c_inserts_a_cloze_marker_into_the_focused_field()
 -> Result<(), String> {
     let mut f = seed(1, no_save())?;
