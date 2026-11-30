@@ -45,6 +45,7 @@ pub struct State {
     pub deck_id: Option<Id>,
     pub model_index: usize,
     fields: Vec<TextEdit>,
+    loaded_fields: Vec<ranki_math::LoadedField>,
     fallback_field: TextEdit,
     tags: TextEdit,
     tag_chips: Vec<String>,
@@ -52,7 +53,7 @@ pub struct State {
     tag_suggestion: usize,
     tag_suggestions_dismissed: bool,
     tag_anchor: [f32; 4],
-    errors: BTreeMap<String, String>,
+    pub errors: BTreeMap<String, String>,
     deck_filter: TextEdit,
     deck_picker: bool,
     deck_anchor: [f32; 4],
@@ -80,6 +81,7 @@ impl State {
             deck_id: None,
             model_index: 0,
             fields: Vec::new(),
+            loaded_fields: Vec::new(),
             fallback_field: TextEdit::default(),
             tags: TextEdit::default(),
             tag_chips: Vec::new(),
@@ -588,8 +590,15 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
     state.options.ui_state.previous_view = View::Browse.into();
     state.persist_ui();
     reset_fields(state);
-    for (field, value) in state.add.fields.iter_mut().zip(note.fields.iter()) {
-        field.replace_text(value.clone());
+    state.add.loaded_fields =
+        ranki_math::to_editor(state.options.math_syntax, &note.fields);
+    for (field, loaded) in state
+        .add
+        .fields
+        .iter_mut()
+        .zip(state.add.loaded_fields.iter())
+    {
+        field.replace_text(loaded.editor.clone());
         field.set_caret(field.text.len());
     }
     update_preview(state);

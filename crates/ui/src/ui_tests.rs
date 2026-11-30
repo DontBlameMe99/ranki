@@ -3981,3 +3981,192 @@ fn long_review_card_keeps_bottom_padding_when_scrolled() -> Result<(), String> {
     );
     Ok(())
 }
+
+fn math_fixture(count: usize, syntax: MathSyntax) -> Result<Fixture, String> {
+    let mut f = seed(count, no_save())?;
+    f.rt.update(|state, _| state.options.math_syntax = syntax);
+    Ok(f)
+}
+
+fn saved_note(f: &Fixture, index: usize) -> Result<Note, String> {
+    let cards =
+        f.rt.state
+            .store
+            .find_cards("")
+            .map_err(|error| error.to_string())?;
+    let card_id = *cards.get(index).ok_or("missing saved card")?;
+    let card =
+        f.rt.state
+            .store
+            .card(card_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("missing card")?;
+    f.rt.state
+        .store
+        .note(card.note_id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "missing note".to_owned())
+}
+
+fn math_button_rect(rt: &Rt) -> Result<[f32; 4], String> {
+    rt.elements()
+        .into_iter()
+        .find(|element| element.help.as_deref() == Some("Inline math"))
+        .map(|element| element.rect)
+        .ok_or_else(|| "no math toolbar button".to_owned())
+}
+
+#[test]
+fn picking_a_math_syntax_segment_saves_the_setting() -> Result<(), String> {
+    let saved_settings: Arc<Mutex<Vec<Settings>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let saver: SettingsSaver = Arc::new({
+        let sink = Arc::clone(&saved_settings);
+        move |settings| {
+            sink.lock()
+                .map_err(|error| error.to_string())?
+                .push(settings.clone());
+            Ok(())
+        }
+    });
+    let mut f = seed(1, saver)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.options.math_syntax, MathSyntax::Latex);
+
+    click_label(&mut f.rt, "Typst")?;
+    assert_eq!(f.rt.state.options.math_syntax, MathSyntax::Typst);
+    let values = saved_settings.lock().map_err(|error| error.to_string())?;
+    assert_eq!(
+        values.last().map(|settings| settings.math_syntax),
+        Some(MathSyntax::Typst)
+    );
+    Ok(())
+}
+
+#[test]
+fn typst_math_is_stored_as_latex_when_saving_a_note() -> Result<(), String> {
+    let mut f = math_fixture(0, MathSyntax::Typst)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "$x^2$");
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+
+    let note = saved_note(&f, 0)?;
+    assert_eq!(
+        note.fields.first().map(String::as_str),
+        Some("\\(x^2\\)"),
+        "Typst input is written as an Anki math span"
+    );
+    Ok(())
+}
+
+#[test]
+fn unclosed_typst_math_blocks_the_save() -> Result<(), String> {
+    let mut f = math_fixture(1, MathSyntax::Typst)?;
+    let before =
+        f.rt.state
+            .store
+            .find_cards("")
+            .map_err(|error| error.to_string())?
+            .len();
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "$x^2");
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+
+    let after =
+        f.rt.state
+            .store
+            .find_cards("")
+            .map_err(|error| error.to_string())?
+            .len();
+    assert_eq!(after, before, "an invalid field writes nothing");
+    let error =
+        f.rt.state
+            .add
+            .errors
+            .get("field:0")
+            .ok_or("no error for the invalid field")?;
+    assert!(error.contains("math"), "unexpected error: {error}");
+    Ok(())
+}
+
+#[test]
+fn editing_a_typst_note_shows_and_keeps_typst_math() -> Result<(), String> {
+    let mut f = math_fixture(0, MathSyntax::Typst)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "$x^2$");
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    let card_id =
+        f.rt.state
+            .store
+            .find_cards("")
+            .map_err(|error| error.to_string())?
+            .first()
+            .copied()
+            .ok_or("no saved card")?;
+    let note_id = saved_note(&f, 0)?.id;
+
+    f.rt.update(|state, tx| {
+        add_card::edit_note(state, card_id, note_id, tx);
+    });
+    f.rt.frame(STEP);
+    assert_eq!(
+        field_text(&f.rt, "Front").as_deref(),
+        Some("$x^(2)$"),
+        "the editor shows the reverse-converted field"
+    );
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    let note = saved_note(&f, 0)?;
+    assert_eq!(note.id, note_id);
+    assert_eq!(
+        note.fields.first().map(String::as_str),
+        Some("\\(x^2\\)"),
+        "an untouched edit keeps the stored LaTeX"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_math_toolbar_follows_the_syntax_setting() -> Result<(), String> {
+    for (syntax, delimiters) in
+        [(MathSyntax::Typst, "$$"), (MathSyntax::Latex, "\\(\\)")]
+    {
+        let mut f = math_fixture(0, syntax)?;
+        f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+        f.rt.frame(STEP);
+        click_key(&mut f.rt, "add-field-0")?;
+        let rect = math_button_rect(&f.rt)?;
+        click_center(&mut f.rt, rect);
+        assert_eq!(
+            field_text(&f.rt, "Front").as_deref(),
+            Some(delimiters),
+            "the math button inserts the delimiters for {syntax:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn latex_mode_keeps_dollar_delimiters_byte_for_byte() -> Result<(), String> {
+    let mut f = math_fixture(0, MathSyntax::Latex)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "$x^2$");
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+
+    let note = saved_note(&f, 0)?;
+    assert_eq!(
+        note.fields.first().map(String::as_str),
+        Some("$x^2$"),
+        "LaTeX mode leaves the editor text untouched"
+    );
+    Ok(())
+}

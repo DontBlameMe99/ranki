@@ -1,5 +1,5 @@
 //! Controls and panels that make up the card form.
-use ranki_model::{NoteModel, StockModelKind};
+use ranki_model::{MathSyntax, NoteModel, StockModelKind};
 use rune::{
     Color, El, Icon, Key, KeyEvent, Span, TextEdit, Tx, col, el, rich, row,
     text,
@@ -455,12 +455,18 @@ fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
         .items_center()
         .fill(colors.mantle)
         .border_sides([0.0, 0.0, 1.0, 0.0], colors.surface0);
+    let (math_open, math_close) =
+        if state.options.math_syntax == MathSyntax::Typst {
+            ("$", "$")
+        } else {
+            ("\\(", "\\)")
+        };
     for (label, tip, open, close) in [
         ("B", "Bold", "<b>", "</b>"),
         ("I", "Italic", "<i>", "</i>"),
         ("U", "Underline", "<u>", "</u>"),
         ("Code", "Code block", "<pre><code>", "</code></pre>"),
-        ("Math", "Inline math", "\\(", "\\)"),
+        ("Math", "Inline math", math_open, math_close),
     ] {
         row_el =
             row_el.child(tool_button(colors, label, tip, None, move |s, _| {

@@ -75,6 +75,7 @@ pub enum UiAction {
     OpenSettings,
     SetTheme(crate::ThemeChoice),
     SetReduceMotion(Option<bool>),
+    SetMathSyntax(ranki_model::MathSyntax),
     CreateDeck,
     SaveNote,
     CancelAdd,
@@ -607,6 +608,12 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         UiAction::SetReduceMotion(motion) => {
             state.options.reduce_motion = motion;
             if let Err(error) = state.save_now() {
+                state.toast(ToastKind::Error, error);
+            }
+        }
+        UiAction::SetMathSyntax(syntax) => {
+            state.options.math_syntax = syntax;
+            if let Err(error) = (state.save_settings)(&state.options) {
                 state.toast(ToastKind::Error, error);
             }
         }
@@ -1209,6 +1216,7 @@ fn scene_settings(state: &mut State) {
     state.view = View::Settings;
     state.options.theme = crate::ThemeChoice::System;
     state.options.reduce_motion = None;
+    state.options.math_syntax = ranki_model::MathSyntax::Latex;
     let _ = state.store.set_rollover(0);
     state.settings.rollover = 0;
     sync::seed_signed_in_for_scene(state);
