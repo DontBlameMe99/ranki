@@ -4255,3 +4255,47 @@ fn a_mode_change_clears_a_stale_math_error() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn selected_occlusion_mask_keeps_the_remove_button_and_outline()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| add_card::seed_occlusion_scene(state));
+    f.rt.frame(STEP);
+
+    assert_fill(
+        by_key(&f.rt, "io-mask-1").fill,
+        "#cba6f7e0",
+        "selected mask fill",
+    );
+    assert_border(
+        by_key(&f.rt, "io-mask-1").border_color,
+        "#fab387ff",
+        "selected mask border",
+    );
+    assert_border(
+        by_key(&f.rt, "io-mask-0").border_color,
+        "#cba6f7ff",
+        "unselected mask border",
+    );
+
+    let elements = f.rt.elements();
+    assert_eq!(
+        elements
+            .iter()
+            .filter(|element| element.label.as_deref() == Some("Remove mask"))
+            .count(),
+        1,
+        "the remove button stays on the selected mask"
+    );
+    let dots = elements.iter().filter(|element| {
+        element.fill.hex() == "#fab387ff"
+            && near(element.radius, 5.0)
+            && near(element.rect[2], 10.0)
+            && near(element.rect[3], 10.0)
+    });
+    assert_eq!(dots.count(), 0, "corner resize dots are gone");
+    Ok(())
+}
