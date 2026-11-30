@@ -1190,6 +1190,49 @@ fn switching_screens_does_not_fade() -> Result<(), String> {
 }
 
 #[test]
+fn revealing_the_answer_fades_in_without_moving_text() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.set_system_reduced_motion(false);
+    start_review(&mut f);
+
+    let question_rect = |rt: &Rt| -> Result<[f32; 4], String> {
+        rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.text.as_deref() == Some("Question 0?")
+                    && !element.path.contains("review-answer")
+            })
+            .map(|element| element.rect)
+            .ok_or_else(|| String::from("stage question did not mount"))
+    };
+    f.rt.key(KeyEvent {
+        key: Key::Text(" ".into()),
+        mods: Mods::default(),
+    });
+    f.rt.frame(0.02);
+    assert_eq!(f.rt.state.review.phase, Phase::Answer);
+
+    let early = question_rect(&f.rt)?;
+    let answer =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("review-answer"))
+            .ok_or("answer group did not mount")?;
+    assert!(
+        answer.opacity > 0.0 && answer.opacity < 1.0,
+        "the answer fades in"
+    );
+    assert!(
+        !f.rt.elements().into_iter().any(|element| element.exiting),
+        "the question and reveal button leave in the same frame"
+    );
+
+    f.rt.frame(STEP);
+    assert_eq!(early, question_rect(&f.rt)?, "the question text stays put");
+    Ok(())
+}
+
+#[test]
 fn creating_renaming_and_removing_a_deck_through_dialogs() -> Result<(), String>
 {
     let mut f = seed(1, no_save())?;

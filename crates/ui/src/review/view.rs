@@ -163,6 +163,7 @@ impl State {
                         Curve::ease_in_out(0.12),
                         Curve::ease_in_out(0.12),
                     )
+                    .enter_in_instant()
                     .w_full()
                     .items_center()
                     .child(
