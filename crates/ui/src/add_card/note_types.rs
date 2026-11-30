@@ -12,7 +12,19 @@ use super::preview::update_preview;
 use super::style as s;
 
 /// Distinct note-type tabs, preferring installed genanki models.
-pub(super) fn note_tabs(models: &[NoteModel]) -> Vec<(String, usize)> {
+///
+/// A note being edited keeps the type it was written with, so `editing`
+/// narrows the tabs to that one type.
+pub(super) fn note_tabs(
+    models: &[NoteModel],
+    editing: Option<usize>,
+) -> Vec<(String, usize)> {
+    if let Some(index) = editing {
+        return models
+            .get(index)
+            .map(|model| vec![(tab_title(model), index)])
+            .unwrap_or_default();
+    }
     let mut tabs: Vec<(String, usize)> = StockModelKind::ALL
         .iter()
         .filter(|kind| **kind != StockModelKind::BasicTyping)
@@ -111,6 +123,12 @@ fn counted(count: usize, noun: &str) -> String {
     }
 }
 
+/// The tab label for a note type: the stock name, or an imported model's own.
+fn tab_title(model: &NoteModel) -> String {
+    StockModelKind::of(model)
+        .map_or_else(|| model.name.clone(), |kind| note_title(kind).to_owned())
+}
+
 fn note_name(label: &str, ink: Color, wide: bool) -> El {
     let name = text(label).font(s::type_title()).color(ink);
     if wide {
@@ -198,12 +216,12 @@ pub(super) fn note_cards(
         })
         .role("radio")
         .label(label.clone())
-        .help(tab_help(state, index))
-        .cursor(rune::Cursor::Pointer)
-        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
-            select_model(s, index);
-            tx.instant();
-        });
+        .help(tab_help(state, index));
+        if state.add.edit.is_none() {
+            card = card.cursor(rune::Cursor::Pointer).on_press_tx(
+                move |s: &mut AppState, tx: &mut Tx| select_model(s, index, tx),
+            );
+        }
         if !selected {
             card = card.hover_border(colors.surface1);
         }
@@ -224,7 +242,8 @@ pub(super) fn note_cards(
 }
 
 /// Switches note type, installing a stock model when it is not yet in the collection.
-pub(super) fn select_model(state: &mut AppState, index: usize) {
+pub(super) fn select_model(state: &mut AppState, index: usize, tx: &mut Tx) {
+    tx.instant();
     if state.add.edit.is_some() {
         return;
     }

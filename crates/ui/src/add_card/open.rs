@@ -69,7 +69,7 @@ pub(super) fn refresh_with(state: &mut AppState, select_first: bool) {
         }
     }
     // Keep a restored model tab; otherwise open on the first tab.
-    let tabs = note_tabs(&state.models);
+    let tabs = note_tabs(&state.models, None);
     if select_first
         && state.add.edit.is_none()
         && !tabs

@@ -111,6 +111,38 @@ fn editing_a_note_starts_a_session() -> Result<(), String> {
 }
 
 #[test]
+fn editing_a_card_offers_only_its_own_type() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    let card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    let card_id = card.id;
+    let note_id = card.note_id;
+    f.rt.update(|state, tx| {
+        add_card::edit_note(state, card_id, note_id, tx);
+    });
+    f.rt.frame(STEP);
+
+    let types: Vec<_> =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| !element.exiting && element.role == "radio")
+            .collect();
+    assert_eq!(
+        types.len(),
+        1,
+        "the edit form offers the card's own type only"
+    );
+    assert_eq!(types[0].label.as_deref(), Some("Basic"));
+    Ok(())
+}
+
+#[test]
 fn cancel_and_navigation_end_the_add_card_session() -> Result<(), String> {
     let (mut f, _, sessions) = counting_seed(1)?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
