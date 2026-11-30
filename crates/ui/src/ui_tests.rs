@@ -2016,6 +2016,94 @@ fn browse_preview_typesets_math() -> Result<(), String> {
     Ok(())
 }
 
+/// Right edge of one typeset expression and of the line it is drawn on.
+struct MathEdge {
+    key: String,
+    right: f32,
+    limit: f32,
+}
+
+/// Every typeset expression the preview draws for one wide equation.
+fn preview_math_edges(viewport: (f32, f32)) -> Result<Vec<MathEdge>, String> {
+    let mut f = seed(1, no_save())?;
+    app::setup(&mut f.rt.state, Arc::new(|| {}));
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let answer = r"\[f(-x) = -2(-x)^3 + (-x) - 1 = 2x^3 + x - 1\]";
+    let cards =
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id,
+                deck_id: f.deck,
+                fields: vec![String::from("Symmetry?"), answer.to_owned()],
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    let card_id = *cards.first().ok_or("new note has no card")?;
+    let mut rt = runtime_at(f.rt.state, viewport);
+
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+    rt.update(|state, _| state.browse.selected = Some(card_id));
+    rt.frame(STEP);
+
+    let elements = rt.elements();
+    let lines = elements
+        .iter()
+        .map(|element| (element.path.as_str(), element.rect))
+        .collect::<Vec<_>>();
+    let mut edges = Vec::new();
+    let mut checked = 0usize;
+    for element in &elements {
+        let Some(key) = element.key.as_deref() else {
+            continue;
+        };
+        if !key.starts_with("browse-preview-back-math") {
+            continue;
+        }
+        let line = element
+            .path
+            .rsplit_once('/')
+            .and_then(|(path, _)| {
+                lines.iter().find(|(other, _)| *other == path)
+            })
+            .map(|(_, rect)| *rect)
+            .ok_or_else(|| format!("no laid-out line for {key}"))?;
+        assert!(element.rect[3] > 0.0, "{key} drew nothing");
+        edges.push(MathEdge {
+            key: key.to_owned(),
+            right: element.rect[0] + element.rect[2],
+            limit: line[0] + line[2],
+        });
+        checked = checked.saturating_add(1);
+    }
+    assert!(checked > 0, "the preview draws no math to fit");
+    Ok(edges)
+}
+
+#[test]
+fn browse_preview_keeps_wide_math_inside_its_line() -> Result<(), String> {
+    for viewport in [(1280.0, 800.0), (390.0, 844.0)] {
+        for edge in preview_math_edges(viewport)? {
+            assert!(
+                edge.right <= edge.limit + 0.5,
+                "{} runs {} pt past the field edge at {viewport:?}: right {}, limit {}",
+                edge.key,
+                edge.right - edge.limit,
+                edge.right,
+                edge.limit
+            );
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn browse_header_stacks_and_table_fills_mobile_width() -> Result<(), String> {
     let f = seed(2, no_save())?;

@@ -26,14 +26,14 @@ use self::{
         ensure_card_loaded, load_visible_rows, sort_browse_cards,
     },
     metrics::{
-        FIELD_PAD_X, FIELD_PAD_Y, GRID_GAP, HEADER_GAP,
+        FIELD_BORDER, FIELD_PAD_X, FIELD_PAD_Y, GRID_GAP, HEADER_GAP,
         MOBILE_PREVIEW_MIN_HEIGHT, PAGE_GAP, PAGE_MAX_WIDTH,
         PAGE_PAD_BOTTOM_DESKTOP, PAGE_PAD_BOTTOM_MOBILE, PAGE_PAD_TOP_DESKTOP,
         PAGE_PAD_TOP_MOBILE, PAGE_PAD_X_DESKTOP, PAGE_PAD_X_MOBILE,
-        PANEL_RADIUS, PREVIEW_GAP, PREVIEW_KV_GAP, PREVIEW_PAD,
-        PREVIEW_STICKY_TOP, PREVIEW_WIDTH, ROW_MIN_HEIGHT, SEARCH_HEIGHT,
-        SEARCH_ICON_X, SEARCH_RADIUS, SEARCH_TEXT_X, SEARCH_WIDTH,
-        TABLE_MIN_HEIGHT, TITLE_SIZE, TITLE_TRACKING, columns, is_wide,
+        PANEL_RADIUS, PREVIEW_GAP, PREVIEW_KV_GAP, PREVIEW_STICKY_TOP,
+        PREVIEW_WIDTH, ROW_MIN_HEIGHT, SEARCH_HEIGHT, SEARCH_ICON_X,
+        SEARCH_RADIUS, SEARCH_TEXT_X, SEARCH_WIDTH, TABLE_MIN_HEIGHT,
+        TITLE_SIZE, TITLE_TRACKING, columns, is_wide,
     },
     table::{card_row, empty_state, group_row, header_row},
 };
@@ -455,7 +455,26 @@ impl State {
             col().w_full().gap(HEADER_GAP).child(title).child(search)
         };
         let table = self.table(state, &kit, table_columns, page_scroll);
-        let detail = self.detail(state, wide, available_height);
+        let page_cap = PAGE_MAX_WIDTH
+            - 2.0
+                * (if mobile {
+                    PAGE_PAD_X_MOBILE
+                } else {
+                    PAGE_PAD_X_DESKTOP
+                });
+        let panel_width = if wide {
+            PREVIEW_WIDTH
+        } else {
+            content_width.min(page_cap)
+        };
+        // The field border is painted inside the box, so the last term is a
+        // margin rather than layout room.
+        let field_width = (panel_width
+            - 2.0 * theme::PANEL_PADDING
+            - 2.0 * FIELD_PAD_X
+            - 2.0 * FIELD_BORDER)
+            .max(0.0);
+        let detail = self.detail(state, wide, available_height, field_width);
         let body = if wide {
             row()
                 .w_full()
@@ -491,15 +510,7 @@ impl State {
             .child(
                 col()
                     .w_full()
-                    .max_w(
-                        PAGE_MAX_WIDTH
-                            - 2.0
-                                * (if mobile {
-                                    PAGE_PAD_X_MOBILE
-                                } else {
-                                    PAGE_PAD_X_DESKTOP
-                                }),
-                    )
+                    .max_w(page_cap)
                     .grow(1.0)
                     .min_h(0.0)
                     .min_w(0.0)
@@ -681,13 +692,14 @@ impl State {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the preview needs state, width and the measured height"
+        reason = "the preview needs state, width, the measured height, and the field width"
     )]
     fn detail(
         &self,
         state: &AppState,
         wide: bool,
         available_height: f32,
+        field_width: f32,
     ) -> El {
         let colors = state.colors();
         let min_height = if wide { 0.0 } else { MOBILE_PREVIEW_MIN_HEIGHT };
@@ -791,7 +803,13 @@ impl State {
         {
             let source = card.source.as_deref().filter(|_| index == 0);
             detail = detail.child(field_preview(
-                state, index, label, value, source, colors,
+                state,
+                index,
+                label,
+                value,
+                source,
+                colors,
+                field_width,
             ));
         }
         detail.scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit))
@@ -850,7 +868,7 @@ impl State {
 /// the card shows.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a field preview needs its index, label, value, and palette"
+    reason = "a field preview needs its index, label, value, palette, and width"
 )]
 fn field_preview(
     state: &AppState,
@@ -859,6 +877,7 @@ fn field_preview(
     value: &str,
     source_tag: Option<&str>,
     colors: theme::Palette,
+    field_width: f32,
 ) -> El {
     let key = if index == 0 {
         "browse-preview-front".to_owned()
@@ -880,7 +899,7 @@ fn field_preview(
     }
     let style = TextStyle::new(size, weight).lh(line_height);
     let rendered_value =
-        card_view::field_view(state, &content, key, style, ink);
+        card_view::field_view(state, &content, key, style, ink, field_width);
     let mut field_box = col()
         .w_full()
         .gap(theme::SPACE_RELATED)
@@ -888,18 +907,16 @@ fn field_preview(
         .py(FIELD_PAD_Y)
         .radius(12.0)
         .fill(colors.mantle)
-        .border(1.0, colors.surface0)
+        .border(FIELD_BORDER, colors.surface0)
         .child(rendered_value);
     let refs = card_view::media_refs(value);
     if !refs.is_empty() {
-        let media_width =
-            PREVIEW_WIDTH - 2.0 * PREVIEW_PAD - 2.0 * FIELD_PAD_X - 2.0;
         field_box = field_box.child(card_view::media_column(
             state,
             &refs,
             colors,
             180.0,
-            media_width,
+            field_width,
         ));
     }
     col()
