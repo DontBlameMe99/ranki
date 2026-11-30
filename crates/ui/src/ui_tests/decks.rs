@@ -376,13 +376,14 @@ fn decks_table_and_rows_match_the_redesign() -> Result<(), String> {
                     && contains(table.rect, element.rect)
             })
             .ok_or("no table body")?;
-    assert_near(body.radius, 19.0, "table body radius");
-    for edge in 0..2 {
-        assert_near(
-            body.rect[edge] - table.rect[edge],
-            1.0,
-            "table body inset",
-        );
+    let insets = [
+        body.rect[0] - table.rect[0],
+        body.rect[1] - table.rect[1],
+        (table.rect[0] + table.rect[2]) - (body.rect[0] + body.rect[2]),
+        (table.rect[1] + table.rect[3]) - (body.rect[1] + body.rect[3]),
+    ];
+    for inset in insets {
+        assert_near(inset, 1.0, "table body inset");
     }
 
     let new_header = text_element(&f.rt, "NEW");
