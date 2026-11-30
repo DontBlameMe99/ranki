@@ -102,6 +102,37 @@ impl State {
         }
     }
 
+    /// The parts of an unfinished note that survive a restart.
+    pub(crate) fn draft(&self) -> ranki_model::AddCardUi {
+        ranki_model::AddCardUi {
+            deck: self.deck_id,
+            model_index: self.model_index,
+            fields: self
+                .fields
+                .iter()
+                .map(|field| field.text.clone())
+                .collect(),
+            tags: self.tags.text.clone(),
+            deck_filter: self.deck_filter.text.clone(),
+            tag_chips: self.tag_chips.clone(),
+            color_hex: self.color_hex.text.clone(),
+        }
+    }
+
+    pub(crate) fn restore_draft(&mut self, draft: &ranki_model::AddCardUi) {
+        self.deck_id = draft.deck;
+        self.model_index = draft.model_index;
+        self.fields = draft
+            .fields
+            .iter()
+            .map(|text| TextEdit::new(text.clone()))
+            .collect();
+        self.tags = TextEdit::new(draft.tags.clone());
+        self.deck_filter = TextEdit::new(draft.deck_filter.clone());
+        self.tag_chips.clone_from(&draft.tag_chips);
+        self.color_hex = TextEdit::new(draft.color_hex.clone());
+    }
+
     /// The form, its toolbar, and the live preview.
     #[expect(
         clippy::too_many_lines,
@@ -404,10 +435,14 @@ fn refresh_with(state: &mut AppState, select_first: bool) {
             state.models.push(kind.definition());
         }
     }
-    // The form opens on the first tab, whichever list slot that model holds.
+    // Keep a restored model tab; otherwise open on the first tab.
+    let tabs = widgets::note_tabs(&state.models);
     if select_first
         && state.add.edit.is_none()
-        && let Some((_, index)) = widgets::note_tabs(&state.models).first()
+        && !tabs
+            .iter()
+            .any(|(_, index)| *index == state.add.model_index)
+        && let Some((_, index)) = tabs.first()
     {
         state.add.model_index = *index;
     }

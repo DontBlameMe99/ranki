@@ -26,6 +26,43 @@ pub enum ThemeChoice {
     System,
 }
 
+/// The user's animation preference, stored as an overlay in `ui-state.toml`.
+///
+/// `System` is explicit here: `None` in `Settings::reduce_motion` means the
+/// desktop preference, and an absent overlay key means the config file wins.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum MotionChoice {
+    Reduce,
+    Full,
+    #[default]
+    System,
+}
+
+impl MotionChoice {
+    /// Converts the resolved setting into the saved choice.
+    #[must_use]
+    pub const fn from_setting(setting: Option<bool>) -> Self {
+        match setting {
+            Some(true) => Self::Reduce,
+            Some(false) => Self::Full,
+            None => Self::System,
+        }
+    }
+
+    /// Converts the saved choice back into the resolved setting.
+    #[must_use]
+    pub const fn setting(self) -> Option<bool> {
+        match self {
+            Self::Reduce => Some(true),
+            Self::Full => Some(false),
+            Self::System => None,
+        }
+    }
+}
+
 /// Screen the window restores on the next launch.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
@@ -61,6 +98,45 @@ pub struct UiState {
     pub deck_query: String,
     pub browse_query: String,
     pub review_all_decks: bool,
+    /// `None` lets the configured motion preference win.
+    pub motion: Option<MotionChoice>,
+    /// `None` lets the configured auto-sync flag win.
+    pub sync_auto: Option<bool>,
+    pub study_preset: Option<Id>,
+    pub nav_expanded_width: Option<f32>,
+    pub browse_expanded: Vec<String>,
+    pub browse_selected: Option<Id>,
+    pub add_card: AddCardUi,
+}
+
+/// An in-progress Add Card form. Field text and tags survive a restart; the
+/// picker geometry, previews, and editor session do not.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AddCardUi {
+    pub deck: Option<Id>,
+    pub model_index: usize,
+    pub fields: Vec<String>,
+    pub tags: String,
+    pub deck_filter: String,
+    pub tag_chips: Vec<String>,
+    pub color_hex: String,
+}
+
+impl UiState {
+    /// Applies saved window choices before CLI flags and config values resolve.
+    /// Fields absent from an older state file leave the config untouched.
+    pub const fn apply_to_config(&self, config: &mut Config) {
+        if let Some(theme) = self.theme {
+            config.ui.theme = theme;
+        }
+        if let Some(motion) = self.motion {
+            config.ui.reduce_motion = motion.setting();
+        }
+        if let Some(auto) = self.sync_auto {
+            config.sync.auto_sync = auto;
+        }
+    }
 }
 
 /// Files owned by Ranki inside one application data directory.
@@ -866,7 +942,13 @@ mod tests {
             "view = 'browse'\nprevious_view = 'settings'\n\
              theme = 'light'\nnav_width = 140.0\nselected_deck = 42\n\
              expanded_decks = ['Topic', 'Other']\ndeck_query = 'foo'\n\
-             browse_query = 'bar'\nreview_all_decks = true\n",
+             browse_query = 'bar'\nreview_all_decks = true\n\
+             motion = 'reduce'\nsync_auto = false\nstudy_preset = 7\n\
+             nav_expanded_width = 220.0\n\
+             browse_expanded = ['Deck']\nbrowse_selected = 9\n\
+             [add_card]\ndeck = 3\nmodel_index = 1\nfields = ['front']\n\
+             tags = 'tag'\ndeck_filter = 'deck'\n\
+             tag_chips = ['chip']\ncolor_hex = '#fff'\n",
         )
         .expect("ui state");
         assert_eq!(state.view, UiView::Browse);
@@ -878,6 +960,19 @@ mod tests {
         assert_eq!(state.deck_query, "foo");
         assert_eq!(state.browse_query, "bar");
         assert!(state.review_all_decks);
+        assert_eq!(state.motion, Some(super::MotionChoice::Reduce));
+        assert_eq!(state.sync_auto, Some(false));
+        assert_eq!(state.study_preset, Some(7));
+        assert_eq!(state.nav_expanded_width, Some(220.0));
+        assert_eq!(state.browse_expanded, ["Deck"]);
+        assert_eq!(state.browse_selected, Some(9));
+        assert_eq!(state.add_card.deck, Some(3));
+        assert_eq!(state.add_card.model_index, 1);
+        assert_eq!(state.add_card.fields, ["front"]);
+        assert_eq!(state.add_card.tags, "tag");
+        assert_eq!(state.add_card.deck_filter, "deck");
+        assert_eq!(state.add_card.tag_chips, ["chip"]);
+        assert_eq!(state.add_card.color_hex, "#fff");
         let text = toml::to_string(&state).expect("serialize ui state");
         assert_eq!(
             toml::from_str::<UiState>(&text).expect("parse ui state"),
@@ -891,6 +986,28 @@ mod tests {
             toml::from_str("view = 'nope'\nnav_width = 'wide'\n")
                 .unwrap_or_default();
         assert_eq!(state, UiState::default());
+    }
+
+    #[test]
+    fn saved_ui_choices_overlay_the_declarative_config() {
+        let saved = UiState {
+            theme: Some(ThemeChoice::Light),
+            motion: Some(super::MotionChoice::Reduce),
+            sync_auto: Some(false),
+            ..UiState::default()
+        };
+        let mut config = parse(
+            "[ui]\ntheme = 'dark'\nreduce_motion = false\n\
+             [sync]\nauto_sync = true\n",
+        );
+        saved.apply_to_config(&mut config);
+        assert_eq!(config.ui.theme, ThemeChoice::Light);
+        assert_eq!(config.ui.reduce_motion, Some(true));
+        assert!(!config.sync.auto_sync);
+
+        let before = config.clone();
+        UiState::default().apply_to_config(&mut config);
+        assert_eq!(config, before);
     }
 
     #[test]

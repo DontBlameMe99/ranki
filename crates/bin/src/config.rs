@@ -417,4 +417,18 @@ mod tests {
         assert_eq!(config.study, settings.study);
         assert!(!apply_study_settings(&mut config, &settings));
     }
+    #[test]
+    fn cli_flags_win_over_saved_ui_choices() {
+        let saved = UiState {
+            sync_auto: Some(true),
+            ..UiState::default()
+        };
+        let mut config = Config::default();
+        saved.apply_to_config(&mut config);
+        assert!(config.sync.auto_sync);
+
+        let cli = cli(&["ranki", "--no-sync-auto"]);
+        let settings = resolve_settings(&cli, &config, DataPaths::default());
+        assert!(!settings.sync.auto);
+    }
 }

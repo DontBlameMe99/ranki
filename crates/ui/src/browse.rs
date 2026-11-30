@@ -375,6 +375,15 @@ fn content_width(state: &AppState, pad_x: f32) -> f32 {
 }
 
 impl State {
+    pub(crate) fn restore_ui(
+        &mut self,
+        expanded: &[String],
+        selected: Option<Id>,
+    ) {
+        self.expanded = expanded.iter().cloned().collect();
+        self.selected = selected;
+    }
+
     pub fn mark_stale(&mut self) {
         self.query = None;
         self.modified = None;

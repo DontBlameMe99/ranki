@@ -635,7 +635,7 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
             state.options.sync.username = Some(username);
             state.sync.password.clear();
             apply_outcome(state, &result, true, false, None, media_usn, tx);
-            if let Err(error) = (state.save_settings)(&state.options) {
+            if let Err(error) = state.save_now() {
                 state.toast(
                     ToastKind::Error,
                     format!("Could not save sync setting: {error}"),
@@ -874,7 +874,7 @@ fn toggle_auto_sync(state: &mut AppState) {
     }
     let previous = state.options.sync.auto;
     state.options.sync.auto = !previous;
-    if let Err(error) = (state.save_settings)(&state.options) {
+    if let Err(error) = state.save_now() {
         state.options.sync.auto = previous;
         state.toast(
             ToastKind::Error,
@@ -898,7 +898,7 @@ fn sign_out(state: &mut AppState) {
     state.options.sync.username = None;
     state.sync.username.clear();
     state.sync.password.clear();
-    if let Err(error) = (state.save_settings)(&state.options) {
+    if let Err(error) = state.save_now() {
         state.toast(
             ToastKind::Error,
             format!("Signed out, but could not save settings: {error}"),
