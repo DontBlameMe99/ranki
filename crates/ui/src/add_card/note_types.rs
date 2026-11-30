@@ -62,6 +62,54 @@ const fn note_title(kind: StockModelKind) -> &'static str {
     }
 }
 
+/// What each stock type asks, for the tab's tooltip.
+const fn note_help(kind: StockModelKind) -> &'static str {
+    match kind {
+        StockModelKind::Basic => "Shows a front, then its back.",
+        StockModelKind::BasicAndReversed => {
+            "Shows a front and its back, then the back and its front."
+        }
+        StockModelKind::BasicOptionalReversed => {
+            "Adds a back-to-front card when you fill Add Reverse."
+        }
+        StockModelKind::BasicTyping => {
+            "You type the answer and see what you got right."
+        }
+        StockModelKind::Cloze => {
+            "You hide parts of a sentence and fill in the blanks."
+        }
+        StockModelKind::ImageOcclusion => {
+            "You cover parts of an image and name the hidden parts."
+        }
+    }
+}
+
+/// The tooltip for one note-type tab.
+fn tab_help(state: &AppState, index: usize) -> String {
+    let Some(model) = state.models.get(index) else {
+        return String::new();
+    };
+    StockModelKind::of(model)
+        .map_or_else(|| custom_help(model), |kind| note_help(kind).to_owned())
+}
+
+/// Imported note types have no known behavior, so the tooltip gives their shape.
+fn custom_help(model: &NoteModel) -> String {
+    format!(
+        "Custom note type with {} and {}.",
+        counted(model.fields.len(), "field"),
+        counted(model.templates.len(), "card")
+    )
+}
+
+fn counted(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
+}
+
 fn note_name(label: &str, ink: Color, wide: bool) -> El {
     let name = text(label).font(s::type_title()).color(ink);
     if wide {
@@ -149,6 +197,7 @@ pub(super) fn note_cards(
         })
         .role("radio")
         .label(label.clone())
+        .help(tab_help(state, index))
         .cursor(rune::Cursor::Pointer)
         .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
             select_model(s, index);
