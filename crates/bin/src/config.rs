@@ -13,7 +13,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::path::PathBuf;
 
-use crate::Cli;
+use crate::cli::Cli;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CliSyncOverrides {
@@ -232,7 +232,7 @@ mod tests {
         Config, DataPaths, Settings, apply_study_settings, apply_ui_settings,
         config_path, data_dir_path, resolve_settings,
     };
-    use crate::Cli;
+    use crate::cli::Cli;
     use ranki_model::config::parse as parse_config;
 
     fn cli(args: &[&str]) -> Cli {

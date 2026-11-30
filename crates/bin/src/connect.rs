@@ -44,8 +44,9 @@ use tiny_http::Server;
 
 use crate::CliError;
 use crate::CliResult;
-use crate::answer_card;
 use crate::error::{ErrorCode, InterfaceError};
+use crate::store;
+use crate::store::answer_card;
 const API_VERSION: u32 = 6;
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 const WORKER_COUNT: usize = 4;
@@ -1224,7 +1225,7 @@ fn answer_cards(
             .ok_or("invalid parameter: ease")?;
         pending.push((card_id, ease));
     }
-    let now = crate::now_secs()?;
+    let now = store::now_secs()?;
     let mut result = Vec::with_capacity(pending.len());
     for (card_id, ease) in pending {
         let card = store.card(card_id)?;
@@ -1301,7 +1302,7 @@ fn set_suspended(
     params: &Value,
     suspend: bool,
 ) -> Result<Value, RpcError> {
-    let now_secs = crate::now_secs()?;
+    let now_secs = store::now_secs()?;
     let mut cards = Vec::new();
     let mut seen = HashSet::new();
     for id in param_ids(params, "cards")? {
@@ -1344,7 +1345,7 @@ fn change_deck(
     let decks = store.decks()?;
     let deck = find_deck(&decks, deck_name)
         .ok_or_else(|| format!("deck not found: {deck_name}"))?;
-    let now_secs = crate::now_secs()?;
+    let now_secs = store::now_secs()?;
     let mut cards = Vec::new();
     let mut seen = HashSet::new();
     for id in param_ids(params, "cards")? {
@@ -1384,7 +1385,7 @@ mod tests {
     use super::FsrsScheduler;
     use super::dispatch;
     use super::handle_body;
-    use crate::answer_card;
+    use crate::store::answer_card;
     use ranki_model::MathSyntax;
     use ranki_model::Rating;
     use ranki_model::Store;
@@ -1392,6 +1393,7 @@ mod tests {
 
     use super::RpcResponse;
     use crate::error::ErrorCode;
+    use crate::store;
     fn fixture() -> (TempDir, Collection) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("collection.anki2");
@@ -1734,7 +1736,7 @@ mod tests {
             &mut store,
             card_id,
             Rating::Good,
-            crate::now_secs().unwrap(),
+            store::now_secs().unwrap(),
             &scheduler(),
             0,
         )
@@ -2121,7 +2123,7 @@ mod tests {
         card.due = 1_700_000_100;
         card.left = 2;
         store
-            .update_card(&card, crate::now_secs().unwrap())
+            .update_card(&card, store::now_secs().unwrap())
             .unwrap();
 
         call(&mut store, "suspend", json!({"cards": [card_id]}));
@@ -2138,7 +2140,7 @@ mod tests {
         let mut day_card = store.card(card_id).unwrap().unwrap();
         day_card.due = 12;
         store
-            .update_card(&day_card, crate::now_secs().unwrap() + 1)
+            .update_card(&day_card, store::now_secs().unwrap() + 1)
             .unwrap();
         call(&mut store, "suspend", json!({"cards": [card_id]}));
         call(&mut store, "unsuspend", json!({"cards": [card_id]}));

@@ -1,0 +1,187 @@
+//! Note creation and in-place editing.
+
+use ranki_model::Id;
+use ranki_model::MathSyntax;
+use ranki_model::NewNote;
+use ranki_model::Store;
+use ranki_storage::Collection;
+
+use crate::CliError;
+use crate::CliResult;
+use crate::cli::DeckRef;
+use crate::cli::ModelRef;
+use crate::commands::decks::resolve_deck;
+use crate::commands::models::resolve_model;
+use crate::output::math_error_json;
+use crate::output::write_json;
+use crate::output::write_line;
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "conversion takes syntax, fields, loaded state, and output mode"
+)]
+pub fn convert_math_fields(
+    syntax: MathSyntax,
+    fields: &[String],
+    loaded: &[ranki_math::LoadedField],
+    json: bool,
+) -> CliResult<Vec<String>> {
+    ranki_math::to_storage(syntax, fields, loaded).map_err(|errors| {
+        if json {
+            let _ = write_json(&math_error_json(&errors));
+        }
+        let messages = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        CliError::Message(format!("invalid math: {messages}"))
+    })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "note construction takes the model, deck, fields, and tags"
+)]
+fn build_note(
+    collection: &mut Collection,
+    model: &ModelRef,
+    deck: &DeckRef,
+    fields: Vec<String>,
+    tags: Vec<String>,
+) -> CliResult<NewNote> {
+    let model_id = resolve_model(collection, model)?;
+    let deck_id = resolve_deck(collection, deck)?;
+    let model = collection
+        .models()?
+        .into_iter()
+        .find(|entry| entry.id == model_id)
+        .ok_or_else(|| {
+            CliError::Message(format!("model not found: {model_id}"))
+        })?;
+    if fields.len() != model.fields.len() {
+        return Err(CliError::Message(format!(
+            "{} fields for {}; expected {} in order: {}",
+            fields.len(),
+            model.name,
+            model.fields.len(),
+            model.fields.join(", ")
+        )));
+    }
+    Ok(NewNote {
+        model_id,
+        deck_id,
+        fields,
+        tags,
+    })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the note command takes the model, deck, fields, and output switches"
+)]
+pub fn add_note(
+    collection: &mut Collection,
+    model: &ModelRef,
+    deck: &DeckRef,
+    fields: Vec<String>,
+    tags: Vec<String>,
+    math_syntax: MathSyntax,
+    json: bool,
+) -> CliResult<()> {
+    let mut note = build_note(collection, model, deck, fields, tags)?;
+    note.fields = convert_math_fields(math_syntax, &note.fields, &[], json)?;
+    for id in collection.add_note(&note)? {
+        write_line(format_args!("{id}"))?;
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "clearing tags and JSON output are independent switches"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "editing maps one argument per note-edit option"
+)]
+pub fn print_note_edit(
+    collection: &mut Collection,
+    note_id: Id,
+    fields: &[String],
+    tags: Vec<String>,
+    clear_tags: bool,
+    deck: Option<&DeckRef>,
+    expected_modified: Option<i64>,
+    math_syntax: MathSyntax,
+    json: bool,
+) -> CliResult<()> {
+    let mut note = collection.note(note_id)?.ok_or_else(|| {
+        CliError::Message(format!("note not found: {note_id}"))
+    })?;
+    validate_note_edit(collection, &note, fields, expected_modified)?;
+    if !fields.is_empty() {
+        let loaded = ranki_math::to_editor(math_syntax, &note.fields);
+        note.fields = convert_math_fields(math_syntax, fields, &loaded, json)?;
+    }
+    if clear_tags {
+        note.tags.clear();
+    } else if !tags.is_empty() {
+        note.tags = tags;
+    }
+    let deck_id = deck
+        .as_ref()
+        .map(|selected| resolve_deck(collection, selected))
+        .transpose()?;
+    collection.update_note_checked(&note, deck_id, expected_modified)?;
+    let modified = collection
+        .note(note_id)?
+        .map(|saved| saved.modified)
+        .ok_or_else(|| {
+            CliError::Message(format!("note not found: {note_id}"))
+        })?;
+    write_line(format_args!("edited\t{note_id}\t{modified}"))?;
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "editing validation reads the note's model, fields, and version"
+)]
+fn validate_note_edit(
+    collection: &Collection,
+    note: &ranki_model::Note,
+    fields: &[String],
+    expected_modified: Option<i64>,
+) -> CliResult<()> {
+    if expected_modified.is_some_and(|expected| expected != note.modified) {
+        return Err(CliError::Message(String::from(
+            "note changed; read it again",
+        )));
+    }
+    let Some(model) = collection
+        .models()?
+        .into_iter()
+        .find(|model| model.id == note.model_id)
+    else {
+        return Err(CliError::Message(format!(
+            "model not found: {}",
+            note.model_id
+        )));
+    };
+    if !fields.is_empty() && fields.len() != model.fields.len() {
+        return Err(CliError::Message(format!(
+            "{} fields for {}; expected {} in order: {}",
+            fields.len(),
+            model.name,
+            model.fields.len(),
+            model.fields.join(", ")
+        )));
+    }
+    if fields.first().is_some_and(|field| field.trim().is_empty()) {
+        return Err(CliError::Message(String::from(
+            "first field must not be empty",
+        )));
+    }
+    Ok(())
+}

@@ -1,0 +1,186 @@
+//! Id allocation, note type table writes and SQL placeholder helpers.
+
+use crate::anki;
+use crate::col::ColStamp;
+use crate::conn::backend;
+use crate::conn::column_exists;
+use crate::conn::invalid;
+use crate::records;
+use crate::records::models_to_json;
+use ranki_model::Id;
+use ranki_model::NoteModel;
+use ranki_model::StoreError;
+use rusqlite::Connection;
+use rusqlite::params;
+use serde_json::Map;
+use serde_json::Value as Json;
+use std::slice;
+use std::str;
+
+pub fn fresh_id(conn: &Connection, table: &str) -> Result<Id, StoreError> {
+    let highest: Option<Id> = conn
+        .query_row(&format!("SELECT MAX(id) FROM {table}"), [], |row| {
+            row.get(0)
+        })
+        .map_err(backend)?;
+    let mut id = anki::next_id()?;
+    if highest.is_some_and(|maximum| id <= maximum) {
+        id = highest.unwrap_or(id).saturating_add(1);
+    }
+    loop {
+        let exists: bool = conn
+            .query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = ?1)"),
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(backend)?;
+        if !exists {
+            return Ok(id);
+        }
+        id = id.saturating_add(1);
+    }
+}
+
+pub fn fresh_revlog_id(
+    conn: &Connection,
+    preferred: Id,
+) -> Result<Id, StoreError> {
+    let highest: Option<Id> = conn
+        .query_row("SELECT MAX(id) FROM revlog", [], |row| row.get(0))
+        .map_err(backend)?;
+    Ok(highest.map_or(preferred, |maximum| {
+        preferred.max(maximum.saturating_add(1))
+    }))
+}
+
+pub fn fresh_model_id(
+    conn: &Connection,
+    existing: &[NoteModel],
+) -> Result<Id, StoreError> {
+    let mut id = fresh_id(conn, "notes")?;
+    while existing.iter().any(|entry| entry.id == id) {
+        id = id.saturating_add(1);
+    }
+    Ok(id)
+}
+
+/// Adds one model to `col.models` JSON and returns the new document.
+pub fn models_json_installing(
+    json: &str,
+    model: &NoteModel,
+) -> Result<String, StoreError> {
+    let mut object: Map<String, Json> =
+        serde_json::from_str(json).unwrap_or_default();
+    if let Some(entry) = models_to_json(slice::from_ref(model)).as_object() {
+        object.extend(entry.clone());
+    }
+    serde_json::to_string(&Json::Object(object))
+        .map_err(|error| invalid(error.to_string()))
+}
+
+/// True when the collection keeps its note types in schema-18 tables.
+pub fn models_in_tables(
+    conn: &Connection,
+    col: &records::ColData,
+) -> Result<bool, StoreError> {
+    if !records::table_exists(conn, "notetypes")? {
+        return Ok(false);
+    }
+    Ok(col.ver >= 18)
+}
+
+/// Writes one note type into the schema-18 normalized tables.
+pub fn insert_model_tables(
+    conn: &Connection,
+    model: &NoteModel,
+    stamp: &ColStamp,
+) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT INTO notetypes (id, name, mtime_secs, usn, config) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            model.id,
+            model.name,
+            stamp.now_secs,
+            stamp.usn,
+            records::notetype_config_for(model),
+        ],
+    )
+    .map_err(backend)?;
+    for (index, name) in model.fields.iter().enumerate() {
+        let ord = i64::try_from(index).unwrap_or_default();
+        let tag = model.field_tags.get(index).copied().flatten();
+        conn.execute(
+            "INSERT INTO fields (ntid, ord, name, config) VALUES (?1, ?2, ?3, ?4)",
+            params![model.id, ord, name, records::field_config_for(model, index, tag)],
+        )
+        .map_err(backend)?;
+    }
+    let stamped = column_exists(conn, "templates", "mtime_secs")?;
+    for (position, template) in model.templates.iter().enumerate() {
+        let ord = i64::from(template.ord);
+        let config = records::template_config_for(
+            model,
+            position,
+            &template.question_format,
+            &template.answer_format,
+        );
+        if stamped {
+            conn.execute(
+                "INSERT INTO templates (ntid, ord, name, mtime_secs, usn, config) VALUES (?1, \
+                 ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    model.id,
+                    ord,
+                    template.name,
+                    stamp.now_secs,
+                    stamp.usn,
+                    config
+                ],
+            )
+            .map_err(backend)?;
+        } else {
+            conn.execute(
+                "INSERT INTO templates (ntid, ord, name, config) VALUES (?1, ?2, ?3, ?4)",
+                params![model.id, ord, template.name, config],
+            )
+            .map_err(backend)?;
+        }
+    }
+    Ok(())
+}
+
+/// Writes a note type into normalized tables with explicit import stamps.
+///
+/// # Errors
+///
+/// Returns an error when a normalized row cannot be written.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "import passes explicit connection, note type, and stamps"
+)]
+pub fn insert_model_tables_for_import(
+    conn: &Connection,
+    model: &NoteModel,
+    mtime_secs: i64,
+    usn: i32,
+) -> Result<(), StoreError> {
+    let stamp = ColStamp {
+        usn,
+        modified: mtime_secs,
+        scm: mtime_secs,
+        now_secs: mtime_secs,
+    };
+    insert_model_tables(conn, model, &stamp)
+}
+
+pub fn placeholders(start: i64, count: usize) -> String {
+    (0..count)
+        .map(|index| {
+            let number =
+                start.saturating_add(i64::try_from(index).unwrap_or_default());
+            format!("?{number}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}

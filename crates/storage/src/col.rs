@@ -1,0 +1,284 @@
+//! Collection metadata, `col` configuration, stamps and graves.
+
+use crate::anki;
+use crate::conn::backend;
+use crate::conn::column_exists;
+use crate::conn::invalid;
+use crate::records;
+use ranki_model::Id;
+use ranki_model::StoreError;
+use rusqlite::Connection;
+use rusqlite::params;
+use rusqlite::types::Value as SqlValue;
+use serde_json::Value as Json;
+use serde_json::json;
+use std::collections::HashSet;
+use std::str;
+
+pub fn col_mod(conn: &Connection) -> Result<i64, StoreError> {
+    conn.query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+        .map_err(backend)
+}
+
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "SQLite may store conf as text or blob"
+)]
+pub fn conf_text(conn: &Connection) -> Result<String, StoreError> {
+    let value: SqlValue = conn
+        .query_row("SELECT conf FROM col WHERE id = 1", [], |row| row.get(0))
+        .map_err(backend)?;
+    Ok(match value {
+        SqlValue::Text(text) => text,
+        SqlValue::Blob(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        _ => String::new(),
+    })
+}
+
+/// True when a legacy collection still declares the original scheduler.
+pub fn legacy_scheduler_v1(conn: &Connection) -> Result<bool, StoreError> {
+    let raw = conf_text(conn)?;
+    let object: Json = serde_json::from_str(&raw).unwrap_or(Json::Null);
+    Ok(object.is_object()
+        && object
+            .get("schedVer")
+            .and_then(Json::as_i64)
+            .is_none_or(|version| version < 2))
+}
+
+pub fn ensure_due_indexes(conn: &Connection) -> Result<(), StoreError> {
+    if !records::table_exists(conn, "cards")? {
+        return Ok(());
+    }
+    let existing: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' \
+             AND name IN ('idx_ranki_cards_queue_due', 'idx_ranki_cards_queue_ord', \
+                          'idx_ranki_cards_new_gather')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(backend)?;
+    if existing == 3 {
+        return Ok(());
+    }
+    let mut statement = conn
+        .prepare("SELECT name FROM pragma_table_info('cards')")
+        .map_err(backend)?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(backend)?
+        .collect::<Result<HashSet<_>, _>>()
+        .map_err(backend)?;
+    if !["queue", "due", "id", "ord", "did"]
+        .into_iter()
+        .all(|name| columns.contains(name))
+    {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_ranki_cards_queue_due ON cards (queue, due, id); \
+         CREATE INDEX IF NOT EXISTS idx_ranki_cards_queue_ord ON cards (queue, ord, due); \
+         CREATE INDEX IF NOT EXISTS idx_ranki_cards_new_gather ON cards (queue, did, due, ord)",
+    )
+    .map_err(backend)
+}
+
+/// Upgrades the stored scheduler state from Anki's original scheduler.
+///
+/// Returns `true` when rows were changed. The connection must be writable;
+/// callers that import a collection can run this before creating their store.
+///
+/// # Errors
+/// Returns an error when the collection cannot be read or written.
+pub fn upgrade_scheduler_v2(conn: &mut Connection) -> Result<bool, StoreError> {
+    let transaction = conn.transaction().map_err(backend)?;
+    if records::table_exists(&transaction, "config")?
+        || !legacy_scheduler_v1(&transaction)?
+        || !records::table_exists(&transaction, "cards")?
+        || !records::table_exists(&transaction, "revlog")?
+        || !column_exists(&transaction, "revlog", "ease")?
+    {
+        return Ok(false);
+    }
+    transaction
+        .execute(
+            "UPDATE revlog SET ease = ease + 1 WHERE ease IN (2, 3) AND type IN (0, 2)",
+            [],
+        )
+        .map_err(backend)?;
+    transaction
+        .execute(
+            "UPDATE cards SET type = 3 WHERE type = 2 AND queue IN (1, 3)",
+            [],
+        )
+        .map_err(backend)?;
+    let mut conf_json: Json =
+        serde_json::from_str(&conf_text(&transaction)?).unwrap_or(Json::Null);
+    if let Some(object) = conf_json.as_object_mut() {
+        let _ = object.insert(String::from("schedVer"), json!(2));
+        let _ = object.insert(String::from("sched2021"), json!(true));
+        if object.get("creationOffset").is_none() {
+            let created: i64 = transaction
+                .query_row("SELECT crt FROM col WHERE id = 1", [], |row| {
+                    row.get(0)
+                })
+                .map_err(backend)?;
+            let offset = anki::local_minutes_west(created)?;
+            let _ =
+                object.insert(String::from("creationOffset"), json!(offset));
+        }
+        if object.get("rollover").is_none() {
+            let _ = object.insert(String::from("rollover"), json!(4));
+        }
+    }
+    let conf_value = serde_json::to_string(&conf_json).map_err(backend)?;
+    transaction
+        .execute(
+            "UPDATE col SET conf = ?1, scm = ?2 WHERE id = 1",
+            params![conf_value, anki::now_ms()?],
+        )
+        .map_err(backend)?;
+    transaction.commit().map_err(backend)?;
+    Ok(true)
+}
+
+pub struct ColStamp {
+    pub(crate) usn: i32,
+    pub(crate) modified: i64,
+    pub(crate) scm: i64,
+    pub(crate) now_secs: i64,
+}
+
+pub struct Graves {
+    pub(crate) cards: Vec<Id>,
+    pub(crate) notes: Vec<Id>,
+    pub(crate) decks: Vec<Id>,
+}
+
+pub fn uses_deck_table(
+    conn: &Connection,
+    col: &records::ColData,
+) -> Result<bool, StoreError> {
+    if !records::table_exists(conn, "decks")? {
+        return Ok(false);
+    }
+    Ok(col.ver >= 18)
+}
+
+/// Keeps a stamp at least one past `previous` so writes in the same
+/// millisecond stay ordered. Saturation at [`i64::MAX`] keeps a collection
+/// writable at the end of the range instead of panicking.
+pub fn next_stamp(previous: i64, now: i64) -> i64 {
+    now.max(previous.saturating_add(1))
+}
+
+pub fn col_stamp(col: &records::ColData) -> Result<ColStamp, StoreError> {
+    stamp_from(&Stamps {
+        modified: col.modified,
+        scm: col.scm,
+    })
+}
+
+pub fn stamp_from(stamps: &Stamps) -> Result<ColStamp, StoreError> {
+    let now = anki::now_ms()?;
+    Ok(ColStamp {
+        usn: -1,
+        modified: next_stamp(stamps.modified, now),
+        scm: next_stamp(stamps.scm, now),
+        now_secs: anki::now_secs()?,
+    })
+}
+
+pub fn write_col_metadata(
+    conn: &Connection,
+    stamp: &ColStamp,
+    decks_json: Option<&str>,
+) -> Result<(), StoreError> {
+    if let Some(decks) = decks_json {
+        conn.execute(
+            "UPDATE col SET mod = ?1, scm = ?2, decks = ?3 WHERE id = 1",
+            params![stamp.modified, stamp.scm, decks],
+        )
+        .map_err(backend)?;
+    } else {
+        conn.execute(
+            "UPDATE col SET mod = ?1, scm = ?2 WHERE id = 1",
+            params![stamp.modified, stamp.scm],
+        )
+        .map_err(backend)?;
+    }
+    Ok(())
+}
+
+pub fn write_graves(
+    conn: &Connection,
+    stamp: &ColStamp,
+    graves: &Graves,
+) -> Result<(), StoreError> {
+    for (kind, ids) in [
+        (0_i64, graves.cards.as_slice()),
+        (1_i64, graves.notes.as_slice()),
+        (2_i64, graves.decks.as_slice()),
+    ] {
+        for id in ids {
+            conn.execute(
+                "DELETE FROM graves WHERE oid = ?1 AND type = ?2",
+                params![id, kind],
+            )
+            .map_err(backend)?;
+            conn.execute(
+                "INSERT INTO graves (oid, type, usn) VALUES (?1, ?2, ?3)",
+                params![id, kind, stamp.usn],
+            )
+            .map_err(backend)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn update_col(
+    conn: &Connection,
+    bump_scm: bool,
+) -> Result<i32, StoreError> {
+    let stamps = read_stamps(conn)?;
+    let stamp = stamp_from(&stamps)?;
+    let scm = if bump_scm { stamp.scm } else { stamps.scm };
+    conn.execute(
+        "UPDATE col SET mod = ?1, scm = ?2 WHERE id = 1",
+        params![stamp.modified, scm],
+    )
+    .map_err(backend)?;
+    Ok(stamp.usn)
+}
+
+/// Collection stamps that every write bumps.
+pub struct Stamps {
+    pub(crate) modified: i64,
+    pub(crate) scm: i64,
+}
+
+/// Reads the stamps without decoding the note types, decks, and configuration
+/// JSON that the same row carries.
+pub fn read_stamps(conn: &Connection) -> Result<Stamps, StoreError> {
+    conn.query_row("SELECT mod, scm FROM col WHERE id = 1", [], |row| {
+        Ok(Stamps {
+            modified: row.get(0)?,
+            scm: row.get(1)?,
+        })
+    })
+    .map_err(backend)
+}
+
+/// Parses `col.conf`, treating an empty blob as an empty object.
+pub fn parse_conf(conf: &str) -> Result<Json, StoreError> {
+    if conf.trim().is_empty() {
+        return Ok(Json::Object(serde_json::Map::new()));
+    }
+    serde_json::from_str(conf).map_err(|error| invalid(error.to_string()))
+}
+
+/// Reads a decimal position stored as UTF-8 bytes in the config table.
+pub fn parse_position(bytes: &[u8]) -> Option<i64> {
+    str::from_utf8(bytes).ok()?.parse().ok()
+}

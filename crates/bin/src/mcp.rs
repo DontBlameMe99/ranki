@@ -50,6 +50,7 @@ use tokio::task::spawn_blocking;
 use crate::CliError;
 use crate::CliResult;
 use crate::error::{ErrorCode, InterfaceError};
+use crate::store;
 
 const MAX_DUE_LIMIT: usize = 200;
 const MAX_BLOCKING_TOOLS: usize = 4;
@@ -142,7 +143,7 @@ fn require_confirm(confirm: bool) -> Result<(), ToolError> {
 }
 
 fn now_or_default(now_secs: Option<i64>) -> CliResult<i64> {
-    now_secs.map_or_else(crate::now_secs, Ok)
+    now_secs.map_or_else(store::now_secs, Ok)
 }
 
 fn validate_limit(limit: usize) -> Result<usize, ErrorData> {
@@ -1427,7 +1428,7 @@ impl RankiMcp {
             ))
             .into());
         }
-        let decision = crate::answer_card(
+        let decision = store::answer_card(
             &mut *store,
             input.card_id,
             Rating::from(input.rating),
@@ -1608,7 +1609,7 @@ pub fn collection_path(paths: &DataPaths) -> CliResult<PathBuf> {
 }
 
 fn ensure_collection(paths: &DataPaths) -> CliResult<()> {
-    drop(crate::open_or_create(&paths.collection)?);
+    drop(store::open_or_create(&paths.collection)?);
     Ok(())
 }
 

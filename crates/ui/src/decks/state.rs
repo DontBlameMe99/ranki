@@ -1,0 +1,209 @@
+//! Decks screen state: counts, search, menus, and the `.apkg` job slot.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+};
+
+use ranki_model::{DeckStats, Id};
+use rune::{PointerPress, TextEdit};
+
+use crate::app::{State as AppState, ToastKind};
+
+use super::{
+    style::unix_now,
+    tree::{DeckRow, add_stats},
+};
+
+const FORECAST_DAYS: usize = 7;
+
+/// Where a deck menu was opened. A pointer press anchors it at that point,
+/// keyboard activation anchors it to the three-dot button.
+#[derive(Clone, Copy)]
+pub struct MenuState {
+    pub(super) id: Id,
+    pub(super) at: Option<PointerPress>,
+}
+
+/// A package job running off the UI thread.
+pub(super) enum ArchiveJob {
+    Import {
+        path: PathBuf,
+        collection: PathBuf,
+        media_dir: PathBuf,
+        name: String,
+    },
+    Export {
+        path: PathBuf,
+        collection: PathBuf,
+        media_dir: PathBuf,
+        name: String,
+        id: Id,
+    },
+}
+
+/// The message a finished package job leaves for the UI thread to adopt.
+pub(super) enum ArchiveResult {
+    Import {
+        name: String,
+        result: Result<String, String>,
+    },
+    Export {
+        result: Result<String, String>,
+    },
+}
+
+pub struct State {
+    pub search: TextEdit,
+    pub menu: Option<MenuState>,
+    pub stats: Vec<DeckStats>,
+    pub forecast: Vec<usize>,
+    pub totals: DeckStats,
+    pub collection_start: i64,
+    pub today: i64,
+    pub stale: bool,
+    pub create_open: bool,
+    pub rename: Option<Id>,
+    pub create_edit: TextEdit,
+    pub(super) job_result: Arc<Mutex<Option<ArchiveResult>>>,
+    pub rename_edit: TextEdit,
+    pub create_error: Option<String>,
+    // `view` rebuilds this cache with only `&self`.
+    pub(super) rows: RefCell<Vec<DeckRow>>,
+    pub(super) revision: Cell<u64>,
+    pub(super) dirty: Cell<bool>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            search: TextEdit::new(""),
+            menu: None,
+            stats: Vec::new(),
+            forecast: Vec::new(),
+            totals: DeckStats::default(),
+            collection_start: 0,
+            today: 0,
+            stale: false,
+            create_open: false,
+            rename: None,
+            create_edit: TextEdit::new(""),
+            job_result: Arc::new(Mutex::new(None)),
+            rename_edit: TextEdit::new(""),
+            create_error: None,
+            rows: RefCell::new(Vec::new()),
+            revision: Cell::new(0),
+            dirty: Cell::new(true),
+        }
+    }
+}
+
+/// Recomputes the counts that drive the summary, forecast, and table.
+pub fn refresh(state: &mut AppState) {
+    let now = unix_now();
+    let decks = state.decks.clone();
+    let stats: Vec<DeckStats> = match state.store.deck_stats(now) {
+        Ok(totals) => {
+            let lookup = totals.into_iter().collect::<HashMap<_, _>>();
+            decks
+                .iter()
+                .map(|deck| lookup.get(&deck.id).copied().unwrap_or_default())
+                .collect()
+        }
+        Err(_) => decks
+            .iter()
+            .map(|deck| {
+                state.store.stats(Some(deck.id), now).unwrap_or_default()
+            })
+            .collect(),
+    };
+    let forecast = state
+        .store
+        .due_forecast(FORECAST_DAYS, now)
+        .unwrap_or_default();
+    let names = decks
+        .iter()
+        .map(|deck| deck.name.as_str())
+        .collect::<HashSet<_>>();
+    let mut totals = DeckStats::default();
+    for (deck, stat) in decks.iter().zip(stats.iter()) {
+        let nested = deck.name.match_indices("::").any(|(index, _)| {
+            deck.name
+                .get(..index)
+                .is_some_and(|prefix| names.contains(prefix))
+        });
+        if !nested {
+            add_stats(&mut totals, *stat);
+        }
+    }
+    let ui = &mut state.decks_ui;
+    ui.stats = stats;
+    ui.forecast = forecast;
+    ui.totals = totals;
+    ui.today =
+        i64::from(state.store.timing(now).map(|t| t.days_elapsed).unwrap_or(0));
+    ui.collection_start = state.store.collection_created().unwrap_or(0);
+    ui.stale = false;
+    ui.invalidate();
+}
+pub fn needs_refresh(state: &AppState) -> bool {
+    if state.decks_ui.stale {
+        return true;
+    }
+    let today = state
+        .store
+        .timing(unix_now())
+        .map(|timing| i64::from(timing.days_elapsed))
+        .unwrap_or(state.decks_ui.today);
+    today != state.decks_ui.today
+}
+
+/// Adopts a finished `.apkg` job. Returns whether the screen changed.
+pub fn poll(state: &mut AppState) -> bool {
+    let result = state
+        .decks_ui
+        .job_result
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let Some(result) = result else {
+        return false;
+    };
+    match result {
+        ArchiveResult::Import { name, result } => {
+            state.import_running = false;
+            match result {
+                Ok(message) => {
+                    state.reload_collection();
+                    state.statistics.mark_stale();
+                    state.browse.mark_stale();
+                    refresh(state);
+                    state.toast(ToastKind::Success, message);
+                }
+                Err(error) => state.toast(
+                    ToastKind::Error,
+                    format!("Could not import {name}: {error}"),
+                ),
+            }
+        }
+        ArchiveResult::Export { result } => match result {
+            Ok(message) => state.toast(ToastKind::Success, message),
+            Err(message) => state.toast(ToastKind::Error, message),
+        },
+    }
+    true
+}
+
+impl State {
+    pub(crate) fn invalidate(&self) {
+        self.revision.set(self.revision.get().wrapping_add(1));
+        self.dirty.set(true);
+    }
+
+    pub fn mark_stale(&mut self) {
+        self.stale = true;
+        self.invalidate();
+    }
+}
