@@ -3684,7 +3684,7 @@ fn statistics_large_totals_are_grouped_in_subtitles() -> Result<(), String> {
     assert!(
         forecast_texts
             .iter()
-            .any(|text| text == "41,148 reviews · 0s studied"),
+            .any(|text| text == "41,148 reviews, 0s studied"),
         "forecast subtitle groups thousands, got {forecast_texts:?}"
     );
 
