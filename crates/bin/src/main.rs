@@ -1584,7 +1584,8 @@ fn open_gui(
         let sync_changed = updated.sync.enabled != current.sync.enabled
             || updated.sync.username != current.sync.username;
         let study_changed = config::apply_study_settings(&mut updated, current);
-        let config_result = if sync_changed || study_changed {
+        let ui_changed = config::apply_ui_settings(&mut updated, current);
+        let config_result = if sync_changed || study_changed || ui_changed {
             updated.sync.enabled = current.sync.enabled;
             updated.sync.username.clone_from(&current.sync.username);
             config::save(&updated).map(|()| *config_guard = updated)

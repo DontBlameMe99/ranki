@@ -66,6 +66,26 @@ pub fn apply_study_settings(config: &mut Config, settings: &Settings) -> bool {
     changed
 }
 
+/// Copies the settings the window owns into the config saved to `config.toml`.
+///
+/// Every `[ui]` value the window can change must be listed here. A value that
+/// reaches `Settings` but not `Config` is dropped on the next launch, because
+/// `config.toml` is the only place a window choice survives.
+#[must_use]
+pub fn apply_ui_settings(config: &mut Config, settings: &Settings) -> bool {
+    let ui = ranki_model::UiConfig {
+        theme: settings.theme,
+        font_size: settings.font_size,
+        review_batch_size: settings.review_batch_size,
+        show_keyboard_hints: settings.show_keyboard_hints,
+        reduce_motion: settings.reduce_motion,
+        math_syntax: settings.math_syntax,
+    };
+    let changed = config.ui != ui;
+    config.ui = ui;
+    changed
+}
+
 #[cfg(feature = "desktop")]
 /// Reads the GUI's layout state from `ui-state.toml` beside the config file.
 pub fn load_ui_state() -> UiState {
@@ -225,8 +245,8 @@ mod tests {
     #[cfg(feature = "desktop")]
     use super::UiState;
     use super::{
-        Config, DataPaths, Settings, apply_study_settings, config_path,
-        data_dir_path, resolve_settings,
+        Config, DataPaths, Settings, apply_study_settings,
+        apply_ui_settings, config_path, data_dir_path, resolve_settings,
     };
     use crate::Cli;
 
@@ -430,5 +450,37 @@ mod tests {
         let cli = cli(&["ranki", "--no-sync-auto"]);
         let settings = resolve_settings(&cli, &config, DataPaths::default());
         assert!(!settings.sync.auto);
+    }
+
+    #[test]
+    fn ui_settings_are_written_into_config() {
+        let mut config = Config::default();
+        let settings = Settings {
+            theme: ranki_model::ThemeChoice::Light,
+            reduce_motion: Some(false),
+            math_syntax: ranki_model::MathSyntax::Typst,
+            ..Settings::default()
+        };
+
+        assert!(apply_ui_settings(&mut config, &settings));
+        assert_eq!(config.ui.theme, ranki_model::ThemeChoice::Light);
+        assert_eq!(config.ui.reduce_motion, Some(false));
+        assert_eq!(config.ui.math_syntax, ranki_model::MathSyntax::Typst);
+        assert!(!apply_ui_settings(&mut config, &settings));
+    }
+
+    #[test]
+    fn saved_config_keeps_the_math_syntax_after_a_reload() {
+        let mut config = Config::default();
+        let settings = Settings {
+            math_syntax: ranki_model::MathSyntax::Typst,
+            ..Settings::default()
+        };
+        assert!(apply_ui_settings(&mut config, &settings));
+        let text = toml::to_string(&config).expect("serialize config");
+        assert_eq!(
+            ranki_model::config::parse(&text).ui.math_syntax,
+            ranki_model::MathSyntax::Typst
+        );
     }
 }

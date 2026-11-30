@@ -160,6 +160,7 @@ fn save_settings(config_dir: &Path, current: &Settings) -> Result<(), String> {
     let mut config = load_config(config_dir);
     config.sync.enabled = current.sync.enabled;
     config.sync.username.clone_from(&current.sync.username);
+    crate::config::apply_ui_settings(&mut config, current);
     write_toml(&config_path, &config)?;
     write_toml(&config_dir.join("ui-state.toml"), &current.ui_state)
 }

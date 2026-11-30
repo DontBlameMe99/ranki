@@ -1,0 +1,178 @@
+//! Typst math spans read from a note field and converted to storage LaTeX.
+
+use std::ops::Range;
+
+use typst_syntax::ast::AstNode;
+use typst_syntax::{SyntaxKind, SyntaxNode, ast};
+use tylax::T2LOptions;
+
+use crate::cloze_signature;
+use crate::gate::check_mathjax;
+
+/// One Typst equation found in a field.
+struct Equation {
+    range: Range<usize>,
+    display: bool,
+}
+
+/// Converts the Typst math spans in one field into Anki LaTeX spans.
+pub fn to_storage(field: &str) -> Result<String, String> {
+    let equations = equations(field)?;
+    reject_stray_dollars(field, &equations)?;
+    let mut output = String::with_capacity(field.len());
+    let mut cursor = 0usize;
+    for equation in &equations {
+        output.push_str(field.get(cursor..equation.range.start).unwrap_or(""));
+        output.push_str(&convert_equation(field, equation)?);
+        cursor = equation.range.end;
+    }
+    output.push_str(field.get(cursor..).unwrap_or(""));
+    if cloze_signature(field) != cloze_signature(&output) {
+        return Err(String::from(
+            "math would change the cloze markers in this field",
+        ));
+    }
+    Ok(output)
+}
+
+fn convert_equation(
+    field: &str,
+    equation: &Equation,
+) -> Result<String, String> {
+    let source = field.get(equation.range.clone()).unwrap_or("");
+    let options = T2LOptions {
+        math_only: true,
+        block_math_mode: equation.display,
+        ..T2LOptions::default()
+    };
+    let result = tylax::typst_to_latex_with_diagnostics(source, &options);
+    if let Some(warning) = result.warnings.first() {
+        return Err(format!("unsupported Typst math: {}", warning.message));
+    }
+    let converted = unwrap_math(result.output.trim());
+    let latex = converted.split_whitespace().collect::<Vec<_>>().join(" ");
+    if latex.is_empty() {
+        return Err(String::from("math is empty after conversion"));
+    }
+    check_mathjax(&latex)?;
+    let (open, close) = if equation.display {
+        ("\\[", "\\]")
+    } else {
+        ("\\(", "\\)")
+    };
+    Ok(format!("{open}{latex}{close}"))
+}
+
+/// Removes the delimiters Tylax adds around a math span.
+fn unwrap_math(output: &str) -> &str {
+    let opened = output.strip_prefix('$').unwrap_or(output).trim();
+    let closed = opened.strip_suffix('$').unwrap_or(opened).trim();
+    let bracketed = closed.strip_prefix("\\[").unwrap_or(closed);
+    bracketed.strip_suffix("\\]").unwrap_or(bracketed).trim()
+}
+
+/// Collects every Typst equation in a field, in source order.
+fn equations(field: &str) -> Result<Vec<Equation>, String> {
+    let root = typst_syntax::parse(field);
+    let mut found = Vec::new();
+    let mut cursor = 0usize;
+    collect(&root, &mut cursor, &mut found)?;
+    Ok(found)
+}
+
+fn collect(
+    node: &SyntaxNode,
+    cursor: &mut usize,
+    found: &mut Vec<Equation>,
+) -> Result<(), String> {
+    let start = *cursor;
+    if node.kind() == SyntaxKind::Equation {
+        let length = node.clone().into_text().len();
+        *cursor = (*cursor).saturating_add(length);
+        found.push(read_equation(node, start..*cursor)?);
+        return Ok(());
+    }
+    if node.children().len() == 0 {
+        *cursor = (*cursor).saturating_add(node.clone().into_text().len());
+        return Ok(());
+    }
+    for child in node.children() {
+        collect(child, cursor, found)?;
+    }
+    Ok(())
+}
+
+fn read_equation(node: &SyntaxNode, range: Range<usize>) -> Result<Equation, String> {
+    let mut children = node.children();
+    let opens =
+        children.next().map(SyntaxNode::kind) == Some(SyntaxKind::Dollar);
+    let closes = children.next_back().map(SyntaxNode::kind)
+        == Some(SyntaxKind::Dollar);
+    if !opens || !closes {
+        return Err(String::from(
+            "unclosed math: a `$` in this field starts math that never ends",
+        ));
+    }
+    let Some(equation) = node.cast::<ast::Equation>() else {
+        return Err(String::from("unreadable math span"));
+    };
+    let body = equation.body().to_untyped();
+    if body.clone().into_text().trim().is_empty() {
+        return Err(String::from("math is empty"));
+    }
+    reject_typst_code(body)?;
+    Ok(Equation {
+        range,
+        display: equation.block(),
+    })
+}
+
+/// Rejects Typst code inside math, which runs during conversion and can drop
+/// content without a warning.
+fn reject_typst_code(body: &SyntaxNode) -> Result<(), String> {
+    if contains(body, SyntaxKind::Hash) {
+        return Err(String::from(
+            "Typst code is not supported in math; remove the `#` expression",
+        ));
+    }
+    if contains(body, SyntaxKind::Error) {
+        return Err(String::from("unsupported or invalid Typst math"));
+    }
+    Ok(())
+}
+
+fn contains(node: &SyntaxNode, kind: SyntaxKind) -> bool {
+    if node.kind() == kind {
+        return true;
+    }
+    node.children().any(|child| contains(child, kind))
+}
+
+/// Rejects a `$` that the parser did not read as math, so no math is dropped.
+fn reject_stray_dollars(
+    field: &str,
+    equations: &[Equation],
+) -> Result<(), String> {
+    for (index, byte) in field.bytes().enumerate() {
+        if byte != b'$' {
+            continue;
+        }
+        if equations
+            .iter()
+            .any(|equation| equation.range.contains(&index))
+        {
+            continue;
+        }
+        let escaped = index
+            .checked_sub(1)
+            .and_then(|before| field.as_bytes().get(before))
+            == Some(&b'\\');
+        if escaped {
+            continue;
+        }
+        return Err(String::from(
+            "stray `$` outside math; escape it as `\\$` or close the math span",
+        ));
+    }
+    Ok(())
+}
