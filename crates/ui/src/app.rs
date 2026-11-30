@@ -475,19 +475,28 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         View::Settings => state.settings.view(state, cx),
         View::Statistics => state.statistics.view(state, cx),
     };
+    let screen_shell =
+        if theme::is_mobile_width(state.width) && state.view != View::Review {
+            wheel_scrolls_page(
+                col().grow(1.0).min_h(0.0).min_w(0.0).child(screen),
+                state.view,
+            )
+        } else {
+            wheel_scrolls_page(el_grow(screen), state.view)
+        };
     // Study draws full width: no rail and no tab bar.
     let body = if state.view == View::Review {
         col()
             .w_full()
             .h_full()
             .fill(colors.base)
-            .child(el_grow(screen))
+            .child(screen_shell)
     } else if theme::is_mobile_width(state.width) {
         col()
             .w_full()
             .h_full()
             .fill(colors.base)
-            .child(col().grow(1.0).min_h(0.0).min_w(0.0).child(screen))
+            .child(screen_shell)
             .child(state.nav.bottom_bar(state, cx))
     } else {
         row()
@@ -495,7 +504,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
             .h_full()
             .fill(colors.base)
             .child(state.nav.rail(state, cx))
-            .child(el_grow(screen))
+            .child(screen_shell)
     };
     let layer = overlays(state, cx);
     kit::root(
@@ -507,6 +516,20 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         ),
         layer,
     )
+}
+
+fn wheel_scrolls_page(shell: El, view: View) -> El {
+    // The no-op handler makes the full-width shell a wheel hit; returning false
+    // leaves the wheel to the viewport named below.
+    let scroller = match view {
+        View::Decks => "decks-scroll",
+        View::Browse => "browse-table",
+        View::Review => "review-stage-scroll",
+        View::AddCard => "add-scroll",
+        View::Settings => "settings-scroll",
+        View::Statistics => "statistics-scroll",
+    };
+    shell.on_wheel_any(|_, _| false).wheel_scrolls(scroller)
 }
 
 fn el_grow(child: El) -> El {
