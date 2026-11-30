@@ -46,15 +46,7 @@ pub(super) fn field_box(
     } else {
         name
     };
-    let hint = if occlusion {
-        None
-    } else if index == 0 && cloze {
-        Some("Wrap a word in {{c1::…}}")
-    } else if name.eq_ignore_ascii_case("Back Extra") {
-        Some("Optional")
-    } else {
-        None
-    };
+    let hint = (!occlusion && back_extra).then_some("Optional");
     let mut field_kit = kit.clone();
     field_kit.metrics.text_area = Some(rune_kit::TextAreaMetrics {
         style: if occlusion_field {

@@ -170,18 +170,7 @@ fn cloze_button(colors: Palette, index: usize) -> El {
                 wrap_markup(s, index, "{{c1::", "}}");
             })
             .child(text("Cloze").font(s::toolbar_button()).color(colors.crust))
-            .child(
-                row()
-                    .px(8.0)
-                    .py(3.0)
-                    .radius(6.0)
-                    .fill(colors.surface0)
-                    .child(
-                        text("Ctrl+Shift+C")
-                            .font(s::keycap())
-                            .color(colors.subtext),
-                    ),
-            ),
+            .child(accent_keycap(colors, "Ctrl+Shift+C")),
     )
 }
 
