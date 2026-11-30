@@ -13,9 +13,17 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+  # Debuginfo and incremental state make the cached build tree several times
+  # larger and slower to produce, and CI never debugs a build.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
 jobs:
-  ci:
-    name: CI
+  lint:
+    name: Format and clippy
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -27,23 +35,125 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - run: >-
-          nix build
-          .#checks.x86_64-linux.build
-          .#checks.x86_64-linux.clippy
-          .#checks.x86_64-linux.fmt
-          .#checks.x86_64-linux.nextest
-          --print-build-logs
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-lint-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-lint-${{ hashFiles('Cargo.lock', 'flake.lock') }}-
+            cargo-lint-
 
-      - name: CLI-only check
-        run: |
-          nix develop --command cargo check -p ranki --no-default-features --features cli
-          nix develop --command cargo test -p ranki --no-default-features --features cli --bin ranki --test cli
+      - run: |
+          nix develop --command bash -c '
+            set -euo pipefail
+            cargo fmt --all -- --check
+            cargo clippy --workspace --all-features --all-targets -- -D warnings
+          '
 
-      - name: Android target check
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-test-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-test-${{ hashFiles('Cargo.lock', 'flake.lock') }}-
+            cargo-test-
+
+      - run: nix develop --command cargo nextest run --workspace --all-targets --no-fail-fast
+
+  cli:
+    name: CLI only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-cli-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-cli-${{ hashFiles('Cargo.lock', 'flake.lock') }}-
+            cargo-cli-
+
+      - run: |
+          nix develop --command bash -c '
+            set -euo pipefail
+            cargo check -p ranki --no-default-features --features cli
+            cargo test -p ranki --no-default-features --features cli --bin ranki --test cli
+          '
+
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-android-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-android-${{ hashFiles('Cargo.lock', 'flake.lock') }}-
+            cargo-android-
+
+      - name: Target check
         run: |
           nix develop --command bash -lc \
             'nix shell nixpkgs#cargo-ndk --command cargo ndk --target arm64-v8a --target x86_64 --platform 26 check --package ranki --no-default-features --lib'
 
-      - name: Android packaging checks
+      - name: Packaging checks
         run: bash android/scripts/test-build-apk.sh
+
+  flake:
+    name: Flake package
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - run: nix build .#checks.x86_64-linux.build --print-build-logs
