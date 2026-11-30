@@ -32,8 +32,11 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
     text(&mut f.rt, "A new front");
     click_key(&mut f.rt, "add-field-1")?;
     text(&mut f.rt, "A new back");
+    click_key(&mut f.rt, "add-tags-input")?;
+    text(&mut f.rt, "geography ");
     assert_eq!(field_text(&f.rt, "Front").as_deref(), Some("A new front"));
     assert_eq!(field_text(&f.rt, "Back").as_deref(), Some("A new back"));
+    assert_eq!(f.rt.state.add.draft().tag_chips, ["geography"]);
 
     press(
         &mut f.rt,
@@ -50,13 +53,24 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
             .browse_cards("A new front")
             .map_err(|e| e.to_string())?;
     assert_eq!(hits.len(), 1, "the note and its card were written");
-    // reset_fields keeps the front/back draft for the next note, as the
-    // original form does, so no field-clearing assertion belongs here.
+    let draft = f.rt.state.add.draft();
+    assert!(
+        draft.fields.iter().all(String::is_empty),
+        "the saved fields are cleared"
+    );
+    assert_eq!(draft.tags, "", "the saved tags are cleared");
+    assert!(draft.tag_chips.is_empty(), "the saved chips are cleared");
     let texts: Vec<String> =
         f.rt.elements()
             .into_iter()
             .filter_map(|element| element.text)
             .collect();
+    assert!(
+        !texts
+            .iter()
+            .any(|value| value == "A new front" || value == "A new back"),
+        "the form shows empty fields"
+    );
     assert!(
         texts.iter().any(|value| value == "Added 1 card"),
         "the save reports what was written"
@@ -178,6 +192,10 @@ fn saving_an_edit_ends_the_session_and_refreshes_browse() -> Result<(), String>
         calls.browse_queries(),
         browse + 1,
         "visible browse refreshes"
+    );
+    assert!(
+        f.rt.state.add.draft().fields.iter().all(String::is_empty),
+        "saving an edit clears the draft"
     );
     Ok(())
 }

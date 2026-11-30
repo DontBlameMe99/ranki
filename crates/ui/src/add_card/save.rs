@@ -14,7 +14,7 @@ use crate::{
 };
 
 use super::occlusion::Occlusion;
-use super::open::discard;
+use super::open::reset_draft;
 
 /// Validates and writes the draft to the store.
 #[expect(
@@ -85,7 +85,7 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
                 state.reload_collection();
                 state.record_local_write();
                 browse::refresh(state);
-                discard(state);
+                reset_draft(state);
                 state.view = View::Browse;
                 state.persist_ui();
                 tx.instant();
@@ -110,7 +110,7 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
                 let count = ids.len();
                 state.reload_collection();
                 state.record_local_write();
-                discard(state);
+                reset_draft(state);
                 state.toast(
                     ToastKind::Success,
                     format!(
@@ -118,6 +118,7 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
                         if count == 1 { "card" } else { "cards" }
                     ),
                 );
+                tx.instant();
             }
             Err(error) => {
                 let duplicate = matches!(&error, ranki_model::StoreError::InvalidData(message)
