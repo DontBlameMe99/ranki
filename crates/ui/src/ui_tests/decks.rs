@@ -431,6 +431,30 @@ fn decks_table_and_rows_match_the_redesign() -> Result<(), String> {
 }
 
 #[test]
+fn a_studied_deck_row_is_not_marked() -> Result<(), String> {
+    let mut f = decks_fixture()?;
+    let colors = f.rt.state.colors();
+    let deck = f.deck;
+    start_review(&mut f);
+    press(&mut f.rt, Key::Escape, Mods::default());
+    assert_eq!(
+        f.rt.state.selected,
+        Some(deck),
+        "the studied deck stays current"
+    );
+
+    let row = by_key(&f.rt, "deck-row-Seeded");
+    assert_eq!(row.fill, colors.base, "a studied row keeps the plain fill");
+    let marked = f.rt.elements().into_iter().any(|element| {
+        element.fill == colors.mauve
+            && near(element.rect[2], 2.0)
+            && contains(row.rect, element.rect)
+    });
+    assert!(!marked, "no accent line marks the studied row");
+    Ok(())
+}
+
+#[test]
 fn deck_count_cells_track_due_state() -> Result<(), String> {
     let f = decks_fixture()?;
     let colors = f.rt.state.colors();

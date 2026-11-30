@@ -162,9 +162,8 @@ fn deck_row(
 ) -> El {
     let colors = style.colors;
     let depth = deck_row.depth;
-    let selected = deck_row.id.is_some_and(|id| state.selected == Some(id));
     let row_id = deck_row.id;
-    let fill = row_fill(state, deck_row, colors);
+    let fill = row_fill(deck_row, colors);
     let shades = components::Shades {
         border: theme::alpha(colors.text, 0.0),
         fill,
@@ -236,19 +235,7 @@ fn deck_row(
                 colors,
             ));
     }
-    let line =
-        line.child(row_actions(state.decks_ui.menu, style, deck_row, columns));
-    if selected {
-        line.child(
-            el().absolute(0.0, 0.0)
-                .w(2.0)
-                .h(if depth == 0 { 68.0 } else { 56.0 })
-                .fill(colors.mauve)
-                .a11y_hidden(),
-        )
-    } else {
-        line
-    }
+    line.child(row_actions(state.decks_ui.menu, style, deck_row, columns))
 }
 
 fn name_cell(style: Style, deck_row: &DeckRow, columns: Columns) -> El {
@@ -361,16 +348,9 @@ fn name_cell(style: Style, deck_row: &DeckRow, columns: Columns) -> El {
     }
 }
 
-fn row_fill(
-    state: &AppState,
-    deck_row: &DeckRow,
-    colors: theme::Palette,
-) -> rune::Color {
-    let selected = deck_row.id.is_some_and(|id| state.selected == Some(id));
+fn row_fill(deck_row: &DeckRow, colors: theme::Palette) -> rune::Color {
     let depth = deck_row.depth;
-    if selected {
-        colors.surface0
-    } else if depth > 0 {
+    if depth > 0 {
         colors.mantle
     } else if deck_row.has_children && deck_row.expanded {
         colors.surface0
