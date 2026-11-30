@@ -67,8 +67,9 @@ arguments with stubbed tools; CI runs it on every change.
 `major * 1000000 + minor * 1000 + patch`, so a newer release installs over an
 older one while minor and patch stay under 1000. Release `0.1.0` is version code
 1000, and `0.1.101` is 1101, below `0.2.0` at 2000. A version whose minor or
-patch part is 1000 or more, and a bump that would produce one, are refused, so
-fix the version or pick a larger bump.
+patch part is 1000 or more, whether it comes from a tag or the workspace, and a
+bump that would produce one, are refused, so fix the version or pick a larger
+bump.
 Without `RANKI_VERSION` both come from the workspace version in `Cargo.toml`.
 
 ## Releases
