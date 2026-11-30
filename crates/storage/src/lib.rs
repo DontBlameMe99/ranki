@@ -38,6 +38,8 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt::Display;
 use std::fmt::Write as _;
+use std::fs::File;
+use std::io;
 use std::path::Path;
 use std::path::PathBuf;
 use std::slice;
@@ -128,7 +130,9 @@ pub(crate) const fn home_deck(deck_id: Id, original_deck_id: Id) -> Id {
 /// An Anki collection backed by a SQLite file.
 pub struct Collection {
     conn: Connection,
+    scratch: Option<tempfile::TempDir>,
     path: PathBuf,
+    read_only: bool,
     created: OnceCell<i64>,
     timing_config: OnceCell<TimingConfig>,
     timing_now: Cell<Option<(i64, Timing)>>,
@@ -433,7 +437,101 @@ impl Collection {
         ensure_due_indexes(&conn)?;
         Ok(Self {
             conn,
+            scratch: None,
             path: path.to_path_buf(),
+            read_only: false,
+            created: OnceCell::new(),
+            timing_config: OnceCell::new(),
+            timing_now: Cell::new(None),
+            options_cache: RefCell::new(None),
+            preset_cache: RefCell::new(None),
+            tags_cache: RefCell::new(None),
+        })
+    }
+
+    /// Copies `path` and its WAL into a scratch directory and opens that copy
+    /// with `query_only` enabled. Unlike [`Collection::open`], this skips
+    /// journal setup and index creation on the original. The scheduler
+    /// migration runs on the copy, so reads interpret a legacy collection the
+    /// same way writes do without changing the original collection.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] naming `path` when the file is missing.
+    /// Other errors are returned when the copy or read-only connection cannot
+    /// be created, connection setup fails, or the file is not an Anki
+    /// collection. These errors do not necessarily name `path`.
+    pub fn open_read_only(path: &Path) -> Result<Self, StoreError> {
+        if !path.exists() {
+            return Err(StoreError::NotFound(format!(
+                "collection does not exist: {}",
+                path.display()
+            )));
+        }
+        let name = path.file_name().ok_or_else(|| {
+            invalid(format!("invalid collection path: {}", path.display()))
+        })?;
+        let copy = |source: &Path,
+                    destination: &Path|
+         -> Result<(), StoreError> {
+            let mut input = File::open(source).map_err(|error| {
+                backend(format!(
+                    "cannot read collection at {}: {error}",
+                    source.display()
+                ))
+            })?;
+            let mut output = File::create(destination).map_err(|error| {
+                backend(format!("cannot create scratch file: {error}"))
+            })?;
+            let _ = io::copy(&mut input, &mut output).map_err(|error| {
+                backend(format!(
+                    "cannot read collection at {}: {error}",
+                    source.display()
+                ))
+            })?;
+            Ok(())
+        };
+        let scratch = scratch_dir().map_err(|error| {
+            backend(format!("cannot create scratch directory: {error}"))
+        })?;
+        let scratch_path = scratch.path().join(name);
+        copy(path, &scratch_path)?;
+        let mut wal_name = name.to_os_string();
+        wal_name.push("-wal");
+        if path.with_file_name(&wal_name).is_file() {
+            copy(
+                &path.with_file_name(&wal_name),
+                &scratch.path().join(wal_name),
+            )?;
+        }
+        let mut conn = Connection::open_with_flags(
+            &scratch_path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )
+        .map_err(|error| {
+            backend(format!(
+                "cannot open collection at {}: {error}",
+                path.display()
+            ))
+        })?;
+        // Reads interpret scheduling exactly like writes do. The upgrade runs
+        // on the private copy, so the collection on disk keeps its rows.
+        let _ = upgrade_scheduler_v2(&mut conn)?;
+        conn.execute_batch("PRAGMA query_only = ON;")
+            .map_err(backend)?;
+        register_collations(&conn)?;
+        register_functions(&conn)?;
+        if !records::table_exists(&conn, "col")? {
+            return Err(invalid(format!(
+                "not an Anki collection: {}",
+                path.display()
+            )));
+        }
+        Ok(Self {
+            conn,
+            scratch: Some(scratch),
+            path: path.to_path_buf(),
+            read_only: true,
             created: OnceCell::new(),
             timing_config: OnceCell::new(),
             timing_now: Cell::new(None),
@@ -446,6 +544,11 @@ impl Collection {
     /// Returns the collection's file path.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Returns whether this collection was opened without write access.
+    pub const fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// Reads all deck presets from the active storage layout.
@@ -739,12 +842,50 @@ params![stamp.modified, stamp.scm, json],
         Ok(upgraded)
     }
 
+    /// Removes a note, every card that belongs to it, and their review logs.
+    ///
+    /// One immediate transaction covers the selection, the cards, the note
+    /// row, the collection stamp, and the sync graves. A failure leaves the
+    /// note and all of its cards in place.
+    ///
+    /// # Errors
+    /// Returns an error when the collection cannot be read or written.
+    pub fn remove_note(&mut self, note_id: Id) -> Result<Vec<Id>, StoreError> {
+        // Take the write lock before selecting, so another writer cannot add
+        // a card between the selection and the delete.
+        let transaction = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(backend)?;
+        let card_ids = select_card_ids(&transaction, note_id)?;
+        delete_cards(&transaction, &card_ids)?;
+        let deleted_notes = delete_orphan_notes(&transaction, &[note_id])?;
+        let col = records::read_col(&transaction)?;
+        let stamp = col_stamp(&col)?;
+        write_col_metadata(&transaction, &stamp, None)?;
+        write_graves(
+            &transaction,
+            &stamp,
+            &Graves {
+                cards: card_ids.clone(),
+                notes: deleted_notes,
+                decks: Vec::new(),
+            },
+        )?;
+        transaction.commit().map_err(backend)?;
+        Ok(card_ids)
+    }
+
     /// Checkpoints the write-ahead log, if the collection uses one.
+    /// Read-only collections have nothing to checkpoint.
     ///
     /// # Errors
     ///
     /// Returns an error when SQLite cannot report or checkpoint the journal.
     pub fn checkpoint(&self) -> Result<(), StoreError> {
+        if self.read_only {
+            return Ok(());
+        }
         let mode: String = self
             .conn
             .pragma_query_value(None, "journal_mode", |row| row.get(0))
@@ -769,8 +910,10 @@ params![stamp.modified, stamp.scm, json],
     /// Returns an error when the checkpoint or the SQLite close fails.
     pub fn close(self) -> Result<(), StoreError> {
         self.checkpoint()?;
-        let Self { conn, .. } = self;
-        conn.close().map_err(|(_, error)| backend(error))
+        let Self { conn, scratch, .. } = self;
+        let result = conn.close().map_err(|(_, error)| backend(error));
+        drop(scratch);
+        result
     }
 
     /// Returns a single review log entry by id.
@@ -1136,6 +1279,17 @@ params![stamp.modified, stamp.scm, json],
             .map_err(backend)
     }
 
+    /// Returns the ids of a note's cards, ordered by id.
+    ///
+    /// # Errors
+    /// Returns an error when the database cannot be read.
+    pub fn card_ids_for_note(
+        &self,
+        note_id: Id,
+    ) -> Result<Vec<Id>, StoreError> {
+        select_card_ids(&self.conn, note_id)
+    }
+
     /// Replaces a note's fields, tags, and note type.
     ///
     /// Cards move only when `deck_id` is set. `expected_modified` rejects the
@@ -1297,6 +1451,21 @@ params![stamp.modified, stamp.scm, json],
         }
         transaction.commit().map_err(backend)
     }
+}
+
+#[cfg(unix)]
+fn scratch_dir() -> io::Result<tempfile::TempDir> {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
+
+    tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()
+}
+
+#[cfg(not(unix))]
+fn scratch_dir() -> io::Result<tempfile::TempDir> {
+    tempfile::Builder::new().tempdir()
 }
 
 fn clamped_retention(value: f32) -> f32 {
@@ -2953,6 +3122,19 @@ fn cards_in_decks(
     Ok((cards, notes))
 }
 
+fn select_card_ids(
+    conn: &Connection,
+    note_id: Id,
+) -> Result<Vec<Id>, StoreError> {
+    let mut statement = conn
+        .prepare("SELECT id FROM cards WHERE nid = ?1 ORDER BY id")
+        .map_err(backend)?;
+    let rows = statement
+        .query_map([note_id], |row| row.get::<_, Id>(0))
+        .map_err(backend)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(backend)
+}
+
 fn delete_cards(conn: &Connection, card_ids: &[Id]) -> Result<(), StoreError> {
     if card_ids.is_empty() {
         return Ok(());
@@ -3573,6 +3755,16 @@ mod tests {
     use ranki_model::Store;
 
     use super::Collection;
+
+    #[cfg(unix)]
+    #[test]
+    fn scratch_dir_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = super::scratch_dir().unwrap();
+        let mode = directory.path().metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
+    }
 
     #[test]
     fn card_source_uses_rowid_scan_only_for_broad_deck_filters() {

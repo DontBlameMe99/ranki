@@ -13,7 +13,7 @@ nix profile add git+https://github.com/DontBlameMeDev/ranki
 ranki
 ```
 
-Running `ranki` opens the review window. Use `ranki --help` to see all commands.
+Running `ranki` opens the review window. Use `ranki --help` to see all commands, or read [docs/cli.md](docs/cli.md) for storage paths, sync, integrations, and scripting.
 
 Run without installing:
 

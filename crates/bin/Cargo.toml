@@ -32,6 +32,7 @@ ranki-format.workspace  = true
 ranki-math.workspace     = true
 ranki-ui                = { workspace = true, optional = true }
 clap.workspace          = true
+clap_complete           = { version = "4", features = ["unstable-dynamic"] }
 serde.workspace         = true
 toml                    = "0.9"
 serde_json.workspace    = true
@@ -43,12 +44,10 @@ rmcp                    = { version = "=3.11.0", features = ["transport-io"] }
 tokio                   = { version = "1", features = ["macros", "rt-multi-thread"] }
 unicode-normalization   = "0.1"
 rune.workspace          = true
+tempfile.workspace      = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 ranki-ui = { path = "../ui" }
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true

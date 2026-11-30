@@ -231,6 +231,61 @@ fn reversed_stock_model_creates_two_cards_with_explicit_ordinals() {
 }
 
 #[test]
+fn card_ids_for_note_returns_only_that_notes_cards_in_id_order() {
+    let (_dir, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let model = store
+        .ensure_model(StockModelKind::BasicAndReversed)
+        .expect("model");
+    let target = NewNote {
+        model_id: model.id,
+        deck_id: 1,
+        fields: vec!["front".into(), "back".into()],
+        tags: Vec::new(),
+    };
+    let target_ids = store.add_note(&target).expect("target note");
+    assert_eq!(target_ids.len(), 2);
+    let other_ids = store
+        .add_note(&NewNote {
+            model_id: 1,
+            fields: vec!["other".into(), "back".into()],
+            ..target
+        })
+        .expect("other note");
+    assert_eq!(other_ids.len(), 1);
+    let note_id = store
+        .card(target_ids[0])
+        .expect("target card")
+        .expect("exists")
+        .note_id;
+
+    let mut expected = target_ids;
+    expected.sort_unstable();
+    assert_eq!(
+        store.card_ids_for_note(note_id).expect("card ids"),
+        expected
+    );
+    assert_eq!(
+        store.card_ids_for_note(i64::MAX).expect("missing note"),
+        Vec::<i64>::new()
+    );
+
+    let conn = Connection::open(&path).expect("query connection");
+    let mut statement = conn
+        .prepare("EXPLAIN QUERY PLAN SELECT id FROM cards WHERE nid = ?1 ORDER BY id")
+        .expect("prepare");
+    let plan = statement
+        .query_map(params![note_id], |row| row.get::<_, String>(3))
+        .expect("plan")
+        .map(|row| row.expect("plan step"))
+        .collect::<Vec<_>>();
+    assert!(
+        plan.iter().any(|step| step.contains("ix_cards_nid")),
+        "{plan:?}"
+    );
+}
+
+#[test]
 fn cloze_generates_one_card_per_distinct_positive_ordinal() {
     let (_dir, path) = fixture();
     let mut store = Collection::open(&path).expect("open");

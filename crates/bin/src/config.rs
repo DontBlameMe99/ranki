@@ -57,6 +57,7 @@ pub fn save(config: &Config) -> io::Result<()> {
     fs::write(path, text)
 }
 
+#[cfg(feature = "desktop")]
 /// Copies resolved study settings into the config saved to `config.toml`.
 #[must_use]
 pub fn apply_study_settings(config: &mut Config, settings: &Settings) -> bool {
@@ -66,6 +67,7 @@ pub fn apply_study_settings(config: &mut Config, settings: &Settings) -> bool {
     changed
 }
 
+#[cfg(feature = "desktop")]
 pub use ranki_model::config::apply_ui_settings;
 
 #[cfg(feature = "desktop")]
@@ -228,11 +230,14 @@ mod tests {
     use super::UiState;
     use ranki_model::{MathSyntax, ThemeChoice};
 
+    #[cfg(feature = "desktop")]
+    use super::apply_study_settings;
     use super::{
-        Config, DataPaths, Settings, apply_study_settings, apply_ui_settings,
-        config_path, data_dir_path, resolve_settings,
+        Config, DataPaths, Settings, config_path, data_dir_path,
+        resolve_settings,
     };
     use crate::Cli;
+    use ranki_model::config::apply_ui_settings;
     use ranki_model::config::parse as parse_config;
 
     fn cli(args: &[&str]) -> Cli {
@@ -370,6 +375,7 @@ mod tests {
         assert!(!settings.sync.auto);
     }
 
+    #[cfg(feature = "desktop")]
     #[test]
     fn sync_cli_overrides_are_tracked_for_sync() {
         let mut config = Config::default();
@@ -408,6 +414,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "desktop")]
     #[test]
     fn study_settings_are_written_into_config() {
         let mut config = Config::default();
@@ -422,6 +429,7 @@ mod tests {
         assert_eq!(config.study, settings.study);
         assert!(!apply_study_settings(&mut config, &settings));
     }
+    #[cfg(feature = "desktop")]
     #[test]
     fn cli_flags_win_over_saved_ui_choices() {
         let saved = UiState {

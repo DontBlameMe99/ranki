@@ -9,6 +9,8 @@ use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
 use ranki_format::ExportOptions;
+use ranki_format::PackageKind;
+use ranki_format::detect_package_kind;
 use ranki_format::export_apkg_with_options;
 use ranki_format::export_colpkg;
 use ranki_format::export_colpkg_with_options;
@@ -524,6 +526,7 @@ fn legacy_export_writes_json_mapping_for_multiple_media_files() {
         names,
         [
             "meta",
+            ".ranki-apkg",
             "collection.anki21",
             "collection.anki2",
             "0",
@@ -581,6 +584,7 @@ fn latest_export_writes_protobuf_mapping_for_multiple_media_files() {
         names,
         [
             "meta",
+            ".ranki-apkg",
             "collection.anki21b",
             "collection.anki2",
             "0",
@@ -1790,4 +1794,164 @@ fn failed_import_still_creates_standard_indexes() {
         )
         .unwrap();
     assert_eq!(count, 1);
+}
+
+#[test]
+fn package_kind_is_detected_from_zip_contents() {
+    let fixture = Fixture::new("front");
+    let deck = fixture.dir.path().join("deck.apkg");
+    export_apkg_with_options(
+        &fixture.collection,
+        &fixture.media,
+        &deck,
+        ExportOptions::default(),
+    )
+    .unwrap();
+    let backup = fixture.dir.path().join("backup.colpkg");
+    export_colpkg(&fixture.collection, &fixture.media, &backup).unwrap();
+
+    let renamed_backup = fixture.dir.path().join("looks-like-a-deck.apkg");
+    fs::copy(&backup, &renamed_backup).unwrap();
+    assert_eq!(
+        detect_package_kind(&renamed_backup).unwrap(),
+        PackageKind::Colpkg
+    );
+
+    let renamed_deck = fixture.dir.path().join("looks-like-a-backup.colpkg");
+    fs::copy(&deck, &renamed_deck).unwrap();
+    assert_eq!(
+        detect_package_kind(&renamed_deck).unwrap(),
+        PackageKind::Apkg
+    );
+}
+
+#[test]
+fn unmarked_packages_have_unknown_kind() {
+    let fixture = Fixture::new("front");
+    let package = fixture.dir.path().join("anki.apkg");
+    write_zip(
+        &package,
+        &[
+            ("collection.anki2", fs::read(&fixture.collection).unwrap()),
+            ("media", b"{}".to_vec()),
+        ],
+    );
+    assert_eq!(detect_package_kind(&package).unwrap(), PackageKind::Unknown);
+}
+
+#[test]
+fn package_detection_rejects_corrupt_and_ambiguous_packages() {
+    let fixture = Fixture::new("front");
+    let corrupt = fixture.dir.path().join("corrupt.apkg");
+    fs::write(&corrupt, b"not a zip").unwrap();
+    let error = detect_package_kind(&corrupt).unwrap_err();
+    assert!(error.to_string().contains("malformed package"), "{error}");
+
+    let missing = fixture.dir.path().join("missing-collection.apkg");
+    write_zip(
+        &missing,
+        &[("meta", vec![0x08, 0x03]), ("media", b"{}".to_vec())],
+    );
+    let error = detect_package_kind(&missing).unwrap_err();
+    assert!(
+        error.to_string().contains("missing collection.anki21b"),
+        "{error}"
+    );
+
+    let ambiguous = fixture.dir.path().join("ambiguous.apkg");
+    write_zip(
+        &ambiguous,
+        &[
+            ("collection.anki2", fs::read(&fixture.collection).unwrap()),
+            ("media", b"{}".to_vec()),
+            (".ranki-apkg", Vec::new()),
+            (".ranki-colpkg", Vec::new()),
+        ],
+    );
+    let error = detect_package_kind(&ambiguous).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("conflicting apkg and colpkg markers"),
+        "{error}"
+    );
+}
+
+#[test]
+fn restore_refuses_an_apkg_marked_archive() {
+    let fixture = Fixture::new("front");
+    let deck = fixture.dir.path().join("deck.apkg");
+    export_apkg_with_options(
+        &fixture.collection,
+        &fixture.media,
+        &deck,
+        ExportOptions::default(),
+    )
+    .unwrap();
+    // Renaming does not turn the archive into a backup of a collection.
+    let renamed = fixture.dir.path().join("looks-like-a-backup.colpkg");
+    fs::copy(&deck, &renamed).unwrap();
+    let target = fixture.dir.path().join("target.anki2");
+    let original = fs::read(&fixture.collection).unwrap();
+    fs::copy(&fixture.collection, &target).unwrap();
+
+    let error = restore_colpkg(
+        &renamed,
+        &target,
+        &fixture.dir.path().join("restore.media"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("is an apkg"), "{error}");
+    assert_eq!(fs::read(&target).unwrap(), original);
+}
+
+#[test]
+fn import_refuses_a_colpkg_marked_archive() {
+    let fixture = Fixture::new("front");
+    let backup = fixture.dir.path().join("backup.colpkg");
+    export_colpkg(&fixture.collection, &fixture.media, &backup).unwrap();
+    let renamed = fixture.dir.path().join("looks-like-a-deck.apkg");
+    fs::copy(&backup, &renamed).unwrap();
+    let destination = fixture.dir.path().join("destination.anki2");
+    let media = fixture.dir.path().join("destination.media");
+
+    let error = import_apkg(&renamed, &destination, &media).unwrap_err();
+    assert!(error.to_string().contains("is a colpkg"), "{error}");
+    assert!(!destination.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn restored_collection_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new("front");
+    let package = fixture.dir.path().join("owner.colpkg");
+    export_colpkg(&fixture.collection, &fixture.media, &package).unwrap();
+    let target = fixture.dir.path().join("owner.anki2");
+    restore_colpkg(&package, &target, &fixture.dir.path().join("owner.media"))
+        .unwrap();
+
+    // The staged file keeps its mode through the rename into place.
+    let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode & 0o077, 0, "restored collection mode {mode:o}");
+}
+
+#[test]
+fn restore_leaves_no_temporary_database_sidecars() {
+    let fixture = Fixture::new("front");
+    let package = fixture.dir.path().join("sidecars.colpkg");
+    export_colpkg(&fixture.collection, &fixture.media, &package).unwrap();
+    let target = fixture.dir.path().join("sidecars.anki2");
+    let media = fixture.dir.path().join("sidecars.media");
+    restore_colpkg(&package, &target, &media).unwrap();
+    assert!(target.is_file());
+
+    let leftovers = fs::read_dir(fixture.dir.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".ranki-import-"))
+        .collect::<Vec<_>>();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
 }
