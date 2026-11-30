@@ -1878,6 +1878,66 @@ fn package_detection_rejects_corrupt_and_ambiguous_packages() {
 }
 
 #[test]
+fn restore_refuses_an_apkg_marked_archive() {
+    let fixture = Fixture::new("front");
+    let deck = fixture.dir.path().join("deck.apkg");
+    export_apkg_with_options(
+        &fixture.collection,
+        &fixture.media,
+        &deck,
+        ExportOptions::default(),
+    )
+    .unwrap();
+    // Renaming does not turn the archive into a backup of a collection.
+    let renamed = fixture.dir.path().join("looks-like-a-backup.colpkg");
+    fs::copy(&deck, &renamed).unwrap();
+    let target = fixture.dir.path().join("target.anki2");
+    let original = fs::read(&fixture.collection).unwrap();
+    fs::copy(&fixture.collection, &target).unwrap();
+
+    let error = restore_colpkg(
+        &renamed,
+        &target,
+        &fixture.dir.path().join("restore.media"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("is an apkg"), "{error}");
+    assert_eq!(fs::read(&target).unwrap(), original);
+}
+
+#[test]
+fn import_refuses_a_colpkg_marked_archive() {
+    let fixture = Fixture::new("front");
+    let backup = fixture.dir.path().join("backup.colpkg");
+    export_colpkg(&fixture.collection, &fixture.media, &backup).unwrap();
+    let renamed = fixture.dir.path().join("looks-like-a-deck.apkg");
+    fs::copy(&backup, &renamed).unwrap();
+    let destination = fixture.dir.path().join("destination.anki2");
+    let media = fixture.dir.path().join("destination.media");
+
+    let error = import_apkg(&renamed, &destination, &media).unwrap_err();
+    assert!(error.to_string().contains("is a colpkg"), "{error}");
+    assert!(!destination.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn restored_collection_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new("front");
+    let package = fixture.dir.path().join("owner.colpkg");
+    export_colpkg(&fixture.collection, &fixture.media, &package).unwrap();
+    let target = fixture.dir.path().join("owner.anki2");
+    restore_colpkg(&package, &target, &fixture.dir.path().join("owner.media"))
+        .unwrap();
+
+    // The staged file keeps its mode through the rename into place.
+    let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode & 0o077, 0, "restored collection mode {mode:o}");
+}
+
+#[test]
 fn restore_leaves_no_temporary_database_sidecars() {
     let fixture = Fixture::new("front");
     let package = fixture.dir.path().join("sidecars.colpkg");

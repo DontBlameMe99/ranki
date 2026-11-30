@@ -1419,16 +1419,16 @@ fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
     let store = Collection::open_read_only(&path).expect("open read only");
     assert!(store.is_read_only());
     assert_eq!(store.path(), path);
+    // The legacy upgrade runs on the private copy, so reads see the same
+    // scheduler rows a writable open would produce.
     let card = store.card(card_id).expect("card").expect("card exists");
-    assert_eq!(card.card_type, CardType::Review);
+    assert_eq!(card.card_type, CardType::Relearning);
     assert_eq!(card.queue, CardQueue::Learning);
     assert_eq!(card.factor, 2_500);
     let log = store.revlog(log_id).expect("revlog").expect("log exists");
-    assert_eq!(log.ease, 2);
-    assert_eq!(
-        store.timing(1_685_412_000).expect("timing"),
-        ranki_model::Timing::v1(1_685_412_000, created)
-    );
+    assert_eq!(log.ease, 3);
+    let timing = store.timing(1_685_412_000).expect("timing");
+    assert_ne!(timing, ranki_model::Timing::v1(1_685_412_000, created));
     assert_eq!(file_hashes(directory.path()), before);
 
     store.close().expect("close");
@@ -1454,6 +1454,15 @@ fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
         .expect("conf");
     let configuration: Value = serde_json::from_str(&raw).expect("conf JSON");
     assert_eq!(configuration["schedVer"], 1);
+    drop(conn);
+
+    // A writable open performs the same upgrade on disk and must agree.
+    let writable = Collection::open(&path).expect("writable open");
+    assert_eq!(writable.timing(1_685_412_000).expect("timing"), timing);
+    let writable_card = writable.card(card_id).expect("card").expect("card");
+    assert_eq!(writable_card.card_type, CardType::Relearning);
+    let writable_log = writable.revlog(log_id).expect("revlog").expect("log");
+    assert_eq!(writable_log.ease, 3);
 }
 
 #[test]
@@ -3424,6 +3433,66 @@ fn insert_queue_card(
         rusqlite::params![id, note_id, deck_id, card_type, queue, due],
     )
     .expect("insert card");
+}
+
+#[test]
+fn remove_note_deletes_every_card_in_one_transaction() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let ids = store
+        .add_note(&note(&["Front?", "Answer!"], &[]))
+        .expect("note");
+    let card_id = ids[0];
+    let note_id = store
+        .card(card_id)
+        .expect("card")
+        .expect("card exists")
+        .note_id;
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        insert_queue_card(&conn, 9_001, note_id, 1, 2, 2, 0);
+        conn.execute(
+            "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) \
+             VALUES (7_001, ?1, -1, 3, 1, 0, 2500, 100, 1)",
+            rusqlite::params![card_id],
+        )
+        .expect("revlog");
+    }
+
+    let mut removed = store.remove_note(note_id).expect("remove note");
+    removed.sort_unstable();
+    let mut expected = vec![card_id, 9_001];
+    expected.sort_unstable();
+    assert_eq!(removed, expected);
+    assert!(store.note(note_id).expect("note").is_none());
+    assert!(store.card(card_id).expect("card").is_none());
+    assert!(store.card(9_001).expect("card").is_none());
+
+    let conn = read_only(&path);
+    let logs: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM revlog WHERE cid IN (?1, 9001)",
+            [card_id],
+            |row| row.get(0),
+        )
+        .expect("revlog count");
+    assert_eq!(logs, 0);
+    let card_graves: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM graves WHERE oid IN (?1, 9001) AND type = 0",
+            [card_id],
+            |row| row.get(0),
+        )
+        .expect("card graves");
+    assert_eq!(card_graves, 2);
+    let note_graves: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM graves WHERE oid = ?1 AND type = 1",
+            [note_id],
+            |row| row.get(0),
+        )
+        .expect("note graves");
+    assert_eq!(note_graves, 1);
 }
 
 #[test]

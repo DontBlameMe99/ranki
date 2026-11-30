@@ -203,6 +203,13 @@ pub fn import_apkg_with_options(
         .unwrap_or_else(|| Path::new("."));
     schema::ensure_parent(collection)?;
     let mut contents = package::read_apkg(imported_package, scratch_dir)?;
+    if contents.kind() == PackageKind::Colpkg {
+        return Err(FormatError::new(format!(
+            "package {} is a colpkg backup of a whole collection; importing it would replace {} instead of merging",
+            imported_package.display(),
+            collection.display()
+        )));
+    }
     let source_crt = package_creation_time(contents.path())?;
     let reference_index = {
         let connection = Connection::open(contents.path())
@@ -1151,6 +1158,12 @@ pub fn restore_colpkg(
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let contents = package::read_apkg(package, scratch_dir)?;
+    if contents.kind() == PackageKind::Apkg {
+        return Err(FormatError::new(format!(
+            "package {} is an apkg; importing it merges its notes instead of replacing the collection",
+            package.display()
+        )));
+    }
     validate_restored_collection(contents.path())?;
     let copied = copy_media_with_db(
         media_dir,

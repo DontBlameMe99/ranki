@@ -945,7 +945,13 @@ fn dispatch_command(
                     json,
                 )
             } else {
-                import_package(collection_path, media_dir, &package, options)
+                import_package(
+                    collection_path,
+                    media_dir,
+                    &package,
+                    options,
+                    json,
+                )
             };
             if result.is_ok() {
                 maybe_optimize(config, &run.settings);
@@ -1596,13 +1602,10 @@ fn delete_note(
     if collection.note(note_id)?.is_none() {
         return Err(CliError::Message(format!("note not found: {note_id}")));
     }
-    let card_ids = collection.card_ids_for_note(note_id)?;
-    if card_ids.is_empty() {
+    if collection.card_ids_for_note(note_id)?.is_empty() {
         return Err(CliError::Message(format!("note has no cards: {note_id}")));
     }
-    for id in card_ids {
-        collection.remove_card(id)?;
-    }
+    collection.remove_note(note_id)?;
     emit_status(
         json,
         &json!({"action": "note-delete", "note_id": note_id}),
@@ -2041,20 +2044,34 @@ fn import_package(
     media_dir: &Path,
     package: &Path,
     options: ranki_format::ImportOptions,
+    json: bool,
 ) -> CliResult<()> {
     let report = ranki_format::import_apkg_with_options(
         package, path, media_dir, options,
     )?;
-    write_line(format_args!(
-        "imported notes={} (new={} updated={} duplicate={} conflicting={}) cards={} media={}",
-        report.notes,
-        report.note_outcomes.new,
-        report.note_outcomes.updated,
-        report.note_outcomes.duplicate,
-        report.note_outcomes.conflicting,
-        report.cards,
-        report.media
-    ))
+    emit_status(
+        json,
+        &json!({
+            "action": "import",
+            "notes": report.notes,
+            "new": report.note_outcomes.new,
+            "updated": report.note_outcomes.updated,
+            "duplicate": report.note_outcomes.duplicate,
+            "conflicting": report.note_outcomes.conflicting,
+            "cards": report.cards,
+            "media": report.media,
+        }),
+        &format!(
+            "imported notes={} (new={} updated={} duplicate={} conflicting={}) cards={} media={}",
+            report.notes,
+            report.note_outcomes.new,
+            report.note_outcomes.updated,
+            report.note_outcomes.duplicate,
+            report.note_outcomes.conflicting,
+            report.cards,
+            report.media
+        ),
+    )
 }
 
 fn has_colpkg_extension(path: &Path) -> bool {
@@ -2097,36 +2114,26 @@ fn restore_package_to(
     json: bool,
 ) -> CliResult<()> {
     let staged_sync = stage_sync_state_invalidation(sync_state)?;
+    // The invalidation is durable before the collection is replaced. An
+    // interruption therefore leaves a state that blocks a sync of the
+    // restored collection instead of uploading it over the server copy.
+    if let Some(sync_state_file) = &staged_sync
+        && let Err(error) = commit_sync_state_invalidation(sync_state_file)
+    {
+        return Err(error);
+    }
     let report = match restore_colpkg(package, path, media_dir) {
         Ok(report) => report,
         Err(error) => {
-            if let Some(sync_state_file) = staged_sync {
-                sync_state_file.discard();
+            if let Some(sync_state_file) = &staged_sync {
+                rollback_sync_state_invalidation(sync_state_file);
             }
             return Err(error.into());
         }
     };
     let backup = report.backup.clone();
-    if let Some(sync_state_file) = staged_sync
-        && let Err(error) = commit_sync_state_invalidation(&sync_state_file)
-    {
-        eprintln!(
-            "ranki: restore committed; sync state could not be invalidated: {error}"
-        );
-        warn_do_not_retry_restore(backup.as_deref());
-        return Err(error);
-    }
     let line = if json {
-        let status = if let Some(backup_path) = &backup {
-            json!({
-                "action": "import",
-                "media": report.media,
-                "backup": backup_path.display().to_string(),
-            })
-        } else {
-            json!({"action": "import", "media": report.media})
-        };
-        status.to_string()
+        restore_json_status(report.media, backup.as_deref()).to_string()
     } else if let Some(backup_path) = &backup {
         format!(
             "restored media={} backup={}",
@@ -2138,30 +2145,44 @@ fn restore_package_to(
     };
     let written = writeln!(output, "{line}");
     if let Err(error) = written {
-        eprintln!(
-            "ranki: restore committed; report could not be written: {error}"
-        );
-        warn_do_not_retry_restore(backup.as_deref());
+        return Err(CliError::Message(format!(
+            "restore committed; report could not be written: {error}; do not retry the restore{}",
+            backup.map_or_else(String::new, |path| format!(
+                ", the backup is at {}",
+                path.display()
+            ))
+        )));
     }
     Ok(())
 }
 
-fn warn_do_not_retry_restore(backup: Option<&Path>) {
+fn restore_json_status(media: usize, backup: Option<&Path>) -> Value {
+    let mut status = serde_json::Map::new();
+    let _ = status.insert(String::from("action"), json!("import"));
+    let _ = status.insert(String::from("media"), json!(media));
     if let Some(path) = backup {
-        eprintln!(
-            "ranki: do not retry the restore; the backup is at {}",
-            path.display()
-        );
-    } else {
-        eprintln!(
-            "ranki: do not retry the restore; no previous collection was backed up"
-        );
+        let _ = status
+            .insert(String::from("backup"), json!(path.display().to_string()));
+        // A non-UTF-8 name has no faithful string form, so scripts also get
+        // the exact bytes that locate the file on disk.
+        #[cfg(unix)]
+        if path.to_str().is_none() {
+            use std::os::unix::ffi::OsStrExt;
+
+            let _ = status.insert(
+                String::from("backup_unix_bytes"),
+                json!(path.as_os_str().as_bytes()),
+            );
+        }
     }
+    Value::Object(status)
 }
 
 struct StagedSyncState {
     temporary: PathBuf,
     path: PathBuf,
+    original: Vec<u8>,
+    permissions: Option<fs::Permissions>,
 }
 
 impl StagedSyncState {
@@ -2262,7 +2283,7 @@ fn stage_sync_state_invalidation(
         file.sync_all()
             .map_err(|error| sync_state_preflight_error(path, error))?;
         drop(file);
-        if let Some(saved_permissions) = permissions {
+        if let Some(saved_permissions) = permissions.clone() {
             fs::set_permissions(&temporary, saved_permissions)
                 .map_err(|error| sync_state_preflight_error(path, error))?;
         }
@@ -2275,6 +2296,8 @@ fn stage_sync_state_invalidation(
     Ok(Some(StagedSyncState {
         temporary,
         path: path.to_owned(),
+        original: bytes,
+        permissions,
     }))
 }
 
@@ -2284,6 +2307,41 @@ fn commit_sync_state_invalidation(staged: &StagedSyncState) -> CliResult<()> {
         return Err(error.into());
     }
     Ok(())
+}
+
+/// Puts the sync state back when a restore failed before replacing anything.
+///
+/// The invalidation is published before the collection changes, so a restore
+/// that fails cleanly would otherwise leave the collection with sync stamps
+/// that no longer describe it.
+fn rollback_sync_state_invalidation(staged: &StagedSyncState) {
+    let parent = staged
+        .path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temporary =
+        parent.join(format!(".ranki-sync-{}-{stamp}-undo.tmp", process::id()));
+    let result = (|| -> io::Result<()> {
+        let mut file =
+            open_sync_state_temp(&temporary, staged.permissions.as_ref())?;
+        file.write_all(&staged.original)?;
+        file.flush()?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, &staged.path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+        eprintln!(
+            "ranki: sync state could not be restored at {}; the next sync asks you to reconcile the collection",
+            staged.path.display()
+        );
+    }
 }
 
 type Exporter = fn(
@@ -2864,6 +2922,7 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
+    use std::path::PathBuf;
     use std::time::Duration;
     use std::time::SystemTime;
     use std::time::UNIX_EPOCH;
@@ -4759,7 +4818,7 @@ mod tests {
         .unwrap();
         let mut output = FailingWriter::default();
 
-        super::restore_package_to(
+        let error = super::restore_package_to(
             &mut output,
             &paths.collection,
             &paths.media_dir,
@@ -4767,8 +4826,11 @@ mod tests {
             &package,
             false,
         )
-        .unwrap();
+        .expect_err("a report that cannot be written fails the command");
         assert!(output.write_failed, "report write failure was not reached");
+        let message = error.to_string();
+        assert!(message.contains("restore committed"), "{message}");
+        assert!(message.contains("do not retry"), "{message}");
 
         let state: serde_json::Value =
             serde_json::from_slice(&fs::read(&paths.sync_state).unwrap())
@@ -4778,6 +4840,45 @@ mod tests {
         assert_eq!(state["kept"], true);
         let store = Collection::open(&paths.collection).unwrap();
         assert_eq!(store.find_cards("package front").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn failed_restore_puts_the_sync_state_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let package = directory.path().join("broken.colpkg");
+        // Not a ZIP, so the restore fails before the collection changes.
+        fs::write(&package, b"not a package").unwrap();
+        let original = serde_json::json!({
+            "version": 1,
+            "last_scm": 42,
+            "last_local_mod": 7,
+            "kept": true
+        })
+        .to_string();
+        fs::write(&paths.sync_state, &original).unwrap();
+
+        let mut output = Vec::new();
+        super::restore_package_to(
+            &mut output,
+            &paths.collection,
+            &paths.media_dir,
+            &paths.sync_state,
+            &package,
+            true,
+        )
+        .expect_err("a broken package fails the restore");
+
+        assert_eq!(fs::read_to_string(&paths.sync_state).unwrap(), original);
+        assert_eq!(output, [] as [u8; 0], "no report for a failed restore");
+        assert!(!paths.collection.exists());
+        let leftovers: Vec<_> =
+            fs::read_dir(paths.sync_state.parent().unwrap())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .filter(|name| name.starts_with(".ranki-sync-"))
+                .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 
     #[cfg(unix)]
@@ -4898,14 +4999,20 @@ mod tests {
             serde_json::from_str(rendered.trim()).unwrap();
         assert_eq!(status["action"], "import");
         assert_eq!(status["media"], 0);
-        assert_eq!(
-            status["backup"],
-            paths
-                .collection
-                .with_extension("pre-restore.anki2")
-                .display()
-                .to_string()
-        );
+        let expected = paths.collection.with_extension("pre-restore.anki2");
+        // The plain string cannot round-trip these bytes, so the status also
+        // carries them exactly.
+        let bytes = status["backup_unix_bytes"]
+            .as_array()
+            .expect("backup bytes")
+            .iter()
+            .map(|value| {
+                u8::try_from(value.as_u64().expect("byte value")).expect("byte")
+            })
+            .collect::<Vec<u8>>();
+        let located = PathBuf::from(OsString::from_vec(bytes));
+        assert_eq!(located, expected);
+        assert!(located.is_file(), "{}", located.display());
     }
 
     #[cfg(unix)]

@@ -7,6 +7,8 @@ use std::io::BufWriter;
 use std::io::Read;
 use std::io::Seek;
 use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::str;
@@ -89,9 +91,16 @@ pub fn detect_package_kind(package: &Path) -> Result<PackageKind, FormatError> {
             "package is missing {collection_name}"
         )));
     }
-    let apkg = names.contains(PACKAGE_KIND_APKG);
-    let colpkg = names.contains(PACKAGE_KIND_COLPKG);
-    match (apkg, colpkg) {
+    kind_from_names(&names)
+}
+
+fn kind_from_names(
+    names: &BTreeSet<String>,
+) -> Result<PackageKind, FormatError> {
+    match (
+        names.contains(PACKAGE_KIND_APKG),
+        names.contains(PACKAGE_KIND_COLPKG),
+    ) {
         (true, false) => Ok(PackageKind::Apkg),
         (false, true) => Ok(PackageKind::Colpkg),
         (false, false) => Ok(PackageKind::Unknown),
@@ -146,6 +155,7 @@ impl PackageVersion {
 pub struct ApkgPackage {
     _scratch: TempDir,
     collection: PathBuf,
+    kind: PackageKind,
     pub media: Vec<MediaEntry>,
 }
 
@@ -153,6 +163,14 @@ impl ApkgPackage {
     /// Path to the collection extracted from the package.
     pub fn path(&self) -> &Path {
         &self.collection
+    }
+
+    /// Kind recorded in the same archive read that produced this package.
+    ///
+    /// Callers use this instead of re-reading the package path, so a file
+    /// swapped between classification and extraction cannot change the outcome.
+    pub const fn kind(&self) -> PackageKind {
+        self.kind
     }
 }
 
@@ -182,12 +200,14 @@ pub fn read_apkg(
         "collection",
     )?;
     let media = read_media_entries(&mut archive, &names, version)?;
+    let kind = kind_from_names(&names)?;
     let (scratch, collection) =
         write_temp_collection(&collection_bytes, scratch_dir)?;
 
     Ok(ApkgPackage {
         _scratch: scratch,
         collection,
+        kind,
         media,
     })
 }
@@ -857,7 +877,12 @@ fn write_temp_collection(
         .tempdir_in(scratch_dir)
         .map_err(io_error("cannot create temporary collection directory"))?;
     let path = directory.path().join("collection.anki2");
-    let mut file = File::create(&path)
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
+        .open(&path)
         .map_err(io_error("cannot create temporary collection"))?;
     file.write_all(bytes)
         .map_err(io_error("cannot write temporary collection"))?;

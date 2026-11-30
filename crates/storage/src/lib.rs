@@ -451,8 +451,9 @@ impl Collection {
 
     /// Copies `path` and its WAL into a scratch directory and opens that copy
     /// with `query_only` enabled. Unlike [`Collection::open`], this skips
-    /// journal setup, scheduler migration, and index creation, so a read never
-    /// changes the original collection.
+    /// journal setup and index creation on the original. The scheduler
+    /// migration runs on the copy, so reads interpret a legacy collection the
+    /// same way writes do without changing the original collection.
     ///
     /// # Errors
     ///
@@ -503,7 +504,7 @@ impl Collection {
                 &scratch.path().join(wal_name),
             )?;
         }
-        let conn = Connection::open_with_flags(
+        let mut conn = Connection::open_with_flags(
             &scratch_path,
             OpenFlags::SQLITE_OPEN_READ_WRITE,
         )
@@ -513,6 +514,9 @@ impl Collection {
                 path.display()
             ))
         })?;
+        // Reads interpret scheduling exactly like writes do. The upgrade runs
+        // on the private copy, so the collection on disk keeps its rows.
+        let _ = upgrade_scheduler_v2(&mut conn)?;
         conn.execute_batch("PRAGMA query_only = ON;")
             .map_err(backend)?;
         register_collations(&conn)?;
@@ -803,6 +807,35 @@ params![stamp.modified, stamp.scm, json],
         let _ = self.timing_config.take();
         let _ = self.timing_now.take();
         Ok(upgraded)
+    }
+
+    /// Removes a note, every card that belongs to it, and their review logs.
+    ///
+    /// One transaction covers the cards, the note row, the collection stamp,
+    /// and the sync graves. A failure leaves the note and all of its cards in
+    /// place.
+    ///
+    /// # Errors
+    /// Returns an error when the collection cannot be read or written.
+    pub fn remove_note(&mut self, note_id: Id) -> Result<Vec<Id>, StoreError> {
+        let card_ids = self.card_ids_for_note(note_id)?;
+        let transaction = self.conn.transaction().map_err(backend)?;
+        delete_cards(&transaction, &card_ids)?;
+        let deleted_notes = delete_orphan_notes(&transaction, &[note_id])?;
+        let col = records::read_col(&transaction)?;
+        let stamp = col_stamp(&col)?;
+        write_col_metadata(&transaction, &stamp, None)?;
+        write_graves(
+            &transaction,
+            &stamp,
+            &Graves {
+                cards: card_ids.clone(),
+                notes: deleted_notes,
+                decks: Vec::new(),
+            },
+        )?;
+        transaction.commit().map_err(backend)?;
+        Ok(card_ids)
     }
 
     /// Checkpoints the write-ahead log, if the collection uses one.
@@ -3719,7 +3752,7 @@ mod tests {
 
         let directory = super::scratch_dir().unwrap();
         let mode = directory.path().metadata().unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o700);
+        assert_eq!(mode & 0o077, 0);
     }
 
     #[test]

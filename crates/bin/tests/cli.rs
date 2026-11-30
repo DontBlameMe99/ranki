@@ -733,6 +733,26 @@ fn apkg_named_colpkg_merges_without_yes() {
     );
 }
 
+#[test]
+fn apkg_import_json_emits_one_status_object() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Isolated::new(&dir, "json-source");
+    add_basic_note(&source, "json front", "back", &[]);
+    let package = dir.path().join("json.apkg");
+    source.run(&["export", package.to_str().unwrap()]);
+
+    let destination = Isolated::new(&dir, "json-destination");
+    let report =
+        destination.run(&["--json", "import", package.to_str().unwrap()]);
+    let status: serde_json::Value =
+        serde_json::from_str(report.trim()).unwrap();
+    assert_eq!(status["action"], "import");
+    assert_eq!(status["notes"], 1);
+    assert_eq!(status["new"], 1);
+    assert_eq!(status["cards"], 1);
+    assert_eq!(status["media"], 0);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn colpkg_restore_preflight_fails_when_sync_state_invalidation_fails() {
