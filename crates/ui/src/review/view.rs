@@ -151,16 +151,28 @@ impl State {
                 card_width,
                 review.phase == Phase::Answer,
             );
-            let question = review.question.as_ref().map(|rendered| {
-                let sized = rendered.clone().with_size(
-                    (question_size * CARD_TEXT_SCALE)
-                        .max(card_view::MIN_STAGE_TEXT_SIZE),
-                );
-                col()
-                    .max_w(text_width)
-                    .color(colors.text)
-                    .child(card_view::view(state, &sized, cx))
-            });
+            let reveal = review.phase == Phase::Answer;
+            let occlusion = super::occlusion_card(state);
+            // An occlusion card keeps one picture on the stage: the answer
+            // body draws it, with the masks revealed.
+            let question = review
+                .question
+                .as_ref()
+                .filter(|_| !(reveal && occlusion))
+                .map(|rendered| {
+                    let sized = rendered.clone().with_size(
+                        (question_size * CARD_TEXT_SCALE)
+                            .max(card_view::MIN_STAGE_TEXT_SIZE),
+                    );
+                    let body = card_view::view(
+                        state,
+                        &sized,
+                        stage_height,
+                        reveal,
+                        cx,
+                    );
+                    col().max_w(text_width).color(colors.text).child(body)
+                });
             let reading = (review.phase == Phase::Answer)
                 .then(|| reading_label(state))
                 .flatten();
@@ -192,34 +204,46 @@ impl State {
                         (answer_size.unwrap_or(32.0) * CARD_TEXT_SCALE)
                             .max(card_view::MIN_STAGE_TEXT_SIZE),
                     );
-                    col()
-                        .max_w(text_width)
-                        .color(colors.mauve)
-                        .child(card_view::view(state, &sized, cx))
+                    let body = card_view::view(
+                        state,
+                        &sized,
+                        stage_height,
+                        reveal,
+                        cx,
+                    );
+                    col().max_w(text_width).color(colors.mauve).child(body)
                 });
-                let answer_group = col()
-                    .key("review-answer")
-                    .transition(Transition::opacity())
-                    .transition_motion(
-                        Curve::ease_in_out(0.12),
-                        Curve::ease_in_out(0.12),
-                    )
-                    .enter_in_instant()
+                let mut answer_group = col().key("review-answer");
+                if occlusion {
+                    // The picture and its revealed masks land at once, and
+                    // leave with the panel.
+                    answer_group =
+                        answer_group.transition(Transition::asymmetric(
+                            Transition::none(),
+                            Transition::opacity(),
+                        ));
+                } else {
+                    answer_group = answer_group
+                        .transition(Transition::opacity())
+                        .transition_motion(
+                            Curve::ease_in_out(0.12),
+                            Curve::ease_in_out(0.12),
+                        )
+                        .enter_in_instant();
+                }
+                let answer_body = col()
+                    .key(format!(
+                        "review-answer-{card_id}-{}",
+                        review.animation_seq
+                    ))
                     .w_full()
                     .items_center()
-                    .child(
-                        col()
-                            .key(format!(
-                                "review-answer-{card_id}-{}",
-                                review.animation_seq
-                            ))
-                            .w_full()
-                            .items_center()
-                            .gap(theme::SPACE_SECTION)
-                            .child(separator(colors))
-                            .children(answer),
-                    );
-                content = content.child(answer_group);
+                    .gap(theme::SPACE_SECTION)
+                    .child(separator(colors))
+                    .children(answer);
+                content = content.child(
+                    answer_group.w_full().items_center().child(answer_body),
+                );
             }
             let shifted_content = content;
             let mut kit = state.kit();
