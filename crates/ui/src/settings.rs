@@ -426,7 +426,6 @@ fn answer_keys_card(state: &AppState, colors: Palette, compact: bool) -> El {
     reason = "the easy-days table is one measured grid with per-cell handlers"
 )]
 fn easy_days_card(state: &AppState, colors: Palette, compact: bool) -> El {
-    let kit = state.kit();
     let default_days = [1.0_f32; 7];
     let stored = selected_preset(state)
         .map_or(&default_days[..], |candidate| {
@@ -443,18 +442,17 @@ fn easy_days_card(state: &AppState, colors: Palette, compact: bool) -> El {
         "Saturday",
         "Sunday",
     ];
-    let compact_table_width =
-        (state.width - 16.0 * 2.0 - 28.0 * 2.0 - 2.0).max(0.0);
+    let compact_table_width = (state.width - 92.0).max(0.0);
     let compact_day_width = (compact_table_width - 96.0) / 7.0;
     let day_widths = if compact {
         [compact_day_width; 7]
     } else {
         [90.17, 75.31, 91.95, 79.31, 71.17, 71.17, 78.91]
     };
-    let table_width = if compact { compact_table_width } else { 654.0 };
 
     let mut first = col()
         .w(96.0)
+        .shrink()
         .pr(12.0)
         .items_start()
         .child(el().h(28.5).role("columnheader").label("Load"));
@@ -478,8 +476,9 @@ fn easy_days_card(state: &AppState, colors: Palette, compact: bool) -> El {
 
     let mut table = row()
         .role("table")
-        .w(table_width)
-        .min_w(if compact { 0.0 } else { 520.0 })
+        .w_full()
+        .min_w(0.0)
+        .pb(4.0)
         .items_start()
         .child(first);
     for (day, label) in DAYS.into_iter().enumerate() {
@@ -491,6 +490,7 @@ fn easy_days_card(state: &AppState, colors: Palette, compact: bool) -> El {
             .label(label)
             .focus_group()
             .w(day_widths.get(day).copied().unwrap_or(60.0))
+            .shrink()
             .items_center()
             .child(
                 col()
@@ -551,10 +551,7 @@ fn easy_days_card(state: &AppState, colors: Palette, compact: bool) -> El {
                 colors,
                 0.0,
             ),
-            kit::ScrollBar::scroll_bar_styled(
-                row().w_full().scroll_x().pb(4.0).child(table),
-                kit::ScrollBarStyle::from_kit(&kit).horizontal(),
-            ),
+            table,
         ],
     )
 }
@@ -911,6 +908,44 @@ mod tests {
             "all seven easy-day columns must fit on phone"
         );
 
+        Ok(())
+    }
+
+    #[test]
+    fn easy_days_fits_without_a_scroll_bar() -> Result<(), String> {
+        for width in [320.0, 390.0, 700.0, 794.0, 860.0, 861.0, 1280.0] {
+            assert_easy_days_fit(width)?;
+        }
+        Ok(())
+    }
+
+    fn assert_easy_days_fit(width: f32) -> Result<(), String> {
+        let rt = settings_runtime((width, 844.0))?;
+        assert!(
+            rt.elements().iter().all(|element| {
+                element.key.as_deref() != Some("scroll-bar")
+                    || !element.path.contains("settings-easy-days")
+            }),
+            "easy days still has a scroll bar at {width}px"
+        );
+
+        let card = by_key(&rt, "settings-easy-days");
+        let table = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.role == "table")
+            .ok_or("missing easy-days table")?;
+        near(table.rect[2], card.rect[2] - 58.0, "table width");
+        near(table.rect[0], card.rect[0] + 29.0, "table x");
+        for day in 0..super::study::DAYS.len() {
+            let column = by_key(&rt, &format!("study-easy-{day}"));
+            assert!(
+                column.rect[0] >= table.rect[0] - 1.0
+                    && column.rect[0] + column.rect[2]
+                        <= table.rect[0] + table.rect[2] + 1.0,
+                "day {day} falls outside the table at {width}px"
+            );
+        }
         Ok(())
     }
 }
