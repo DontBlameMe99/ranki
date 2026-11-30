@@ -53,6 +53,10 @@ impl State {
             Some(false) => 1,
             None => 2,
         };
+        let math_index = match state.options.math_syntax {
+            ranki_model::MathSyntax::Latex => 0,
+            ranki_model::MathSyntax::Typst => 1,
+        };
 
         let appearance = card(
             colors,
@@ -104,6 +108,32 @@ impl State {
                             app::dispatch(
                                 s,
                                 UiAction::SetReduceMotion(choice),
+                                tx,
+                            );
+                        },
+                        colors,
+                    ),
+                    colors,
+                ),
+                setting_row(
+                    compact,
+                    "Math syntax",
+                    Some(
+                        "How math is written in note fields. Anki always stores LaTeX.",
+                    ),
+                    segmented(
+                        "appearance-math-syntax",
+                        "Math syntax",
+                        &["LaTeX", "Typst"],
+                        Some(math_index),
+                        |s: &mut AppState, index, tx| {
+                            let choice = match index {
+                                0 => ranki_model::MathSyntax::Latex,
+                                _ => ranki_model::MathSyntax::Typst,
+                            };
+                            app::dispatch(
+                                s,
+                                UiAction::SetMathSyntax(choice),
                                 tx,
                             );
                         },
@@ -788,11 +818,11 @@ mod tests {
         );
 
         let cards = [
-            ("settings-appearance", 102.0, 242.0),
-            ("settings-study", 368.0, 562.0),
-            ("settings-answer-keys", 954.0, 206.0),
-            ("settings-easy-days", 1184.0, 281.0),
-            ("settings-sync", 1489.0, 232.0),
+            ("settings-appearance", 102.0, 323.0),
+            ("settings-study", 449.0, 562.0),
+            ("settings-answer-keys", 1035.0, 206.0),
+            ("settings-easy-days", 1265.0, 281.0),
+            ("settings-sync", 1570.0, 232.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
@@ -844,6 +874,7 @@ mod tests {
         for key in [
             "appearance-theme",
             "appearance-motion",
+            "appearance-math-syntax",
             "study-action",
             "study-threshold",
             "study-rollover",
@@ -890,7 +921,7 @@ mod tests {
         let appearance = by_key(&rt, "settings-appearance");
         near(appearance.rect[0], 16.0, "phone card x");
         near(appearance.rect[2], 358.0, "phone card width");
-        near(appearance.rect[3], 347.0, "phone appearance height");
+        near(appearance.rect[3], 506.0, "phone appearance height");
 
         let first = by_key(&rt, "study-answer-0");
         let second = by_key(&rt, "study-answer-1");

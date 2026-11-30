@@ -46,10 +46,10 @@ snap() {
     --theme dark --settle --scene "$scene" >"$dir/$name.log" 2>&1
 }
 
-for scene in decks browse question answer add add-occlusion statistics settings deck-options help toast confirm; do
+for scene in decks browse question answer add add-typst add-typst-error add-occlusion statistics settings deck-options help toast confirm; do
   snap "$scene" 1280x800 "$scene"
 done
-for scene in decks browse question answer add add-occlusion statistics settings deck-options toast; do
+for scene in decks browse question answer add add-typst add-typst-error add-occlusion statistics settings deck-options toast; do
   snap "phone-$scene" 390x844 "$scene"
 done
 

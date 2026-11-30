@@ -24,6 +24,7 @@ use ranki_model::Note;
 use ranki_model::Store;
 use ranki_storage::Collection;
 use serde_json::Value;
+use serde_json::json;
 use tempfile::TempDir;
 
 struct Isolated {
@@ -66,6 +67,11 @@ impl Isolated {
             String::from_utf8_lossy(&output.stderr)
         );
         String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn write_config(&self, ui: &str) {
+        let path = self.config.join("ranki/config.toml");
+        fs::write(path, format!("[ui]\n{ui}\n")).unwrap();
     }
 
     fn failure(&self, args: &[&str]) -> String {
@@ -1500,4 +1506,64 @@ fn shown_note_modified(output: &str) -> i64 {
     let columns: Vec<_> = line.split('\t').collect();
     assert_eq!(columns.get(5), Some(&"modified"), "{line}");
     columns.get(6).unwrap().parse().unwrap()
+}
+
+#[test]
+fn json_math_failure_reports_failing_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "math-json");
+    fs::write(
+        app.config.join("ranki/config.toml"),
+        "[ui]\nmath_syntax = 'typst'\n",
+    )
+    .unwrap();
+
+    let output = app
+        .command()
+        .args([
+            "add-note", "--model", "1", "--deck", "1", "--field", "$x^2",
+            "--field", "Back", "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let value = json_output(&String::from_utf8(output.stdout).unwrap());
+    assert_eq!(value["error"], json!("invalid math"));
+    assert_eq!(value["fields"][0]["field"], json!(0));
+    assert!(
+        value["fields"][0]["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("math"))
+    );
+    assert!(!app.collection().exists() || stored_note_count(&app) == 0);
+}
+
+fn stored_note_count(app: &Isolated) -> usize {
+    let store = Collection::open(&app.collection()).unwrap();
+    store.find_cards("").unwrap().len()
+}
+
+#[test]
+fn image_occlusion_keeps_a_dollar_in_the_image_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    app.write_config("math_syntax = \"typst\"");
+    app.run(&["decks"]);
+    let image = dir.path().join("cost$5.png");
+    fs::write(&image, b"fake png").unwrap();
+    let stdout = app.run(&[
+        "add-image-occlusion",
+        "--deck",
+        "1",
+        "--image",
+        image.to_str().unwrap(),
+        "--rect",
+        "0.1,0.1,0.2,0.2",
+        "--header",
+        "Header $x^2$",
+    ]);
+    assert!(stdout.trim().parse::<i64>().is_ok(), "{stdout}");
+    let shown = app.run(&["search", "", "--long"]);
+    assert!(shown.contains("cost$5.png"), "{shown}");
+    assert!(shown.contains("Header \\(x^2\\)"), "{shown}");
 }

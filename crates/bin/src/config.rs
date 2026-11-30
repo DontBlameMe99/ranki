@@ -66,6 +66,8 @@ pub fn apply_study_settings(config: &mut Config, settings: &Settings) -> bool {
     changed
 }
 
+pub use ranki_model::config::apply_ui_settings;
+
 #[cfg(feature = "desktop")]
 /// Reads the GUI's layout state from `ui-state.toml` beside the config file.
 pub fn load_ui_state() -> UiState {
@@ -224,11 +226,14 @@ mod tests {
 
     #[cfg(feature = "desktop")]
     use super::UiState;
+    use ranki_model::{MathSyntax, ThemeChoice};
+
     use super::{
-        Config, DataPaths, Settings, apply_study_settings, config_path,
-        data_dir_path, resolve_settings,
+        Config, DataPaths, Settings, apply_study_settings, apply_ui_settings,
+        config_path, data_dir_path, resolve_settings,
     };
     use crate::Cli;
+    use ranki_model::config::parse as parse_config;
 
     fn cli(args: &[&str]) -> Cli {
         Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
@@ -430,5 +435,34 @@ mod tests {
         let cli = cli(&["ranki", "--no-sync-auto"]);
         let settings = resolve_settings(&cli, &config, DataPaths::default());
         assert!(!settings.sync.auto);
+    }
+
+    #[test]
+    fn ui_settings_are_written_into_config() {
+        let mut config = Config::default();
+        let settings = Settings {
+            theme: ThemeChoice::Light,
+            reduce_motion: Some(false),
+            math_syntax: MathSyntax::Typst,
+            ..Settings::default()
+        };
+
+        assert!(apply_ui_settings(&mut config, &settings));
+        assert_eq!(config.ui.theme, ThemeChoice::Light);
+        assert_eq!(config.ui.reduce_motion, Some(false));
+        assert_eq!(config.ui.math_syntax, MathSyntax::Typst);
+        assert!(!apply_ui_settings(&mut config, &settings));
+    }
+
+    #[test]
+    fn saved_config_keeps_the_math_syntax_after_a_reload() {
+        let mut config = Config::default();
+        let settings = Settings {
+            math_syntax: MathSyntax::Typst,
+            ..Settings::default()
+        };
+        assert!(apply_ui_settings(&mut config, &settings));
+        let text = toml::to_string(&config).expect("serialize config");
+        assert_eq!(parse_config(&text).ui.math_syntax, MathSyntax::Typst);
     }
 }

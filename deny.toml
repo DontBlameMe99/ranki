@@ -24,6 +24,11 @@ allow = [
 # notices, not vulnerabilities, and the tree has no replacement for them.
 [advisories]
 unmaintained = "none"
+# Tylax reaches `rkyv` 0.7 through `mitex-spec`, which stores a compiled LaTeX
+# symbol table. The advisory is out-of-bounds reads when validating an
+# untrusted archive; Ranki never deserializes an archive, and no 0.7 release
+# fixes it, so the exposure is the build-time symbol table only.
+ignore = ["RUSTSEC-2026-0235"]
 
 [sources]
 allow-git = ["https://github.com/anomalyco/rune"]

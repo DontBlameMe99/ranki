@@ -1,0 +1,5 @@
+# Tylax reaches `rkyv` 0.7 through `mitex-spec`, which stores a compiled LaTeX
+# symbol table. The advisory is out-of-bounds reads when validating an untrusted
+# archive; Ranki never deserializes an archive, and no 0.7 release fixes it.
+[advisories]
+ignore = ["RUSTSEC-2026-0235"]

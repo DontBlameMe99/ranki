@@ -17,7 +17,9 @@ use ranki_format::UpdateCondition;
 use ranki_format::export_apkg_with_options;
 use ranki_format::export_colpkg_with_options;
 use ranki_format::restore_colpkg;
+use ranki_math::FieldError;
 use ranki_model::Id;
+use ranki_model::MathSyntax;
 use ranki_model::NewNote;
 use ranki_model::Rating;
 use ranki_model::ReviewDecision;
@@ -730,7 +732,9 @@ fn dispatch_command(
     let collection_path = run.settings.paths.collection.as_path();
     let media_dir = run.settings.paths.media_dir.as_path();
     match command {
-        Command::Mcp => mcp::serve(&run.settings.paths, scheduler),
+        Command::Mcp => {
+            mcp::serve(&run.settings.paths, scheduler, run.settings.math_syntax)
+        }
         #[cfg(feature = "desktop")]
         Command::Gui { rune_args } => {
             // Rune reads its flags from the process argv; clap only absorbs them.
@@ -822,7 +826,13 @@ fn dispatch_command(
         Command::Connect { port } => {
             let collection = open_or_create(collection_path)?;
             drop(collection);
-            connect::serve(collection_path, port, media_dir, &scheduler)
+            connect::serve(
+                collection_path,
+                port,
+                media_dir,
+                &scheduler,
+                run.settings.math_syntax,
+            )
         }
         Command::Sync {
             status,
@@ -878,6 +888,7 @@ fn dispatch_command(
                 command,
                 &scheduler,
                 media_dir,
+                run.settings.math_syntax,
                 json,
             )
         }
@@ -993,6 +1004,7 @@ fn run_store_command(
     command: Command,
     scheduler: &FsrsScheduler,
     media_dir: &Path,
+    math_syntax: MathSyntax,
     json: bool,
 ) -> CliResult<()> {
     match command {
@@ -1029,7 +1041,9 @@ fn run_store_command(
             fields,
             tags,
         } => {
-            let note = build_note(collection, &model, &deck, fields, tags)?;
+            let mut note = build_note(collection, &model, &deck, fields, tags)?;
+            note.fields =
+                convert_math_fields(math_syntax, &note.fields, &[], json)?;
             for id in collection.add_note(&note)? {
                 write_line(format_args!("{id}"))?;
             }
@@ -1045,11 +1059,13 @@ fn run_store_command(
         } => print_note_edit(
             collection,
             note_id,
-            fields,
+            &fields,
             tags,
             clear_tags,
             deck.as_ref(),
             expected_modified,
+            math_syntax,
+            json,
         ),
         Command::AddImageOcclusion {
             deck,
@@ -1074,6 +1090,8 @@ fn run_store_command(
                 back_extra.as_deref(),
                 comments.as_deref(),
                 &tags,
+                math_syntax,
+                json,
             )
         }
         Command::Models => print_models(collection, json),
@@ -1091,6 +1109,39 @@ fn run_store_command(
         | Command::Sync { .. }
         | Command::Mcp => Ok(()),
     }
+}
+
+fn math_error_json(errors: &[FieldError]) -> Value {
+    json!({
+        "error": "invalid math",
+        "fields": errors
+            .iter()
+            .map(|error| json!({"field": error.field, "message": &error.message}))
+            .collect::<Vec<_>>()
+    })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "conversion takes syntax, fields, loaded state, and output mode"
+)]
+fn convert_math_fields(
+    syntax: MathSyntax,
+    fields: &[String],
+    loaded: &[ranki_math::LoadedField],
+    json: bool,
+) -> CliResult<Vec<String>> {
+    ranki_math::to_storage(syntax, fields, loaded).map_err(|errors| {
+        if json {
+            let _ = write_json(&math_error_json(&errors));
+        }
+        let messages = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        CliError::Message(format!("invalid math: {messages}"))
+    })
 }
 
 #[expect(
@@ -1344,24 +1395,31 @@ fn print_card(
 }
 
 #[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "clearing tags and JSON output are independent switches"
+)]
+#[expect(
     clippy::too_many_arguments,
     reason = "editing maps one argument per note-edit option"
 )]
 fn print_note_edit(
     collection: &mut Collection,
     note_id: Id,
-    fields: Vec<String>,
+    fields: &[String],
     tags: Vec<String>,
     clear_tags: bool,
     deck: Option<&DeckRef>,
     expected_modified: Option<i64>,
+    math_syntax: MathSyntax,
+    json: bool,
 ) -> CliResult<()> {
     let mut note = collection.note(note_id)?.ok_or_else(|| {
         CliError::Message(format!("note not found: {note_id}"))
     })?;
-    validate_note_edit(collection, &note, &fields, expected_modified)?;
+    validate_note_edit(collection, &note, fields, expected_modified)?;
     if !fields.is_empty() {
-        note.fields = fields;
+        let loaded = ranki_math::to_editor(math_syntax, &note.fields);
+        note.fields = convert_math_fields(math_syntax, fields, &loaded, json)?;
     }
     if clear_tags {
         note.tags.clear();
@@ -1584,7 +1642,8 @@ fn open_gui(
         let sync_changed = updated.sync.enabled != current.sync.enabled
             || updated.sync.username != current.sync.username;
         let study_changed = config::apply_study_settings(&mut updated, current);
-        let config_result = if sync_changed || study_changed {
+        let ui_changed = config::apply_ui_settings(&mut updated, current);
+        let config_result = if sync_changed || study_changed || ui_changed {
             updated.sync.enabled = current.sync.enabled;
             updated.sync.username.clone_from(&current.sync.username);
             config::save(&updated).map(|()| *config_guard = updated)
@@ -2116,6 +2175,8 @@ fn add_image_occlusion(
     back_extra: Option<&str>,
     comments: Option<&str>,
     tags: &[String],
+    math_syntax: MathSyntax,
+    json: bool,
 ) -> CliResult<()> {
     let occlusion = occlusion_text(occlusions, masks)?;
     let model_id = image_occlusion_model(collection)?;
@@ -2137,10 +2198,12 @@ fn add_image_occlusion(
             back_extra.unwrap_or_default().to_owned(),
             comments.unwrap_or_default().to_owned(),
         ];
+        let stored_fields =
+            convert_math_fields(math_syntax, &fields, &[], json)?;
         let note = NewNote {
             model_id,
             deck_id,
-            fields,
+            fields: stored_fields,
             tags: tags.to_vec(),
         };
         fs::copy(&staged, &reserved)?;
@@ -2258,6 +2321,7 @@ mod tests {
     use ranki_sync::MockResponse;
     use ranki_sync::MockTransport;
     use ranki_sync::SyncMethod;
+    use serde_json::json;
 
     use super::Cli;
     use super::Command;
@@ -2982,5 +3046,165 @@ mod tests {
         assert_eq!(transport.request_count(), 1);
         assert_eq!(transport.requests()[0].method, SyncMethod::Meta);
         assert!(paths.sync_state.is_file());
+    }
+
+    fn store_fixture() -> (tempfile::TempDir, Collection) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        (directory, Collection::create(&path).unwrap())
+    }
+
+    fn scheduler() -> ranki_core::FsrsScheduler {
+        ranki_core::from_settings(&ranki_model::Settings::default())
+    }
+
+    fn first_note_id(store: &Collection) -> ranki_model::Id {
+        let card_id = store.find_cards("").unwrap()[0];
+        store.card(card_id).unwrap().unwrap().note_id
+    }
+
+    fn stored_fields(store: &Collection) -> Vec<String> {
+        store.note(first_note_id(store)).unwrap().unwrap().fields
+    }
+
+    #[test]
+    fn add_note_converts_typst_math_and_preserves_latex_input() {
+        let (_directory, mut store) = store_fixture();
+        let command = parse(&[
+            "ranki", "add-note", "--model", "1", "--deck", "1", "--field",
+            "$x^2$", "--field", "Back",
+        ])
+        .command
+        .unwrap();
+        super::run_store_command(
+            &mut store,
+            command,
+            &scheduler(),
+            Path::new("unused-media"),
+            ranki_model::MathSyntax::Typst,
+            false,
+        )
+        .unwrap();
+        assert_eq!(stored_fields(&store), ["\\(x^2\\)", "Back"]);
+
+        let (_directory, mut store) = store_fixture();
+        let command = parse(&[
+            "ranki", "add-note", "--model", "1", "--deck", "1", "--field",
+            "$x^2$", "--field", "Back",
+        ])
+        .command
+        .unwrap();
+        super::run_store_command(
+            &mut store,
+            command,
+            &scheduler(),
+            Path::new("unused-media"),
+            ranki_model::MathSyntax::Latex,
+            false,
+        )
+        .unwrap();
+        assert_eq!(stored_fields(&store), ["$x^2$", "Back"]);
+    }
+
+    #[test]
+    fn add_note_rejects_unclosed_typst_math_before_writing() {
+        let (_directory, mut store) = store_fixture();
+        let command = parse(&[
+            "ranki", "add-note", "--model", "1", "--deck", "1", "--field",
+            "$x^2", "--field", "Back",
+        ])
+        .command
+        .unwrap();
+        let error = super::run_store_command(
+            &mut store,
+            command,
+            &scheduler(),
+            Path::new("unused-media"),
+            ranki_model::MathSyntax::Typst,
+            false,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("field 1"), "{error}");
+        assert_eq!(store.find_cards("").unwrap().len(), 0);
+
+        let shape = super::math_error_json(&[super::FieldError {
+            field: 1,
+            message: String::from("unclosed math"),
+        }]);
+        assert_eq!(shape["fields"][0]["field"], json!(1));
+        assert_eq!(shape["fields"][0]["message"], json!("unclosed math"));
+    }
+
+    #[test]
+    fn note_edit_converts_only_edited_math_and_keeps_stored_fields() {
+        let (_directory, mut store) = store_fixture();
+        store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec![String::from("Front"), String::from("\\[x^2\\]")],
+                tags: Vec::new(),
+            })
+            .unwrap();
+        let note_id = first_note_id(&store).to_string();
+        let command = parse(&[
+            "ranki",
+            "note-edit",
+            &note_id,
+            "--field",
+            "$y^2$",
+            "--field",
+            "$ x^2 $",
+        ])
+        .command
+        .unwrap();
+        super::run_store_command(
+            &mut store,
+            command,
+            &scheduler(),
+            Path::new("unused-media"),
+            ranki_model::MathSyntax::Typst,
+            false,
+        )
+        .unwrap();
+        assert_eq!(stored_fields(&store), ["\\(y^2\\)", "\\[x^2\\]"]);
+    }
+
+    #[test]
+    fn image_occlusion_converts_math_and_keeps_markers_and_media() {
+        let (directory, mut store) = store_fixture();
+        let image = directory.path().join("diagram.png");
+        fs::write(&image, b"png").unwrap();
+        let image_arg = image.to_str().unwrap();
+        let command = parse(&[
+            "ranki",
+            "add-image-occlusion",
+            "--deck",
+            "1",
+            "--image",
+            image_arg,
+            "--rect",
+            "0.1,0.2,0.3,0.4",
+            "--header",
+            "$x^2$",
+        ])
+        .command
+        .unwrap();
+        super::run_store_command(
+            &mut store,
+            command,
+            &scheduler(),
+            &directory.path().join("media"),
+            ranki_model::MathSyntax::Typst,
+            false,
+        )
+        .unwrap();
+        let fields = stored_fields(&store);
+        assert!(
+            fields[0].contains("{{c1::image-occlusion:rect:"),
+            "{fields:?}"
+        );
+        assert_eq!(fields[1], "<img src=\"diagram.png\">");
+        assert_eq!(fields[2], "\\(x^2\\)");
     }
 }

@@ -283,7 +283,25 @@ pub(super) fn update_preview(state: &mut AppState) {
         .iter()
         .map(|field| field.text.clone())
         .collect();
-    if fields.iter().all(|value| value.trim().is_empty()) {
+    let syntax = state.add.draft_syntax(state.options.math_syntax);
+    let stored_fields =
+        match ranki_math::to_storage(syntax, &fields, &state.add.loaded_fields)
+        {
+            Ok(converted) => converted,
+            Err(errors) => {
+                state.add.preview = None;
+                state.add.errors.retain(|key, _| !key.starts_with("math:"));
+                for error in errors {
+                    state
+                        .add
+                        .errors
+                        .insert(format!("math:{}", error.field), error.message);
+                }
+                return;
+            }
+        };
+    state.add.errors.retain(|key, _| !key.starts_with("math:"));
+    if stored_fields.iter().all(|value| value.trim().is_empty()) {
         state.add.preview = None;
         return;
     }
@@ -300,8 +318,8 @@ pub(super) fn update_preview(state: &mut AppState) {
         modified: 0,
         usn: 0,
         tags: state.add.tag_chips.clone(),
-        fields: fields.clone(),
-        sort_field: fields.first().cloned().unwrap_or_default(),
+        fields: stored_fields.clone(),
+        sort_field: stored_fields.first().cloned().unwrap_or_default(),
         checksum: 0,
         flags: 0,
         data: String::new(),
@@ -342,6 +360,8 @@ pub(super) fn discard(state: &mut AppState) {
     state.add.tags.replace_text(String::new());
     state.add.occlusion.clear();
     state.add.errors.clear();
+    state.add.loaded_fields.clear();
+    state.add.loaded_syntax = None;
     state.add.preview = None;
     state.add.tag_suggestions_dismissed = false;
     state.add.tag_suggestion = 0;
@@ -388,6 +408,21 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
     if !state.add.errors.is_empty() {
         return;
     }
+    let syntax = state.add.draft_syntax(state.options.math_syntax);
+    let stored_fields =
+        match ranki_math::to_storage(syntax, &fields, &state.add.loaded_fields)
+        {
+            Ok(converted) => converted,
+            Err(errors) => {
+                for error in errors {
+                    state
+                        .add
+                        .errors
+                        .insert(format!("math:{}", error.field), error.message);
+                }
+                return;
+            }
+        };
     let edit = state.add.edit;
     if let Some((_, note_id)) = edit {
         let Ok(Some(mut saved)) = state.store.note(note_id) else {
@@ -395,7 +430,7 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
             return;
         };
         saved.model_id = model.id;
-        saved.fields = fields;
+        saved.fields = stored_fields;
         saved.tags = tags;
         match state.store.update_note(&saved, deck.id) {
             Ok(()) => {
@@ -420,7 +455,7 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
         let note = NewNote {
             model_id: model.id,
             deck_id: deck.id,
-            fields,
+            fields: stored_fields,
             tags,
         };
         match state.store.add_note(&note) {
@@ -557,4 +592,6 @@ pub(super) fn validation(message: &str, colors: theme::Palette) -> El {
     text(message.to_owned())
         .font(TEXT_CAPTION)
         .color(colors.red)
+        .wrap_anywhere()
+        .w_full()
 }

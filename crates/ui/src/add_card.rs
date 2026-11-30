@@ -45,6 +45,9 @@ pub struct State {
     pub deck_id: Option<Id>,
     pub model_index: usize,
     fields: Vec<TextEdit>,
+    /// The syntax this draft's text is written in, when it came from storage.
+    loaded_syntax: Option<ranki_model::MathSyntax>,
+    loaded_fields: Vec<ranki_math::LoadedField>,
     fallback_field: TextEdit,
     tags: TextEdit,
     tag_chips: Vec<String>,
@@ -52,7 +55,7 @@ pub struct State {
     tag_suggestion: usize,
     tag_suggestions_dismissed: bool,
     tag_anchor: [f32; 4],
-    errors: BTreeMap<String, String>,
+    pub errors: BTreeMap<String, String>,
     deck_filter: TextEdit,
     deck_picker: bool,
     deck_anchor: [f32; 4],
@@ -74,12 +77,26 @@ pub struct Preview {
 }
 
 impl State {
+    /// Math syntax this draft is written in.
+    ///
+    /// A draft loaded from storage keeps the syntax its text was converted to,
+    /// even if the setting changes while the draft is open.
+    #[must_use]
+    pub fn draft_syntax(
+        &self,
+        configured: ranki_model::MathSyntax,
+    ) -> ranki_model::MathSyntax {
+        self.loaded_syntax.unwrap_or(configured)
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self {
             deck_id: None,
             model_index: 0,
             fields: Vec::new(),
+            loaded_syntax: None,
+            loaded_fields: Vec::new(),
             fallback_field: TextEdit::default(),
             tags: TextEdit::default(),
             tag_chips: Vec::new(),
@@ -486,6 +503,46 @@ pub fn seed_cloze_scene(state: &mut AppState) {
     update_preview(state);
 }
 
+/// Seeds a Typst math draft for the reference artboard and headless scene.
+pub fn seed_typst_scene(state: &mut AppState) {
+    if let Some((index, _)) =
+        state.models.iter().enumerate().find(|(_, model)| {
+            StockModelKind::of(model) == Some(StockModelKind::Basic)
+        })
+    {
+        state.add.model_index = index;
+    }
+    if let Some(deck) = state
+        .decks
+        .iter()
+        .find(|deck| deck.name.contains("spanish"))
+    {
+        state.add.deck_id = Some(deck.id);
+    }
+    reset_fields(state);
+    if let Some(field) = state.add.fields.first_mut() {
+        field.replace_text(
+            "Pythagoras: $x^2 + y^2 = z^2$ for right triangles.".to_owned(),
+        );
+    }
+    if let Some(field) = state.add.fields.get_mut(1) {
+        field.replace_text("Angles: $ alpha + beta = gamma $".to_owned());
+    }
+    state.add.tag_chips = vec!["math".to_owned()];
+    update_preview(state);
+}
+
+/// Seeds a Typst draft whose math never closes, to show the field error.
+pub fn seed_typst_error_scene(state: &mut AppState) {
+    seed_typst_scene(state);
+    if let Some(field) = state.add.fields.first_mut() {
+        field.replace_text(
+            "Pythagoras: $x^2 + y^2 = z^2 for right triangles.".to_owned(),
+        );
+    }
+    update_preview(state);
+}
+
 /// Seeds the image-occlusion example used by the reference artboard.
 pub fn seed_occlusion_scene(state: &mut AppState) {
     if let Some((index, _)) =
@@ -588,8 +645,16 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
     state.options.ui_state.previous_view = View::Browse.into();
     state.persist_ui();
     reset_fields(state);
-    for (field, value) in state.add.fields.iter_mut().zip(note.fields.iter()) {
-        field.replace_text(value.clone());
+    state.add.loaded_syntax = Some(state.options.math_syntax);
+    state.add.loaded_fields =
+        ranki_math::to_editor(state.options.math_syntax, &note.fields);
+    for (field, loaded) in state
+        .add
+        .fields
+        .iter_mut()
+        .zip(state.add.loaded_fields.iter())
+    {
+        field.replace_text(loaded.editor.clone());
         field.set_caret(field.text.len());
     }
     update_preview(state);

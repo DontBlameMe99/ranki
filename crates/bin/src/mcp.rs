@@ -40,6 +40,7 @@ use rmcp::tool_router;
 use rmcp::transport::stdio;
 use serde::Deserialize;
 use serde::Serialize;
+use serde_json::json;
 use tokio::runtime::Builder;
 use tokio::runtime::Handle;
 use tokio::sync::OwnedSemaphorePermit;
@@ -111,6 +112,20 @@ fn tool_message(code: ErrorCode, message: String) -> String {
     } else {
         format!("[{}] {message}", code.as_str())
     }
+}
+
+fn math_tool_error(errors: &[ranki_math::FieldError]) -> ToolError {
+    let value = json!({
+        "error": "invalid math",
+        "fields": errors
+            .iter()
+            .map(|error| json!({"field": error.field, "message": &error.message}))
+            .collect::<Vec<_>>()
+    });
+    ToolError::Call(InterfaceError::new(
+        ErrorCode::InvalidData,
+        value.to_string(),
+    ))
 }
 
 fn invalid(message: impl Into<String>) -> ErrorData {
@@ -828,6 +843,7 @@ struct RankiMcp {
     paths: Arc<DataPaths>,
     root: Arc<Path>,
     scheduler: Arc<FsrsScheduler>,
+    math_syntax: ranki_model::MathSyntax,
     blocking: Arc<Semaphore>,
     #[cfg(test)]
     package_gate: Option<Arc<PackageGate>>,
@@ -875,10 +891,15 @@ impl Drop for PackageGate {
 }
 
 impl RankiMcp {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the server owns the store, paths, scheduler, and math syntax"
+    )]
     fn new(
         collection: Collection,
         paths: DataPaths,
         scheduler: FsrsScheduler,
+        math_syntax: ranki_model::MathSyntax,
     ) -> Self {
         let parent =
             collection.path().parent().unwrap_or_else(|| Path::new("."));
@@ -889,6 +910,7 @@ impl RankiMcp {
             paths: Arc::new(paths),
             root: Arc::from(root),
             scheduler: Arc::new(scheduler),
+            math_syntax,
             blocking: Arc::new(Semaphore::new(MAX_BLOCKING_TOOLS)),
             #[cfg(test)]
             package_gate: None,
@@ -1271,6 +1293,9 @@ impl RankiMcp {
         require_confirm(input.confirm)?;
         validate_fields(&input.fields)?;
         let mut store = self.store()?;
+        let fields =
+            ranki_math::to_storage(self.math_syntax, &input.fields, &[])
+                .map_err(|errors| math_tool_error(&errors))?;
         let deck_id =
             resolve_deck_id(&store, input.deck_id, input.deck_name.as_deref())?
                 .ok_or_else(|| invalid("deck_id or deck_name is required"))?;
@@ -1282,7 +1307,7 @@ impl RankiMcp {
         let note = ranki_model::NewNote {
             model_id,
             deck_id,
-            fields: input.fields,
+            fields,
             tags: input.tags,
         };
         let duplicate_scope = match input
@@ -1339,8 +1364,18 @@ impl RankiMcp {
         {
             return Err(ToolError::call("note changed; read it again"));
         }
-        if let Some(fields) = input.fields {
-            note.fields = fields;
+        if let Some(editor_text) = input.fields {
+            let loaded = ranki_math::to_editor(self.math_syntax, &note.fields);
+            let missing = loaded
+                .iter()
+                .skip(editor_text.len())
+                .map(|known| known.editor.clone())
+                .collect::<Vec<_>>();
+            let mut authored = editor_text;
+            authored.extend(missing);
+            note.fields =
+                ranki_math::to_storage(self.math_syntax, &authored, &loaded)
+                    .map_err(|errors| math_tool_error(&errors))?;
         }
         if let Some(tags) = input.tags {
             note.tags = tags;
@@ -1577,7 +1612,11 @@ fn ensure_collection(paths: &DataPaths) -> CliResult<()> {
     Ok(())
 }
 
-pub fn serve(paths: &DataPaths, scheduler: FsrsScheduler) -> CliResult<()> {
+pub fn serve(
+    paths: &DataPaths,
+    scheduler: FsrsScheduler,
+    math_syntax: ranki_model::MathSyntax,
+) -> CliResult<()> {
     ensure_collection(paths)?;
     let path = collection_path(paths)?;
     let resolved_paths = DataPaths {
@@ -1592,7 +1631,8 @@ pub fn serve(paths: &DataPaths, scheduler: FsrsScheduler) -> CliResult<()> {
         .map_err(|error| CliError::Message(error.to_string()))?;
     let result = runtime.block_on(async move {
         let collection = Collection::open(&path)?;
-        let server = RankiMcp::new(collection, resolved_paths, scheduler);
+        let server =
+            RankiMcp::new(collection, resolved_paths, scheduler, math_syntax);
         let service = server.serve(stdio()).await.map_err(|error| {
             CliError::Message(format!("mcp server: {error}"))
         })?;
@@ -1639,6 +1679,7 @@ mod tests {
     use super::validate_query;
     use crate::error::ErrorCode;
     use ranki_model::Id;
+    use ranki_model::MathSyntax;
     use ranki_model::Store;
     use ranki_storage::Collection;
     use rmcp::ServerHandler;
@@ -1736,14 +1777,18 @@ mod tests {
         ok(server.add_note(Parameters(add_input(front)))).card_ids[0]
     }
 
-    fn mcp_server() -> (TempDir, RankiMcp) {
+    fn mcp_server_with_syntax(syntax: MathSyntax) -> (TempDir, RankiMcp) {
         let directory = tempfile::tempdir().unwrap();
         let paths = ranki_model::DataPaths::new(directory.path());
         let collection = Collection::create(&paths.collection).unwrap();
         let scheduler =
             ranki_core::from_settings(&ranki_model::Settings::default());
-        let server = RankiMcp::new(collection, paths, scheduler);
+        let server = RankiMcp::new(collection, paths, scheduler, syntax);
         (directory, server)
+    }
+
+    fn mcp_server() -> (TempDir, RankiMcp) {
+        mcp_server_with_syntax(MathSyntax::Latex)
     }
 
     #[test]
@@ -2350,7 +2395,8 @@ mod tests {
         };
         let scheduler =
             ranki_core::from_settings(&ranki_model::Settings::default());
-        let other = RankiMcp::new(collection, paths, scheduler);
+        let other =
+            RankiMcp::new(collection, paths, scheduler, MathSyntax::Latex);
         let imported = ok(other.import_apkg(Parameters(PackageInput {
             path: String::from("backup.apkg"),
             confirm: true,
@@ -2461,7 +2507,8 @@ mod tests {
         };
         let scheduler =
             ranki_core::from_settings(&ranki_model::Settings::default());
-        let server = RankiMcp::new(collection, paths, scheduler);
+        let server =
+            RankiMcp::new(collection, paths, scheduler, MathSyntax::Latex);
 
         assert!(
             server.file("backup.apkg").is_ok(),
@@ -2479,7 +2526,8 @@ mod tests {
         let collection = Collection::create(&paths.collection).unwrap();
         let scheduler =
             ranki_core::from_settings(&ranki_model::Settings::default());
-        let server = RankiMcp::new(collection, paths, scheduler);
+        let server =
+            RankiMcp::new(collection, paths, scheduler, MathSyntax::Latex);
 
         let outside = directory.path().join("outside");
         fs::create_dir_all(&outside).unwrap();
@@ -2636,5 +2684,59 @@ mod tests {
             })
             .await);
         assert!(!listed.decks.is_empty());
+    }
+
+    fn added_note_id(server: &RankiMcp, card_id: Id) -> Id {
+        let store = server.collection.lock().ok().unwrap();
+        store.card(card_id).unwrap().unwrap().note_id
+    }
+
+    fn stored_note_count(server: &RankiMcp) -> usize {
+        let store = server.collection.lock().ok().unwrap();
+        store.find_cards("").unwrap().len()
+    }
+
+    #[test]
+    fn typst_add_note_stores_latex_and_reports_invalid_math() {
+        let (_directory, server) = mcp_server_with_syntax(MathSyntax::Typst);
+        let added = ok(server.add_note(Parameters(add_input("$x^2$"))));
+        let note_id = added_note_id(&server, added.card_ids[0]);
+        let note =
+            ok(server.get_note(Parameters(GetNoteInput { id: note_id })));
+        assert_eq!(note.fields, ["\\(x^2\\)", "Back"]);
+
+        let before = stored_note_count(&server);
+        let error = server
+            .add_note(Parameters(add_input("$x^2")))
+            .err()
+            .unwrap();
+        let ToolError::Call(inner) = error else {
+            panic!("invalid math must be a tool call error");
+        };
+        assert_eq!(inner.code(), ErrorCode::InvalidData);
+        let text = inner.to_string();
+        assert!(text.contains("\"field\":0"), "{text}");
+        assert_eq!(stored_note_count(&server), before);
+    }
+
+    #[test]
+    fn typst_update_note_converts_supplied_fields_only() {
+        let (_directory, server) = mcp_server_with_syntax(MathSyntax::Typst);
+        let added = ok(server.add_note(Parameters(add_input("$x^2$"))));
+        let note_id = added_note_id(&server, added.card_ids[0]);
+        let note =
+            ok(server.get_note(Parameters(GetNoteInput { id: note_id })));
+        let updated = ok(server.update_note(Parameters(UpdateNoteInput {
+            id: note_id,
+            expected_modified: Some(note.modified),
+            fields: Some(vec![String::from("$y^2$"), String::from("$x^2$")]),
+            tags: None,
+            model_id: None,
+            model_name: None,
+            deck_id: None,
+            deck_name: None,
+            confirm: true,
+        })));
+        assert_eq!(updated.fields, ["\\(y^2\\)", "\\(x^2\\)"]);
     }
 }

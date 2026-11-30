@@ -63,6 +63,20 @@ impl MotionChoice {
     }
 }
 
+/// Markup language used for math spans typed into note fields.
+///
+/// LaTeX is canonical in storage. `Typst` only changes how field text is read
+/// on the way in and shown on the way out.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum MathSyntax {
+    #[default]
+    Latex,
+    Typst,
+}
+
 /// Screen the window restores on the next launch.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
@@ -186,6 +200,8 @@ pub struct Settings {
     /// `Some(true)` applies Reduce Motion across the app, `Some(false)` forces
     /// full motion, and `None` follows the desktop preference.
     pub reduce_motion: Option<bool>,
+    /// Math markup accepted from the editor and command line.
+    pub math_syntax: MathSyntax,
     pub desired_retention: f32,
     pub auto_optimize: bool,
     pub fsrs_params: Vec<f32>,
@@ -291,6 +307,7 @@ impl Default for Settings {
             review_batch_size: 20,
             show_keyboard_hints: true,
             reduce_motion: None,
+            math_syntax: MathSyntax::Latex,
             desired_retention: 0.9,
             auto_optimize: true,
             fsrs_params: Vec::new(),
@@ -316,6 +333,7 @@ impl Settings {
             review_batch_size: config.ui.review_batch_size,
             show_keyboard_hints: config.ui.show_keyboard_hints,
             reduce_motion: config.ui.reduce_motion,
+            math_syntax: config.ui.math_syntax,
             desired_retention: config.scheduler.desired_retention,
             auto_optimize: config.scheduler.auto_optimize,
             fsrs_params: config.scheduler.params.clone(),
@@ -335,6 +353,26 @@ impl Settings {
         }
     }
 }
+/// Copies the window's `[ui]` values into the config saved to `config.toml`.
+///
+/// Every `[ui]` value the window can change must be listed here. A value that
+/// reaches [`Settings`] but not [`Config`] is dropped on the next launch,
+/// because `config.toml` is the only place a window choice survives.
+#[must_use]
+pub fn apply_ui_settings(config: &mut Config, settings: &Settings) -> bool {
+    let ui = UiConfig {
+        theme: settings.theme,
+        font_size: settings.font_size,
+        review_batch_size: settings.review_batch_size,
+        show_keyboard_hints: settings.show_keyboard_hints,
+        reduce_motion: settings.reduce_motion,
+        math_syntax: settings.math_syntax,
+    };
+    let changed = config.ui != ui;
+    config.ui = ui;
+    changed
+}
+
 /// Raw TOML configuration. Unknown keys and out-of-range values fall back to
 /// defaults with a warning naming the full key.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -419,6 +457,8 @@ pub struct UiConfig {
     pub show_keyboard_hints: bool,
     #[serde(default, deserialize_with = "reduced_motion_field")]
     pub reduce_motion: Option<bool>,
+    #[serde(deserialize_with = "math_syntax_field")]
+    pub math_syntax: MathSyntax,
 }
 
 impl Default for UiConfig {
@@ -429,6 +469,7 @@ impl Default for UiConfig {
             review_batch_size: 20,
             show_keyboard_hints: true,
             reduce_motion: None,
+            math_syntax: MathSyntax::Latex,
         }
     }
 }
@@ -469,6 +510,7 @@ const UI_KEYS: &[&str] = &[
     "review_batch_size",
     "show_keyboard_hints",
     "reduce_motion",
+    "math_syntax",
 ];
 const SCHEDULER_KEYS: &[&str] = &[
     "desired_retention",
@@ -630,6 +672,21 @@ where
         _ => {
             invalid("ui.theme");
             Ok(ThemeChoice::System)
+        }
+    }
+}
+
+fn math_syntax_field<'de, D>(deserializer: D) -> Result<MathSyntax, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = choice_text(deserializer, "ui.math_syntax")?;
+    match value.as_str() {
+        "latex" => Ok(MathSyntax::Latex),
+        "typst" => Ok(MathSyntax::Typst),
+        _ => {
+            invalid("ui.math_syntax");
+            Ok(MathSyntax::Latex)
         }
     }
 }
@@ -915,8 +972,8 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        Config, DataPaths, Settings, StudyConfig, ThemeChoice, UiState, UiView,
-        parse,
+        Config, DataPaths, MathSyntax, Settings, StudyConfig, ThemeChoice,
+        UiConfig, UiState, UiView, parse,
     };
     use crate::Rating;
 
@@ -1042,6 +1099,55 @@ mod tests {
         let config = parse("[ui]\nreduce_motion = true\n");
         let settings = Settings::resolve(&config, DataPaths::default());
         assert_eq!(settings.reduce_motion, Some(true));
+    }
+
+    #[test]
+    fn math_syntax_defaults_to_latex_and_parses_typst() {
+        assert_eq!(parse("").ui.math_syntax, MathSyntax::Latex);
+        assert_eq!(
+            parse("[ui]\nmath_syntax = 'typst'\n").ui.math_syntax,
+            MathSyntax::Typst
+        );
+        assert_eq!(
+            parse("[ui]\nmath_syntax = 'latex'\n").ui.math_syntax,
+            MathSyntax::Latex
+        );
+        assert_eq!(
+            parse("[ui]\nmath_syntax = 'Typst'\n").ui.math_syntax,
+            MathSyntax::Latex
+        );
+        let config = parse("[ui]\nmath_syntax = 'typst'\n");
+        let settings = Settings::resolve(&config, DataPaths::default());
+        assert_eq!(settings.math_syntax, MathSyntax::Typst);
+    }
+
+    #[test]
+    fn every_ui_key_survives_a_serialize_parse_round_trip() {
+        let ui = UiConfig {
+            theme: ThemeChoice::Light,
+            font_size: 21.0,
+            review_batch_size: 7,
+            show_keyboard_hints: false,
+            reduce_motion: Some(false),
+            math_syntax: MathSyntax::Typst,
+        };
+        let text = toml::to_string(&Config {
+            ui: ui.clone(),
+            ..Config::default()
+        })
+        .expect("serialize config");
+        assert_eq!(parse(&text).ui, ui);
+    }
+
+    #[test]
+    fn settings_serialize_the_math_syntax_key() {
+        let text = toml::to_string(&Settings {
+            math_syntax: MathSyntax::Typst,
+            ..Settings::default()
+        })
+        .expect("serialize settings");
+        assert!(text.contains("math_syntax"), "{text}");
+        assert!(text.contains("typst"), "{text}");
     }
 
     #[test]

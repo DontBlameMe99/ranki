@@ -75,6 +75,7 @@ pub enum UiAction {
     OpenSettings,
     SetTheme(crate::ThemeChoice),
     SetReduceMotion(Option<bool>),
+    SetMathSyntax(ranki_model::MathSyntax),
     CreateDeck,
     SaveNote,
     CancelAdd,
@@ -610,6 +611,12 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
                 state.toast(ToastKind::Error, error);
             }
         }
+        UiAction::SetMathSyntax(syntax) => {
+            state.options.math_syntax = syntax;
+            if let Err(error) = (state.save_settings)(&state.options) {
+                state.toast(ToastKind::Error, error);
+            }
+        }
         UiAction::ToggleHelp => state.help_open = !state.help_open,
         UiAction::Confirm => {
             if state.confirmation == Some(Confirmation::Reload) {
@@ -1119,6 +1126,8 @@ pub const SCENES: &[Scene] = &[
     ("answer", scene_answer),
     ("add", scene_add),
     ("add-occlusion", scene_add_occlusion),
+    ("add-typst", scene_add_typst),
+    ("add-typst-error", scene_add_typst_error),
     ("statistics", scene_statistics),
     ("settings", scene_settings),
     ("help", scene_help),
@@ -1194,6 +1203,22 @@ fn scene_add(state: &mut State) {
     add_card::seed_cloze_scene(state);
 }
 
+fn scene_add_typst(state: &mut State) {
+    state.view = View::AddCard;
+    select_first_deck(state);
+    add_card::refresh(state);
+    state.options.math_syntax = ranki_model::MathSyntax::Typst;
+    add_card::seed_typst_scene(state);
+}
+
+fn scene_add_typst_error(state: &mut State) {
+    state.view = View::AddCard;
+    select_first_deck(state);
+    add_card::refresh(state);
+    state.options.math_syntax = ranki_model::MathSyntax::Typst;
+    add_card::seed_typst_error_scene(state);
+}
+
 fn scene_add_occlusion(state: &mut State) {
     state.view = View::AddCard;
     select_first_deck(state);
@@ -1209,6 +1234,7 @@ fn scene_settings(state: &mut State) {
     state.view = View::Settings;
     state.options.theme = crate::ThemeChoice::System;
     state.options.reduce_motion = None;
+    state.options.math_syntax = ranki_model::MathSyntax::Latex;
     let _ = state.store.set_rollover(0);
     state.settings.rollover = 0;
     sync::seed_signed_in_for_scene(state);

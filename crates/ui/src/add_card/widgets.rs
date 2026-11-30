@@ -1,5 +1,5 @@
 //! Controls and panels that make up the card form.
-use ranki_model::{NoteModel, StockModelKind};
+use ranki_model::{MathSyntax, NoteModel, StockModelKind};
 use rune::{
     Color, El, Icon, Key, KeyEvent, Span, TextEdit, Tx, col, el, rich, row,
     text,
@@ -258,7 +258,8 @@ pub(super) fn field_box(
 ) -> El {
     let add = &state.add;
     let invalid = add.errors.contains_key("fields")
-        || add.errors.contains_key(&format!("field:{index}"));
+        || add.errors.contains_key(&format!("field:{index}"))
+        || add.errors.contains_key(&format!("math:{index}"));
     let focused = add.fields.get(index).is_some_and(|field| field.focused);
     let model = state.models.get(add.model_index);
     let cloze = model.is_some_and(NoteModel::is_cloze);
@@ -340,8 +341,12 @@ pub(super) fn field_box(
         box_el = box_el.child(toolbar(state, colors, index));
     }
     box_el = box_el.child(editor_el);
-    if let Some(error) = add.errors.get(&format!("field:{index}")) {
-        box_el = box_el.child(validation(error, colors));
+    let field_error = add
+        .errors
+        .get(&format!("field:{index}"))
+        .or_else(|| add.errors.get(&format!("math:{index}")));
+    if let Some(error) = field_error {
+        box_el = box_el.child(validation(error, colors).px(16.0).pb(6.0));
     }
     box_el = box_el.child(
         el().absolute(0.0, 0.0)
@@ -455,12 +460,18 @@ fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
         .items_center()
         .fill(colors.mantle)
         .border_sides([0.0, 0.0, 1.0, 0.0], colors.surface0);
+    let syntax = state.add.draft_syntax(state.options.math_syntax);
+    let (math_open, math_close) = if syntax == MathSyntax::Typst {
+        ("$", "$")
+    } else {
+        ("\\(", "\\)")
+    };
     for (label, tip, open, close) in [
         ("B", "Bold", "<b>", "</b>"),
         ("I", "Italic", "<i>", "</i>"),
         ("U", "Underline", "<u>", "</u>"),
         ("Code", "Code block", "<pre><code>", "</code></pre>"),
-        ("Math", "Inline math", "\\(", "\\)"),
+        ("Math", "Inline math", math_open, math_close),
     ] {
         row_el =
             row_el.child(tool_button(colors, label, tip, None, move |s, _| {
@@ -854,10 +865,24 @@ pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
                 ),
         );
     let Some(preview) = state.add.preview.as_ref() else {
-        return panel.items_center().justify_center().child(
-            text("Preview appears as you type")
+        let blocked = state
+            .add
+            .errors
+            .iter()
+            .find(|(key, _)| {
+                key.starts_with("field:") || key.starts_with("math:")
+            })
+            .map(|(_, message)| message.clone());
+        let (message, color) = blocked.map_or_else(
+            || (String::from("Preview appears as you type"), colors.subtext),
+            |message| (message, colors.red),
+        );
+        return panel.child(
+            text(message)
                 .font(s::footer_muted())
-                .color(colors.subtext),
+                .color(color)
+                .wrap_anywhere()
+                .w_full(),
         );
     };
     let max_width = s::PREVIEW_W - 2.0 * s::PREVIEW_PAD;
