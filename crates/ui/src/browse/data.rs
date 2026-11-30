@@ -157,20 +157,6 @@ pub(super) fn sort_browse_cards(cards: &mut [BrowseCard]) {
     });
 }
 
-/// Paths from the root down to each matching card's deck. A search opens
-/// exactly these groups, so matches are visible without extra clicks.
-pub(super) fn browse_expand_paths(hits: &[BrowseHit]) -> HashSet<String> {
-    let mut paths = HashSet::new();
-    for hit in hits {
-        let path = hit.deck_path.as_str();
-        let _ = paths.insert(path.to_owned());
-        for (index, _) in path.match_indices("::") {
-            let _ = paths.insert(path[..index].to_owned());
-        }
-    }
-    paths
-}
-
 /// Builds the visible lines: deck groups and, for open groups, their cards.
 pub(super) fn build_browse_entries(
     hits: &[BrowseHit],

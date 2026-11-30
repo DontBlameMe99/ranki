@@ -343,6 +343,25 @@ fn click_key(rt: &mut Rt, key: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn expand_browse_decks(rt: &mut Rt) -> Result<(), String> {
+    let mut paths = Vec::new();
+    for hit in &rt.state.browse.hits {
+        let path = hit.deck_path.as_str();
+        paths.push(path.to_owned());
+        paths.extend(
+            path.match_indices("::")
+                .map(|(index, _)| path[..index].to_owned()),
+        );
+    }
+    paths.sort();
+    paths.dedup();
+    paths.sort_by_key(|path| path.matches("::").count());
+    for path in paths {
+        click_key(rt, &format!("browse-group-{path}"))?;
+    }
+    Ok(())
+}
+
 fn click_center(rt: &mut Rt, rect: [f32; 4]) {
     let x = rect[0] + rect[2] * 0.5;
     let y = rect[1] + rect[3] * 0.5;
@@ -1281,6 +1300,7 @@ fn browse_card_menus_open_from_the_row_and_actions_button() -> Result<(), String
     let mut f = seed(2, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
     let id = f.rt.state.browse.selected.ok_or("no selected card")?;
 
     let menu_button = format!("browse-menu-{id}");
@@ -1323,6 +1343,7 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
     let mut f = seed(2, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
     assert_eq!(f.rt.state.browse.hits.len(), 2);
     assert_eq!(row_count(&f.rt, "browse-row-"), 2);
 
@@ -1349,7 +1370,30 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
         }
     }
     assert_eq!(hits, 1, "the debounced query commits its result");
+    expand_browse_decks(&mut f.rt)?;
     assert_eq!(row_count(&f.rt, "browse-row-"), 1);
+    Ok(())
+}
+
+#[test]
+fn browse_decks_start_collapsed_and_expand_on_click() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.state.browse.expanded.is_empty(),
+        "decks start collapsed"
+    );
+    assert_eq!(
+        row_count(&f.rt, "browse-row-"),
+        0,
+        "cards are hidden by default"
+    );
+    assert!(f.rt.find("browse-group-Seeded").is_some());
+
+    click_key(&mut f.rt, "browse-group-Seeded")?;
+    assert!(f.rt.state.browse.expanded.contains("Seeded"));
+    assert_eq!(row_count(&f.rt, "browse-row-"), 2);
     Ok(())
 }
 
@@ -1453,7 +1497,7 @@ fn browse_async_tick_reports_a_worker_query_error() -> Result<(), String> {
     let mut f = seed(3, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
-    assert!(!f.rt.state.browse.expanded.is_empty());
+    assert!(f.rt.state.browse.expanded.is_empty());
     f.rt.update(|state, tx| dispatch(state, UiAction::ClearBrowseSearch, tx));
     f.rt.update(|state, _| {
         state.browse.search = rune::TextEdit::new("Question 1");
@@ -1604,6 +1648,7 @@ fn browse_builds_only_visible_rows_for_large_collections() -> Result<(), String>
     let mut f = seed(600, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
     assert_eq!(f.rt.state.browse.hits.len(), 600);
     assert_eq!(
         f.rt.state.browse.error.as_deref(),
@@ -1648,6 +1693,7 @@ fn browse_ten_thousand_cards_stays_virtual() -> Result<(), String> {
     let start = Instant::now();
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
     let elapsed = start.elapsed();
     assert_eq!(f.rt.state.browse.hits.len(), 10_000);
     let mounted = row_count(&f.rt, "browse-row-");
@@ -1665,6 +1711,7 @@ fn browse_style_matches_the_design_tokens() -> Result<(), String> {
     let mut f = seed(2, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
 
     let title = by_key(&f.rt, "browse-title");
     let title_style =
@@ -1745,6 +1792,7 @@ fn browse_shows_every_matching_card_without_a_footer() -> Result<(), String> {
     let mut f = seed(count, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
 
     assert_eq!(f.rt.state.browse.hits.len(), count);
     assert_eq!(
@@ -1807,6 +1855,7 @@ fn browse_question_keeps_the_full_text() -> Result<(), String> {
 
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
 
     let element = by_key(&f.rt, &format!("browse-question-{card_id}"));
     assert_eq!(element.text.as_deref(), Some(question.as_str()));
@@ -1912,8 +1961,7 @@ fn assert_nested_browse_text_width(
         table_width,
         "nested browse table width",
     );
-    click_key(&mut rt, "browse-group-Narrow")?;
-    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
     let name = rt
         .elements()
         .into_iter()
@@ -1948,6 +1996,7 @@ fn browse_row_cache_evicts_old_rows_across_many_windows() -> Result<(), String>
     let mut f = seed(600, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
     let ids =
         f.rt.state
             .browse
@@ -2005,6 +2054,7 @@ fn browse_row_cache_keeps_the_selected_card_and_its_preview()
     let mut f = seed(600, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
     let first = f.rt.state.browse.hits[0].card_id;
     assert_eq!(f.rt.state.browse.selected, Some(first));
 
@@ -2040,6 +2090,7 @@ fn browse_row_cache_keeps_an_open_menu_card() -> Result<(), String> {
     let mut f = seed(600, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
     let first = f.rt.state.browse.hits[0].card_id;
     click_key(&mut f.rt, &format!("browse-menu-{first}"))?;
     assert_eq!(f.rt.state.browse.menu_id(), Some(first));
@@ -2064,6 +2115,7 @@ fn browse_row_cache_keeps_rows_when_a_window_fails_to_load()
     let (mut f, calls, _sessions) = counting_seed(600)?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
     let first = f.rt.state.browse.hits[0].card_id;
     let cached = f.rt.state.browse.rows.len();
     calls.fail_rows.store(true, Ordering::SeqCst);

@@ -21,9 +21,8 @@ use rune_kit::ScrollBar;
 
 use self::{
     data::{
-        BrowseEntry, BrowseHit, BrowserRow, browse_expand_paths,
-        build_browse_entries, ensure_card_loaded, load_visible_rows,
-        plain_text, sort_browse_cards,
+        BrowseEntry, BrowseHit, BrowserRow, build_browse_entries,
+        ensure_card_loaded, load_visible_rows, plain_text, sort_browse_cards,
     },
     metrics::{
         FIELD_PAD_X, FIELD_PAD_Y, GRID_GAP, HEADER_GAP, PAGE_GAP,
@@ -316,7 +315,7 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
         state.browse.selected = hits.first().map(|hit| hit.card_id);
     }
     if query_changed {
-        state.browse.expanded = browse_expand_paths(&hits);
+        state.browse.expanded.clear();
     }
     state.browse.hits = hits;
     state.browse.rows.clear();
