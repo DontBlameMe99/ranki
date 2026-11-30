@@ -575,10 +575,7 @@ mod tests {
     use super::parse_rating;
     use super::write_completions;
     use crate::commands::decks::resolve_deck;
-
-    fn parse(args: &[&str]) -> Cli {
-        Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
-    }
+    use crate::test_cli::parse;
 
     #[cfg(feature = "desktop")]
     #[test]

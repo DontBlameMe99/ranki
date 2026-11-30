@@ -189,3 +189,39 @@ fn reopen_store(state: &mut AppState, tx: &mut Tx) {
         statistics::refresh(state, tx);
     }
 }
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use ranki_sync::{SyncError, SyncOutcome};
+    use rune::Tx;
+
+    use crate::sync::fixture::window;
+
+    use super::apply_outcome;
+
+    #[test]
+    fn auth_rejection_marks_the_result_for_the_command_line() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut state = window(directory.path());
+        state.sync.signed_in = true;
+        let mut tx = Tx::default();
+
+        apply_outcome(
+            &mut state,
+            &Err(SyncError::Auth.to_string()),
+            true,
+            true,
+            None,
+            None,
+            &mut tx,
+        );
+
+        assert!(state.sync.auto_disabled);
+        let startup = state
+            .startup_sync_result
+            .lock()
+            .expect("startup result lock");
+        assert!(matches!(*startup, Some(SyncOutcome::RetryLater { .. })));
+    }
+}

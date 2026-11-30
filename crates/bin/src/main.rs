@@ -15,6 +15,9 @@ mod run;
 mod store;
 mod sync;
 
+#[cfg(test)]
+mod test_cli;
+
 use std::io;
 use std::io::IsTerminal;
 use std::process::ExitCode;

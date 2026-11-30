@@ -347,7 +347,6 @@ pub fn maybe_optimize(
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser;
     use ranki_format::export_apkg;
     use ranki_format::export_colpkg;
     use ranki_model::NewNote;
@@ -369,11 +368,11 @@ mod tests {
 
     use super::run_with_sync;
     use super::should_startup_sync;
-    use crate::cli::Cli;
     use crate::cli::Command;
     use crate::config::data_dir_path;
     use crate::store::now_secs;
     use crate::store::open_or_create;
+    use crate::test_cli::parse;
 
     fn uploaded() -> MockResponse {
         MockResponse::ok_bytes(b"OK".to_vec()).unwrap()
@@ -389,10 +388,6 @@ mod tests {
             "cont": true,
         }))
         .unwrap()
-    }
-
-    fn parse(args: &[&str]) -> Cli {
-        Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
     }
 
     #[test]

@@ -269,10 +269,7 @@ mod tests {
     use super::shapes;
     use crate::cli::Cli;
     use crate::cli::Command;
-
-    fn parse(args: &[&str]) -> Cli {
-        Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
-    }
+    use crate::test_cli::parse;
 
     #[test]
     fn add_image_occlusion_collects_markers_and_fields() {

@@ -393,7 +393,6 @@ pub fn run_store_command(
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser;
     use ranki_model::NewNote;
     use ranki_model::Store as _;
     use ranki_storage::Collection;
@@ -402,12 +401,8 @@ mod tests {
     use std::path::Path;
 
     use super::run_store_command;
-    use crate::cli::Cli;
     use crate::output::math_error_json;
-
-    fn parse(args: &[&str]) -> Cli {
-        Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
-    }
+    use crate::test_cli::parse;
 
     fn store_fixture() -> (tempfile::TempDir, Collection) {
         let directory = tempfile::tempdir().unwrap();
