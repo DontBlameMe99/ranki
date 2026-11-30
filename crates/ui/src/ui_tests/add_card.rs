@@ -1150,3 +1150,62 @@ fn every_note_type_tab_explains_itself_on_hover() -> Result<(), String> {
     assert_eq!(tip, "Shows a front, then its back.");
     Ok(())
 }
+
+/// The header and tags column takes exactly half of the occlusion editor and
+/// the back extra takes the other half, at a desktop and at a page-capped
+/// window, with a tag wider than the column.
+#[test]
+fn occlusion_lower_columns_split_the_editor_in_half() -> Result<(), String> {
+    for viewport in [(1280.0, 1400.0), (1920.0, 1400.0)] {
+        let mut f = seed(1, no_save())?;
+        app::setup(&mut f.rt.state, Arc::new(|| {}));
+        let mut rt = runtime_at(f.rt.state, viewport);
+        rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+        rt.frame(STEP);
+        rt.update(|state, _| add_card::seed_occlusion_scene(state));
+        rt.frame(STEP);
+        click_key(&mut rt, "add-tags-input")?;
+        let tag =
+            "a-tag-far-wider-than-half-of-the-editor-so-it-must-wrap-or-clip";
+        text(&mut rt, &format!("{tag} "));
+        rt.frame(STEP);
+        let remove = format!("Remove {tag}");
+        assert!(
+            rt.elements().into_iter().any(
+                |element| element.label.as_deref() == Some(remove.as_str())
+            ),
+            "{viewport:?}: the long tag became a chip"
+        );
+
+        let editor = by_key(&rt, "io-editor");
+        let header = by_key(&rt, "add-field-2");
+        let extra = by_key(&rt, "add-field-3");
+        assert!(
+            near(header.rect[2], extra.rect[2]),
+            "{viewport:?}: header {} and back extra {} are not the same width",
+            header.rect[2],
+            extra.rect[2]
+        );
+        assert!(
+            near(header.rect[0], editor.rect[0]),
+            "{viewport:?}: the header column starts at {} instead of {}",
+            header.rect[0],
+            editor.rect[0]
+        );
+        assert!(
+            near(
+                extra.rect[0] + extra.rect[2],
+                editor.rect[0] + editor.rect[2]
+            ),
+            "{viewport:?}: the back extra column ends at {} instead of {}",
+            extra.rect[0] + extra.rect[2],
+            editor.rect[0] + editor.rect[2]
+        );
+        assert!(
+            near(extra.rect[0] - (header.rect[0] + header.rect[2]), 20.0),
+            "{viewport:?}: the columns are {} apart, not 20",
+            extra.rect[0] - (header.rect[0] + header.rect[2])
+        );
+    }
+    Ok(())
+}

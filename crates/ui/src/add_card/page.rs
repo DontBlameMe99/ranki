@@ -116,10 +116,8 @@ impl State {
         );
 
         if occlusion_mode {
-            let lower_width = (content_width - s::LOWER_GAP) / 2.0;
-            let field_width = if wide { lower_width } else { content_width };
-            let mut header = col().w(field_width).gap(s::LOWER_GAP);
-            let mut extra = col().w(field_width).gap(s::LOWER_GAP);
+            let mut header = col().min_w(0.0).gap(s::LOWER_GAP);
+            let mut extra = col().min_w(0.0).gap(s::LOWER_GAP);
             for (index, field_name) in state
                 .models
                 .get(add.model_index)
