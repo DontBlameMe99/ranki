@@ -9,6 +9,7 @@ use crate::{
     app::{Launch, State, UiAction, View, dispatch},
 };
 use ranki_model::Settings;
+use ranki_model::config::apply_ui_settings;
 use std::sync::{Arc, Mutex};
 
 #[test]
@@ -116,12 +117,6 @@ fn every_window_change_is_saved_once_and_restored() -> Result<(), String> {
     assert_eq!(snapshot.theme, ThemeChoice::Light);
     assert_eq!(snapshot.reduce_motion, Some(true));
     assert!(!snapshot.sync.auto);
-    assert_eq!(snapshot.ui_state.theme, Some(ThemeChoice::Light));
-    assert_eq!(
-        snapshot.ui_state.motion,
-        Some(ranki_model::MotionChoice::Reduce)
-    );
-    assert_eq!(snapshot.ui_state.sync_auto, Some(false));
     assert_eq!(snapshot.ui_state.deck_query, "deck needle");
     assert_eq!(snapshot.ui_state.browse_query, "card needle");
     assert_eq!(snapshot.ui_state.browse_selected, Some(deck));
@@ -138,7 +133,10 @@ fn every_window_change_is_saved_once_and_restored() -> Result<(), String> {
 
     let (dir, store, _, _) = create_collection(0)?;
     let mut config = ranki_model::Config::default();
-    snapshot.ui_state.apply_to_config(&mut config);
+    assert!(apply_ui_settings(&mut config, &snapshot));
+    config.sync.enabled = snapshot.sync.enabled;
+    config.sync.auto_sync = snapshot.sync.auto;
+    config.sync.username.clone_from(&snapshot.sync.username);
     let mut options =
         ranki_model::Settings::resolve(&config, snapshot.paths.clone());
     options.ui_state = snapshot.ui_state.clone();

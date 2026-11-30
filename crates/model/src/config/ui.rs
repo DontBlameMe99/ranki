@@ -11,7 +11,6 @@ use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
-use super::Config;
 use super::invalid;
 use crate::Id;
 
@@ -25,43 +24,6 @@ pub enum ThemeChoice {
     Light,
     #[default]
     System,
-}
-
-/// The user's animation preference, stored as an overlay in `ui-state.toml`.
-///
-/// `System` is explicit here: `None` in `Settings::reduce_motion` means the
-/// desktop preference, and an absent overlay key means the config file wins.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum MotionChoice {
-    Reduce,
-    Full,
-    #[default]
-    System,
-}
-
-impl MotionChoice {
-    /// Converts the resolved setting into the saved choice.
-    #[must_use]
-    pub const fn from_setting(setting: Option<bool>) -> Self {
-        match setting {
-            Some(true) => Self::Reduce,
-            Some(false) => Self::Full,
-            None => Self::System,
-        }
-    }
-
-    /// Converts the saved choice back into the resolved setting.
-    #[must_use]
-    pub const fn setting(self) -> Option<bool> {
-        match self {
-            Self::Reduce => Some(true),
-            Self::Full => Some(false),
-            Self::System => None,
-        }
-    }
 }
 
 /// Markup language used for math spans typed into note fields.
@@ -93,18 +55,19 @@ pub enum UiView {
     Statistics,
 }
 
-/// Window layout stored by the GUI in its own state file.
+/// Durable window state stored by the GUI in `ui-state.json` under the cache
+/// directory: the last screen, the layout, the filters, and the Add Card draft.
 ///
-/// This is deliberately separate from `config.toml`, which may be managed by
-/// Home Manager. Every field is optional in serialized form so older files and
-/// hand-written files keep working.
+/// Settings never live here. The theme, the motion preference and auto sync are
+/// configuration, they belong in `config.toml`, and keeping a copy here would
+/// mean two files disagreeing about the same value. Every field is optional in
+/// serialized form so older files and hand-written files keep working. Unknown
+/// keys, such as the theme an older build wrote, are ignored.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiState {
     pub view: UiView,
     pub previous_view: UiView,
-    /// `None` lets the configured theme win.
-    pub theme: Option<ThemeChoice>,
     /// Clamped to the rail's range when the window opens.
     pub nav_width: Option<f32>,
     /// Deck id, rather than a row index, so reordering cannot change the pick.
@@ -113,10 +76,6 @@ pub struct UiState {
     pub deck_query: String,
     pub browse_query: String,
     pub review_all_decks: bool,
-    /// `None` lets the configured motion preference win.
-    pub motion: Option<MotionChoice>,
-    /// `None` lets the configured auto-sync flag win.
-    pub sync_auto: Option<bool>,
     pub nav_expanded_width: Option<f32>,
     pub browse_expanded: Vec<String>,
     pub browse_selected: Option<Id>,
@@ -135,22 +94,6 @@ pub struct AddCardUi {
     pub deck_filter: String,
     pub tag_chips: Vec<String>,
     pub color_hex: String,
-}
-
-impl UiState {
-    /// Applies saved window choices before CLI flags and config values resolve.
-    /// Fields absent from an older state file leave the config untouched.
-    pub const fn apply_to_config(&self, config: &mut Config) {
-        if let Some(theme) = self.theme {
-            config.ui.theme = theme;
-        }
-        if let Some(motion) = self.motion {
-            config.ui.reduce_motion = motion.setting();
-        }
-        if let Some(auto) = self.sync_auto {
-            config.sync.auto_sync = auto;
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -294,30 +237,26 @@ mod tests {
 
     #[test]
     fn ui_state_round_trips() {
-        let state: UiState = toml::from_str(
-            "view = 'browse'\nprevious_view = 'settings'\n\
-             theme = 'light'\nnav_width = 140.0\nselected_deck = 42\n\
-             expanded_decks = ['Topic', 'Other']\ndeck_query = 'foo'\n\
-             browse_query = 'bar'\nreview_all_decks = true\n\
-             motion = 'reduce'\nsync_auto = false\n\
-             nav_expanded_width = 220.0\n\
-             browse_expanded = ['Deck']\nbrowse_selected = 9\n\
-             [add_card]\ndeck = 3\nmodel_index = 1\nfields = ['front']\n\
-             tags = 'tag'\ndeck_filter = 'deck'\n\
-             tag_chips = ['chip']\ncolor_hex = '#fff'\n",
+        let state: UiState = serde_json::from_str(
+            r##"{"view":"browse","previous_view":"settings",
+                "nav_width":140.0,"selected_deck":42,
+                "expanded_decks":["Topic","Other"],"deck_query":"foo",
+                "browse_query":"bar","review_all_decks":true,
+                "nav_expanded_width":220.0,"browse_expanded":["Deck"],
+                "browse_selected":9,
+                "add_card":{"deck":3,"model_index":1,"fields":["front"],
+                "tags":"tag","deck_filter":"deck","tag_chips":["chip"],
+                "color_hex":"#fff"}}"##,
         )
         .expect("ui state");
         assert_eq!(state.view, UiView::Browse);
         assert_eq!(state.previous_view, UiView::Settings);
-        assert_eq!(state.theme, Some(ThemeChoice::Light));
         assert_eq!(state.nav_width, Some(140.0));
         assert_eq!(state.selected_deck, Some(42));
         assert_eq!(state.expanded_decks, ["Topic", "Other"]);
         assert_eq!(state.deck_query, "foo");
         assert_eq!(state.browse_query, "bar");
         assert!(state.review_all_decks);
-        assert_eq!(state.motion, Some(super::MotionChoice::Reduce));
-        assert_eq!(state.sync_auto, Some(false));
         assert_eq!(state.nav_expanded_width, Some(220.0));
         assert_eq!(state.browse_expanded, ["Deck"]);
         assert_eq!(state.browse_selected, Some(9));
@@ -328,41 +267,57 @@ mod tests {
         assert_eq!(state.add_card.deck_filter, "deck");
         assert_eq!(state.add_card.tag_chips, ["chip"]);
         assert_eq!(state.add_card.color_hex, "#fff");
-        let text = toml::to_string(&state).expect("serialize ui state");
+        let text = serde_json::to_string(&state).expect("serialize ui state");
         assert_eq!(
-            toml::from_str::<UiState>(&text).expect("parse ui state"),
+            serde_json::from_str::<UiState>(&text).expect("parse ui state"),
             state
         );
     }
 
     #[test]
     fn ui_state_defaults_when_older_or_invalid() {
+        assert_eq!(
+            serde_json::from_str::<UiState>(r#"{"view":"browse"}"#)
+                .expect("older ui state"),
+            UiState {
+                view: UiView::Browse,
+                ..UiState::default()
+            }
+        );
         let state: UiState =
-            toml::from_str("view = 'nope'\nnav_width = 'wide'\n")
+            serde_json::from_str(r#"{"view":"nope","nav_width":"wide"}"#)
                 .unwrap_or_default();
         assert_eq!(state, UiState::default());
     }
 
     #[test]
-    fn saved_ui_choices_overlay_the_declarative_config() {
-        let saved = UiState {
-            theme: Some(ThemeChoice::Light),
-            motion: Some(super::MotionChoice::Reduce),
-            sync_auto: Some(false),
-            ..UiState::default()
-        };
-        let mut config = parse(
-            "[ui]\ntheme = 'dark'\nreduce_motion = false\n\
-             [sync]\nauto_sync = true\n",
+    fn saved_state_ignores_keys_that_are_settings() {
+        // Older builds wrote the theme, motion and auto sync into the state
+        // file. Those are configuration, so an old file still loads, and the
+        // settings it names are dropped rather than reapplied on top of
+        // `config.toml`.
+        let state: UiState = serde_json::from_str(
+            r#"{"view":"browse","theme":"light","motion":"reduce",
+                "sync_auto":false,"nav_width":260.0}"#,
+        )
+        .expect("older ui state");
+        assert_eq!(
+            state,
+            UiState {
+                view: UiView::Browse,
+                nav_width: Some(260.0),
+                ..UiState::default()
+            }
         );
-        saved.apply_to_config(&mut config);
-        assert_eq!(config.ui.theme, ThemeChoice::Light);
-        assert_eq!(config.ui.reduce_motion, Some(true));
-        assert!(!config.sync.auto_sync);
 
-        let before = config.clone();
-        UiState::default().apply_to_config(&mut config);
-        assert_eq!(config, before);
+        let written = serde_json::to_value(&state).expect("serialize ui state");
+        let keys = written.as_object().expect("ui state object");
+        for setting in ["theme", "motion", "sync_auto"] {
+            assert!(
+                !keys.contains_key(setting),
+                "{setting} is a setting and must not be written to the state file"
+            );
+        }
     }
 
     #[test]

@@ -31,6 +31,7 @@ use tempfile::TempDir;
 struct Isolated {
     data: PathBuf,
     config: PathBuf,
+    cache: PathBuf,
 }
 
 impl Isolated {
@@ -38,9 +39,15 @@ impl Isolated {
         let root = dir.path().join(name);
         let data = root.join("xdg/data");
         let config = root.join("xdg/config");
+        let cache = root.join("xdg/cache");
         fs::create_dir_all(&data).unwrap();
         fs::create_dir_all(config.join("ranki")).unwrap();
-        Self { data, config }
+        fs::create_dir_all(cache.join("ranki")).unwrap();
+        Self {
+            data,
+            config,
+            cache,
+        }
     }
 
     fn collection(&self) -> PathBuf {
@@ -60,8 +67,10 @@ impl Isolated {
         command
             .env("XDG_DATA_HOME", &self.data)
             .env("XDG_CONFIG_HOME", &self.config)
+            .env("XDG_CACHE_HOME", &self.cache)
             .env_remove("RANKI_DATA_DIR")
             .env_remove("RANKI_CONFIG_DIR")
+            .env_remove("RANKI_CACHE_DIR")
             .env_remove("RANKI_COLLECTION")
             .env_remove("RANKI_DEV_NOW_SECS")
             .env_remove("RANKI_SYNC_HKEY")
@@ -169,6 +178,7 @@ fn explicit_data_and_config_dirs_work_without_home() {
         .env_remove("HOME")
         .env_remove("XDG_DATA_HOME")
         .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_CACHE_HOME")
         .env("RANKI_DATA_DIR", &data)
         .env("RANKI_CONFIG_DIR", &config)
         .args(["check"])

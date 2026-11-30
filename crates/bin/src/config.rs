@@ -60,26 +60,92 @@ pub fn apply_study_settings(config: &mut Config, settings: &Settings) -> bool {
 }
 
 #[cfg(feature = "desktop")]
-/// Reads the GUI's layout state from `ui-state.toml` beside the config file.
+/// Reads the GUI's layout state from `ui-state.json` in the cache directory.
 pub fn load_ui_state() -> UiState {
-    config_file_path()
-        .map_or_else(UiState::default, |path| read_ui_state(&path))
+    cache_dir().map_or_else(UiState::default, |dir| read_ui_state(&dir))
 }
 
 #[cfg(feature = "desktop")]
 /// Writes GUI layout state without touching the declarative config file.
+///
+/// A cache directory that cannot be resolved skips the write rather than
+/// failing: the window keeps running and starts from default state next time,
+/// and a save that only touches `config.toml` still reports success.
+///
+/// # Errors
+/// Returns an error when the state file cannot be written.
 pub fn save_ui_state(state: &UiState) -> io::Result<()> {
-    write_ui_state(&config_file_path_or_err()?, state)
+    let Some(dir) = cache_dir() else {
+        return Ok(());
+    };
+    write_ui_state(&dir, state)
 }
 
 #[cfg(feature = "desktop")]
-fn write_ui_state(config: &Path, state: &UiState) -> io::Result<()> {
-    write_toml(&ui_state_path(config), state)
+fn read_ui_state(dir: &Path) -> UiState {
+    let path = ui_state_path(dir);
+    match fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
+            eprintln!(
+                "ranki: ui state: cannot read {}: {error}",
+                path.display()
+            );
+            UiState::default()
+        }),
+        Err(error) if error.kind() == ErrorKind::NotFound => UiState::default(),
+        Err(error) => {
+            eprintln!(
+                "ranki: ui state: cannot read {}: {error}",
+                path.display()
+            );
+            UiState::default()
+        }
+    }
 }
 
 #[cfg(feature = "desktop")]
-fn ui_state_path(config: &Path) -> PathBuf {
-    config.with_file_name("ui-state.toml")
+fn write_ui_state(dir: &Path, state: &UiState) -> io::Result<()> {
+    let mut text =
+        serde_json::to_string_pretty(state).map_err(io::Error::other)?;
+    text.push('\n');
+    fs::create_dir_all(dir)?;
+    fs::write(ui_state_path(dir), text)
+}
+
+#[cfg(feature = "desktop")]
+fn ui_state_path(dir: &Path) -> PathBuf {
+    dir.join("ui-state.json")
+}
+
+/// Resolves the cache directory from an explicit value or desktop defaults.
+#[cfg(feature = "desktop")]
+#[must_use]
+fn cache_dir_path(
+    cache_dir: Option<&OsStr>,
+    xdg_cache: Option<&OsStr>,
+    home: Option<&OsStr>,
+) -> Option<PathBuf> {
+    cache_dir
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            xdg_cache
+                .filter(|value| !value.is_empty())
+                .map(|dir| PathBuf::from(dir).join("ranki"))
+        })
+        .or_else(|| {
+            home.filter(|value| !value.is_empty())
+                .map(|dir| PathBuf::from(dir).join(".cache/ranki"))
+        })
+}
+
+#[cfg(feature = "desktop")]
+fn cache_dir() -> Option<PathBuf> {
+    cache_dir_path(
+        env::var_os("RANKI_CACHE_DIR").as_deref(),
+        env::var_os("XDG_CACHE_HOME").as_deref(),
+        env::var_os("HOME").as_deref(),
+    )
 }
 
 /// Reads a file that may be absent, reporting only real I/O failures.
@@ -166,18 +232,6 @@ fn read_config(path: &Path) -> Config {
     read_text(path, "config").map_or_else(Config::default, |text| parse(&text))
 }
 
-#[cfg(feature = "desktop")]
-fn read_ui_state(config: &Path) -> UiState {
-    let path = ui_state_path(config);
-    let Some(text) = read_text(&path, "ui state") else {
-        return UiState::default();
-    };
-    toml::from_str(&text).unwrap_or_else(|error| {
-        eprintln!("ranki: ui state: cannot read {}: {error}", path.display());
-        UiState::default()
-    })
-}
-
 /// Resolves CLI sync flags over the config file.
 #[must_use]
 pub fn resolve_settings(
@@ -227,6 +281,8 @@ mod tests {
 
     #[cfg(feature = "desktop")]
     use super::apply_study_settings;
+    #[cfg(feature = "desktop")]
+    use super::cache_dir_path;
     use super::{
         Config, DataPaths, Settings, config_path, data_dir_path,
         resolve_settings,
@@ -264,12 +320,42 @@ mod tests {
 
     #[cfg(feature = "desktop")]
     #[test]
-    fn ui_state_lives_beside_config_and_survives_reload() {
+    fn cache_dir_prefers_an_explicit_directory() {
+        let path = cache_dir_path(
+            Some(OsStr::new("/app-cache")),
+            Some(OsStr::new("/tmp/xdg-cache")),
+            Some(OsStr::new("/home/user")),
+        );
+        assert_eq!(path.as_deref(), Some(Path::new("/app-cache")));
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn cache_dir_prefers_xdg_cache_home() {
+        let path = cache_dir_path(
+            None,
+            Some(OsStr::new("/tmp/xdg-cache")),
+            Some(OsStr::new("/home/user")),
+        );
+        assert_eq!(path.as_deref(), Some(Path::new("/tmp/xdg-cache/ranki")));
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn cache_dir_falls_back_to_home() {
+        let path = cache_dir_path(None, None, Some(OsStr::new("/home/user")));
+        assert_eq!(path.as_deref(), Some(Path::new("/home/user/.cache/ranki")));
+        assert_eq!(cache_dir_path(None, None, None), None);
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn ui_state_is_json_in_the_cache_dir_and_survives_reload() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let config = dir.path().join("ranki/config.toml");
+        let cache_dir = dir.path().join("cache/ranki");
         assert_eq!(
-            super::ui_state_path(&config),
-            dir.path().join("ranki/ui-state.toml")
+            super::ui_state_path(&cache_dir),
+            cache_dir.join("ui-state.json")
         );
         let state = UiState {
             view: ranki_model::UiView::Browse,
@@ -277,11 +363,14 @@ mod tests {
             expanded_decks: vec![String::from("Topic")],
             ..UiState::default()
         };
-        super::write_ui_state(&config, &state).expect("write ui state");
-        assert_eq!(super::read_ui_state(&config), state);
-        fs::write(super::ui_state_path(&config), "view = 'nope'")
+        super::write_ui_state(&cache_dir, &state).expect("write ui state");
+        assert_eq!(super::read_ui_state(&cache_dir), state);
+        let text = fs::read_to_string(super::ui_state_path(&cache_dir))
+            .expect("read ui state");
+        assert!(text.starts_with('{'), "{text}");
+        fs::write(super::ui_state_path(&cache_dir), "{\"view\":\"nope\"}")
             .expect("write invalid ui state");
-        assert_eq!(super::read_ui_state(&config), UiState::default());
+        assert_eq!(super::read_ui_state(&cache_dir), UiState::default());
     }
 
     #[test]
@@ -424,16 +513,10 @@ mod tests {
         assert_eq!(config.study, settings.study);
         assert!(!apply_study_settings(&mut config, &settings));
     }
-    #[cfg(feature = "desktop")]
     #[test]
-    fn cli_flags_win_over_saved_ui_choices() {
-        let saved = UiState {
-            sync_auto: Some(true),
-            ..UiState::default()
-        };
+    fn cli_flags_win_over_configured_auto_sync() {
         let mut config = Config::default();
-        saved.apply_to_config(&mut config);
-        assert!(config.sync.auto_sync);
+        config.sync.auto_sync = true;
 
         let cli = cli(&["ranki", "--no-sync-auto"]);
         let settings = resolve_settings(&cli, &config, DataPaths::default());

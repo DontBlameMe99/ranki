@@ -25,8 +25,6 @@ use crate::sync;
 
 pub fn run(cli: Cli) -> CliResult<()> {
     let mut config = config::load();
-    #[cfg(feature = "desktop")]
-    config::load_ui_state().apply_to_config(&mut config);
     let mut transport = sync::lazy_http_transport(&config);
     let data_dir = cli
         .data_dir

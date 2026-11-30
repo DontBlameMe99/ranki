@@ -14,7 +14,8 @@ mkdir -p .tmp
 dir="$(mktemp -d -p "$PWD/.tmp" ranki-visual.XXXXXX)"
 data="$dir/data"
 config="$dir/config"
-mkdir -p "$config/ranki" "$data/ranki/collection.media"
+cache="$dir/cache"
+mkdir -p "$config/ranki" "$cache/ranki" "$data/ranki/collection.media"
 cat > "$config/ranki/config.toml" <<'EOF'
 [ui]
 theme = "dark"
@@ -25,7 +26,8 @@ nix develop --command cargo build -p ranki >/dev/null
 bin="$PWD/target/debug/ranki"
 
 seed() {
-  env XDG_CONFIG_HOME="$config" XDG_DATA_HOME="$data" "$bin" --no-sync "$@"
+  env XDG_CONFIG_HOME="$config" XDG_DATA_HOME="$data" XDG_CACHE_HOME="$cache" \
+    RANKI_CACHE_DIR="$cache/ranki" "$bin" --no-sync "$@"
 }
 
 seed deck-create 'rbbk::spanish' >/dev/null
@@ -42,6 +44,7 @@ snap() {
   local size="$2"
   local scene="$3"
   env XDG_CONFIG_HOME="$config" XDG_DATA_HOME="$data" \
+    XDG_CACHE_HOME="$cache" RANKI_CACHE_DIR="$cache/ranki" \
     "$bin" gui -- --snap "$dir/$name.png" --size "$size" --scale 1 \
     --theme dark --settle --scene "$scene" >"$dir/$name.log" 2>&1
 }
