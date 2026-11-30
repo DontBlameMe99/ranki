@@ -4088,7 +4088,7 @@ fn unclosed_typst_math_blocks_the_save() -> Result<(), String> {
         f.rt.state
             .add
             .errors
-            .get("field:0")
+            .get("math:0")
             .ok_or("no error for the invalid field")?;
     assert!(error.contains("math"), "unexpected error: {error}");
     Ok(())
@@ -4242,7 +4242,7 @@ fn a_mode_change_clears_a_stale_math_error() -> Result<(), String> {
     click_key(&mut f.rt, "add-field-0")?;
     text(&mut f.rt, "$x^2");
     assert!(
-        f.rt.state.add.errors.contains_key("field:0"),
+        f.rt.state.add.errors.contains_key("math:0"),
         "an unclosed span reports a field error"
     );
 
@@ -4250,7 +4250,7 @@ fn a_mode_change_clears_a_stale_math_error() -> Result<(), String> {
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
     f.rt.frame(STEP);
     assert!(
-        !f.rt.state.add.errors.contains_key("field:0"),
+        !f.rt.state.add.errors.contains_key("math:0"),
         "the field is valid again and must not keep the old error"
     );
     Ok(())

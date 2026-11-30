@@ -258,7 +258,8 @@ pub(super) fn field_box(
 ) -> El {
     let add = &state.add;
     let invalid = add.errors.contains_key("fields")
-        || add.errors.contains_key(&format!("field:{index}"));
+        || add.errors.contains_key(&format!("field:{index}"))
+        || add.errors.contains_key(&format!("math:{index}"));
     let focused = add.fields.get(index).is_some_and(|field| field.focused);
     let model = state.models.get(add.model_index);
     let cloze = model.is_some_and(NoteModel::is_cloze);
@@ -340,7 +341,11 @@ pub(super) fn field_box(
         box_el = box_el.child(toolbar(state, colors, index));
     }
     box_el = box_el.child(editor_el);
-    if let Some(error) = add.errors.get(&format!("field:{index}")) {
+    let field_error = add
+        .errors
+        .get(&format!("field:{index}"))
+        .or_else(|| add.errors.get(&format!("math:{index}")));
+    if let Some(error) = field_error {
         box_el = box_el.child(validation(error, colors).px(16.0).pb(6.0));
     }
     box_el = box_el.child(
@@ -864,7 +869,9 @@ pub(super) fn preview_panel(state: &AppState, colors: Palette) -> El {
             .add
             .errors
             .iter()
-            .find(|(key, _)| key.starts_with("field:"))
+            .find(|(key, _)| {
+                key.starts_with("field:") || key.starts_with("math:")
+            })
             .map(|(_, message)| message.clone());
         let (message, color) = blocked.map_or_else(
             || (String::from("Preview appears as you type"), colors.subtext),

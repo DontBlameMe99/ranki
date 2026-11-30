@@ -290,17 +290,17 @@ pub(super) fn update_preview(state: &mut AppState) {
             Ok(converted) => converted,
             Err(errors) => {
                 state.add.preview = None;
-                state.add.errors.retain(|key, _| !key.starts_with("field:"));
+                state.add.errors.retain(|key, _| !key.starts_with("math:"));
                 for error in errors {
-                    state.add.errors.insert(
-                        format!("field:{}", error.field),
-                        error.message,
-                    );
+                    state
+                        .add
+                        .errors
+                        .insert(format!("math:{}", error.field), error.message);
                 }
                 return;
             }
         };
-    state.add.errors.retain(|key, _| !key.starts_with("field:"));
+    state.add.errors.retain(|key, _| !key.starts_with("math:"));
     if stored_fields.iter().all(|value| value.trim().is_empty()) {
         state.add.preview = None;
         return;
@@ -415,10 +415,10 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
             Ok(converted) => converted,
             Err(errors) => {
                 for error in errors {
-                    state.add.errors.insert(
-                        format!("field:{}", error.field),
-                        error.message,
-                    );
+                    state
+                        .add
+                        .errors
+                        .insert(format!("math:{}", error.field), error.message);
                 }
                 return;
             }
