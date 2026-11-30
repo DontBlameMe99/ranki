@@ -30,8 +30,35 @@ pub(super) fn balanced_progress_width(width: f32) -> f32 {
     theme::PROGRESS_WIDTH.min(width - 480.0).max(80.0)
 }
 
+/// The panel's padding shrinks on short stages so the card text gets the room.
+fn stage_padding(stage_height: f32) -> f32 {
+    if stage_height < 200.0 {
+        16.0
+    } else {
+        theme::STAGE_PADDING
+    }
+}
+
 fn stage_content_height(stage_height: f32) -> f32 {
-    (stage_height - 2.0 * theme::STAGE_PADDING - 56.0).max(0.0)
+    (stage_height - 2.0 * stage_padding(stage_height) - 56.0).max(0.0)
+}
+
+/// The stage yields to short viewports; the scroll area holds the overflow.
+///
+/// Roomier windows keep the extra breathing room the desktop layout had
+/// before; short ones spend it on the card instead of the empty margins.
+fn fitted_stage_height(viewport_height: f32, width: f32) -> f32 {
+    let reserve = if viewport_height >= 700.0 {
+        48.0 + 18.0 + theme::SPACE_GUTTER
+    } else {
+        theme::SPACE_GUTTER + theme::SPACE_SECTION
+    };
+    (viewport_height
+        - theme::TOPBAR_HEIGHT
+        - theme::FOOTER_HEIGHT
+        - rating_control_height(width)
+        - reserve)
+        .clamp(0.0, theme::STAGE_HEIGHT)
 }
 
 fn reading_label(state: &AppState) -> Option<String> {
@@ -83,15 +110,7 @@ impl State {
             .layout("root")
             .and_then(|rect| rect.get(3).copied())
             .unwrap_or(800.0);
-        let control_height = rating_control_height(parent_width);
-        let stage_height = (viewport_height
-            - theme::TOPBAR_HEIGHT
-            - theme::FOOTER_HEIGHT
-            - control_height
-            - 48.0
-            - 18.0
-            - theme::SPACE_GUTTER)
-            .clamp(220.0, theme::STAGE_HEIGHT);
+        let stage_height = fitted_stage_height(viewport_height, parent_width);
 
         let body = if review.current.is_none()
             && review.answered == 0
@@ -115,8 +134,10 @@ impl State {
                 review.phase == Phase::Answer,
             );
             let question = review.question.as_ref().map(|rendered| {
-                let sized =
-                    rendered.clone().with_size(question_size * CARD_TEXT_SCALE);
+                let sized = rendered.clone().with_size(
+                    (question_size * CARD_TEXT_SCALE)
+                        .max(card_view::MIN_STAGE_TEXT_SIZE),
+                );
                 col()
                     .max_w(text_width)
                     .color(colors.text)
@@ -149,7 +170,8 @@ impl State {
             if review.phase == Phase::Answer {
                 let answer = review.answer.as_ref().map(|rendered| {
                     let sized = rendered.clone().with_size(
-                        answer_size.unwrap_or(32.0) * CARD_TEXT_SCALE,
+                        (answer_size.unwrap_or(32.0) * CARD_TEXT_SCALE)
+                            .max(card_view::MIN_STAGE_TEXT_SIZE),
                     );
                     col()
                         .max_w(text_width)
@@ -203,7 +225,7 @@ impl State {
                 .key(format!("review-stage-{card_id}-{}", review.animation_seq))
                 .w(card_width)
                 .h(stage_height)
-                .padding(theme::SPACE_GUTTER)
+                .padding(stage_padding(stage_height))
                 .radius(theme::STAGE_RADIUS)
                 .clip_rounded(theme::STAGE_RADIUS)
                 .fill(colors.surface0)
@@ -231,5 +253,31 @@ impl State {
             .child(widgets::topbar(state, parent_width))
             .child(body.pt(theme::SPACE_GUTTER))
             .child(widgets::footer(state))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_viewports_fit_the_review_column() {
+        for (width, height) in [(320.0, 480.0), (844.0, 390.0), (320.0, 568.0)]
+        {
+            let stage = fitted_stage_height(height, width);
+            let used = theme::TOPBAR_HEIGHT
+                + theme::FOOTER_HEIGHT
+                + theme::SPACE_GUTTER
+                + theme::SPACE_SECTION
+                + rating_control_height(width)
+                + stage;
+            assert!(stage > 0.0, "{width}x{height} leaves no stage");
+            assert!(used <= height, "{width}x{height} uses {used}pt");
+        }
+    }
+
+    #[test]
+    fn desktop_stage_height_is_unchanged() {
+        assert_eq!(fitted_stage_height(800.0, 1280.0), 490.0);
     }
 }

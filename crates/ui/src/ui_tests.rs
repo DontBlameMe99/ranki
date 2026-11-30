@@ -33,6 +33,7 @@ type Rt = Runtime<State>;
 
 /// Enough time between key presses to clear the review grade debounce.
 const STEP: f64 = 0.2;
+const HEATMAP_DAYS: usize = 168;
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -2007,6 +2008,135 @@ fn browse_header_stacks_and_table_fills_mobile_width() -> Result<(), String> {
 }
 
 #[test]
+fn browse_phone_rows_fit_inside_the_table() -> Result<(), String> {
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (320.0, 568.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+
+    let table = by_key(&rt, "browse-table");
+    let menu = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            element
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("browse-menu-"))
+        })
+        .ok_or("no card action button is mounted")?;
+    let id = menu
+        .key
+        .as_deref()
+        .and_then(|key| key.strip_prefix("browse-menu-"))
+        .ok_or("card action button has no card id")?;
+    let question = by_key(&rt, &format!("browse-question-{id}"));
+
+    assert!(
+        question.rect[2] >= 0.4 * table.rect[2] - EPS,
+        "card name gets only {} of {} pt: {}",
+        question.rect[2],
+        table.rect[2],
+        0.4 * table.rect[2]
+    );
+    assert!(
+        menu.rect[0] >= table.rect[0] - EPS,
+        "card action starts left of the table: {}",
+        menu.rect[0]
+    );
+    assert!(
+        menu.rect[0] + menu.rect[2] <= table.rect[0] + table.rect[2] + EPS,
+        "card action overflows the table: {}",
+        menu.rect[0] + menu.rect[2]
+    );
+    assert!(
+        rt.find("browse-cards-header").is_none(),
+        "phone layout still shows the CARDS column"
+    );
+    for element in rt.elements() {
+        let Some(key) = element.key.as_deref() else {
+            continue;
+        };
+        if !key.starts_with("browse-") {
+            continue;
+        }
+        assert!(
+            element.rect[0] + element.rect[2] <= 320.0 + EPS,
+            "{key} extends past the viewport: {}",
+            element.rect[0] + element.rect[2]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn browse_phone_keeps_the_preview_on_screen_at_568() -> Result<(), String> {
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (320.0, 568.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+
+    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let preview = by_key(&rt, &format!("browse-detail-{selected}"));
+    assert!(
+        preview.rect[1] + preview.rect[3] <= 568.0 - 56.0,
+        "the preview is below the phone nav at 320x568: {}",
+        preview.rect[1] + preview.rect[3]
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_preview_keeps_a_usable_height_on_short_phones() -> Result<(), String>
+{
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (320.0, 480.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+
+    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let preview = by_key(&rt, &format!("browse-detail-{selected}"));
+    assert!(
+        preview.rect[3] >= 160.0 - EPS,
+        "phone preview collapses to {} pt",
+        preview.rect[3]
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_short_phone_wheel_over_table_scrolls_the_page() -> Result<(), String>
+{
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (320.0, 480.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+
+    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let preview_key = format!("browse-detail-{selected}");
+    let table = by_key(&rt, "browse-table");
+    let before = by_key(&rt, &preview_key).rect[1];
+    let x = table.rect[0] + table.rect[2] * 0.5;
+    let y = table.rect[1] + 20.0;
+
+    rt.wheel(x, y, -400.0);
+    for _ in 0..10 {
+        rt.frame(STEP);
+    }
+
+    let after = by_key(&rt, &preview_key).rect[1];
+    assert!(
+        after < before - 40.0,
+        "wheel over the table left the preview at {after} (was {before})"
+    );
+    Ok(())
+}
+
+#[test]
 fn browse_uses_the_saved_nav_width() -> Result<(), String> {
     let f = seed(2, no_save())?;
     let mut state = f.rt.state;
@@ -3244,10 +3374,16 @@ fn statistics_keys_are_unique() -> Result<(), String> {
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the phone heatmap test checks geometry, alignment, and scrolling"
+)]
 #[test]
-fn statistics_phone_layout_scrolls_the_heatmap_and_hides_weekdays()
+fn statistics_phone_layout_keeps_weekdays_fixed_while_heatmap_scrolls()
 -> Result<(), String> {
-    let f = statistics_fixture_at(1, (390.0, 844.0))?;
+    let mut f = statistics_fixture_at(1, (390.0, 844.0))?;
+    f.rt.settle_all();
+    f.rt.frame(0.0);
     for key in [
         "stats-card-activity",
         "stats-card-forecast",
@@ -3257,8 +3393,14 @@ fn statistics_phone_layout_scrolls_the_heatmap_and_hides_weekdays()
         assert_close(card.rect[0], 16.0, &format!("{key} x"));
         assert_close(card.rect[2], 358.0, &format!("{key} width"));
     }
+    let card = stats_element(&f.rt, "stats-card-activity");
+    let expected_scroller = card.rect[2] - 2.0 * 29.0 - 25.56 - 6.0;
     let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
-    assert_close(viewport.rect[2], 300.0, "heatmap viewport width");
+    assert_close(
+        viewport.rect[2],
+        expected_scroller,
+        "heatmap scroller width",
+    );
     assert!(viewport.scroll_axes[0], "heatmap scrolls horizontally");
     let grid = stats_element(&f.rt, "statistics-heatmap-grid");
     assert_close(grid.rect[2], 810.0, "heatmap grid width");
@@ -3266,6 +3408,53 @@ fn statistics_phone_layout_scrolls_the_heatmap_and_hides_weekdays()
         grid.rect[2] > viewport.rect[2] + STAT_TOLERANCE,
         "heatmap grid is wider than its viewport"
     );
+    assert_close(
+        grid.rect[0] + grid.rect[2],
+        viewport.rect[0] + viewport.rect[2],
+        "heatmap grid reaches the right edge",
+    );
+    let today = stats_element(
+        &f.rt,
+        &format!("statistics-heatmap-{}", HEATMAP_DAYS - 1),
+    );
+    assert!(
+        today.rect[0] >= viewport.rect[0] - STAT_TOLERANCE
+            && today.rect[0] + today.rect[2]
+                <= viewport.rect[0] + viewport.rect[2] + STAT_TOLERANCE,
+        "today's cell is inside the scroller"
+    );
+    assert!(
+        today.rect[0] > viewport.rect[0],
+        "today's cell sits to the right of the scroller's left edge"
+    );
+    let sunday =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.text.as_deref() == Some("Sun"))
+            .expect("weekday label")
+            .rect[0];
+    f.rt.update(|_, tx| {
+        tx.scroll_to_instant("stats-heatmap-scroll", 300.0, 0.0);
+    });
+    f.rt.frame(0.8);
+    let scrolled_grid = stats_element(&f.rt, "statistics-heatmap-grid");
+    assert!(
+        scrolled_grid.rect[0] > grid.rect[0] + STAT_TOLERANCE,
+        "scrolling left moves the grid right"
+    );
+    f.rt.frame(0.8);
+    assert_close(
+        stats_element(&f.rt, "statistics-heatmap-grid").rect[0],
+        scrolled_grid.rect[0],
+        "a user scroll is not snapped back",
+    );
+    let scrolled_sunday =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.text.as_deref() == Some("Sun"))
+            .expect("weekday label after scroll")
+            .rect[0];
+    assert_eq!(scrolled_sunday, sunday, "weekday labels keep a fixed x");
     for index in 0..168 {
         let cell = stats_element(&f.rt, &format!("statistics-heatmap-{index}"));
         assert_close(cell.rect[2], 28.0, &format!("cell {index} width"));
@@ -3282,6 +3471,83 @@ fn statistics_phone_layout_scrolls_the_heatmap_and_hides_weekdays()
             "compact forecast omits the {day} label"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn statistics_desktop_heatmap_does_not_align_or_mark_aligned()
+-> Result<(), String> {
+    let mut f = statistics_fixture_at(1, (1280.0, 800.0))?;
+    f.rt.settle_all();
+    f.rt.frame(0.0);
+    let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
+    let grid = stats_element(&f.rt, "statistics-heatmap-grid");
+    assert_close(
+        grid.rect[0],
+        viewport.rect[0],
+        "desktop heatmap keeps its start",
+    );
+    assert_close(grid.rect[2], 810.0, "desktop heatmap grid width");
+    assert!(f.rt.state.statistics.heatmap_aligned_width <= 0.0);
+
+    Ok(())
+}
+
+#[test]
+fn statistics_resizing_back_to_phone_aligns_again() -> Result<(), String> {
+    let mut f = statistics_fixture_at(1, (390.0, 844.0))?;
+    f.rt.settle_all();
+    f.rt.frame(0.0);
+    let today = |rt: &Rt| {
+        stats_element(rt, &format!("statistics-heatmap-{}", HEATMAP_DAYS - 1))
+    };
+    let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
+    assert!(
+        today(&f.rt).rect[0] >= viewport.rect[0],
+        "phone shows today"
+    );
+
+    let state = f.rt.state;
+    f.rt = runtime_at_size(state, (1280.0, 800.0));
+    f.rt.settle_all();
+    f.rt.frame(0.0);
+    let state = f.rt.state;
+    f.rt = runtime_at_size(state, (390.0, 844.0));
+    f.rt.settle_all();
+    f.rt.frame(0.0);
+    let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
+    assert!(
+        today(&f.rt).rect[0] >= viewport.rect[0],
+        "narrowing again brings today back"
+    );
+    Ok(())
+}
+
+#[test]
+fn statistics_reopening_aligns_to_today_again() -> Result<(), String> {
+    let mut f = statistics_fixture_at(1, (390.0, 844.0))?;
+    f.rt.settle_all();
+    f.rt.frame(0.0);
+    let today = |rt: &Rt| {
+        stats_element(rt, &format!("statistics-heatmap-{}", HEATMAP_DAYS - 1))
+    };
+    let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
+    assert!(today(&f.rt).rect[0] >= viewport.rect[0], "first mount");
+
+    f.rt.update(|state, tx| {
+        dispatch(state, UiAction::OpenDecks, tx);
+    });
+    f.rt.frame(0.1);
+    f.rt.update(|state, tx| {
+        dispatch(state, UiAction::OpenStatistics, tx);
+    });
+    f.rt.settle_all();
+    f.rt.frame(0.0);
+    let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
+    assert!(
+        today(&f.rt).rect[0] >= viewport.rect[0],
+        "reopening statistics shows today again"
+    );
     Ok(())
 }
 
@@ -3901,6 +4167,55 @@ fn wheel_outside_screen_content_scrolls_the_page() -> Result<(), String> {
     Ok(())
 }
 
+fn answer_fixture_at(
+    count: usize,
+    viewport: (f32, f32),
+) -> Result<Fixture, String> {
+    let mut f = seed(count, no_save())?;
+    let state = f.rt.state;
+    f.rt = runtime_at_size(state, viewport);
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    assert_eq!(f.rt.state.review.phase, Phase::Answer);
+    Ok(f)
+}
+
+#[test]
+fn compact_rating_cells_center_names_without_keycaps() -> Result<(), String> {
+    let f = answer_fixture_at(1, (320.0, 568.0))?;
+    let ratings = [
+        (Rating::Again, "Again"),
+        (Rating::Hard, "Hard"),
+        (Rating::Good, "Good"),
+        (Rating::Easy, "Easy"),
+    ];
+    for (rating, name) in ratings {
+        let cell =
+            stats_element(&f.rt, &format!("review-rating-{}", rating.code()));
+        let descendants = stats_descendants(&f.rt, &cell);
+        let labels: Vec<ElementInfo> = descendants
+            .iter()
+            .filter(|element| element.text.as_deref() == Some(name))
+            .cloned()
+            .collect();
+        assert_eq!(labels.len(), 1, "{name} has one name label");
+        let label = &labels[0];
+        let label_center = label.rect[0] + label.rect[2] / 2.0;
+        let cell_center = cell.rect[0] + cell.rect[2] / 2.0;
+        assert_close(label_center, cell_center, &format!("{name} name center"));
+
+        let key =
+            display_answer_key(f.rt.state.options.study.answer_key(rating));
+        assert!(
+            !descendants
+                .iter()
+                .any(|element| element.text.as_deref() == Some(key.as_str())),
+            "compact {name} has no {key} keycap"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn long_review_card_keeps_bottom_padding_when_scrolled() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
@@ -4148,6 +4463,24 @@ fn the_math_toolbar_follows_the_syntax_setting() -> Result<(), String> {
             field_text(&f.rt, "Front").as_deref(),
             Some(delimiters),
             "the math button inserts the delimiters for {syntax:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn desktop_rating_cells_keep_their_keycaps() -> Result<(), String> {
+    let f = answer_fixture_at(1, (1280.0, 800.0))?;
+    for rating in [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy] {
+        let cell =
+            stats_element(&f.rt, &format!("review-rating-{}", rating.code()));
+        let key =
+            display_answer_key(f.rt.state.options.study.answer_key(rating));
+        assert!(
+            stats_descendants(&f.rt, &cell)
+                .iter()
+                .any(|element| element.text.as_deref() == Some(key.as_str())),
+            "desktop {rating:?} keeps its {key} keycap"
         );
     }
     Ok(())

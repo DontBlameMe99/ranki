@@ -135,18 +135,13 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             dispatch(state, UiAction::EndSession, tx);
         });
-    let sized_end = if topbar_compact {
-        end_button.w(120.0)
-    } else {
-        end_button.w_fit()
-    };
 
     row()
         .h(theme::TOPBAR_HEIGHT)
         .w_full()
         .px(theme::PAGE_X)
         .items_center()
-        .child(col().grow(1.0).min_w(0.0).child(sized_end))
+        .child(col().grow(1.0).min_w(0.0).child(end_button.w_fit()))
         .child(
             col()
                 .items_center()
@@ -476,12 +471,14 @@ pub(super) fn rating_row(
                                 .font(theme::text_style(16.0, 600.0))
                                 .color(label),
                         )
-                        .child(components::keycap_tinted(
-                            hue,
-                            display_answer_key(
-                                state.options.study.answer_key(rating),
-                            ),
-                        )),
+                        .children((!compact).then(|| {
+                            components::keycap_tinted(
+                                hue,
+                                display_answer_key(
+                                    state.options.study.answer_key(rating),
+                                ),
+                            )
+                        })),
                 )
                 .on_press_tx(move |app: &mut AppState, tx: &mut Tx| {
                     dispatch(app, UiAction::Grade(rating), tx);

@@ -80,7 +80,13 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     let kit = state.kit();
     let width = (state.width - 32.0).clamp(0.0, 480.0);
     let viewport = cx.layout("root").map_or(state.height, |rect| rect[3]);
-    let height = (viewport - 32.0).clamp(0.0, 752.0);
+    let mobile = theme::is_mobile_width(state.width);
+    let reserved = if mobile {
+        theme::MOBILE_NAV_HEIGHT
+    } else {
+        0.0
+    };
+    let height = (viewport - 32.0 - reserved).clamp(0.0, 752.0);
     let title = format!("Options: {}", state.deck_options.name);
 
     let mut panel = col()
@@ -121,7 +127,10 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
                 .color(colors.red),
         );
     }
-    panel = panel.child(footer(style));
+    if mobile {
+        panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
+    }
+    panel = panel.child(footer(style, width < 420.0));
 
     let backdrop = components::modal_scrim("deck-options-backdrop", colors);
     Some(components::modal_layer(
@@ -228,42 +237,53 @@ fn fsrs_fields(kit: &kit::Kit, ui: &State) -> El {
         ))
 }
 
-fn footer(style: Style) -> El {
-    row()
-        .w_full()
-        .flex_wrap()
-        .justify_end()
-        .gap(theme::SPACE_RELATED)
-        .child(
-            components::dialog_button(
-                style,
-                ButtonTone::Neutral,
-                "deck-options-copy",
-                "Copy preset for this deck",
-                None,
+fn footer(style: Style, narrow: bool) -> El {
+    let copy = components::dialog_button(
+        style,
+        ButtonTone::Neutral,
+        "deck-options-copy",
+        "Copy preset for this deck",
+        None,
+    )
+    .on_press_tx(|app: &mut AppState, _tx: &mut Tx| copy_preset(app));
+    let cancel = components::dialog_button(
+        style,
+        ButtonTone::Neutral,
+        "deck-options-cancel",
+        "Cancel",
+        None,
+    )
+    .on_press_tx(|app: &mut AppState, _tx: &mut Tx| close(app));
+    let save = components::dialog_button(
+        style,
+        ButtonTone::Primary,
+        "deck-options-save",
+        "Save",
+        None,
+    )
+    .on_press_tx(|app: &mut AppState, _tx: &mut Tx| save(app));
+    if narrow {
+        col()
+            .w_full()
+            .gap(theme::SPACE_RELATED)
+            .child(row().justify_end().child(copy))
+            .child(
+                row()
+                    .justify_end()
+                    .gap(theme::SPACE_RELATED)
+                    .child(cancel)
+                    .child(save),
             )
-            .on_press_tx(|app: &mut AppState, _tx: &mut Tx| copy_preset(app)),
-        )
-        .child(
-            components::dialog_button(
-                style,
-                ButtonTone::Neutral,
-                "deck-options-cancel",
-                "Cancel",
-                None,
-            )
-            .on_press_tx(|app: &mut AppState, _tx: &mut Tx| close(app)),
-        )
-        .child(
-            components::dialog_button(
-                style,
-                ButtonTone::Primary,
-                "deck-options-save",
-                "Save",
-                None,
-            )
-            .on_press_tx(|app: &mut AppState, _tx: &mut Tx| save(app)),
-        )
+    } else {
+        row()
+            .w_full()
+            .flex_wrap()
+            .justify_end()
+            .gap(theme::SPACE_RELATED)
+            .child(copy)
+            .child(cancel)
+            .child(save)
+    }
 }
 
 #[expect(
@@ -436,9 +456,10 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use ranki_model::{NewNote, StockModelKind, Store};
+    use rune::{Env, Runtime};
 
     use super::{copy_preset, open, save};
-    use crate::app::{Launch, State};
+    use crate::app::{Launch, State, view as app_view};
 
     fn seeded() -> (tempfile::TempDir, State, ranki_model::Id) {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -542,5 +563,33 @@ mod tests {
             state.deck_options.error.as_deref(),
             Some("Desired retention must be between 0.7 and 0.99")
         );
+    }
+
+    #[test]
+    fn dialog_fits_above_the_mobile_nav_with_a_two_row_footer() {
+        let (_dir, mut state, deck) = seeded();
+        open(&mut state, deck);
+        state.width = 320.0;
+        state.height = 568.0;
+        let mut rt =
+            Runtime::new(state, app_view, (320.0, 568.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.0);
+        rt.frame(0.0);
+        let by_key = |key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .expect("element")
+        };
+        let modal = by_key("deck-options-modal");
+        let nav = by_key("mobile-nav");
+        let copy = by_key("deck-options-copy");
+        let cancel = by_key("deck-options-cancel");
+        let save = by_key("deck-options-save");
+        assert!(modal.rect[1] + modal.rect[3] <= nav.rect[1]);
+        assert!(copy.rect[1] + copy.rect[3] <= cancel.rect[1]);
+        assert_eq!(cancel.rect[1], save.rect[1]);
+        assert!(save.rect[0] + save.rect[2] <= modal.rect[0] + modal.rect[2]);
     }
 }

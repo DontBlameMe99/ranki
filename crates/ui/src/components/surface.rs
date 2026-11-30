@@ -39,23 +39,23 @@ pub fn card_header(
     title: impl Into<String>,
     trailing: Option<El>,
 ) -> El {
-    let header = row()
-        .min_h(64.0)
-        .gap(12.0)
-        .items_center()
+    let has_trailing = trailing.is_some();
+    let mut header = row().min_h(64.0).gap(12.0).items_center();
+    if has_trailing {
+        header = header.w_full().min_w(0.0);
+    }
+    let mut heading = text(title)
+        .role("heading")
+        .level(2)
+        .font(TEXT_SECTION)
+        .color(colors.text);
+    if has_trailing {
+        heading = heading.w(0.0).grow(1.0).min_w(0.0).wrap();
+    }
+    header = header
         .child(super::icon(icon, 22.0, colors.mauve))
-        .child(
-            text(title)
-                .role("heading")
-                .level(2)
-                .font(TEXT_SECTION)
-                .color(colors.text),
-        );
-    header.children(
-        trailing
-            .into_iter()
-            .flat_map(|control| [el().grow(1.0), control]),
-    )
+        .child(heading);
+    header.children(trailing)
 }
 
 /// Shared shell for a popup anchored at `x, y`. Callers keep their own
@@ -108,4 +108,78 @@ pub fn modal_layer(key: impl Into<String>, scrim: El, panel: El) -> El {
         .center()
         .child(scrim)
         .child(panel)
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Cx, El, Env, Runtime, col, el};
+
+    use crate::{icons, theme};
+
+    use super::card_header;
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "Rune view functions take the state by reference"
+    )]
+    fn header(_: &(), _cx: &mut Cx<()>) -> El {
+        col().key("card").w(288.0).padding(29.0).child(card_header(
+            theme::mocha(),
+            &icons::REFRESH_CW,
+            "AnkiWeb sync",
+            Some(
+                el().key("sign-out")
+                    .w(93.0)
+                    .h(44.0)
+                    .child(rune::text("Sign out")),
+            ),
+        ))
+    }
+
+    fn by_key(rt: &Runtime<()>, key: &str) -> rune::ElementInfo {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .expect("element")
+    }
+
+    #[test]
+    fn trailing_control_stays_inside_the_card_at_320() {
+        let mut rt =
+            Runtime::new((), header, (320.0, 568.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+
+        let card = by_key(&rt, "card");
+        let control = by_key(&rt, "sign-out");
+        let title = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.role == "heading")
+            .expect("title");
+        assert!(
+            control.rect[0] + control.rect[2]
+                <= card.rect[0] + card.rect[2] - 29.0,
+            "the control stays inside the card: {}",
+            control.rect[0] + control.rect[2]
+        );
+        assert!(title.rect[0] + title.rect[2] <= control.rect[0]);
+        assert!(!title.truncate, "the title wraps instead of clipping");
+        assert!(
+            title.rect[3] > 22.0,
+            "the title wraps to two lines in a 230 pt header: {}",
+            title.rect[3]
+        );
+        assert!(
+            title.rect[3] <= 64.0,
+            "the wrapped title stays inside the 64 pt header: {}",
+            title.rect[3]
+        );
+        assert!(
+            (title.rect[1] + title.rect[3] * 0.5
+                - (control.rect[1] + control.rect[3] * 0.5))
+                .abs()
+                <= 4.0,
+            "title and control share one header row"
+        );
+    }
 }

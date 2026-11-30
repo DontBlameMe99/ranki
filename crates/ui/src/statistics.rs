@@ -467,6 +467,9 @@ pub struct State {
     pub generation: u64,
     /// Whether a background snapshot is still in flight.
     pub pending: bool,
+    /// Scroller width the heatmap was last aligned to the current week at.
+    /// 0 means it still owes an alignment for the next measured width.
+    pub heatmap_aligned_width: f32,
     result: PendingResult,
 }
 
@@ -596,22 +599,52 @@ impl State {
             );
         }
         let inner = width - 2.0 * CARD_PADDING_X;
-        let beside = inner - HEATMAP_SIDE_GAP - KPI_MIN_WIDTH;
-        let viewport = if beside >= 280.0 {
-            beside.min(HEATMAP_VIEWPORT_MAX)
-        } else {
-            inner.min(HEATMAP_VIEWPORT_MAX)
-        };
+        // The whole 24-week grid is the primary content: give it every point
+        // it needs (today sits in the last week) and let the KPI wrap below
+        // when it no longer fits beside it.
+        let viewport = inner.min(HEATMAP_VIEWPORT_MAX);
+        let scroller = (viewport - HEATMAP_LABEL_WIDTH - HEATMAP_GAP).max(0.0);
         row()
             .w(viewport)
             .min_w(0.0)
-            .key("stats-heatmap-scroll")
-            .gap(10.0)
             .items_start()
+            .gap(HEATMAP_GAP)
             .pb(4.0)
-            .scroll_x()
             .child(weekdays)
-            .child(col().child(months).child(grid))
+            .child(
+                col()
+                    .key("stats-heatmap-scroll")
+                    .w(scroller)
+                    .min_w(0.0)
+                    .scroll_x()
+                    .scroll_edge_fade(8.0)
+                    .on_layout_tx(|s, [_, _, scroller_width, _], tx| {
+                        Self::align_heatmap(s, scroller_width, tx);
+                    })
+                    .child(
+                        col().w(HEATMAP_GRID_WIDTH).child(months).child(grid),
+                    ),
+            )
+    }
+
+    fn align_heatmap(state: &mut AppState, scroller_width: f32, tx: &mut Tx) {
+        if scroller_width >= HEATMAP_GRID_WIDTH {
+            // The whole grid fits, so the next narrow layout owes a fresh
+            // alignment instead of trusting the width aligned before.
+            state.statistics.heatmap_aligned_width = 0.0;
+            return;
+        }
+        if scroller_width <= 1.0
+            || (state.statistics.heatmap_aligned_width - scroller_width).abs()
+                <= 0.5
+        {
+            return;
+        }
+        state.statistics.heatmap_aligned_width = scroller_width;
+        tx.scroll_into_view(format!(
+            "statistics-heatmap-{}",
+            HEATMAP_DAYS.saturating_sub(1)
+        ));
     }
 
     #[expect(
@@ -801,7 +834,7 @@ impl State {
             "Forecast",
             Some(subtitle),
             Some(if width - 2.0 * CARD_PADDING_X < FORECAST_HEADER_FIT {
-                legend
+                legend.w_full().min_w(0.0)
             } else {
                 legend.mt(4.5)
             }),

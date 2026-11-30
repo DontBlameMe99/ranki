@@ -26,14 +26,14 @@ use self::{
         ensure_card_loaded, load_visible_rows, plain_text, sort_browse_cards,
     },
     metrics::{
-        FIELD_PAD_X, FIELD_PAD_Y, GRID_GAP, HEADER_GAP, PAGE_GAP,
-        PAGE_MAX_WIDTH, PAGE_PAD_BOTTOM_DESKTOP, PAGE_PAD_BOTTOM_MOBILE,
-        PAGE_PAD_TOP_DESKTOP, PAGE_PAD_TOP_MOBILE, PAGE_PAD_X_DESKTOP,
-        PAGE_PAD_X_MOBILE, PANEL_RADIUS, PREVIEW_GAP, PREVIEW_KV_GAP,
-        PREVIEW_PAD, PREVIEW_STICKY_TOP, PREVIEW_WIDTH, ROW_MIN_HEIGHT,
-        SEARCH_HEIGHT, SEARCH_ICON_X, SEARCH_RADIUS, SEARCH_TEXT_X,
-        SEARCH_WIDTH, TABLE_MIN_HEIGHT, TITLE_SIZE, TITLE_TRACKING, columns,
-        is_wide,
+        FIELD_PAD_X, FIELD_PAD_Y, GRID_GAP, HEADER_GAP,
+        MOBILE_PREVIEW_MIN_HEIGHT, PAGE_GAP, PAGE_MAX_WIDTH,
+        PAGE_PAD_BOTTOM_DESKTOP, PAGE_PAD_BOTTOM_MOBILE, PAGE_PAD_TOP_DESKTOP,
+        PAGE_PAD_TOP_MOBILE, PAGE_PAD_X_DESKTOP, PAGE_PAD_X_MOBILE,
+        PANEL_RADIUS, PREVIEW_GAP, PREVIEW_KV_GAP, PREVIEW_PAD,
+        PREVIEW_STICKY_TOP, PREVIEW_WIDTH, ROW_MIN_HEIGHT, SEARCH_HEIGHT,
+        SEARCH_ICON_X, SEARCH_RADIUS, SEARCH_TEXT_X, SEARCH_WIDTH,
+        TABLE_MIN_HEIGHT, TITLE_SIZE, TITLE_TRACKING, columns, is_wide,
     },
     table::{card_row, empty_state, group_row, header_row},
 };
@@ -421,11 +421,26 @@ impl State {
         } else {
             35.0 + HEADER_GAP + SEARCH_HEIGHT
         };
-        let table_columns = if wide {
-            columns(state.width)
+        let table_columns = columns(wide);
+        let available_height = if wide {
+            state.height
+                - PAGE_PAD_TOP_DESKTOP
+                - PAGE_PAD_BOTTOM_DESKTOP
+                - header_height
+                - PAGE_GAP
         } else {
-            columns(0.0)
+            state.height
+                - PAGE_PAD_TOP_MOBILE
+                - PAGE_PAD_BOTTOM_MOBILE
+                - theme::MOBILE_NAV_HEIGHT
+                - header_height
+                - PAGE_GAP
+                - GRID_GAP
+                - TABLE_MIN_HEIGHT
         };
+        let page_scroll = !wide
+            && available_height + PAGE_PAD_BOTTOM_MOBILE
+                < MOBILE_PREVIEW_MIN_HEIGHT;
         let title = Self::title(colors);
         let search = self.search_field(state, appearance, content_width);
         let header = if header_inline {
@@ -439,8 +454,8 @@ impl State {
         } else {
             col().w_full().gap(HEADER_GAP).child(title).child(search)
         };
-        let table = self.table(state, &kit, table_columns);
-        let detail = self.detail(state, wide, header_height);
+        let table = self.table(state, &kit, table_columns, page_scroll);
+        let detail = self.detail(state, wide, available_height);
         let body = if wide {
             row()
                 .w_full()
@@ -457,6 +472,7 @@ impl State {
                 .grow(1.0)
                 .min_h(0.0)
                 .min_w(0.0)
+                .scroll(ScrollSpec::default())
                 .gap(GRID_GAP)
                 .child(table)
                 .child(detail)
@@ -564,22 +580,25 @@ impl State {
         state: &AppState,
         kit: &kit::Kit,
         columns: (f32, f32, f32),
+        page_scroll: bool,
     ) -> El {
         let style = Style::new(state.colors(), state.theme());
         let colors = style.colors;
         let mut table = col()
             .key("browse-table")
             .w_full()
-            .grow(1.0)
-            .h_full()
             .min_h(TABLE_MIN_HEIGHT)
             .min_w(0.0)
             .radius(theme::PANEL_RADIUS)
             .fill(colors.base)
             .border(1.0, colors.surface0)
-            .clip_rounded(theme::PANEL_RADIUS)
-            .scroll(ScrollSpec::default())
-            .child(header_row(columns, colors));
+            .clip_rounded(theme::PANEL_RADIUS);
+        if !page_scroll {
+            table = table.grow(1.0).h_full().scroll(ScrollSpec::default());
+        }
+        if !self.hits.is_empty() {
+            table = table.child(header_row(columns, colors, !page_scroll));
+        }
         let line_columns = columns;
         let exit_offsets = collapse_offsets(state);
         let rows = col()
@@ -649,7 +668,11 @@ impl State {
         if self.hits.is_empty() {
             table.push_child(empty_state(state, style, self.error.as_deref()));
         }
-        table.scroll_bar_styled(kit::ScrollBarStyle::from_kit(kit))
+        if page_scroll {
+            table
+        } else {
+            table.scroll_bar_styled(kit::ScrollBarStyle::from_kit(kit))
+        }
     }
 
     #[expect(
@@ -658,10 +681,16 @@ impl State {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the preview needs the measured header height"
+        reason = "the preview needs state, width and the measured height"
     )]
-    fn detail(&self, state: &AppState, wide: bool, header_height: f32) -> El {
+    fn detail(
+        &self,
+        state: &AppState,
+        wide: bool,
+        available_height: f32,
+    ) -> El {
         let colors = state.colors();
+        let min_height = if wide { 0.0 } else { MOBILE_PREVIEW_MIN_HEIGHT };
         let kit = state.kit();
         let detail_key = self
             .selected
@@ -675,29 +704,18 @@ impl State {
             .radius(PANEL_RADIUS)
             .fill(colors.base)
             .border(1.0, colors.surface0);
-        let available_height = if wide {
-            state.height
-                - PAGE_PAD_TOP_DESKTOP
-                - PAGE_PAD_BOTTOM_DESKTOP
-                - header_height
-                - PAGE_GAP
-        } else {
-            state.height
-                - PAGE_PAD_TOP_MOBILE
-                - PAGE_PAD_BOTTOM_MOBILE
-                - theme::MOBILE_NAV_HEIGHT
-                - header_height
-                - PAGE_GAP
-                - GRID_GAP
-                - TABLE_MIN_HEIGHT
-        };
-        detail = detail
-            .max_h(available_height.max(0.0))
-            .scroll(ScrollSpec::default());
+        let page_scroll = !wide
+            && available_height + PAGE_PAD_BOTTOM_MOBILE
+                < MOBILE_PREVIEW_MIN_HEIGHT;
+        if !page_scroll {
+            detail = detail
+                .max_h(available_height.max(min_height))
+                .scroll(ScrollSpec::default());
+        }
         if wide {
             detail = detail.sticky_top(PREVIEW_STICKY_TOP);
         } else {
-            detail = detail.w_full();
+            detail = detail.w_full().min_h(MOBILE_PREVIEW_MIN_HEIGHT);
         }
         let Some(id) = self.selected else {
             detail.push_child(
