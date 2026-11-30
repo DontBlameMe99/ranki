@@ -58,7 +58,7 @@ impl State {
         } else {
             content_width.min(s::PAGE_MAX_WIDTH)
         };
-        let tabs = note_tabs(&state.models);
+        let tabs = note_tabs(&state.models, add.edit.map(|_| add.model_index));
         let title = add
             .edit
             .and_then(|_| {
