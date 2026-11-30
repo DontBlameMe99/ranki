@@ -355,7 +355,9 @@ pub(super) fn card_row(
         .cursor(rune::Cursor::Pointer)
         .role("button")
         .label(format!("Select card {question}"))
-        .on_press_tx(move |state: &mut AppState, _tx| select_card(state, id))
+        .on_press_tx(move |state: &mut AppState, tx| {
+            select_card(state, id, tx);
+        })
         .on_secondary_press(move |state: &mut AppState, press, _tx| {
             open_card_menu(state, id, press);
         })

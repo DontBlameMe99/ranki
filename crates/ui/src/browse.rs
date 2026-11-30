@@ -7,6 +7,7 @@ mod detail;
 mod icons;
 mod metrics;
 mod query;
+mod selection;
 mod table;
 mod view;
 
@@ -24,10 +25,12 @@ use self::{
     query::{dispatch_query, poll, refresh_browse},
 };
 
-pub use self::actions::{handle, remove_card};
+pub use self::actions::{handle, remove_cards};
 
 #[cfg(test)]
 pub use self::query::queue_result;
+
+pub use self::selection::Selection;
 
 /// Delay between a search edit and running the query, in seconds.
 const DEBOUNCE: f64 = 0.120;
@@ -54,6 +57,8 @@ struct CardMenu {
     id: Id,
     note_id: Id,
     front: String,
+    /// The cards a removal from this menu deletes.
+    ids: Vec<Id>,
     at: PointerPress,
 }
 
@@ -65,7 +70,7 @@ pub struct State {
     pub rows: HashMap<Id, BrowserRow>,
     pub expanded: HashSet<String>,
     pub last_query: Option<String>,
-    pub selected: Option<Id>,
+    pub selected: Selection,
     pub error: Option<String>,
     /// Bumped whenever a new query or a reload starts, so old results are dropped.
     pub generation: u64,
@@ -127,7 +132,7 @@ impl State {
         selected: Option<Id>,
     ) {
         self.expanded = expanded.iter().cloned().collect();
-        self.selected = selected;
+        self.selected = Selection::from_saved(selected);
     }
 
     pub fn mark_stale(&mut self) {

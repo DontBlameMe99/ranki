@@ -45,24 +45,30 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
         return;
     };
     let (title, detail, accept, tone) = match confirmation {
-        Confirmation::RemoveCard { front, .. } => (
-            "Remove card?",
+        Confirmation::RemoveCards { ids, front } if ids.len() == 1 => (
+            String::from("Remove card?"),
             format!("{front} will be deleted with its review history."),
-            "Remove card",
+            String::from("Remove card"),
+            ButtonTone::Danger,
+        ),
+        Confirmation::RemoveCards { ids, .. } => (
+            format!("Remove {} cards?", ids.len()),
+            String::from("They will be deleted with their review history."),
+            format!("Remove {} cards", ids.len()),
             ButtonTone::Danger,
         ),
         Confirmation::RemoveDeck { name, .. } => (
-            "Remove deck?",
+            String::from("Remove deck?"),
             format!("{name} and every card below it will be deleted."),
-            "Remove deck",
+            String::from("Remove deck"),
             ButtonTone::Danger,
         ),
         Confirmation::Reload => (
-            "Reload collection?",
+            String::from("Reload collection?"),
             String::from(
                 "This ends the current review session and loads the latest collection.",
             ),
-            "Reload",
+            String::from("Reload"),
             ButtonTone::Primary,
         ),
     };
@@ -297,8 +303,8 @@ pub fn confirm(state: &mut AppState, tx: &mut Tx) {
         Confirmation::RemoveDeck { id, .. } => {
             decks::remove_deck(state, id, tx);
         }
-        Confirmation::RemoveCard { id, .. } => {
-            browse::remove_card(state, id, tx);
+        Confirmation::RemoveCards { ids, .. } => {
+            browse::remove_cards(state, &ids, tx);
         }
         Confirmation::Reload => state.reload_collection(),
     }

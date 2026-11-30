@@ -42,6 +42,6 @@ pub enum UiAction {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirmation {
     RemoveDeck { id: Id, name: String },
-    RemoveCard { id: Id, front: String },
+    RemoveCards { ids: Vec<Id>, front: String },
     Reload,
 }

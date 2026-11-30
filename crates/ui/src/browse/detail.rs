@@ -32,6 +32,7 @@ impl super::State {
         let kit = state.kit();
         let detail_key = self
             .selected
+            .primary()
             .map_or_else(String::new, |id| format!("-{id}"));
         let mut detail = col()
             .key(format!("browse-detail{detail_key}"))
@@ -55,7 +56,7 @@ impl super::State {
         } else {
             detail = detail.w_full().min_h(MOBILE_PREVIEW_MIN_HEIGHT);
         }
-        let Some(id) = self.selected else {
+        let Some(id) = self.selected.primary() else {
             detail.push_child(
                 col().grow(1.0).center().child(
                     text("Select a card to preview it")
