@@ -3,8 +3,8 @@
 
 use super::{
     EPS, Fixture, Rt, STEP, assert_close, assert_near, by_key, click_key,
-    counting_seed, expand_browse_decks, no_save, press, row_count, runtime_at,
-    seed, text, text_in,
+    counting_seed, descendants, expand_browse_decks, no_save, press, row_count,
+    runtime_at, seed, text, text_in,
 };
 use crate::{
     app::{self, Confirmation, UiAction, View, dispatch},
@@ -700,8 +700,103 @@ fn browse_question_keeps_the_full_text() -> Result<(), String> {
 
     let element = by_key(&f.rt, &format!("browse-question-{card_id}"));
     assert_eq!(element.text.as_deref(), Some(question.as_str()));
+    let due = by_key(&f.rt, &format!("browse-due-{card_id}"));
+    let laid_out = element.text_size.ok_or("the row text has no drawn size")?;
+    let slot = due.rect[0] - element.rect[0];
+    assert!(
+        laid_out[0] <= slot + EPS,
+        "an unbroken word is drawn {} pt wide in a {slot} pt row",
+        laid_out[0]
+    );
     let preview = by_key(&f.rt, "browse-preview-front");
     assert!(preview.wrap, "long preview text wraps");
+    Ok(())
+}
+
+#[test]
+fn browse_names_and_draws_image_occlusion_cards() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::ImageOcclusion)
+            .map_err(|error| error.to_string())?
+            .id;
+    let cards =
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id,
+                deck_id: f.deck,
+                fields: vec![
+                    String::from(
+                        "{{c1::image-occlusion:rect:left=0.1:top=0.1:width=0.3:height=0.2}}",
+                    ),
+                    String::from(r#"<img src="cat.png">"#),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                ],
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    let card_id = *cards.first().ok_or("new note has no card")?;
+    f.rt.state.reload_collection();
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    f.rt.update(|state, _| state.browse.selected = Some(card_id));
+    f.rt.frame(STEP);
+
+    let row = by_key(&f.rt, &format!("browse-question-{card_id}"));
+    assert_eq!(
+        row.text.as_deref(),
+        Some("cat.png (Occlusion)"),
+        "the row names the picture and marks the occlusion"
+    );
+    let due = by_key(&f.rt, &format!("browse-due-{card_id}"));
+    assert!(
+        row.rect[0] + row.rect[2] <= due.rect[0] + EPS,
+        "row text runs into the DUE column: {} > {}",
+        row.rect[0] + row.rect[2],
+        due.rect[0]
+    );
+    for element in f.rt.elements() {
+        if let Some(value) = element.text {
+            assert!(
+                !value.contains("image-occlusion:"),
+                "browse still shows raw occlusion markers: {value}"
+            );
+        }
+    }
+
+    let panel = by_key(&f.rt, &format!("browse-detail-{card_id}"));
+    let masks = by_key(&f.rt, "browse-preview-occlusion-0");
+    let picture = by_key(&f.rt, "browse-preview-occlusion-1");
+    for (label, rect) in [("masks", masks.rect), ("picture", picture.rect)] {
+        assert!(rect[2] > 0.0 && rect[3] > 0.0, "{label} drew nothing");
+        assert!(
+            rect[0] + rect[2] <= panel.rect[0] + panel.rect[2] + EPS,
+            "{label} runs past the preview panel"
+        );
+    }
+
+    assert!(
+        descendants(&f.rt, "browse-preview-occlusion-0")
+            .iter()
+            .any(|mask| { mask.fill.a > 0.5 && mask.fill.r > mask.fill.b }),
+        "the occlusion field hides its mask behind a solid fill"
+    );
+    assert!(
+        descendants(&f.rt, "browse-preview-occlusion-1")
+            .iter()
+            .any(|mask| {
+                mask.border_color.is_some_and(|border| border.r > border.b)
+                    && mask.fill.a < 0.5
+            }),
+        "the picture field outlines every mask"
+    );
     Ok(())
 }
 

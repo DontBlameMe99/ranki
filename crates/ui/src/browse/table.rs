@@ -283,11 +283,16 @@ fn question_element(
 ) -> El {
     let mut content = row_data.question.clone();
     let mut spans = Vec::new();
-    if let Some(source) = &row_data.source {
+    let marks = row_data
+        .occlusion
+        .then_some("Occlusion")
+        .into_iter()
+        .chain(row_data.source.as_deref());
+    for label in marks {
         content.push(' ');
         let start = content.len();
         content.push('(');
-        content.push_str(source);
+        content.push_str(label);
         content.push(')');
         spans.push(Span::new(start, content.len()).color(colors.subtext));
     }
@@ -296,7 +301,7 @@ fn question_element(
         .font(TextStyle::new(14.0, 400.0).lh(QUESTION_LINE_HEIGHT))
         .color(colors.text)
         .py(8.0)
-        .wrap()
+        .wrap_anywhere()
         .grow(1.0)
         .min_w(24.0)
 }

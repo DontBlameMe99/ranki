@@ -118,7 +118,11 @@ fn parse_points(text: &str, width: f32, height: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
-pub(super) fn occlusion_media(
+/// The occlusion image with its masks, fitted inside `max_width` and `height`.
+///
+/// The question side fills the hidden shapes, the answer side outlines every
+/// shape instead.
+pub fn occlusion_media(
     state: &AppState,
     rendered: &Rendered,
     image: &MediaRef,
