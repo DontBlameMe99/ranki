@@ -148,18 +148,13 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             dispatch(state, UiAction::EndSession, tx);
         });
-    let sized_end = if topbar_compact {
-        end_button.w(120.0)
-    } else {
-        end_button.w_fit()
-    };
 
     row()
         .h(theme::TOPBAR_HEIGHT)
         .w_full()
         .px(theme::PAGE_X)
         .items_center()
-        .child(col().grow(1.0).min_w(0.0).child(sized_end))
+        .child(col().grow(1.0).min_w(0.0).child(end_button.w_fit()))
         .child(progress_header(state, progress_width))
         .child(
             col()

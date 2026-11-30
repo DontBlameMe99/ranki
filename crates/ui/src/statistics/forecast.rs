@@ -35,7 +35,7 @@ impl State {
             .unwrap_or_default();
         let text_size = if compact { 11.0 } else { 13.0 };
         let subtitle = format!(
-            "{} reviews · {} studied",
+            "{} reviews, {} studied",
             grouped(self.stats.total_reviews),
             duration_label(self.stats.total_millis)
         );
@@ -75,7 +75,7 @@ impl State {
             "Forecast",
             Some(subtitle),
             Some(if width - 2.0 * CARD_PADDING_X < FORECAST_HEADER_FIT {
-                legend
+                legend.w_full().min_w(0.0)
             } else {
                 legend.mt(4.5)
             }),

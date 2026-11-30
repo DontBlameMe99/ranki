@@ -4,12 +4,17 @@
 use crate::Collection;
 use crate::anki;
 use crate::answers::write_card;
+use crate::col::Graves;
+use crate::col::col_stamp;
 use crate::col::parse_conf;
 use crate::col::update_col;
+use crate::col::write_col_metadata;
+use crate::col::write_graves;
 use crate::conn::backend;
 use crate::conn::invalid;
 use crate::decks::deck_list_from;
 use crate::decks::deck_subtree_ids;
+use crate::decks::delete_cards;
 use crate::records;
 use crate::tags;
 use ranki_model::Card;
@@ -19,6 +24,7 @@ use ranki_model::Note;
 use ranki_model::StoreError;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
+use rusqlite::TransactionBehavior;
 use rusqlite::params;
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
@@ -138,6 +144,19 @@ pub fn delete_orphan_notes(
     Ok(deleted)
 }
 
+fn select_card_ids(
+    conn: &Connection,
+    note_id: Id,
+) -> Result<Vec<Id>, StoreError> {
+    let mut statement = conn
+        .prepare("SELECT id FROM cards WHERE nid = ?1 ORDER BY id")
+        .map_err(backend)?;
+    let rows = statement
+        .query_map([note_id], |row| row.get::<_, Id>(0))
+        .map_err(backend)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(backend)
+}
+
 /// Anki's `normalize_note_text` preference, enabled by default.
 pub fn normalize_note_text(conn: &Connection) -> Result<bool, StoreError> {
     if records::table_exists(conn, "config")? {
@@ -175,6 +194,51 @@ impl Collection {
             )
             .optional()
             .map_err(backend)
+    }
+
+    /// Removes a note, every card that belongs to it, and their review logs.
+    ///
+    /// One immediate transaction covers the selection, the cards, the note
+    /// row, the collection stamp, and the sync graves. A failure leaves the
+    /// note and all of its cards in place.
+    ///
+    /// # Errors
+    /// Returns an error when the collection cannot be read or written.
+    pub fn remove_note(&mut self, note_id: Id) -> Result<Vec<Id>, StoreError> {
+        // Take the write lock before selecting, so another writer cannot add
+        // a card between the selection and the delete.
+        let transaction = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(backend)?;
+        let card_ids = select_card_ids(&transaction, note_id)?;
+        delete_cards(&transaction, &card_ids)?;
+        let deleted_notes = delete_orphan_notes(&transaction, &[note_id])?;
+        let col = records::read_col(&transaction)?;
+        let stamp = col_stamp(&col)?;
+        write_col_metadata(&transaction, &stamp, None)?;
+        write_graves(
+            &transaction,
+            &stamp,
+            &Graves {
+                cards: card_ids.clone(),
+                notes: deleted_notes,
+                decks: Vec::new(),
+            },
+        )?;
+        transaction.commit().map_err(backend)?;
+        Ok(card_ids)
+    }
+
+    /// Returns the ids of a note's cards, ordered by id.
+    ///
+    /// # Errors
+    /// Returns an error when the database cannot be read.
+    pub fn card_ids_for_note(
+        &self,
+        note_id: Id,
+    ) -> Result<Vec<Id>, StoreError> {
+        select_card_ids(&self.conn, note_id)
     }
 
     /// Replaces a note's fields, tags, and note type.

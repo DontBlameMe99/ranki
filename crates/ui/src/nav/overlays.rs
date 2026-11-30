@@ -14,10 +14,10 @@ use crate::{
 };
 
 /// Dialogs and sheets owned by the shell.
-pub fn overlays(state: &AppState, _cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
+pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     divider_tooltip(state, layer);
     confirmation_dialog(state, layer);
-    help_dialog(state, layer);
+    help_dialog(state, cx, layer);
 }
 fn divider_tooltip(state: &AppState, layer: &mut Vec<El>) {
     let Some([x, y]) = state.nav.divider_tip else {
@@ -109,21 +109,33 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
         .build(&kit, layer);
 }
 
-fn help_dialog(state: &AppState, layer: &mut Vec<El>) {
+#[expect(
+    clippy::too_many_lines,
+    reason = "the help sheet owns its rows, buttons, and root height"
+)]
+fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     if !state.help_open {
         return;
     }
     let colors = state.colors();
     let kit = state.kit();
     let style = theme::Style::new(colors, state.theme());
+    let mobile = theme::is_mobile_width(state.width);
+    let reserved = if mobile {
+        theme::MOBILE_NAV_HEIGHT
+    } else {
+        0.0
+    };
+    let viewport = cx.layout("root").map_or(state.height, |rect| rect[3]);
+    let height = (viewport - 32.0 - reserved).clamp(0.0, 520.0);
     let rows = col()
         .key("help-rows")
         .grow(1.0)
         .min_h(0.0)
         .gap(theme::SPACE_GROUP)
         .scroll(ScrollSpec::default())
-        .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
-        .children(help_rows_el(help_rows(state), colors));
+        .children(help_rows_el(help_rows(state), colors))
+        .scroll_bar_styled(ScrollBarStyle::from_kit(&kit));
     let close = components::dialog_button(
         style,
         ButtonTone::Neutral,
@@ -148,12 +160,12 @@ fn help_dialog(state: &AppState, layer: &mut Vec<El>) {
     .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
         dispatch(app, UiAction::CancelDialog, tx);
     });
-    let panel = col()
+    let mut panel = col()
         .key("help-modal")
         .role("dialog")
         .label("Keyboard")
         .w((state.width - 32.0).clamp(0.0, 560.0))
-        .h(520.0)
+        .h(height)
         .gap(theme::SPACE_GROUP)
         .padding(theme::SPACE_SECTION)
         .radius(18.0)
@@ -174,6 +186,9 @@ fn help_dialog(state: &AppState, layer: &mut Vec<El>) {
         )
         .child(rows)
         .child(row().justify_end().child(close));
+    if mobile {
+        panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
+    }
 
     let scrim = components::modal_scrim("help-scrim", colors).on_press_tx(
         |app: &mut AppState, _tx: &mut Tx| {

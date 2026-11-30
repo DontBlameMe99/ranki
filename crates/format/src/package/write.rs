@@ -23,11 +23,14 @@ use crate::schema;
 use super::compression::encode_zstd;
 use super::media::MediaMappingBuilder;
 use super::media::read_media_bytes;
+use super::read::PACKAGE_KIND_APKG;
+use super::read::PACKAGE_KIND_COLPKG;
+use super::read::PackageKind;
 use super::version::PackageVersion;
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "database, media, destination, and package version are separate inputs"
+    reason = "the database, media, destination, version, and kind are inputs"
 )]
 #[expect(
     clippy::too_many_lines,
@@ -39,6 +42,7 @@ pub fn write_apkg_bytes_with_version(
     destination: &Path,
     version: PackageVersion,
     overwrite: bool,
+    kind: PackageKind,
 ) -> Result<(), FormatError> {
     schema::ensure_parent(destination)?;
     let parent = destination
@@ -61,6 +65,16 @@ pub fn write_apkg_bytes_with_version(
         &[0x08, version.meta_byte()],
         CompressionMethod::Stored,
     )?;
+    let kind_marker = match kind {
+        PackageKind::Apkg => PACKAGE_KIND_APKG,
+        PackageKind::Colpkg => PACKAGE_KIND_COLPKG,
+        PackageKind::Unknown => {
+            return Err(FormatError::new(
+                "cannot export an unknown package kind",
+            ));
+        }
+    };
+    write_entry(&mut writer, kind_marker, &[], CompressionMethod::Stored)?;
     let collection_bytes = if version.zstd() {
         encode_zstd(database)?
     } else {

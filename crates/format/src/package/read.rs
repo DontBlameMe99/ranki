@@ -2,13 +2,17 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::fs;
 use std::fs::File;
 use std::io::Read;
 use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
+use std::path::PathBuf;
 
 use tempfile::Builder;
-use tempfile::NamedTempFile;
+use tempfile::TempDir;
 use zip::ZipArchive;
 
 use crate::FormatError;
@@ -20,9 +24,83 @@ use super::compression::decode_versioned;
 use super::media::read_media_entries;
 use super::version::PackageVersion;
 
+pub(super) const PACKAGE_KIND_APKG: &str = ".ranki-apkg";
+pub(super) const PACKAGE_KIND_COLPKG: &str = ".ranki-colpkg";
+
+/// Package kind recorded in the ZIP by `ranki-format`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackageKind {
+    Apkg,
+    Colpkg,
+    /// A valid package without a Ranki kind marker.
+    Unknown,
+}
+
+/// Detect an Anki package's kind from its ZIP contents.
+///
+/// The kind markers are written by this crate. Anki packages and older
+/// Ranki packages have no marker and return [`PackageKind::Unknown`].
+///
+/// # Errors
+///
+/// Returns an error when the package is unreadable, unsupported, or carries
+/// conflicting kind markers.
+pub fn detect_package_kind(package: &Path) -> Result<PackageKind, FormatError> {
+    let file = File::open(package).map_err(io_error(format!(
+        "cannot open package {}",
+        package.display()
+    )))?;
+    let mut archive = ZipArchive::new(file).map_err(zip_error(format!(
+        "malformed package {}",
+        package.display()
+    )))?;
+    let names = entry_names(&archive)?;
+    let version = read_version(&mut archive, &names)?;
+    let collection_name = version.collection_name();
+    if !names.contains(collection_name) {
+        return Err(FormatError::new(format!(
+            "package is missing {collection_name}"
+        )));
+    }
+    kind_from_names(&names)
+}
+
+fn kind_from_names(
+    names: &BTreeSet<String>,
+) -> Result<PackageKind, FormatError> {
+    match (
+        names.contains(PACKAGE_KIND_APKG),
+        names.contains(PACKAGE_KIND_COLPKG),
+    ) {
+        (true, false) => Ok(PackageKind::Apkg),
+        (false, true) => Ok(PackageKind::Colpkg),
+        (false, false) => Ok(PackageKind::Unknown),
+        (true, true) => Err(FormatError::new(
+            "package has conflicting apkg and colpkg markers",
+        )),
+    }
+}
+
 pub struct ApkgPackage {
-    pub collection: NamedTempFile,
+    _scratch: TempDir,
+    collection: PathBuf,
+    kind: PackageKind,
     pub media: Vec<MediaEntry>,
+}
+
+impl ApkgPackage {
+    /// Path to the collection extracted from the package.
+    pub fn path(&self) -> &Path {
+        &self.collection
+    }
+
+    /// Kind recorded in the same archive read that produced this package.
+    ///
+    /// Callers use this instead of re-reading the package path, so a file
+    /// swapped between classification and extraction cannot change the outcome.
+    pub const fn kind(&self) -> PackageKind {
+        self.kind
+    }
 }
 
 pub fn read_apkg(
@@ -51,9 +129,16 @@ pub fn read_apkg(
         "collection",
     )?;
     let media = read_media_entries(&mut archive, &names, version)?;
-    let collection = write_temp_collection(&collection_bytes, scratch_dir)?;
+    let kind = kind_from_names(&names)?;
+    let (scratch, collection) =
+        write_temp_collection(&collection_bytes, scratch_dir)?;
 
-    Ok(ApkgPackage { collection, media })
+    Ok(ApkgPackage {
+        _scratch: scratch,
+        collection,
+        kind,
+        media,
+    })
 }
 
 #[expect(
@@ -167,15 +252,23 @@ pub(super) fn read_bytes(
 pub(super) fn write_temp_collection(
     bytes: &[u8],
     scratch_dir: &Path,
-) -> Result<NamedTempFile, FormatError> {
-    let mut file = Builder::new()
+) -> Result<(TempDir, PathBuf), FormatError> {
+    let directory = Builder::new()
         .prefix(".ranki-import-")
-        .suffix(".anki2")
-        .tempfile_in(scratch_dir)
+        .tempdir_in(scratch_dir)
+        .map_err(io_error("cannot create temporary collection directory"))?;
+    let path = directory.path().join("collection.anki2");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
+        .open(&path)
         .map_err(io_error("cannot create temporary collection"))?;
     file.write_all(bytes)
         .map_err(io_error("cannot write temporary collection"))?;
     file.flush()
         .map_err(io_error("cannot flush temporary collection"))?;
-    Ok(file)
+    drop(file);
+    Ok((directory, path))
 }

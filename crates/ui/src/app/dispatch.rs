@@ -52,7 +52,10 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         UiAction::OpenBrowse => state.goto(View::Browse, tx),
         UiAction::OpenAdd => state.goto(View::AddCard, tx),
         UiAction::OpenSettings => state.goto(View::Settings, tx),
-        UiAction::OpenStatistics => state.goto(View::Statistics, tx),
+        UiAction::OpenStatistics => {
+            state.statistics.heatmap_aligned_width = 0.0;
+            state.goto(View::Statistics, tx);
+        }
         UiAction::SetTheme(choice) => {
             state.options.theme = choice;
             if let Err(error) = state.save_now() {

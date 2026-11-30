@@ -15,14 +15,27 @@ use std::time::UNIX_EPOCH;
 use crate::CliError;
 use crate::CliResult;
 
+pub fn open_existing(path: &Path) -> CliResult<Collection> {
+    Collection::open(path).map_err(|error| {
+        CliError::Message(format!(
+            "cannot open collection {}: {error}",
+            path.display()
+        ))
+    })
+}
+
+pub fn open_existing_read_only(path: &Path) -> CliResult<Collection> {
+    Collection::open_read_only(path).map_err(|error| {
+        CliError::Message(format!(
+            "cannot open collection {}: {error}",
+            path.display()
+        ))
+    })
+}
+
 pub fn open_or_create(path: &Path) -> CliResult<Collection> {
     if path.exists() {
-        return Collection::open(path).map_err(|error| {
-            CliError::Message(format!(
-                "cannot open collection {}: {error}",
-                path.display()
-            ))
-        });
+        return open_existing(path);
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;

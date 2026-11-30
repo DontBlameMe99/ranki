@@ -23,10 +23,13 @@ use super::{
     collapse::collapse_offsets,
     data::{BrowseEntry, load_visible_rows},
     metrics::{
-        GRID_GAP, HEADER_GAP, PAGE_GAP, PAGE_MAX_WIDTH, PAGE_PAD_X_DESKTOP,
-        PAGE_PAD_X_MOBILE, PREVIEW_WIDTH, ROW_MIN_HEIGHT, SEARCH_HEIGHT,
-        SEARCH_ICON_X, SEARCH_RADIUS, SEARCH_TEXT_X, SEARCH_WIDTH,
-        TABLE_MIN_HEIGHT, TITLE_SIZE, TITLE_TRACKING, columns, is_wide,
+        FIELD_BORDER, FIELD_PAD_X, GRID_GAP, HEADER_GAP,
+        MOBILE_PREVIEW_MIN_HEIGHT, PAGE_GAP, PAGE_MAX_WIDTH,
+        PAGE_PAD_BOTTOM_DESKTOP, PAGE_PAD_BOTTOM_MOBILE, PAGE_PAD_TOP_DESKTOP,
+        PAGE_PAD_TOP_MOBILE, PAGE_PAD_X_DESKTOP, PAGE_PAD_X_MOBILE,
+        PREVIEW_WIDTH, ROW_MIN_HEIGHT, SEARCH_HEIGHT, SEARCH_ICON_X,
+        SEARCH_RADIUS, SEARCH_TEXT_X, SEARCH_WIDTH, TABLE_MIN_HEIGHT,
+        TITLE_SIZE, TITLE_TRACKING, columns, is_wide,
     },
     query::schedule_refresh,
     table::{card_row, empty_state, group_row, header_row},
@@ -63,11 +66,26 @@ impl super::State {
         } else {
             35.0 + HEADER_GAP + SEARCH_HEIGHT
         };
-        let table_columns = if wide {
-            columns(state.width)
+        let table_columns = columns(wide);
+        let available_height = if wide {
+            state.height
+                - PAGE_PAD_TOP_DESKTOP
+                - PAGE_PAD_BOTTOM_DESKTOP
+                - header_height
+                - PAGE_GAP
         } else {
-            columns(0.0)
+            state.height
+                - PAGE_PAD_TOP_MOBILE
+                - PAGE_PAD_BOTTOM_MOBILE
+                - theme::MOBILE_NAV_HEIGHT
+                - header_height
+                - PAGE_GAP
+                - GRID_GAP
+                - TABLE_MIN_HEIGHT
         };
+        let page_scroll = !wide
+            && available_height + PAGE_PAD_BOTTOM_MOBILE
+                < MOBILE_PREVIEW_MIN_HEIGHT;
         let title = Self::title(colors);
         let search = self.search_field(state, appearance, content_width);
         let header = if header_inline {
@@ -81,8 +99,27 @@ impl super::State {
         } else {
             col().w_full().gap(HEADER_GAP).child(title).child(search)
         };
-        let table = self.table(state, &kit, table_columns);
-        let detail = self.detail(state, wide, header_height);
+        let table = self.table(state, &kit, table_columns, page_scroll);
+        let page_cap = PAGE_MAX_WIDTH
+            - 2.0
+                * (if mobile {
+                    PAGE_PAD_X_MOBILE
+                } else {
+                    PAGE_PAD_X_DESKTOP
+                });
+        let panel_width = if wide {
+            PREVIEW_WIDTH
+        } else {
+            content_width.min(page_cap)
+        };
+        // The field border is painted inside the box, so the last term is a
+        // margin rather than layout room.
+        let field_width = (panel_width
+            - 2.0 * theme::PANEL_PADDING
+            - 2.0 * FIELD_PAD_X
+            - 2.0 * FIELD_BORDER)
+            .max(0.0);
+        let detail = self.detail(state, wide, available_height, field_width);
         let body = if wide {
             row()
                 .w_full()
@@ -99,6 +136,7 @@ impl super::State {
                 .grow(1.0)
                 .min_h(0.0)
                 .min_w(0.0)
+                .scroll(ScrollSpec::default())
                 .gap(GRID_GAP)
                 .child(table)
                 .child(detail)
@@ -117,15 +155,7 @@ impl super::State {
             .child(
                 col()
                     .w_full()
-                    .max_w(
-                        PAGE_MAX_WIDTH
-                            - 2.0
-                                * (if mobile {
-                                    PAGE_PAD_X_MOBILE
-                                } else {
-                                    PAGE_PAD_X_DESKTOP
-                                }),
-                    )
+                    .max_w(page_cap)
                     .grow(1.0)
                     .min_h(0.0)
                     .min_w(0.0)
@@ -206,22 +236,25 @@ impl super::State {
         state: &AppState,
         kit: &kit::Kit,
         columns: (f32, f32, f32),
+        page_scroll: bool,
     ) -> El {
         let style = Style::new(state.colors(), state.theme());
         let colors = style.colors;
         let mut table = col()
             .key("browse-table")
             .w_full()
-            .grow(1.0)
-            .h_full()
             .min_h(TABLE_MIN_HEIGHT)
             .min_w(0.0)
             .radius(theme::PANEL_RADIUS)
             .fill(colors.base)
             .border(1.0, colors.surface0)
-            .clip_rounded(theme::PANEL_RADIUS)
-            .scroll(ScrollSpec::default())
-            .child(header_row(columns, colors));
+            .clip_rounded(theme::PANEL_RADIUS);
+        if !page_scroll {
+            table = table.grow(1.0).h_full().scroll(ScrollSpec::default());
+        }
+        if !self.hits.is_empty() {
+            table = table.child(header_row(columns, colors, !page_scroll));
+        }
         let line_columns = columns;
         let exit_offsets = collapse_offsets(state);
         let rows = col()
@@ -291,7 +324,11 @@ impl super::State {
         if self.hits.is_empty() {
             table.push_child(empty_state(state, style, self.error.as_deref()));
         }
-        table.scroll_bar_styled(kit::ScrollBarStyle::from_kit(kit))
+        if page_scroll {
+            table
+        } else {
+            table.scroll_bar_styled(kit::ScrollBarStyle::from_kit(kit))
+        }
     }
 
     #[expect(

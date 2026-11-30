@@ -106,7 +106,9 @@ pub(crate) const fn home_deck(deck_id: Id, original_deck_id: Id) -> Id {
 /// An Anki collection backed by a SQLite file.
 pub struct Collection {
     conn: Connection,
+    scratch: Option<tempfile::TempDir>,
     path: PathBuf,
+    read_only: bool,
     created: OnceCell<i64>,
     timing_config: OnceCell<TimingConfig>,
     timing_now: Cell<Option<(i64, Timing)>>,

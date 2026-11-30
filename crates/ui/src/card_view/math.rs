@@ -178,7 +178,8 @@ fn render(source: &str, kind: MathKind, size_px: f32) -> Option<CachedMath> {
     Some(cached)
 }
 
-/// Draws a prepared expression, falling back to its source glyphs on error.
+/// Draws a prepared expression at its own size, falling back to its source
+/// glyphs on error.
 #[must_use]
 pub(super) fn element(
     images: Option<&ImageCache>,
@@ -187,6 +188,29 @@ pub(super) fn element(
     kind: MathKind,
     color: RuneColor,
     size_px: f32,
+) -> El {
+    fitted_element(
+        images,
+        prepared,
+        source,
+        kind,
+        color,
+        size_px,
+        f32::INFINITY,
+    )
+}
+
+/// Draws a prepared expression that never grows wider than `max_width`, so a
+/// long equation shrinks to fit the panel it is drawn in.
+#[must_use]
+pub(super) fn fitted_element(
+    images: Option<&ImageCache>,
+    prepared: &PreparedMath,
+    source: &str,
+    kind: MathKind,
+    color: RuneColor,
+    size_px: f32,
+    max_width: f32,
 ) -> El {
     let cached = prepared.get(source, kind).or_else(|| {
         CACHE.with(|cache| {
@@ -198,7 +222,9 @@ pub(super) fn element(
         })
     });
     cached
-        .and_then(|cached| image_element(images, &cached, color, size_px))
+        .and_then(|cached| {
+            image_element(images, &cached, color, size_px, max_width)
+        })
         .unwrap_or_else(|| fallback_text(source, color, size_px))
 }
 
@@ -211,7 +237,37 @@ pub(super) fn prepared_element(
     color: RuneColor,
     size_px: f32,
 ) -> Option<El> {
-    image_element(images, &prepared.get(source, kind)?, color, size_px)
+    image_element(
+        images,
+        &prepared.get(source, kind)?,
+        color,
+        size_px,
+        f32::INFINITY,
+    )
+}
+
+/// Width, height, and top offset of one expression drawn at `size_px`, scaled
+/// down as a whole when its width would pass `max_width`.
+fn fitted_box(
+    cached: &CachedMath,
+    size_px: f32,
+    max_width: f32,
+) -> (f32, f32, f32) {
+    let scale = size_px / RASTER_SIZE;
+    let natural = cached.width * scale;
+    let scale =
+        if max_width.is_finite() && max_width > 0.0 && natural > max_width {
+            scale * (max_width / natural)
+        } else {
+            scale
+        };
+    let height = cached.height * scale;
+    let baseline = cached.baseline * scale;
+    (
+        cached.width * scale,
+        height,
+        size_px * 0.3 + height * 0.5 - baseline,
+    )
 }
 
 fn image_element(
@@ -219,13 +275,10 @@ fn image_element(
     cached: &CachedMath,
     color: RuneColor,
     size_px: f32,
+    max_width: f32,
 ) -> Option<El> {
     let images = images?;
-    let scale = size_px / RASTER_SIZE;
-    let width = cached.width * scale;
-    let height = cached.height * scale;
-    let baseline = cached.baseline * scale;
-    let offset = size_px * 0.3 + height * 0.5 - baseline;
+    let (width, height, offset) = fitted_box(cached, size_px, max_width);
     let pixels = images.load(Arc::clone(&cached.png)).pixels().clone();
     Some(
         rune::el()
@@ -277,5 +330,31 @@ mod tests {
     #[test]
     fn dimension_values_are_readable() {
         assert_eq!(super::dim_value(&Dim::one()), 1.0);
+    }
+
+    #[test]
+    fn a_wide_expression_shrinks_into_its_panel() {
+        let cached = render(
+            r"f(-x) = -2(-x)^3 + (-x) - 1 = 2x^3 + x - 1",
+            MathKind::Block,
+            32.0,
+        )
+        .expect("wide math renders");
+        let natural = super::fitted_box(&cached, 20.0, f32::INFINITY);
+        assert!(
+            (natural.0 - cached.width * 20.0 / 32.0).abs() < 0.01,
+            "unbounded math keeps its size: {natural:?}"
+        );
+        let (width, height, _) = super::fitted_box(&cached, 20.0, 255.0);
+        assert!(
+            (width - 255.0).abs() < 0.01,
+            "math takes the width it is given: {width}"
+        );
+        let ratio = natural.0 / natural.1;
+        assert!(
+            (width / height - ratio).abs() < 0.01,
+            "the scaled expression keeps its shape: {height}"
+        );
+        assert!(height < natural.1, "the fitted math is shorter too");
     }
 }

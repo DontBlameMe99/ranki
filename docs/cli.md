@@ -1,0 +1,149 @@
+# CLI guide
+
+`ranki --help` lists every command and flag. This guide covers the paths and behaviors that matter from a terminal.
+
+## Install and launch
+
+```bash
+nix profile add git+https://github.com/DontBlameMeDev/ranki
+ranki
+```
+
+Run without installing with `nix run git+https://github.com/DontBlameMeDev/ranki`. In a desktop build, bare `ranki` opens the review window. `ranki gui` is the explicit form. Flags after `--` go to Rune, for example `ranki gui -- --snap review.png`.
+
+When stdout is not a terminal, bare `ranki` prints help and exits. It does not open the GUI or create a collection. Use an explicit subcommand in scripts.
+
+## Data and config directories
+
+Ranki uses the first available source in this order.
+
+Data directory:
+
+1. `--data-dir`
+2. `RANKI_DATA_DIR`
+3. `XDG_DATA_HOME/ranki`
+4. `HOME/.local/share/ranki`
+
+It holds `collection.anki2`, `collection.media/`, and `ranki-sync.json`.
+
+Config file:
+
+1. `RANKI_CONFIG_DIR/config.toml`
+2. `XDG_CONFIG_HOME/ranki/config.toml`
+3. `HOME/.config/ranki/config.toml`
+
+GUI layout state lives in `ui-state.toml` beside `config.toml`. A missing config file means defaults.
+
+```bash
+RANKI_DATA_DIR=./ranki-data RANKI_CONFIG_DIR=./ranki-config ranki check
+```
+
+## Everyday commands
+
+```bash
+ranki decks
+ranki deck-create "Languages::Spanish"
+ranki due --limit 5
+ranki search 'deck:Languages tag:work'
+ranki show 1649450000000
+ranki card-info 1649450000000
+ranki card-suspend 1649450000000
+ranki card-unsuspend 1649450000000
+ranki card-move 1649450000000 --deck "Languages::Spanish"
+ranki card-delete 1649450000000
+ranki note-delete 123456
+ranki add-note --model Basic --deck Default \
+  --field "Question" --field "Answer" --tag practice
+ranki answer 1649450000000 good
+ranki stats --deck Default
+ranki models
+ranki note-edit 123456 --field Updated --field Answer --tag practice
+ranki check
+```
+
+Deck ids come from `ranki decks`. Card ids come from `due` or `search`. `show` prints a note id for `note-edit`. `card-info` is an alias of `show`. `card-suspend` and `card-unsuspend` change its queue. `card-move` accepts a deck id or name. `card-delete` removes one card and deletes its note only when no other cards remain. `note-delete` removes a note and all of its cards. A note with no cards reports `note has no cards` because there is nothing to delete. `add-note` takes fields in the model's field order.
+
+## Import, export, and restore
+
+```bash
+ranki export notes.apkg
+ranki import shared.apkg --update-notes if-newer
+ranki export-colpkg backup.colpkg
+ranki import backup.colpkg --yes
+```
+
+An `.apkg` import merges notes, cards, and media into the active collection. `--update-notes` and `--update-notetypes` accept `if-newer` (the default), `always`, or `never`. Use `--no-scheduling`, `--no-deck-configs`, or `--merge-notetypes` when needed.
+
+Ranki identifies its own packages from package contents, so renaming a file does not turn a merge into a restore. It stages a private copy of the package before reading it, so the archive it classifies is the archive it imports. A detected colpkg requires `--yes` because it replaces the active collection. Restore validates the package, adds media without replacing existing files, and saves the previous collection as `collection.pre-restore.anki2` or a numbered variant next to it. The sync-state invalidation is flushed to disk before the collection is replaced, so an interruption cannot leave a state that uploads the restored collection; when the restore itself fails, the previous sync state is put back, and if putting it back also fails the CLI says so and the next sync asks you to reconcile the collection. Unreadable or unwritable sync state, bad arguments, and package validation failures change nothing and can be corrected and retried. After a restore has committed, do not run it again: check the printed backup path, and expect the next sync to report a conflict until you reconcile it instead of transferring the restored collection.
+
+Export writes a checkpoint and refuses to overwrite an existing file unless you pass `--force`. `--no-scheduling`, `--no-deck-configs`, `--no-media`, and `--legacy` control package contents.
+
+## AnkiWeb sync
+
+Sync is off by default. Configure it in `config.toml`:
+
+```toml
+[sync]
+enabled = true
+auto_sync = true
+username = "alice"
+key_file = "/home/alice/.config/ranki/host-key"
+```
+
+On Unix, the key file must not be readable by group or others. You can supply credentials with `RANKI_SYNC_HKEY`, or with `RANKI_SYNC_USERNAME` and `RANKI_SYNC_PASSWORD`. Per-command overrides are `--sync-username USER` and `--sync-hkey-file PATH`.
+
+Global flags override the config for one command: `--sync`, `--no-sync`, `--sync-auto`, and `--no-sync-auto`. `--no-sync` is rejected with `ranki sync`. Auto sync requires both `sync.enabled` and `sync.auto` (`auto_sync` in `config.toml`) and runs at command startup and shutdown for commands that can change the collection. Read-only commands and `ranki sync --status` skip auto sync, as does `mcp`. Auto sync can upload local changes or download remote changes. Shutdown sync is skipped when startup did not settle or the command restored a colpkg. Explicit `ranki sync` can refresh media after a settled collection sync. `--status` only reads remote status and does not refresh media.
+
+```bash
+ranki sync --status
+ranki sync
+ranki sync --full-upload --yes
+ranki sync --full-download --yes
+```
+
+Full upload and full download replace one side with the other and require `--yes`. A safe sync reports conflicts and retries as errors with a nonzero exit.
+
+## AnkiConnect server
+
+```bash
+ranki connect
+```
+
+```bash
+curl -s http://127.0.0.1:8765/ -H 'Content-Type: application/json' \
+  -d '{"action":"version","version":6}'
+```
+
+For a free port, run `ranki connect --port 0`. Use the address printed on stderr in place of the URL above.
+
+The server listens on `127.0.0.1:8765` by default. Actions include `deckNames`, `modelNames`, `modelFieldNames`, `addNote`, `findCards`, `cardsInfo`, `answerCards`, `createDeck`, `renameDeck`, `deleteDeck`, `suspend`, `unsuspend`, and `changeDeck`. The server has no authentication, so keep it on loopback.
+
+## MCP server
+
+`ranki mcp` serves MCP over stdio from the same collection. A client can start it with:
+
+```json
+{"mcpServers":{"ranki":{"command":"ranki","args":["mcp"]}}}
+```
+
+Tools include `list_decks`, `list_models`, `due_cards`, `find_cards`, `add_note`, `answer_card`, `import_apkg`, and `export_apkg`. Write tools require `confirm: true`. MCP `import_apkg` and `export_apkg` paths are relative to the collection directory. CLI `import`, `export`, and `export-colpkg` paths resolve from the current working directory.
+
+## Shell completions
+
+```bash
+mkdir -p ~/.local/share/bash-completion/completions
+ranki completions bash > ~/.local/share/bash-completion/completions/ranki
+
+mkdir -p ~/.config/fish/completions
+ranki completions fish > ~/.config/fish/completions/ranki.fish
+```
+
+`ranki completions <SHELL>` also supports `zsh`, `elvish`, and `powershell`. It generates a static completion script. `_RANKI_COMPLETE` is a separate dynamic completion protocol.
+
+## Scripting notes
+
+`decks`, `due`, and `show` print tab-separated fields. `search` and `add-note` print ids one per line. Import, export, and sync print short status lines. Text is the default.
+
+The global `--json` flag works before or after the subcommand. `decks`, `due`, `search`, `show`, `card-info`, `models`, `stats`, and `answer` print one JSON object. List commands put rows in `decks`, `cards`, or `models`. `card-suspend`, `card-unsuspend`, `card-move`, `card-delete`, and `note-delete` print one JSON status object per line with `--json`. `ranki import --json` emits one JSON status object either way: an `.apkg` merge reports `notes`, `new`, `updated`, `duplicate`, `conflicting`, `cards`, and `media`, and a colpkg restore reports the media count with the backup path. When that backup path is not valid UTF-8, the status adds `backup_unix_bytes` with the exact path bytes. Other commands keep their text output by default. Errors stay on stderr with a nonzero exit code.
+
+Read commands do not create a collection. On a fresh data directory, run `ranki check` before `decks`, `due`, `search`, `show`, `card-info`, `models`, or `stats`. `answer` also needs an existing collection. `--help`, `--version`, `completions`, and explicit subcommands work in non-interactive use.

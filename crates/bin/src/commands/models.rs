@@ -13,7 +13,7 @@ use crate::cli::ModelRef;
 use crate::output::write_json;
 use crate::output::write_stdout;
 
-fn model_json(id: &str, model: &ranki_model::NoteModel) -> Value {
+pub fn model_json(id: &str, model: &ranki_model::NoteModel) -> Value {
     json!({
         "id": id,
         "name": model.name,

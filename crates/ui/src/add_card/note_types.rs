@@ -1,7 +1,7 @@
 //! Note-type tabs and the cards that switch the form between them.
 
 use ranki_model::{NoteModel, StockModelKind};
-use rune::{El, Icon, Tx, col, row, text};
+use rune::{Color, El, Icon, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::{app::State as AppState, components, icons, theme};
@@ -62,6 +62,15 @@ const fn note_title(kind: StockModelKind) -> &'static str {
     }
 }
 
+fn note_name(label: &str, ink: Color, wide: bool) -> El {
+    let name = text(label).font(s::type_title()).color(ink);
+    if wide {
+        name
+    } else {
+        name.wrap_anywhere().grow(1.0).min_w(0.0)
+    }
+}
+
 fn note_icon(kind: StockModelKind) -> &'static Icon {
     match kind {
         StockModelKind::Basic => &icons::CARD_BASIC,
@@ -85,17 +94,19 @@ pub(super) fn note_cards(
 ) -> El {
     let colors = state.colors();
     let wide = content_width >= s::NARROW_WIDTH;
+    let tile_min = if wide { s::TYPE_MIN_W } else { 130.0 };
     let columns = if wide {
         6.0
-    } else if content_width >= 3.0 * s::TYPE_MIN_W + 2.0 * s::TYPE_GAP {
+    } else if content_width >= 3.0 * tile_min + 2.0 * s::TYPE_GAP {
         3.0
-    } else if content_width >= 2.0 * s::TYPE_MIN_W + s::TYPE_GAP {
+    } else if content_width >= 2.0 * tile_min + s::TYPE_GAP {
         2.0
     } else {
         1.0
     };
     let width = (content_width - s::TYPE_GAP * (columns - 1.0)) / columns;
-    let min_width = if wide { width } else { s::TYPE_MIN_W };
+    let min_width = if wide { width } else { tile_min };
+    let card_height = if wide { s::TYPE_CARD_H } else { 68.0 };
     let mut bar = row()
         .key("add-types")
         .w_full()
@@ -110,35 +121,39 @@ pub(super) fn note_cards(
         let kind = state.models.get(index).and_then(StockModelKind::of);
         let icon = kind.map_or(&icons::CARD_BASIC, note_icon);
         let ink = if selected { colors.mauve } else { colors.text };
-        let mut card = col()
-            .key(format!("add-model-tab-{index}"))
-            .w(width)
-            .min_w(min_width)
-            .min_h(s::TYPE_CARD_H)
-            .h(s::TYPE_CARD_H)
-            .gap(6.0)
-            .padding(s::TYPE_PAD)
-            .radius(s::TYPE_RADIUS)
-            .border(
-                1.0,
-                if selected {
-                    colors.mauve
-                } else {
-                    colors.surface0
-                },
-            )
-            .fill(if selected {
-                theme::alpha(colors.mauve, 0.12)
+        let mut card = if wide {
+            col()
+        } else {
+            row().items_center().gap(8.0)
+        }
+        .key(format!("add-model-tab-{index}"))
+        .w(width)
+        .min_w(min_width)
+        .min_h(card_height)
+        .h(card_height)
+        .gap(6.0)
+        .padding(s::TYPE_PAD)
+        .radius(s::TYPE_RADIUS)
+        .border(
+            1.0,
+            if selected {
+                colors.mauve
             } else {
-                colors.base
-            })
-            .role("radio")
-            .label(label.clone())
-            .cursor(rune::Cursor::Pointer)
-            .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
-                select_model(s, index);
-                tx.instant();
-            });
+                colors.surface0
+            },
+        )
+        .fill(if selected {
+            theme::alpha(colors.mauve, 0.12)
+        } else {
+            colors.base
+        })
+        .role("radio")
+        .label(label.clone())
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+            select_model(s, index);
+            tx.instant();
+        });
         if !selected {
             card = card.hover_border(colors.surface1);
         }
@@ -152,7 +167,7 @@ pub(super) fn note_cards(
                     colors.subtext
                 },
             ))
-            .child(text(label.clone()).font(s::type_title()).color(ink)),
+            .child(note_name(label, ink, wide)),
         );
     }
     bar

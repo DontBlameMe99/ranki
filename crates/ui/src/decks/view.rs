@@ -325,6 +325,8 @@ fn name_cell(style: Style, deck_row: &DeckRow, columns: Columns) -> El {
         text(&deck_row.meta)
             .font(theme::text_style(13.0, 400.0))
             .color(colors.subtext)
+            .truncate()
+            .min_w(0.0)
     };
     let label = if depth > 0 && deck_row.has_children {
         row()
@@ -332,7 +334,7 @@ fn name_cell(style: Style, deck_row: &DeckRow, columns: Columns) -> El {
             .gap(theme::SPACE_GROUP)
             .min_w(0.0)
             .w_full()
-            .child(label)
+            .child(label.clone().min_w(0.0))
             .child(meta())
     } else {
         row().items_center().min_w(0.0).w_full().child(label)
@@ -346,7 +348,14 @@ fn name_cell(style: Style, deck_row: &DeckRow, columns: Columns) -> El {
                 &icons::DECK_BOOK
             },
         ))
-        .child(col().gap(2.0).min_w(0.0).child(label).child(meta()))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(label)
+                .child(meta()),
+        )
     } else {
         name.child(label)
     }
@@ -564,4 +573,73 @@ fn empty(state: &AppState, style: Style) -> El {
                 .color(colors.subtext),
         )
         .child(action.mt(theme::SPACE_RELATED))
+}
+
+#[cfg(test)]
+mod tests {
+    use ranki_model::DeckStats;
+    use rune::{Cx, El, Env, Runtime, el, row};
+
+    use crate::theme;
+
+    use super::{Columns, name_cell};
+    use crate::decks::tree::{DeckRow, deck_meta};
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "Rune view functions take the state by reference"
+    )]
+    fn row_view(_: &(), _cx: &mut Cx<()>) -> El {
+        let style = theme::Style::new(theme::mocha(), theme::Theme::Dark);
+        let deck = DeckRow {
+            id: None,
+            path: "rbbk".to_owned(),
+            name: "rbbk".to_owned(),
+            depth: 0,
+            stats: DeckStats {
+                new_cards: 7,
+                learning_cards: 0,
+                review_cards: 166,
+                total_cards: 173,
+            },
+            has_children: true,
+            expanded: true,
+            meta: "7 subdecks, 166 cards".to_owned(),
+        };
+        row()
+            .w(344.0)
+            .padding(16.0)
+            .gap(8.0)
+            .items_center()
+            .child(name_cell(style, &deck, Columns::for_width(true)))
+            .child(el().key("actions").w(theme::ACTION_COLUMN_WIDTH).h(44.0))
+    }
+
+    #[test]
+    fn parent_meta_stops_before_the_actions_column() {
+        let mut rt =
+            Runtime::new((), row_view, (390.0, 844.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let meta = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.text.as_deref() == Some("7 subdecks, 166 cards")
+            })
+            .expect("meta text");
+        let actions = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("actions"))
+            .expect("actions");
+        assert!(meta.truncate);
+        assert!(meta.rect[0] + meta.rect[2] <= actions.rect[0]);
+    }
+
+    #[test]
+    fn deck_meta_separates_facts_with_a_comma() {
+        assert_eq!(deck_meta(7, 166), "7 subdecks, 166 cards");
+        assert_eq!(deck_meta(1, 1), "1 subdeck, 1 card");
+        assert_eq!(deck_meta(0, 2), "2 cards");
+    }
 }

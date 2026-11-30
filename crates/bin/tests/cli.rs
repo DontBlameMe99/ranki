@@ -13,6 +13,7 @@ use std::io::BufReader;
 use std::net::TcpListener;
 use std::path::Path;
 use std::path::PathBuf;
+use std::process::Child;
 use std::process::Command;
 use std::process::Stdio;
 use std::sync::mpsc;
@@ -51,10 +52,22 @@ impl Isolated {
     }
 
     fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ranki"));
+        self.command_with_binary(Path::new(env!("CARGO_BIN_EXE_ranki")))
+    }
+
+    fn command_with_binary(&self, binary: &Path) -> Command {
+        let mut command = Command::new(binary);
         command
             .env("XDG_DATA_HOME", &self.data)
-            .env("XDG_CONFIG_HOME", &self.config);
+            .env("XDG_CONFIG_HOME", &self.config)
+            .env_remove("RANKI_DATA_DIR")
+            .env_remove("RANKI_CONFIG_DIR")
+            .env_remove("RANKI_COLLECTION")
+            .env_remove("RANKI_DEV_NOW_SECS")
+            .env_remove("RANKI_SYNC_HKEY")
+            .env_remove("RANKI_SYNC_PASSWORD")
+            .env_remove("RANKI_SYNC_USERNAME")
+            .env_remove("_RANKI_COMPLETE");
         command
     }
 
@@ -110,6 +123,40 @@ fn json_card(value: &Value, card_id: i64) -> &Value {
         .unwrap_or_else(|| panic!("card {card_id} missing: {value}"))
 }
 
+fn sync_temporary_names(dir: &Path) -> Vec<String> {
+    let mut names = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| {
+            name.starts_with(".ranki-sync-")
+                && Path::new(name).extension().is_some_and(|extension| {
+                    extension.eq_ignore_ascii_case("tmp")
+                })
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+#[expect(clippy::panic, reason = "test diagnostics name the invalid JSON line")]
+fn json_lines(app: &Isolated, args: &[&str]) -> Vec<Value> {
+    let stdout = app.run(args);
+    stdout
+        .lines()
+        .map(|line| {
+            serde_json::from_str(line).unwrap_or_else(|error| {
+                panic!("invalid JSON line {line:?} from {args:?}: {error}")
+            })
+        })
+        .collect()
+}
+
+fn json_line(app: &Isolated, args: &[&str]) -> Value {
+    let lines = json_lines(app, args);
+    assert_eq!(lines.len(), 1, "{args:?}: {lines:?}");
+    lines.into_iter().next().unwrap()
+}
+
 #[test]
 fn explicit_data_and_config_dirs_work_without_home() {
     let dir = tempfile::tempdir().unwrap();
@@ -124,7 +171,7 @@ fn explicit_data_and_config_dirs_work_without_home() {
         .env_remove("XDG_CONFIG_HOME")
         .env("RANKI_DATA_DIR", &data)
         .env("RANKI_CONFIG_DIR", &config)
-        .args(["decks"])
+        .args(["check"])
         .output()
         .unwrap();
 
@@ -139,12 +186,145 @@ fn explicit_data_and_config_dirs_work_without_home() {
 }
 
 #[test]
+fn bare_invocation_prints_help_when_stdout_is_not_a_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let output = app.command().output().unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Usage: ranki"), "{stdout}");
+    assert!(stdout.contains("completions"), "{stdout}");
+    assert!(!app.collection().exists());
+}
+
+#[test]
+fn help_groups_sync_flags_and_lists_completions() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let help = app.run(&["--help"]);
+    assert!(help.contains("Usage: ranki"), "{help}");
+    assert!(help.contains("Sync options:"), "{help}");
+    assert!(help.contains("--sync-hkey-file"), "{help}");
+    assert!(help.contains("completions"), "{help}");
+    let completion_help = app.run(&["completions", "--help"]);
+    for shell in ["bash", "zsh", "fish", "powershell", "elvish"] {
+        assert!(completion_help.contains(shell), "{completion_help}");
+    }
+}
+
+#[test]
+fn version_works_on_the_root_command_and_subcommands() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let root = app.run(&["--version"]);
+    assert!(root.starts_with("ranki "), "{root}");
+    let subcommand = app.run(&["completions", "--version"]);
+    assert!(subcommand.starts_with("ranki-completions "), "{subcommand}");
+    assert_eq!(
+        subcommand.trim_end().rsplit(' ').next(),
+        root.trim_end().rsplit(' ').next()
+    );
+}
+
+#[test]
+fn completions_subcommand_prints_a_script_for_each_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    for (shell, marker) in [
+        ("bash", "complete -F _ranki"),
+        ("zsh", "#compdef ranki"),
+        ("fish", "complete -c ranki"),
+        ("powershell", "Register-ArgumentCompleter"),
+        ("elvish", "edit:completion:arg-completer[ranki]"),
+    ] {
+        let script = app.run(&["completions", shell]);
+        assert!(script.contains(marker), "{shell}: {script}");
+        assert!(script.contains("completions"), "{shell}: {script}");
+    }
+    assert!(!app.collection().exists());
+}
+
+#[test]
+fn completion_env_registers_shell_support_without_starting_gui() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let output = app
+        .command()
+        .env("_RANKI_COMPLETE", "bash")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("_RANKI_COMPLETE=\"bash\""), "{stdout}");
+    assert!(stdout.contains("ranki"), "{stdout}");
+    assert!(!app.collection().exists());
+}
+
+#[test]
+fn completion_env_answers_the_completion_protocol() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let output = app
+        .command()
+        .env("_RANKI_COMPLETE", "bash")
+        .env("_CLAP_COMPLETE_INDEX", "1")
+        .args(["--", "ranki", "com"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.lines().any(|line| line == "completions"), "{stdout}");
+    assert!(!app.collection().exists());
+}
+
+#[test]
+fn invalid_completion_env_fails_without_starting_gui() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let output = app
+        .command()
+        .env("_RANKI_COMPLETE", "unknown-shell")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("unknown shell"), "{stderr}");
+    assert!(!app.collection().exists());
+}
+
+#[test]
+fn disabled_completion_env_runs_cli_normally() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    for value in ["0", ""] {
+        let output = app
+            .command()
+            .env("_RANKI_COMPLETE", value)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{value}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains("Usage: ranki"), "{value}: {stdout}");
+        assert!(!app.collection().exists());
+    }
+}
+
+#[test]
 fn full_cli_workflow_exports_and_reimports_a_collection() {
     let dir = tempfile::tempdir().unwrap();
     let source = Isolated::new(&dir, "source");
     let destination = Isolated::new(&dir, "destination");
     let source_collection = source.collection();
 
+    source.run(&["check"]);
     let decks = source.run(&["decks"]);
     assert!(decks.contains("Default"), "{decks}");
     assert!(source_collection.is_file());
@@ -230,6 +410,37 @@ fn invalid_rating_fails_without_creating_a_collection() {
 }
 
 #[test]
+fn read_commands_fail_without_creating_a_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    for args in [
+        &["decks"][..],
+        &["due"],
+        &["search", "front"],
+        &["show", "1"],
+        &["stats"],
+        &["models"],
+    ] {
+        let stderr = app.failure(args);
+        assert!(
+            stderr.contains("cannot open collection"),
+            "{args:?}: {stderr}"
+        );
+        assert!(!app.collection().exists(), "{args:?}");
+    }
+    assert!(fs::read_dir(&app.data).unwrap().next().is_none());
+}
+
+#[test]
+fn answer_fails_without_creating_a_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let stderr = app.failure(&["answer", "1", "3"]);
+    assert!(stderr.contains("cannot open collection"), "{stderr}");
+    assert!(!app.collection().exists());
+}
+
+#[test]
 fn collection_works_without_home_when_data_home_is_isolated() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
@@ -237,7 +448,7 @@ fn collection_works_without_home_when_data_home_is_isolated() {
         .command()
         .env_remove("HOME")
         .env_remove("RANKI_COLLECTION")
-        .args(["decks"])
+        .args(["check"])
         .output()
         .unwrap();
     assert!(
@@ -261,7 +472,7 @@ fn collection_works_without_home_with_isolated_config() {
         .command()
         .env_remove("HOME")
         .env_remove("RANKI_COLLECTION")
-        .args(["decks"])
+        .args(["check"])
         .output()
         .unwrap();
     assert!(
@@ -281,7 +492,7 @@ fn unknown_config_keys_are_reported_by_full_path() {
         "[ui]\nthem = 'dark'\n",
     )
     .unwrap();
-    let output = app.command().args(["decks"]).output().unwrap();
+    let output = app.command().args(["check"]).output().unwrap();
     assert!(output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("ui.them"), "{stderr}");
@@ -440,7 +651,7 @@ fn colpkg_import_replaces_collection_and_restores_conflicting_media() {
     fs::create_dir_all(destination.media()).unwrap();
     fs::write(destination.media().join("pic.png"), b"old").unwrap();
 
-    let output = destination.run(&["import", package_arg]);
+    let output = destination.run(&["import", package_arg, "--yes"]);
     assert!(output.contains("restored media=1"), "{output}");
 
     let backup = destination.collection().with_extension("pre-restore.anki2");
@@ -473,6 +684,199 @@ fn colpkg_import_replaces_collection_and_restores_conflicting_media() {
 }
 
 #[test]
+fn colpkg_import_requires_yes_for_any_filename() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Isolated::new(&dir, "source");
+    add_basic_note(&source, "colpkg front", "back", &[]);
+
+    for (name, destination_name) in [
+        ("backup.colpkg", "restore-colpkg"),
+        ("backup.apkg", "restore-apkg"),
+    ] {
+        let package = dir.path().join(name);
+        source.run(&["export-colpkg", package.to_str().unwrap()]);
+        let destination = Isolated::new(&dir, destination_name);
+        let stderr =
+            destination.failure(&["import", package.to_str().unwrap()]);
+        assert!(stderr.contains("--yes"), "{name}: {stderr}");
+        assert!(!destination.collection().exists(), "{name}");
+
+        let report =
+            destination.run(&["import", package.to_str().unwrap(), "--yes"]);
+        assert!(report.contains("restored"), "{name}: {report}");
+        assert!(destination.collection().is_file(), "{name}");
+    }
+}
+
+#[test]
+fn apkg_named_colpkg_merges_without_yes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Isolated::new(&dir, "source");
+    add_basic_note(&source, "merged front", "back", &[]);
+    let package = dir.path().join("merge.colpkg");
+    source.run(&["export", package.to_str().unwrap()]);
+
+    let destination = Isolated::new(&dir, "destination");
+    add_basic_note(&destination, "existing front", "back", &[]);
+    let report = destination.run(&["import", package.to_str().unwrap()]);
+    assert!(report.contains("notes=1"), "{report}");
+
+    let store = Collection::open(&destination.collection()).unwrap();
+    assert_eq!(store.find_cards("existing front").unwrap().len(), 1);
+    assert_eq!(store.find_cards("merged front").unwrap().len(), 1);
+    drop(store);
+    assert!(
+        !destination
+            .collection()
+            .with_extension("pre-restore.anki2")
+            .exists()
+    );
+}
+
+#[test]
+fn apkg_import_json_emits_one_status_object() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Isolated::new(&dir, "json-source");
+    add_basic_note(&source, "json front", "back", &[]);
+    let package = dir.path().join("json.apkg");
+    source.run(&["export", package.to_str().unwrap()]);
+
+    let destination = Isolated::new(&dir, "json-destination");
+    let report =
+        destination.run(&["--json", "import", package.to_str().unwrap()]);
+    let status: serde_json::Value =
+        serde_json::from_str(report.trim()).unwrap();
+    assert_eq!(status["action"], "import");
+    assert_eq!(status["notes"], 1);
+    assert_eq!(status["new"], 1);
+    assert_eq!(status["cards"], 1);
+    assert_eq!(status["media"], 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn colpkg_restore_preflight_fails_when_sync_state_invalidation_fails() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = Isolated::new(&dir, "source");
+    add_basic_note(&source, "restore front", "back", &[]);
+    let package = dir.path().join("backup.colpkg");
+    source.run(&["export-colpkg", package.to_str().unwrap()]);
+
+    let destination = Isolated::new(&dir, "destination");
+    let data_dir = destination.data.join("ranki/ranki-sync.json");
+    fs::create_dir_all(&data_dir).unwrap();
+    let sync_state = data_dir.join("ranki-sync.json");
+    symlink("/proc/self/mem", &sync_state).unwrap();
+    // /proc/self/mem is a regular file whose reads fail for root and unprivileged users.
+
+    let run = |args: &[&str]| -> String {
+        let output = destination
+            .command()
+            .args(["--data-dir", data_dir.to_str().unwrap()])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "command failed: {args:?}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let failure = |args: &[&str]| -> String {
+        let output = destination
+            .command()
+            .args(["--data-dir", data_dir.to_str().unwrap()])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "command unexpectedly succeeded: {args:?}"
+        );
+        String::from_utf8(output.stderr).unwrap()
+    };
+
+    run(&["check"]);
+    run(&[
+        "add-note",
+        "--model",
+        "Basic",
+        "--deck",
+        "1",
+        "--field",
+        "destination front",
+        "--field",
+        "back",
+    ]);
+    let collection = data_dir.join("collection.anki2");
+    let collection_before = fs::read(&collection).unwrap();
+    let state_target = fs::read_link(&sync_state).unwrap();
+
+    let stderr = failure(&["import", package.to_str().unwrap(), "--yes"]);
+    assert!(stderr.contains("sync state preflight failed"), "{stderr}");
+
+    assert_eq!(fs::read(&collection).unwrap(), collection_before);
+    assert_eq!(run(&["search", "restore front"]).trim(), "");
+    assert_eq!(run(&["search", "destination front"]).lines().count(), 1);
+
+    assert!(data_dir.is_dir());
+    assert_eq!(fs::read_link(&sync_state).unwrap(), state_target);
+    let backups: Vec<_> = fs::read_dir(&data_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.contains("pre-restore"))
+        .collect();
+    assert!(backups.is_empty(), "{backups:?}");
+    let temporaries = sync_temporary_names(&data_dir);
+    assert!(temporaries.is_empty(), "{temporaries:?}");
+}
+
+#[test]
+fn colpkg_restore_invalidates_sync_state_without_temporary_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Isolated::new(&dir, "source");
+    add_basic_note(&source, "clean front", "back", &[]);
+    let package = dir.path().join("backup.colpkg");
+    source.run(&["export-colpkg", package.to_str().unwrap()]);
+
+    let destination = Isolated::new(&dir, "destination");
+    destination.run(&["check"]);
+    let sync_state = destination.data.join("ranki/ranki-sync.json");
+    fs::write(
+        &sync_state,
+        r#"{"last_scm":42,"last_local_mod":7,"kept":true}"#,
+    )
+    .unwrap();
+
+    let output = destination
+        .command()
+        .args(["import", package.to_str().unwrap(), "--yes"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("sync state could not be invalidated"),
+        "{stderr}"
+    );
+
+    let state: serde_json::Value =
+        serde_json::from_slice(&fs::read(&sync_state).unwrap()).unwrap();
+    assert_eq!(state["last_scm"], 0);
+    assert_eq!(state["last_local_mod"], 0);
+    assert_eq!(state["kept"], true);
+    let temporaries = sync_temporary_names(sync_state.parent().unwrap());
+    assert!(temporaries.is_empty(), "{temporaries:?}");
+}
+
+#[test]
 fn invalid_import_update_policy_is_rejected_before_sync() {
     let dir = tempfile::tempdir().unwrap();
     let isolated = Isolated::new(&dir, "invalid-policy");
@@ -484,6 +888,27 @@ fn invalid_import_update_policy_is_rejected_before_sync() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("invalid update condition"), "{stderr}");
+}
+
+fn connect_ready_line(child: &mut Child) -> String {
+    let stderr = child.stderr.take().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut line = String::new();
+        let read = BufReader::new(stderr).read_line(&mut line);
+        let _ = sender.send((read, line));
+    });
+    let (read, line) = receiver
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap_or_else(|error| {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("connect child did not become ready: {error}");
+        });
+    child.kill().unwrap();
+    child.wait().unwrap();
+    read.unwrap();
+    line
 }
 
 #[test]
@@ -504,19 +929,30 @@ fn connect_creates_a_missing_collection_and_reports_its_address() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let stderr = child.stderr.take().unwrap();
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let mut line = String::new();
-        let read = BufReader::new(stderr).read_line(&mut line);
-        let _ = sender.send((read, line));
-    });
-    let (read, line) = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
-    child.kill().unwrap();
-    child.wait().unwrap();
-
-    read.unwrap();
+    let line = connect_ready_line(&mut child);
     assert_eq!(line.trim(), format!("listening on 127.0.0.1:{port}"));
+    assert!(app.collection().is_file());
+}
+
+#[test]
+fn connect_port_zero_reports_the_bound_port() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let mut child = app
+        .command()
+        .args(["connect", "--port", "0"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let line = connect_ready_line(&mut child);
+    let address = line.trim();
+    let port = address
+        .strip_prefix("listening on 127.0.0.1:")
+        .unwrap()
+        .parse::<u16>()
+        .unwrap();
+    assert_ne!(port, 0);
     assert!(app.collection().is_file());
 }
 
@@ -628,6 +1064,17 @@ fn explicit_sync_reports_missing_credentials() {
 }
 
 #[test]
+fn no_sync_is_rejected_for_the_sync_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    for args in [["--no-sync", "sync"], ["sync", "--no-sync"]] {
+        let stderr = app.failure(&args);
+        assert!(stderr.contains("--no-sync"), "{args:?}: {stderr}");
+    }
+    assert!(!app.collection().exists());
+}
+
+#[test]
 fn export_commands_report_success_and_require_force_for_existing_files() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
@@ -667,7 +1114,7 @@ fn export_refuses_a_dangling_symlink_destination() {
 
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
-    app.run(&["decks"]);
+    app.run(&["check"]);
     let target = dir.path().join("missing-target.apkg");
     let link = dir.path().join("backup.apkg");
     symlink(&target, &link).unwrap();
@@ -741,7 +1188,7 @@ fn help_documents_flags_and_search_syntax() {
 fn image_occlusion_failures_clean_up_staged_and_reserved_media() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
-    app.run(&["decks"]);
+    app.run(&["check"]);
     let image = dir.path().join("diagram.png");
     fs::write(&image, b"fake png").unwrap();
     let image_arg = image.to_str().unwrap();
@@ -784,7 +1231,7 @@ fn image_occlusion_failures_clean_up_staged_and_reserved_media() {
 fn image_occlusion_stdout_failure_keeps_committed_media() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
-    app.run(&["decks"]);
+    app.run(&["check"]);
     let image = dir.path().join("diagram.png");
     fs::write(&image, b"fake png").unwrap();
     let media = app.media();
@@ -838,6 +1285,7 @@ fn image_occlusion_keeps_an_existing_media_file() {
 fn models_include_ordered_field_and_template_names_without_duplicates() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
+    app.run(&["check"]);
     let models = app.run(&["models"]);
     let basic: Vec<_> = models
         .lines()
@@ -1269,7 +1717,7 @@ fn numeric_deck_names_work_when_no_deck_id_matches() {
 fn decks_json_includes_default_deck() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
-
+    app.run(&["check"]);
     let value = json_output(&app.run(&["decks", "--json"]));
     let decks = value["decks"].as_array().unwrap();
     let default = decks
@@ -1464,10 +1912,268 @@ fn global_data_dir_creates_collection_in_custom_directory() {
     let app = Isolated::new(&dir, "app");
     let custom = dir.path().join("custom-data");
 
+    app.run(&["--data-dir", custom.to_str().unwrap(), "check"]);
     let decks = app.run(&["--data-dir", custom.to_str().unwrap(), "decks"]);
     assert!(decks.contains("Default"), "{decks}");
     assert!(custom.join("collection.anki2").is_file());
     assert!(!app.collection().exists());
+}
+
+#[test]
+fn json_flag_positions_cover_read_commands_and_escape_user_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let deck_name = "json \"deck\" \\ \t tab \n newline \u{1} end";
+    app.run(&["deck-create", deck_name]);
+    let front = "escapefix quote \" backslash \\ tab \t newline \n end";
+    let back = "answer quote \" backslash \\ tab \t newline \n end";
+    let card_id = add_basic_note(&app, front, back, &[]);
+
+    let text = app.run(&["show", &card_id.to_string()]);
+    assert!(text.contains(&format!("field\tFront\t{front}")), "{text:?}");
+    assert!(text.contains("card\t"), "{text:?}");
+
+    let before = json_output(&app.run(&["--json", "decks"]));
+    assert_eq!(before, json_output(&app.run(&["decks", "--json"])));
+    let decks = before["decks"].as_array().unwrap();
+    assert!(
+        decks
+            .iter()
+            .any(|deck| deck["name"].as_str() == Some(deck_name)),
+        "{before:?}"
+    );
+    let raw = app.run(&["decks", "--json"]);
+    assert!(raw.contains("\\u0001"), "{raw:?}");
+
+    let due = json_output(&app.run(&["due", "--limit", "50", "--json"]));
+    let due_card = json_card(&due, card_id);
+    assert!(due_card["deck_id"].is_i64(), "{due:?}");
+    assert!(due_card["due"].is_i64(), "{due:?}");
+
+    let search = json_output(&app.run(&["--json", "search", "escapefix"]));
+    json_card(&search, card_id);
+
+    let shown =
+        json_output(&app.run(&["show", &card_id.to_string(), "--json"]));
+    assert_eq!(shown["card"]["card_id"].as_i64(), Some(card_id));
+    assert_eq!(shown["fields"]["Front"].as_str(), Some(front));
+    assert_eq!(shown["fields"]["Back"].as_str(), Some(back));
+
+    let info =
+        json_output(&app.run(&["--json", "card-info", &card_id.to_string()]));
+    assert_eq!(info, shown);
+
+    let stats = json_output(&app.run(&["stats", "--json"]));
+    assert_eq!(stats["total"].as_i64(), Some(1));
+    assert!(stats["new"].is_i64(), "{stats:?}");
+
+    let models = json_output(&app.run(&["--json", "models"]));
+    let basic = models["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["id"].as_str() == Some("1"))
+        .unwrap();
+    assert_eq!(basic["name"].as_str(), Some("Basic"));
+    assert_eq!(basic["fields"][0].as_str(), Some("Front"));
+    assert_eq!(basic["fields"][1].as_str(), Some("Back"));
+    assert_eq!(basic["templates"][0].as_str(), Some("Card 1"));
+
+    let answer =
+        json_output(&app.run(&["answer", &card_id.to_string(), "3", "--json"]));
+    assert_eq!(answer["card_id"].as_i64(), Some(card_id));
+    assert!(answer["due"].is_i64(), "{answer:?}");
+}
+
+#[test]
+fn card_commands_work_end_to_end_with_json_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let created = app.run(&["deck-create", "Move Target"]);
+    let target_id: i64 = created.split('\t').nth(1).unwrap().parse().unwrap();
+    let card_id = add_basic_note(&app, "card command front", "back", &[]);
+    let card = card_id.to_string();
+    let due_line = format!("{card_id}\t");
+
+    assert_eq!(
+        app.run(&["card-suspend", &card]).trim_end(),
+        format!("suspended\t{card_id}")
+    );
+    let due = app.run(&["due", "--limit", "50"]);
+    assert!(
+        !due.lines().any(|line| line.starts_with(&due_line)),
+        "{due}"
+    );
+
+    let unsuspended = json_line(&app, &["--json", "card-unsuspend", &card]);
+    assert_eq!(
+        unsuspended,
+        json!({"action": "card-unsuspend", "card_id": card_id})
+    );
+    let due = app.run(&["due", "--limit", "50"]);
+    assert!(due.lines().any(|line| line.starts_with(&due_line)), "{due}");
+
+    let suspended = json_line(&app, &["card-suspend", &card, "--json"]);
+    assert_eq!(
+        suspended,
+        json!({"action": "card-suspend", "card_id": card_id})
+    );
+    let due = app.run(&["due", "--limit", "50"]);
+    assert!(
+        !due.lines().any(|line| line.starts_with(&due_line)),
+        "{due}"
+    );
+
+    let moved = json_line(
+        &app,
+        &["card-move", &card, "--deck", "move target", "--json"],
+    );
+    assert_eq!(
+        moved,
+        json!({"action": "card-move", "card_id": card_id, "deck_id": target_id})
+    );
+    let info = json_line(&app, &["--json", "card-info", &card]);
+    assert_eq!(info["card"]["deck_id"].as_i64(), Some(target_id));
+
+    let deleted = json_line(&app, &["--json", "card-delete", &card]);
+    assert_eq!(
+        deleted,
+        json!({"action": "card-delete", "card_id": card_id})
+    );
+    let stderr = app.failure(&["card-info", &card]);
+    assert!(
+        stderr.contains(&format!("card not found: {card_id}")),
+        "{stderr}"
+    );
+    assert_eq!(app.run(&["search", "card command front"]).trim(), "");
+
+    let second = add_basic_note(&app, "note delete front", "back", &[]);
+    let note_id = stored_note_and_card(&app, second).0.id;
+    let deleted_note =
+        json_line(&app, &["note-delete", &note_id.to_string(), "--json"]);
+    assert_eq!(
+        deleted_note,
+        json!({"action": "note-delete", "note_id": note_id})
+    );
+    assert_eq!(app.run(&["search", "note delete front"]).trim(), "");
+}
+
+#[test]
+fn note_delete_removes_every_card_on_the_note_and_keeps_other_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let target_cards: Vec<i64> = app
+        .run(&[
+            "add-note",
+            "--model",
+            "Basic (and reversed card)",
+            "--deck",
+            "1",
+            "--field",
+            "note delete target",
+            "--field",
+            "back",
+        ])
+        .lines()
+        .map(|line| line.parse().unwrap())
+        .collect();
+    assert_eq!(target_cards.len(), 2);
+    let kept_card = add_basic_note(&app, "note delete kept", "back", &[]);
+    let target_note = stored_note_and_card(&app, target_cards[0]).0.id;
+    let kept_note = stored_note_and_card(&app, kept_card).0.id;
+    assert_ne!(target_note, kept_note);
+
+    let deleted =
+        json_line(&app, &["note-delete", &target_note.to_string(), "--json"]);
+    assert_eq!(
+        deleted,
+        json!({"action": "note-delete", "note_id": target_note})
+    );
+
+    let store = Collection::open(&app.collection()).unwrap();
+    assert_eq!(store.find_cards("").unwrap(), [kept_card]);
+    for card in target_cards {
+        assert!(store.card(card).unwrap().is_none());
+    }
+    assert!(store.note(target_note).unwrap().is_none());
+    assert_eq!(store.card(kept_card).unwrap().unwrap().note_id, kept_note);
+    assert!(store.note(kept_note).unwrap().is_some());
+    drop(store);
+    assert_eq!(app.run(&["search", "note delete target"]).trim(), "");
+    assert_eq!(app.run(&["search", "note delete kept"]).lines().count(), 1);
+}
+
+#[test]
+fn help_lists_json_output_and_card_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let help = app.run(&["--help"]);
+    for name in [
+        "--json",
+        "card-info",
+        "card-suspend",
+        "card-unsuspend",
+        "card-move",
+        "card-delete",
+        "note-delete",
+    ] {
+        assert!(help.contains(name), "missing {name}: {help}");
+    }
+    let move_help = app.run(&["card-move", "--help"]);
+    assert!(move_help.contains("--deck"), "{move_help}");
+}
+
+#[test]
+fn card_info_rejects_a_missing_collection_without_creating_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let stderr = app.failure(&["card-info", "1"]);
+    assert!(stderr.contains("cannot open collection"), "{stderr}");
+    assert!(!app.collection().exists());
+}
+
+#[test]
+fn card_mutations_report_a_missing_card_in_an_existing_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases: [(&str, &[&str]); 5] = [
+        ("suspend", &["card-suspend", "1"]),
+        ("unsuspend", &["card-unsuspend", "1"]),
+        ("move", &["card-move", "1", "--deck", "1"]),
+        ("delete", &["card-delete", "1"]),
+        ("note-delete", &["note-delete", "1"]),
+    ];
+    for (name, args) in cases {
+        let app = Isolated::new(&dir, name);
+        app.run(&["check"]);
+        let stderr = app.failure(args);
+        let expected = if name == "note-delete" {
+            "note not found: 1"
+        } else {
+            "card not found: 1"
+        };
+        assert!(stderr.contains(expected), "{name}: {stderr}");
+    }
+}
+
+#[test]
+fn card_mutations_fail_without_creating_a_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases: [(&str, &[&str]); 5] = [
+        ("suspend", &["card-suspend", "1"]),
+        ("unsuspend", &["card-unsuspend", "1"]),
+        ("move", &["card-move", "1", "--deck", "1"]),
+        ("delete", &["card-delete", "1"]),
+        ("note-delete", &["note-delete", "1"]),
+    ];
+    for (name, args) in cases {
+        let app = Isolated::new(&dir, name);
+        let stderr = app.failure(args);
+        assert!(
+            stderr.contains("cannot open collection"),
+            "{name}: {stderr}"
+        );
+        assert!(!app.collection().exists(), "{name}");
+    }
 }
 
 #[expect(
@@ -1548,7 +2254,7 @@ fn image_occlusion_keeps_a_dollar_in_the_image_name() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
     app.write_config("math_syntax = \"typst\"");
-    app.run(&["decks"]);
+    app.run(&["check"]);
     let image = dir.path().join("cost$5.png");
     fs::write(&image, b"fake png").unwrap();
     let stdout = app.run(&[

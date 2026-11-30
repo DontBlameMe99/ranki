@@ -2,8 +2,9 @@
 //! undo.
 
 use super::{
-    Rt, STEP, by_key, color_near, counting_seed, counting_seed_with, no_save,
-    press, seed, start_review,
+    Fixture, Rt, STEP, assert_close, by_key, color_near, counting_seed,
+    counting_seed_with, no_save, press, runtime_at, seed, start_review,
+    stats_descendants, stats_element,
 };
 use crate::{
     app::{
@@ -13,7 +14,7 @@ use crate::{
     theme,
 };
 use ranki_model::{NewNote, Rating};
-use rune::{Key, KeyEvent, Mods};
+use rune::{ElementInfo, Key, KeyEvent, Mods};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
@@ -452,6 +453,73 @@ fn revealing_the_answer_fades_in_without_moving_text() -> Result<(), String> {
 
     f.rt.frame(STEP);
     assert_eq!(early, question_rect(&f.rt)?, "the question text stays put");
+    Ok(())
+}
+
+fn answer_fixture_at(
+    count: usize,
+    viewport: (f32, f32),
+) -> Result<Fixture, String> {
+    let mut f = seed(count, no_save())?;
+    let state = f.rt.state;
+    f.rt = runtime_at(state, viewport);
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    assert_eq!(f.rt.state.review.phase, Phase::Answer);
+    Ok(f)
+}
+
+#[test]
+fn compact_rating_cells_center_names_without_keycaps() -> Result<(), String> {
+    let f = answer_fixture_at(1, (320.0, 568.0))?;
+    let ratings = [
+        (Rating::Again, "Again"),
+        (Rating::Hard, "Hard"),
+        (Rating::Good, "Good"),
+        (Rating::Easy, "Easy"),
+    ];
+    for (rating, name) in ratings {
+        let cell =
+            stats_element(&f.rt, &format!("review-rating-{}", rating.code()));
+        let descendants = stats_descendants(&f.rt, &cell);
+        let labels: Vec<ElementInfo> = descendants
+            .iter()
+            .filter(|element| element.text.as_deref() == Some(name))
+            .cloned()
+            .collect();
+        assert_eq!(labels.len(), 1, "{name} has one name label");
+        let label = &labels[0];
+        let label_center = label.rect[0] + label.rect[2] / 2.0;
+        let cell_center = cell.rect[0] + cell.rect[2] / 2.0;
+        assert_close(label_center, cell_center, &format!("{name} name center"));
+
+        let key =
+            display_answer_key(f.rt.state.options.study.answer_key(rating));
+        assert!(
+            !descendants
+                .iter()
+                .any(|element| element.text.as_deref() == Some(key.as_str())),
+            "compact {name} has no {key} keycap"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn desktop_rating_cells_keep_their_keycaps() -> Result<(), String> {
+    let f = answer_fixture_at(1, (1280.0, 800.0))?;
+    for rating in [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy] {
+        let cell =
+            stats_element(&f.rt, &format!("review-rating-{}", rating.code()));
+        let key =
+            display_answer_key(f.rt.state.options.study.answer_key(rating));
+        assert!(
+            stats_descendants(&f.rt, &cell)
+                .iter()
+                .any(|element| element.text.as_deref() == Some(key.as_str())),
+            "desktop {rating:?} keeps its {key} keycap"
+        );
+    }
     Ok(())
 }
 

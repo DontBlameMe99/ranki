@@ -14,7 +14,7 @@ use crate::store::now_secs;
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "answering needs the store, card, rating, and scheduler"
+    reason = "answering needs the store, card, rating, scheduler, and output mode"
 )]
 pub fn print_answer(
     collection: &mut Collection,

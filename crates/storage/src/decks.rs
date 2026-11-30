@@ -487,6 +487,39 @@ impl Collection {
         options::write_deck(&self.conn, deck)
     }
 
+    /// Points a deck at a preset used by no other deck.
+    pub(crate) fn ensure_private_preset(
+        &self,
+        deck: &mut EffectiveDeck,
+    ) -> Result<(), StoreError> {
+        let presets = self.presets()?;
+        let Some(current) = presets.iter().find(|p| p.id == deck.preset_id)
+        else {
+            return Err(StoreError::NotFound(format!(
+                "preset {}",
+                deck.preset_id
+            )));
+        };
+        let shared = self.effective_decks()?.iter().any(|other| {
+            other.id != deck.id && other.preset_id == deck.preset_id
+        });
+        let expected = format!("{} options", deck.name);
+        if !shared
+            && current.id != 1
+            && (current.name == expected || current.name.ends_with(" options"))
+        {
+            return Ok(());
+        }
+        let mut copy = current.clone();
+        copy.id = ranki_model::next_id(anki::now_ms()?);
+        copy.name = expected;
+        copy.mtime_secs = anki::now_secs()?;
+        copy.usn = -1;
+        self.write_preset(&copy)?;
+        deck.preset_id = copy.id;
+        Ok(())
+    }
+
     /// Lists every deck, including an empty Default deck.
     ///
     /// # Errors

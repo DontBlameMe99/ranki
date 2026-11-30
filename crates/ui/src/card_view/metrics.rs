@@ -31,6 +31,9 @@ fn fit_size(characters: f32, available: f32, width: f32) -> f32 {
     (available * width / (0.775 * characters)).max(0.0).sqrt()
 }
 
+/// Smallest card text size. Longer bodies scroll instead of shrinking below it.
+pub const MIN_STAGE_TEXT_SIZE: f32 = 16.0;
+
 /// Sizes question and answer text for one review stage frame.
 ///
 /// Both halves share one budget when the answer shows, so a long question and a
@@ -82,8 +85,12 @@ pub fn stage_text_sizes(
         f32::INFINITY
     };
     let fitted = fit_size(shared, available, width).min(by_lines);
-    let question_size = fitted.min(if answer_visible { 40.0 } else { 84.0 });
-    let answer_size = answer_visible.then(|| fitted.min(32.0));
+    let question_size = fitted.clamp(
+        MIN_STAGE_TEXT_SIZE,
+        if answer_visible { 40.0 } else { 84.0 },
+    );
+    let answer_size =
+        answer_visible.then(|| fitted.clamp(MIN_STAGE_TEXT_SIZE, 32.0));
     (question_size, answer_size)
 }
 
@@ -187,5 +194,17 @@ mod tests {
         );
         let total = (question_size + answer_size.unwrap()) * 1.25 * 6.0;
         assert!(total <= 490.0 * 0.52 + 0.01, "lines take {total}");
+    }
+
+    #[test]
+    fn long_card_text_stays_readable() {
+        let long = body(&"x".repeat(4000), false);
+        let (question, answer) =
+            stage_text_sizes(Some(&long), Some(&long), 490.0, 320.0, true);
+        assert_eq!(question, 16.0);
+        assert_eq!(answer, Some(16.0));
+        let (hidden, _) =
+            stage_text_sizes(Some(&long), None, 320.0, 320.0, false);
+        assert_eq!(hidden, 16.0);
     }
 }

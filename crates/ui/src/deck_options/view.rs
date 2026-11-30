@@ -11,7 +11,7 @@ use crate::{
 
 use super::State;
 use super::close;
-use super::save::{copy_preset, save};
+use super::save::save;
 
 pub(super) fn body(ui: &State, kit: &kit::Kit, colors: theme::Palette) -> El {
     col()
@@ -21,16 +21,6 @@ pub(super) fn body(ui: &State, kit: &kit::Kit, colors: theme::Palette) -> El {
         .gap(theme::SPACE_RELATED)
         .child(section(colors, "Daily limits"))
         .child(daily_fields(kit, ui))
-        .child(
-            kit::Checkbox::new(ui.ignore_review_limit)
-                .label("New cards ignore review limit")
-                .on_toggle(|app: &mut AppState| {
-                    let options = &mut app.deck_options;
-                    options.ignore_review_limit = !options.ignore_review_limit;
-                })
-                .build(kit)
-                .key("deck-options-ignore"),
-        )
         .child(section(colors, "Learning steps"))
         .child(learning_fields(kit, ui))
         .child(section(colors, "FSRS"))
@@ -54,20 +44,6 @@ fn daily_fields(kit: &kit::Kit, ui: &State) -> El {
             "200",
             |app: &mut AppState| &mut app.deck_options.reviews_per_day,
         ))
-        .child(labeled_field(
-            kit,
-            "New cards/day this deck only",
-            &ui.new_limit,
-            "Preset",
-            |app: &mut AppState| &mut app.deck_options.new_limit,
-        ))
-        .child(labeled_field(
-            kit,
-            "Reviews/day this deck only",
-            &ui.review_limit,
-            "Preset",
-            |app: &mut AppState| &mut app.deck_options.review_limit,
-        ))
 }
 
 fn learning_fields(kit: &kit::Kit, ui: &State) -> El {
@@ -90,62 +66,47 @@ fn learning_fields(kit: &kit::Kit, ui: &State) -> El {
 }
 
 fn fsrs_fields(kit: &kit::Kit, ui: &State) -> El {
-    col()
-        .gap(theme::SPACE_RELATED)
-        .child(labeled_field(
-            kit,
-            "Desired retention (preset)",
-            &ui.desired_retention,
-            "0.9",
-            |app: &mut AppState| &mut app.deck_options.desired_retention,
-        ))
-        .child(labeled_field(
-            kit,
-            "Desired retention (this deck only)",
-            &ui.desired_retention_override,
-            "Preset",
-            |app: &mut AppState| {
-                &mut app.deck_options.desired_retention_override
-            },
-        ))
+    col().gap(theme::SPACE_RELATED).child(labeled_field(
+        kit,
+        "Desired retention",
+        &ui.desired_retention,
+        "0.9",
+        |app: &mut AppState| &mut app.deck_options.desired_retention,
+    ))
 }
 
-pub(super) fn footer(style: Style) -> El {
-    row()
-        .w_full()
-        .flex_wrap()
-        .justify_end()
-        .gap(theme::SPACE_RELATED)
-        .child(
-            components::dialog_button(
-                style,
-                ButtonTone::Neutral,
-                "deck-options-copy",
-                "Copy preset for this deck",
-                None,
-            )
-            .on_press_tx(|app: &mut AppState, _tx: &mut Tx| copy_preset(app)),
-        )
-        .child(
-            components::dialog_button(
-                style,
-                ButtonTone::Neutral,
-                "deck-options-cancel",
-                "Cancel",
-                None,
-            )
-            .on_press_tx(|app: &mut AppState, _tx: &mut Tx| close(app)),
-        )
-        .child(
-            components::dialog_button(
-                style,
-                ButtonTone::Primary,
-                "deck-options-save",
-                "Save",
-                None,
-            )
-            .on_press_tx(|app: &mut AppState, _tx: &mut Tx| save(app)),
-        )
+pub(super) fn footer(style: Style, narrow: bool) -> El {
+    let cancel = components::dialog_button(
+        style,
+        ButtonTone::Neutral,
+        "deck-options-cancel",
+        "Cancel",
+        None,
+    )
+    .on_press_tx(|app: &mut AppState, _tx: &mut Tx| close(app));
+    let save = components::dialog_button(
+        style,
+        ButtonTone::Primary,
+        "deck-options-save",
+        "Save",
+        None,
+    )
+    .on_press_tx(|app: &mut AppState, _tx: &mut Tx| save(app));
+    if narrow {
+        col()
+            .w_full()
+            .gap(theme::SPACE_RELATED)
+            .child(row().justify_end().child(cancel))
+            .child(row().justify_end().child(save))
+    } else {
+        row()
+            .w_full()
+            .flex_wrap()
+            .justify_end()
+            .gap(theme::SPACE_RELATED)
+            .child(cancel)
+            .child(save)
+    }
 }
 
 #[expect(

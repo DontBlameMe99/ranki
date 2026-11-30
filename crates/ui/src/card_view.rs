@@ -31,6 +31,6 @@ mod fixtures;
 
 pub use content::{Side, TextRun};
 pub use media::{media_column, media_refs};
-pub use metrics::stage_text_sizes;
+pub use metrics::{MIN_STAGE_TEXT_SIZE, stage_text_sizes};
 pub use render::{Cache, Rendered, render, render_preview};
-pub use view::view;
+pub use view::{field_view, view};

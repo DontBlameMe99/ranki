@@ -46,9 +46,7 @@ impl Drop for McpClient {
 
 impl McpClient {
     fn start(app: &Isolated) -> Self {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_ranki"))
-            .env("XDG_DATA_HOME", &app.data)
-            .env("XDG_CONFIG_HOME", &app.config)
+        let mut process = command(app)
             .arg("mcp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -168,15 +166,20 @@ fn isolated(dir: &TempDir, name: &str) -> Isolated {
     Isolated { data, config }
 }
 
+fn command(app: &Isolated) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ranki"));
+    command
+        .env_clear()
+        .env("HOME", &app.config)
+        .env("XDG_DATA_HOME", &app.data)
+        .env("XDG_CONFIG_HOME", &app.config);
+    command
+}
+
 fn collection(dir: &TempDir, name: &str) -> (Isolated, PathBuf) {
     let app = isolated(dir, name);
     let path = app.data.join("ranki/collection.anki2");
-    let output = Command::new(env!("CARGO_BIN_EXE_ranki"))
-        .env("XDG_DATA_HOME", &app.data)
-        .env("XDG_CONFIG_HOME", &app.config)
-        .arg("check")
-        .output()
-        .unwrap();
+    let output = command(&app).arg("check").output().unwrap();
     assert!(
         output.status.success(),
         "{}",
@@ -191,6 +194,22 @@ fn fixture() -> (TempDir, McpClient) {
     let (app, _collection) = collection(&dir, "collection");
     let client = McpClient::start(&app);
     (dir, client)
+}
+
+#[test]
+fn stdio_creates_a_collection_on_first_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = isolated(&dir, "fresh");
+    let collection = app.data.join("ranki/collection.anki2");
+    assert!(!collection.exists());
+
+    let mut client = McpClient::start(&app);
+    let decks = client.tool("list_decks", json!({}));
+    assert!(decks["decks"].is_array());
+    let created = client
+        .tool("create_deck", json!({"name": "First run", "confirm": true}));
+    assert_eq!(created["name"], json!("First run"));
+    assert!(collection.is_file());
 }
 
 fn add_note(

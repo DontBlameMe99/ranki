@@ -7,11 +7,12 @@ use super::{
     seed, text, text_in,
 };
 use crate::{
-    app::{Confirmation, UiAction, View, dispatch},
+    app::{self, Confirmation, UiAction, View, dispatch},
     browse::{self, QueryResult},
 };
 use ranki_model::{NewNote, StockModelKind};
 use rune::{Color, Key, Mods};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
@@ -705,6 +706,140 @@ fn browse_question_keeps_the_full_text() -> Result<(), String> {
 }
 
 #[test]
+fn browse_preview_typesets_math() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    app::setup(&mut f.rt.state, Arc::new(|| {}));
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let question = r"Area \(\frac{1}{2}\) here";
+    let cards =
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id,
+                deck_id: f.deck,
+                fields: vec![question.to_owned(), String::from("Answer")],
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    let card_id = *cards.first().ok_or("new note has no card")?;
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    f.rt.update(|state, _| state.browse.selected = Some(card_id));
+    f.rt.frame(STEP);
+
+    let front = by_key(&f.rt, "browse-preview-front");
+    assert!(
+        !front.text.as_deref().unwrap_or("").contains('\\'),
+        "browse preview still shows raw TeX"
+    );
+    let math = by_key(&f.rt, "browse-preview-front-math-0");
+    assert!(
+        math.text.is_none(),
+        "browse preview draws math instead of source glyphs"
+    );
+    assert!(
+        math.rect[2] > 0.0 && math.rect[3] > 0.0,
+        "typeset math has no drawn size"
+    );
+    Ok(())
+}
+
+/// Right edge of one typeset expression and of the line it is drawn on.
+struct MathEdge {
+    key: String,
+    right: f32,
+    limit: f32,
+}
+
+/// Every typeset expression the preview draws for one wide equation.
+fn preview_math_edges(viewport: (f32, f32)) -> Result<Vec<MathEdge>, String> {
+    let mut f = seed(1, no_save())?;
+    app::setup(&mut f.rt.state, Arc::new(|| {}));
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let answer = r"\[f(-x) = -2(-x)^3 + (-x) - 1 = 2x^3 + x - 1\]";
+    let cards =
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id,
+                deck_id: f.deck,
+                fields: vec![String::from("Symmetry?"), answer.to_owned()],
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    let card_id = *cards.first().ok_or("new note has no card")?;
+    let mut rt = runtime_at(f.rt.state, viewport);
+
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+    rt.update(|state, _| state.browse.selected = Some(card_id));
+    rt.frame(STEP);
+
+    let elements = rt.elements();
+    let lines = elements
+        .iter()
+        .map(|element| (element.path.as_str(), element.rect))
+        .collect::<Vec<_>>();
+    let mut edges = Vec::new();
+    let mut checked = 0usize;
+    for element in &elements {
+        let Some(key) = element.key.as_deref() else {
+            continue;
+        };
+        if !key.starts_with("browse-preview-back-math") {
+            continue;
+        }
+        let line = element
+            .path
+            .rsplit_once('/')
+            .and_then(|(path, _)| {
+                lines.iter().find(|(other, _)| *other == path)
+            })
+            .map(|(_, rect)| *rect)
+            .ok_or_else(|| format!("no laid-out line for {key}"))?;
+        assert!(element.rect[3] > 0.0, "{key} drew nothing");
+        edges.push(MathEdge {
+            key: key.to_owned(),
+            right: element.rect[0] + element.rect[2],
+            limit: line[0] + line[2],
+        });
+        checked = checked.saturating_add(1);
+    }
+    assert!(checked > 0, "the preview draws no math to fit");
+    Ok(edges)
+}
+
+#[test]
+fn browse_preview_keeps_wide_math_inside_its_line() -> Result<(), String> {
+    for viewport in [(1280.0, 800.0), (390.0, 844.0)] {
+        for edge in preview_math_edges(viewport)? {
+            assert!(
+                edge.right <= edge.limit + 0.5,
+                "{} runs {} pt past the field edge at {viewport:?}: right {}, limit {}",
+                edge.key,
+                edge.right - edge.limit,
+                edge.right,
+                edge.limit
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn browse_header_stacks_and_table_fills_mobile_width() -> Result<(), String> {
     let f = seed(2, no_save())?;
     let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
@@ -737,6 +872,135 @@ fn browse_header_stacks_and_table_fills_mobile_width() -> Result<(), String> {
         preview.rect[3] <= 716.0 + EPS,
         "stacked preview stays within the viewport: {}",
         preview.rect[3]
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_phone_rows_fit_inside_the_table() -> Result<(), String> {
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (320.0, 568.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+
+    let table = by_key(&rt, "browse-table");
+    let menu = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            element
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("browse-menu-"))
+        })
+        .ok_or("no card action button is mounted")?;
+    let id = menu
+        .key
+        .as_deref()
+        .and_then(|key| key.strip_prefix("browse-menu-"))
+        .ok_or("card action button has no card id")?;
+    let question = by_key(&rt, &format!("browse-question-{id}"));
+
+    assert!(
+        question.rect[2] >= 0.4 * table.rect[2] - EPS,
+        "card name gets only {} of {} pt: {}",
+        question.rect[2],
+        table.rect[2],
+        0.4 * table.rect[2]
+    );
+    assert!(
+        menu.rect[0] >= table.rect[0] - EPS,
+        "card action starts left of the table: {}",
+        menu.rect[0]
+    );
+    assert!(
+        menu.rect[0] + menu.rect[2] <= table.rect[0] + table.rect[2] + EPS,
+        "card action overflows the table: {}",
+        menu.rect[0] + menu.rect[2]
+    );
+    assert!(
+        rt.find("browse-cards-header").is_none(),
+        "phone layout still shows the CARDS column"
+    );
+    for element in rt.elements() {
+        let Some(key) = element.key.as_deref() else {
+            continue;
+        };
+        if !key.starts_with("browse-") {
+            continue;
+        }
+        assert!(
+            element.rect[0] + element.rect[2] <= 320.0 + EPS,
+            "{key} extends past the viewport: {}",
+            element.rect[0] + element.rect[2]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn browse_phone_keeps_the_preview_on_screen_at_568() -> Result<(), String> {
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (320.0, 568.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+
+    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let preview = by_key(&rt, &format!("browse-detail-{selected}"));
+    assert!(
+        preview.rect[1] + preview.rect[3] <= 568.0 - 56.0,
+        "the preview is below the phone nav at 320x568: {}",
+        preview.rect[1] + preview.rect[3]
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_preview_keeps_a_usable_height_on_short_phones() -> Result<(), String>
+{
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (320.0, 480.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+
+    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let preview = by_key(&rt, &format!("browse-detail-{selected}"));
+    assert!(
+        preview.rect[3] >= 160.0 - EPS,
+        "phone preview collapses to {} pt",
+        preview.rect[3]
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_short_phone_wheel_over_table_scrolls_the_page() -> Result<(), String>
+{
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (320.0, 480.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+
+    let selected = rt.state.browse.selected.ok_or("no selected card")?;
+    let preview_key = format!("browse-detail-{selected}");
+    let table = by_key(&rt, "browse-table");
+    let before = by_key(&rt, &preview_key).rect[1];
+    let x = table.rect[0] + table.rect[2] * 0.5;
+    let y = table.rect[1] + 20.0;
+
+    rt.wheel(x, y, -400.0);
+    for _ in 0..10 {
+        rt.frame(STEP);
+    }
+
+    let after = by_key(&rt, &preview_key).rect[1];
+    assert!(
+        after < before - 40.0,
+        "wheel over the table left the preview at {after} (was {before})"
     );
     Ok(())
 }

@@ -58,6 +58,12 @@ pub fn run_deck_command(
         | Command::Due { .. }
         | Command::Search { .. }
         | Command::Show { .. }
+        | Command::CardInfo { .. }
+        | Command::CardSuspend { .. }
+        | Command::CardUnsuspend { .. }
+        | Command::CardMove { .. }
+        | Command::CardDelete { .. }
+        | Command::NoteDelete { .. }
         | Command::AddNote { .. }
         | Command::NoteEdit { .. }
         | Command::AddImageOcclusion { .. }
@@ -70,7 +76,8 @@ pub fn run_deck_command(
         | Command::Check
         | Command::Connect { .. }
         | Command::Sync { .. }
-        | Command::Mcp => {}
+        | Command::Mcp
+        | Command::Completions { .. } => {}
     }
     Ok(())
 }

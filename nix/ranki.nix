@@ -9,6 +9,69 @@ self: {
   hasConfig = cfg.settings != {};
 
   validOrNull = predicate: value: value == null || predicate value;
+  # Key names mirror the Rust config schema (crates/model/src/config.rs), the source of truth.
+  configKeys = {
+    ui = [
+      "theme"
+      "font_size"
+      "review_batch_size"
+      "show_keyboard_hints"
+      "reduce_motion"
+      "math_syntax"
+    ];
+    scheduler = [
+      "desired_retention"
+      "auto_optimize"
+      "params"
+      "decay"
+      "last_optimized"
+      "reviews_since"
+    ];
+    sync = [
+      "enabled"
+      "auto_sync"
+      "username"
+      "key_file"
+      "retries"
+      "backoff_ms"
+    ];
+    study = [
+      "leech_enabled"
+      "again"
+      "hard"
+      "good"
+      "easy"
+    ];
+  };
+
+  # config.toml is snake_case, so a camelCase or misspelled key stops the build
+  # instead of reaching Ranki, which would only warn and use the default.
+  unknownKeys = settings: let
+    sectionKeys = name:
+      if builtins.isAttrs (settings.${name} or null)
+      then builtins.attrNames settings.${name}
+      else [];
+    wrongKeys = name:
+      map (key: "${name}.${key}") (
+        builtins.filter (key: !builtins.elem key (configKeys.${name} or [])) (
+          sectionKeys name
+        )
+      );
+    wrongSections =
+      builtins.filter (name: !(builtins.hasAttr name configKeys)) (builtins.attrNames settings);
+  in
+    wrongSections ++ builtins.concatMap wrongKeys (builtins.attrNames settings);
+
+  # The option type checks definitions, which still hold a nested `mkIf` as a
+  # property set, so the names are checked on the merged value the file is
+  # rendered from.
+  checkKeys = settings: let
+    unknown = unknownKeys settings;
+  in
+    if unknown == []
+    then settings
+    else throw "programs.ranki.settings: ${lib.concatStringsSep ", " unknown} not found in config.toml; use the snake_case names";
+
   # Ranges mirror the Rust config validator (crates/model/src/config.rs), the source of truth.
   validSettings = settings: let
     section = name:
@@ -18,13 +81,15 @@ self: {
     ui = section "ui";
     scheduler = section "scheduler";
     sync = section "sync";
-    syncAuto = sync.auto_sync or (sync.autoSync or null);
-    syncKey = sync.key_file or (sync.keyFile or null);
+    syncAuto = sync.auto_sync or null;
+    syncKey = sync.key_file or null;
   in
     validOrNull (value: builtins.elem value ["dark" "light" "system"]) (
       ui.theme or null
     )
-    && validOrNull (value: builtins.isFloat value && value >= 8.0 && value <= 40.0) (
+    && validOrNull (
+      value: (builtins.isFloat value || builtins.isInt value) && value >= 8.0 && value <= 40.0
+    ) (
       ui.font_size or null
     )
     && validOrNull (value: builtins.isInt value && value >= 1 && value <= 500) (
@@ -34,33 +99,37 @@ self: {
     && validOrNull (value: builtins.elem value ["latex" "typst"]) (
       ui.math_syntax or null
     )
-    && validOrNull (value: builtins.isFloat value && value >= 0.5 && value <= 0.999) (
+    && validOrNull (value: builtins.isFloat value && value >= 0.7 && value <= 0.99) (
       scheduler.desired_retention or null
     )
     && validOrNull builtins.isBool syncAuto
     && validOrNull (value: builtins.isString value || builtins.isPath value) syncKey
     && ((settings.sync or null) == null || builtins.isAttrs settings.sync);
 
-  # Anki's Home Manager module uses camelCase; the TOML schema uses snake_case.
-  normalizeSync = settings: let
-    sync = settings.sync or {};
-    pick = canonical: alias:
-      if builtins.hasAttr canonical sync
-      then sync.${canonical}
-      else sync.${alias} or null;
-    auto = pick "auto_sync" "autoSync";
-    key = pick "key_file" "keyFile";
+  # tomlFormat writes integers as integers; the Rust config reads font_size as an f32.
+  normalizeFont = settings: let
+    ui = settings.ui or {};
   in
-    if !builtins.isAttrs (settings.sync or null) || sync == {}
-    then settings
-    else
+    if builtins.isAttrs ui && builtins.isInt (ui.font_size or null)
+    then
       settings
       // {
-        sync =
-          builtins.removeAttrs sync ["autoSync" "keyFile"]
-          // lib.optionalAttrs (auto != null) {auto_sync = auto;}
-          // lib.optionalAttrs (key != null) {key_file = toString key;};
-      };
+        ui = ui // {font_size = ui.font_size * 1.0;};
+      }
+    else settings;
+
+  # A path value would be copied into the world-readable store; the TOML writer
+  # only needs the path text, which points at the original secret.
+  normalizeKey = settings: let
+    sync = settings.sync or {};
+  in
+    if builtins.isAttrs sync && builtins.isPath (sync.key_file or null)
+    then
+      settings
+      // {
+        sync = sync // {key_file = toString sync.key_file;};
+      }
+    else settings;
 in {
   options.programs.ranki = {
     enable = lib.mkEnableOption "Ranki";
@@ -87,10 +156,10 @@ in {
       };
       description = ''
         Freeform TOML attribute set written to ~/.config/ranki/config.toml.
-        Recognized sections are ui, scheduler, and sync. `ui.math_syntax` is
-        "latex" or "typst" and sets how math is written in note fields. Sync
-        keys accept the
-        camelCase aliases autoSync and keyFile, like Anki's Home Manager module.
+        Sections and keys are the ones Ranki reads from that file, in snake_case:
+        ui, scheduler, sync, and study. An unknown key fails the build.
+        `ui.math_syntax` is "latex" or "typst" and sets how math is written in
+        note fields.
       '';
     };
 
@@ -112,7 +181,9 @@ in {
 
     xdg.configFile."ranki/config.toml" = lib.mkIf hasConfig {
       source = tomlFormat.generate "ranki-config.toml" (
-        lib.filterAttrsRecursive (_: v: v != null) (normalizeSync cfg.settings)
+        lib.filterAttrsRecursive (_: v: v != null) (
+          normalizeKey (normalizeFont (checkKeys cfg.settings))
+        )
       );
       force = cfg.forceConfig;
     };

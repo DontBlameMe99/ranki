@@ -45,6 +45,9 @@ pub struct State {
     pub generation: u64,
     /// Whether a background snapshot is still in flight.
     pub pending: bool,
+    /// Scroller width the heatmap was last aligned to the current week at.
+    /// 0 means it still owes an alignment for the next measured width.
+    pub heatmap_aligned_width: f32,
     result: PendingResult,
 }
 

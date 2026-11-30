@@ -1,3 +1,7 @@
+#![expect(
+    clippy::redundant_pub_crate,
+    reason = "the scratch directory helper is crate visible for the lifecycle tests"
+)]
 //! The [`Store`] implementation for [`Collection`], plus the
 //! collection file lifecycle.
 
@@ -95,6 +99,8 @@ use std::cell::Cell;
 use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::fs::File;
+use std::io;
 use std::path::Path;
 use std::str;
 
@@ -850,16 +856,17 @@ impl Store for Collection {
             return Ok(None);
         };
         Ok(Some(DeckSettings {
-            new_per_day: preset.new_per_day,
-            reviews_per_day: preset.reviews_per_day,
-            new_limit: deck.overrides.new_limit,
-            review_limit: deck.overrides.review_limit,
+            new_per_day: deck.overrides.new_limit.unwrap_or(preset.new_per_day),
+            reviews_per_day: deck
+                .overrides
+                .review_limit
+                .unwrap_or(preset.reviews_per_day),
             learning_steps: preset.learning_steps.clone(),
             relearning_steps: preset.relearning_steps.clone(),
-            desired_retention: clamped_retention(preset.desired_retention),
-            desired_retention_override: deck.overrides.desired_retention,
-            new_cards_ignore_review_limit: queue::new_cards_ignore_review_limit(
-                &self.conn,
+            desired_retention: clamped_retention(
+                deck.overrides
+                    .desired_retention
+                    .unwrap_or(preset.desired_retention),
             ),
         }))
     }
@@ -877,20 +884,13 @@ impl Store for Collection {
                     && *step <= ranki_model::MAX_STEP_MINUTES
             })
         };
-        let valid_limit =
-            |limit: Option<u32>| limit.is_none_or(|value| value <= 9999);
         if !valid_retention(settings.desired_retention)
-            || settings
-                .desired_retention_override
-                .is_some_and(|value| !valid_retention(value))
-            || !valid_steps(&settings.learning_steps)
             || settings.learning_steps.is_empty()
-            || !valid_steps(&settings.relearning_steps)
             || settings.relearning_steps.is_empty()
+            || !valid_steps(&settings.learning_steps)
+            || !valid_steps(&settings.relearning_steps)
             || settings.new_per_day > 9999
             || settings.reviews_per_day > 9999
-            || !valid_limit(settings.new_limit)
-            || !valid_limit(settings.review_limit)
         {
             return Err(invalid("invalid deck settings"));
         }
@@ -899,6 +899,7 @@ impl Store for Collection {
         else {
             return Err(StoreError::NotFound(format!("deck {deck_id}")));
         };
+        self.ensure_private_preset(&mut deck)?;
         let Some(mut preset) = self.preset(deck.preset_id)? else {
             return Err(StoreError::NotFound(format!(
                 "preset {}",
@@ -912,40 +913,12 @@ impl Store for Collection {
             .relearning_steps
             .clone_from(&settings.relearning_steps);
         preset.desired_retention = settings.desired_retention;
-        deck.overrides.new_limit = settings.new_limit;
-        deck.overrides.review_limit = settings.review_limit;
-        deck.overrides.desired_retention = settings.desired_retention_override;
+        deck.overrides.new_limit = Some(settings.new_per_day);
+        deck.overrides.review_limit = Some(settings.reviews_per_day);
+        deck.overrides.desired_retention = Some(settings.desired_retention);
         self.write_preset(&preset)?;
         self.write_deck(&deck)?;
-        queue::write_new_cards_ignore_review_limit(
-            &self.conn,
-            settings.new_cards_ignore_review_limit,
-        )
-    }
-
-    fn make_deck_preset_exclusive(
-        &mut self,
-        deck_id: Id,
-    ) -> Result<(), StoreError> {
-        let decks = self.effective_decks()?;
-        let Some(mut deck) = decks.into_iter().find(|deck| deck.id == deck_id)
-        else {
-            return Err(StoreError::NotFound(format!("deck {deck_id}")));
-        };
-        let Some(preset) = self.preset(deck.preset_id)? else {
-            return Err(StoreError::NotFound(format!(
-                "preset {}",
-                deck.preset_id
-            )));
-        };
-        let mut copy = preset;
-        copy.id = ranki_model::next_id(anki::now_ms()?);
-        copy.name = format!("{} (copy)", copy.name);
-        copy.mtime_secs = anki::now_secs()?;
-        copy.usn = -1;
-        self.write_preset(&copy)?;
-        deck.preset_id = copy.id;
-        self.write_deck(&deck)
+        Ok(())
     }
 
     fn last_review_secs(&self, card_id: Id) -> Result<Option<i64>, StoreError> {
@@ -1060,7 +1033,101 @@ impl Collection {
         ensure_due_indexes(&conn)?;
         Ok(Self {
             conn,
+            scratch: None,
             path: path.to_path_buf(),
+            read_only: false,
+            created: OnceCell::new(),
+            timing_config: OnceCell::new(),
+            timing_now: Cell::new(None),
+            options_cache: RefCell::new(None),
+            preset_cache: RefCell::new(None),
+            tags_cache: RefCell::new(None),
+        })
+    }
+
+    /// Copies `path` and its WAL into a scratch directory and opens that copy
+    /// with `query_only` enabled. Unlike [`Collection::open`], this skips
+    /// journal setup and index creation on the original. The scheduler
+    /// migration runs on the copy, so reads interpret a legacy collection the
+    /// same way writes do without changing the original collection.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] naming `path` when the file is missing.
+    /// Other errors are returned when the copy or read-only connection cannot
+    /// be created, connection setup fails, or the file is not an Anki
+    /// collection. These errors do not necessarily name `path`.
+    pub fn open_read_only(path: &Path) -> Result<Self, StoreError> {
+        if !path.exists() {
+            return Err(StoreError::NotFound(format!(
+                "collection does not exist: {}",
+                path.display()
+            )));
+        }
+        let name = path.file_name().ok_or_else(|| {
+            invalid(format!("invalid collection path: {}", path.display()))
+        })?;
+        let copy = |source: &Path,
+                    destination: &Path|
+         -> Result<(), StoreError> {
+            let mut input = File::open(source).map_err(|error| {
+                backend(format!(
+                    "cannot read collection at {}: {error}",
+                    source.display()
+                ))
+            })?;
+            let mut output = File::create(destination).map_err(|error| {
+                backend(format!("cannot create scratch file: {error}"))
+            })?;
+            let _ = io::copy(&mut input, &mut output).map_err(|error| {
+                backend(format!(
+                    "cannot read collection at {}: {error}",
+                    source.display()
+                ))
+            })?;
+            Ok(())
+        };
+        let scratch = scratch_dir().map_err(|error| {
+            backend(format!("cannot create scratch directory: {error}"))
+        })?;
+        let scratch_path = scratch.path().join(name);
+        copy(path, &scratch_path)?;
+        let mut wal_name = name.to_os_string();
+        wal_name.push("-wal");
+        if path.with_file_name(&wal_name).is_file() {
+            copy(
+                &path.with_file_name(&wal_name),
+                &scratch.path().join(wal_name),
+            )?;
+        }
+        let mut conn = Connection::open_with_flags(
+            &scratch_path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )
+        .map_err(|error| {
+            backend(format!(
+                "cannot open collection at {}: {error}",
+                path.display()
+            ))
+        })?;
+        // Reads interpret scheduling exactly like writes do. The upgrade runs
+        // on the private copy, so the collection on disk keeps its rows.
+        let _ = upgrade_scheduler_v2(&mut conn)?;
+        conn.execute_batch("PRAGMA query_only = ON;")
+            .map_err(backend)?;
+        register_collations(&conn)?;
+        register_functions(&conn)?;
+        if !records::table_exists(&conn, "col")? {
+            return Err(invalid(format!(
+                "not an Anki collection: {}",
+                path.display()
+            )));
+        }
+        Ok(Self {
+            conn,
+            scratch: Some(scratch),
+            path: path.to_path_buf(),
+            read_only: true,
             created: OnceCell::new(),
             timing_config: OnceCell::new(),
             timing_now: Cell::new(None),
@@ -1073,6 +1140,11 @@ impl Collection {
     /// Returns the collection's file path.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Returns whether this collection was opened without write access.
+    pub const fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// Installs a stock note type and returns the stored model.
@@ -1148,11 +1220,15 @@ params![stamp.modified, stamp.scm, json],
     }
 
     /// Checkpoints the write-ahead log, if the collection uses one.
+    /// Read-only collections have nothing to checkpoint.
     ///
     /// # Errors
     ///
     /// Returns an error when SQLite cannot report or checkpoint the journal.
     pub fn checkpoint(&self) -> Result<(), StoreError> {
+        if self.read_only {
+            return Ok(());
+        }
         let mode: String = self
             .conn
             .pragma_query_value(None, "journal_mode", |row| row.get(0))
@@ -1177,7 +1253,24 @@ params![stamp.modified, stamp.scm, json],
     /// Returns an error when the checkpoint or the SQLite close fails.
     pub fn close(self) -> Result<(), StoreError> {
         self.checkpoint()?;
-        let Self { conn, .. } = self;
-        conn.close().map_err(|(_, error)| backend(error))
+        let Self { conn, scratch, .. } = self;
+        let result = conn.close().map_err(|(_, error)| backend(error));
+        drop(scratch);
+        result
     }
+}
+
+#[cfg(unix)]
+pub(crate) fn scratch_dir() -> io::Result<tempfile::TempDir> {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
+
+    tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()
+}
+
+#[cfg(not(unix))]
+pub(crate) fn scratch_dir() -> io::Result<tempfile::TempDir> {
+    tempfile::Builder::new().tempdir()
 }

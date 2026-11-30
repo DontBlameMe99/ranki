@@ -9,12 +9,13 @@ use crate::card_view::{
         CardBlock, CodeSpan, MathKind, Side, TextRun, TextSpan, TextSpanKind,
         TokenKind,
     },
+    markup::blocks::card_blocks,
     math,
     media::media_column,
     metrics::image_height,
     occlusion::occlusion_media,
     render::Rendered,
-    runs::split_lines,
+    runs::{prepare_blocks, split_lines},
 };
 use crate::{
     app::State as AppState,
@@ -157,6 +158,129 @@ fn spans_line(
         })
         .collect::<Vec<_>>();
     styled_line(state, &styled, prepared, base, size)
+}
+
+/// Draws one note field with the same markup and math pipeline as a card body,
+/// keeping every expression inside `max_width`.
+#[must_use]
+pub fn field_view(
+    state: &AppState,
+    source: &str,
+    key: String,
+    style: TextStyle,
+    base: Color,
+    max_width: f32,
+) -> El {
+    let mut preparer = math::MathPreparer::default();
+    let mut blocks = card_blocks(source);
+    prepare_blocks(&mut blocks, Some(&mut preparer));
+    let typeset = preparer.finish();
+    let colors = state.colors();
+    let mut body = col().w_full();
+    let mut text_key = Some(key.clone());
+    let mut math_index = 0usize;
+
+    for block in blocks {
+        match block {
+            CardBlock::Text(lines) => {
+                for line in lines {
+                    let has_math = line
+                        .spans
+                        .iter()
+                        .any(|span| span.math && !span.source.is_empty());
+                    let mut line_el = row().w_full().flex_wrap();
+                    let mut content = String::new();
+                    let mut ranges = Vec::new();
+                    for span in line.spans {
+                        let styled = SpanStyle {
+                            text: span.text.as_str(),
+                            color: span.foreground.unwrap_or(base),
+                            background: span.background,
+                            source: span.source.as_str(),
+                            kind: span.math_kind,
+                            math: span.math,
+                            code: span.kind == TextSpanKind::Code,
+                        };
+                        if styled.math && !styled.source.is_empty() {
+                            if !content.is_empty() {
+                                line_el = line_el.child(field_text(
+                                    &content,
+                                    &ranges,
+                                    style,
+                                    base,
+                                    has_math,
+                                    &mut text_key,
+                                ));
+                                content.clear();
+                                ranges.clear();
+                            }
+                            line_el = line_el.child(
+                                math::fitted_element(
+                                    state.images.as_ref(),
+                                    &typeset,
+                                    styled.source,
+                                    styled.kind,
+                                    styled.color,
+                                    style.size,
+                                    max_width,
+                                )
+                                .key(format!("{key}-math-{math_index}")),
+                            );
+                            math_index = math_index.saturating_add(1);
+                        } else {
+                            push_span_range(&mut content, &mut ranges, &styled);
+                        }
+                    }
+                    if !content.is_empty() {
+                        line_el = line_el.child(field_text(
+                            &content,
+                            &ranges,
+                            style,
+                            base,
+                            has_math,
+                            &mut text_key,
+                        ));
+                    }
+                    body = body.child(line_el);
+                }
+            }
+            CardBlock::Code { language, lines } => {
+                body = body.child(code_block(
+                    language.as_deref(),
+                    &lines,
+                    colors,
+                    style.size,
+                ));
+            }
+        }
+    }
+    if let Some(key) = text_key {
+        body = body.key(key);
+    }
+    body
+}
+
+fn field_text(
+    content: &str,
+    ranges: &[Span],
+    style: TextStyle,
+    base: Color,
+    inline_math: bool,
+    key: &mut Option<String>,
+) -> El {
+    let mut el = rich(content.to_owned(), ranges.to_vec())
+        .font(style)
+        .color(base)
+        .wrap();
+    el = if inline_math {
+        el.shrink()
+    } else {
+        el.w_full()
+    };
+    if let Some(value) = key.take() {
+        el = el.key(value);
+    }
+    el
 }
 
 struct SpanStyle<'a> {

@@ -5,14 +5,10 @@ use rune_kit::{self as kit, ScrollBar};
 
 use crate::{app::State as AppState, card_view, theme};
 
-use super::{
-    data::plain_text,
-    metrics::{
-        FIELD_PAD_X, FIELD_PAD_Y, GRID_GAP, PAGE_GAP, PAGE_PAD_BOTTOM_DESKTOP,
-        PAGE_PAD_BOTTOM_MOBILE, PAGE_PAD_TOP_DESKTOP, PAGE_PAD_TOP_MOBILE,
-        PANEL_RADIUS, PREVIEW_GAP, PREVIEW_KV_GAP, PREVIEW_PAD,
-        PREVIEW_STICKY_TOP, PREVIEW_WIDTH, TABLE_MIN_HEIGHT,
-    },
+use super::metrics::{
+    FIELD_BORDER, FIELD_PAD_X, FIELD_PAD_Y, MOBILE_PREVIEW_MIN_HEIGHT,
+    PAGE_PAD_BOTTOM_MOBILE, PANEL_RADIUS, PREVIEW_GAP, PREVIEW_KV_GAP,
+    PREVIEW_STICKY_TOP, PREVIEW_WIDTH,
 };
 
 impl super::State {
@@ -22,15 +18,17 @@ impl super::State {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the preview needs the measured header height"
+        reason = "the preview needs state, width, the measured height, and the field width"
     )]
     pub(super) fn detail(
         &self,
         state: &AppState,
         wide: bool,
-        header_height: f32,
+        available_height: f32,
+        field_width: f32,
     ) -> El {
         let colors = state.colors();
+        let min_height = if wide { 0.0 } else { MOBILE_PREVIEW_MIN_HEIGHT };
         let kit = state.kit();
         let detail_key = self
             .selected
@@ -44,29 +42,18 @@ impl super::State {
             .radius(PANEL_RADIUS)
             .fill(colors.base)
             .border(1.0, colors.surface0);
-        let available_height = if wide {
-            state.height
-                - PAGE_PAD_TOP_DESKTOP
-                - PAGE_PAD_BOTTOM_DESKTOP
-                - header_height
-                - PAGE_GAP
-        } else {
-            state.height
-                - PAGE_PAD_TOP_MOBILE
-                - PAGE_PAD_BOTTOM_MOBILE
-                - theme::MOBILE_NAV_HEIGHT
-                - header_height
-                - PAGE_GAP
-                - GRID_GAP
-                - TABLE_MIN_HEIGHT
-        };
-        detail = detail
-            .max_h(available_height.max(0.0))
-            .scroll(ScrollSpec::default());
+        let page_scroll = !wide
+            && available_height + PAGE_PAD_BOTTOM_MOBILE
+                < MOBILE_PREVIEW_MIN_HEIGHT;
+        if !page_scroll {
+            detail = detail
+                .max_h(available_height.max(min_height))
+                .scroll(ScrollSpec::default());
+        }
         if wide {
             detail = detail.sticky_top(PREVIEW_STICKY_TOP);
         } else {
-            detail = detail.w_full();
+            detail = detail.w_full().min_h(MOBILE_PREVIEW_MIN_HEIGHT);
         }
         let Some(id) = self.selected else {
             detail.push_child(
@@ -142,7 +129,13 @@ impl super::State {
         {
             let source = card.source.as_deref().filter(|_| index == 0);
             detail = detail.child(field_preview(
-                state, index, label, value, source, colors,
+                state,
+                index,
+                label,
+                value,
+                source,
+                colors,
+                field_width,
             ));
         }
         detail.scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit))
@@ -153,7 +146,7 @@ impl super::State {
 /// the card shows.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a field preview needs its index, label, value, and palette"
+    reason = "a field preview needs its index, label, value, palette, and width"
 )]
 fn field_preview(
     state: &AppState,
@@ -162,6 +155,7 @@ fn field_preview(
     value: &str,
     source_tag: Option<&str>,
     colors: theme::Palette,
+    field_width: f32,
 ) -> El {
     let key = if index == 0 {
         "browse-preview-front".to_owned()
@@ -175,18 +169,15 @@ fn field_preview(
     } else {
         (15.0, 400.0, colors.text, 22.5)
     };
-    let mut content = plain_text(value);
+    let mut content = value.to_owned();
     if let Some(tag) = source_tag {
         content.push_str(" (");
         content.push_str(tag);
         content.push(')');
     }
-    let rendered_value = text(content)
-        .key(key)
-        .font(TextStyle::new(size, weight).lh(line_height))
-        .color(ink)
-        .wrap()
-        .w_full();
+    let style = TextStyle::new(size, weight).lh(line_height);
+    let rendered_value =
+        card_view::field_view(state, &content, key, style, ink, field_width);
     let mut field_box = col()
         .w_full()
         .gap(theme::SPACE_RELATED)
@@ -194,18 +185,16 @@ fn field_preview(
         .py(FIELD_PAD_Y)
         .radius(12.0)
         .fill(colors.mantle)
-        .border(1.0, colors.surface0)
+        .border(FIELD_BORDER, colors.surface0)
         .child(rendered_value);
     let refs = card_view::media_refs(value);
     if !refs.is_empty() {
-        let media_width =
-            PREVIEW_WIDTH - 2.0 * PREVIEW_PAD - 2.0 * FIELD_PAD_X - 2.0;
         field_box = field_box.child(card_view::media_column(
             state,
             &refs,
             colors,
             180.0,
-            media_width,
+            field_width,
         ));
     }
     col()

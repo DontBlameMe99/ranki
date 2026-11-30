@@ -35,24 +35,27 @@ use crate::connect::rpc::parse_request;
 
 const WORKER_COUNT: usize = 4;
 
+pub fn bind(port: u16) -> CliResult<Server> {
+    let address = ("127.0.0.1", port);
+    Server::http(address).map_err(|error| {
+        CliError::Message(format!("cannot listen on 127.0.0.1:{port}: {error}"))
+    })
+}
+
 #[expect(
     clippy::too_many_arguments,
-    reason = "the HTTP entry point takes its collection, media directory, port, and scheduler"
+    reason = "the HTTP server shares the bound socket, collection, media, and scheduler"
 )]
 pub fn serve(
+    server: &Server,
     path: &Path,
-    port: u16,
     media_dir: &Path,
     scheduler: &FsrsScheduler,
     math_syntax: MathSyntax,
 ) -> CliResult<()> {
-    let address = ("127.0.0.1", port);
-    let server = Server::http(address).map_err(|error| {
-        CliError::Message(format!("cannot listen on 127.0.0.1:{port}: {error}"))
-    })?;
     let store = Arc::new(Mutex::new(Collection::open(path)?));
     eprintln!("listening on {}", server.server_addr());
-    serve_incoming(&server, &store, media_dir, scheduler, math_syntax)
+    serve_incoming(server, &store, media_dir, scheduler, math_syntax)
 }
 
 #[expect(

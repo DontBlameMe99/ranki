@@ -13,8 +13,9 @@ use super::{
     icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
     metrics::{
         BUTTON_RADIUS, BUTTON_SIZE, CARD_INDENT, CARD_MARKER_X,
-        HEADER_ROW_HEIGHT, MARKER_WIDTH, MARKER_X, NAME_GAP, ROW_GAP,
-        ROW_MIN_HEIGHT, ROW_PAD_LEFT, ROW_PAD_RIGHT, SUB_INDENT,
+        HEADER_ROW_HEIGHT, MARKER_WIDTH, MARKER_X, MOBILE_CARD_INDENT,
+        MOBILE_CARD_MARKER_X, MOBILE_MARKER_X, MOBILE_SUB_INDENT, NAME_GAP,
+        ROW_GAP, ROW_MIN_HEIGHT, ROW_PAD_LEFT, ROW_PAD_RIGHT, SUB_INDENT,
         TILE_ICON_SIZE, TILE_RADIUS, TILE_SIZE, TILE_SMALL_ICON_SIZE,
         TILE_SMALL_RADIUS, TILE_SMALL_SIZE,
     },
@@ -53,10 +54,11 @@ fn header_cell(
 pub(super) fn header_row(
     columns: (f32, f32, f32),
     colors: theme::Palette,
+    sticky: bool,
 ) -> El {
-    row()
+    let wide = columns.0 > 0.0;
+    let mut header = row()
         .key("browse-header")
-        .sticky_top(0.0)
         .min_h(HEADER_ROW_HEIGHT)
         .w_full()
         .pl(ROW_PAD_LEFT)
@@ -64,13 +66,19 @@ pub(super) fn header_row(
         .gap(ROW_GAP)
         .items_center()
         .fill(colors.crust)
-        .child(header_cell("browse-name-header", "NAME", None, colors))
-        .child(header_cell(
+        .child(header_cell("browse-name-header", "NAME", None, colors));
+    if sticky {
+        header = header.sticky_top(0.0);
+    }
+    if wide {
+        header = header.child(header_cell(
             "browse-cards-header",
             "CARDS",
             Some(columns.0),
             colors,
-        ))
+        ));
+    }
+    header
         .child(header_cell(
             "browse-due-header",
             "DUE",
@@ -144,11 +152,18 @@ pub(super) fn group_row(
     colors: theme::Palette,
     exit_offset: f32,
 ) -> El {
+    let wide = columns.0 > 0.0;
     let path = group.path.clone();
     let toggle_path = group.path.clone();
     let chevron_path = group.path.clone();
     let chevron_label = group.path.clone();
     let sub = group.path.contains("::");
+    let (sub_indent, marker_x) = if wide {
+        (SUB_INDENT, MARKER_X)
+    } else {
+        (MOBILE_SUB_INDENT, MOBILE_MARKER_X)
+    };
+    let name_gap = if wide { NAME_GAP } else { ROW_GAP };
     let glyph = if group.has_children { &LAYERS } else { &BOOK };
     let fill = group_fill(group, sub, colors);
     let chevron_shades = components::Shades {
@@ -184,7 +199,7 @@ pub(super) fn group_row(
     let mut first = row()
         .grow(1.0)
         .min_w(0.0)
-        .gap(NAME_GAP)
+        .gap(name_gap)
         .items_center()
         .child(components::pressable(
             chevron_shades,
@@ -212,10 +227,10 @@ pub(super) fn group_row(
                     colors.subtext,
                 )),
         ))
-        .child(deck_tile(glyph, sub, colors))
+        .child(deck_tile(glyph, sub || !wide, colors))
         .child(name);
     if sub {
-        first = first.pl(SUB_INDENT);
+        first = first.pl(sub_indent);
     }
     let mut line = row()
         .key(format!("browse-group-{path}"))
@@ -236,18 +251,19 @@ pub(super) fn group_row(
         .on_press_tx(move |state: &mut AppState, tx| {
             toggle_group(state, &toggle_path, tx);
         })
-        .child(first)
-        .child(
+        .child(first);
+    if wide {
+        line = line.child(
             text(format!("{} cards", group.count))
                 .font(theme::TEXT_CAPTION)
                 .color(colors.subtext)
                 .w(columns.0)
                 .align(Align::End),
-        )
-        .child(el().w(columns.1))
-        .child(el().w(columns.2));
+        );
+    }
+    line = line.child(el().w(columns.1)).child(el().w(columns.2));
     if sub {
-        line = line.child(marker(MARKER_X, colors));
+        line = line.child(marker(marker_x, colors));
     }
     line
 }
@@ -287,7 +303,8 @@ fn question_element(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "the row needs its id, cached data, selection, columns, and palette"
+    clippy::too_many_lines,
+    reason = "one card row builds the question, cells, and action button"
 )]
 pub(super) fn card_row(
     id: Id,
@@ -297,7 +314,13 @@ pub(super) fn card_row(
     colors: theme::Palette,
     exit_offset: f32,
 ) -> El {
+    let wide = columns.0 > 0.0;
     let question = row_data.question.clone();
+    let (card_indent, marker_x, card_marker_x) = if wide {
+        (CARD_INDENT, MARKER_X, CARD_MARKER_X)
+    } else {
+        (MOBILE_CARD_INDENT, MOBILE_MARKER_X, MOBILE_CARD_MARKER_X)
+    };
     let fill = if active {
         selected_fill(colors)
     } else {
@@ -311,13 +334,13 @@ pub(super) fn card_row(
         press: Color::TRANSPARENT,
         focus: colors.mauve,
     };
-    row()
+    let mut line = row()
         .key(format!("browse-row-{id}"))
         .transition(row_exit(exit_offset))
         .fold_glide(COLLAPSE_MOTION)
         .min_h(ROW_MIN_HEIGHT)
         .w_full()
-        .pl(ROW_PAD_LEFT + CARD_INDENT)
+        .pl(ROW_PAD_LEFT + card_indent)
         .pr(ROW_PAD_RIGHT)
         .gap(ROW_GAP)
         .items_center()
@@ -331,8 +354,11 @@ pub(super) fn card_row(
         .on_secondary_press(move |state: &mut AppState, press, _tx| {
             open_card_menu(state, id, press);
         })
-        .child(question_element(id, row_data, colors))
-        .child(el().w(columns.0))
+        .child(question_element(id, row_data, colors));
+    if wide {
+        line = line.child(el().w(columns.0));
+    }
+    line = line
         .child(
             text(row_data.due.clone())
                 .key(format!("browse-due-{id}"))
@@ -374,8 +400,9 @@ pub(super) fn card_row(
                     )),
             )),
         )
-        .child(marker(MARKER_X, colors))
-        .child(marker(CARD_MARKER_X, colors))
+        .child(marker(marker_x, colors))
+        .child(marker(card_marker_x, colors));
+    line
 }
 
 pub(super) fn empty_state(
@@ -404,7 +431,7 @@ pub(super) fn empty_state(
         .items_center()
         .justify_center()
         .gap(theme::SPACE_RELATED)
-        .py(theme::SPACE_GUTTER)
+        .py(12.0)
         .child(
             text(title)
                 .font(theme::text_style(18.0, 600.0))

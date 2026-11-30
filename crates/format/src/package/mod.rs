@@ -25,6 +25,8 @@ pub use self::collection::snapshot_collection;
 pub use self::collection::validate_collection_ids;
 pub use self::colpkg::extract_colpkg;
 pub use self::normalize::normalize_export_collection;
+pub use self::read::PackageKind;
+pub use self::read::detect_package_kind;
 pub use self::read::read_apkg;
 pub use self::references::collection_reference_index;
 pub use self::rewrite::rewrite_note_media;

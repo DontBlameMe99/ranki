@@ -223,7 +223,7 @@ fn apply_math(
 }
 
 /// Prepares math inside text blocks before any frame is drawn.
-fn prepare_blocks(
+pub(super) fn prepare_blocks(
     blocks: &mut [CardBlock],
     mut preparer: Option<&mut math::MathPreparer>,
 ) {

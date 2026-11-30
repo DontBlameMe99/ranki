@@ -2,7 +2,7 @@
 //! layout.
 
 use super::{Fixture, Rt, no_save, press, runtime_at, seed};
-use crate::app::View;
+use crate::app::{UiAction, View, dispatch};
 use rune::{Key, Mods};
 use std::collections::HashSet;
 
@@ -23,6 +23,7 @@ fn opening_statistics_fills_the_collection_totals() -> Result<(), String> {
 }
 
 const STAT_TOLERANCE: f32 = 1.0;
+const HEATMAP_DAYS: usize = 168;
 
 fn statistics_fixture(count: usize) -> Result<Fixture, String> {
     let mut f = seed(count, no_save())?;
@@ -54,14 +55,14 @@ fn stats_elements(rt: &Rt) -> Vec<rune::ElementInfo> {
         .collect()
 }
 
-fn stats_element(rt: &Rt, key: &str) -> rune::ElementInfo {
+pub(super) fn stats_element(rt: &Rt, key: &str) -> rune::ElementInfo {
     stats_elements(rt)
         .into_iter()
         .find(|element| element.key.as_deref() == Some(key))
         .unwrap_or_else(|| panic!("no element with key {key}"))
 }
 
-fn stats_descendants(
+pub(super) fn stats_descendants(
     rt: &Rt,
     parent: &rune::ElementInfo,
 ) -> Vec<rune::ElementInfo> {
@@ -298,10 +299,16 @@ fn statistics_keys_are_unique() -> Result<(), String> {
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the phone heatmap test checks geometry, alignment, and scrolling"
+)]
 #[test]
-fn statistics_phone_layout_scrolls_the_heatmap_and_hides_weekdays()
+fn statistics_phone_layout_keeps_weekdays_fixed_while_heatmap_scrolls()
 -> Result<(), String> {
-    let f = statistics_fixture_at(1, (390.0, 844.0))?;
+    let mut f = statistics_fixture_at(1, (390.0, 844.0))?;
+    f.rt.settle_all();
+    f.rt.frame(0.0);
     for key in [
         "stats-card-activity",
         "stats-card-forecast",
@@ -311,8 +318,14 @@ fn statistics_phone_layout_scrolls_the_heatmap_and_hides_weekdays()
         assert_close(card.rect[0], 16.0, &format!("{key} x"));
         assert_close(card.rect[2], 358.0, &format!("{key} width"));
     }
+    let card = stats_element(&f.rt, "stats-card-activity");
+    let expected_scroller = card.rect[2] - 2.0 * 29.0 - 25.56 - 6.0;
     let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
-    assert_close(viewport.rect[2], 300.0, "heatmap viewport width");
+    assert_close(
+        viewport.rect[2],
+        expected_scroller,
+        "heatmap scroller width",
+    );
     assert!(viewport.scroll_axes[0], "heatmap scrolls horizontally");
     let grid = stats_element(&f.rt, "statistics-heatmap-grid");
     assert_close(grid.rect[2], 810.0, "heatmap grid width");
@@ -320,6 +333,53 @@ fn statistics_phone_layout_scrolls_the_heatmap_and_hides_weekdays()
         grid.rect[2] > viewport.rect[2] + STAT_TOLERANCE,
         "heatmap grid is wider than its viewport"
     );
+    assert_close(
+        grid.rect[0] + grid.rect[2],
+        viewport.rect[0] + viewport.rect[2],
+        "heatmap grid reaches the right edge",
+    );
+    let today = stats_element(
+        &f.rt,
+        &format!("statistics-heatmap-{}", HEATMAP_DAYS - 1),
+    );
+    assert!(
+        today.rect[0] >= viewport.rect[0] - STAT_TOLERANCE
+            && today.rect[0] + today.rect[2]
+                <= viewport.rect[0] + viewport.rect[2] + STAT_TOLERANCE,
+        "today's cell is inside the scroller"
+    );
+    assert!(
+        today.rect[0] > viewport.rect[0],
+        "today's cell sits to the right of the scroller's left edge"
+    );
+    let sunday =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.text.as_deref() == Some("Sun"))
+            .expect("weekday label")
+            .rect[0];
+    f.rt.update(|_, tx| {
+        tx.scroll_to_instant("stats-heatmap-scroll", 300.0, 0.0);
+    });
+    f.rt.frame(0.8);
+    let scrolled_grid = stats_element(&f.rt, "statistics-heatmap-grid");
+    assert!(
+        scrolled_grid.rect[0] > grid.rect[0] + STAT_TOLERANCE,
+        "scrolling left moves the grid right"
+    );
+    f.rt.frame(0.8);
+    assert_close(
+        stats_element(&f.rt, "statistics-heatmap-grid").rect[0],
+        scrolled_grid.rect[0],
+        "a user scroll is not snapped back",
+    );
+    let scrolled_sunday =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.text.as_deref() == Some("Sun"))
+            .expect("weekday label after scroll")
+            .rect[0];
+    assert_eq!(scrolled_sunday, sunday, "weekday labels keep a fixed x");
     for index in 0..168 {
         let cell = stats_element(&f.rt, &format!("statistics-heatmap-{index}"));
         assert_close(cell.rect[2], 28.0, &format!("cell {index} width"));
@@ -336,6 +396,83 @@ fn statistics_phone_layout_scrolls_the_heatmap_and_hides_weekdays()
             "compact forecast omits the {day} label"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn statistics_desktop_heatmap_does_not_align_or_mark_aligned()
+-> Result<(), String> {
+    let mut f = statistics_fixture_at(1, (1280.0, 800.0))?;
+    f.rt.settle_all();
+    f.rt.frame(0.0);
+    let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
+    let grid = stats_element(&f.rt, "statistics-heatmap-grid");
+    assert_close(
+        grid.rect[0],
+        viewport.rect[0],
+        "desktop heatmap keeps its start",
+    );
+    assert_close(grid.rect[2], 810.0, "desktop heatmap grid width");
+    assert!(f.rt.state.statistics.heatmap_aligned_width <= 0.0);
+
+    Ok(())
+}
+
+#[test]
+fn statistics_resizing_back_to_phone_aligns_again() -> Result<(), String> {
+    let mut f = statistics_fixture_at(1, (390.0, 844.0))?;
+    f.rt.settle_all();
+    f.rt.frame(0.0);
+    let today = |rt: &Rt| {
+        stats_element(rt, &format!("statistics-heatmap-{}", HEATMAP_DAYS - 1))
+    };
+    let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
+    assert!(
+        today(&f.rt).rect[0] >= viewport.rect[0],
+        "phone shows today"
+    );
+
+    let state = f.rt.state;
+    f.rt = runtime_at(state, (1280.0, 800.0));
+    f.rt.settle_all();
+    f.rt.frame(0.0);
+    let state = f.rt.state;
+    f.rt = runtime_at(state, (390.0, 844.0));
+    f.rt.settle_all();
+    f.rt.frame(0.0);
+    let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
+    assert!(
+        today(&f.rt).rect[0] >= viewport.rect[0],
+        "narrowing again brings today back"
+    );
+    Ok(())
+}
+
+#[test]
+fn statistics_reopening_aligns_to_today_again() -> Result<(), String> {
+    let mut f = statistics_fixture_at(1, (390.0, 844.0))?;
+    f.rt.settle_all();
+    f.rt.frame(0.0);
+    let today = |rt: &Rt| {
+        stats_element(rt, &format!("statistics-heatmap-{}", HEATMAP_DAYS - 1))
+    };
+    let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
+    assert!(today(&f.rt).rect[0] >= viewport.rect[0], "first mount");
+
+    f.rt.update(|state, tx| {
+        dispatch(state, UiAction::OpenDecks, tx);
+    });
+    f.rt.frame(0.1);
+    f.rt.update(|state, tx| {
+        dispatch(state, UiAction::OpenStatistics, tx);
+    });
+    f.rt.settle_all();
+    f.rt.frame(0.0);
+    let viewport = stats_element(&f.rt, "stats-heatmap-scroll");
+    assert!(
+        today(&f.rt).rect[0] >= viewport.rect[0],
+        "reopening statistics shows today again"
+    );
     Ok(())
 }
 
@@ -426,7 +563,7 @@ fn statistics_large_totals_are_grouped_in_subtitles() -> Result<(), String> {
     assert!(
         forecast_texts
             .iter()
-            .any(|text| text == "41,148 reviews · 0s studied"),
+            .any(|text| text == "41,148 reviews, 0s studied"),
         "forecast subtitle groups thousands, got {forecast_texts:?}"
     );
 

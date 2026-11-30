@@ -43,7 +43,7 @@ pub fn capture(state: &State) -> UiState {
         review,
         add,
         statistics: _,
-        settings,
+        settings: _,
         sync: _,
         nav,
         images: _,
@@ -69,7 +69,6 @@ pub fn capture(state: &State) -> UiState {
         browse_expanded: browse.expanded.iter().cloned().collect(),
         browse_selected: browse.selected,
         review_all_decks: review.scope_all,
-        study_preset: settings.preset_id,
         add_card: add.draft(),
     }
 }
@@ -91,7 +90,6 @@ pub fn restore(state: &mut State, saved: &UiState) {
         .browse
         .restore_ui(&saved.browse_expanded, saved.browse_selected);
     state.review.scope_all = saved.review_all_decks;
-    state.settings.preset_id = saved.study_preset;
     state.options.ui_state.nav_width = saved.nav_width;
     state.nav.width = saved.nav_width;
     state.nav.set_expanded_width(saved.nav_expanded_width);

@@ -20,13 +20,9 @@ pub struct State {
     name: String,
     pub new_per_day: TextEdit,
     pub reviews_per_day: TextEdit,
-    pub new_limit: TextEdit,
-    pub review_limit: TextEdit,
     pub learning_steps: TextEdit,
     pub relearning_steps: TextEdit,
     pub desired_retention: TextEdit,
-    pub desired_retention_override: TextEdit,
-    pub ignore_review_limit: bool,
     pub error: Option<String>,
 }
 
@@ -45,27 +41,11 @@ pub fn open(state: &mut AppState, deck: Id) {
     ui.name = name;
     ui.new_per_day = TextEdit::new(settings.new_per_day.to_string());
     ui.reviews_per_day = TextEdit::new(settings.reviews_per_day.to_string());
-    ui.new_limit = TextEdit::new(
-        settings
-            .new_limit
-            .map_or_else(String::new, |value| value.to_string()),
-    );
-    ui.review_limit = TextEdit::new(
-        settings
-            .review_limit
-            .map_or_else(String::new, |value| value.to_string()),
-    );
     ui.learning_steps = TextEdit::new(format_steps(&settings.learning_steps));
     ui.relearning_steps =
         TextEdit::new(format_steps(&settings.relearning_steps));
     ui.desired_retention =
         TextEdit::new(settings.desired_retention.to_string());
-    ui.desired_retention_override = TextEdit::new(
-        settings
-            .desired_retention_override
-            .map_or_else(String::new, |value| value.to_string()),
-    );
-    ui.ignore_review_limit = settings.new_cards_ignore_review_limit;
     ui.error = None;
 }
 
@@ -81,7 +61,13 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     let kit = state.kit();
     let width = (state.width - 32.0).clamp(0.0, 480.0);
     let viewport = cx.layout("root").map_or(state.height, |rect| rect[3]);
-    let height = (viewport - 32.0).clamp(0.0, 752.0);
+    let mobile = theme::is_mobile_width(state.width);
+    let reserved = if mobile {
+        theme::MOBILE_NAV_HEIGHT
+    } else {
+        0.0
+    };
+    let height = (viewport - 32.0 - reserved).clamp(0.0, 752.0);
     let title = format!("Options: {}", state.deck_options.name);
 
     let mut panel = col()
@@ -122,7 +108,10 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
                 .color(colors.red),
         );
     }
-    panel = panel.child(view::footer(style));
+    if mobile {
+        panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
+    }
+    panel = panel.child(view::footer(style, width < 420.0));
 
     let backdrop = components::modal_scrim("deck-options-backdrop", colors);
     Some(components::modal_layer(
@@ -142,10 +131,11 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use ranki_model::{NewNote, StockModelKind, Store};
+    use rune::{Env, Runtime};
 
     use super::open;
-    use super::save::{copy_preset, save};
-    use crate::app::{Launch, State};
+    use super::save::save;
+    use crate::app::{Launch, State, view as app_view};
 
     fn seeded() -> (tempfile::TempDir, State, ranki_model::Id) {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -184,8 +174,6 @@ mod tests {
         assert_eq!(ui.learning_steps.text, "1m 10m");
         assert_eq!(ui.relearning_steps.text, "10m");
         assert_eq!(ui.desired_retention.text, "0.9");
-        assert_eq!(ui.new_limit.text, "");
-        assert_eq!(ui.desired_retention_override.text, "");
     }
 
     #[test]
@@ -193,8 +181,6 @@ mod tests {
         let (_dir, mut state, deck) = seeded();
         open(&mut state, deck);
         state.deck_options.new_per_day = rune::TextEdit::new("12");
-        state.deck_options.new_limit = rune::TextEdit::new("7");
-        state.deck_options.ignore_review_limit = true;
         save(&mut state);
 
         assert_eq!(state.deck_options.deck, None);
@@ -210,33 +196,45 @@ mod tests {
             .expect("settings")
             .expect("deck settings");
         assert_eq!(settings.new_per_day, 12);
-        assert_eq!(settings.new_limit, Some(7));
-        assert!(settings.new_cards_ignore_review_limit);
     }
 
     #[test]
-    fn copy_creates_an_exclusive_preset_and_reopens() {
+    fn save_gives_the_deck_its_own_preset() {
         let (_dir, mut state, deck) = seeded();
-        open(&mut state, deck);
-        state.deck_options.review_limit = rune::TextEdit::new("33");
-        copy_preset(&mut state);
-
-        assert_eq!(state.deck_options.deck, Some(deck));
-        assert_eq!(state.deck_options.review_limit.text, "33");
-        assert!(
-            state
-                .toasts
-                .iter()
-                .any(|toast| toast.text == "Preset copied for this deck")
-        );
-        let settings = state
+        let other = state.store.create_deck("Other").expect("other deck");
+        let before = state
             .store
-            .deck_settings(deck)
-            .expect("settings")
-            .expect("deck settings");
-        assert_eq!(settings.review_limit, Some(33));
-    }
+            .deck_settings(other.id)
+            .expect("other settings")
+            .expect("found");
+        let mut default = state
+            .store
+            .deck_presets()
+            .expect("presets")
+            .into_iter()
+            .find(|preset| preset.id == 1)
+            .expect("default preset");
+        default.fsrs_params_6 = vec![100.0; 19];
+        state.store.write_preset(&default).expect("write params");
 
+        open(&mut state, deck);
+        state.deck_options.desired_retention = rune::TextEdit::new("0.95");
+        save(&mut state);
+
+        assert_eq!(
+            state.store.deck_settings(other.id).expect("other settings"),
+            Some(before)
+        );
+        let private = state
+            .store
+            .deck_presets()
+            .expect("presets")
+            .into_iter()
+            .find(|preset| preset.name == "Seeded options")
+            .expect("private preset");
+        assert!((private.desired_retention - 0.95).abs() < 0.001);
+        assert_eq!(private.fsrs_params_6, vec![100.0; 19]);
+    }
     #[test]
     fn invalid_input_keeps_the_dialog_open_with_an_error() {
         let (_dir, mut state, deck) = seeded();
@@ -249,5 +247,31 @@ mod tests {
             state.deck_options.error.as_deref(),
             Some("Desired retention must be between 0.7 and 0.99")
         );
+    }
+
+    #[test]
+    fn dialog_fits_above_the_mobile_nav_with_a_two_row_footer() {
+        let (_dir, mut state, deck) = seeded();
+        open(&mut state, deck);
+        state.width = 320.0;
+        state.height = 568.0;
+        let mut rt =
+            Runtime::new(state, app_view, (320.0, 568.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.0);
+        rt.frame(0.0);
+        let by_key = |key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .expect("element")
+        };
+        let modal = by_key("deck-options-modal");
+        let nav = by_key("mobile-nav");
+        let cancel = by_key("deck-options-cancel");
+        let save = by_key("deck-options-save");
+        assert!(modal.rect[1] + modal.rect[3] <= nav.rect[1]);
+        assert!(cancel.rect[1] + cancel.rect[3] <= save.rect[1]);
+        assert!(save.rect[0] + save.rect[2] <= modal.rect[0] + modal.rect[2]);
     }
 }

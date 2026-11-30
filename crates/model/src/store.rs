@@ -315,18 +315,6 @@ pub trait Store {
         ))
     }
 
-    /// Assigns a fresh copy of the deck's preset to one deck.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the deck or preset cannot be written.
-    fn make_deck_preset_exclusive(
-        &mut self,
-        _deck_id: Id,
-    ) -> Result<(), StoreError> {
-        Err(StoreError::Unsupported(
-            "preset cloning is not supported by this store".to_owned(),
-        ))
-    }
     /// Returns the Anki deck presets available in this collection.
     ///
     /// # Errors

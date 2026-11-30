@@ -1,6 +1,8 @@
 //! One command line session: local state, the sync that surrounds a command,
 //! and the auto-optimize step after collection changes.
 
+use ranki_format::PackageKind;
+use ranki_format::detect_package_kind;
 use ranki_storage::Collection;
 use ranki_sync::SyncError;
 use ranki_sync::SyncOutcome;
@@ -13,7 +15,8 @@ use crate::CliError;
 use crate::CliResult;
 use crate::cli::Cli;
 use crate::cli::Command;
-use crate::commands::package::is_colpkg;
+use crate::commands::package::ImportSnapshot;
+use crate::commands::package::has_colpkg_extension;
 use crate::config;
 use crate::dispatch::dispatch_command;
 use crate::optimize;
@@ -84,13 +87,23 @@ pub struct SyncRun {
     shutdown_allowed: bool,
     #[cfg(feature = "desktop")]
     pub defer_startup_sync: bool,
-    restore_command: bool,
+    pub restore_command: bool,
+    pub import_snapshot: Option<ImportSnapshot>,
+    pub json: bool,
     warn_shutdown_sync: bool,
 }
 
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "CLI setup takes the injected transport, config, and paths"
+)]
+#[cfg_attr(
+    feature = "desktop",
+    expect(
+        clippy::excessive_nesting,
+        reason = "GUI defaults add one more nested branch"
+    )
 )]
 fn setup_sync_run(
     cli: Cli,
@@ -121,18 +134,53 @@ fn setup_sync_run(
         )));
     }
     let settings = config::resolve_settings(&cli, config, paths);
-    let manual_sync = matches!(&cli.command, Some(Command::Sync { .. }));
-    let (auth, auto_sync_enabled) =
-        sync::startup_credentials(&settings, manual_sync);
-    let auto_sync =
-        auto_sync_enabled && automatic_sync_allowed(cli.command.as_ref());
-
+    let json = cli.json;
+    let collection_path = settings.paths.collection.as_path();
     #[cfg(feature = "desktop")]
     let command = cli.command.unwrap_or(Command::Gui {
         rune_args: Vec::new(),
     });
     #[cfg(not(feature = "desktop"))]
     let command = cli.command.unwrap_or(Command::Decks);
+    let (import_snapshot, import_kind) = if let Command::Import {
+        package,
+        yes,
+        ..
+    } = &command
+    {
+        // The staged copy is what dispatch reads, so classifying and
+        // extracting cannot act on two different archives.
+        let snapshot = ImportSnapshot::stage(package)?;
+        let detected = detect_package_kind(snapshot.path())?;
+        let kind = match detected {
+            PackageKind::Colpkg if !yes => {
+                return Err(CliError::Message(format!(
+                    "import: replacing {} requires --yes; a backup of the previous collection is created automatically",
+                    collection_path.display()
+                )));
+            }
+            PackageKind::Unknown if has_colpkg_extension(package) => {
+                if *yes {
+                    PackageKind::Colpkg
+                } else {
+                    return Err(CliError::Message(format!(
+                        "import: cannot determine the kind of {}; use --yes to restore it as a colpkg backup",
+                        package.display()
+                    )));
+                }
+            }
+            PackageKind::Apkg | PackageKind::Colpkg | PackageKind::Unknown => {
+                detected
+            }
+        };
+        (Some(snapshot), kind)
+    } else {
+        (None, PackageKind::Unknown)
+    };
+    let manual_sync = matches!(&command, Command::Sync { .. });
+    let (auth, auto_sync_enabled) =
+        sync::startup_credentials(&settings, manual_sync);
+    let auto_sync = auto_sync_enabled && automatic_sync_allowed(&command);
     #[cfg(feature = "desktop")]
     let defer_startup_sync = matches!(&command, Command::Gui { .. })
         && auth.is_none()
@@ -161,7 +209,7 @@ fn setup_sync_run(
     let warn_shutdown_sync = !matches!(&command, Command::Gui { .. });
     #[cfg(not(feature = "desktop"))]
     let warn_shutdown_sync = true;
-    let restore_command = matches!(&command, Command::Import { package, .. } if is_colpkg(package));
+    let restore_command = import_kind == PackageKind::Colpkg;
 
     Ok((
         command,
@@ -175,6 +223,8 @@ fn setup_sync_run(
             #[cfg(feature = "desktop")]
             defer_startup_sync,
             restore_command,
+            import_snapshot,
+            json,
             warn_shutdown_sync,
         },
     ))
@@ -213,8 +263,20 @@ fn finish_sync_run(
     result
 }
 
-pub const fn automatic_sync_allowed(command: Option<&Command>) -> bool {
-    !matches!(command, Some(Command::Mcp | Command::Check))
+pub const fn automatic_sync_allowed(command: &Command) -> bool {
+    !matches!(
+        command,
+        Command::Mcp
+            | Command::Check
+            | Command::Sync { status: true, .. }
+            | Command::Decks
+            | Command::Due { .. }
+            | Command::Search { .. }
+            | Command::Show { .. }
+            | Command::CardInfo { .. }
+            | Command::Models
+            | Command::Stats { .. }
+    )
 }
 
 #[expect(
@@ -286,6 +348,7 @@ pub fn maybe_optimize(
 #[cfg(test)]
 mod tests {
     use clap::Parser;
+    use ranki_format::export_apkg;
     use ranki_format::export_colpkg;
     use ranki_model::NewNote;
     use ranki_model::Store as _;
@@ -304,7 +367,6 @@ mod tests {
     use std::time::SystemTime;
     use std::time::UNIX_EPOCH;
 
-    use super::automatic_sync_allowed;
     use super::run_with_sync;
     use super::should_startup_sync;
     use crate::cli::Cli;
@@ -371,7 +433,7 @@ mod tests {
         let mut transport = MockTransport::new()
             .with_response(SyncMethod::Meta, response.clone())
             .with_response(SyncMethod::Meta, response);
-        let cli = parse(&["ranki", "decks"]);
+        let cli = parse(&["ranki", "deck-create", "Startup Deck"]);
         run_with_sync(cli, &mut config, &mut transport, paths).unwrap();
         assert_eq!(transport.request_count(), 2);
         assert_eq!(
@@ -415,7 +477,7 @@ mod tests {
             });
 
         run_with_sync(
-            parse(&["ranki", "decks"]),
+            parse(&["ranki", "deck-create", "Retry Deck"]),
             &mut config,
             &mut transport,
             paths,
@@ -499,17 +561,7 @@ mod tests {
         let paths = ranki_model::DataPaths::new(directory.path());
         assert!(open_or_create(&paths.collection).is_ok());
         let source = directory.path().join("source.anki2");
-        {
-            let mut store = Collection::create(&source).unwrap();
-            store
-                .add_note(&NewNote {
-                    model_id: ranki_model::DEFAULT_MODEL_ID,
-                    deck_id: ranki_model::DEFAULT_DECK_ID,
-                    fields: vec!["restore me".to_owned(), "back".to_owned()],
-                    tags: Vec::new(),
-                })
-                .unwrap();
-        }
+        seeded_package_source(&source);
         let package = directory.path().join("backup.colpkg");
         export_colpkg(&source, &paths.media_dir, &package).unwrap();
         fs::write(
@@ -547,7 +599,8 @@ mod tests {
         let mut config = ranki_model::Config::default();
         config.sync.enabled = true;
         config.scheduler.auto_optimize = false;
-        let cli = parse(&["ranki", "import", package.to_str().unwrap()]);
+        let cli =
+            parse(&["ranki", "import", package.to_str().unwrap(), "--yes"]);
         run_with_sync(cli, &mut config, &mut transport, paths).unwrap();
         assert!(
             !transport
@@ -564,7 +617,7 @@ mod tests {
             MockTransport::new().with_response(SyncMethod::Meta, remote_meta());
         let mut next_config = config.clone();
         run_with_sync(
-            parse(&["ranki", "decks"]),
+            parse(&["ranki", "deck-create", "After Restore"]),
             &mut next_config,
             &mut next_transport,
             next_paths,
@@ -637,19 +690,6 @@ mod tests {
             })
         ));
     }
-
-    #[test]
-    fn mcp_is_excluded_from_automatic_sync() {
-        assert!(!automatic_sync_allowed(Some(&Command::Mcp)));
-        assert!(automatic_sync_allowed(Some(&Command::Decks)));
-        assert!(automatic_sync_allowed(Some(&Command::Sync {
-            status: false,
-            full_upload: false,
-            full_download: false,
-            yes: false,
-        })));
-        assert!(automatic_sync_allowed(None));
-    }
     #[cfg(unix)]
     #[test]
     fn key_file_enables_startup_and_shutdown_sync() {
@@ -676,7 +716,7 @@ mod tests {
             .with_response(SyncMethod::Meta, response);
 
         run_with_sync(
-            parse(&["ranki", "decks"]),
+            parse(&["ranki", "deck-create", "Synced Deck"]),
             &mut config,
             &mut transport,
             paths.clone(),
@@ -722,5 +762,308 @@ mod tests {
         assert_eq!(transport.request_count(), 1);
         assert_eq!(transport.requests()[0].method, SyncMethod::Meta);
         assert!(paths.sync_state.is_file());
+    }
+
+    #[test]
+    fn automatic_sync_excludes_mcp_check_and_sync_status() {
+        assert!(!super::automatic_sync_allowed(&Command::Mcp));
+        assert!(!super::automatic_sync_allowed(&Command::Check));
+        assert!(!super::automatic_sync_allowed(
+            &parse(&["ranki", "sync", "--status"]).command.unwrap()
+        ));
+        assert!(super::automatic_sync_allowed(
+            &parse(&["ranki", "sync"]).command.unwrap()
+        ));
+        #[cfg(feature = "desktop")]
+        assert!(super::automatic_sync_allowed(&Command::Gui {
+            rune_args: Vec::new(),
+        }));
+    }
+
+    #[test]
+    fn automatic_sync_excludes_read_only_commands_and_keeps_mutating_commands()
+    {
+        let read_only: &[&[&str]] = &[
+            &["ranki", "decks"],
+            &["ranki", "due"],
+            &["ranki", "search", "front"],
+            &["ranki", "show", "1"],
+            &["ranki", "card-info", "1"],
+            &["ranki", "models"],
+            &["ranki", "stats"],
+        ];
+        for args in read_only {
+            let command = parse(args).command.expect("subcommand");
+            assert!(
+                !super::automatic_sync_allowed(&command),
+                "{}",
+                args.join(" ")
+            );
+        }
+
+        let allowed: &[&[&str]] = &[
+            &["ranki", "deck-create", "Study"],
+            &["ranki", "deck-rename", "1", "Renamed"],
+            &["ranki", "deck-remove", "1"],
+            &["ranki", "card-suspend", "1"],
+            &["ranki", "card-unsuspend", "1"],
+            &["ranki", "card-move", "1", "--deck", "Study"],
+            &["ranki", "card-delete", "1"],
+            &["ranki", "note-delete", "1"],
+            &[
+                "ranki", "add-note", "--model", "1", "--deck", "1", "--field",
+                "front", "--field", "back",
+            ],
+            &["ranki", "note-edit", "1", "--field", "front"],
+            &["ranki", "answer", "1", "good"],
+            &["ranki", "import", "backup.apkg"],
+            &["ranki", "export", "backup.apkg"],
+            &["ranki", "export-colpkg", "backup.colpkg"],
+            &["ranki", "connect"],
+        ];
+        for args in allowed {
+            let command = parse(args).command.expect("subcommand");
+            assert!(
+                super::automatic_sync_allowed(&command),
+                "{}",
+                args.join(" ")
+            );
+        }
+    }
+
+    fn seeded_package_source(path: &Path) {
+        let mut store = Collection::create(path).unwrap();
+        store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec!["package front".to_owned(), "back".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn colpkg_restore_requires_yes_from_package_contents() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let source = directory.path().join("source.anki2");
+        seeded_package_source(&source);
+        let package = directory.path().join("backup.colpkg");
+        export_colpkg(&source, &paths.media_dir, &package).unwrap();
+        assert_eq!(
+            super::detect_package_kind(&package).unwrap(),
+            super::PackageKind::Colpkg
+        );
+
+        let cli = parse(&["ranki", "import", package.to_str().unwrap()]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::Import { yes: false, .. })
+        ));
+        let mut config = ranki_model::Config::default();
+        let mut transport = MockTransport::new();
+        let message =
+            run_with_sync(cli, &mut config, &mut transport, paths.clone())
+                .unwrap_err()
+                .to_string();
+        assert!(message.contains("--yes"), "{message}");
+        assert!(
+            message.contains(&paths.collection.display().to_string()),
+            "{message}"
+        );
+        assert!(message.contains("backup"), "{message}");
+        assert!(!paths.collection.exists());
+    }
+
+    #[test]
+    fn renamed_colpkg_still_requires_yes() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let source = directory.path().join("source.anki2");
+        seeded_package_source(&source);
+        let package = directory.path().join("renamed.apkg");
+        export_colpkg(&source, &paths.media_dir, &package).unwrap();
+        assert!(!super::has_colpkg_extension(&package));
+        assert_eq!(
+            super::detect_package_kind(&package).unwrap(),
+            super::PackageKind::Colpkg
+        );
+
+        let cli = parse(&["ranki", "import", package.to_str().unwrap()]);
+        let mut config = ranki_model::Config::default();
+        let mut transport = MockTransport::new();
+        let error =
+            run_with_sync(cli, &mut config, &mut transport, paths.clone())
+                .unwrap_err();
+        assert!(error.to_string().contains("--yes"), "{error}");
+        assert!(!paths.collection.exists());
+    }
+
+    #[test]
+    fn apkg_named_colpkg_merges_from_detected_kind() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let source = directory.path().join("source.anki2");
+        seeded_package_source(&source);
+        let package = directory.path().join("merge.colpkg");
+        export_apkg(&source, &paths.media_dir, &package).unwrap();
+        assert!(super::has_colpkg_extension(&package));
+        assert_eq!(
+            super::detect_package_kind(&package).unwrap(),
+            super::PackageKind::Apkg
+        );
+
+        let cli = parse(&["ranki", "import", package.to_str().unwrap()]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::Import { yes: false, .. })
+        ));
+        let mut config = ranki_model::Config::default();
+        let mut transport = MockTransport::new();
+        run_with_sync(cli, &mut config, &mut transport, paths.clone()).unwrap();
+
+        let store = Collection::open(&paths.collection).unwrap();
+        assert_eq!(store.find_cards("package front").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn marker_free_colpkg_restores_with_yes() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let source = directory.path().join("source.anki2");
+        seeded_package_source(&source);
+        let marked = directory.path().join("marked.colpkg");
+        export_colpkg(&source, &paths.media_dir, &marked).unwrap();
+
+        let mut bytes = fs::read(&marked).unwrap();
+        let kind_name = b".ranki-colpkg";
+        let replacement = b"legacy-pkg!!!";
+        let positions: Vec<usize> = bytes
+            .windows(kind_name.len())
+            .enumerate()
+            .filter_map(|(index, window)| {
+                (window == kind_name).then_some(index)
+            })
+            .collect();
+        assert_eq!(positions.len(), 2);
+        for position in positions {
+            bytes[position..position + kind_name.len()]
+                .copy_from_slice(replacement);
+        }
+        let package = directory.path().join("old.colpkg");
+        fs::write(&package, bytes).unwrap();
+        assert_eq!(
+            super::detect_package_kind(&package).unwrap(),
+            super::PackageKind::Unknown
+        );
+
+        let cli = parse(&["ranki", "import", package.to_str().unwrap()]);
+        let mut config = ranki_model::Config::default();
+        let mut transport = MockTransport::new();
+        let error =
+            run_with_sync(cli, &mut config, &mut transport, paths.clone())
+                .unwrap_err();
+        assert!(error.to_string().contains("--yes"), "{error}");
+        assert!(!paths.collection.exists());
+
+        let cli =
+            parse(&["ranki", "import", package.to_str().unwrap(), "--yes"]);
+        run_with_sync(cli, &mut config, &mut transport, paths.clone()).unwrap();
+        let store = Collection::open(&paths.collection).unwrap();
+        assert_eq!(store.find_cards("package front").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn read_commands_reject_missing_collection_without_creating_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let mut transport = MockTransport::new();
+        for args in [
+            &["ranki", "decks"][..],
+            &["ranki", "due"],
+            &["ranki", "search", "front"],
+            &["ranki", "show", "1"],
+            &["ranki", "card-info", "1"],
+            &["ranki", "stats"],
+            &["ranki", "models"],
+        ] {
+            let mut config = ranki_model::Config::default();
+            let error = run_with_sync(
+                parse(args),
+                &mut config,
+                &mut transport,
+                paths.clone(),
+            )
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("cannot open collection"),
+                "{error}"
+            );
+            assert!(!paths.collection.exists());
+        }
+        assert_eq!(transport.request_count(), 0);
+    }
+
+    #[test]
+    fn answer_requires_an_existing_collection() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let mut config = ranki_model::Config::default();
+        let mut transport = MockTransport::new();
+        let error = run_with_sync(
+            parse(&["ranki", "answer", "1", "3"]),
+            &mut config,
+            &mut transport,
+            paths.clone(),
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("cannot open collection"),
+            "{error}"
+        );
+        assert!(!paths.collection.exists());
+    }
+
+    #[test]
+    fn sync_command_rejects_no_sync() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        let mut config = ranki_model::Config::default();
+        let mut transport = MockTransport::new();
+        let cli = parse(&["ranki", "--no-sync", "sync"]);
+        let error =
+            run_with_sync(cli, &mut config, &mut transport, paths).unwrap_err();
+        assert!(error.to_string().contains("--no-sync"), "{error}");
+        assert_eq!(transport.request_count(), 0);
+    }
+
+    #[test]
+    fn failed_card_mutations_leave_the_collection_absent() {
+        let commands: &[&[&str]] = &[
+            &["ranki", "card-suspend", "7"],
+            &["ranki", "card-unsuspend", "7"],
+            &["ranki", "card-move", "7", "--deck", "Study"],
+            &["ranki", "card-delete", "7"],
+            &["ranki", "note-delete", "8"],
+        ];
+        for args in commands {
+            let directory = tempfile::tempdir().unwrap();
+            let paths = ranki_model::DataPaths::new(directory.path());
+            let mut config = ranki_model::Config::default();
+            let mut transport = MockTransport::new();
+            let error = run_with_sync(
+                parse(args),
+                &mut config,
+                &mut transport,
+                paths.clone(),
+            )
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("cannot open collection"),
+                "{error}"
+            );
+            assert!(!paths.collection.exists(), "{args:?}");
+        }
     }
 }

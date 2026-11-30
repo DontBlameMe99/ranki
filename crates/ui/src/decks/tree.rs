@@ -176,7 +176,7 @@ struct Node<'a> {
     total: DeckStats,
 }
 
-fn deck_meta(children: usize, cards: usize) -> String {
+pub(super) fn deck_meta(children: usize, cards: usize) -> String {
     let cards_label = if cards == 1 {
         String::from("1 card")
     } else {
@@ -190,7 +190,7 @@ fn deck_meta(children: usize, cards: usize) -> String {
     } else {
         format!("{children} subdecks")
     };
-    format!("{subdecks} · {cards_label}")
+    format!("{subdecks}, {cards_label}")
 }
 
 pub(super) fn add_stats(total: &mut DeckStats, value: DeckStats) {

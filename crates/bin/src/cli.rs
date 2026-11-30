@@ -1,13 +1,20 @@
 //! Clap definitions, argument value parsers, and id-or-name references for the command line.
 
+use clap::CommandFactory;
 use clap::Parser;
 use clap::Subcommand;
+use clap_complete::CompleteEnv;
+use clap_complete::aot::Shell;
+use clap_complete::aot::generate;
 use ranki_format::UpdateCondition;
 use ranki_model::Id;
 use ranki_model::Rating;
+use std::env;
 use std::fmt;
 use std::fmt::Display;
+use std::io;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::str::FromStr;
 
 use crate::commands::occlusion::MaskRect;
@@ -82,7 +89,12 @@ impl Display for DeckRef {
 }
 
 #[derive(Debug, Parser)]
-#[command(name = "ranki", version, about = "An Anki-compatible flashcard app")]
+#[command(
+    name = "ranki",
+    version,
+    propagate_version = true,
+    about = "Anki-compatible flashcard app"
+)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "mutually exclusive sync flags map directly onto CLI switches"
@@ -108,12 +120,15 @@ pub struct Cli {
         help_heading = "Global options"
     )]
     pub bench_collection: Option<PathBuf>,
+    /// Print machine-readable JSON Lines instead of text output.
+    #[arg(long, global = true, help_heading = "Output options")]
+    pub json: bool,
     /// Turn syncing with `AnkiWeb` on for this command.
     #[arg(
         long,
         global = true,
         conflicts_with = "no_sync",
-        help_heading = "Global options"
+        help_heading = "Sync options"
     )]
     pub sync: bool,
     /// Turn syncing with `AnkiWeb` off for this command.
@@ -121,7 +136,7 @@ pub struct Cli {
         long,
         global = true,
         conflicts_with = "sync",
-        help_heading = "Global options"
+        help_heading = "Sync options"
     )]
     pub no_sync: bool,
     /// Sync at startup and shutdown when sync is enabled.
@@ -129,7 +144,7 @@ pub struct Cli {
         long,
         global = true,
         conflicts_with = "no_sync_auto",
-        help_heading = "Global options"
+        help_heading = "Sync options"
     )]
     pub sync_auto: bool,
     /// Skip the automatic startup and shutdown sync.
@@ -137,7 +152,7 @@ pub struct Cli {
         long,
         global = true,
         conflicts_with = "sync_auto",
-        help_heading = "Global options"
+        help_heading = "Sync options"
     )]
     pub no_sync_auto: bool,
     /// Use this `AnkiWeb` username instead of the configured one.
@@ -145,7 +160,7 @@ pub struct Cli {
         long,
         global = true,
         value_name = "USER",
-        help_heading = "Global options"
+        help_heading = "Sync options"
     )]
     pub sync_username: Option<String>,
     /// Read the `AnkiWeb` host key from this file.
@@ -153,12 +168,9 @@ pub struct Cli {
         long,
         global = true,
         value_name = "PATH",
-        help_heading = "Global options"
+        help_heading = "Sync options"
     )]
     pub sync_hkey_file: Option<PathBuf>,
-    /// Emit machine-readable JSON for read commands.
-    #[arg(long, global = true, help_heading = "Global options")]
-    pub json: bool,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -176,7 +188,10 @@ pub enum Command {
     /// List decks in the collection.
     Decks,
     /// Create a deck.
-    DeckCreate { name: String },
+    DeckCreate {
+        /// Deck name; use `::` for subdecks.
+        name: String,
+    },
     /// Rename a deck and its subdecks.
     DeckRename {
         #[arg(value_name = "ID_OR_NAME")]
@@ -193,6 +208,7 @@ pub enum Command {
     },
     /// Show cards that are due.
     Due {
+        /// Deck id or name; omit to show all decks.
         #[arg(long, value_name = "ID_OR_NAME")]
         deck: Option<DeckRef>,
         /// Maximum number of cards to show (default: 20).
@@ -221,15 +237,53 @@ pub enum Command {
         long: bool,
     },
     /// Inspect a card, its note, and its field values.
-    Show { card_id: Id },
+    Show {
+        /// Card id to inspect.
+        card_id: Id,
+    },
+    /// Inspect a card's stored state without writing to the collection.
+    CardInfo {
+        /// Card id to inspect.
+        card_id: Id,
+    },
+    /// Suspend a card so it is not due.
+    CardSuspend {
+        /// Card id to suspend.
+        card_id: Id,
+    },
+    /// Restore a suspended card to its normal queue.
+    CardUnsuspend {
+        /// Card id to unsuspend.
+        card_id: Id,
+    },
+    /// Move a card to another deck.
+    CardMove {
+        /// Card id to move.
+        card_id: Id,
+        /// Deck id or name for the card.
+        #[arg(long, value_name = "ID_OR_NAME")]
+        deck: DeckRef,
+    },
+    /// Delete one card and its note when no cards remain.
+    CardDelete {
+        /// Card id to delete.
+        card_id: Id,
+    },
+    /// Delete a note and all of its cards.
+    NoteDelete {
+        /// Note id to delete.
+        note_id: Id,
+    },
     /// Add a note and its cards.
     AddNote {
+        /// Note model id or name.
         #[arg(
             long = "model",
             visible_alias = "model-id",
             value_name = "ID_OR_NAME"
         )]
         model: ModelRef,
+        /// Deck id or name for the new cards.
         #[arg(
             long = "deck",
             visible_alias = "deck-id",
@@ -239,6 +293,7 @@ pub enum Command {
         /// Note fields in the model's field order; repeat once per field.
         #[arg(long = "field", value_name = "TEXT", allow_hyphen_values = true)]
         fields: Vec<String>,
+        /// Tag to add; repeat once per tag.
         #[arg(long = "tag", value_name = "TAG", allow_hyphen_values = true)]
         tags: Vec<String>,
     },
@@ -251,6 +306,7 @@ pub enum Command {
             .args(["fields", "tags", "clear_tags", "deck"])
     ))]
     NoteEdit {
+        /// Note id to edit.
         note_id: Id,
         /// Note fields in the model's field order; repeat once per field.
         #[arg(long = "field", value_name = "TEXT", allow_hyphen_values = true)]
@@ -277,6 +333,7 @@ pub enum Command {
     AddImageOcclusion {
         #[arg(long = "deck", value_name = "ID_OR_NAME")]
         deck: DeckRef,
+        /// Image file to read.
         #[arg(long, value_name = "PATH")]
         image: PathBuf,
         #[arg(
@@ -304,6 +361,7 @@ pub enum Command {
         back_extra: Option<String>,
         #[arg(long, value_name = "TEXT")]
         comments: Option<String>,
+        /// Tag to add; repeat once per tag.
         #[arg(long = "tag", value_name = "TAG")]
         tags: Vec<String>,
     },
@@ -311,18 +369,25 @@ pub enum Command {
     Models,
     /// Answer a card with 1-4 or again, hard, good, or easy.
     Answer {
+        /// Card id to answer.
         card_id: Id,
+        /// Rating as 1-4 or again, hard, good, easy.
         #[arg(value_parser = parse_rating)]
         rating: Rating,
     },
     /// Show card counts for a deck.
     Stats {
+        /// Deck id or name; omit to count all decks.
         #[arg(long, value_name = "ID_OR_NAME")]
         deck: Option<DeckRef>,
     },
     /// Import an Anki package into the collection.
     Import {
+        /// Anki `.apkg` or `.colpkg` package to read.
         package: PathBuf,
+        /// Confirm a colpkg restore; the previous collection is backed up automatically.
+        #[arg(long)]
+        yes: bool,
         /// Update matching notes: if-newer, always, or never.
         #[arg(
             long,
@@ -351,6 +416,7 @@ pub enum Command {
     },
     /// Export the collection as an Anki package.
     Export {
+        /// Destination `.apkg` path.
         package: PathBuf,
         /// Write a legacy package instead of the latest format.
         #[arg(long)]
@@ -370,6 +436,7 @@ pub enum Command {
     },
     /// Export the collection as an Anki colpkg.
     ExportColpkg {
+        /// Destination `.colpkg` path.
         package: PathBuf,
         /// Write a legacy package instead of the latest format.
         #[arg(long)]
@@ -391,6 +458,7 @@ pub enum Command {
     Check,
     /// Serve the AnkiConnect-compatible JSON-RPC API.
     Connect {
+        /// TCP port to listen on; use 0 to pick a free port.
         #[arg(long, default_value_t = 8765)]
         port: u16,
     },
@@ -411,6 +479,12 @@ pub enum Command {
     },
     /// Serve the Model Context Protocol over stdio.
     Mcp,
+    /// Print a shell completion script to stdout.
+    Completions {
+        /// Shell to generate completions for.
+        #[arg(value_enum)]
+        shell: Shell,
+    },
 }
 
 fn parse_update_condition(value: &str) -> Result<UpdateCondition, String> {
@@ -445,16 +519,62 @@ fn parse_limit(value: &str) -> Result<usize, String> {
     Ok(limit)
 }
 
+const COMPLETION_ENV: &str = "_RANKI_COMPLETE";
+
+pub fn write_completions(
+    shell: Shell,
+    output: &mut dyn io::Write,
+) -> io::Result<()> {
+    let mut buffer = Vec::new();
+    let mut command = Cli::command();
+    let name = command.get_name().to_owned();
+    generate(shell, &mut command, name, &mut buffer);
+    match output.write_all(&buffer) {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        result => result,
+    }
+}
+
+pub fn complete_request() -> Option<ExitCode> {
+    env::var_os(COMPLETION_ENV)?;
+    let current_dir = env::current_dir().ok();
+    match CompleteEnv::with_factory(Cli::command)
+        .var(COMPLETION_ENV)
+        .try_complete(env::args_os(), current_dir.as_deref())
+    {
+        Ok(true) => Some(ExitCode::SUCCESS),
+        Ok(false) => None,
+        Err(error) => error.exit(),
+    }
+}
+
+pub fn print_help_for_pipe() -> ExitCode {
+    let mut command = Cli::command();
+    if let Err(error) = command.print_help() {
+        eprintln!("ranki: cannot print help: {error}");
+        return ExitCode::FAILURE;
+    }
+    println!();
+    ExitCode::SUCCESS
+}
+
 #[cfg(test)]
 mod tests {
+    use clap::CommandFactory;
     use clap::Parser;
+    use clap_complete::aot::Shell;
     use ranki_model::Rating;
+    use ranki_model::Store as _;
+    use ranki_storage::Collection;
+    use std::io;
 
     use super::Cli;
     use super::Command;
     use super::DeckRef;
     use super::ModelRef;
     use super::parse_rating;
+    use super::write_completions;
+    use crate::commands::decks::resolve_deck;
 
     fn parse(args: &[&str]) -> Cli {
         Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
@@ -649,5 +769,75 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    struct BrokenPipeWriter;
+
+    impl io::Write for BrokenPipeWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn completions_ignore_broken_pipe() {
+        write_completions(Shell::Bash, &mut BrokenPipeWriter).unwrap();
+    }
+
+    #[test]
+    fn global_json_flag_parses_before_and_after_a_subcommand() {
+        assert!(!parse(&["ranki", "decks"]).json);
+        assert!(parse(&["ranki", "--json", "decks"]).json);
+        assert!(parse(&["ranki", "decks", "--json"]).json);
+        let help = Cli::command().render_help().to_string();
+        assert!(help.contains("Output options"), "{help}");
+        assert!(help.contains("--json"), "{help}");
+    }
+
+    #[test]
+    fn card_management_commands_parse() {
+        assert!(matches!(
+            parse(&["ranki", "card-info", "7"]).command,
+            Some(Command::CardInfo { card_id: 7 })
+        ));
+        assert!(matches!(
+            parse(&["ranki", "card-suspend", "7"]).command,
+            Some(Command::CardSuspend { card_id: 7 })
+        ));
+        assert!(matches!(
+            parse(&["ranki", "card-unsuspend", "7"]).command,
+            Some(Command::CardUnsuspend { card_id: 7 })
+        ));
+        let cli = parse(&["ranki", "card-move", "7", "--deck", "Study"]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::CardMove {
+                card_id: 7,
+                deck: DeckRef::Name(ref name),
+            }) if name == "Study"
+        ));
+        assert!(matches!(
+            parse(&["ranki", "card-delete", "7"]).command,
+            Some(Command::CardDelete { card_id: 7 })
+        ));
+        assert!(matches!(
+            parse(&["ranki", "note-delete", "8"]).command,
+            Some(Command::NoteDelete { note_id: 8 })
+        ));
+    }
+
+    #[test]
+    fn numeric_deck_ref_falls_back_to_a_deck_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut store = Collection::create(&path).unwrap();
+        let deck = store.create_deck("123").unwrap();
+        let parsed = "123".parse::<DeckRef>().unwrap();
+        assert_eq!(parsed, DeckRef::Id(123, "123".into()));
+        assert_eq!(resolve_deck(&store, &parsed).unwrap(), deck.id);
     }
 }

@@ -10,8 +10,12 @@ use std::path::Path;
 use crate::CliError;
 use crate::CliResult;
 use crate::cli::Command;
+use crate::commands::cards::delete_card;
+use crate::commands::cards::move_card;
 use crate::commands::cards::print_card;
 use crate::commands::cards::print_due;
+use crate::commands::cards::suspend_card;
+use crate::commands::cards::unsuspend_card;
 use crate::commands::check::check;
 use crate::commands::decks::list_decks;
 use crate::commands::decks::run_deck_command;
@@ -19,12 +23,12 @@ use crate::commands::decks::run_deck_command;
 use crate::commands::gui::open_gui;
 use crate::commands::models::print_models;
 use crate::commands::notes::add_note;
+use crate::commands::notes::delete_note;
 use crate::commands::notes::print_note_edit;
 use crate::commands::occlusion::add_image_occlusion;
 use crate::commands::package::export_colpkg_package;
 use crate::commands::package::export_package;
 use crate::commands::package::import_package;
-use crate::commands::package::is_colpkg;
 use crate::commands::package::restore_package;
 use crate::commands::review::print_answer;
 use crate::commands::search::print_search;
@@ -36,6 +40,8 @@ use crate::output::write_json;
 use crate::output::write_line;
 use crate::run::SyncRun;
 use crate::run::maybe_optimize;
+use crate::store::open_existing;
+use crate::store::open_existing_read_only;
 use crate::store::open_or_create;
 use crate::sync;
 
@@ -72,6 +78,7 @@ pub fn dispatch_command(
         Command::Mcp => {
             mcp::serve(&run.settings.paths, scheduler, run.settings.math_syntax)
         }
+        Command::Completions { .. } => Ok(()),
         #[cfg(feature = "desktop")]
         Command::Gui { rune_args } => {
             // Rune reads its flags from the process argv; clap only absorbs them.
@@ -98,23 +105,35 @@ pub fn dispatch_command(
             merge_notetypes,
             no_scheduling,
             no_deck_configs,
+            ..
         } => {
-            let result = if is_colpkg(&package) {
+            let options = ranki_format::ImportOptions {
+                update_notes,
+                update_notetypes,
+                merge_notetypes,
+                with_scheduling: !no_scheduling,
+                with_deck_configs: !no_deck_configs,
+            };
+            let staged = run.import_snapshot.as_ref().map_or_else(
+                || package.clone(),
+                |snapshot| snapshot.path().to_path_buf(),
+            );
+            let result = if run.restore_command {
                 restore_package(
                     collection_path,
                     media_dir,
                     &run.settings.paths.sync_state,
-                    &package,
+                    &staged,
+                    json,
                 )
             } else {
-                let options = ranki_format::ImportOptions {
-                    update_notes,
-                    update_notetypes,
-                    merge_notetypes,
-                    with_scheduling: !no_scheduling,
-                    with_deck_configs: !no_deck_configs,
-                };
-                import_package(collection_path, media_dir, &package, options)
+                import_package(
+                    collection_path,
+                    media_dir,
+                    &staged,
+                    options,
+                    json,
+                )
             };
             if result.is_ok() {
                 maybe_optimize(config, &run.settings);
@@ -163,9 +182,10 @@ pub fn dispatch_command(
         Command::Connect { port } => {
             let collection = open_or_create(collection_path)?;
             drop(collection);
+            let server = connect::bind(port)?;
             connect::serve(
+                &server,
                 collection_path,
-                port,
                 media_dir,
                 &scheduler,
                 run.settings.math_syntax,
@@ -207,18 +227,28 @@ pub fn dispatch_command(
             }
         }
         Command::Decks
-        | Command::DeckCreate { .. }
-        | Command::DeckRename { .. }
-        | Command::DeckRemove { .. }
         | Command::Due { .. }
         | Command::Search { .. }
         | Command::Show { .. }
+        | Command::CardInfo { .. }
+        | Command::Models
+        | Command::Stats { .. } => {
+            let mut collection = open_existing_read_only(collection_path)?;
+            run_store_command(
+                &mut collection,
+                command,
+                &scheduler,
+                media_dir,
+                run.settings.math_syntax,
+                run.json,
+            )
+        }
+        Command::DeckCreate { .. }
+        | Command::DeckRename { .. }
+        | Command::DeckRemove { .. }
         | Command::AddNote { .. }
         | Command::NoteEdit { .. }
-        | Command::AddImageOcclusion { .. }
-        | Command::Models
-        | Command::Answer { .. }
-        | Command::Stats { .. } => {
+        | Command::AddImageOcclusion { .. } => {
             let mut collection = open_or_create(collection_path)?;
             run_store_command(
                 &mut collection,
@@ -226,7 +256,23 @@ pub fn dispatch_command(
                 &scheduler,
                 media_dir,
                 run.settings.math_syntax,
-                json,
+                run.json,
+            )
+        }
+        Command::CardSuspend { .. }
+        | Command::CardUnsuspend { .. }
+        | Command::CardMove { .. }
+        | Command::CardDelete { .. }
+        | Command::NoteDelete { .. }
+        | Command::Answer { .. } => {
+            let mut collection = open_existing(collection_path)?;
+            run_store_command(
+                &mut collection,
+                command,
+                &scheduler,
+                media_dir,
+                run.settings.math_syntax,
+                run.json,
             )
         }
     }
@@ -260,6 +306,22 @@ pub fn run_store_command(
             long,
         } => print_search(collection, &query, limit, offset, long, json),
         Command::Show { card_id } => print_card(collection, card_id, json),
+        Command::CardInfo { card_id } => print_card(collection, card_id, json),
+        Command::CardSuspend { card_id } => {
+            suspend_card(collection, card_id, json)
+        }
+        Command::CardUnsuspend { card_id } => {
+            unsuspend_card(collection, card_id, json)
+        }
+        Command::CardMove { card_id, deck } => {
+            move_card(collection, card_id, &deck, json)
+        }
+        Command::CardDelete { card_id } => {
+            delete_card(collection, card_id, json)
+        }
+        Command::NoteDelete { note_id } => {
+            delete_note(collection, note_id, json)
+        }
         Command::AddNote {
             model,
             deck,
@@ -324,7 +386,8 @@ pub fn run_store_command(
         | Command::Check
         | Command::Connect { .. }
         | Command::Sync { .. }
-        | Command::Mcp => Ok(()),
+        | Command::Mcp
+        | Command::Completions { .. } => Ok(()),
     }
 }
 

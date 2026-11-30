@@ -8,6 +8,16 @@ use ranki_model::Store;
 
 use super::Collection;
 
+#[cfg(unix)]
+#[test]
+fn scratch_dir_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = super::store::scratch_dir().unwrap();
+    let mode = directory.path().metadata().unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0);
+}
+
 #[test]
 fn card_source_uses_rowid_scan_only_for_broad_deck_filters() {
     let directory = tempfile::tempdir().unwrap();

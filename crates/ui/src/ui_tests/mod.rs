@@ -10,7 +10,9 @@ mod settings;
 mod statistics;
 
 use add_card::color_near;
-use statistics::{assert_border, assert_close, assert_fill};
+use statistics::{
+    assert_border, assert_close, assert_fill, stats_descendants, stats_element,
+};
 
 use crate::{
     Options, SettingsSaver,

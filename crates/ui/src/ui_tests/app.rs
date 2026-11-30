@@ -255,7 +255,7 @@ fn wheel_outside_screen_content_scrolls_the_page() -> Result<(), String> {
         (View::Decks, "decks-table"),
         (View::Browse, "browse-rows"),
         (View::AddCard, "add-header"),
-        (View::Settings, "study-preset"),
+        (View::Settings, "settings-study"),
         (View::Statistics, "stats-card-activity"),
     ] {
         f.rt.update(|state, tx| state.goto(view, tx));

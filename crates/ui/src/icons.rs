@@ -14,12 +14,6 @@ pub static UPLOAD: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m-5 5 5-5 5 5"/><path d="M4 16v3h16v-3"/></g>"#,
 };
 
-pub static CHEVRON_DOWN: Icon = Icon {
-    name: "icon-chevron-down",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></g>"#,
-};
-
 pub static GRID: Icon = Icon {
     name: "icon-grid",
     view: 24.0,
