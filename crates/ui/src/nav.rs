@@ -205,6 +205,14 @@ impl Default for State {
 }
 
 impl State {
+    pub(crate) const fn expanded_width(&self) -> Option<f32> {
+        self.expanded_width
+    }
+
+    pub(crate) const fn set_expanded_width(&mut self, width: Option<f32>) {
+        self.expanded_width = width;
+    }
+
     #[must_use]
     fn width(&self, state: &AppState) -> f32 {
         theme::nav_width(

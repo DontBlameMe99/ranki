@@ -15,6 +15,7 @@ mod deck_options;
 mod decks;
 mod icons;
 mod nav;
+mod persist;
 mod review;
 mod settings;
 mod statistics;
@@ -81,6 +82,11 @@ pub fn run(
                 sync_at_startup,
                 startup_sync_result,
             })
+        })
+        .on_quit(|state, _tx| {
+            if let Err(error) = state.save_now() {
+                eprintln!("ranki: cannot save settings on quit: {error}");
+            }
         })
         .run();
 }

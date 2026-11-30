@@ -7,16 +7,15 @@ use std::{
 };
 
 use ranki_core::FsrsScheduler;
-use ranki_model::{
-    Deck, DeckStats, Id, NoteModel, Rating, Store, UiState, UiView,
-};
+use ranki_model::{Deck, DeckStats, Id, NoteModel, Rating, Store, UiView};
 use ranki_sync::SyncOutcome;
 use rune::{Cx, El, Key, KeyEvent, Mods, Tx, col, row};
 use rune_kit as kit;
 
 use crate::{
     Options, SettingsSaver, add_card, browse, card_view, components,
-    deck_options, decks, nav, review, settings, statistics, sync, theme,
+    deck_options, decks, nav, persist, review, settings, statistics, sync,
+    theme,
 };
 
 /// Which full-view screen is visible.
@@ -191,6 +190,8 @@ pub struct State {
     pub selected: Option<Id>,
     /// Work a headless scene needs on the first frame, which has a `Tx`.
     pub pending_scene: Option<PendingScene>,
+    /// Last settings written by the saver, so automatic saves dedupe.
+    pub last_saved: ranki_model::Settings,
 }
 
 /// Scene work that needs the frame's `Tx`.
@@ -218,6 +219,7 @@ impl State {
         } = launch;
         let scheduler = ranki_core::from_settings(&options);
         let saved = options.ui_state.clone();
+        let last_saved = options.clone();
         let mut state = Self {
             store,
             options,
@@ -258,16 +260,12 @@ impl State {
             expanded: saved.expanded_decks.iter().cloned().collect(),
             selected: saved.selected_deck,
             pending_scene: None,
+            last_saved,
         };
         state.reload_collection();
-        if saved.deck_query.is_empty() {
-            state.decks_ui.search = rune::TextEdit::new("");
-        } else {
-            state.decks_ui.search =
-                rune::TextEdit::new(saved.deck_query.clone());
-        }
-        state.browse.search = rune::TextEdit::new(saved.browse_query.clone());
-        state.review.scope_all = saved.review_all_decks;
+        persist::restore(&mut state, &saved);
+        state.options.ui_state = persist::capture(&state);
+        state.last_saved = state.options.clone();
         state
     }
 
@@ -322,25 +320,28 @@ impl State {
         }
     }
 
-    /// Writes the window's remembered choices back to the config file.
-    pub fn persist_ui(&mut self) {
-        let mut saved = UiState {
-            view: self.view.into(),
-            previous_view: self.previous_view.into(),
-            theme: None,
-            nav_width: None,
-            selected_deck: self.selected,
-            expanded_decks: self.expanded.iter().cloned().collect(),
-            deck_query: self.decks_ui.search.text.clone(),
-            browse_query: self.browse.search.text.clone(),
-            review_all_decks: self.review.scope_all,
-        };
-        saved.theme = self.options.ui_state.theme;
-        saved.nav_width = self.options.ui_state.nav_width;
-        self.options.ui_state = saved;
-        if let Err(error) = (self.save_settings)(&self.options) {
+    /// Writes settings and UI state that changed since the last save.
+    pub fn persist_if_changed(&mut self) {
+        self.options.ui_state = persist::capture(self);
+        if self.options == self.last_saved {
+            return;
+        }
+        if let Err(error) = self.save_now() {
             eprintln!("ranki: cannot save settings: {error}");
         }
+    }
+
+    /// Writes the current snapshot and remembers it as the saved baseline.
+    pub fn save_now(&mut self) -> Result<(), String> {
+        self.options.ui_state = persist::capture(self);
+        (self.save_settings)(&self.options)?;
+        self.last_saved = self.options.clone();
+        Ok(())
+    }
+
+    /// Writes the window's remembered choices immediately.
+    pub fn persist_ui(&mut self) {
+        self.persist_if_changed();
     }
 
     /// Caches the collection's decks and note models, and drops screen caches
@@ -576,13 +577,13 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         UiAction::OpenStatistics => state.goto(View::Statistics, tx),
         UiAction::SetTheme(choice) => {
             state.options.theme = choice;
-            if let Err(error) = (state.save_settings)(&state.options) {
+            if let Err(error) = state.save_now() {
                 state.toast(ToastKind::Error, error);
             }
         }
         UiAction::SetReduceMotion(motion) => {
             state.options.reduce_motion = motion;
-            if let Err(error) = (state.save_settings)(&state.options) {
+            if let Err(error) = state.save_now() {
                 state.toast(ToastKind::Error, error);
             }
         }
@@ -989,6 +990,7 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= poll_collection_stamp(state);
     changed |= poll_toast_expiry(state, now, tx);
     changed |= poll_subsystems(state, now, tx);
+    state.persist_if_changed();
     if changed {
         tx.request_poll();
     }

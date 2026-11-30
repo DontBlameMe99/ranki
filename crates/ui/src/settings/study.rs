@@ -122,7 +122,7 @@ fn stale(state: &mut AppState) -> bool {
 }
 
 fn persist_options(state: &mut AppState) {
-    if let Err(error) = (state.save_settings)(&state.options) {
+    if let Err(error) = state.save_now() {
         state.toast(
             ToastKind::Error,
             format!("Could not save study options: {error}"),

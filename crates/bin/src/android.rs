@@ -34,8 +34,11 @@ pub fn start() {
     }
 
     let paths = DataPaths::new(&data_dir);
-    let mut settings = Settings::resolve(&load_config(&config_dir), paths);
-    settings.ui_state = load_ui_state(&config_dir);
+    let saved_ui = load_ui_state(&config_dir);
+    let mut config = load_config(&config_dir);
+    saved_ui.apply_to_config(&mut config);
+    let mut settings = Settings::resolve(&config, paths);
+    settings.ui_state = saved_ui;
 
     let save_settings: ranki_ui::SettingsSaver =
         Arc::new(move |current| save_settings(&config_dir, current));
