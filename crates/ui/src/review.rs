@@ -36,6 +36,15 @@ const LEARN_AHEAD_SECS: i64 = 20 * 60;
 const DEBOUNCE_SECS: f64 = 0.12;
 const MAX_REVIEW_TIME: f64 = 60.0;
 
+/// Whether the card on the stage is an image-occlusion card.
+fn occlusion_card(state: &AppState) -> bool {
+    state
+        .review
+        .question
+        .as_ref()
+        .is_some_and(|card| card.occlusion.is_some())
+}
+
 /// Which half of the current card is visible.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Phase {

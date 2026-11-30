@@ -9,7 +9,7 @@ use rune::{El, LineCap, Shape, SurfaceFit, TextStyle, canvas_with, el, text};
 
 use crate::app::State as AppState;
 use crate::card_view::content::Side;
-use crate::card_view::media::{MediaRef, media_path};
+use crate::card_view::media::{MediaRef, media_path, picture_size};
 use crate::card_view::render::Rendered;
 use crate::theme::{Palette, alpha};
 
@@ -118,10 +118,15 @@ fn parse_points(text: &str, width: f32, height: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
+fn pixels_of((width, height): (u32, u32)) -> (f32, f32) {
+    let length =
+        |value: u32| f32::from(u16::try_from(value).unwrap_or(u16::MAX));
+    (length(width), length(height))
+}
+
 /// The occlusion image with its masks, fitted inside `max_width` and `height`.
 ///
-/// The question side fills the hidden shapes, the answer side outlines every
-/// shape instead.
+/// Guessing fills the hidden shapes, `reveal` outlines every shape instead.
 pub fn occlusion_media(
     state: &AppState,
     rendered: &Rendered,
@@ -129,27 +134,36 @@ pub fn occlusion_media(
     colors: Palette,
     height: f32,
     max_width: f32,
-    answer: bool,
+    reveal: bool,
 ) -> El {
     let media_dir = &state.options.paths.media_dir;
     let path = media_path(media_dir, &image.name);
-    let loaded = state.images.as_ref().zip(path).map(|(images, path)| {
-        (
-            images.file(path, height, 1.0),
-            state.options.paths.media_dir.clone(),
-        )
-    });
-    let natural = rendered.occlusion_size.or_else(|| {
-        loaded
+    let loaded =
+        state
+            .images
             .as_ref()
-            .and_then(|(image, _)| image.size())
-            .map(|[w, h]| {
+            .zip(path.clone())
+            .map(|(images, path)| {
                 (
-                    f32::from(u16::try_from(w).unwrap_or(u16::MAX)),
-                    f32::from(u16::try_from(h).unwrap_or(u16::MAX)),
+                    images.file(path, height, 1.0),
+                    state.options.paths.media_dir.clone(),
                 )
-            })
-    });
+            });
+    // The masks are fractions of the picture, so its shape has to be known
+    // before they draw. A card that carries its own size wins; otherwise the
+    // decoder applies EXIF orientation, and the header answers the first frames,
+    // when the decoder has nothing yet.
+    let natural = rendered
+        .occlusion_size
+        .or_else(|| {
+            loaded
+                .as_ref()
+                .and_then(|(image, _)| image.size())
+                .map(|[w, h]| pixels_of((w, h)))
+        })
+        .or_else(|| path.as_deref().and_then(picture_size).map(pixels_of));
+    // Without a size the box is the widest the stage allows, and the picture is
+    // letterboxed inside it.
     let (width, fitted) =
         natural.map_or((max_width, height), |(natural_w, natural_h)| {
             let natural_w = natural_w.max(1.0);
@@ -167,11 +181,13 @@ pub fn occlusion_media(
         .unwrap_or_else(|| el().w(width).h(fitted).fill(colors.surface0));
     el().w(width)
         .h(fitted)
+        // The box changes shape when the decoder size replaces the header size.
+        .instant_changes()
         .child(picture)
         .child(occlusion_layer(
             &rendered.masks,
             colors,
-            answer,
+            reveal,
             width,
             fitted,
         ))
@@ -182,20 +198,20 @@ pub fn occlusion_media(
 pub fn occlusion_layer(
     masks: &[MaskOverlay],
     colors: Palette,
-    answer: bool,
+    reveal: bool,
     width: f32,
     height: f32,
 ) -> El {
     let mut layer = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     for mask in masks {
-        let fill = if answer {
+        let fill = if reveal {
             alpha(colors.red, 0.10)
         } else if mask.active || mask.occlude_inactive {
-            alpha(colors.red, 0.72)
+            colors.red
         } else {
             continue;
         };
-        let border = if answer {
+        let border = if reveal {
             alpha(colors.red, 0.7)
         } else {
             colors.crust
@@ -230,7 +246,7 @@ pub fn occlusion_layer(
             shape = shape.radius(10_000.0);
         } else if mask.shape == ShapeKind::Text {
             shape = shape.radius(4.0);
-            if answer && let Some(label) = mask.text.as_ref() {
+            if reveal && let Some(label) = mask.text.as_ref() {
                 shape = shape.child(
                     text(label.clone())
                         .font(TextStyle::new(14.0, 400.0))

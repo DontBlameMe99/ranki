@@ -12,7 +12,7 @@ use crate::card_view::{
     markup::blocks::card_blocks,
     math,
     media::media_column,
-    metrics::image_height,
+    metrics::{image_height, occlusion_image_height},
     occlusion::occlusion_media,
     render::Rendered,
     runs::{prepare_blocks, split_lines},
@@ -22,11 +22,14 @@ use crate::{
     theme::{Palette, SPACE_GROUP},
 };
 
-/// Draws one prepared card body.
+/// Draws one prepared card body. `stage_height` is the room the reviewer gives
+/// the card, and `reveal` draws occlusion masks as revealed.
 #[must_use]
 pub fn view(
     state: &AppState,
     rendered: &Rendered,
+    stage_height: f32,
+    reveal: bool,
     _cx: &mut Cx<AppState>,
 ) -> El {
     let colors = state.colors();
@@ -47,14 +50,17 @@ pub fn view(
     if let Some(image) = &rendered.occlusion
         && !rendered.masks.is_empty()
     {
+        let width = (crate::theme::stage_width(state.width)
+            - 2.0 * crate::theme::STAGE_PADDING)
+            .max(0.0);
         body = body.child(occlusion_media(
             state,
             rendered,
             image,
             colors,
-            height,
-            media_width,
-            answer,
+            occlusion_image_height(stage_height),
+            width,
+            reveal,
         ));
     }
     let rest = rendered

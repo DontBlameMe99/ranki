@@ -100,13 +100,29 @@ pub const fn image_height(stage_height: f32) -> f32 {
     (stage_height * 0.38).clamp(96.0, 180.0)
 }
 
+/// Image-occlusion picture height inside a review stage.
+///
+/// The picture is the card, and its masks have to stay legible, so it takes half
+/// the stage. Short card text still fits below it; longer text scrolls.
+#[must_use]
+pub fn occlusion_image_height(stage_height: f32) -> f32 {
+    (stage_height * 0.5).clamp(96.0, 400.0)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::stage_text_sizes;
+    use super::{occlusion_image_height, stage_text_sizes};
     use crate::card_view::{
         media::{MediaKind, MediaRef},
         render::Rendered,
     };
+
+    #[test]
+    fn an_occlusion_picture_takes_half_the_stage() {
+        assert_eq!(occlusion_image_height(490.0), 245.0);
+        assert_eq!(occlusion_image_height(0.0), 96.0);
+        assert_eq!(occlusion_image_height(2000.0), 400.0);
+    }
 
     fn body(text: &str, image: bool) -> Rendered {
         Rendered {
