@@ -45,6 +45,8 @@ pub struct State {
     pub deck_id: Option<Id>,
     pub model_index: usize,
     fields: Vec<TextEdit>,
+    /// The syntax this draft's text is written in, when it came from storage.
+    loaded_syntax: Option<ranki_model::MathSyntax>,
     loaded_fields: Vec<ranki_math::LoadedField>,
     fallback_field: TextEdit,
     tags: TextEdit,
@@ -75,12 +77,25 @@ pub struct Preview {
 }
 
 impl State {
+    /// Math syntax this draft is written in.
+    ///
+    /// A draft loaded from storage keeps the syntax its text was converted to,
+    /// even if the setting changes while the draft is open.
+    #[must_use]
+    pub fn draft_syntax(
+        &self,
+        configured: ranki_model::MathSyntax,
+    ) -> ranki_model::MathSyntax {
+        self.loaded_syntax.unwrap_or(configured)
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self {
             deck_id: None,
             model_index: 0,
             fields: Vec::new(),
+            loaded_syntax: None,
             loaded_fields: Vec::new(),
             fallback_field: TextEdit::default(),
             tags: TextEdit::default(),
@@ -630,6 +645,7 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
     state.options.ui_state.previous_view = View::Browse.into();
     state.persist_ui();
     reset_fields(state);
+    state.add.loaded_syntax = Some(state.options.math_syntax);
     state.add.loaded_fields =
         ranki_math::to_editor(state.options.math_syntax, &note.fields);
     for (field, loaded) in state

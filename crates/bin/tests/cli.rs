@@ -69,6 +69,11 @@ impl Isolated {
         String::from_utf8(output.stdout).unwrap()
     }
 
+    fn write_config(&self, ui: &str) {
+        let path = self.config.join("ranki/config.toml");
+        fs::write(path, format!("[ui]\n{ui}\n")).unwrap();
+    }
+
     fn failure(&self, args: &[&str]) -> String {
         let output = self.command().args(args).output().unwrap();
         assert!(
@@ -1536,4 +1541,29 @@ fn json_math_failure_reports_failing_fields() {
 fn stored_note_count(app: &Isolated) -> usize {
     let store = Collection::open(&app.collection()).unwrap();
     store.find_cards("").unwrap().len()
+}
+
+#[test]
+fn image_occlusion_keeps_a_dollar_in_the_image_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    app.write_config("math_syntax = \"typst\"");
+    app.run(&["decks"]);
+    let image = dir.path().join("cost$5.png");
+    fs::write(&image, b"fake png").unwrap();
+    let stdout = app.run(&[
+        "add-image-occlusion",
+        "--deck",
+        "1",
+        "--image",
+        image.to_str().unwrap(),
+        "--rect",
+        "0.1,0.1,0.2,0.2",
+        "--header",
+        "Header $x^2$",
+    ]);
+    assert!(stdout.trim().parse::<i64>().is_ok(), "{stdout}");
+    let shown = app.run(&["search", "", "--long"]);
+    assert!(shown.contains("cost$5.png"), "{shown}");
+    assert!(shown.contains("Header \\(x^2\\)"), "{shown}");
 }

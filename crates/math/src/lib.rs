@@ -78,13 +78,13 @@ fn convert_field(
     field: &str,
     loaded: Option<&LoadedField>,
 ) -> Result<String, String> {
-    if syntax == MathSyntax::Latex {
-        return Ok(field.to_owned());
-    }
     if let Some(known) = loaded
         && known.editor == field
     {
         return Ok(known.stored.clone());
+    }
+    if syntax == MathSyntax::Latex {
+        return Ok(field.to_owned());
     }
     typst::to_storage(field)
 }
@@ -472,6 +472,32 @@ mod tests {
         let editors: Vec<&str> =
             loaded.iter().map(|field| field.editor.as_str()).collect();
         assert_eq!(editors, ["$x^2$", "$ sum_(i = 1)^n i $", "$x^(n + 1)$"]);
+    }
+
+    #[test]
+    fn html_tags_and_their_attributes_pass_through() {
+        assert_eq!(
+            storage(r#"<a title="$y$">see $x$</a>"#).as_deref(),
+            Ok(r#"<a title="$y$">see \(x\)</a>"#)
+        );
+        assert_eq!(
+            storage(r#"<img src="cost$5.png">"#).as_deref(),
+            Ok(r#"<img src="cost$5.png">"#)
+        );
+        assert_eq!(
+            storage("x < 5 and $y$").as_deref(),
+            Ok("x < 5 and \\(y\\)")
+        );
+    }
+
+    #[test]
+    fn switching_mode_still_preserves_an_untouched_field() {
+        let stored = vec![String::from("\\(x^2\\)")];
+        let loaded = to_editor(MathSyntax::Typst, &stored);
+        assert_eq!(
+            to_storage(MathSyntax::Latex, &stored, &loaded),
+            Ok(stored.clone())
+        );
     }
 
     #[test]

@@ -17,8 +17,9 @@ struct Equation {
 
 /// Converts the Typst math spans in one field into Anki LaTeX spans.
 pub fn to_storage(field: &str) -> Result<String, String> {
-    let equations = equations(field)?;
-    reject_stray_dollars(field, &equations)?;
+    let tags = tag_ranges(field);
+    let equations = equations(field, &tags)?;
+    reject_stray_dollars(field, &equations, &tags)?;
     let mut output = String::with_capacity(field.len());
     let mut cursor = 0usize;
     for equation in &equations {
@@ -72,24 +73,41 @@ fn unwrap_math(output: &str) -> &str {
 }
 
 /// Collects every Typst equation in a field, in source order.
-fn equations(field: &str) -> Result<Vec<Equation>, String> {
+///
+/// A `$` inside an HTML tag belongs to that tag, not to the field's text, so it
+/// is not math and never becomes a diagnosed span.
+fn equations(
+    field: &str,
+    tags: &[Range<usize>],
+) -> Result<Vec<Equation>, String> {
     let root = typst_syntax::parse(field);
-    let mut found = Vec::new();
+    let mut scan = Scan {
+        tags,
+        found: Vec::new(),
+    };
     let mut cursor = 0usize;
-    collect(&root, &mut cursor, &mut found)?;
-    Ok(found)
+    collect(&root, &mut cursor, &mut scan)?;
+    Ok(scan.found)
+}
+
+/// Collected equations plus the tag ranges that are never math.
+struct Scan<'a> {
+    tags: &'a [Range<usize>],
+    found: Vec<Equation>,
 }
 
 fn collect(
     node: &SyntaxNode,
     cursor: &mut usize,
-    found: &mut Vec<Equation>,
+    scan: &mut Scan<'_>,
 ) -> Result<(), String> {
     let start = *cursor;
     if node.kind() == SyntaxKind::Equation {
         let length = node.clone().into_text().len();
         *cursor = (*cursor).saturating_add(length);
-        found.push(read_equation(node, start..*cursor)?);
+        if !inside(scan.tags, start) {
+            scan.found.push(read_equation(node, start..*cursor)?);
+        }
         return Ok(());
     }
     if node.children().len() == 0 {
@@ -97,7 +115,7 @@ fn collect(
         return Ok(());
     }
     for child in node.children() {
-        collect(child, cursor, found)?;
+        collect(child, cursor, scan)?;
     }
     Ok(())
 }
@@ -153,10 +171,50 @@ fn contains(node: &SyntaxNode, kind: SyntaxKind) -> bool {
     node.children().any(|child| contains(child, kind))
 }
 
+/// Byte ranges of HTML tags, whose attribute values are never math.
+///
+/// A `<` only starts a tag when a letter, `/`, `!`, or `?` follows it and a `>`
+/// closes it on the same field, so `x < 5` stays prose.
+fn tag_ranges(field: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(window) = field.get(cursor..) {
+        let Some(offset) = window.find('<') else {
+            break;
+        };
+        let start = cursor.saturating_add(offset);
+        let rest = field.get(start..).unwrap_or_default();
+        let opens_a_tag = rest.chars().nth(1).is_some_and(|next| {
+            next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?')
+        });
+        if !opens_a_tag {
+            cursor = start.saturating_add(1);
+            continue;
+        }
+        let Some(end) = rest.find('>') else {
+            break;
+        };
+        let body = rest.get(1..end).unwrap_or_default();
+        if body.contains('<') {
+            cursor = start.saturating_add(1);
+            continue;
+        }
+        let stop = start.saturating_add(end).saturating_add(1);
+        ranges.push(start..stop);
+        cursor = stop;
+    }
+    ranges
+}
+
+fn inside(ranges: &[Range<usize>], at: usize) -> bool {
+    ranges.iter().any(|range| range.contains(&at))
+}
+
 /// Rejects a `$` that the parser did not read as math, so no math is dropped.
 fn reject_stray_dollars(
     field: &str,
     equations: &[Equation],
+    tags: &[Range<usize>],
 ) -> Result<(), String> {
     for (index, byte) in field.bytes().enumerate() {
         if byte != b'$' {
@@ -166,6 +224,9 @@ fn reject_stray_dollars(
             .iter()
             .any(|equation| equation.range.contains(&index))
         {
+            continue;
+        }
+        if inside(tags, index) {
             continue;
         }
         let escaped = index

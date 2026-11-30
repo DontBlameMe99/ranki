@@ -455,12 +455,12 @@ fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
         .items_center()
         .fill(colors.mantle)
         .border_sides([0.0, 0.0, 1.0, 0.0], colors.surface0);
-    let (math_open, math_close) =
-        if state.options.math_syntax == MathSyntax::Typst {
-            ("$", "$")
-        } else {
-            ("\\(", "\\)")
-        };
+    let syntax = state.add.draft_syntax(state.options.math_syntax);
+    let (math_open, math_close) = if syntax == MathSyntax::Typst {
+        ("$", "$")
+    } else {
+        ("\\(", "\\)")
+    };
     for (label, tip, open, close) in [
         ("B", "Bold", "<b>", "</b>"),
         ("I", "Italic", "<i>", "</i>"),

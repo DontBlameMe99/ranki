@@ -4170,3 +4170,66 @@ fn latex_mode_keeps_dollar_delimiters_byte_for_byte() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// Types `$x^2$` into the front field and saves in Typst mode.
+fn save_typst_note(f: &mut Fixture) -> Result<(Id, Id), String> {
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "$x^2$");
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    let card_id =
+        f.rt.state
+            .store
+            .find_cards("")
+            .map_err(|error| error.to_string())?
+            .first()
+            .copied()
+            .ok_or("no saved card")?;
+    Ok((card_id, saved_note(f, 0)?.id))
+}
+
+#[test]
+fn switching_syntax_mid_edit_keeps_the_stored_latex() -> Result<(), String> {
+    let mut f = math_fixture(0, MathSyntax::Typst)?;
+    let (card_id, note_id) = save_typst_note(&mut f)?;
+    f.rt.update(|state, tx| add_card::edit_note(state, card_id, note_id, tx));
+    f.rt.frame(STEP);
+
+    f.rt.update(|state, _| state.options.math_syntax = MathSyntax::Latex);
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    let note = saved_note(&f, 0)?;
+    assert_eq!(
+        note.fields.first().map(String::as_str),
+        Some("\\(x^2\\)"),
+        "an untouched draft keeps its stored LaTeX after a settings change"
+    );
+
+    f.rt.update(|state, tx| add_card::edit_note(state, card_id, note_id, tx));
+    f.rt.frame(STEP);
+    assert_eq!(
+        field_text(&f.rt, "Front").as_deref(),
+        Some("\\(x^2\\)"),
+        "a draft opened after the change follows the new setting"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_open_typst_draft_keeps_its_delimiters_after_the_setting_changes()
+-> Result<(), String> {
+    let mut f = math_fixture(0, MathSyntax::Typst)?;
+    let (card_id, note_id) = save_typst_note(&mut f)?;
+    f.rt.update(|state, tx| add_card::edit_note(state, card_id, note_id, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| state.options.math_syntax = MathSyntax::Latex);
+
+    let rect = math_button_rect(&f.rt)?;
+    click_center(&mut f.rt, rect);
+    assert_eq!(
+        field_text(&f.rt, "Front").as_deref(),
+        Some("$x^2$$$"),
+        "the toolbar follows the open draft, not the changed setting"
+    );
+    Ok(())
+}
