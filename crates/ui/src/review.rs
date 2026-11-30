@@ -563,6 +563,7 @@ pub fn reveal(state: &mut AppState, tx: &mut Tx) {
     }
     match state.review.phase {
         Phase::Question => {
+            tx.instant();
             state.review.phase = Phase::Answer;
             state.review.last_tick = Some(state.clock);
             tx.scroll_into_view("review-answer");
@@ -576,6 +577,7 @@ pub fn toggle_reveal(state: &mut AppState, tx: &mut Tx) {
     if state.view != View::Review || state.review.current.is_none() {
         return;
     }
+    tx.instant();
     let revealing = state.review.phase == Phase::Question;
     state.review.phase = match state.review.phase {
         Phase::Question => Phase::Answer,
