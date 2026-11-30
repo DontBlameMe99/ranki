@@ -5,8 +5,11 @@ usage() {
   cat <<'EOF'
 Usage: android/scripts/build-apk.sh [debug|release]
 
-Builds the existing ranki cdylib for arm64-v8a with cargo-ndk, then
-assembles the APK with Gradle. The default variant is debug.
+Builds the existing ranki cdylib with cargo-ndk, then assembles the APK with
+Gradle. The default variant is debug.
+
+RANKI_ABIS sets the packaged ABIs as a space-separated list of cargo-ndk
+targets. The default is "arm64-v8a x86_64", which covers phones and emulators.
 EOF
 }
 
@@ -63,20 +66,36 @@ command -v "$CARGO" >/dev/null 2>&1 || die "cargo not found. Run this script ins
 [[ -x "$GRADLEW" ]] || die "Gradle wrapper not found or not executable: $GRADLEW"
 
 JNI_DIR="$ANDROID_DIR/app/src/main/jniLibs"
-SO="$JNI_DIR/arm64-v8a/libranki.so"
-rm -f "$SO"
+ABIS="${RANKI_ABIS:-arm64-v8a x86_64}"
+read -r -a abi_list <<< "$ABIS"
+[[ ${#abi_list[@]} -gt 0 ]] || die "RANKI_ABIS must name at least one ABI"
+TARGET_ARGS=()
+SO_FILES=()
+for abi in "${abi_list[@]}"; do
+  case "$abi" in
+    arm64-v8a|x86_64) ;;
+    *) die "unsupported ABI in RANKI_ABIS: $abi (expected arm64-v8a or x86_64)" ;;
+  esac
+  TARGET_ARGS+=(--target "$abi")
+  SO_FILES+=("$JNI_DIR/$abi/libranki.so")
+done
+# Start clean: a library left from an earlier build would otherwise be packed
+# into an APK that does not list its ABI.
+rm -rf "$JNI_DIR"
 CARGO_ARGS=(
-  ndk --target arm64-v8a --platform 26 --output-dir "$JNI_DIR"
+  ndk "${TARGET_ARGS[@]}" --platform 26 --output-dir "$JNI_DIR"
   build --manifest-path "$REPO_ROOT/Cargo.toml" --package ranki --no-default-features --lib
 )
 if [[ "$MODE" == release ]]; then
   CARGO_ARGS+=(--release)
 fi
 
-printf 'Rust -> %s\n' "$SO"
 "$CARGO" "${CARGO_ARGS[@]}"
 
-[[ -f "$SO" ]] || die "cargo-ndk did not produce $SO"
+for so in "${SO_FILES[@]}"; do
+  [[ -f "$so" ]] || die "cargo-ndk did not produce $so"
+  printf 'Rust -> %s\n' "$so"
+done
 
 case "$MODE" in
   debug) GRADLE_TASK=assembleDebug ;;

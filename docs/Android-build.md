@@ -11,14 +11,16 @@ loop and no custom entry point beyond `rune::android_main!` in
 The build has two steps:
 
 1. `cargo-ndk` compiles `-p ranki --no-default-features --lib` for
-   `aarch64-linux-android` with API 26 and copies the library into
-   `android/app/src/main/jniLibs/arm64-v8a/`.
+   `aarch64-linux-android` and `x86_64-linux-android` with API 26 and copies the
+   libraries into `android/app/src/main/jniLibs/arm64-v8a/` and
+   `android/app/src/main/jniLibs/x86_64/`.
 2. The Gradle wrapper runs `assembleDebug` or `assembleRelease` with Android
    Gradle Plugin 8.13.2, the Kotlin Android plugin, and SDK platform 36.
 
 ## Prerequisites
 
-- Rust with the `aarch64-linux-android` target. `nix develop` provides it.
+- Rust with the `aarch64-linux-android` and `x86_64-linux-android` targets.
+  `nix develop` provides both.
 - `cargo-ndk` 4.1.2, either from `nix shell nixpkgs#cargo-ndk` or from
   `cargo install cargo-ndk --version 4.1.2 --locked`.
 - JDK 17, Android SDK platform 36, build-tools 36, and an NDK. `ANDROID_HOME` or
@@ -29,8 +31,10 @@ The build has two steps:
   plugin portal.
 
 `minSdkVersion` is 26. Vulkan needs API 24 or later, and wgpu's Android path
-uses the NDK graphics bindings from API 26. Only `arm64-v8a` is packaged, and the
-app needs a device with Vulkan or GLES 3.x.
+uses the NDK graphics bindings from API 26. The APK packages `arm64-v8a` and
+`x86_64`, so it installs both on phones and on the x86\_64 emulator images;
+`RANKI_ABIS` overrides that list. The app needs a device with Vulkan or GLES
+3.x.
 
 ## Commands
 
@@ -59,15 +63,51 @@ Generated libraries, Gradle caches, and APKs are ignored by
 the Gradle plugins, the Kotlin host files and the script's cargo and Gradle
 arguments with stubbed tools; CI runs it on every change.
 
+`RANKI_VERSION` sets `versionName`, and `versionCode` follows it as
+`major * 1000000 + minor * 1000 + patch`, so a newer release installs over an
+older one while minor and patch stay under 1000. Release `0.1.0` is version code
+1000, and `0.1.101` is 1101, below `0.2.0` at 2000. A version whose minor or
+patch part is 1000 or more, whether it comes from a tag or the workspace, and a
+bump that would produce one, are refused, so fix the version or pick a larger
+bump.
+Without `RANKI_VERSION` both come from the workspace version in `Cargo.toml`.
+
+## Releases
+
+`.github/workflows/release.yml` publishes a release. Run it from the Actions tab
+with **Release**, pick `patch` (the default), `minor` or `major`, and it:
+
+1. Reads the newest `v*` tag and the workspace version, takes the higher one, and
+   computes the next version.
+2. Bumps `Cargo.toml`, refreshes `Cargo.lock` with `cargo update --workspace`, and
+   pushes the bump to `main`.
+3. Builds `ranki` on Linux x86\_64, macOS arm64 and Windows x86\_64, and the
+   release APK for `arm64-v8a` and `x86_64`.
+4. Publishes one GitHub release tagged `v<version>` with the Linux and macOS
+   tarballs, the Windows zip, `ranki-<version>-android.apk` and `SHA256SUMS`.
+
+Step 2 needs `RELEASE_DEPLOY_KEY`: a deploy key with write access, whose private
+key is stored as that repository secret. `main` only accepts pushes that bypass
+its ruleset, and a deploy key is the bypass the ruleset allows. Without the
+secret the workflow stops before pushing. A failed release can be re-run: the
+workspace version already carries the bump, so the next version is computed from
+it rather than from the older tag.
+
+The APK is signed with `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` when those repository secrets
+are set. Without them it is signed with a throwaway key: it installs, but cannot
+upgrade over a release signed with another key.
+
 ## Storage
 
 Android resolves the app's private folders the same way the desktop resolves
 XDG folders: `RANKI_DATA_DIR` and `RANKI_CONFIG_DIR` win when set. Otherwise the
 entry point reads the package name from `/proc/self/cmdline` and uses
 `/data/user/0/<package>/files/ranki` for the collection and
-`/data/user/0/<package>/files/config/ranki` for settings. Rune's Kotlin host does
-not hand its `Context` to Rust, so this is the only path the app can open
-without a platform-specific bridge.
+`/data/user/0/<package>/files/config/ranki` for settings. Only the package folder
+exists after an install, so the first launch appends `files` itself and creates
+both trees. Rune's Kotlin host does not hand its `Context` to Rust, so this is the
+only path the app can open without a platform-specific bridge.
 
 Keep the activity name, the `dev.rune.lib_name` metadata and
 `windowSoftInputMode="adjustNothing"` in the manifest as they are: Rune's host

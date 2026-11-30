@@ -72,7 +72,9 @@ fn config_dir() -> Option<PathBuf> {
 }
 
 /// The app's private files folder. Android names the process after the
-/// package, and the same files live under `/data/user/0` and `/data/data`.
+/// package, and the same folder lives under `/data/user/0` and `/data/data`.
+/// The package folder exists once the app is installed. `files` appears only
+/// after the framework creates it, so a first launch resolves it from here.
 fn package_files_dir() -> Option<PathBuf> {
     let cmdline = fs::read_to_string("/proc/self/cmdline").ok()?;
     let package = cmdline.split('\0').next()?.trim();
@@ -81,8 +83,9 @@ fn package_files_dir() -> Option<PathBuf> {
     }
     ["/data/user/0", "/data/data"]
         .iter()
-        .map(|base| Path::new(base).join(package).join("files"))
-        .find(|files| files.is_dir())
+        .map(|base| Path::new(base).join(package))
+        .find(|app| app.is_dir())
+        .map(|app| app.join("files"))
 }
 
 fn explicit_dir(name: &str) -> Option<PathBuf> {
