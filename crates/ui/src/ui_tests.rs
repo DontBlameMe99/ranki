@@ -3857,3 +3857,45 @@ fn virtual_decks_search_and_expansion_still_find_rows() -> Result<(), String> {
     assert!(f.rt.find("deck-row-000 Parent::Child 09").is_some());
     Ok(())
 }
+
+#[test]
+fn wheel_outside_screen_content_scrolls_the_page() -> Result<(), String> {
+    let mut f = seed(100, no_save())?;
+    for index in 0..100 {
+        let _ =
+            f.rt.state
+                .store
+                .create_deck(&format!("Deck {index:04}"))
+                .map_err(|error| error.to_string())?;
+    }
+    let state = f.rt.state;
+    f.rt = runtime_at_size(state, (1600.0, 600.0));
+    f.rt.state.options.paths.collection = f.dir.path().join("collection.anki2");
+    f.rt.update(|state, _| {
+        state.reload_collection();
+        decks::refresh(state);
+    });
+
+    for (view, marker) in [
+        (View::Decks, "decks-table"),
+        (View::Browse, "browse-rows"),
+        (View::AddCard, "add-header"),
+        (View::Settings, "study-preset"),
+        (View::Statistics, "stats-card-activity"),
+    ] {
+        f.rt.update(|state, tx| state.goto(view, tx));
+        f.rt.frame(0.8);
+        if view == View::Browse {
+            expand_browse_decks(&mut f.rt)?;
+        }
+        let before = by_key(&f.rt, marker).rect[1];
+        f.rt.wheel(1590.0, 300.0, -120.0);
+        f.rt.frame(STEP);
+        let after = by_key(&f.rt, marker).rect[1];
+        assert!(
+            after < before - 50.0,
+            "{view:?} did not scroll from outside its content: {before} -> {after}"
+        );
+    }
+    Ok(())
+}
