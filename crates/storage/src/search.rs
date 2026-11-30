@@ -1,13 +1,20 @@
-//! A small, parameterized subset of Anki's search syntax.
+//! A small, parameterized subset of Anki's search syntax, plus card
+//! paging.
 
-use std::mem;
-
+use crate::Collection;
+use crate::anki;
+use crate::conn::backend;
+use crate::conn::invalid;
 use crate::deck_subtree_ids;
+use crate::queue;
+use crate::search;
 use ranki_model::Deck;
 use ranki_model::Id;
 use ranki_model::NoteModel;
 use ranki_model::StoreError;
+use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
+use std::mem;
 /// The tables a search clause needs to read.
 pub enum SearchSource {
     /// The clause reads note fields, tags, or note types.
@@ -258,4 +265,118 @@ fn wildcard_match(text: &str, pattern: &str) -> bool {
         position = position.saturating_add(found).saturating_add(part.len());
     }
     true
+}
+
+impl Collection {
+    /// Builds a search query with the current day and learn-ahead cutoff.
+    pub(crate) fn search_query_timed(
+        &self,
+        query: &str,
+    ) -> Result<search::SearchQuery, StoreError> {
+        let tokens = search::tokenize(query)?;
+        let decks = if search::needs_decks(&tokens) {
+            self.deck_list()?
+        } else {
+            Vec::new()
+        };
+        let models = if search::needs_models(&tokens) {
+            self.model_list()?
+        } else {
+            Vec::new()
+        };
+        let (today, learn_cutoff) = if search::needs_timing(&tokens) {
+            let now = anki::now_secs()?;
+            let timing = self.timing(now)?;
+            (
+                i64::from(timing.days_elapsed),
+                now.saturating_add(queue::learn_ahead_secs(&self.conn)?),
+            )
+        } else {
+            (0, 0)
+        };
+        search::build(&tokens, &decks, &models, today, learn_cutoff)
+    }
+
+    /// Chooses the smallest source that satisfies a card-id search.
+    pub(crate) fn card_source(
+        &self,
+        search: &search::SearchQuery,
+    ) -> Result<&'static str, StoreError> {
+        match search.source {
+            search::SearchSource::Notes => {
+                Ok("cards c JOIN notes n ON n.id = c.nid")
+            }
+            search::SearchSource::Deck if self.deck_is_broad(search)? => {
+                Ok("cards c NOT INDEXED")
+            }
+            search::SearchSource::Deck | search::SearchSource::Cards => {
+                Ok("cards c")
+            }
+        }
+    }
+
+    /// A broad deck filter is cheaper as a rowid scan than as an index lookup
+    /// followed by a sort. Counts are exact and use the deck index.
+    fn deck_is_broad(
+        &self,
+        search: &search::SearchQuery,
+    ) -> Result<bool, StoreError> {
+        let total = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM cards", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(backend)?;
+        if total == 0 {
+            return Ok(false);
+        }
+        let sql =
+            format!("SELECT COUNT(*) FROM cards c WHERE {}", search.clause);
+        let matched = self
+            .conn
+            .query_row(&sql, params_from_iter(search.params.clone()), |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(backend)?;
+        Ok(matched.saturating_mul(2) >= total)
+    }
+
+    /// Returns up to `limit` matching card ids starting at `offset`.
+    ///
+    /// # Errors
+    /// Returns an error when the query is invalid, a page bound is too large,
+    /// or the database cannot be read.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "page bounds stay explicit at the call site"
+    )]
+    pub fn find_cards_page(
+        &self,
+        query: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Id>, StoreError> {
+        let limit_value =
+            i64::try_from(limit).map_err(|_| invalid("limit too large"))?;
+        let offset_value =
+            i64::try_from(offset).map_err(|_| invalid("offset too large"))?;
+        let search = self.search_query_timed(query)?;
+        let source = self.card_source(&search)?;
+        let sql = format!(
+            "SELECT c.id FROM {source} WHERE {} ORDER BY c.id LIMIT ? OFFSET ?",
+            search.clause
+        );
+        let mut parameters = search.params;
+        parameters.push(SqlValue::Integer(limit_value));
+        parameters.push(SqlValue::Integer(offset_value));
+        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let rows = statement
+            .query_map(params_from_iter(parameters), |row| row.get::<_, Id>(0))
+            .map_err(backend)?;
+        let mut ids = Vec::new();
+        for row in rows {
+            ids.push(row.map_err(backend)?);
+        }
+        Ok(ids)
+    }
 }

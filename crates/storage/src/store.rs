@@ -1,4 +1,5 @@
-//! The [`Store`] implementation for [`Collection`].
+//! The [`Store`] implementation for [`Collection`], plus the
+//! collection file lifecycle.
 
 use crate::Collection;
 use crate::HOME_DECK_SQL;
@@ -9,13 +10,18 @@ use crate::answers::write_card;
 use crate::col::Graves;
 use crate::col::col_mod;
 use crate::col::col_stamp;
+use crate::col::ensure_due_indexes;
 use crate::col::read_stamps;
 use crate::col::update_col;
+use crate::col::upgrade_scheduler_v2;
 use crate::col::uses_deck_table;
 use crate::col::write_col_metadata;
 use crate::col::write_graves;
 use crate::conn::backend;
+use crate::conn::configure_connection;
 use crate::conn::invalid;
+use crate::conn::register_collations;
+use crate::conn::register_functions;
 use crate::decks::add_deck_totals;
 use crate::decks::cards_in_decks;
 use crate::decks::deck_and_ancestor_ids;
@@ -34,6 +40,10 @@ use crate::decks::reset_original_decks;
 use crate::decks::stats_from_counts;
 use crate::decks::validate_deck_name;
 use crate::ids::fresh_id;
+use crate::ids::fresh_model_id;
+use crate::ids::insert_model_tables;
+use crate::ids::models_in_tables;
+use crate::ids::models_json_installing;
 use crate::ids::placeholders;
 use crate::notes::delete_orphan_notes;
 use crate::notes::duplicate_exists;
@@ -45,8 +55,9 @@ use crate::scheduling::clamped_retention;
 use crate::scheduling::next_position;
 use crate::scheduling::read_deck_steps;
 use crate::scheduling::set_next_position;
+use crate::scheduling::timing_config;
+use crate::schema;
 use crate::tags;
-use crate::timing_config;
 use ranki_model::AddNoteOptions;
 use ranki_model::AnkiConfig;
 use ranki_model::AppliedReview;
@@ -71,6 +82,8 @@ use ranki_model::Store;
 use ranki_model::StoreError;
 use ranki_model::Timing;
 use ranki_model::UndoReviewContext;
+use rusqlite::Connection;
+use rusqlite::OpenFlags;
 use rusqlite::OptionalExtension;
 use rusqlite::TransactionBehavior;
 use rusqlite::params;
@@ -78,7 +91,11 @@ use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
 use serde_json::Value as Json;
 use serde_json::json;
+use std::cell::Cell;
+use std::cell::OnceCell;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::str;
 
 impl Store for Collection {
@@ -957,5 +974,210 @@ impl Store for Collection {
 
     fn collection_modified(&self) -> Result<i64, StoreError> {
         Ok(read_stamps(&self.conn)?.modified)
+    }
+}
+
+impl Collection {
+    /// Creates a new Anki collection at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file already exists or SQLite cannot create
+    /// the schema and the default collection row.
+    pub fn create(path: &Path) -> Result<Self, StoreError> {
+        if path.exists() {
+            return Err(StoreError::InvalidData(format!(
+                "collection already exists: {}",
+                path.display()
+            )));
+        }
+        let mut conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+        )
+        .map_err(backend)?;
+        register_collations(&conn)?;
+        register_functions(&conn)?;
+        configure_connection(&conn)?;
+        let transaction = conn.transaction().map_err(backend)?;
+        for statement in schema::CREATE_STATEMENTS {
+            transaction.execute(statement, []).map_err(backend)?;
+        }
+        let now_secs = anki::now_secs()?;
+        let creation_offset = anki::local_minutes_west(now_secs)?;
+        let col = schema::default_col(
+            now_secs,
+            anki::now_ms()?,
+            Some(creation_offset),
+        );
+        let text = |key: &str| -> Result<String, StoreError> {
+            let value =
+                col.get(key).ok_or_else(|| invalid("missing col field"))?;
+            serde_json::to_string(value)
+                .map_err(|error| invalid(error.to_string()))
+        };
+        transaction
+            .execute(
+                "INSERT INTO col (id, crt, mod, scm, ver, dty, usn, ls, conf, models, decks, dconf, \
+                 tags) VALUES (1, ?1, ?2, ?3, ?4, 0, 0, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    col.get("crt").and_then(Json::as_i64).unwrap_or(now_secs),
+                    col.get("mod").and_then(Json::as_i64).unwrap_or_default(),
+                    col.get("scm").and_then(Json::as_i64).unwrap_or_default(),
+                    col.get("ver").and_then(Json::as_i64).unwrap_or_default(),
+                    col.get("ls").and_then(Json::as_i64).unwrap_or_default(),
+                    text("conf")?,
+                    text("models")?,
+                    text("decks")?,
+                    text("dconf")?,
+                    text("tags")?,
+                ],
+            )
+            .map_err(backend)?;
+        transaction.commit().map_err(backend)?;
+        Self::open(path)
+    }
+
+    /// Opens an existing collection for reading and writing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file is missing, locked, or has no `col`
+    /// table.
+    pub fn open(path: &Path) -> Result<Self, StoreError> {
+        let mut conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )
+        .map_err(backend)?;
+        register_collations(&conn)?;
+        register_functions(&conn)?;
+        configure_connection(&conn)?;
+        if !records::table_exists(&conn, "col")? {
+            return Err(invalid("not an Anki collection"));
+        }
+        let _ = upgrade_scheduler_v2(&mut conn)?;
+        ensure_due_indexes(&conn)?;
+        Ok(Self {
+            conn,
+            path: path.to_path_buf(),
+            created: OnceCell::new(),
+            timing_config: OnceCell::new(),
+            timing_now: Cell::new(None),
+            options_cache: RefCell::new(None),
+            preset_cache: RefCell::new(None),
+            tags_cache: RefCell::new(None),
+        })
+    }
+
+    /// Returns the collection's file path.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Installs a stock note type and returns the stored model.
+    ///
+    /// The existing model is returned when the collection already has that
+    /// stock type. Schema-18 collections that keep note types in normalized
+    /// tables get rows there instead of `col.models`.
+    fn install_model(
+        &mut self,
+        kind: StockModelKind,
+    ) -> Result<NoteModel, StoreError> {
+        let existing = self.model_list()?;
+        if let Some(model) = existing
+            .iter()
+            .find(|model| StockModelKind::of(model) == Some(kind))
+        {
+            return Ok(model.clone());
+        }
+        let mut model = kind.definition();
+        model.id = fresh_model_id(&self.conn, &existing)?;
+        let col = records::read_col(&self.conn)?;
+        let stamp = col_stamp(&col)?;
+        let tables = models_in_tables(&self.conn, &col)?;
+        let models = if tables {
+            None
+        } else {
+            Some(models_json_installing(&col.models, &model)?)
+        };
+        let transaction = self.conn.transaction().map_err(backend)?;
+        if let Some(json) = models.as_deref() {
+            transaction
+                .execute(
+"UPDATE col SET mod = ?1, scm = ?2, models = ?3 WHERE id = 1",
+params![stamp.modified, stamp.scm, json],
+                )
+                .map_err(backend)?;
+        } else {
+            transaction
+                .execute(
+                    "UPDATE col SET mod = ?1, scm = ?2 WHERE id = 1",
+                    params![stamp.modified, stamp.scm],
+                )
+                .map_err(backend)?;
+            insert_model_tables(&transaction, &model, &stamp)?;
+        }
+        transaction.commit().map_err(backend)?;
+        Ok(model)
+    }
+
+    /// Returns the collection creation time in Unix seconds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database cannot be read.
+    pub fn collection_created(&self) -> Result<i64, StoreError> {
+        if let Some(created) = self.created.get() {
+            return Ok(*created);
+        }
+        let created = self
+            .conn
+            .query_row("SELECT crt FROM col WHERE id = 1", [], |row| row.get(0))
+            .map_err(backend)?;
+        let _ = self.created.set(created);
+        Ok(created)
+    }
+
+    pub(crate) fn model_list(&self) -> Result<Vec<NoteModel>, StoreError> {
+        let col = records::read_col(&self.conn)?;
+        if models_in_tables(&self.conn, &col)? {
+            return records::models_from_tables(&self.conn);
+        }
+        records::models_from_json(&col.models)
+    }
+
+    /// Checkpoints the write-ahead log, if the collection uses one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when SQLite cannot report or checkpoint the journal.
+    pub fn checkpoint(&self) -> Result<(), StoreError> {
+        let mode: String = self
+            .conn
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .map_err(backend)?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return Ok(());
+        }
+        let busy: i64 = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+            .map_err(backend)?;
+        if busy != 0 {
+            return Err(invalid("checkpoint blocked by another writer"));
+        }
+        Ok(())
+    }
+
+    /// Checkpoints and closes the collection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the checkpoint or the SQLite close fails.
+    pub fn close(self) -> Result<(), StoreError> {
+        self.checkpoint()?;
+        let Self { conn, .. } = self;
+        conn.close().map_err(|(_, error)| backend(error))
     }
 }

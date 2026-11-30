@@ -1,16 +1,26 @@
-//! Deck queries, hierarchy helpers and the plans that rename or remove decks.
+#![expect(
+    clippy::redundant_pub_crate,
+    reason = "the preset and deck caches are crate visible for the facade and store"
+)]
+//! Deck queries, hierarchy helpers, deck presets and the plans that
+//! rename or remove decks.
 
+use crate::Collection;
 use crate::HOME_DECK_SQL;
 use crate::TRUE_DUE_SQL;
 use crate::anki;
 use crate::col::ColStamp;
+use crate::col::col_mod;
 use crate::col::uses_deck_table;
 use crate::conn::backend;
 use crate::conn::invalid;
 use crate::ids::placeholders;
+use crate::options;
 use crate::records;
 use ranki_model::Deck;
+use ranki_model::DeckPreset;
 use ranki_model::DeckStats;
+use ranki_model::EffectiveDeck;
 use ranki_model::Id;
 use ranki_model::StoreError;
 use rusqlite::Connection;
@@ -360,4 +370,164 @@ pub fn rename_plan(
         }
     }
     Ok(changes)
+}
+
+pub(crate) struct OptionsCache {
+    modified: i64,
+    decks: Vec<EffectiveDeck>,
+}
+
+pub(crate) struct PresetCache {
+    modified: i64,
+    presets: Vec<DeckPreset>,
+}
+
+pub(crate) type QueueOptions = (Vec<EffectiveDeck>, Vec<DeckPreset>);
+
+pub(crate) struct DeckFilter {
+    pub(crate) params: Vec<SqlValue>,
+    pub(crate) missing: bool,
+}
+
+impl Collection {
+    /// Reads all deck presets from the active storage layout.
+    ///
+    /// Values come from the cache keyed by `col.mod`.
+    ///
+    /// # Errors
+    /// Returns an error when collection metadata cannot be read.
+    pub fn presets(&self) -> Result<Vec<DeckPreset>, StoreError> {
+        self.cached_presets(col_mod(&self.conn)?)
+    }
+
+    /// Reads one deck preset by id.
+    ///
+    /// # Errors
+    /// Returns an error when collection metadata cannot be read.
+    pub fn preset(&self, id: Id) -> Result<Option<DeckPreset>, StoreError> {
+        Ok(self.presets()?.into_iter().find(|preset| preset.id == id))
+    }
+
+    /// Reads deck identity and overrides from the active storage layout.
+    ///
+    /// Values come from the cache keyed by `col.mod`.
+    ///
+    /// # Errors
+    /// Returns an error when collection metadata cannot be read.
+    pub fn effective_decks(&self) -> Result<Vec<EffectiveDeck>, StoreError> {
+        Ok(self.queue_options()?.0)
+    }
+
+    /// Reads the deck and preset state used by the queue builder.
+    ///
+    /// The cache follows `col.mod`, so local writes and external commits both
+    /// invalidate it. Presets use their own cache so unreadable decks do not
+    /// affect preset reads.
+    pub(crate) fn queue_options(&self) -> Result<QueueOptions, StoreError> {
+        let modified = col_mod(&self.conn)?;
+        if self
+            .options_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cache| cache.modified == modified)
+        {
+            let borrowed = self.options_cache.borrow();
+            let Some(cached) = borrowed.as_ref() else {
+                return Err(invalid("options cache disappeared"));
+            };
+            let presets = self.cached_presets(modified).unwrap_or_default();
+            return Ok((cached.decks.clone(), presets));
+        }
+        let decks = options::effective_decks(&self.conn)?;
+        let presets = self.cached_presets(modified).unwrap_or_default();
+        let _ = self.options_cache.borrow_mut().replace(OptionsCache {
+            modified,
+            decks: decks.clone(),
+        });
+        Ok((decks, presets))
+    }
+
+    fn cached_presets(
+        &self,
+        modified: i64,
+    ) -> Result<Vec<DeckPreset>, StoreError> {
+        if self
+            .preset_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cache| cache.modified == modified)
+        {
+            let borrowed = self.preset_cache.borrow();
+            let Some(cached) = borrowed.as_ref() else {
+                return Err(invalid("preset cache disappeared"));
+            };
+            return Ok(cached.presets.clone());
+        }
+        let presets = options::presets(&self.conn)?;
+        let _ = self.preset_cache.borrow_mut().replace(PresetCache {
+            modified,
+            presets: presets.clone(),
+        });
+        Ok(presets)
+    }
+
+    /// Writes one preset back to the active storage layout.
+    ///
+    /// # Errors
+    /// Returns an error when the preset cannot be written.
+    pub fn write_preset(&self, preset: &DeckPreset) -> Result<(), StoreError> {
+        options::write_preset(&self.conn, preset)
+    }
+
+    /// Writes one deck back to the active storage layout.
+    ///
+    /// # Errors
+    /// Returns an error when the deck cannot be written.
+    pub fn write_deck(&self, deck: &EffectiveDeck) -> Result<(), StoreError> {
+        options::write_deck(&self.conn, deck)
+    }
+
+    /// Lists every deck, including an empty Default deck.
+    ///
+    /// # Errors
+    /// Returns an error when the collection cannot be read.
+    pub fn deck_list(&self) -> Result<Vec<Deck>, StoreError> {
+        deck_list_from(&self.conn)
+    }
+
+    /// Lists the deck and every subdeck below it in the `A::B` hierarchy.
+    /// Returns an empty list when the deck is missing.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection cannot be read.
+    pub fn deck_subtree(&self, deck_id: Id) -> Result<Vec<Id>, StoreError> {
+        let decks = self.deck_list()?;
+        let Some(deck) = decks.iter().find(|deck| deck.id == deck_id) else {
+            return Ok(Vec::new());
+        };
+        Ok(deck_subtree_ids(&decks, &deck.name))
+    }
+
+    pub(crate) fn deck_filter(
+        &self,
+        deck_id: Option<Id>,
+    ) -> Result<DeckFilter, StoreError> {
+        let Some(id) = deck_id else {
+            return Ok(DeckFilter {
+                params: Vec::new(),
+                missing: false,
+            });
+        };
+        let ids = self.deck_subtree(id)?;
+        if ids.is_empty() {
+            return Ok(DeckFilter {
+                params: Vec::new(),
+                missing: true,
+            });
+        }
+        Ok(DeckFilter {
+            params: ids.into_iter().map(SqlValue::Integer).collect(),
+            missing: false,
+        })
+    }
 }
