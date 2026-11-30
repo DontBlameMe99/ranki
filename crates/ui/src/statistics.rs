@@ -794,7 +794,7 @@ impl State {
             .unwrap_or_default();
         let text_size = if compact { 11.0 } else { 13.0 };
         let subtitle = format!(
-            "{} reviews · {} studied",
+            "{} reviews, {} studied",
             grouped(self.stats.total_reviews),
             duration_label(self.stats.total_millis)
         );

@@ -1883,7 +1883,7 @@ fn deck_meta(children: usize, cards: usize) -> String {
     } else {
         format!("{children} subdecks")
     };
-    format!("{subdecks} · {cards_label}")
+    format!("{subdecks}, {cards_label}")
 }
 
 fn add_stats(total: &mut DeckStats, value: DeckStats) {
@@ -1941,7 +1941,7 @@ mod tests {
 
     use crate::theme;
 
-    use super::{Columns, DeckRow, name_cell};
+    use super::{Columns, DeckRow, deck_meta, name_cell};
 
     #[expect(
         clippy::trivially_copy_pass_by_ref,
@@ -1962,7 +1962,7 @@ mod tests {
             },
             has_children: true,
             expanded: true,
-            meta: "7 subdecks · 166 cards".to_owned(),
+            meta: "7 subdecks, 166 cards".to_owned(),
         };
         row()
             .w(344.0)
@@ -1982,7 +1982,7 @@ mod tests {
             .elements()
             .into_iter()
             .find(|element| {
-                element.text.as_deref() == Some("7 subdecks · 166 cards")
+                element.text.as_deref() == Some("7 subdecks, 166 cards")
             })
             .expect("meta text");
         let actions = rt
@@ -1992,5 +1992,12 @@ mod tests {
             .expect("actions");
         assert!(meta.truncate);
         assert!(meta.rect[0] + meta.rect[2] <= actions.rect[0]);
+    }
+
+    #[test]
+    fn deck_meta_separates_facts_with_a_comma() {
+        assert_eq!(deck_meta(7, 166), "7 subdecks, 166 cards");
+        assert_eq!(deck_meta(1, 1), "1 subdeck, 1 card");
+        assert_eq!(deck_meta(0, 2), "2 cards");
     }
 }
