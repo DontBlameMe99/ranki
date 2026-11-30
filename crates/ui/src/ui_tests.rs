@@ -3945,6 +3945,7 @@ fn long_review_card_keeps_bottom_padding_when_scrolled() -> Result<(), String> {
             .filter(|element| element.text.as_deref() == Some(line))
             .map(|element| element.rect[1] + element.rect[3])
             .fold(f32::NEG_INFINITY, f32::max);
+    assert!(last.is_finite(), "the long card text mounted");
     let viewport_bottom = scroll.rect[1] + scroll.rect[3];
     assert!(
         viewport_bottom - last >= theme::SPACE_BLOCK,
