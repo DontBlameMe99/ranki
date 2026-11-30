@@ -887,7 +887,8 @@ fn spans_line(
     styled_line(state, &styled, prepared, base, size)
 }
 
-/// Draws one note field with the same markup and math pipeline as a card body.
+/// Draws one note field with the same markup and math pipeline as a card body,
+/// keeping every expression inside `max_width`.
 #[must_use]
 pub fn field_view(
     state: &AppState,
@@ -895,6 +896,7 @@ pub fn field_view(
     key: String,
     style: TextStyle,
     base: Color,
+    max_width: f32,
 ) -> El {
     let mut preparer = math::MathPreparer::default();
     let mut blocks = card_blocks(source);
@@ -940,13 +942,14 @@ pub fn field_view(
                                 ranges.clear();
                             }
                             line_el = line_el.child(
-                                math::element(
+                                math::fitted_element(
                                     state.images.as_ref(),
                                     &typeset,
                                     styled.source,
                                     styled.kind,
                                     styled.color,
                                     style.size,
+                                    max_width,
                                 )
                                 .key(format!("{key}-math-{math_index}")),
                             );

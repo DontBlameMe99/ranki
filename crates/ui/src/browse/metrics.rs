@@ -56,12 +56,12 @@ pub(super) const TILE_SMALL_RADIUS: f32 = 10.0;
 pub(super) const TILE_ICON_SIZE: f32 = 18.0;
 pub(super) const TILE_SMALL_ICON_SIZE: f32 = 16.0;
 
-pub(super) const PREVIEW_PAD: f32 = 24.0;
 pub(super) const PREVIEW_GAP: f32 = 20.0;
 pub(super) const PREVIEW_STICKY_TOP: f32 = 24.0;
 pub(super) const PREVIEW_KV_GAP: f32 = 16.0;
 pub(super) const FIELD_PAD_X: f32 = 16.0;
 pub(super) const FIELD_PAD_Y: f32 = 14.0;
+pub(super) const FIELD_BORDER: f32 = 1.0;
 
 pub(super) fn is_wide(viewport_width: f32) -> bool {
     viewport_width > BREAKPOINT
