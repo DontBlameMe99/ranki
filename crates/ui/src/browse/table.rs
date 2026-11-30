@@ -431,7 +431,7 @@ pub(super) fn empty_state(
         .items_center()
         .justify_center()
         .gap(theme::SPACE_RELATED)
-        .py(theme::SPACE_GUTTER)
+        .py(12.0)
         .child(
             text(title)
                 .font(theme::text_style(18.0, 600.0))

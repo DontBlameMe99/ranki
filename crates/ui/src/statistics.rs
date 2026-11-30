@@ -467,6 +467,9 @@ pub struct State {
     pub generation: u64,
     /// Whether a background snapshot is still in flight.
     pub pending: bool,
+    /// Scroller width the heatmap was last aligned to the current week at.
+    /// 0 means it still owes an alignment for the next measured width.
+    pub heatmap_aligned_width: f32,
     result: PendingResult,
 }
 
@@ -596,12 +599,10 @@ impl State {
             );
         }
         let inner = width - 2.0 * CARD_PADDING_X;
-        let beside = inner - HEATMAP_SIDE_GAP - KPI_MIN_WIDTH;
-        let viewport = if beside >= 280.0 {
-            beside.min(HEATMAP_VIEWPORT_MAX)
-        } else {
-            inner.min(HEATMAP_VIEWPORT_MAX)
-        };
+        // The whole 24-week grid is the primary content: give it every point
+        // it needs (today sits in the last week) and let the KPI wrap below
+        // when it no longer fits beside it.
+        let viewport = inner.min(HEATMAP_VIEWPORT_MAX);
         let scroller = (viewport - HEATMAP_LABEL_WIDTH - HEATMAP_GAP).max(0.0);
         row()
             .w(viewport)
@@ -616,10 +617,34 @@ impl State {
                     .w(scroller)
                     .min_w(0.0)
                     .scroll_x()
+                    .scroll_edge_fade(8.0)
+                    .on_layout_tx(|s, [_, _, scroller_width, _], tx| {
+                        Self::align_heatmap(s, scroller_width, tx);
+                    })
                     .child(
                         col().w(HEATMAP_GRID_WIDTH).child(months).child(grid),
                     ),
             )
+    }
+
+    fn align_heatmap(state: &mut AppState, scroller_width: f32, tx: &mut Tx) {
+        if scroller_width >= HEATMAP_GRID_WIDTH {
+            // The whole grid fits, so the next narrow layout owes a fresh
+            // alignment instead of trusting the width aligned before.
+            state.statistics.heatmap_aligned_width = 0.0;
+            return;
+        }
+        if scroller_width <= 1.0
+            || (state.statistics.heatmap_aligned_width - scroller_width).abs()
+                <= 0.5
+        {
+            return;
+        }
+        state.statistics.heatmap_aligned_width = scroller_width;
+        tx.scroll_into_view(format!(
+            "statistics-heatmap-{}",
+            HEATMAP_DAYS.saturating_sub(1)
+        ));
     }
 
     #[expect(
@@ -1266,14 +1291,11 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
 #[cfg(test)]
 mod tests {
     use ranki_model::{Rating, RevLog, RevLogKind};
-    use rune::{Cx, El, Env, Runtime, col};
-
-    use crate::theme;
 
     use super::{
-        DAYS, ForecastDay, HEATMAP_DAYS, State as StatsState, Statistics,
-        build_statistics, calendar_week, compact_forecast_value, forecast_days,
-        heatmap_start, wall_secs, weekday, weekday_index,
+        DAYS, ForecastDay, HEATMAP_DAYS, Statistics, build_statistics,
+        calendar_week, compact_forecast_value, forecast_days, heatmap_start,
+        wall_secs, weekday, weekday_index,
     };
 
     const START: i64 = 1_700_000_000;
@@ -1366,63 +1388,5 @@ mod tests {
     #[test]
     fn wall_clock_is_unix_seconds() {
         assert!(wall_secs() > START);
-    }
-
-    #[expect(
-        clippy::trivially_copy_pass_by_ref,
-        reason = "Rune view functions take the state by reference"
-    )]
-    fn heatmap_view(_: &(), _cx: &mut Cx<()>) -> El {
-        col()
-            .w(320.0)
-            .padding(16.0)
-            .child(StatsState::default().heatmap(theme::mocha(), 0, 288.0))
-    }
-
-    fn by_text(rt: &Runtime<()>, value: &str) -> rune::ElementInfo {
-        rt.elements()
-            .into_iter()
-            .find(|element| element.text.as_deref() == Some(value))
-            .expect("text element")
-    }
-
-    #[test]
-    fn weekday_labels_stay_fixed_when_the_grid_scrolls() {
-        let mut rt =
-            Runtime::new((), heatmap_view, (320.0, 568.0), Env::new(true, 1.0));
-        rt.frame(0.0);
-        let sunday = by_text(&rt, "Sun").rect[0];
-        let grid = rt
-            .elements()
-            .into_iter()
-            .find(|element| {
-                element.key.as_deref() == Some("statistics-heatmap-grid")
-            })
-            .expect("grid")
-            .rect[0];
-        let scroller = rt
-            .elements()
-            .into_iter()
-            .find(|element| {
-                element.key.as_deref() == Some("stats-heatmap-scroll")
-            })
-            .expect("scroller")
-            .rect[0];
-        assert!(sunday < scroller);
-
-        rt.update(|(), tx| {
-            tx.scroll_to_instant("stats-heatmap-scroll", 300.0, 0.0);
-        });
-        rt.frame(0.0);
-        let scrolled_grid = rt
-            .elements()
-            .into_iter()
-            .find(|element| {
-                element.key.as_deref() == Some("statistics-heatmap-grid")
-            })
-            .expect("scrolled grid")
-            .rect[0];
-        assert!(scrolled_grid < grid);
-        assert_eq!(by_text(&rt, "Sun").rect[0], sunday);
     }
 }

@@ -596,7 +596,9 @@ impl State {
         if !page_scroll {
             table = table.grow(1.0).h_full().scroll(ScrollSpec::default());
         }
-        table = table.child(header_row(columns, colors, !page_scroll));
+        if !self.hits.is_empty() {
+            table = table.child(header_row(columns, colors, !page_scroll));
+        }
         let line_columns = columns;
         let exit_offsets = collapse_offsets(state);
         let rows = col()

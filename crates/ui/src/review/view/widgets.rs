@@ -471,12 +471,14 @@ pub(super) fn rating_row(
                                 .font(theme::text_style(16.0, 600.0))
                                 .color(label),
                         )
-                        .child(components::keycap_tinted(
-                            hue,
-                            display_answer_key(
-                                state.options.study.answer_key(rating),
-                            ),
-                        )),
+                        .children((!compact).then(|| {
+                            components::keycap_tinted(
+                                hue,
+                                display_answer_key(
+                                    state.options.study.answer_key(rating),
+                                ),
+                            )
+                        })),
                 )
                 .on_press_tx(move |app: &mut AppState, tx: &mut Tx| {
                     dispatch(app, UiAction::Grade(rating), tx);
