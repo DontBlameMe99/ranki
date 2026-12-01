@@ -1,9 +1,12 @@
 //! Export normalization over real collection snapshots.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
+use prost::Message;
+use prost_reflect::DynamicMessage;
 use ranki_model::Store as _;
 use rusqlite::Connection;
 use rusqlite::hooks::AuthAction;
@@ -11,11 +14,16 @@ use rusqlite::hooks::AuthContext;
 use rusqlite::hooks::Authorization;
 use serde_json::Value;
 
+use crate::media::MediaFile;
 use crate::package::collection::normalize_col_metadata;
 use crate::package::collection::normalize_pending_usns;
+use crate::proto::message;
 use crate::schema::open_or_create;
 
+use super::media::MEDIA_ENTRIES;
+use super::media::MediaMappingBuilder;
 use super::normalize_export_collection;
+use super::version::PackageVersion;
 
 fn metadata_db(value: &str) -> Connection {
     let conn = Connection::open_in_memory().unwrap();
@@ -270,4 +278,30 @@ fn metadata_normalization_still_rewrites_negative_usns() {
     assert_eq!(col_value(&conn, "decks"), expected);
     assert_eq!(col_value(&conn, "dconf"), expected);
     assert_eq!(col_value(&conn, "tags"), expected);
+}
+
+/// Field 900 as a varint and field 901 as a length-delimited value: numbers a
+/// newer Anki could add without telling this build about them.
+const FUTURE_VARINT_FIELD: [u8; 3] = [0xA0, 0x38, 0x07];
+const FUTURE_BYTES_FIELD: [u8; 7] = [0xAA, 0x38, 0x04, b'n', b'e', b'x', b't'];
+
+#[test]
+fn unknown_media_mapping_fields_survive_a_round_trip() {
+    let mut builder = MediaMappingBuilder::new(PackageVersion::Latest);
+    let file = MediaFile {
+        name: "pic.png".to_owned(),
+        path: PathBuf::from("pic.png"),
+    };
+    builder.push(&file, b"image").unwrap();
+    let mut bytes = builder.finish().unwrap();
+    bytes.extend_from_slice(&FUTURE_VARINT_FIELD);
+    bytes.extend_from_slice(&FUTURE_BYTES_FIELD);
+
+    let decoded =
+        DynamicMessage::decode(message(MEDIA_ENTRIES), bytes.as_slice())
+            .unwrap();
+    let mut reencoded = Vec::new();
+    decoded.encode(&mut reencoded).unwrap();
+
+    assert_eq!(reencoded, bytes);
 }

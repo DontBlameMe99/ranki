@@ -12,6 +12,7 @@ mod media;
 mod media_db;
 mod merge;
 mod package;
+mod proto;
 mod schema;
 mod text;
 

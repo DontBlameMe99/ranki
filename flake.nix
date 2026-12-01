@@ -61,7 +61,8 @@
             || (
               pkgs.lib.hasInfix "/tests/fixtures/" (toString path)
               && type == "regular"
-            );
+            )
+            || (pkgs.lib.hasSuffix ".proto" path && type == "regular");
         };
 
         guiLibs = pkgs.lib.makeLibraryPath [
@@ -99,7 +100,7 @@
           nativeBuildInputs = [rustToolchain pkgs.git pkgs.cacert];
           outputHashMode = "recursive";
           outputHashAlgo = "sha256";
-          outputHash = "sha256-XdYJIVAekEUE+KllGSIqQD2vLqspiPBUVPkqtrIFo5s=";
+          outputHash = "sha256-sj4RT108UDKKbUMiKKnpyS6FmsrPLalbq9Gu+/o9bOg=";
           SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
           impureEnvVars = pkgs.lib.fetchers.proxyImpureEnvVars;
           buildPhase = ''
