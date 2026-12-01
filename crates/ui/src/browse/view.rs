@@ -1,12 +1,12 @@
-//! Browse layout: the page shell, search header, selection bar, table, and
-//! the menu and prompts that act on the selection.
+//! Browse layout: the page shell, search header, table, and the menu and
+//! prompts that act on the selection.
 
 use std::borrow::Cow;
 
 use ranki_model::Id;
 use rune::{
     Align, Cx, El, GrowthSpec, ScrollSpec, TextEdit, TextStyle, Tx, col, el,
-    row, text, text_input,
+    row, text_input,
 };
 use rune_kit::{self as kit, Dialog, ScrollBar};
 
@@ -22,14 +22,13 @@ use crate::{
 use super::{
     MIN_WIDE_TABLE_WIDTH, Prompt,
     actions::{
-        bury_cards, confirm_remove, edit_tags, move_cards, navigation_keys,
-        open_selection_menu, press_point, select_all, shortcut_keys,
+        bury_cards, edit_tags, move_cards, navigation_keys, shortcut_keys,
         suspend_cards,
     },
     collapse::collapse_offsets,
     data::{BrowseEntry, load_visible_rows},
     metrics::{
-        BAR_GAP, BAR_HEIGHT, FIELD_BORDER, FIELD_PAD_X, GRID_GAP, HEADER_GAP,
+        FIELD_BORDER, FIELD_PAD_X, GRID_GAP, HEADER_GAP,
         MOBILE_PREVIEW_MIN_HEIGHT, PAGE_GAP, PAGE_MAX_WIDTH,
         PAGE_PAD_BOTTOM_DESKTOP, PAGE_PAD_BOTTOM_MOBILE, PAGE_PAD_TOP_DESKTOP,
         PAGE_PAD_TOP_MOBILE, PAGE_PAD_X_DESKTOP, PAGE_PAD_X_MOBILE,
@@ -38,11 +37,8 @@ use super::{
         TITLE_SIZE, TITLE_TRACKING, columns, is_wide,
     },
     query::schedule_refresh,
-    table::{card_row, checkbox, empty_state, group_row, header_row},
+    table::{card_row, empty_state, group_row, header_row},
 };
-
-/// How far a control that cannot act right now fades.
-const DISABLED_ALPHA: f32 = 0.45;
 
 fn content_width(state: &AppState, pad_x: f32) -> f32 {
     let nav_width = theme::nav_width(
@@ -76,18 +72,12 @@ impl super::State {
             35.0 + HEADER_GAP + SEARCH_HEIGHT
         };
         let table_columns = columns(wide);
-        let bar_height = if self.hits.is_empty() {
-            0.0
-        } else {
-            BAR_HEIGHT + PAGE_GAP
-        };
         let available_height = if wide {
             state.height
                 - PAGE_PAD_TOP_DESKTOP
                 - PAGE_PAD_BOTTOM_DESKTOP
                 - header_height
                 - PAGE_GAP
-                - bar_height
         } else {
             state.height
                 - PAGE_PAD_TOP_MOBILE
@@ -95,7 +85,6 @@ impl super::State {
                 - theme::MOBILE_NAV_HEIGHT
                 - header_height
                 - PAGE_GAP
-                - bar_height
                 - GRID_GAP
                 - TABLE_MIN_HEIGHT
         };
@@ -157,7 +146,7 @@ impl super::State {
                 .child(table)
                 .child(detail)
         };
-        let mut page = col()
+        let page = col()
             .w_full()
             .max_w(page_cap)
             .grow(1.0)
@@ -165,9 +154,6 @@ impl super::State {
             .min_w(0.0)
             .gap(PAGE_GAP)
             .child(header);
-        if !self.hits.is_empty() {
-            page = page.child(self.selection_bar(state));
-        }
         col()
             .key("browse-page")
             .w_full()
@@ -182,61 +168,6 @@ impl super::State {
             .on_key(shortcut_keys)
             .on_key_preview(navigation_keys)
             .child(page.child(body))
-    }
-
-    /// Select-all, the count, and what acts on the selection.
-    fn selection_bar(&self, state: &AppState) -> El {
-        let colors = state.colors();
-        let style = Style::new(colors, state.theme());
-        let count = self.selected.ids().len();
-        let all = !self.hits.is_empty() && count == self.hits.len();
-        let empty = count == 0;
-        let label = match count {
-            0 => String::from("No cards selected"),
-            1 => String::from("1 card selected"),
-            many => format!("{many} cards selected"),
-        };
-        let act = components::button(style, ButtonTone::Neutral, "Actions")
-            .key("browse-selection-actions")
-            .h(theme::COMPACT_BUTTON_HEIGHT);
-        let remove = components::button(style, ButtonTone::Danger, "Delete")
-            .key("browse-selection-delete")
-            .h(theme::COMPACT_BUTTON_HEIGHT);
-        let (open, delete) = if empty {
-            (
-                act.disabled(true).dim(DISABLED_ALPHA),
-                remove.disabled(true).dim(DISABLED_ALPHA),
-            )
-        } else {
-            (
-                act.on_press_tx(open_actions),
-                remove.on_press_tx(ask_remove),
-            )
-        };
-        row()
-            .key("browse-selection")
-            .w_full()
-            .h(BAR_HEIGHT)
-            .min_w(0.0)
-            .gap(BAR_GAP)
-            .items_center()
-            .child(
-                checkbox("browse-select-all", all, colors, "Select all cards")
-                    .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
-                        select_all(state);
-                    }),
-            )
-            .child(
-                text(label)
-                    .key("browse-selected-count")
-                    .font(theme::TEXT_CAPTION)
-                    .color(colors.subtext)
-                    .truncate()
-                    .grow(1.0)
-                    .min_w(0.0),
-            )
-            .child(open)
-            .child(delete)
     }
 
     fn title(colors: theme::Palette) -> El {
@@ -454,17 +385,6 @@ impl super::State {
             .on_close(|state: &mut AppState| state.browse.menu = None)
             .build(kit, layer);
     }
-}
-
-/// Opens the action menu for the selection from the bar's button.
-fn open_actions(state: &mut AppState, tx: &mut Tx) {
-    let at = press_point(state, tx);
-    open_selection_menu(state, at);
-}
-
-/// Asks for confirmation before the bar's Delete removes the selection.
-fn ask_remove(state: &mut AppState, _tx: &mut Tx) {
-    confirm_remove(state);
 }
 
 /// The deck picker the move action opens.

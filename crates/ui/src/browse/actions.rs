@@ -1,5 +1,5 @@
 //! Browse actions: deck folding, row selection, and the card writes the
-//! selection bar and the card menu share.
+//! shortcuts and the card menu share.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -7,8 +7,8 @@ use ranki_model::{Card, CardQueue, Id};
 use rune::{Key, KeyEvent, PointerPress, Tx};
 
 use crate::app::{
-    Confirmation, SetAside, State as AppState, ToastKind, UiAction, View,
-    dispatch, set_aside_for_key,
+    SetAside, State as AppState, ToastKind, UiAction, View, dispatch,
+    set_aside_for_key,
 };
 use crate::review;
 
@@ -152,34 +152,6 @@ pub(super) fn select_card(state: &mut AppState, id: Id, tx: &Tx) {
     if let Some(anchor) = state.browse.selected.primary() {
         let _ = ensure_card_loaded(state, anchor);
     }
-}
-
-/// Toggles one card from its checkbox.
-pub(super) fn toggle_card(state: &mut AppState, id: Id) {
-    state.browse.selected.toggle(id);
-    if let Some(anchor) = state.browse.selected.primary() {
-        let _ = ensure_card_loaded(state, anchor);
-    }
-}
-
-/// Selects every card the query found, or clears the selection when they all
-/// are. Cards of a collapsed deck are selected too, which is what the count in
-/// the bar reports.
-pub(super) fn select_all(state: &mut AppState) {
-    let matched = hit_cards(state);
-    if state.browse.selected.covers(&matched) {
-        state.browse.selected.clear();
-        return;
-    }
-    state.browse.selected.select_all(&matched);
-    if let Some(id) = state.browse.selected.primary() {
-        let _ = ensure_card_loaded(state, id);
-    }
-}
-
-/// The card ids the query returned, whatever the deck tree shows.
-pub(super) fn hit_cards(state: &AppState) -> Vec<Id> {
-    state.browse.hits.iter().map(|hit| hit.card_id).collect()
 }
 
 /// Where a menu opened from `tx` should sit.
@@ -383,23 +355,6 @@ pub fn remove_cards(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
         state
             .toast(ToastKind::Error, format!("Could not remove card: {error}"));
     }
-}
-
-/// Asks for confirmation before the selection is deleted.
-pub(super) fn confirm_remove(state: &mut AppState) {
-    let ids = state.browse.selected.ids().to_vec();
-    if ids.is_empty() {
-        return;
-    }
-    let front = state
-        .browse
-        .selected
-        .primary()
-        .and_then(|id| state.browse.rows.get(&id))
-        .map(|row| row.preview.clone())
-        .unwrap_or_default();
-    state.browse.menu = None;
-    state.confirmation = Some(Confirmation::RemoveCards { ids, front });
 }
 
 /// The cards behind `ids`, read from the store so a card scrolled out of the
