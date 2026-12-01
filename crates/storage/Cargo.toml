@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 chrono.workspace = true
+html5gum.workspace = true
 rand.workspace = true
 sha1 = "0.10"
 ranki-model.workspace = true

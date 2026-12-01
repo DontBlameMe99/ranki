@@ -26,6 +26,7 @@ chrono = { version = "0.4", features = ["serde"] }
 fsrs = "=6.6.2"
 clap = { version = "4", features = ["derive"] }
 hex = "0.4"
+html5gum = "0.9"
 http = "1"
 imagesize = "0.13"
 # Rune is pinned to a `dev` revision. `dev` is never rewritten, and the
