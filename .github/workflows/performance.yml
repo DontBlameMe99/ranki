@@ -94,6 +94,11 @@ jobs:
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      # Old ceiling commits reference fixture objects that are no longer on the
+      # LFS server, and the benchmark reads none of them. Without this the
+      # checkout of such a commit fails and takes the whole matrix with it.
+      GIT_LFS_SKIP_SMUDGE: "1"
     strategy:
       fail-fast: false
       # A pull request shares GitHub's concurrency pool with the rest of the
@@ -238,6 +243,8 @@ jobs:
     needs: [plan, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      GIT_LFS_SKIP_SMUDGE: "1"
     strategy:
       fail-fast: false
       max-parallel: 10
