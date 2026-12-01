@@ -15,6 +15,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Nothing in the repository is tracked by LFS at head, and a runner that tries
+  # to smudge a pointer from an old commit fails the checkout.
+  GIT_LFS_SKIP_SMUDGE: "1"
   # Debuginfo and incremental state make the cached build tree several times
   # larger and slower to produce, and CI never debugs a build.
   CARGO_INCREMENTAL: "0"
