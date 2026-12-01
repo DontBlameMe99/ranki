@@ -1,11 +1,13 @@
 //! The retention-to-interval formula Anki uses for FSRS reviews.
 
 use crate::shared::as_i32;
-use crate::shared::positive_factor;
 
 use super::params::DEFAULT_DECAY;
 use super::params::DEFAULT_DESIRED_RETENTION;
+use super::params::FsrsParams;
+use super::params::MAX_DECAY;
 use super::params::MAX_DESIRED_RETENTION;
+use super::params::MIN_DECAY;
 use super::params::MIN_DESIRED_RETENTION;
 use super::params::S_MAX;
 use super::params::S_MIN;
@@ -20,29 +22,31 @@ pub const fn clamp_desired_retention(value: f32) -> f32 {
     }
 }
 
-pub(super) fn forgetting_factor(decay: f32) -> f32 {
-    (-0.9_f32.ln() / decay).exp() - 1.0
-}
-
 /// Raw Anki interval in days: `S / F * (DR^(-1/d) - 1)`.
+///
+/// A non-finite or non-positive `decay` falls back to `DEFAULT_DECAY`, and
+/// anything outside Anki's range is clamped to it.
 #[must_use]
 pub fn raw_interval_days_for_stability(
     stability: f32,
     desired_retention: f32,
     decay: f32,
 ) -> f32 {
-    let effective_decay = positive_factor(decay, DEFAULT_DECAY);
-    let factor = forgetting_factor(effective_decay);
-    if !factor.is_finite() || factor <= 0.0 {
-        return 0.0;
-    }
     let bounded_stability = if stability.is_finite() {
         stability.clamp(S_MIN, S_MAX)
     } else {
         S_MIN
     };
+    let bounded_decay = if decay.is_finite() && decay > 0.0 {
+        decay.clamp(MIN_DECAY, MAX_DECAY)
+    } else {
+        DEFAULT_DECAY
+    };
     let retention = clamp_desired_retention(desired_retention);
-    bounded_stability / factor * (retention.powf(-1.0 / effective_decay) - 1.0)
+    FsrsParams::default()
+        .with_decay(bounded_decay)
+        .model()
+        .next_interval(Some(bounded_stability), retention, 0)
 }
 
 /// Rounded and bounded Anki interval without fuzz.

@@ -6,6 +6,8 @@
     reason = "Anki scheduling carries card, timing, rating and answer state"
 )]
 
+use fsrs::ItemState;
+use fsrs::MemoryState;
 use ranki_model::Card;
 use ranki_model::CardQueue;
 use ranki_model::CardType;
@@ -37,14 +39,13 @@ use crate::shared::unchanged;
 
 use super::RATINGS;
 use super::interval::clamp_desired_retention;
-use super::interval::raw_interval_days_for_stability;
 use super::memory::CardData;
-use super::memory::Memory;
 use super::memory::MemoryWrite;
-use super::memory::initial_memory;
-use super::memory::update_memory;
+use super::memory::next_states;
 use super::memory::write_memory;
+use super::params::D_MIN;
 use super::params::FsrsParams;
+use super::params::S_MIN;
 
 /// Anki's ease-factor change for an answer to a review card.
 fn review_factor(ctx: &ReviewContext<'_>, memory_factor: u32) -> u32 {
@@ -302,35 +303,32 @@ impl FsrsScheduler {
             .saturating_add(1)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "shared interval computation needs the card, state, elapsed days and count"
-    )]
+    /// The memory state the answered rating produces.
+    fn answered_memory(states: &[ItemState; 4], rating: Rating) -> MemoryState {
+        let index = Self::rating_count(rating).saturating_sub(1);
+        states.get(index).map_or(
+            MemoryState {
+                stability: S_MIN,
+                difficulty: D_MIN,
+            },
+            |state| state.memory,
+        )
+    }
+
     fn button_intervals(
         &self,
         ctx: &ReviewContext<'_>,
-        current: Option<Memory>,
-        elapsed: u32,
+        states: &[ItemState; 4],
         needed: usize,
-    ) -> ([i32; 4], Memory) {
+    ) -> [i32; 4] {
         let maximum = u32::try_from(self.preset.maximum_interval.max(1))
             .unwrap_or(u32::MAX);
         let previous =
             u32::try_from(ctx.card.interval.max(0)).unwrap_or(u32::MAX);
         let mut intervals = [0_i32; 4];
-        let mut memory = initial_memory(&self.params, ctx.rating);
         let mut previous_interval = 0_i32;
         for (index, slot) in intervals.iter_mut().take(needed).enumerate() {
-            let rating = RATINGS.get(index).copied().unwrap_or(ctx.rating);
-            memory = current.map_or_else(
-                || initial_memory(&self.params, rating),
-                |memory| update_memory(&self.params, memory, elapsed, rating),
-            );
-            let raw = raw_interval_days_for_stability(
-                memory.stability,
-                self.preset.desired_retention,
-                self.params.decay(),
-            );
+            let raw = states.get(index).map_or(0.0, |state| state.interval);
             let earlier = u32::try_from(previous_interval)
                 .unwrap_or(maximum)
                 .saturating_add(1)
@@ -355,7 +353,7 @@ impl FsrsScheduler {
             }
             previous_interval = *slot;
         }
-        (intervals, memory)
+        intervals
     }
 
     fn prepare(
@@ -366,16 +364,19 @@ impl FsrsScheduler {
         let needed = Self::rating_count(ctx.rating);
         let elapsed =
             CardData::elapsed_days(ctx.card, ctx.last_review_secs, ctx.timing);
-        let CardData {
-            object,
-            memory: current,
-        } = card_data;
-        let (intervals, memory) =
-            self.button_intervals(ctx, current, elapsed, needed);
+        let CardData { object, memory } = card_data;
+        let states = next_states(
+            &self.params,
+            memory,
+            self.preset.desired_retention,
+            elapsed,
+        );
+        let intervals = self.button_intervals(ctx, &states, needed);
+        let answered = Self::answered_memory(&states, ctx.rating);
         Prepared {
             data: write_memory(
                 object,
-                memory,
+                answered,
                 MemoryWrite {
                     desired_retention: clamp_desired_retention(
                         self.preset.desired_retention,
@@ -384,7 +385,7 @@ impl FsrsScheduler {
                     now_secs: ctx.timing.now,
                 },
             ),
-            factor: review_factor(ctx, difficulty_factor(memory.difficulty)),
+            factor: review_factor(ctx, difficulty_factor(answered.difficulty)),
             graduation: intervals
                 .get(needed.saturating_sub(1))
                 .copied()
@@ -608,12 +609,13 @@ impl FsrsScheduler {
         let elapsed = CardData::elapsed_days(card, last_review_secs, *timing);
         let ctx =
             self.context(card, Rating::Again, timing, last_review_secs, 0);
-        let (intervals, _) = self.button_intervals(
-            &ctx,
+        let states = next_states(
+            &self.params,
             card_data.memory,
+            self.preset.desired_retention,
             elapsed,
-            RATINGS.len(),
         );
+        let intervals = self.button_intervals(&ctx, &states, RATINGS.len());
         let mut previews = [0_i32; 4];
         for ((preview, rating), interval) in
             previews.iter_mut().zip(RATINGS).zip(intervals)
