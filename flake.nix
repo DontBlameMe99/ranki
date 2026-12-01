@@ -64,12 +64,16 @@
             );
         };
 
+        # Rune opens the audio device by `dlopen`, so the sound libraries have to
+        # sit on the wrapped binary's search path like the rest of the GUI stack.
         guiLibs = pkgs.lib.makeLibraryPath [
           pkgs.wayland
           pkgs.libxkbcommon
           pkgs.vulkan-loader
           pkgs.fontconfig
           pkgs.libglvnd
+          pkgs.libpulseaudio
+          pkgs.alsa-lib
         ];
 
         # Rune's git checkout carries its own published `vendor/` copies with
