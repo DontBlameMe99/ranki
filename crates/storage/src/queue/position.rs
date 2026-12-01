@@ -27,6 +27,14 @@ pub(super) fn unbury_if_day_rolled_over(
     conn: &Connection,
     today: u32,
 ) -> Result<(), StoreError> {
+    // A read-only view keeps `query_only` on and cannot persist the unbury.
+    // Anki only restores buried cards when it opens the collection for writing.
+    let query_only = conn
+        .pragma_query_value(None, "query_only", |row| row.get::<_, bool>(0))
+        .map_err(backend)?;
+    if query_only {
+        return Ok(());
+    }
     let transaction = conn.unchecked_transaction().map_err(backend)?;
     let last = config_number(&transaction, "lastUnburied", 0);
     if last >= i64::from(today) && last <= i64::from(today.saturating_add(7)) {

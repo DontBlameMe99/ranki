@@ -1038,7 +1038,10 @@ impl Collection {
     /// with `query_only` enabled. Unlike [`Collection::open`], this skips
     /// journal setup and index creation on the original. The scheduler
     /// migration runs on the copy, so reads interpret a legacy collection the
-    /// same way writes do without changing the original collection.
+    /// same way writes do without changing the original collection. The one
+    /// exception is the day-rollover unbury: it is write-only state, so a
+    /// read-only view leaves buried cards buried until the next writable
+    /// command restores them.
     ///
     /// # Errors
     ///
