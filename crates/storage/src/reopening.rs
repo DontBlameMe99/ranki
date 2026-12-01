@@ -25,7 +25,9 @@ use ranki_model::DeckSettings;
 use ranki_model::DeckStats;
 use ranki_model::DeckSteps;
 use ranki_model::DeckTotals;
+use ranki_model::FilteredDeck;
 use ranki_model::Id;
+use ranki_model::LoadBalance;
 use ranki_model::NewNote;
 use ranki_model::Note;
 use ranki_model::NoteModel;
@@ -195,6 +197,10 @@ impl Store for ReopeningCollection {
         max_taken_secs(deck_id: Id) -> Result<u32, StoreError>;
         desired_retention(deck_id: Id) -> Result<Option<f32>, StoreError>;
         deck_settings(deck_id: Id) -> Result<Option<DeckSettings>, StoreError>;
+        filtered_deck(deck_id: Id) -> Result<Option<FilteredDeck>, StoreError>;
+        load_balance(deck_id: Id, note_id: Id, timing: &Timing)
+            -> Result<Option<LoadBalance>, StoreError>;
+        load_balancer_enabled() -> Result<bool, StoreError>;
         review_count_since(cutoff_ms: i64) -> Result<u32, StoreError>;
         last_review_secs(card_id: Id) -> Result<Option<i64>, StoreError>;
         learn_ahead_secs() -> Result<i64, StoreError>;
@@ -297,6 +303,13 @@ impl Store for ReopeningCollection {
         update_card(card: &Card, now_secs: i64) -> Result<(), StoreError>;
         suspend_card(card: &Card) -> Result<(), StoreError>;
         bury_card(card: &Card) -> Result<(), StoreError>;
+        create_filtered_deck(name: &str, definition: &FilteredDeck, allow_empty: bool)
+            -> Result<(Id, usize), StoreError>;
+        update_filtered_deck(deck_id: Id, definition: &FilteredDeck, allow_empty: bool)
+            -> Result<usize, StoreError>;
+        rebuild_filtered_deck(deck_id: Id) -> Result<usize, StoreError>;
+        empty_filtered_deck(deck_id: Id) -> Result<usize, StoreError>;
+        set_load_balancer_enabled(enabled: bool) -> Result<(), StoreError>;
         undo_review(before: &Card, revlog_id: Id) -> Result<bool, StoreError>;
         undo_review_with_note(before: &Card, before_note: Option<&Note>, revlog_id: Id)
             -> Result<bool, StoreError>;
