@@ -24,6 +24,7 @@ impl State {
             .items_center()
             .gap(theme::SPACE_INLINE)
             .px(theme::SPACE_INLINE)
+            .pb(theme::MOBILE_NAV_INSET)
             .fill(colors.crust)
             .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0);
         for item in TABS {
