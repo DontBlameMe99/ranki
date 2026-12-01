@@ -78,7 +78,11 @@ fn refresh_previews(state: &mut AppState) {
     let now = now_secs();
     let timing = timing(state, now);
     let last_review = state.store.last_review_secs(card.id).unwrap_or(None);
-    let scheduler = state.scheduler.with_steps(&state.review.steps);
+    let scheduler = ranki_core::scheduler_for_card(
+        &state.scheduler,
+        state.store.as_ref(),
+        &card,
+    );
     state.review.previews =
         scheduler.preview_all_timed(&card, &timing, last_review);
 }
@@ -94,8 +98,6 @@ pub(super) fn apply_loaded(
     state.review.question = Some(loaded.question);
     state.review.answer = Some(loaded.answer);
     state.review.last_tick = Some(state.clock);
-    state.review.steps =
-        state.store.deck_steps(card.deck_id).unwrap_or_default();
     refresh_previews(state);
 }
 

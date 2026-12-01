@@ -131,7 +131,7 @@ fn setup_sync_run(
             "sync: --full-upload and --full-download require --yes",
         )));
     }
-    let settings = config::resolve_settings(&cli, config, paths);
+    let mut settings = config::resolve_settings(&cli, config, paths);
     let json = cli.json;
     let collection_path = settings.paths.collection.as_path();
     #[cfg(feature = "desktop")]
@@ -201,6 +201,7 @@ fn setup_sync_run(
     let shutdown_allowed = auto_sync && !startup_auth_failed;
     if startup_sync.is_some() {
         maybe_optimize(config, &settings);
+        config::apply_scheduler_settings(&mut settings, config);
     }
     let final_settings = settings.clone();
     #[cfg(feature = "desktop")]

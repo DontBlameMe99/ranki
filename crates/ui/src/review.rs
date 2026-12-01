@@ -10,7 +10,7 @@ mod view;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use ranki_model::{Card, DeckSteps, Id, Note, Rating};
+use ranki_model::{Card, Id, Note, Rating};
 use rune::Tx;
 
 use crate::{
@@ -98,7 +98,6 @@ pub struct State {
     pub session_dirty: bool,
     /// Whether `begin_session` is active and `end_session` is still owed.
     pub session_open: bool,
-    pub steps: DeckSteps,
     pub more_due: bool,
     pub load_errors: usize,
     pub load_error: Option<String>,
