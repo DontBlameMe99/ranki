@@ -11,6 +11,7 @@ use ranki_model::Id;
 use ranki_model::NewNote;
 use ranki_model::Store;
 use ranki_storage::Collection;
+use ranki_storage::ReopeningCollection;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
@@ -305,4 +306,43 @@ fn updating_a_definition_refills_the_deck() {
     assert_eq!(count, 2);
     let stored = store.filtered_deck(deck_id).expect("read").expect("found");
     assert_eq!(stored.terms[0].limit, 5);
+}
+
+#[test]
+fn the_gui_store_forwards_every_filtered_deck_call() {
+    let (_directory, path) = fixture();
+    {
+        let mut store = Collection::open(&path).expect("open");
+        let home = store.create_deck("Home").expect("home");
+        note(&mut store, home.id, "one");
+        note(&mut store, home.id, "two");
+    }
+
+    let mut store = ReopeningCollection::new(&path);
+    let (deck_id, count) = store
+        .create_filtered_deck(
+            "Cram",
+            &definition(vec![term("", 5, FilteredOrder::Added)]),
+            false,
+        )
+        .expect("the app's store refused to create a filtered deck");
+    assert_eq!(count, 2);
+    assert!(
+        store.filtered_deck(deck_id).expect("read").is_some(),
+        "the app's store cannot see its own filtered deck"
+    );
+    assert_eq!(store.rebuild_filtered_deck(deck_id).expect("rebuild"), 2);
+    assert_eq!(store.empty_filtered_deck(deck_id).expect("empty"), 2);
+    assert!(store.filtered_deck(deck_id).expect("read").is_some());
+}
+
+#[test]
+fn the_gui_store_forwards_the_load_balancer_setting() {
+    let (_directory, path) = fixture();
+    let mut store = ReopeningCollection::new(&path);
+    assert!(store.load_balancer_enabled().expect("read"));
+    store
+        .set_load_balancer_enabled(false)
+        .expect("the app's store refused the load balancer setting");
+    assert!(!store.load_balancer_enabled().expect("read"));
 }
