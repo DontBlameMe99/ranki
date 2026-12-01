@@ -866,11 +866,57 @@ fn browse_preview_lists_tags_in_their_own_section() -> Result<(), String> {
 
     let untagged = *f.cards.first().ok_or("the seeded card is missing")?;
     click_key(&mut f.rt, &format!("browse-row-{untagged}"))?;
-    let tags = descendants(&f.rt, "browse-preview-tags")
-        .iter()
-        .filter_map(|element| element.text.clone())
-        .collect::<Vec<_>>();
-    assert_eq!(tags, ["None"], "an untagged card still names the section");
+    assert!(
+        f.rt.find("browse-preview-tags").is_none(),
+        "an untagged card hides the tags section"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_preview_hides_empty_fields() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let cards =
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id,
+                deck_id: f.deck,
+                fields: vec![
+                    String::from("Filled front?"),
+                    String::from("<div></div>"),
+                ],
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    let card_id = *cards.first().ok_or("new note has no card")?;
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{card_id}"))?;
+
+    assert!(
+        f.rt.find("browse-preview-front").is_some(),
+        "the filled field stays"
+    );
+    assert!(
+        f.rt.find("browse-preview-back").is_none(),
+        "markup with no text or media is empty"
+    );
+    let panel = descendants(&f.rt, &format!("browse-detail-{card_id}"));
+    assert!(
+        panel
+            .iter()
+            .all(|element| element.text.as_deref() != Some("Back")),
+        "the empty field's header goes with it"
+    );
     Ok(())
 }
 

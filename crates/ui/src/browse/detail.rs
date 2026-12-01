@@ -5,6 +5,7 @@ use rune_kit::{self as kit, ScrollBar};
 
 use crate::{app::State as AppState, card_view, theme};
 
+use super::data::plain_text;
 use super::metrics::{
     FIELD_BORDER, FIELD_PAD_X, FIELD_PAD_Y, MOBILE_PREVIEW_MIN_HEIGHT,
     PAGE_PAD_BOTTOM_MOBILE, PANEL_RADIUS, PREVIEW_GAP, PREVIEW_KV_GAP,
@@ -118,7 +119,13 @@ impl super::State {
                         ),
                 ),
         );
-        detail.push_child(fact("Tags", tag_row(&card.tags, colors), colors));
+        if !card.tags.is_empty() {
+            detail.push_child(fact(
+                "Tags",
+                tag_row(&card.tags, colors),
+                colors,
+            ));
+        }
         let model = state
             .models
             .iter()
@@ -137,9 +144,7 @@ impl super::State {
                 )
             })
             .filter(|rendered| rendered.occlusion.is_some());
-        for (index, (label, value)) in
-            labels.iter().zip(card.note.fields.iter()).enumerate()
-        {
+        for (index, label, value) in fields_to_draw(labels, &card.note.fields) {
             detail = detail.child(field_preview(
                 state,
                 index,
@@ -274,20 +279,36 @@ fn fact(label: &str, value: El, colors: theme::Palette) -> El {
         .child(value)
 }
 
-/// The note's tags as chips, or a muted `None` when it has no tags.
+/// The note's tags as chips.
 fn tag_row(tags: &[String], colors: theme::Palette) -> El {
     let mut row = row()
         .key("browse-preview-tags")
         .flex_wrap()
         .gap(6.0)
         .items_center();
-    if tags.is_empty() {
-        return row.child(text("None").font(VALUE_STYLE).color(colors.subtext));
-    }
     for tag in tags {
         row = row.child(tag_chip(tag, colors));
     }
     row
+}
+
+/// Field labels and values the preview draws, leaving out empty fields.
+fn fields_to_draw<'a>(
+    labels: &'a [String],
+    values: &'a [String],
+) -> impl Iterator<Item = (usize, &'a str, &'a str)> {
+    labels
+        .iter()
+        .zip(values)
+        .enumerate()
+        .filter(|(_, (_, value))| !field_is_empty(value))
+        .map(|(index, (label, value))| (index, label.as_str(), value.as_str()))
+}
+
+/// True when a field draws no text and no media, so the preview leaves it out.
+fn field_is_empty(value: &str) -> bool {
+    plain_text(value).trim().is_empty()
+        && card_view::media_refs(value).is_empty()
 }
 
 fn tag_chip(tag: &str, colors: theme::Palette) -> El {
