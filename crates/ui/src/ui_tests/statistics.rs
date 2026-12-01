@@ -281,10 +281,6 @@ fn statistics_keys_are_unique() -> Result<(), String> {
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the phone heatmap test checks geometry, alignment, and scrolling"
-)]
 #[test]
 fn statistics_phone_layout_keeps_weekdays_fixed_while_heatmap_scrolls()
 -> Result<(), String> {
@@ -367,15 +363,6 @@ fn statistics_phone_layout_keeps_weekdays_fixed_while_heatmap_scrolls()
         assert_close(cell.rect[2], 28.0, &format!("cell {index} width"));
         assert_close(cell.rect[3], 28.0, &format!("cell {index} height"));
     }
-    let bars = stats_element(&f.rt, "stats-forecast-bars");
-    let labels: Vec<String> = stats_descendants(&f.rt, &bars)
-        .into_iter()
-        .filter_map(|element| element.text)
-        .collect();
-    assert!(
-        labels.is_empty(),
-        "the forecast leaves its bars unlabelled, got {labels:?}"
-    );
     Ok(())
 }
 
@@ -1009,6 +996,15 @@ fn statistics_charts_leave_out_the_peak_labels_and_dates() -> Result<(), String>
             "{key} is gone"
         );
     }
+    let plot = stats_element(&f.rt, "stats-forecast-bars");
+    let labels: Vec<String> = stats_descendants(&f.rt, &plot)
+        .into_iter()
+        .filter_map(|element| element.text)
+        .collect();
+    assert!(
+        labels.is_empty(),
+        "the forecast leaves its bars unlabelled, got {labels:?}"
+    );
     let retention = card_texts(&f.rt, "stats-card-retention");
     assert!(
         !retention
