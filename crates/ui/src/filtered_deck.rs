@@ -4,7 +4,7 @@ use ranki_model::FilteredDeck;
 use ranki_model::FilteredOrder;
 use ranki_model::FilteredSearchTerm;
 use ranki_model::Id;
-use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{Cursor, Cx, El, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::app::{State as AppState, ToastKind};
@@ -284,6 +284,7 @@ pub fn dialog(
         )
         .child(order_select(state, &kit, layer, order_width))
         .child(toggle_row(
+            &kit,
             style,
             "Reschedule cards based on my answers",
             form.reschedule,
@@ -534,9 +535,15 @@ fn order_select(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "a toggle row is its style, label, state and action"
+    reason = "a toggle row is its kit, style, label, state and action"
 )]
-fn toggle_row<F>(style: Style, label: &'static str, on: bool, toggle: F) -> El
+fn toggle_row<F>(
+    kit: &kit::Kit,
+    style: Style,
+    label: &'static str,
+    on: bool,
+    toggle: F,
+) -> El
 where
     F: Fn(&mut AppState) + 'static,
 {
@@ -556,18 +563,12 @@ where
             ),
         )
         .child(
-            components::button(
-                style,
-                if on {
-                    ButtonTone::Primary
-                } else {
-                    ButtonTone::Neutral
-                },
-                if on { "On" } else { "Off" },
-            )
-            .key(format!("filtered-deck-toggle-{label}"))
-            .on_press_tx(
-                move |state: &mut AppState, _tx: &mut Tx| toggle(state),
-            ),
+            kit::Switch::new(on)
+                .label(label)
+                .hide_label()
+                .on_toggle(toggle)
+                .build(kit)
+                .cursor(Cursor::Pointer)
+                .key(format!("filtered-deck-toggle-{label}")),
         )
 }

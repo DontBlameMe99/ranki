@@ -2,45 +2,64 @@
 
 use ranki_format::backup::{BackupRun, LATEST_BACKUP, backup, data_dir};
 use ranki_model::config::MAX_BACKUP_KEEP;
-use rune::{El, Tx};
+use rune::{Cursor, El, Tx};
+use rune_kit as kit;
 
 use crate::{
     app::{State as AppState, ToastKind},
     components::{self, ButtonTone},
     icons,
-    theme::{Palette, Style},
+    theme::{BUTTON_HEIGHT, Palette, Style},
 };
 
 use super::export;
-use super::widgets::{button, card, setting_row, stepper, switch};
+use super::widgets::{STEPPER_WIDTH, button, card, setting_row};
 
 /// The export data card.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the export card keeps its toggle, number field, and actions in one sequence"
+)]
 pub(super) fn backup_card(
     state: &AppState,
     colors: Palette,
     compact: bool,
 ) -> El {
     let style = Style::new(colors, state.theme());
+    let kit = state.kit();
     let enabled = state.options.backup.enabled;
-    let enabled_control = switch(
-        "backup-enabled",
-        "Back up on launch",
-        enabled,
-        move |s: &mut AppState, _tx: &mut Tx| set_enabled(s, !enabled),
-        colors,
-    );
+    let enabled_control = kit::Switch::new(enabled)
+        .label("Back up on launch")
+        .hide_label()
+        .on_toggle(move |s: &mut AppState| set_enabled(s, !enabled))
+        .build(&kit)
+        .cursor(Cursor::Pointer)
+        .key("backup-enabled");
 
-    let keep = state.options.backup.keep;
-    let keep_control = stepper(
-        "backup-keep",
-        keep.to_string(),
-        "copies",
-        "Keep fewer backups",
-        "Keep more backups",
-        move |s| set_keep(s, keep.saturating_sub(1)),
-        move |s| set_keep(s, keep.saturating_add(1)),
-        colors,
-    );
+    let keep_control = kit::NumberField::new(&state.settings.backup_keep)
+        .label("Keep backups")
+        .range(0.0..=f64::from(MAX_BACKUP_KEEP))
+        .integer()
+        .stepper(true)
+        .suffix("copies")
+        .height(BUTTON_HEIGHT)
+        .width(Some(STEPPER_WIDTH))
+        .on_edit(|s: &mut AppState| &mut s.settings.backup_keep)
+        .on_commit(|s: &mut AppState, _| {
+            if let Some(next) = s
+                .settings
+                .backup_keep
+                .as_i64()
+                .and_then(|keep| u32::try_from(keep).ok())
+            {
+                set_keep(s, next);
+            }
+            let stored = s.options.backup.keep;
+            s.settings.backup_keep.set_value(Some(f64::from(stored)));
+        })
+        .build(&kit)
+        .cursor(Cursor::Pointer)
+        .key("backup-keep");
 
     card(
         colors,
