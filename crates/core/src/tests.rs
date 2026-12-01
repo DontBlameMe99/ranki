@@ -427,6 +427,14 @@ fn interval_is_bounded_and_handles_extreme_inputs() {
         1
     );
     assert_eq!(interval_days_for_stability(10.0, 0.9, f32::NAN, 36_500), 10);
+    // A decay outside Anki's range falls back to FSRS-5's 0.5.
+    let fallback = raw_interval_days_for_stability(10.0, 0.8, 0.0);
+    assert!((f64::from(fallback) - 23.9803).abs() < 0.001);
+    // A decay above Anki's range clamps to 0.8 instead of being dropped.
+    assert_eq!(
+        raw_interval_days_for_stability(10.0, 0.95, 5.0),
+        raw_interval_days_for_stability(10.0, 0.95, 0.8)
+    );
 }
 
 #[test]
@@ -1228,6 +1236,11 @@ fn fsrs_parameters_are_clipped_like_fsrs_rs() {
     assert_eq!(weights[19], 0.0);
     assert_eq!(weights[20], 0.1542);
     assert_eq!(params.clone().with_decay(5.0).decay(), 0.1542);
+    // Initial stabilities clip at the crate's 100, not the interval ceiling.
+    let mut high = ANKI_DEFAULT_PARAMS;
+    high[0] = 1_000.0;
+    let clipped = FsrsParams::from_fsrs6(&high).unwrap_or_default();
+    assert_eq!(clipped.weights()[0], 100.0);
 }
 
 #[test]

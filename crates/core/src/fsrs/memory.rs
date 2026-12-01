@@ -49,8 +49,10 @@ impl CardData {
 
 /// Memory state and raw interval for each rating, from one model pass.
 ///
-/// `current` is `None` for a card's first review. The model rejects a state
-/// it cannot compute, which `read_memory` has already ruled out.
+/// `current` is `None` for a card's first review. The error arm cannot fire:
+/// the model clamps stability and difficulty into their ranges and only
+/// rejects non-finite state, which the constructors and `read_memory` have
+/// already ruled out. It exists because the call returns a `Result`.
 #[expect(
     clippy::too_many_arguments,
     reason = "a model pass needs the model, state, retention and elapsed days"

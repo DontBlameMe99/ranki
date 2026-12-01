@@ -2,9 +2,12 @@
 
 use crate::shared::as_i32;
 
+use super::params::DEFAULT_DECAY;
 use super::params::DEFAULT_DESIRED_RETENTION;
 use super::params::FsrsParams;
+use super::params::MAX_DECAY;
 use super::params::MAX_DESIRED_RETENTION;
+use super::params::MIN_DECAY;
 use super::params::MIN_DESIRED_RETENTION;
 use super::params::S_MAX;
 use super::params::S_MIN;
@@ -20,6 +23,9 @@ pub const fn clamp_desired_retention(value: f32) -> f32 {
 }
 
 /// Raw Anki interval in days: `S / F * (DR^(-1/d) - 1)`.
+///
+/// A non-finite or non-positive `decay` falls back to `DEFAULT_DECAY`, and
+/// anything outside Anki's range is clamped to it.
 #[must_use]
 pub fn raw_interval_days_for_stability(
     stability: f32,
@@ -31,9 +37,14 @@ pub fn raw_interval_days_for_stability(
     } else {
         S_MIN
     };
+    let bounded_decay = if decay.is_finite() && decay > 0.0 {
+        decay.clamp(MIN_DECAY, MAX_DECAY)
+    } else {
+        DEFAULT_DECAY
+    };
     let retention = clamp_desired_retention(desired_retention);
     FsrsParams::default()
-        .with_decay(decay)
+        .with_decay(bounded_decay)
         .model()
         .next_interval(Some(bounded_stability), retention, 0)
 }

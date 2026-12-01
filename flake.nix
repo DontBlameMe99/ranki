@@ -93,7 +93,7 @@
           nativeBuildInputs = [rustToolchain pkgs.git pkgs.cacert];
           outputHashMode = "recursive";
           outputHashAlgo = "sha256";
-          outputHash = "sha256-xXNQ6+k30aHthw/+SmyCVeZ/R+t8hknhDw+xBDD6r0s=";
+          outputHash = "sha256-l981bCLnJX/ZOBywmkbsKqfA6n8egzvPnvSVjX2zO4w=";
           SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
           impureEnvVars = pkgs.lib.fetchers.proxyImpureEnvVars;
           buildPhase = ''

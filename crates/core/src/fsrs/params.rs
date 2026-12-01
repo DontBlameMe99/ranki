@@ -21,8 +21,11 @@ const PARAMS_LEN: usize = 21;
 const FSRS4_PARAMS_LEN: usize = 17;
 const FSRS5_PARAMS_LEN: usize = 19;
 const DECAY_INDEX: usize = PARAMS_LEN - 1;
+pub(super) const MIN_DECAY: f32 = 0.1;
+pub(super) const MAX_DECAY: f32 = 0.8;
 pub(super) const S_MIN: f32 = 0.001;
 pub(super) const S_MAX: f32 = 36_500.0;
+const INIT_S_MAX: f32 = 100.0;
 pub(super) const D_MIN: f32 = 1.0;
 pub(super) const D_MAX: f32 = 10.0;
 
@@ -85,7 +88,7 @@ impl FsrsParams {
     /// Overrides the decay used by the interval formula and `w20`.
     #[must_use]
     pub fn with_decay(self, decay: f32) -> Self {
-        if !decay.is_finite() || !(0.1..=0.8).contains(&decay) {
+        if !decay.is_finite() || !(MIN_DECAY..=MAX_DECAY).contains(&decay) {
             return self;
         }
         let mut weights = self.weights;
@@ -111,8 +114,9 @@ impl FsrsParams {
         Some(Self::from_weights(weights))
     }
 
-    /// The model refuses non-finite weights and a non-positive decay, and
-    /// `from_filled` and `with_decay` rule both out before this point.
+    /// The model refuses non-finite weights, and `from_filled` and `with_decay`
+    /// have already ruled those out, so the fallback only satisfies the
+    /// `Result`.
     fn from_weights(weights: [f32; PARAMS_LEN]) -> Self {
         Self {
             weights,
@@ -123,13 +127,13 @@ impl FsrsParams {
 }
 
 fn clip_parameters(weights: &mut [f32; PARAMS_LEN]) {
-    // fsrs-rs clips with one relearning step and short-term stability
-    // disabled, which leaves w19 free to be negative.
+    // fsrs-rs clips for one relearning step and without the short-term
+    // stability floor, so w19 clips to 0.0 instead of 0.01.
     let clamps: [(f32, f32); PARAMS_LEN] = [
-        (S_MIN, S_MAX),
-        (S_MIN, S_MAX),
-        (S_MIN, S_MAX),
-        (S_MIN, S_MAX),
+        (S_MIN, INIT_S_MAX),
+        (S_MIN, INIT_S_MAX),
+        (S_MIN, INIT_S_MAX),
+        (S_MIN, INIT_S_MAX),
         (D_MIN, D_MAX),
         (0.001, 4.0),
         (0.001, 4.0),
@@ -145,8 +149,8 @@ fn clip_parameters(weights: &mut [f32; PARAMS_LEN]) {
         (1.0, 6.0),
         (0.0, 2.0),
         (0.0, 2.0),
-        (0.0, 0.8),
-        (0.1, 0.8),
+        (0.0, MAX_DECAY),
+        (MIN_DECAY, MAX_DECAY),
     ];
     for (weight, (minimum, maximum)) in weights.iter_mut().zip(clamps) {
         *weight = (*weight).clamp(minimum, maximum);
