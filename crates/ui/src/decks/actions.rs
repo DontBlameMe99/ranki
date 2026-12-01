@@ -136,27 +136,7 @@ pub(super) fn toggle_deck(state: &mut AppState, path: String) {
 
 pub(super) fn study(state: &mut AppState, id: Option<Id>, tx: &mut Tx) {
     state.decks_ui.menu = None;
-    if let Some(deck) = id
-        && nothing_due(state, deck)
-    {
-        crate::study_ahead::open(state, deck);
-        return;
-    }
     crate::review::start(state, id, tx);
-}
-
-/// Whether a deck row shows no work at all for today.
-fn nothing_due(state: &AppState, deck: Id) -> bool {
-    let Some(index) = state.decks.iter().position(|item| item.id == deck)
-    else {
-        return false;
-    };
-    state
-        .decks_ui
-        .stats
-        .get(index)
-        .copied()
-        .is_some_and(|stats| due_total(stats) == 0 && stats.total_cards > 0)
 }
 
 /// Routes a deck action.

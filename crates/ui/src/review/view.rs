@@ -154,7 +154,7 @@ impl State {
         } else if session_complete(state) {
             summary::summary_view(state, style, card_width)
         } else if review.current.is_none() {
-            summary::caught_up_view(style, card_width)
+            summary::caught_up_view(state, style, card_width)
         } else {
             let (question_size, answer_size) = card_view::stage_text_sizes(
                 review.question.as_ref(),

@@ -8,7 +8,7 @@ use ranki_model::FilteredOrder;
 use ranki_model::FilteredSearchTerm;
 use ranki_model::Id;
 use ranki_model::Store;
-use rune::{Cx, El, TextEdit, TextStyle, Tx, col, row, text};
+use rune::{Cx, El, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit as kit;
 
 use crate::app::{State as AppState, ToastKind};
@@ -24,6 +24,18 @@ const MAX_DAYS: u32 = 365;
 const MAX_LIMIT: u32 = 9_999;
 /// Day columns the split draws before it folds the rest into one.
 const MAX_DAYS_SHOWN: u32 = 8;
+/// Height of the per-day bars.
+const CHART_HEIGHT: f32 = 148.0;
+/// Height of the tallest bar.
+const CHART_PEAK_HEIGHT: f32 = 92.0;
+/// Height a bar keeps when its day has nothing, so the row stays an axis.
+const CHART_MIN_BAR_HEIGHT: f32 = 6.0;
+/// Widest a bar grows; a narrow dialog just shrinks them.
+const CHART_BAR_WIDTH: f32 = 28.0;
+/// Room the count above a bar takes, so every bar starts at one baseline.
+const CHART_VALUE_HEIGHT: f32 = 16.0;
+/// Room the day label takes, so every label sits on one line.
+const CHART_LABEL_HEIGHT: f32 = 14.0;
 
 /// The dialog's editable form. Closed while `deck` is `None`.
 #[derive(Default)]
@@ -110,6 +122,32 @@ pub fn close(state: &mut AppState) {
     state.study_ahead = State::default();
 }
 
+/// The deck a finished session can study ahead in, when it has cards coming.
+///
+/// Read once, when the stage empties: a deck with nothing left today but
+/// something due tomorrow still gets the offer, and a filtered deck never
+/// does, since gathering from it would borrow its cards again.
+pub fn offer(state: &AppState) -> Option<Id> {
+    if state.review.scope_all {
+        return None;
+    }
+    let deck = state.selected?;
+    let name = state
+        .decks
+        .iter()
+        .find(|item| item.id == deck)
+        .map(|item| item.name.clone())?;
+    if state.store.filtered_deck(deck).ok().flatten().is_some() {
+        return None;
+    }
+    let query = format!("deck:{} prop:due>0", quoted(&name));
+    state
+        .store
+        .find_cards(&query)
+        .is_ok_and(|cards| !cards.is_empty())
+        .then_some(deck)
+}
+
 /// Re-reads the days and limit, then recounts the matching cards.
 pub fn reload_preview(state: &mut AppState) {
     let (days, _limit) = match settings(state) {
@@ -133,10 +171,14 @@ pub fn reload_preview(state: &mut AppState) {
     }
 }
 
+/// A deck name as a quoted search token.
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 /// The search the filtered deck gathers, matching Anki's review ahead.
 fn search(name: &str, days: u32) -> String {
-    let quoted = name.replace('\\', "\\\\").replace('"', "\\\"");
-    format!("deck:\"{quoted}\" prop:due<={days}")
+    format!("deck:{} prop:due<={days}", quoted(name))
 }
 
 fn settings(state: &AppState) -> Result<(u32, u32), String> {
@@ -168,7 +210,7 @@ fn preview(
         usize::try_from(shown).unwrap_or_default().saturating_add(1),
     );
     for day in 0..=shown {
-        let query = format!("deck:\"{name}\" prop:due={day}");
+        let query = format!("deck:{} prop:due={day}", quoted(name));
         let count = store
             .find_cards(&query)
             .map_err(|error| error.to_string())?;
@@ -176,7 +218,7 @@ fn preview(
     }
     let matched = if shown < days {
         store
-            .find_cards(&format!("deck:\"{name}\" prop:due<={days}"))
+            .find_cards(&format!("deck:{} prop:due<={days}", quoted(name)))
             .map_err(|error| error.to_string())?
             .len()
     } else {
@@ -316,6 +358,8 @@ pub fn overlays(state: &AppState, _cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
 
     let mut body = col()
         .w_full()
+        .padding(theme::SPACE_SECTION)
+        .pt(0.0)
         .gap(theme::SPACE_SECTION)
         .child(
             text(format!(
@@ -327,7 +371,7 @@ pub fn overlays(state: &AppState, _cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
             .wrap(),
         )
         .child(fields(state, &kit))
-        .child(split(state, style))
+        .child(chart(state, style))
         .child(toggle(state, &kit, colors));
     if let Some(error) = &state.study_ahead.error {
         body = body.child(
@@ -396,8 +440,8 @@ fn fields(app: &AppState, kit: &kit::Kit) -> El {
         )
 }
 
-/// The per-day split, then what the limit does to it.
-fn split(state: &AppState, style: Style) -> El {
+/// The per-day split as bars, then what the limit does to it.
+fn chart(state: &AppState, style: Style) -> El {
     let colors = style.colors;
     let Preview {
         days,
@@ -412,15 +456,36 @@ fn split(state: &AppState, style: Style) -> El {
         .parse::<usize>()
         .unwrap_or(MAX_LIMIT as usize);
     let kept = kept_days(per_day, limit);
-    let mut columns = row().w_full().items_end().gap(theme::SPACE_RELATED);
-    for (index, count) in kept.iter().enumerate() {
-        let day = u32::try_from(index).unwrap_or(u32::MAX);
-        columns = columns.child(count_column(colors, Some(day), *count));
-    }
+    let mut buckets: Vec<(String, String, usize)> = kept
+        .iter()
+        .enumerate()
+        .map(|(index, count)| {
+            let day = u32::try_from(index).unwrap_or(u32::MAX);
+            (format!("study-ahead-day-{day}"), day_label(day), *count)
+        })
+        .collect();
     let shown: usize = kept.iter().sum();
     let later = matched.saturating_sub(shown);
     if later > 0 {
-        columns = columns.child(count_column(colors, None, later));
+        buckets.push((
+            String::from("study-ahead-day-later"),
+            String::from("Later"),
+            later,
+        ));
+    }
+    let peak = buckets
+        .iter()
+        .map(|(_, _, count)| *count)
+        .max()
+        .unwrap_or_default();
+    let mut bars = row()
+        .key("study-ahead-chart")
+        .w_full()
+        .h(CHART_HEIGHT)
+        .items_end()
+        .gap(theme::SPACE_RELATED);
+    for (key, label, count) in buckets {
+        bars = bars.child(count_bar(colors, key, &label, count, peak));
     }
     let summary = if *matched == 0 {
         String::from("Nothing matches in those days")
@@ -432,51 +497,88 @@ fn split(state: &AppState, style: Style) -> El {
     } else {
         format!("{matched} cards match in the next {days} days")
     };
-    col()
-        .w_full()
-        .gap(theme::SPACE_RELATED)
-        .child(columns)
-        .child(
-            text(summary)
-                .font(TextStyle::new(12.0, 400.0))
-                .color(colors.subtext)
-                .wrap(),
-        )
+    col().w_full().gap(theme::SPACE_RELATED).child(bars).child(
+        text(summary)
+            .font(TextStyle::new(12.0, 400.0))
+            .color(colors.subtext)
+            .wrap(),
+    )
 }
 
 fn day_label(day: u32) -> String {
     match day {
         0 => String::from("Today"),
-        1 => String::from("Tomorrow"),
         day => format!("+{day}d"),
     }
 }
 
-/// One column of the split: a day, or `None` for the days past the shown ones.
-fn count_column(colors: theme::Palette, day: Option<u32>, count: usize) -> El {
-    let (key, label) = day.map_or_else(
-        || (String::from("study-ahead-day-later"), String::from("Later")),
-        |index| (format!("study-ahead-day-{index}"), day_label(index)),
-    );
+/// How tall a bar stands against the busiest day.
+fn bar_height(count: usize, peak: usize) -> f32 {
+    if peak == 0 || count == 0 {
+        return CHART_MIN_BAR_HEIGHT;
+    }
+    let value = u16::try_from(count).unwrap_or(u16::MAX);
+    let top = u16::try_from(peak).unwrap_or(u16::MAX);
+    (CHART_PEAK_HEIGHT * f32::from(value) / f32::from(top))
+        .round()
+        .max(CHART_MIN_BAR_HEIGHT)
+}
+
+/// One bar of the split: its count above, the bar, and its day below.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a bar is its colors, key, label, count, and the row's peak"
+)]
+fn count_bar(
+    colors: theme::Palette,
+    key: String,
+    label: &str,
+    count: usize,
+    peak: usize,
+) -> El {
     col()
         .key(key)
         .grow(1.0)
         .min_w(0.0)
         .items_center()
-        .gap(theme::SPACE_INLINE)
+        .justify_end()
+        .gap(6.0)
         .child(
-            text(count.to_string())
-                .font(theme::text_style(17.0, 700.0))
-                .color(if count == 0 {
-                    colors.overlay
+            col()
+                .h(CHART_VALUE_HEIGHT)
+                .items_center()
+                .justify_end()
+                .child(
+                    text(count.to_string())
+                        .font(theme::text_style(12.0, 600.0))
+                        .color(if count == 0 {
+                            colors.overlay
+                        } else {
+                            colors.text
+                        }),
+                ),
+        )
+        .child(
+            el().w_full()
+                .max_w(CHART_BAR_WIDTH)
+                .h(bar_height(count, peak))
+                .radius(6.0)
+                .fill(if count == 0 {
+                    colors.surface0
                 } else {
-                    colors.text
+                    colors.green
                 }),
         )
         .child(
-            text(label)
-                .font(TextStyle::new(11.0, 400.0))
-                .color(colors.subtext),
+            col()
+                .h(CHART_LABEL_HEIGHT)
+                .items_center()
+                .justify_end()
+                .child(
+                    text(label.to_owned())
+                        .font(TextStyle::new(11.0, 400.0))
+                        .color(colors.subtext),
+                ),
         )
 }
 
@@ -510,9 +612,9 @@ fn toggle(app: &AppState, kit: &kit::Kit, colors: theme::Palette) -> El {
         )
         .child(
             text(if app.study_ahead.reschedule {
-                "Answers change the cards' real due dates."
+                "Answers change the real due dates."
             } else {
-                "Answers are a preview and leave the schedule alone."
+                "Answers do not change the real due dates."
             })
             .font(TextStyle::new(11.0, 400.0))
             .color(colors.subtext)
@@ -567,7 +669,10 @@ fn footer(state: &AppState, style: Style) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::{Preview, kept_days, search};
+    use super::{
+        CHART_MIN_BAR_HEIGHT, CHART_PEAK_HEIGHT, Preview, bar_height,
+        kept_days, search,
+    };
 
     #[test]
     fn the_limit_keeps_the_earliest_days() {
@@ -581,6 +686,15 @@ mod tests {
         };
         assert_eq!(preview.gathered(4), 4);
         assert_eq!(preview.gathered(40), 10);
+    }
+
+    #[test]
+    fn bars_scale_to_the_busiest_day() {
+        assert_eq!(bar_height(0, 6), CHART_MIN_BAR_HEIGHT);
+        assert_eq!(bar_height(6, 6), CHART_PEAK_HEIGHT);
+        assert_eq!(bar_height(3, 6), CHART_PEAK_HEIGHT / 2.0);
+        assert_eq!(bar_height(1, 4000), CHART_MIN_BAR_HEIGHT);
+        assert_eq!(bar_height(0, 0), CHART_MIN_BAR_HEIGHT);
     }
 
     #[test]

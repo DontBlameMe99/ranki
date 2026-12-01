@@ -17,7 +17,7 @@ use rune::{TextEdit, Tx};
 use crate::{
     add_card,
     app::{State as AppState, UiAction, View},
-    card_view,
+    card_view, study_ahead,
 };
 
 use self::{
@@ -113,6 +113,9 @@ pub struct State {
     /// Whether `begin_session` is active and `end_session` is still owed.
     pub session_open: bool,
     pub more_due: bool,
+    /// The deck the caught-up screen offers to study ahead in, when it has
+    /// cards coming.
+    pub study_ahead: Option<Id>,
     pub load_errors: usize,
     pub load_error: Option<String>,
     pub learn_ahead_secs: Option<i64>,
@@ -197,6 +200,11 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
                     || state.review.load_error.is_some())
             {
                 study_again(state, tx);
+            }
+        }
+        UiAction::StudyAhead => {
+            if let Some(deck) = state.review.study_ahead {
+                study_ahead::open(state, deck);
             }
         }
         UiAction::EndSession => end(state, tx),

@@ -36,6 +36,7 @@ pub const SCENES: &[Scene] = &[
     ("deck-options", scene_deck_options),
     ("filtered-deck", scene_filtered_deck),
     ("study-ahead", scene_study_ahead),
+    ("caught-up", scene_caught_up),
     ("import-csv", scene_import_csv),
     ("toast", scene_toast),
     ("confirm", scene_confirm),
@@ -262,6 +263,16 @@ fn scene_filtered_deck(state: &mut State) {
     state.filtered_deck.search = rune::TextEdit::new("tag:exam is:due");
     state.filtered_deck.reschedule = false;
     state.filtered_deck.second_search = rune::TextEdit::new("is:new");
+}
+
+/// A finished session whose deck still has cards coming, so the caught-up
+/// panel draws its study ahead offer.
+fn scene_caught_up(state: &mut State) {
+    state.view = View::Review;
+    let deck = state.decks.first().map(|deck| deck.id);
+    state.selected = deck;
+    state.review.scope_all = false;
+    state.review.study_ahead = deck;
 }
 
 fn scene_study_ahead(state: &mut State) {

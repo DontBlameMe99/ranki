@@ -40,6 +40,7 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         | UiAction::Retry
         | UiAction::Undo
         | UiAction::StudyAgain
+        | UiAction::StudyAhead
         | UiAction::EndSession
         | UiAction::EditCard
         | UiAction::NextDeck => review::handle(state, action, tx),
