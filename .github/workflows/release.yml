@@ -117,7 +117,10 @@ jobs:
         run: |
           set -euo pipefail
           sed -i -E "0,/^version[[:space:]]*=[[:space:]]*\"[^\"]*\"/s//version    = \"$VERSION\"/" Cargo.toml
-          nix develop --command cargo update --workspace
+          # The interactive shell installs the git hooks, and gitlint rejects the
+          # generated release commit because it carries no body. The CI shell
+          # has cargo and no hooks.
+          nix develop .#ci --command cargo update --workspace
           python3 -c 'import sys; v = sys.argv[1]; manifest = open("Cargo.toml").read(); lock = open("Cargo.lock").read(); assert "version    = \"%s\"" % v in manifest, "Cargo.toml did not take the bump"; assert "name = \"ranki\"\nversion = \"%s\"" % v in lock, "Cargo.lock did not follow the bump"' "$VERSION"
 
       - name: Commit and push the bump
