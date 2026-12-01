@@ -39,6 +39,7 @@ use crate::decks::rename_in_deck_table;
 use crate::decks::rename_plan;
 use crate::decks::renamed_decks_json;
 use crate::decks::reset_original_decks;
+use crate::decks::sql_params;
 use crate::decks::stats_from_counts;
 use crate::decks::validate_deck_name;
 use crate::ids::fresh_id;
@@ -471,6 +472,26 @@ impl Store for Collection {
             &self.conn, deck_id, limit, now_secs, timing, real_today, &decks,
             &presets,
         )
+    }
+
+    fn deck_cards(&self, deck_id: Id) -> Result<Vec<Card>, StoreError> {
+        let decks = self.deck_subtree(deck_id)?;
+        if decks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let list = placeholders(1, decks.len());
+        let sql = format!(
+            "SELECT id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, \
+             left, odue, odid, flags, data FROM cards WHERE did IN ({list})"
+        );
+        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let rows = statement
+            .query_map(
+                params_from_iter(sql_params(&decks)),
+                records::card_from_row,
+            )
+            .map_err(backend)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(backend)
     }
 
     fn card(&self, id: Id) -> Result<Option<Card>, StoreError> {

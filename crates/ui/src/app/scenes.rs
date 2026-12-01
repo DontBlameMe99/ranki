@@ -1,5 +1,6 @@
 //! Scenes the headless tooling renders, and the fixtures they seed.
 
+use ranki_core::CardMemory;
 use ranki_model::{Deck, DeckStats};
 
 use super::{Confirmation, PendingScene, State, ToastKind, View};
@@ -149,6 +150,26 @@ fn scene_deck_options(state: &mut State) {
     if let Some(deck) = state.selected {
         deck_options::open(state, deck);
     }
+    state.deck_options.memory = estimate_fixture();
+}
+
+/// A deck of 240 studied cards, so the estimate chart has a real spread.
+fn estimate_fixture() -> Vec<CardMemory> {
+    (0..240_usize)
+        .map(|index| {
+            let step = f32::from(u16::try_from(index % 40).unwrap_or(0));
+            CardMemory {
+                stability: 1.5 * 1.16_f32.powf(step),
+                difficulty: 2.0
+                    + f32::from(u16::try_from(index % 9).unwrap_or(0)),
+                elapsed_days: if index % 37 == 0 {
+                    30
+                } else {
+                    u32::try_from(index % 4).unwrap_or(0)
+                },
+            }
+        })
+        .collect()
 }
 
 /// A filtered deck form in preview mode, so the delay fields show too.

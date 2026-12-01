@@ -1,9 +1,10 @@
 use ranki_model::{Card, CardQueue, CardType, DeckSteps, Rating, RevLogKind};
 
 use super::{
-    ANKI_DEFAULT_PARAMS, DEFAULT_DECAY, FsrsParams, FsrsPreset, FsrsScheduler,
-    MAX_DESIRED_RETENTION, MIN_DESIRED_RETENTION, clamp_desired_retention,
-    interval_days_for_stability, raw_interval_days_for_stability,
+    ANKI_DEFAULT_PARAMS, CardMemory, DEFAULT_DECAY, FsrsParams, FsrsPreset,
+    FsrsScheduler, MAX_DESIRED_RETENTION, MIN_DESIRED_RETENTION, card_memories,
+    clamp_desired_retention, estimated_reviews, interval_days_for_stability,
+    raw_interval_days_for_stability,
 };
 
 use crate::fsrs::RATINGS;
@@ -521,6 +522,97 @@ fn desired_retention_changes_intervals_in_both_directions() {
     let middle = interval_days_for_stability(30.0, 0.9, 0.1542, 36_500);
     let high = interval_days_for_stability(30.0, 0.99, 0.1542, 36_500);
     assert!(low > middle && middle > high);
+}
+
+fn memory(stability: f32, elapsed_days: u32) -> CardMemory {
+    CardMemory {
+        stability,
+        difficulty: 5.0,
+        elapsed_days,
+    }
+}
+
+fn review_days(counts: &[usize]) -> Vec<usize> {
+    counts
+        .iter()
+        .enumerate()
+        .filter(|(_, count)| **count > 0)
+        .map(|(day, _)| day)
+        .collect()
+}
+
+#[test]
+fn estimate_lands_each_card_on_its_due_day() {
+    let counts = estimated_reviews(
+        &[memory(10.0, 0)],
+        0.9,
+        &FsrsParams::default(),
+        36_500,
+        30,
+    );
+    assert_eq!(counts.get(10).copied(), Some(1));
+    assert_eq!(counts.iter().sum::<usize>(), 1);
+}
+
+#[test]
+fn estimate_counts_overdue_cards_today() {
+    let counts = estimated_reviews(
+        &[memory(10.0, 14)],
+        0.9,
+        &FsrsParams::default(),
+        36_500,
+        30,
+    );
+    assert_eq!(counts.first().copied(), Some(1));
+    assert_eq!(counts.iter().sum::<usize>(), 1);
+}
+
+#[test]
+fn estimate_grows_overdue_cards_from_their_real_elapsed_days() {
+    let counts = estimated_reviews(
+        &[memory(10.0, 14)],
+        0.9,
+        &FsrsParams::default(),
+        36_500,
+        60,
+    );
+    assert_eq!(review_days(&counts), [0, 38]);
+}
+
+#[test]
+fn estimate_ignores_cards_past_the_horizon() {
+    let counts = estimated_reviews(
+        &[memory(400.0, 0)],
+        0.9,
+        &FsrsParams::default(),
+        36_500,
+        30,
+    );
+    assert_eq!(counts.iter().sum::<usize>(), 0);
+}
+
+#[test]
+fn estimate_rises_with_desired_retention() {
+    let cards = [memory(10.0, 0); 4];
+    let loose =
+        estimated_reviews(&cards, 0.8, &FsrsParams::default(), 36_500, 30);
+    let strict =
+        estimated_reviews(&cards, 0.95, &FsrsParams::default(), 36_500, 30);
+    assert!(strict.iter().sum::<usize>() > loose.iter().sum::<usize>());
+}
+
+#[test]
+fn estimate_reads_only_cards_with_fsrs_memory() {
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    assert_eq!(card_memories(&[new_card()], &timing), Vec::new());
+    assert_eq!(
+        card_memories(&[reviewed_fsrs_card()], &timing),
+        vec![CardMemory {
+            stability: 10.0,
+            difficulty: 5.0,
+            elapsed_days: 20,
+        }]
+    );
 }
 
 #[test]

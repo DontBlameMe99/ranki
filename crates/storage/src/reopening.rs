@@ -177,6 +177,7 @@ impl Store for ReopeningCollection {
         find_cards(query: &str) -> Result<Vec<Id>, StoreError>;
         due_cards(deck_id: Option<Id>, limit: usize, now_secs: i64)
             -> Result<Vec<Card>, StoreError>;
+        deck_cards(deck_id: Id) -> Result<Vec<Card>, StoreError>;
         card(id: Id) -> Result<Option<Card>, StoreError>;
         deck_steps(deck_id: Id) -> Result<DeckSteps, StoreError>;
         deck_fsrs_config(deck_id: Id)

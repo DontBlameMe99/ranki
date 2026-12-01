@@ -491,6 +491,35 @@ fn add_note_stores_anki_fields_tags_sort_field_and_checksum() {
 }
 
 #[test]
+fn deck_cards_reads_a_deck_through_both_stores() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let deck = store.create_deck("Estimate").expect("deck");
+    let child = store.create_deck("Estimate::child").expect("child deck");
+    let _ = store
+        .add_note(&NewNote {
+            deck_id: deck.id,
+            ..note(&["front", "back"], &[])
+        })
+        .expect("deck note");
+    let _ = store
+        .add_note(&NewNote {
+            deck_id: child.id,
+            ..note(&["child", "back"], &[])
+        })
+        .expect("child note");
+    let _ = store
+        .add_note(&note(&["other", "back"], &[]))
+        .expect("note");
+
+    assert_eq!(store.deck_cards(deck.id).expect("cards").len(), 2);
+    let reopened = ReopeningCollection::new(&path);
+    assert_eq!(reopened.deck_cards(deck.id).expect("cards").len(), 2);
+    assert_eq!(reopened.deck_cards(child.id).expect("child").len(), 1);
+    assert_eq!(reopened.deck_cards(1).expect("home deck").len(), 1);
+}
+
+#[test]
 fn tags_lists_distinct_tags_from_every_note() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");

@@ -10,10 +10,20 @@ use crate::{
 };
 
 use super::State;
+use super::chart;
 use super::close;
 use super::save::save;
 
-pub(super) fn body(ui: &State, kit: &kit::Kit, colors: theme::Palette) -> El {
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the body needs the form state, kit, palette and panel width"
+)]
+pub(super) fn body(
+    ui: &State,
+    kit: &kit::Kit,
+    colors: theme::Palette,
+    width: f32,
+) -> El {
     col()
         .key("deck-options-scroll")
         .w_full()
@@ -24,7 +34,7 @@ pub(super) fn body(ui: &State, kit: &kit::Kit, colors: theme::Palette) -> El {
         .child(section(colors, "Learning steps"))
         .child(learning_fields(kit, ui))
         .child(section(colors, "FSRS"))
-        .child(fsrs_fields(kit, ui))
+        .child(fsrs_fields(kit, ui, colors, width))
 }
 
 fn daily_fields(kit: &kit::Kit, ui: &State) -> El {
@@ -65,14 +75,26 @@ fn learning_fields(kit: &kit::Kit, ui: &State) -> El {
         ))
 }
 
-fn fsrs_fields(kit: &kit::Kit, ui: &State) -> El {
-    col().gap(theme::SPACE_RELATED).child(labeled_field(
-        kit,
-        "Desired retention",
-        &ui.desired_retention,
-        "0.9",
-        |app: &mut AppState| &mut app.deck_options.desired_retention,
-    ))
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the FSRS section needs the kit, state, palette and width"
+)]
+fn fsrs_fields(
+    kit: &kit::Kit,
+    ui: &State,
+    colors: theme::Palette,
+    width: f32,
+) -> El {
+    col()
+        .gap(theme::SPACE_RELATED)
+        .child(labeled_field(
+            kit,
+            "Desired retention",
+            &ui.desired_retention,
+            "0.9",
+            |app: &mut AppState| &mut app.deck_options.desired_retention,
+        ))
+        .child(chart::estimate(ui, colors, width))
 }
 
 pub(super) fn footer(style: Style, narrow: bool) -> El {

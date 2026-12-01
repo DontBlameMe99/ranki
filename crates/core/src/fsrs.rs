@@ -1,6 +1,7 @@
 //! FSRS weights, the retention-to-interval formula, memory state, and the
 //! scheduler that ties them together.
 
+mod estimate;
 mod interval;
 mod memory;
 mod params;
@@ -8,6 +9,9 @@ mod scheduler;
 
 use ranki_model::Rating;
 
+pub use estimate::CardMemory;
+pub use estimate::card_memories;
+pub use estimate::estimated_reviews;
 pub use interval::clamp_desired_retention;
 pub use interval::interval_days_for_stability;
 pub use interval::raw_interval_days_for_stability;
