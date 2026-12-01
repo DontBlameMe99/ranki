@@ -149,7 +149,7 @@ fn editing_a_card_offers_only_its_own_type() -> Result<(), String> {
     Ok(())
 }
 
-/// Writes a note under the hidden type and opens its card in the form.
+/// Writes a note under the typing type and opens its card in the form.
 fn open_a_typing_card(f: &mut Fixture) -> Result<(Id, Id), String> {
     let model_id =
         f.rt.state
@@ -189,7 +189,7 @@ fn open_a_typing_card(f: &mut Fixture) -> Result<(Id, Id), String> {
 }
 
 #[test]
-fn editing_a_hidden_type_card_shows_it_as_basic() -> Result<(), String> {
+fn editing_a_typing_card_names_its_type() -> Result<(), String> {
     let mut f = seed(0, no_save())?;
     let (model_id, note_id) = open_a_typing_card(&mut f)?;
 
@@ -201,13 +201,13 @@ fn editing_a_hidden_type_card_shows_it_as_basic() -> Result<(), String> {
     assert_eq!(types.len(), 1, "the edit form offers one type");
     assert_eq!(
         types[0].label.as_deref(),
-        Some("Basic"),
-        "a hidden type reads as Basic"
+        Some("Type the answer"),
+        "the edit form names the type the note was written with"
     );
     assert_eq!(
         types[0].help.as_deref(),
-        Some("Shows a front, then its back."),
-        "the fallback type explains itself"
+        Some("You type the answer and see what you got right."),
+        "the type explains itself"
     );
     assert!(
         f.rt.elements()
@@ -240,6 +240,99 @@ fn editing_a_hidden_type_card_shows_it_as_basic() -> Result<(), String> {
     assert_eq!(
         saved.model_id, model_id,
         "saving the card writes the type it was written with"
+    );
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one flow from the picker to the saved note"
+)]
+fn the_picker_offers_the_typing_type_and_creates_one() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+
+    let index =
+        f.rt.state
+            .models
+            .iter()
+            .position(|model| {
+                StockModelKind::of(model) == Some(StockModelKind::BasicTyping)
+            })
+            .ok_or("the form lists no typing type")?;
+    let key = format!("add-model-tab-{index}");
+    let tab = by_key(&f.rt, &key);
+    assert_eq!(
+        tab.label.as_deref(),
+        Some("Type the answer"),
+        "the picker offers the typing type"
+    );
+
+    click_key(&mut f.rt, &key)?;
+    let model =
+        f.rt.state
+            .models
+            .get(f.rt.state.add.model_index)
+            .cloned()
+            .ok_or("the form lost its model")?;
+    assert_eq!(
+        StockModelKind::of(&model),
+        Some(StockModelKind::BasicTyping),
+        "picking the type selects it"
+    );
+    assert!(
+        model.id > 0,
+        "picking the type installs it in the collection"
+    );
+
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "Capital of France");
+    click_key(&mut f.rt, "add-field-1")?;
+    text(&mut f.rt, "Paris");
+    assert!(
+        f.rt.elements()
+            .iter()
+            .any(|element| element.key.as_deref() == Some("typeans-box")),
+        "the preview shows the answer box the type asks for"
+    );
+    assert_eq!(
+        by_key(&f.rt, "typeans-expected").text.as_deref(),
+        Some("Paris"),
+        "the preview shows what the answer compares against"
+    );
+    press(
+        &mut f.rt,
+        Key::Enter,
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+
+    let hits =
+        f.rt.state
+            .store
+            .browse_cards("Capital of France")
+            .map_err(|error| error.to_string())?;
+    let card_id = hits.first().ok_or("the note was not saved")?.card_id;
+    let card =
+        f.rt.state
+            .store
+            .card(card_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("the saved card is gone")?;
+    let note =
+        f.rt.state
+            .store
+            .note(card.note_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("the saved note is gone")?;
+    assert_eq!(
+        note.model_id, model.id,
+        "the note is written with the typing type"
     );
     Ok(())
 }
@@ -463,7 +556,7 @@ fn mode_style(rt: &Rt, title: &str) -> Result<ModeStyle, String> {
 }
 
 #[test]
-fn add_card_shows_five_supported_note_type_cards_in_reference_order()
+fn add_card_shows_six_supported_note_type_cards_in_reference_order()
 -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
@@ -478,6 +571,7 @@ fn add_card_shows_five_supported_note_type_cards_in_reference_order()
         "Basic",
         "Basic + reversed",
         "Optional reversed",
+        "Type the answer",
         "Cloze",
         "Image occlusion",
     ];
@@ -980,6 +1074,7 @@ fn genanki_note_types_do_not_add_extra_tabs() -> Result<(), String> {
         "Basic",
         "Basic + reversed",
         "Optional reversed",
+        "Type the answer",
         "Cloze",
         "Image occlusion",
     ];
@@ -1034,6 +1129,7 @@ fn imported_basic_duplicate_does_not_add_a_card_type() -> Result<(), String> {
             "Basic",
             "Basic + reversed",
             "Optional reversed",
+            "Type the answer",
             "Cloze",
             "Image occlusion",
         ],
@@ -1563,7 +1659,7 @@ fn every_note_type_tab_explains_itself_on_hover() -> Result<(), String> {
                         .is_some_and(|key| key.starts_with("add-model-tab-"))
             })
             .collect();
-    assert_eq!(tabs.len(), 5, "one tab per note type the form offers");
+    assert_eq!(tabs.len(), 6, "one tab per note type the form offers");
     for tab in &tabs {
         let help = tab.help.as_deref().unwrap_or_default();
         assert!(
