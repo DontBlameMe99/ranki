@@ -3,8 +3,8 @@
 
 use super::{
     EPS, Fixture, Rt, STEP, assert_close, assert_near, by_key, click_key,
-    click_key_with, counting_seed, descendants, expand_browse_decks, no_save,
-    press, row_count, runtime_at, seed, text, text_in,
+    click_key_with, contains, counting_seed, descendants, expand_browse_decks,
+    no_save, press, row_count, runtime_at, seed, text, text_in,
 };
 use crate::{
     app::{self, Confirmation, ToastKind, UiAction, View, dispatch},
@@ -913,6 +913,90 @@ fn browse_question_keeps_the_full_text() -> Result<(), String> {
     );
     let preview = by_key(&f.rt, "browse-preview-front");
     assert!(preview.wrap, "long preview text wraps");
+    Ok(())
+}
+
+#[test]
+fn browse_marks_leech_cards_in_the_row() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let cards =
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id,
+                deck_id: f.deck,
+                fields: vec![
+                    String::from("Capital of Spain?"),
+                    String::from("Madrid"),
+                ],
+                tags: vec![String::from("spanish"), String::from("leech")],
+            })
+            .map_err(|error| error.to_string())?;
+    let leech_card = *cards.first().ok_or("new note has no card")?;
+    let cards =
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id,
+                deck_id: f.deck,
+                fields: vec![
+                    String::from("Capital of France?"),
+                    String::from("Paris"),
+                ],
+                tags: vec![String::from("spanish")],
+            })
+            .map_err(|error| error.to_string())?;
+    let plain_card = *cards.first().ok_or("new note has no card")?;
+    f.rt.state.reload_collection();
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+
+    let row = by_key(&f.rt, &format!("browse-row-{leech_card}"));
+    let chip = by_key(&f.rt, &format!("browse-leech-{leech_card}"));
+    assert!(
+        contains(row.rect, chip.rect) && chip.rect[2] > 0.0,
+        "the leech chip is drawn inside the card's row"
+    );
+    let ink = text_in(&f.rt, "leech", &chip);
+    assert_color(
+        ink.text_color.ok_or("the chip label has no color")?,
+        "#fab387",
+        "leech chip label",
+    );
+    let due = by_key(&f.rt, &format!("browse-due-{leech_card}"));
+    assert!(
+        chip.rect[0] + chip.rect[2] <= due.rect[0] + EPS,
+        "the leech chip runs into the DUE column"
+    );
+    assert!(
+        f.rt.find(&format!("browse-leech-{plain_card}")).is_none(),
+        "a card without the tag shows no chip"
+    );
+    let question = by_key(&f.rt, &format!("browse-question-{leech_card}"));
+    assert_eq!(
+        question.text.as_deref(),
+        Some("Capital of Spain?"),
+        "the leech chip leaves the question alone"
+    );
+    assert_eq!(
+        row.label.as_deref(),
+        Some("Select card Capital of Spain?, leech"),
+        "a screen reader hears the leech mark on the row"
+    );
+    let plain_row = by_key(&f.rt, &format!("browse-row-{plain_card}"));
+    assert_eq!(
+        plain_row.label.as_deref(),
+        Some("Select card Capital of France?"),
+        "a plain card carries no leech mark"
+    );
     Ok(())
 }
 
