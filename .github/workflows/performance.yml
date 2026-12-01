@@ -97,10 +97,9 @@ jobs:
     strategy:
       fail-fast: false
       # A pull request shares GitHub's concurrency pool with the rest of the
-      # checks. Letting every variant of the matrix start at once starved the
-      # CI jobs behind it, which cost them more time than the benchmark builds
-      # saved.
-      max-parallel: 4
+      # checks, and letting every variant start at once starved the CI jobs
+      # behind it. Ten at a time stays well inside the pool.
+      max-parallel: 10
       matrix:
         sha: ${{ fromJSON(needs.plan.outputs.variants) }}
     steps:
