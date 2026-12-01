@@ -2,12 +2,6 @@ name: CI
 
 on:
   pull_request:
-    # A change that only touches prose cannot break the build, and the
-    # repository exempts documentation from the screenshot check for the same
-    # reason.
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
   push:
     branches: [main]
   workflow_dispatch:
