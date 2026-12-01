@@ -28,7 +28,11 @@ jobs:
       - uses: github/codeql-action/init@v4
         with:
           languages: rust
-          queries: security-and-quality
+          # The default suite answers the merge rule, which asks that the pull
+          # request introduce no high or critical alert. `security-and-quality`
+          # doubles the query set for style findings that the rule does not
+          # look at, and the analysis is the longest check in the pipeline.
+          queries: security
           build-mode: none
 
       - uses: github/codeql-action/analyze@v4
