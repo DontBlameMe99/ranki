@@ -147,6 +147,9 @@ pub struct ExamDeckState {
     /// The deck preset's new-card limit, which the plan may raise while it is
     /// introducing cards.
     pub preset_new_limit: u32,
+    /// Cards this deck already introduced today. The queue subtracts them
+    /// from the day's limit, so the pace has to count them back in.
+    pub introduced_today: u32,
 }
 
 /// One day of a projection.

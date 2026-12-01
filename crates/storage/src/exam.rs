@@ -142,6 +142,7 @@ pub(crate) fn exam_preview(
     let state = exam_state(
         deck,
         preset.new_per_day,
+        today,
         counts.get(&plan.deck).copied().unwrap_or_default(),
     );
     Ok(ExamStatus {
@@ -189,16 +190,21 @@ pub(crate) fn apply_plan_limits(
                 || DeckPreset::default().new_per_day,
                 |preset| preset.new_per_day,
             );
-        let deck_state = exam_state(deck, preset_limit, counts);
+        let deck_state = exam_state(deck, preset_limit, today, counts);
         if let Some(applied) = plan_limit(today, &plan, deck_state) {
             deck.overrides.new_limit = Some(applied);
         }
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the state takes the deck, its preset limit, the day and its counts"
+)]
 fn exam_state(
     deck: &EffectiveDeck,
     preset_limit: u32,
+    today: i64,
     counts: DeckStats,
 ) -> ExamDeckState {
     ExamDeckState {
@@ -206,7 +212,16 @@ fn exam_state(
         due: u32::try_from(counts.review_cards).unwrap_or(u32::MAX),
         manual_new_limit: deck.overrides.new_limit,
         preset_new_limit: preset_limit,
+        introduced_today: introduced_today(deck, today),
     }
+}
+
+/// Cards this deck introduced today, which the queue subtracts from its limit.
+fn introduced_today(deck: &EffectiveDeck, today: i64) -> u32 {
+    if i64::from(deck.common.last_day_studied) != today {
+        return 0;
+    }
+    deck.common.new_studied.max(0).unsigned_abs()
 }
 
 /// The plan that governs a deck: its own, or the closest parent's.
@@ -218,19 +233,18 @@ fn governing_plan(
     if let Some(plan) = plans.get(&deck.id) {
         return Some(*plan);
     }
-    for (index, _) in deck.name.match_indices("::") {
-        let Some(prefix) = deck.name.get(..index) else {
-            continue;
-        };
+    let mut prefix = deck.name.as_str();
+    while let Some((parent, _)) = prefix.rsplit_once("::") {
         let ancestor = names
             .iter()
-            .find(|(_, name)| name.as_str() == prefix)
+            .find(|(_, name)| name.as_str() == parent)
             .map(|(id, _)| *id);
         if let Some(id) = ancestor
             && let Some(plan) = plans.get(&id)
         {
             return Some(*plan);
         }
+        prefix = parent;
     }
     None
 }
@@ -277,18 +291,24 @@ fn config_value(
             })
             .optional()
             .map_err(backend)?;
-        return Ok(stored.and_then(stored_json));
+        return stored.map(stored_json).transpose();
     }
     let config = parse_conf(&conf_text(conn)?)?;
     Ok(config.get(key).cloned())
 }
 
-fn stored_json(value: SqlValue) -> Option<Json> {
+/// Decodes a stored config value. A value that cannot be read is an error:
+/// treating it as absent would let the next save overwrite it.
+fn stored_json(value: SqlValue) -> Result<Json, StoreError> {
     match value {
-        SqlValue::Blob(bytes) => serde_json::from_slice(&bytes).ok(),
-        SqlValue::Text(text) => serde_json::from_str(&text).ok(),
-        SqlValue::Integer(number) => Some(Json::from(number)),
-        SqlValue::Real(_) | SqlValue::Null => None,
+        SqlValue::Blob(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|error| invalid(error.to_string())),
+        SqlValue::Text(text) => serde_json::from_str(&text)
+            .map_err(|error| invalid(error.to_string())),
+        SqlValue::Integer(number) => Ok(Json::from(number)),
+        SqlValue::Real(_) | SqlValue::Null => Err(invalid(format!(
+            "{EXAM_PLANS_KEY} holds an unreadable value"
+        ))),
     }
 }
 
@@ -355,6 +375,33 @@ mod tests {
         );
         apply_plan_limits(&mut decks, &[], &[plan(1, 20_010)], &counts, 20_000);
         assert_eq!(limits(&decks), [Some(10), Some(10)]);
+    }
+
+    #[test]
+    fn the_closest_parent_plan_wins() {
+        let mut decks = vec![
+            deck(1, "Exams", Some(20)),
+            deck(2, "Exams::Bio", Some(20)),
+            deck(3, "Exams::Bio::Cells", None),
+        ];
+        let mut counts = counts(1, 100);
+        for deck in [2, 3] {
+            let _ = counts.insert(
+                deck,
+                DeckStats {
+                    new_cards: 100,
+                    ..DeckStats::default()
+                },
+            );
+        }
+        apply_plan_limits(
+            &mut decks,
+            &[],
+            &[plan(1, 20_010), plan(2, 20_020)],
+            &counts,
+            20_000,
+        );
+        assert_eq!(limits(&decks), [Some(10), Some(5), Some(5)]);
     }
 
     #[test]

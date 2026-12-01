@@ -27,13 +27,9 @@ use crate::fsrs::retrievability;
 use crate::fsrs::review_memory;
 use crate::shared::as_f32;
 
-/// Days a projection draws a row for.
+/// Days a projection draws a row for. Every planned introduction is modelled;
+/// only the drawn rows stop here.
 const MAX_ROWS: i64 = 366;
-
-/// Introduction days a projection models. Keeps the cohort walk cheap on a
-/// long plan and far more than any dialog needs to show. Feasibility still
-/// counts every learning day, so a long plan is not reported short.
-const MAX_COHORT_DAYS: i64 = 180;
 
 /// The answer a planned card is assumed to get.
 const PLANNED_RATING: Rating = Rating::Good;
@@ -49,7 +45,11 @@ fn weight(value: u32) -> f32 {
 /// raised. A plan may still raise the deck's preset limit: that is the pace.
 #[must_use]
 pub fn limit(today: i64, plan: &ExamPlan, state: ExamDeckState) -> Option<u32> {
-    let pace = pace(plan, state.unseen, today);
+    let pace = pace(
+        plan,
+        state.unseen.saturating_add(state.introduced_today),
+        today,
+    );
     let manual = state.manual_new_limit;
     match plan.phase(today) {
         ExamPhase::Learn { .. } => {
@@ -130,10 +130,15 @@ impl Plan {
             .date
             .saturating_sub(today)
             .saturating_sub(i64::from(plan.buffer_days))
-            .clamp(0, MAX_COHORT_DAYS);
+            .max(0);
         let mut remaining = state.unseen;
         for offset in 0..learn_days {
-            let size = applied.min(remaining);
+            let today_room = if offset == 0 {
+                applied.saturating_sub(state.introduced_today)
+            } else {
+                applied
+            };
+            let size = today_room.min(remaining);
             if size == 0 {
                 break;
             }
@@ -148,7 +153,7 @@ impl Plan {
             };
             let mut last = cohort.first_day;
             let mut card_stability = stability;
-            for _ in 0..64 {
+            loop {
                 let interval = interval_days_for_stability(
                     card_stability,
                     self.retention,
@@ -200,7 +205,9 @@ pub fn project(
     let planning = Plan::new(preset);
     let phase = plan.phase(today);
     let limit = limit(today, plan, state);
-    let applied = limit.unwrap_or(preset.new_per_day);
+    let applied = limit.unwrap_or_else(|| {
+        state.manual_new_limit.unwrap_or(preset.new_per_day)
+    });
     let planned_pace = pace(plan, state.unseen, today);
     let (cohorts, review_counts) =
         planning.introduce(today, plan, state, limit.unwrap_or(0), phase);
@@ -208,8 +215,16 @@ pub fn project(
         .date
         .min(today.saturating_add(MAX_ROWS.saturating_sub(1)))
         .max(today);
+    let peak = review_counts.iter().fold(state.due, |acc, (day, count)| {
+        let day_total = if *day == today {
+            count.saturating_add(state.due)
+        } else {
+            *count
+        };
+        acc.max(day_total)
+    });
     let mut rows = Vec::new();
-    let mut peak = 0_u32;
+    let mut row_peak = 0_u32;
     let mut day = today;
     while day <= end {
         let introduced = cohorts
@@ -220,12 +235,12 @@ pub fn project(
         if day == today {
             reviews = reviews.saturating_add(state.due);
         }
-        peak = peak.max(reviews);
+        row_peak = row_peak.max(reviews);
         rows.push(ProjectionRow {
             day,
             introduced,
             reviews,
-            peak,
+            peak: row_peak,
             coverage: coverage(&planning, &cohorts, day),
         });
         day = day.saturating_add(1);
@@ -324,6 +339,7 @@ mod tests {
             due: 0,
             manual_new_limit: manual,
             preset_new_limit: preset_limit,
+            introduced_today: 0,
         }
     }
 
@@ -381,6 +397,55 @@ mod tests {
         assert_eq!(projection.applied, 0);
         assert!(projection.rows.iter().all(|row| row.introduced == 0));
         assert_eq!(projection.shortfall.cards, 100);
+    }
+
+    #[test]
+    fn a_long_plan_models_every_introduction() {
+        let projection =
+            project(TODAY, &plan(300, 3, 999), deck(300, None), &preset());
+        let introduced: u32 = projection
+            .rows
+            .iter()
+            .map(|row| row.introduced)
+            .fold(0, u32::saturating_add);
+        assert_eq!(introduced, 300, "every card is introduced");
+        assert!(
+            projection.coverage > 0.0,
+            "coverage counts the late cohorts too"
+        );
+    }
+
+    #[test]
+    fn reviews_run_to_the_exam_date() {
+        let mut short = preset();
+        short.maximum_interval = 1;
+        let projection =
+            project(TODAY, &plan(40, 0, 999), deck(1, None), &short);
+        let reviews: u32 = projection
+            .rows
+            .iter()
+            .map(|row| row.reviews)
+            .fold(0, u32::saturating_add);
+        assert!(
+            reviews >= 30,
+            "a daily review card is reviewed daily, got {reviews}"
+        );
+    }
+
+    #[test]
+    fn exam_day_reports_the_limit_the_deck_keeps() {
+        let projection =
+            project(TODAY, &plan(0, 3, 999), deck(10, Some(3)), &preset());
+        assert_eq!(projection.applied, 3, "the deck's own limit still applies");
+    }
+
+    #[test]
+    fn today_s_introductions_do_not_shrink_the_pace() {
+        let mut state = deck(4, None);
+        state.introduced_today = 3;
+        let projection = project(TODAY, &plan(1, 0, 999), state, &preset());
+        assert_eq!(projection.applied, 7, "the queue subtracts today's three");
+        assert_eq!(projection.rows.first().map(|row| row.introduced), Some(4));
     }
 
     #[test]

@@ -208,6 +208,7 @@ pub const fn close(state: &mut AppState) {
 /// Recomputes the dialog's projection from the form's current values.
 pub fn refresh_preview(state: &mut AppState) {
     let preview = preview(state);
+    state.exam.error = None;
     state.exam.preview = Some(preview);
 }
 
@@ -291,10 +292,10 @@ fn status_for<'a>(state: &'a AppState, path: &str) -> Option<&'a ExamStatus> {
         .map(|deck| (deck.name.as_str(), deck.id))
         .collect();
     let mut names = vec![path];
-    for (index, _) in path.match_indices("::") {
-        if let Some(prefix) = path.get(..index) {
-            names.push(prefix);
-        }
+    let mut prefix = path;
+    while let Some((parent, _)) = prefix.rsplit_once("::") {
+        names.push(parent);
+        prefix = parent;
     }
     names.into_iter().find_map(|name| {
         let id = ids.get(name)?;

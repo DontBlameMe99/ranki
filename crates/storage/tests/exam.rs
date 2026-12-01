@@ -273,3 +273,40 @@ fn a_plan_leaves_scheduling_rows_byte_identical() {
         "the plan does not break gathering"
     );
 }
+
+#[test]
+fn a_malformed_config_row_is_an_error_and_never_overwritten() {
+    let (directory, mut collection, deck) = seeded();
+    let path = directory.path().join("collection.anki2");
+    {
+        let conn = Connection::open(&path).expect("open");
+        conn.execute(
+            "CREATE TABLE config (key TEXT PRIMARY KEY, val BLOB)",
+            [],
+        )
+        .expect("config table");
+        conn.execute(
+            "INSERT INTO config (key, val) VALUES (?1, ?2)",
+            rusqlite::params![
+                ranki_model::EXAM_PLANS_KEY,
+                b"{not json".as_slice()
+            ],
+        )
+        .expect("corrupt the key");
+    }
+    let error = collection.exam_plans().expect_err("decode failure");
+    assert!(matches!(error, StoreError::InvalidData(_)), "{error:?}");
+    assert!(
+        collection.write_exam_plan(&plan(deck, 20)).is_err(),
+        "a save must not replace what it could not read"
+    );
+    let conn = Connection::open(&path).expect("reopen");
+    let stored: Vec<u8> = conn
+        .query_row(
+            "SELECT val FROM config WHERE key = ?1",
+            [ranki_model::EXAM_PLANS_KEY],
+            |row| row.get(0),
+        )
+        .expect("value survives");
+    assert_eq!(stored, b"{not json");
+}

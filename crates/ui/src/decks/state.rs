@@ -154,12 +154,14 @@ pub fn refresh(state: &mut AppState) {
             add_stats(&mut totals, *stat);
         }
     }
-    let exam = state.store.exam_status(now).unwrap_or_default();
+    let read = state.store.exam_status(now);
     let ui = &mut state.decks_ui;
-    ui.exam = exam;
     ui.stats = stats;
     ui.forecast = forecast;
     ui.totals = totals;
+    if let Ok(exam) = read {
+        ui.exam = exam;
+    }
     ui.today =
         i64::from(state.store.timing(now).map(|t| t.days_elapsed).unwrap_or(0));
     ui.collection_start = state.store.collection_created().unwrap_or(0);

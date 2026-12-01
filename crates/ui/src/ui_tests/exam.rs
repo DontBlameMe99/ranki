@@ -151,3 +151,29 @@ fn the_deck_menu_crams_by_the_exam_date() {
         Some("deck:\"Seeded\" prop:due<=24")
     );
 }
+
+#[test]
+fn the_closest_parent_plan_sets_the_chip() {
+    let (_dir, mut state, deck) = phone_state();
+    let _ = deck;
+    let root = state.store.create_deck("Fall").expect("root");
+    let middle = state.store.create_deck("Fall::Bio").expect("middle");
+    let leaf = state.store.create_deck("Fall::Bio::Cells").expect("leaf");
+    state
+        .store
+        .write_exam_plan(&plan(root.id, 60, 3))
+        .expect("root plan");
+    state
+        .store
+        .write_exam_plan(&plan(middle.id, 20, 3))
+        .expect("middle plan");
+    state.reload_collection();
+    decks::refresh(&mut state);
+
+    let chip = exam::chip_label(&state, "Fall::Bio::Cells").expect("a chip");
+    assert!(
+        chip.starts_with("20d"),
+        "the closest parent governs, got {chip}"
+    );
+    assert_eq!(leaf.name, "Fall::Bio::Cells");
+}
