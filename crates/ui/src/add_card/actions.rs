@@ -92,6 +92,7 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
         UiAction::SaveNote => save_note(state, tx),
         UiAction::CancelAdd => {
             discard(state);
+            state.sound.stop();
             state.view = if state.previous_view == View::AddCard {
                 View::Decks
             } else {

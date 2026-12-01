@@ -114,6 +114,10 @@ fn move_selection(state: &mut AppState, step: isize, tx: &mut Tx) {
         None => 0,
     };
     if let Some(id) = cards.get(next) {
+        // The sound belonged to the preview the table leaves behind.
+        if state.browse.selected.primary() != Some(*id) {
+            state.sound.stop();
+        }
         state.browse.selected.select(*id);
         let _ = ensure_card_loaded(state, *id);
         tx.scroll_into_view_in("browse-rows", format!("browse-row-{id}"));
@@ -146,6 +150,8 @@ pub(super) fn toggle_group(state: &mut AppState, path: &str, tx: &mut Tx) {
 }
 
 pub(super) fn select_card(state: &mut AppState, id: Id, tx: &Tx) {
+    // The sound belonged to the preview that is being replaced.
+    state.sound.stop();
     let order = visible_cards(state);
     state.browse.selected.click(id, &order, tx.mods());
     let _ = ensure_card_loaded(state, id);

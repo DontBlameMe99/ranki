@@ -13,11 +13,18 @@ mod output;
 
 /// Where a player hands its files. One implementation per platform.
 pub trait Sink: Send + Sync {
-    /// Starts `path` playing without blocking the caller.
+    /// Starts `path` playing without blocking the caller, replacing whatever
+    /// plays.
     ///
     /// Decoding and the device live on a worker thread, so a slow, broken, or
     /// half-copied file never holds the frame.
     fn play(&self, path: PathBuf);
+
+    /// Silences the output now, dropping what plays and what was waiting.
+    fn stop(&self);
+
+    /// The file playing now, or nothing once it has finished.
+    fn playing(&self) -> Option<PathBuf>;
 }
 
 /// A screen's handle on sound playback.
@@ -54,24 +61,125 @@ impl Player {
         Self { sink: Some(sink) }
     }
 
-    /// Plays `path` from the start, after whatever is already playing.
+    /// Plays `path`, or stops it when it is the sound already playing.
+    ///
+    /// A click replaces what plays instead of waiting behind it, so clicking a
+    /// row twice in a row plays one sound and then silence.
     ///
     /// A missing or unsupported file plays nothing, the way a broken sound in
     /// an Anki collection does.
     pub fn play(&self, path: &Path) {
+        let Some(sink) = &self.sink else {
+            return;
+        };
+        if sink.playing().is_some_and(|playing| playing == path) {
+            sink.stop();
+            return;
+        }
+        sink.play(path.to_path_buf());
+    }
+
+    /// Silences the output, for a card that left the stage or a screen that
+    /// went away.
+    pub fn stop(&self) {
         if let Some(sink) = &self.sink {
-            sink.play(path.to_path_buf());
+            sink.stop();
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Player;
-    use std::path::Path;
+    use super::{Player, Sink};
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+
+    /// A sink that remembers each call and the file it would be playing.
+    #[derive(Default)]
+    struct Recorder {
+        calls: Mutex<Vec<String>>,
+        playing: Mutex<Option<PathBuf>>,
+    }
+
+    impl Sink for Recorder {
+        fn play(&self, path: PathBuf) {
+            self.calls
+                .lock()
+                .expect("calls")
+                .push(format!("play {}", path.display()));
+            *self.playing.lock().expect("playing") = Some(path);
+        }
+
+        fn stop(&self) {
+            self.calls.lock().expect("calls").push(String::from("stop"));
+            *self.playing.lock().expect("playing") = None;
+        }
+
+        fn playing(&self) -> Option<PathBuf> {
+            self.playing.lock().expect("playing").clone()
+        }
+    }
+
+    fn recorder() -> (Arc<Recorder>, Player) {
+        let recorder = Arc::new(Recorder::default());
+        let sink: Arc<dyn Sink> = Arc::clone(&recorder) as Arc<dyn Sink>;
+        let player = Player::with_sink(sink);
+        (recorder, player)
+    }
+
+    fn calls(recorder: &Recorder) -> Vec<String> {
+        recorder.calls.lock().expect("calls").clone()
+    }
 
     #[test]
     fn a_silent_player_plays_nothing_and_never_fails() {
         Player::silent().play(Path::new("/nonexistent/beep.mp3"));
+        Player::silent().stop();
+    }
+
+    #[test]
+    fn a_click_on_the_sound_already_playing_stops_it() {
+        let (recorder, player) = recorder();
+        let path = Path::new("/collection.media/beep.mp3");
+        player.play(path);
+        player.play(path);
+        assert_eq!(
+            calls(&recorder),
+            ["play /collection.media/beep.mp3", "stop"],
+            "the second click stops instead of playing again"
+        );
+    }
+
+    #[test]
+    fn a_click_on_another_sound_replaces_the_one_playing() {
+        let (recorder, player) = recorder();
+        player.play(Path::new("/collection.media/one.mp3"));
+        player.play(Path::new("/collection.media/two.mp3"));
+        assert_eq!(
+            calls(&recorder),
+            [
+                "play /collection.media/one.mp3",
+                "play /collection.media/two.mp3"
+            ],
+            "the new sound starts without a stop of its own"
+        );
+    }
+
+    #[test]
+    fn a_finished_sound_plays_again_on_the_next_click() {
+        let (recorder, player) = recorder();
+        let path = Path::new("/collection.media/beep.mp3");
+        player.play(path);
+        // The device drops the file when it plays out.
+        *recorder.playing.lock().expect("playing") = None;
+        player.play(path);
+        assert_eq!(
+            calls(&recorder),
+            [
+                "play /collection.media/beep.mp3",
+                "play /collection.media/beep.mp3"
+            ],
+            "nothing is playing, so the click plays the file again"
+        );
     }
 }

@@ -86,6 +86,7 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
                 state.record_local_write();
                 browse::refresh(state);
                 reset_draft(state);
+                state.sound.stop();
                 state.view = View::Browse;
                 state.persist_ui();
                 tx.instant();

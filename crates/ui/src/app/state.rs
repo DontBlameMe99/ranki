@@ -251,6 +251,8 @@ impl State {
 
     /// Switches screens, persisting the choice.
     pub fn goto(&mut self, view: View, tx: &mut Tx) {
+        // A sound belongs to the screen whose row started it.
+        self.sound.stop();
         if self.view == View::AddCard && view != View::AddCard {
             add_card::end_session(self);
         }
