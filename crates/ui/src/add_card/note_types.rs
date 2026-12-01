@@ -11,8 +11,8 @@ use super::open::refresh_with;
 use super::preview::update_preview;
 use super::style as s;
 
-/// Stock types the picker leaves out. Ranki cannot review them, so a form that
-/// offered one would promise a card it cannot draw.
+/// Stock types the picker leaves out. Ranki cannot ask for or grade a typed
+/// answer, so the form does not offer one.
 const fn is_hidden(kind: StockModelKind) -> bool {
     matches!(kind, StockModelKind::BasicTyping)
 }
