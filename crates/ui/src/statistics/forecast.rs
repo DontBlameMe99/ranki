@@ -12,7 +12,7 @@ impl State {
     pub(super) fn forecast(&self, state: &AppState) -> El {
         let colors = state.colors();
         let today = self.stats.days.last().map_or(0, |day| day.day);
-        let horizon = self.range.days();
+        let horizon = self.range.window(self.forecast.len());
         let bars = due_bars(&self.forecast, today, horizon);
         let total = bars
             .iter()

@@ -9,8 +9,8 @@ use crate::{
 };
 
 use super::aggregate::{
-    DAYS, DayReviews, HEATMAP_DAYS, HEATMAP_WEEKS, HISTORY_DAYS, WEEKDAYS,
-    day_date, heatmap_start, month_name,
+    DAYS, DayReviews, HEATMAP_DAYS, HEATMAP_WEEKS, WEEKDAYS, day_date,
+    heatmap_start, month_name,
 };
 use super::{
     CARD_PADDING_X, State, card, duration_label, grouped, label, strong,
@@ -32,7 +32,7 @@ impl State {
         let window = self
             .stats
             .days
-            .get(HISTORY_DAYS.saturating_sub(HEATMAP_DAYS)..)
+            .get(self.stats.days.len().saturating_sub(HEATMAP_DAYS)..)
             .unwrap_or_default();
         let peak = window.iter().map(|day| day.reviews).max().unwrap_or(0);
         let total = window
@@ -258,11 +258,15 @@ impl State {
         }
         usize::try_from(today.saturating_sub(day))
             .ok()
-            .filter(|&offset| offset < HISTORY_DAYS)
+            .filter(|&offset| offset < self.stats.days.len())
             .and_then(|offset| {
-                self.stats
-                    .days
-                    .get(HISTORY_DAYS.saturating_sub(1).saturating_sub(offset))
+                self.stats.days.get(
+                    self.stats
+                        .days
+                        .len()
+                        .saturating_sub(1)
+                        .saturating_sub(offset),
+                )
             })
     }
 
