@@ -65,7 +65,7 @@ pub const CARD_PAD_X: f32 = 24.0;
 pub const CANVAS_MIN_H: f32 = 400.0;
 pub const CANVAS_PAD: f32 = 20.0;
 pub const SIDE_W: f32 = 300.0;
-pub const MODE_MIN_H: f32 = 64.0;
+pub const MODE_MIN_H: f32 = 44.0;
 pub const MODE_PAD_X: f32 = 14.0;
 pub const MODE_PAD_Y: f32 = 12.0;
 pub const LOWER_GAP: f32 = 20.0;
@@ -178,12 +178,6 @@ pub const fn occlusion_heading() -> TextStyle {
 #[must_use]
 pub const fn mode_title() -> TextStyle {
     font(14.0, 600.0).lh(17.0)
-}
-
-/// Occlusion mode caption.
-#[must_use]
-pub const fn mode_caption() -> TextStyle {
-    font(13.0, 400.0).lh(16.0)
 }
 
 /// Occlusion text editor text.

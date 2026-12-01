@@ -292,26 +292,12 @@ pub(super) fn occlusion_editor(
     let mut modes = col()
         .gap(s::OCCLUSION_LABEL_GAP)
         .child(text("Mode").font(s::field_label()).color(colors.subtext));
-    for (mode, title, caption) in [
-        (
-            OcclusionMode::HideAllGuessOne,
-            "Hide all, guess one",
-            "Every mask shows; one is revealed per card",
-        ),
-        (
-            OcclusionMode::HideOneGuessOne,
-            "Hide one, guess one",
-            "Only the mask being tested is shown",
-        ),
+    for (mode, title) in [
+        (OcclusionMode::HideAllGuessOne, "Hide all, guess one"),
+        (OcclusionMode::HideOneGuessOne, "Hide one, guess one"),
     ] {
         let selected = images.mode == mode;
         let title_color = if selected { colors.mauve } else { colors.text };
-        // Narrow enough to wrap "per card" without editing the caption string.
-        let caption_width = if mode == OcclusionMode::HideAllGuessOne {
-            225.0
-        } else {
-            s::SIDE_W - 2.0 * s::MODE_PAD_X
-        };
         modes = modes.child(
             col()
                 .key(format!(
@@ -323,7 +309,6 @@ pub(super) fn occlusion_editor(
                     }
                 ))
                 .min_h(s::MODE_MIN_H)
-                .gap(2.0)
                 .px(s::MODE_PAD_X)
                 .py(s::MODE_PAD_Y)
                 .radius(12.0)
@@ -348,15 +333,7 @@ pub(super) fn occlusion_editor(
                     s.add.occlusion.mode = mode;
                     tx.instant();
                 })
-                .child(text(title).font(s::mode_title()).color(title_color))
-                .child(
-                    text(caption)
-                        .font(s::mode_caption())
-                        .color(colors.subtext)
-                        .wrap()
-                        .w(caption_width)
-                        .min_w(0.0),
-                ),
+                .child(text(title).font(s::mode_title()).color(title_color)),
         );
     }
     let mut side = col().key("io-side").gap(s::LOWER_GAP);
