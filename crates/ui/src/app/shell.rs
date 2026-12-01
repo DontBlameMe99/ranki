@@ -5,7 +5,8 @@ use rune_kit as kit;
 
 use super::{State, View};
 use crate::{
-    components, deck_options, filtered_deck, nav, sound, study_ahead, theme,
+    components, deck_options, exam, filtered_deck, nav, sound, study_ahead,
+    theme,
 };
 
 /// Sets up the state that needs the app's waker and its process.
@@ -127,6 +128,9 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
         layer.push(dialog);
     }
     study_ahead::overlays(state, cx, &mut layer);
+    if let Some(dialog) = exam::dialog(state, cx) {
+        layer.push(dialog);
+    }
     if !state.toasts.is_empty() {
         layer.push(nav::toasts(state, cx));
     }

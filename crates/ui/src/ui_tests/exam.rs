@@ -1,0 +1,87 @@
+//! Exam date: the deck row chip and the dialog at phone width.
+
+use super::{by_key, contains, create_collection, no_save, runtime_at};
+use crate::app::Launch;
+use crate::app::State;
+use crate::decks;
+use crate::exam;
+use ranki_model::ExamPlan;
+use std::sync::Arc;
+use std::sync::Mutex;
+
+fn phone_state() -> (tempfile::TempDir, State, i64) {
+    let (dir, store, deck, _cards) = create_collection(3).expect("seed");
+    let mut options = crate::Options::default();
+    options.paths.collection = dir.path().join("collection.anki2");
+    let state = State::launch(Launch {
+        store: Box::new(store),
+        options,
+        save_settings: no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+    });
+    (dir, state, deck)
+}
+
+fn plan(deck: i64, days: i64, buffer: u8) -> ExamPlan {
+    ExamPlan {
+        deck,
+        date: exam::local_day(exam::now_secs()).saturating_add(days),
+        buffer_days: buffer,
+        review_cap: 200,
+        created_at: exam::now_secs(),
+    }
+}
+
+#[test]
+fn a_live_plan_draws_a_chip_on_the_deck_row() {
+    let (_dir, mut state, deck) = phone_state();
+    state
+        .store
+        .write_exam_plan(&plan(deck, 24, 3))
+        .expect("write");
+    decks::refresh(&mut state);
+    let rt = runtime_at(state, (1280.0, 800.0));
+
+    let chip = by_key(&rt, "exam-chip");
+    let row = by_key(&rt, "deck-row-Seeded");
+    assert!(
+        contains(row.rect, chip.rect),
+        "the chip sits in the deck row: {:?} in {:?}",
+        chip.rect,
+        row.rect
+    );
+    let label = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.text.as_deref() == Some("24d - 1 new/day"))
+        .expect("chip label");
+    assert!(contains(chip.rect, label.rect));
+}
+
+#[test]
+fn the_dialog_fits_a_phone_and_previews_the_plan() {
+    let (_dir, state, deck) = phone_state();
+    let mut rt = runtime_at(state, (390.0, 844.0));
+    rt.update(|state, _tx| exam::open(state, deck));
+    rt.frame(0.2);
+
+    let modal = by_key(&rt, "exam-modal");
+    assert!(modal.rect[2] <= 390.0, "modal width {}", modal.rect[2]);
+    assert!(modal.rect[3] <= 844.0, "modal height {}", modal.rect[3]);
+    assert!(modal.rect[0] >= 0.0 && modal.rect[1] >= 0.0);
+
+    let save = by_key(&rt, "exam-save");
+    assert!(
+        contains(modal.rect, save.rect),
+        "the save button stays inside the modal: {:?}",
+        save.rect
+    );
+    by_key(&rt, "exam-preview");
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|element| element.text.as_deref() == Some("Pace")),
+        "the preview lists the pace"
+    );
+}

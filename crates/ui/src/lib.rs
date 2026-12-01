@@ -14,6 +14,7 @@ mod components;
 mod deck_options;
 mod decks;
 mod filtered_deck;
+mod exam;
 mod icons;
 mod nav;
 mod persist;

@@ -6,6 +6,7 @@ mod app;
 mod browse;
 mod decks;
 mod filtered_deck;
+mod exam;
 mod review;
 mod settings;
 mod sound;

@@ -97,11 +97,17 @@ impl State {
                         },
                     ));
             } else {
-                builder =
-                    builder.item(kit::MenuItem::new("Options").on_select_tx(
+                builder = builder
+                    .item(kit::MenuItem::new("Options").on_select_tx(
                         move |s: &mut AppState, _tx: &mut Tx| {
                             s.decks_ui.menu = None;
                             crate::deck_options::open(s, menu.id);
+                        },
+                    ))
+                    .item(kit::MenuItem::new("Exam date...").on_select_tx(
+                        move |s: &mut AppState, _tx: &mut Tx| {
+                            s.decks_ui.menu = None;
+                            crate::exam::open(s, menu.id);
                         },
                     ));
             }

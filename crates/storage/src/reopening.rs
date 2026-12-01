@@ -26,6 +26,8 @@ use ranki_model::DeckStats;
 use ranki_model::DeckSteps;
 use ranki_model::DeckTotals;
 use ranki_model::FilteredDeck;
+use ranki_model::ExamPlan;
+use ranki_model::ExamStatus;
 use ranki_model::Id;
 use ranki_model::LoadBalance;
 use ranki_model::NewNote;
@@ -205,6 +207,10 @@ impl Store for ReopeningCollection {
         last_review_secs(card_id: Id) -> Result<Option<i64>, StoreError>;
         learn_ahead_secs() -> Result<i64, StoreError>;
         local_utc_offset(now_secs: i64) -> Result<i32, StoreError>;
+        exam_plans() -> Result<Vec<ExamPlan>, StoreError>;
+        exam_status(now_secs: i64) -> Result<Vec<ExamStatus>, StoreError>;
+        exam_preview(plan: &ExamPlan, now_secs: i64)
+            -> Result<ExamStatus, StoreError>;
     }
     fn cards_with_notes(
         &self,
@@ -291,6 +297,8 @@ impl Store for ReopeningCollection {
         ensure_model(kind: StockModelKind) -> Result<NoteModel, StoreError>;
         set_rollover(hour: u8) -> Result<(), StoreError>;
         write_preset(preset: &DeckPreset) -> Result<(), StoreError>;
+        write_exam_plan(plan: &ExamPlan) -> Result<(), StoreError>;
+        delete_exam_plan(deck: Id) -> Result<bool, StoreError>;
         add_note(note: &NewNote) -> Result<Vec<Id>, StoreError>;
         add_note_with_options(note: &NewNote, options: &AddNoteOptions)
             -> Result<Vec<Id>, StoreError>;

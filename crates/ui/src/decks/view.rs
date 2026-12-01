@@ -8,7 +8,7 @@ use rune::{El, GrowthSpec, PointerPress, TextEdit, Tx, col, el, row, text};
 use crate::{
     app::State as AppState,
     components::{self, ButtonTone},
-    icons,
+    exam, icons,
     theme::{self, Style},
 };
 
@@ -214,7 +214,8 @@ fn deck_row(
                 .fill(colors.surface0),
         );
     }
-    line = line.child(name_cell(style, deck_row, columns));
+    let chip = exam::chip_label(state, &deck_row.path);
+    line = line.child(name_cell(style, deck_row, columns, chip.as_deref()));
     if !columns.compact {
         line = line
             .child(count_cell(
@@ -242,7 +243,12 @@ fn deck_row(
     line.child(row_actions(state.decks_ui.menu, style, deck_row, columns))
 }
 
-fn name_cell(style: Style, deck_row: &DeckRow, columns: Columns) -> El {
+fn name_cell(
+    style: Style,
+    deck_row: &DeckRow,
+    columns: Columns,
+    chip: Option<&str>,
+) -> El {
     let colors = style.colors;
     let depth = deck_row.depth;
     let indent = if depth > 0 && !columns.compact {
@@ -324,13 +330,19 @@ fn name_cell(style: Style, deck_row: &DeckRow, columns: Columns) -> El {
             .items_center()
             .gap(theme::SPACE_GROUP)
             .min_w(0.0)
-            .w_full()
+            .grow(1.0)
             .child(label.clone().min_w(0.0))
             .child(meta())
     } else {
-        row().items_center().min_w(0.0).w_full().child(label)
+        row().items_center().min_w(0.0).grow(1.0).child(label)
     };
     if depth == 0 {
+        let meta_line = row()
+            .items_center()
+            .gap(theme::SPACE_GROUP)
+            .min_w(0.0)
+            .child(meta())
+            .children(chip.map(|label| chip_pill(label, colors)));
         name.child(components::icon_tile(
             deck_hue(&deck_row.path, colors),
             if deck_row.has_children {
@@ -345,11 +357,28 @@ fn name_cell(style: Style, deck_row: &DeckRow, columns: Columns) -> El {
                 .min_w(0.0)
                 .gap(2.0)
                 .child(label)
-                .child(meta()),
+                .child(meta_line),
         )
     } else {
         name.child(label)
+            .children(chip.map(|label| chip_pill(label, colors)))
     }
+}
+
+/// The exam chip a deck row shows.
+fn chip_pill(label: &str, colors: theme::Palette) -> El {
+    row()
+        .key("exam-chip")
+        .shrink()
+        .px(theme::SPACE_GROUP)
+        .py(3.0)
+        .radius(8.0)
+        .fill(theme::alpha(colors.mauve, 0.18))
+        .child(
+            text(label)
+                .font(theme::text_style(11.0, 600.0))
+                .color(colors.mauve),
+        )
 }
 
 fn row_fill(deck_row: &DeckRow, colors: theme::Palette) -> rune::Color {
@@ -564,7 +593,7 @@ mod tests {
             .padding(16.0)
             .gap(8.0)
             .items_center()
-            .child(name_cell(style, &deck, Columns::for_width(true)))
+            .child(name_cell(style, &deck, Columns::for_width(true), None))
             .child(el().key("actions").w(theme::ACTION_COLUMN_WIDTH).h(44.0))
     }
 

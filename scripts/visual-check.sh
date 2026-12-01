@@ -39,21 +39,37 @@ seed add-note --model Cloze --deck "$deck_id" \
 seed deck-create 'rbbk::electrical_engineering' >/dev/null
 [[ -f "$data/ranki/collection.anki2" ]]
 
+# The deck table starts below the fold on a phone, so the chip scenes scroll
+# the decks page first. Rune needs a phased wheel to move it.
+cat > "$dir/scroll-page.json" <<'WHEEL'
+[
+  {"t": 0.1, "type": "wheel", "x": 195, "y": 500, "dy": -400, "phase": "began", "wait_s": 0.1},
+  {"t": 0.2, "type": "wheel", "x": 195, "y": 500, "dy": -400, "phase": "moved", "wait_s": 0.1},
+  {"t": 0.3, "type": "wheel", "x": 195, "y": 500, "dy": -400, "phase": "ended", "wait_s": 0.5}
+]
+WHEEL
+
+# One screenshot of one scene. A fourth argument drives input first.
 snap() {
   local name="$1"
   local size="$2"
   local scene="$3"
+  local script=("${@:4}")
   env XDG_CONFIG_HOME="$config" XDG_DATA_HOME="$data" \
     XDG_CACHE_HOME="$cache" RANKI_CACHE_DIR="$cache/ranki" \
     "$bin" gui -- --snap "$dir/$name.png" --size "$size" --scale 1 \
-    --theme dark --settle --scene "$scene" >"$dir/$name.log" 2>&1
+    --theme dark --settle --scene "$scene" "${script[@]}" \
+    >"$dir/$name.log" 2>&1
 }
 
-for scene in decks browse question answer typing typing-answer add add-long add-typst add-typst-error add-occlusion statistics settings deck-options filtered-deck study-ahead caught-up import-csv help toast confirm; do
+for scene in decks browse question answer typing typing-answer add add-long add-typst add-typst-error add-occlusion statistics settings deck-options filtered-deck study-ahead caught-up import-csv exam-chip exam-dialog exam-dialog-infeasible exam-consolidate help toast confirm; do
   snap "$scene" 1280x800 "$scene"
 done
-for scene in decks browse question answer typing typing-answer add add-long add-typst add-typst-error add-occlusion statistics settings deck-options filtered-deck study-ahead caught-up import-csv toast; do
+for scene in decks browse question answer typing typing-answer add add-long add-typst add-typst-error add-occlusion statistics settings deck-options filtered-deck study-ahead caught-up import-csv exam-dialog exam-dialog-infeasible toast; do
   snap "phone-$scene" 390x844 "$scene"
+done
+for scene in exam-chip exam-consolidate; do
+  snap "phone-$scene" 390x844 "$scene" --script "$dir/scroll-page.json"
 done
 
 printf 'Screenshots:\n'

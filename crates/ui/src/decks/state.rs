@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use ranki_model::{DeckStats, Id};
+use ranki_model::{DeckStats, ExamStatus, Id};
 use rune::{PointerPress, TextEdit};
 
 use crate::app::{State as AppState, ToastKind};
@@ -70,6 +70,7 @@ pub struct State {
     pub search: TextEdit,
     pub menu: Option<MenuState>,
     pub stats: Vec<DeckStats>,
+    pub exam: Vec<ExamStatus>,
     pub forecast: Vec<usize>,
     pub totals: DeckStats,
     pub collection_start: i64,
@@ -95,6 +96,7 @@ impl Default for State {
             search: TextEdit::new(""),
             menu: None,
             stats: Vec::new(),
+            exam: Vec::new(),
             forecast: Vec::new(),
             totals: DeckStats::default(),
             collection_start: 0,
@@ -152,7 +154,9 @@ pub fn refresh(state: &mut AppState) {
             add_stats(&mut totals, *stat);
         }
     }
+    let exam = state.store.exam_status(now).unwrap_or_default();
     let ui = &mut state.decks_ui;
+    ui.exam = exam;
     ui.stats = stats;
     ui.forecast = forecast;
     ui.totals = totals;

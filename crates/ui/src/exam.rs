@@ -1,0 +1,517 @@
+//! Exam date dialog: the date, buffer and review cap for one deck.
+//!
+//! The dialog previews the plan before saving it. Nothing here writes a pace
+//! into a preset: the pace is derived from the plan every time it is read.
+
+mod view;
+
+use std::collections::HashMap;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
+
+use ranki_model::ExamPhase;
+use ranki_model::ExamPlan;
+use ranki_model::ExamStatus;
+use ranki_model::Id;
+use rune::Cx;
+use rune::El;
+use rune::ScrollSpec;
+use rune::TextEdit;
+use rune_kit::ScrollBar;
+
+use crate::app::State as AppState;
+use crate::app::ToastKind;
+use crate::components;
+use crate::decks;
+use crate::theme;
+
+/// Buffer values the segmented control offers, in days.
+const BUFFER_CHOICES: [u8; 5] = [0, 1, 3, 7, 14];
+
+/// Days a new plan starts with.
+const DEFAULT_DAYS: i64 = 30;
+
+/// Open dialog state. Closed while `deck` is `None`.
+#[derive(Default)]
+pub struct State {
+    pub deck: Option<Id>,
+    pub(super) name: String,
+    pub date: TextEdit,
+    pub buffer: u8,
+    pub review_cap: TextEdit,
+    pub(super) stored: bool,
+    pub preview: Option<Result<ExamStatus, String>>,
+    pub error: Option<String>,
+}
+
+/// Seconds since the epoch.
+#[must_use]
+pub fn now_secs() -> i64 {
+    i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+    )
+    .unwrap_or(i64::MAX)
+}
+
+/// The local calendar day number of `now_secs`.
+///
+/// An exam date is a calendar day, while the queue counts Anki days from the
+/// collection's creation, so plans are stored in this unit.
+#[must_use]
+pub fn local_day(now_secs: i64) -> i64 {
+    let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1);
+    chrono::DateTime::from_timestamp(now_secs, 0)
+        .zip(epoch)
+        .map_or(0, |(stamp, day_zero)| {
+            stamp
+                .with_timezone(&chrono::Local)
+                .date_naive()
+                .signed_duration_since(day_zero)
+                .num_days()
+        })
+}
+
+/// Formats a day number as `YYYY-MM-DD`.
+fn day_text(day: i64) -> String {
+    chrono::DateTime::from_timestamp(day.saturating_mul(86_400), 0)
+        .map_or_else(String::new, |stamp| stamp.format("%Y-%m-%d").to_string())
+}
+
+fn day_from_text(text: &str) -> Result<i64, String> {
+    let date = chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d")
+        .map_err(|_| String::from("Use a date like 2026-04-12"))?;
+    let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1)
+        .ok_or_else(|| String::from("Invalid date"))?;
+    Ok(date.signed_duration_since(epoch).num_days())
+}
+
+/// Opens the dialog for one deck, seeded from its plan or from defaults.
+pub fn open(state: &mut AppState, deck: Id) {
+    let now = now_secs();
+    let today = local_day(now);
+    let stored = state
+        .store
+        .exam_plans()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|plan| plan.deck == deck && plan.is_live(today));
+    let cap = state
+        .store
+        .deck_settings(deck)
+        .ok()
+        .flatten()
+        .map_or(200, |settings| settings.reviews_per_day);
+    let plan = stored.unwrap_or_else(|| ExamPlan {
+        deck,
+        date: today.saturating_add(DEFAULT_DAYS),
+        review_cap: cap,
+        created_at: now,
+        ..ExamPlan::default()
+    });
+    let name = state
+        .decks
+        .iter()
+        .find(|item| item.id == deck)
+        .map_or_else(|| String::from("Deck"), |item| item.name.clone());
+    let ui = &mut state.exam;
+    ui.deck = Some(deck);
+    ui.name = name;
+    ui.date = TextEdit::new(day_text(plan.date));
+    ui.buffer = plan.buffer_days;
+    ui.review_cap = TextEdit::new(plan.review_cap.to_string());
+    ui.stored = stored.is_some();
+    ui.error = None;
+    ui.preview = None;
+    refresh_preview(state);
+}
+
+pub const fn close(state: &mut AppState) {
+    state.exam.deck = None;
+}
+
+/// Recomputes the dialog's projection from the form's current values.
+pub fn refresh_preview(state: &mut AppState) {
+    let preview = preview(state);
+    state.exam.preview = Some(preview);
+}
+
+/// Builds and validates the plan the form describes.
+pub fn draft(state: &AppState) -> Result<ExamPlan, String> {
+    let deck = state
+        .exam
+        .deck
+        .ok_or_else(|| String::from("Choose a deck first"))?;
+    let review_cap = state
+        .exam
+        .review_cap
+        .text
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| String::from("Review cap must be a whole number"))?;
+    let plan = ExamPlan {
+        deck,
+        date: day_from_text(&state.exam.date.text)?,
+        buffer_days: state.exam.buffer,
+        review_cap,
+        created_at: now_secs(),
+    };
+    plan.rejection(local_day(now_secs()))
+        .map_or(Ok(plan), |rejection| Err(rejection.message().to_owned()))
+}
+
+/// Projects the form's plan, so the dialog previews before saving.
+pub fn preview(state: &AppState) -> Result<ExamStatus, String> {
+    let plan = draft(state)?;
+    state
+        .store
+        .exam_preview(&plan, now_secs())
+        .map_err(|error| error.to_string())
+}
+
+/// Stores the form's plan and refreshes the deck screen.
+pub fn save(state: &mut AppState) {
+    let plan = match draft(state) {
+        Ok(plan) => plan,
+        Err(error) => {
+            state.exam.error = Some(error);
+            return;
+        }
+    };
+    if let Err(error) = state.store.write_exam_plan(&plan) {
+        state.exam.error =
+            Some(format!("Could not save the exam date: {error}"));
+        return;
+    }
+    close(state);
+    state.reload_collection();
+    decks::refresh(state);
+    state.toast(ToastKind::Success, "Exam date saved");
+}
+
+/// Removes the deck's plan and refreshes the deck screen.
+pub fn remove(state: &mut AppState) {
+    let Some(deck) = state.exam.deck else {
+        return;
+    };
+    match state.store.delete_exam_plan(deck) {
+        Ok(_) => {
+            close(state);
+            state.reload_collection();
+            decks::refresh(state);
+            state.toast(ToastKind::Success, "Exam date removed");
+        }
+        Err(error) => {
+            state.exam.error =
+                Some(format!("Could not remove the exam date: {error}"));
+        }
+    }
+}
+
+/// The plan that governs a deck path: its own, or the closest parent's.
+fn status_for<'a>(state: &'a AppState, path: &str) -> Option<&'a ExamStatus> {
+    let ids: HashMap<&str, Id> = state
+        .decks
+        .iter()
+        .map(|deck| (deck.name.as_str(), deck.id))
+        .collect();
+    let mut names = vec![path];
+    for (index, _) in path.match_indices("::") {
+        if let Some(prefix) = path.get(..index) {
+            names.push(prefix);
+        }
+    }
+    names.into_iter().find_map(|name| {
+        let id = ids.get(name)?;
+        state
+            .decks_ui
+            .exam
+            .iter()
+            .find(|status| status.plan.deck == *id)
+    })
+}
+
+/// The chip a deck row shows, or `None` when no plan is live.
+#[must_use]
+pub fn chip_label(state: &AppState, path: &str) -> Option<String> {
+    let status = status_for(state, path)?;
+    let projection = &status.projection;
+    let days = projection.days_left;
+    Some(match status.phase {
+        ExamPhase::Learn { .. } => {
+            if projection.behind {
+                format!("{days}d - behind plan")
+            } else if projection.applied == 0 {
+                format!("{days}d - no new cards")
+            } else {
+                format!("{days}d - {} new/day", projection.applied)
+            }
+        }
+        ExamPhase::Consolidate { .. } => format!("{days}d - no new cards"),
+        ExamPhase::ExamDay => String::from("Exam today"),
+        ExamPhase::Aftermath { .. } => String::from("Exam done"),
+        ExamPhase::Done => return None,
+    })
+}
+
+/// What a filtered deck needs to study everything due by an exam day.
+#[expect(
+    dead_code,
+    reason = "the cram deck waits on the filtered deck API and prop: search"
+)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a filtered deck stores these two flags independently"
+)]
+pub struct CramRequest {
+    pub search: String,
+    pub reschedule: bool,
+    pub preview_delays: bool,
+}
+
+/// The cram deck a plan asks for: everything due by the exam.
+///
+/// This is an ordinary filtered deck, not a tag or a saved search. `today` is
+/// a local day number, because `prop:due` counts days from today. The filtered
+/// deck API is not on this branch yet, so nothing creates it here.
+#[expect(
+    dead_code,
+    reason = "the cram deck waits on the filtered deck API and prop: search"
+)]
+#[must_use]
+pub fn cram_request(plan: &ExamPlan, today: i64) -> CramRequest {
+    CramRequest {
+        search: format!("prop:due<={}", plan.date.saturating_sub(today)),
+        reschedule: false,
+        preview_delays: true,
+    }
+}
+
+/// The dialog, mounted above the shell, or `None` while closed.
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "the module contract receives the view context"
+)]
+pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
+    let _deck = state.exam.deck?;
+    let colors = state.colors();
+    let style = theme::Style::new(colors, state.theme());
+    let kit = state.kit();
+    let width = (state.width - 32.0).clamp(0.0, 480.0);
+    let viewport = cx.layout("root").map_or(state.height, |rect| rect[3]);
+    let mobile = theme::is_mobile_width(state.width);
+    let reserved = if mobile {
+        theme::MOBILE_NAV_HEIGHT
+    } else {
+        0.0
+    };
+    let height = (viewport - 32.0 - reserved).clamp(0.0, 560.0);
+    let title = format!("Exam date: {}", state.exam.name);
+    let preview = state.exam.preview.as_ref();
+    let error = preview
+        .and_then(|result| result.as_ref().err())
+        .or(state.exam.error.as_ref());
+    let mut panel = rune::col()
+        .key("exam-modal")
+        .role("dialog")
+        .label(title.clone())
+        .w(width)
+        .h(height)
+        .min_w(0.0)
+        .gap(theme::SPACE_GROUP)
+        .padding(theme::SPACE_SECTION)
+        .radius(24.0)
+        .fill(colors.mantle)
+        .border(1.0, colors.surface0)
+        .on_key_preview(view::key_preview)
+        .modal(true, close)
+        .child(
+            rune::text(title)
+                .font(theme::text_style(20.0, 700.0))
+                .color(colors.text),
+        )
+        .child(ScrollBar::scroll_bar(
+            rune::col()
+                .key("exam-scroll")
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .min_w(0.0)
+                .scroll(ScrollSpec::default())
+                .child(view::body(
+                    &state.exam,
+                    &kit,
+                    colors,
+                    preview.and_then(|result| result.as_ref().ok()),
+                )),
+            &kit,
+        ));
+    if let Some(message) = error {
+        panel = panel.child(
+            rune::text(message.clone())
+                .font(theme::text_style(13.0, 400.0))
+                .color(colors.red),
+        );
+    }
+    if mobile {
+        panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
+    }
+    panel = panel.child(view::footer(style, width < 420.0, state.exam.stored));
+
+    let backdrop = components::modal_scrim("exam-backdrop", colors);
+    Some(components::modal_layer("exam-layer", backdrop, panel))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chip_label;
+    use super::draft;
+    use super::local_day;
+    use super::now_secs;
+    use super::save;
+    use crate::app::Launch;
+    use crate::app::State;
+    use crate::decks;
+    use ranki_model::ExamPlan;
+    use ranki_model::NewNote;
+    use ranki_model::StockModelKind;
+    use ranki_model::Store;
+    use std::sync::Arc;
+    use std::sync::Mutex;
+
+    fn seeded() -> (tempfile::TempDir, State, i64) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("collection.anki2");
+        let mut store =
+            ranki_storage::Collection::create(&path).expect("create");
+        let model = store.ensure_model(StockModelKind::Basic).expect("model");
+        let deck = store.create_deck("Midterms").expect("deck");
+        for index in 0..3 {
+            let note = NewNote {
+                model_id: model.id,
+                deck_id: deck.id,
+                fields: vec![
+                    format!("Question {index}?"),
+                    format!("Answer {index}!"),
+                ],
+                tags: Vec::new(),
+            };
+            store.add_note(&note).expect("note");
+        }
+        let state = State::launch(Launch {
+            store: Box::new(store),
+            options: crate::Options::default(),
+            save_settings: Arc::new(|_| Ok(())),
+            sync_at_startup: false,
+            startup_sync_result: Arc::new(Mutex::new(None)),
+        });
+        (dir, state, deck.id)
+    }
+
+    fn plan(deck: i64, days: i64, buffer: u8) -> ExamPlan {
+        ExamPlan {
+            deck,
+            date: local_day(now_secs()).saturating_add(days),
+            buffer_days: buffer,
+            review_cap: 200,
+            created_at: now_secs(),
+        }
+    }
+
+    #[test]
+    fn a_day_number_round_trips_a_calendar_date() {
+        let text =
+            super::day_text(super::day_from_text("2026-04-12").expect("day"));
+        assert_eq!(text, "2026-04-12");
+        assert!(super::day_from_text("12.04.2026").is_err());
+    }
+
+    #[test]
+    fn opening_seeds_defaults_and_a_stored_plan() {
+        let (_dir, mut state, deck) = seeded();
+        super::open(&mut state, deck);
+        let today = local_day(now_secs());
+        assert_eq!(state.exam.deck, Some(deck));
+        assert_eq!(state.exam.buffer, 3);
+        assert_eq!(
+            super::day_from_text(&state.exam.date.text).expect("date"),
+            today + 30
+        );
+        assert!(!state.exam.stored);
+
+        state
+            .store
+            .write_exam_plan(&plan(deck, 12, 7))
+            .expect("write");
+        super::open(&mut state, deck);
+        assert_eq!(state.exam.buffer, 7);
+        assert_eq!(state.exam.review_cap.text, "200");
+        assert!(state.exam.stored);
+        assert_eq!(
+            super::day_from_text(&state.exam.date.text).expect("date"),
+            today + 12
+        );
+        assert!(state.exam.preview.as_ref().is_some_and(Result::is_ok));
+    }
+
+    #[test]
+    fn saving_stores_the_form_plan() {
+        let (_dir, mut state, deck) = seeded();
+        super::open(&mut state, deck);
+        state.exam.date =
+            rune::TextEdit::new(super::day_text(local_day(now_secs()) + 40));
+        state.exam.buffer = 7;
+        state.exam.review_cap = rune::TextEdit::new("25");
+        assert_eq!(draft(&state).expect("draft").buffer_days, 7);
+        save(&mut state);
+        assert_eq!(state.exam.deck, None);
+        let stored = state.store.exam_plans().expect("plans");
+        assert_eq!(stored.first().map(|plan| plan.review_cap), Some(25));
+    }
+
+    #[test]
+    fn saving_reports_a_past_date() {
+        let (_dir, mut state, deck) = seeded();
+        super::open(&mut state, deck);
+        state.exam.date =
+            rune::TextEdit::new(super::day_text(local_day(now_secs()) - 1));
+        save(&mut state);
+        assert_eq!(state.exam.deck, Some(deck), "the dialog stays open");
+        assert!(
+            state
+                .exam
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("future"))
+        );
+        assert_eq!(state.store.exam_plans().expect("plans").len(), 0);
+    }
+
+    #[test]
+    fn the_chip_reads_the_pace_and_consolidation() {
+        let (_dir, mut state, deck) = seeded();
+        state
+            .store
+            .write_exam_plan(&plan(deck, 24, 3))
+            .expect("write");
+        decks::refresh(&mut state);
+        assert_eq!(
+            chip_label(&state, "Midterms").as_deref(),
+            Some("24d - 1 new/day")
+        );
+        assert_eq!(chip_label(&state, "Other"), None);
+
+        state
+            .store
+            .write_exam_plan(&plan(deck, 2, 3))
+            .expect("write");
+        decks::refresh(&mut state);
+        assert_eq!(
+            chip_label(&state, "Midterms").as_deref(),
+            Some("2d - no new cards")
+        );
+    }
+}

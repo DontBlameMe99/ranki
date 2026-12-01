@@ -6,11 +6,13 @@ use ranki_model::{
 };
 use rune::TextEdit;
 
-use super::{Confirmation, PendingScene, State, ToastKind, View};
+use super::{
+    Confirmation, PendingScene, State, ToastKind, View, note_collection_change,
+};
 use crate::{
     ThemeChoice, add_card, browse,
     card_view::{self, Side},
-    deck_options, decks, filtered_deck,
+    deck_options, decks, exam, filtered_deck,
     review::Phase,
     statistics, study_ahead, sync,
 };
@@ -39,6 +41,10 @@ pub const SCENES: &[Scene] = &[
     ("study-ahead", scene_study_ahead),
     ("caught-up", scene_caught_up),
     ("import-csv", scene_import_csv),
+    ("exam-chip", scene_exam_chip),
+    ("exam-dialog", scene_exam_dialog),
+    ("exam-dialog-infeasible", scene_exam_dialog_infeasible),
+    ("exam-consolidate", scene_exam_consolidate),
     ("toast", scene_toast),
     ("confirm", scene_confirm),
 ];
@@ -312,6 +318,87 @@ fn scene_study_ahead(state: &mut State) {
 fn scene_import_csv(state: &mut State) {
     scene_decks(state);
     decks::seed_csv_import(state);
+}
+
+/// The deck the exam scenes plan for: the seeded parent when it exists.
+fn exam_deck(state: &State) -> Option<ranki_model::Id> {
+    state
+        .decks
+        .iter()
+        .find(|deck| deck.name == "rbbk")
+        .or_else(|| state.decks.iter().find(|deck| deck.name != "Default"))
+        .or_else(|| state.decks.first())
+        .map(|deck| deck.id)
+}
+
+fn expand_all(state: &mut State) {
+    let prefixes: Vec<String> = state
+        .decks
+        .iter()
+        .flat_map(|deck| {
+            deck.name.match_indices("::").filter_map(|(index, _)| {
+                deck.name.get(..index).map(str::to_owned)
+            })
+        })
+        .collect();
+    for prefix in prefixes {
+        let _ = state.expanded.insert(prefix);
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a scene seeds one plan: its deck, date, buffer and cap"
+)]
+fn plan_exam(
+    state: &mut State,
+    days: i64,
+    buffer: u8,
+    cap: u32,
+) -> Option<ranki_model::Id> {
+    let deck = exam_deck(state)?;
+    let today = exam::local_day(exam::now_secs());
+    let plan = ranki_model::ExamPlan {
+        deck,
+        date: today.saturating_add(days),
+        buffer_days: buffer,
+        review_cap: cap,
+        created_at: exam::now_secs(),
+    };
+    let _ = state.store.write_exam_plan(&plan);
+    note_collection_change(state);
+    Some(deck)
+}
+
+fn scene_exam_chip(state: &mut State) {
+    state.view = View::Decks;
+    let _ = plan_exam(state, 24, 3, 200);
+    expand_all(state);
+    decks::refresh(state);
+}
+
+fn scene_exam_dialog(state: &mut State) {
+    scene_exam_chip(state);
+    if let Some(deck) = exam_deck(state) {
+        exam::open(state, deck);
+    }
+}
+
+fn scene_exam_dialog_infeasible(state: &mut State) {
+    state.view = View::Decks;
+    let _ = plan_exam(state, 1, 0, 1);
+    expand_all(state);
+    decks::refresh(state);
+    if let Some(deck) = exam_deck(state) {
+        exam::open(state, deck);
+    }
+}
+
+fn scene_exam_consolidate(state: &mut State) {
+    state.view = View::Decks;
+    let _ = plan_exam(state, 2, 3, 200);
+    expand_all(state);
+    decks::refresh(state);
 }
 
 fn scene_toast(state: &mut State) {

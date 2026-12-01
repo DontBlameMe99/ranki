@@ -45,6 +45,7 @@ pub fn capture(state: &State) -> UiState {
         import_running: _,
         deck_options: _,
         study_ahead: _,
+        exam: _,
         decks_ui,
         browse,
         review,

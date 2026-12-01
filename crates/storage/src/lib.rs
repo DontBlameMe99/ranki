@@ -28,6 +28,7 @@ mod conn;
 mod decks;
 mod entities;
 mod filtered;
+mod exam;
 mod ids;
 mod load_balance;
 mod notes;

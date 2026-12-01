@@ -46,6 +46,7 @@ use crate::decks::reset_original_decks;
 use crate::decks::sql_params;
 use crate::decks::stats_from_counts;
 use crate::decks::validate_deck_name;
+use crate::exam;
 use crate::ids::fresh_id;
 use crate::ids::fresh_model_id;
 use crate::ids::insert_model_tables;
@@ -81,6 +82,8 @@ use ranki_model::DeckStats;
 use ranki_model::DeckSteps;
 use ranki_model::DeckTotals;
 use ranki_model::FilteredDeck;
+use ranki_model::ExamPlan;
+use ranki_model::ExamStatus;
 use ranki_model::Id;
 use ranki_model::LoadBalance;
 use ranki_model::NewNote;
@@ -184,6 +187,33 @@ impl Store for Collection {
     )]
     fn write_preset(&mut self, preset: &DeckPreset) -> Result<(), StoreError> {
         (&*self).write_preset(preset)
+    }
+
+    fn exam_plans(&self) -> Result<Vec<ExamPlan>, StoreError> {
+        exam::read_exam_plans(&self.conn)
+    }
+
+    fn write_exam_plan(&mut self, plan: &ExamPlan) -> Result<(), StoreError> {
+        exam::write_exam_plan(self, plan)
+    }
+
+    fn delete_exam_plan(&mut self, deck: Id) -> Result<bool, StoreError> {
+        exam::delete_exam_plan(self, deck)
+    }
+
+    fn exam_status(
+        &self,
+        now_secs: i64,
+    ) -> Result<Vec<ExamStatus>, StoreError> {
+        exam::exam_status(self, now_secs)
+    }
+
+    fn exam_preview(
+        &self,
+        plan: &ExamPlan,
+        now_secs: i64,
+    ) -> Result<ExamStatus, StoreError> {
+        exam::exam_preview(self, plan, now_secs)
     }
 
     fn create_deck(&mut self, name: &str) -> Result<Deck, StoreError> {
@@ -344,6 +374,7 @@ impl Store for Collection {
             decks: subtree,
         };
         write_graves(&transaction, &stamp, &graves)?;
+        exam::drop_plans(&transaction, &graves.decks)?;
         transaction.commit().map_err(backend)
     }
 
@@ -473,7 +504,14 @@ impl Store for Collection {
         }
         let timing = self.timing(now_secs)?;
         let real_today = self.timing(anki::now_secs()?)?.days_elapsed;
-        let (decks, presets) = self.queue_options()?;
+        let (mut decks, presets) = self.queue_options()?;
+        let plans = exam::read_exam_plans(&self.conn)?;
+        if !plans.is_empty() {
+            let today = anki::local_day(now_secs)?;
+            let stats: HashMap<Id, DeckStats> =
+                self.deck_stats(now_secs)?.into_iter().collect();
+            exam::apply_plan_limits(&mut decks, &plans, &stats, today);
+        }
         queue::gather_due_cards(
             &self.conn, deck_id, limit, now_secs, timing, real_today, &decks,
             &presets,

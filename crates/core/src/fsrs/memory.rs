@@ -4,11 +4,14 @@
 use fsrs::ItemState;
 use fsrs::MemoryState;
 use fsrs::NextStates;
+use fsrs::current_retrievability;
 use ranki_model::Card;
+use ranki_model::Rating;
 use ranki_model::Timing;
 use serde_json::Map;
 use serde_json::Value;
 
+use crate::shared::as_f32_u32;
 use crate::shared::f32_from_f64;
 use crate::shared::positive_factor;
 use crate::shared::stored_last_review_secs;
@@ -18,6 +21,7 @@ use super::interval::raw_interval_days_for_stability;
 use super::params::D_MAX;
 use super::params::D_MIN;
 use super::params::DEFAULT_DECAY;
+use super::params::DEFAULT_DESIRED_RETENTION;
 use super::params::FsrsParams;
 use super::params::S_MAX;
 use super::params::S_MIN;
@@ -88,6 +92,53 @@ pub(super) fn next_states(
             }
         });
     [states.again, states.hard, states.good, states.easy]
+}
+
+/// The memory state one rating produces, out of a model pass.
+fn state_for([again, hard, good, easy]: [ItemState; 4], rating: Rating) -> MemoryState {
+    match rating {
+        Rating::Again => again.memory,
+        Rating::Hard => hard.memory,
+        Rating::Good => good.memory,
+        Rating::Easy => easy.memory,
+    }
+}
+
+/// Memory of a new card answered with `rating` on its first review.
+pub(super) fn initial_memory(params: &FsrsParams, rating: Rating) -> MemoryState {
+    state_for(
+        next_states(params, None, DEFAULT_DESIRED_RETENTION, 0),
+        rating,
+    )
+}
+
+/// Memory after a review `days` after the last one.
+pub(super) fn update_memory(
+    params: &FsrsParams,
+    current: MemoryState,
+    days: u32,
+    rating: Rating,
+) -> MemoryState {
+    state_for(
+        next_states(params, Some(current), DEFAULT_DESIRED_RETENTION, days),
+        rating,
+    )
+}
+
+/// Probability a card with `stability` is still remembered `days` later.
+///
+/// The curve depends on stability and decay only, so the difficulty passed to
+/// the crate's formula is a placeholder.
+pub(super) fn retention(params: &FsrsParams, stability: f32, days: u32) -> f32 {
+    if !stability.is_finite() || stability <= 0.0 {
+        return 1.0;
+    }
+    let state = MemoryState {
+        stability,
+        difficulty: D_MIN,
+    };
+    let decay = positive_factor(params.decay(), DEFAULT_DECAY);
+    current_retrievability(state, as_f32_u32(days), decay)
 }
 
 const fn finite_f32(value: f64) -> Option<f32> {
