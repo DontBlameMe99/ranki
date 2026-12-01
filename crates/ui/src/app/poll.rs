@@ -51,7 +51,6 @@ fn poll_pending_scene(state: &mut State, tx: &mut Tx) -> bool {
                 review::reveal(state, tx);
             }
         }
-        PendingScene::Statistics => statistics::refresh_now(state),
     }
     true
 }

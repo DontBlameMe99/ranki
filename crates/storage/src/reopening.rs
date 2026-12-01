@@ -204,6 +204,7 @@ impl Store for ReopeningCollection {
         review_count_since(cutoff_ms: i64) -> Result<u32, StoreError>;
         last_review_secs(card_id: Id) -> Result<Option<i64>, StoreError>;
         learn_ahead_secs() -> Result<i64, StoreError>;
+        local_utc_offset(now_secs: i64) -> Result<i32, StoreError>;
     }
     fn cards_with_notes(
         &self,

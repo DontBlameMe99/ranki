@@ -12,7 +12,7 @@ use rune::Tx;
 use crate::app::{State as AppState, UiAction};
 
 use super::Statistics;
-use super::aggregate::{DAYS, build_statistics_timed};
+use super::aggregate::{FORECAST_DAYS, build_statistics_timed};
 
 /// Wake interval while a background read is in flight.
 const POLL_SECONDS: f64 = 0.05;
@@ -62,12 +62,13 @@ const fn cache_fresh(state: &AppState, timing: &Timing) -> bool {
 fn read_snapshot(store: &dyn Store, timing: &Timing, now: i64) -> BuildResult {
     let modified = store.collection_modified().map_err(|e| e.to_string())?;
     let history = store.review_history().map_err(|e| e.to_string())?;
-    let stats = build_statistics_timed(&history, timing);
+    let offset = store.local_utc_offset(now).unwrap_or_default();
+    let stats = build_statistics_timed(&history, timing, offset);
     Ok(Snapshot {
         modified,
         next_day_at: timing.next_day_at,
         stats,
-        forecast: store.due_forecast(DAYS, now).unwrap_or_default(),
+        forecast: store.due_forecast(FORECAST_DAYS, now).unwrap_or_default(),
         totals: store.stats(None, now).unwrap_or_default(),
         collection_start: store.collection_created().unwrap_or(0),
     })
@@ -115,8 +116,10 @@ pub fn refresh(state: &mut AppState, tx: &mut Tx) {
         .store
         .collection_created()
         .unwrap_or(state.statistics.collection_start);
-    state.statistics.forecast =
-        state.store.due_forecast(DAYS, now).unwrap_or_default();
+    state.statistics.forecast = state
+        .store
+        .due_forecast(FORECAST_DAYS, now)
+        .unwrap_or_default();
     state.statistics.totals = state.store.stats(None, now).unwrap_or_default();
 
     let slot = Arc::clone(&state.statistics.result);
@@ -180,15 +183,22 @@ pub fn poll_with_tx(state: &mut AppState, tx: &mut Tx) -> bool {
     changed
 }
 
+/// Routes a statistics action.
 #[expect(
     clippy::needless_pass_by_value,
-    reason = "module handle takes the app action by value"
+    reason = "module contract takes the shared action enum"
 )]
 pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
-    if action == UiAction::RetryStatistics {
-        state.statistics.error = None;
-        refresh(state, tx);
+    if let UiAction::SetStatsRange(range) = action {
+        state.statistics.range = range;
+        return;
     }
+    if let UiAction::SetStatsHorizon(horizon) = action {
+        state.statistics.horizon = horizon;
+        return;
+    }
+    state.statistics.error = None;
+    refresh(state, tx);
 }
 
 #[cfg(test)]

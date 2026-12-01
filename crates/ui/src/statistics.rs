@@ -1,26 +1,38 @@
-//! Statistics screen: review activity, forecast, and card counts.
+//! Statistics screen: activity, trends, retention, answers, intervals, time,
+//! forecast, and card counts.
 
 mod aggregate;
+mod answers;
+mod chart;
 mod forecast;
 mod heatmap;
+mod intervals;
 mod refresh;
+mod retention;
+mod scene;
 mod summary;
+mod time;
+mod trends;
 
 use std::str::from_utf8;
 
 use ranki_model::DeckStats;
-use rune::{Cx, El, ScrollSpec, col, el, row, text};
+use rune::{Anim, Color, Cursor, Cx, El, ScrollSpec, col, el, row, text};
 
 use crate::{
-    app::State as AppState,
+    app::{State as AppState, UiAction, dispatch},
     components,
     theme::{self, Palette, SPACE_GROUP, SPACE_SECTION},
 };
 
+use self::forecast::DEFAULT_HORIZON;
 use self::refresh::PendingResult;
 
-pub use self::aggregate::Statistics;
-pub use self::refresh::{handle, poll_with_tx, refresh, refresh_now};
+pub use self::aggregate::{Range, Statistics, trend};
+#[cfg(test)]
+pub use self::aggregate::{Slice, StateAnswers, Tally};
+pub use self::refresh::{handle, poll_with_tx, refresh};
+pub use self::scene::seed_scene;
 
 /// Side padding inside a statistics card.
 const CARD_PADDING_X: f32 = 29.0;
@@ -28,7 +40,6 @@ const CARD_PADDING_X: f32 = 29.0;
 const CARD_PADDING_Y: f32 = 25.0;
 
 /// Cached statistics for the screen.
-#[derive(Default)]
 pub struct State {
     /// Collection stamp the cached statistics were built from.
     pub built_at: i64,
@@ -41,6 +52,10 @@ pub struct State {
     pub totals: DeckStats,
     pub error: Option<String>,
     pub hover: Option<i64>,
+    /// Window the trend charts cover.
+    pub range: Range,
+    /// Days of dues the forecast card draws.
+    pub horizon: usize,
     /// Generation of the newest refresh, used to drop late background reads.
     pub generation: u64,
     /// Whether a background snapshot is still in flight.
@@ -49,6 +64,27 @@ pub struct State {
     /// 0 means it still owes an alignment for the next measured width.
     pub heatmap_aligned_width: f32,
     result: PendingResult,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            built_at: 0,
+            next_day_at: 0,
+            collection_start: 0,
+            stats: Statistics::default(),
+            forecast: Vec::new(),
+            totals: DeckStats::default(),
+            error: None,
+            hover: None,
+            range: Range::Month,
+            horizon: DEFAULT_HORIZON,
+            generation: 0,
+            pending: false,
+            heatmap_aligned_width: 0.0,
+            result: PendingResult::default(),
+        }
+    }
 }
 
 impl State {
@@ -61,6 +97,8 @@ impl State {
 
     pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
         let colors = state.colors();
+        let window = trend(&self.stats.days, self.range, self.collection_start);
+        let slice = self.stats.slice(self.range);
         let compact = theme::compact_content(state.width);
         let (page_x, page_top, page_bottom) = theme::page_padding(compact);
         let nav_width =
@@ -80,8 +118,13 @@ impl State {
             .px(page_x)
             .pt(page_top)
             .pb(page_bottom)
-            .child(header(colors))
+            .child(header(state, self.range))
             .child(self.activity(state, content_width))
+            .child(self.trends(state, &window, content_width))
+            .child(self.retention(state, slice))
+            .child(Self::answers(state, &window, slice))
+            .child(Self::intervals(state, slice, content_width))
+            .child(Self::time_of_day(state, &window, slice))
             .child(self.forecast(state, content_width))
             .child(self.card_counts(colors))
     }
@@ -96,6 +139,14 @@ fn grouped(value: usize) -> String {
         out.insert_str(0, from_utf8(chunk).unwrap_or(""));
     }
     out
+}
+
+fn days_copy(days: usize) -> String {
+    if days == 1 {
+        String::from("1 day")
+    } else {
+        format!("{days} days")
+    }
 }
 
 fn duration_label(millis: u64) -> String {
@@ -125,10 +176,73 @@ fn strong(value: impl Into<String>, size: f32, ink: rune::Color) -> El {
     text(value).font(theme::text_style(size, 700.0)).color(ink)
 }
 
-fn header(colors: Palette) -> El {
-    col()
+fn header(state: &AppState, range: Range) -> El {
+    let colors = state.colors();
+    row()
         .key("stats-page-title")
+        .w_full()
+        .gap(16.0)
+        .flex_wrap()
+        .justify_between()
+        .items_center()
         .child(components::page_title("Statistics", colors.text))
+        .child(range_picker(colors, range))
+}
+
+/// The window every time-scoped card reads.
+fn range_picker(colors: Palette, selected: Range) -> El {
+    let mut pills = row()
+        .gap(2.0)
+        .padding(3.0)
+        .radius(12.0)
+        .fill(colors.mantle)
+        .border(1.0, colors.surface0)
+        .border_layout();
+    for range in Range::ALL {
+        let picked = selected == range;
+        pills = pills.child(
+            row()
+                .key(format!("stats-range-{}", range.slug()))
+                .role("button")
+                .checked(picked)
+                .focusable(true)
+                .label(range.label())
+                .h(30.0)
+                .px(14.0)
+                .radius(9.0)
+                .items_center()
+                .justify_center()
+                .cursor(Cursor::Pointer)
+                .hover_group_pointer()
+                .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                .fill(if picked {
+                    colors.mauve
+                } else {
+                    Color::TRANSPARENT
+                })
+                .focus_ring(2.0, 2.0, colors.mauve)
+                .on_press_tx(move |app: &mut AppState, tx: &mut rune::Tx| {
+                    dispatch(app, UiAction::SetStatsRange(range), tx);
+                })
+                .child(
+                    text(range.label())
+                        .font(theme::text_style(
+                            13.0,
+                            if picked { 600.0 } else { 500.0 },
+                        ))
+                        .color(if picked {
+                            colors.crust
+                        } else {
+                            colors.subtext
+                        }),
+                ),
+        );
+    }
+    el().key("stats-range")
+        .role("group")
+        .label("Range")
+        .focus_group()
+        .child(pills)
 }
 
 #[expect(
@@ -148,7 +262,8 @@ fn card(
             .color(colors.text),
     );
     if let Some(subtitle_text) = subtitle {
-        heading = heading.child(label(subtitle_text, 14.0, colors.subtext));
+        heading =
+            heading.child(label(subtitle_text, 14.0, colors.subtext).wrap());
     }
     let mut header = row()
         .w_full()
@@ -178,4 +293,16 @@ fn dot_label(hue: rune::Color, name: &str, ink: rune::Color) -> El {
         .gap(SPACE_GROUP)
         .child(el().w(8.0).h(8.0).radius(4.0).fill(hue))
         .child(label(name, 14.0, ink))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::days_copy;
+
+    #[test]
+    fn one_day_reads_as_a_day() {
+        assert_eq!(days_copy(1), "1 day");
+        assert_eq!(days_copy(0), "0 days");
+        assert_eq!(days_copy(30), "30 days");
+    }
 }

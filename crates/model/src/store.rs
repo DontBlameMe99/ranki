@@ -873,4 +873,14 @@ pub trait Store {
     fn timing(&self, now_secs: i64) -> Result<Timing, StoreError> {
         Ok(Timing::v1(now_secs, self.collection_created()?))
     }
+
+    /// Returns the collection's local offset from UTC at `now_secs`, in
+    /// seconds west of UTC, so review times can be shown on the clock the
+    /// reader used.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the local offset cannot be read.
+    fn local_utc_offset(&self, _now_secs: i64) -> Result<i32, StoreError> {
+        Ok(0)
+    }
 }

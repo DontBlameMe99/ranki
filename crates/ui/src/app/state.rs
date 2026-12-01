@@ -142,7 +142,6 @@ pub struct State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PendingScene {
     Review { reveal: bool },
-    Statistics,
 }
 impl State {
     /// The state `AppSpec` names. [`crate::run`] replaces it with
