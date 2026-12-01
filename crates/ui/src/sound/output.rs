@@ -173,7 +173,13 @@ fn open() -> Option<AudioOutput> {
     let spec = AudioOutputSpec::new(SampleFormat::F32, SAMPLE_RATE, CHANNELS)
         .app_name("Ranki")
         .stream_name("Card sounds");
-    AudioOutput::open(spec).ok()
+    AudioOutput::open(spec).map_or_else(
+        |error| {
+            eprintln!("ranki: cannot open the audio output: {error}");
+            None
+        },
+        Some,
+    )
 }
 
 /// Decodes a sound file to the device's rate and channel count.

@@ -1,10 +1,13 @@
 //! Card sounds: the question plays as the card appears, the answer plays when
 //! it shows, and the row replays them.
 
-use super::{Fixture, click_key, no_save, press, runtime, start_review};
+use super::{
+    Fixture, click_key, expand_browse_decks, no_save, press, runtime,
+    start_review, text,
+};
 use crate::{
     Options,
-    app::{Launch, State},
+    app::{Launch, State, UiAction, View, dispatch},
     sound,
 };
 use ranki_model::{NewNote, StockModelKind, Store};
@@ -116,6 +119,41 @@ fn clicking_a_sound_row_replays_it() -> Result<(), String> {
         heard(&played),
         ["question.mp3", "question.mp3"],
         "the row plays the file it names"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_sound_row_plays_from_the_add_preview() -> Result<(), String> {
+    let (mut f, played) = sound_fixture()?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(super::STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "[sound:question.mp3]");
+    let before = heard(&played).len();
+
+    click_key(&mut f.rt, "sound-question.mp3")?;
+    assert_eq!(
+        heard(&played).len(),
+        before.saturating_add(1),
+        "the preview row plays the sound the draft names"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_sound_row_plays_from_the_browse_detail() -> Result<(), String> {
+    let (mut f, played) = sound_fixture()?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(super::STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let before = heard(&played).len();
+
+    click_key(&mut f.rt, "sound-question.mp3")?;
+    assert_eq!(
+        heard(&played).len(),
+        before.saturating_add(1),
+        "the detail row plays the sound the field names"
     );
     Ok(())
 }
