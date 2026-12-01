@@ -93,7 +93,8 @@ pub struct State {
     pub system_reduced_motion: Cell<bool>,
     /// The window's width in points, reported by the root's layout callback.
     pub width: f32,
-    /// The window's height in points, reported by the root's layout callback.
+    /// The height in points left below the system status bar, reported by the
+    /// root's layout callback.
     pub height: f32,
     /// Seconds since the process started, advanced by [`poll`].
     pub clock: f64,
