@@ -42,8 +42,6 @@ impl super::State {
             .key(format!("browse-detail{detail_key}"))
             .w(if wide { PREVIEW_WIDTH } else { 0.0 })
             .min_w(0.0)
-            .gap(PREVIEW_GAP)
-            .padding(theme::PANEL_PADDING)
             .radius(PANEL_RADIUS)
             .fill(colors.base)
             .border(1.0, colors.surface0);
@@ -60,15 +58,26 @@ impl super::State {
         } else {
             detail = detail.w_full().min_h(MOBILE_PREVIEW_MIN_HEIGHT);
         }
+        // The inset sits on the content, not the viewport: a scroll viewport
+        // sizes its scrollable height to its last child, so its own bottom
+        // padding would never show at the end of the scroll.
+        let mut content = col()
+            .key("browse-preview-content")
+            .w_full()
+            .min_w(0.0)
+            .gap(PREVIEW_GAP)
+            .padding(theme::PANEL_PADDING);
         let Some(id) = self.selected.primary() else {
             return detail
+                .child(content)
                 .scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit));
         };
         let Some(card) = self.rows.get(&id) else {
             return detail
+                .child(content)
                 .scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit));
         };
-        detail.push_child(
+        content.push_child(
             text("Card preview")
                 .key("browse-preview-title")
                 .font(theme::text_style(18.0, 600.0))
@@ -79,7 +88,7 @@ impl super::State {
             .iter()
             .find(|hit| hit.card_id == id)
             .map_or(card.deck.as_str(), |hit| hit.deck_path.as_str());
-        detail.push_child(fact(
+        content.push_child(fact(
             "Deck",
             text(path.replace("::", " › "))
                 .key("browse-preview-deck")
@@ -90,7 +99,7 @@ impl super::State {
                 .truncate(),
             colors,
         ));
-        detail.push_child(
+        content.push_child(
             row()
                 .w_full()
                 .gap(PREVIEW_KV_GAP)
@@ -120,7 +129,7 @@ impl super::State {
                 ),
         );
         if !card.tags.is_empty() {
-            detail.push_child(fact(
+            content.push_child(fact(
                 "Tags",
                 tag_row(&card.tags, colors),
                 colors,
@@ -145,7 +154,7 @@ impl super::State {
             })
             .filter(|rendered| rendered.occlusion.is_some());
         for (index, label, value) in fields_to_draw(labels, &card.note.fields) {
-            detail = detail.child(field_preview(
+            content = content.child(field_preview(
                 state,
                 index,
                 label,
@@ -155,7 +164,9 @@ impl super::State {
                 occlusion.as_ref(),
             ));
         }
-        detail.scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit))
+        detail
+            .child(content)
+            .scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit))
     }
 }
 

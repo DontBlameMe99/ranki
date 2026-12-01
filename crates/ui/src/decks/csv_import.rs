@@ -301,6 +301,9 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
     let mut content = col()
         .w_full()
         .gap(SPACE_BLOCK)
+        // A scroll viewport sizes its scrollable height to its last child, so
+        // the space above the buttons sits on the content it scrolls.
+        .pb(SPACE_BLOCK)
         .child(
             text(format!(
                 "{}: {} rows, {} separated",

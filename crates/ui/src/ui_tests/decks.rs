@@ -919,3 +919,44 @@ fn the_first_frame_shows_the_deck_rows() -> Result<(), String> {
     assert!(!empty_panel, "the first frame painted the empty deck panel");
     Ok(())
 }
+
+#[test]
+fn the_deck_table_keeps_the_page_bottom_at_the_end_of_the_scroll()
+-> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    for index in 0..40 {
+        let _ =
+            f.rt.state
+                .store
+                .create_deck(&format!("Aaa {index:02}"))
+                .map_err(|error| error.to_string())?;
+    }
+    f.rt.update(|state, _| {
+        state.reload_collection();
+        decks::refresh(state);
+    });
+    f.rt.frame(STEP);
+    // Rows mount and measure as the table scrolls, so the viewport's end moves
+    // under the scroll until it settles.
+    let mut bottom = 0.0;
+    for _ in 0..4 {
+        f.rt.update(|_, tx| tx.scroll_to_bottom_instant("decks-scroll"));
+        f.rt.frame(STEP);
+        let table = by_key(&f.rt, "decks-table");
+        let reached = table.rect[1] + table.rect[3];
+        let settled = (reached - bottom).abs() < 0.5;
+        bottom = reached;
+        if settled {
+            break;
+        }
+    }
+
+    let (_, _, page_bottom) =
+        theme::page_padding(theme::compact_content(f.rt.state.width));
+    let end = f.rt.state.height - page_bottom;
+    assert!(
+        (bottom - end).abs() <= 1.0,
+        "the table ends {bottom}, the page bottom {end}"
+    );
+    Ok(())
+}

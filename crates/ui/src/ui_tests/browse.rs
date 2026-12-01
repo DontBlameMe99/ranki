@@ -9,6 +9,7 @@ use super::{
 use crate::{
     app::{self, Confirmation, ToastKind, UiAction, View, dispatch},
     browse::{self, QueryResult},
+    theme,
 };
 use ranki_model::{CardQueue, NewNote, StockModelKind};
 use rune::{Color, Key, Mods, accesskit::Toggled};
@@ -2707,6 +2708,69 @@ fn browse_ctrl_z_does_nothing_without_a_write() -> Result<(), String> {
         f.rt.state.store.collection_modified().unwrap(),
         stamp,
         "an undo without a write changes nothing"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_card_preview_keeps_its_inset_at_the_end_of_the_scroll()
+-> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    let model =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?;
+    let answer =
+        "A long answer that keeps the preview taller than its panel.\n\n"
+            .repeat(6);
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: f.deck,
+            fields: vec![String::from("Question?"), answer],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+    f.rt.set_viewport((1280.0, 500.0), 1.0);
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id =
+        f.rt.state
+            .browse
+            .selected
+            .primary()
+            .ok_or("no selected card")?;
+    let panel_key = format!("browse-detail-{id}");
+    // The wrapped text measures as it lays out, so the end moves under the
+    // first scroll; the second lands on it.
+    for _ in 0..2 {
+        f.rt.update(|_, tx| tx.scroll_to_bottom_instant(&panel_key));
+        f.rt.frame(STEP);
+    }
+
+    let panel = by_key(&f.rt, &panel_key);
+    let content = by_key(&f.rt, "browse-preview-content");
+    let panel_bottom = panel.rect[1] + panel.rect[3];
+    assert!(
+        content.rect[1] < panel.rect[1],
+        "the preview scrolled at all"
+    );
+
+    let last = descendants(&f.rt, &panel_key)
+        .into_iter()
+        .filter(|element| element.role == "text")
+        .map(|element| element.rect[1] + element.rect[3])
+        .fold(f32::NEG_INFINITY, f32::max);
+    // The last line sits inside its field box, so the inset is the panel's
+    // padding plus that box's own; the ceiling keeps a doubled inset out.
+    let inset = panel_bottom - last;
+    let ceiling = theme::PANEL_PADDING + theme::SPACE_BLOCK;
+    assert!(
+        (theme::PANEL_PADDING..ceiling).contains(&inset),
+        "the last line keeps {inset} points above the panel's edge"
     );
     Ok(())
 }

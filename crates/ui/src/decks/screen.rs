@@ -38,19 +38,26 @@ impl State {
                 .h_full()
                 .min_h(0.0)
                 .fill(colors.mantle)
-                .gap(theme::SPACE_SECTION)
-                .px(px)
-                .pt(pt)
-                .pb(pb)
                 .scroll(ScrollSpec::default())
                 .on_layout_tx(|s: &mut AppState, _, _| {
                     if s.decks_ui.stale {
                         refresh(s);
                     }
                 })
-                .child(self.header(style, compact))
-                .child(self.summary(state, style, compact, width))
-                .child(self.table(state, style, compact)),
+                // The page inset sits on the content: a scroll viewport sizes
+                // its scrollable height to its last child, so its own bottom
+                // padding would never show at the end of the scroll.
+                .child(
+                    col()
+                        .w_full()
+                        .gap(theme::SPACE_SECTION)
+                        .px(px)
+                        .pt(pt)
+                        .pb(pb)
+                        .child(self.header(style, compact))
+                        .child(self.summary(state, style, compact, width))
+                        .child(self.table(state, style, compact)),
+                ),
             &kit,
         );
         scroll
