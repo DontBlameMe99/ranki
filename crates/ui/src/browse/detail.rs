@@ -1,4 +1,4 @@
-//! Browse detail panel: the selected card's breadcrumb, fields, and media.
+//! Browse detail panel: the selected card's deck, key values, and fields.
 
 use rune::{El, ScrollSpec, TextStyle, col, row, text};
 use rune_kit::{self as kit, ScrollBar};
@@ -11,10 +11,13 @@ use super::metrics::{
     PREVIEW_STICKY_TOP, PREVIEW_WIDTH,
 };
 
+/// The text style every key-value in the preview uses.
+const VALUE_STYLE: TextStyle = TextStyle::new(15.0, 400.0);
+
 impl super::State {
     #[expect(
         clippy::too_many_lines,
-        reason = "one preview panel builds the breadcrumb, key values, and fields"
+        reason = "one preview panel builds the deck, key values, and fields"
     )]
     #[expect(
         clippy::too_many_arguments,
@@ -75,15 +78,17 @@ impl super::State {
             .iter()
             .find(|hit| hit.card_id == id)
             .map_or(card.deck.as_str(), |hit| hit.deck_path.as_str());
-        let mut crumb = row()
-            .key("browse-preview-crumb")
-            .w_full()
-            .gap(theme::SPACE_GROUP)
-            .items_center();
-        for (index, segment) in path.split("::").enumerate() {
-            crumb = crumb.child(crumb_text(segment, index == 0, colors));
-        }
-        detail.push_child(crumb);
+        detail.push_child(fact(
+            "Deck",
+            text(path.to_owned())
+                .key("browse-preview-deck")
+                .font(VALUE_STYLE)
+                .color(colors.text)
+                .w_full()
+                .min_w(0.0)
+                .truncate(),
+            colors,
+        ));
         detail.push_child(
             row()
                 .w_full()
@@ -96,7 +101,7 @@ impl super::State {
                         .child(
                             text(card.model.clone())
                                 .key("browse-preview-note-type")
-                                .font(TextStyle::new(15.0, 400.0))
+                                .font(VALUE_STYLE)
                                 .color(colors.text),
                         ),
                 )
@@ -108,11 +113,12 @@ impl super::State {
                         .child(
                             text(card.due.clone())
                                 .key("browse-preview-due")
-                                .font(TextStyle::new(15.0, 400.0))
+                                .font(VALUE_STYLE)
                                 .color(colors.text),
                         ),
                 ),
         );
+        detail.push_child(fact("Tags", tag_row(&card.tags, colors), colors));
         let model = state
             .models
             .iter()
@@ -134,13 +140,11 @@ impl super::State {
         for (index, (label, value)) in
             labels.iter().zip(card.note.fields.iter()).enumerate()
         {
-            let source = card.source.as_deref().filter(|_| index == 0);
             detail = detail.child(field_preview(
                 state,
                 index,
                 label,
                 value,
-                source,
                 colors,
                 field_width,
                 occlusion.as_ref(),
@@ -161,7 +165,6 @@ fn field_preview(
     index: usize,
     label: &str,
     value: &str,
-    source_tag: Option<&str>,
     colors: theme::Palette,
     field_width: f32,
     occlusion: Option<&card_view::Rendered>,
@@ -191,24 +194,11 @@ fn field_preview(
         .border(FIELD_BORDER, colors.surface0);
     if let Some(drawn) = picture {
         field_box = field_box.child(drawn);
-        if let Some(tag) = source_tag {
-            field_box = field_box.child(
-                text(format!("({tag})"))
-                    .font(theme::TEXT_CAPTION)
-                    .color(colors.subtext),
-            );
-        }
     } else {
-        let mut content = value.to_owned();
-        if let Some(tag) = source_tag {
-            content.push_str(" (");
-            content.push_str(tag);
-            content.push(')');
-        }
         let style = TextStyle::new(size, weight).lh(line_height);
         field_box = field_box.child(card_view::field_view(
             state,
-            &content,
+            value,
             key,
             style,
             ink,
@@ -275,20 +265,40 @@ fn detail_label(label: &str, colors: theme::Palette) -> El {
         .mb(6.0)
 }
 
-fn crumb_text(segment: &str, first: bool, colors: theme::Palette) -> El {
-    let mut crumb = row().gap(theme::SPACE_GROUP).items_center();
-    if !first {
-        crumb = crumb.child(
-            text("›")
-                .font(TextStyle::new(14.0, 400.0))
-                .color(colors.subtext),
-        );
+/// A labelled value that spans the panel, as Deck and Tags do.
+fn fact(label: &str, value: El, colors: theme::Palette) -> El {
+    col()
+        .w_full()
+        .min_w(0.0)
+        .child(detail_label(label, colors))
+        .child(value)
+}
+
+/// The note's tags as chips, or a muted `None` when it has no tags.
+fn tag_row(tags: &[String], colors: theme::Palette) -> El {
+    let mut row = row()
+        .key("browse-preview-tags")
+        .flex_wrap()
+        .gap(6.0)
+        .items_center();
+    if tags.is_empty() {
+        return row.child(text("None").font(VALUE_STYLE).color(colors.subtext));
     }
-    crumb.child(
-        text(segment.to_owned())
-            .font(TextStyle::new(14.0, 600.0))
-            .color(colors.mauve)
-            .truncate()
-            .min_w(0.0),
-    )
+    for tag in tags {
+        row = row.child(tag_chip(tag, colors));
+    }
+    row
+}
+
+fn tag_chip(tag: &str, colors: theme::Palette) -> El {
+    row()
+        .px(8.0)
+        .py(3.0)
+        .radius(6.0)
+        .fill(theme::alpha(colors.mauve, 0.16))
+        .child(
+            text(tag.to_owned())
+                .font(TextStyle::new(12.0, 500.0))
+                .color(colors.mauve),
+        )
 }
