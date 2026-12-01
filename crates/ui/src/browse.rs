@@ -100,6 +100,7 @@ pub struct State {
     menu: Option<CardMenu>,
     prompt: Option<Prompt>,
     tag_input: TextEdit,
+    tag_chips: Vec<String>,
 }
 
 /// Invalidates the cached result set and rebuilds it from the current query.

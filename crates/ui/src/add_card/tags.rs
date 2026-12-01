@@ -5,7 +5,7 @@ use rune_kit as kit;
 
 use crate::{
     app::State as AppState,
-    components, icons,
+    components,
     theme::{self, Palette},
 };
 
@@ -16,29 +16,7 @@ const TAG_LIMIT: usize = 6;
 
 /// Moves completed words out of the tag field and into chips.
 pub(super) fn sync_tags(state: &mut AppState) {
-    let words: Vec<String> = state
-        .add
-        .tags
-        .text
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
-    let pending = !state.add.tags.text.ends_with(char::is_whitespace);
-    let (complete, remainder) = if pending {
-        words
-            .split_last()
-            .map_or((&[][..], String::new()), |(last, rest)| {
-                (rest, last.clone())
-            })
-    } else {
-        (&words[..], String::new())
-    };
-    for tag in complete {
-        if !state.add.tag_chips.iter().any(|known| known == tag) {
-            state.add.tag_chips.push(tag.clone());
-        }
-    }
-    state.add.tags.replace_text(remainder);
+    components::tags::sync(&mut state.add.tags, &mut state.add.tag_chips);
     state.add.tag_suggestion = 0;
     state.add.tag_suggestions_dismissed = false;
 }
@@ -94,11 +72,8 @@ pub(super) fn tag_key(state: &mut AppState, event: &KeyEvent) -> bool {
             choose_tag(state, index);
             count > 0
         }
-        Key::Backspace
-            if state.add.tags.text.is_empty()
-                && state.add.tags.preedit().is_none() =>
-        {
-            state.add.tag_chips.pop().is_some()
+        Key::Backspace => {
+            components::tags::pop(&state.add.tags, &mut state.add.tag_chips)
         }
         Key::Escape => {
             state.add.tag_suggestions_dismissed = true;
@@ -108,35 +83,6 @@ pub(super) fn tag_key(state: &mut AppState, event: &KeyEvent) -> bool {
     }
 }
 
-fn tag_chip(tag: &str, index: usize, colors: Palette) -> El {
-    let remove = row()
-        .size(28.0, 28.0)
-        .radius(8.0)
-        .items_center()
-        .justify_center()
-        .role("button")
-        .label(format!("Remove {tag}"))
-        .cursor(rune::Cursor::Pointer)
-        .on_press_tx(move |s: &mut AppState, _| {
-            let _ = s.add.tag_chips.remove(index);
-        })
-        .child(text("×").font(s::chip_remove()).color(colors.subtext));
-    row()
-        .min_h(s::CHIP_H)
-        .px(6.0)
-        .pl(12.0)
-        .gap(6.0)
-        .items_center()
-        .radius(s::CHIP_RADIUS)
-        .fill(colors.surface0)
-        .child(
-            text(tag.to_owned())
-                .font(s::font(14.0, 400.0))
-                .color(colors.text),
-        )
-        .child(remove)
-}
-
 /// Tag chips and the entry field.
 pub(super) fn tags_group(
     state: &AppState,
@@ -144,27 +90,19 @@ pub(super) fn tags_group(
     colors: Palette,
 ) -> El {
     let add = &state.add;
-    let mut tags = row()
-        .flex_wrap()
-        .gap(theme::SPACE_GROUP)
-        .items_center()
-        .child(components::icon(&icons::TAG_THIN, 18.0, colors.mauve));
-    for (index, tag) in add.tag_chips.iter().enumerate() {
-        tags = tags.child(tag_chip(tag, index, colors));
-    }
-    let tags_input = col()
+    let entry = col()
         .key("add-tags-input")
         .on_layout_tx(|s: &mut AppState, rect, _| {
             s.add.tag_anchor = rect;
         })
         .grow(1.0)
-        .min_w(s::TAG_INPUT_MIN_W)
+        .min_w(components::tags::INPUT_MIN_W)
         .child(
             kit::TextInput::new(&add.tags)
                 .plain()
                 .width(None)
                 .text_style(s::font(15.0, 400.0))
-                .height(s::CHIP_H)
+                .height(components::tags::CHIP_H)
                 .placeholder("Add a tag")
                 .label("Tags")
                 .on_edit(|s: &mut AppState| &mut s.add.tags)
@@ -176,29 +114,23 @@ pub(super) fn tags_group(
                     tag_key(s, event)
                 })
                 .build(kit)
-                .min_w(120.0)
+                .min_w(components::tags::INPUT_MIN_W)
                 .fill(Color::TRANSPARENT),
         );
-    let tags_row = tags.child(tags_input);
-    let outline = if add.tags.focused {
-        colors.mauve
-    } else {
-        colors.surface0
-    };
     col()
         .gap(8.0)
         .child(text("Tags").font(s::field_label()).color(colors.subtext))
         .child(
-            col()
-                .key("add-tags")
-                .min_h(s::TAG_MIN_H)
-                .px(s::TAG_PAD_X)
-                .py(s::TAG_PAD_Y)
-                .justify_center()
-                .radius(16.0)
-                .border(1.0, outline)
-                .fill(colors.base)
-                .child(tags_row),
+            components::tags::field(
+                colors,
+                &add.tag_chips,
+                add.tags.focused,
+                entry,
+                |s: &mut AppState, index| {
+                    let _ = s.add.tag_chips.remove(index);
+                },
+            )
+            .key("add-tags"),
         )
         .children(
             add.errors

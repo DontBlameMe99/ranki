@@ -2056,6 +2056,53 @@ fn browse_card_menu_moves_the_selection_and_refreshes_deck_counts()
 }
 
 #[test]
+fn browse_tag_prompt_takes_tags_on_each_space() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id = f.rt.state.browse.hits[0].card_id;
+    let note = f.rt.state.store.card(id).unwrap().unwrap().note_id;
+
+    click_key(&mut f.rt, &format!("browse-row-{id}"))?;
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    click_key(&mut f.rt, "browse-add-tags")?;
+    text(&mut f.rt, "hard ");
+    text(&mut f.rt, "fun ");
+    assert!(
+        chip_removes(&f.rt, "fun"),
+        "a space turns the word into a chip"
+    );
+
+    press(&mut f.rt, Key::Backspace, Mods::default());
+    assert!(
+        !chip_removes(&f.rt, "fun") && chip_removes(&f.rt, "hard"),
+        "a backspace on the empty field drops the last chip"
+    );
+
+    press(&mut f.rt, Key::Enter, Mods::default());
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.find("browse-tags-input").is_none(),
+        "Enter saves and closes the prompt"
+    );
+
+    let tags = f.rt.state.store.note(note).unwrap().unwrap().tags;
+    assert_eq!(tags, vec![String::from("hard")]);
+    Ok(())
+}
+
+/// Whether the prompt shows a chip with a remove button for `tag`.
+fn chip_removes(rt: &Rt, tag: &str) -> bool {
+    let label = format!("Remove {tag}");
+    rt.elements().iter().any(|element| {
+        !element.exiting
+            && element.role == "button"
+            && element.label.as_deref() == Some(label.as_str())
+    })
+}
+
+#[test]
 fn browse_card_menu_edits_the_tags_on_each_notes_cards() -> Result<(), String> {
     let mut f = seed(2, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
