@@ -38,6 +38,7 @@ pub fn capture(state: &State) -> UiState {
         toasts: _,
         toast_seq: _,
         toast_stack_expanded: _,
+        toast_hold: _,
         help_open: _,
         confirmation: _,
         import_running: _,

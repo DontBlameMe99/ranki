@@ -260,6 +260,139 @@ fn reduced_motion_toast_needs_no_continuous_frames() -> Result<(), String> {
 }
 
 #[test]
+fn pressing_a_toast_anywhere_on_it_dismisses_it() -> Result<(), String> {
+    // The tone icon, the message body, and the right end that held the close
+    // button before the whole card dismissed.
+    for across in [0.12, 0.5, 0.94] {
+        let (_dir, mut rt) = toast_runtime(true)?;
+        let rect = by_key(&rt, "toast-card-1").rect;
+        let x = rect[0] + rect[2] * across;
+        let y = rect[1] + rect[3] * 0.5;
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(STEP);
+        assert!(
+            rt.state.toasts.is_empty(),
+            "the message itself is the dismiss target at {across} across"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn leaving_a_held_toast_credits_the_time_since_the_last_poll()
+-> Result<(), String> {
+    let (_dir, mut rt) = toast_runtime(true)?;
+    let expires = rt
+        .state
+        .toasts
+        .first()
+        .map(|toast| toast.expires)
+        .ok_or("no toast")?;
+    // A hover that starts and ends between two polls.
+    rt.update(|state, _| {
+        state.hold_toast(1, 0.0);
+        state.release_toast(1, 2.0);
+    });
+    let credited = rt
+        .state
+        .toasts
+        .first()
+        .map(|toast| toast.expires)
+        .ok_or("no toast")?;
+    assert!(
+        (credited - expires - 2.0).abs() < 1e-9,
+        "the two rested seconds are credited: {expires} then {credited}"
+    );
+    assert!(rt.state.toast_hold.is_none(), "the hold is released");
+    Ok(())
+}
+
+#[test]
+fn a_resting_pointer_holds_the_toast_countdown() -> Result<(), String> {
+    let (_dir, mut rt) = toast_runtime(false)?;
+    let expires = rt
+        .state
+        .toasts
+        .first()
+        .map(|toast| toast.expires)
+        .ok_or("no toast")?;
+    let bar = by_key(&rt, "toast-progress-1").rect[2];
+
+    let (x, y) = rt.find("toast-card-1").ok_or("no toast card")?;
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.held_toasts(), 1, "the card the pointer rests on");
+
+    for _ in 0..120 {
+        rt.frame(1.0 / 60.0);
+    }
+    let held = rt
+        .state
+        .toasts
+        .first()
+        .ok_or("a hovered message waits instead of expiring")?;
+    let deadline = held.expires;
+    assert!(
+        deadline >= expires + 1.9,
+        "two rested seconds slide the deadline: {expires} then {deadline}"
+    );
+    let width = by_key(&rt, "toast-progress-1").rect[2];
+    assert!(
+        (width - bar).abs() <= 1.0,
+        "the bar keeps its remainder while held: {bar} then {width}"
+    );
+
+    rt.pointer_move(4.0, 4.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.held_toasts(), 0, "the pointer left the stack");
+    let resumed = by_key(&rt, "toast-progress-1").rect[2];
+    assert!(
+        (resumed - bar).abs() <= 2.0,
+        "the countdown resumes where it stopped: {bar} then {resumed}"
+    );
+    for _ in 0..240 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        !rt.state.toasts.is_empty(),
+        "the message outlives the lifetime it was given before the hover"
+    );
+    for _ in 0..120 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        rt.state.toasts.is_empty(),
+        "the message still retires once its extended deadline passes"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_held_toast_also_holds_the_older_cards_above_it() -> Result<(), String> {
+    let (_dir, mut rt) = toast_runtime(true)?;
+    rt.update(|state, _| {
+        state.toast(app::ToastKind::Warning, "Older message");
+    });
+    rt.frame(STEP);
+
+    let front = rt.find("toast-card-2").ok_or("no front card")?;
+    rt.pointer_move(front.0, front.1);
+    rt.frame(STEP);
+    assert_eq!(
+        rt.state.held_toasts(),
+        2,
+        "the front card holds the older card above it"
+    );
+
+    let top = rt.find("toast-card-1").ok_or("no top card")?;
+    rt.pointer_move(top.0, top.1);
+    rt.frame(STEP);
+    assert_eq!(rt.state.held_toasts(), 1, "the top card holds only itself");
+    Ok(())
+}
+
+#[test]
 fn wheel_outside_screen_content_scrolls_the_page() -> Result<(), String> {
     let mut f = seed(100, no_save())?;
     for index in 0..100 {

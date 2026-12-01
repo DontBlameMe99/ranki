@@ -3,13 +3,12 @@
 use std::time::Duration;
 
 use rune::{
-    Cx, El, Icon, TextStyle, Transition, Tween, Tx, col, el, row, text,
+    Cursor, Cx, El, Icon, TextStyle, Transition, Tween, Tx, col, el, row, text,
 };
 
 use crate::{
     app::{State as AppState, TOAST_LIFETIME, Toast, ToastKind},
-    components::{self, icon_button},
-    icons, theme,
+    components, icons, theme,
 };
 
 static WARNING: Icon = Icon {
@@ -35,8 +34,10 @@ pub fn toasts(state: &AppState, cx: &mut Cx<AppState>) -> El {
         .unwrap_or_else(|| cx.system_reduced_motion());
     let spring = theme::SPRING;
     let layout = ToastLayout::new(state);
+    let held = state.held_toasts();
+    prune_countdowns(state, held);
     let cards = state.toasts.iter().enumerate().map(|(index, toast)| {
-        toast_card(state, toast, index, &layout, reduce_motion, spring)
+        toast_card(state, toast, index, held, &layout, reduce_motion, spring)
     });
     el().key("toast-stack")
         .pin(None, None, Some(16.0), Some(layout.bottom))
@@ -120,7 +121,8 @@ impl ToastLayout {
     }
 }
 
-/// Draws one card, with its tone icon, message, dismiss button, and countdown.
+/// Draws one card, with its tone icon, message, and countdown. The pointer on
+/// the card holds its countdown, and a press anywhere on it dismisses it.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -130,6 +132,7 @@ fn toast_card(
     state: &AppState,
     toast: &Toast,
     index: usize,
+    held: usize,
     layout: &ToastLayout,
     reduce_motion: bool,
     spring: rune::Spring,
@@ -145,44 +148,40 @@ fn toast_card(
     let offset = layout.offsets.get(index).copied().unwrap_or(0.0);
     let height = toast_height(&toast.text, layout.width);
     let progress_width = (width - 22.0).max(0.0);
-    let (bar_width, tween) = if reduce_motion {
-        let left =
-            ((toast.expires - state.clock) / TOAST_LIFETIME).clamp(0.0, 1.0);
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "the remaining fraction is clamped to 0..=1"
-        )]
-        let fraction = left as f32;
-        (progress_width * fraction, None)
-    } else {
-        (
-            progress_width,
-            Some(progress_tween(state, seq, progress_width)),
-        )
-    };
-    let dismiss = icon_button(
-        format!("toast-dismiss-{seq}"),
-        &icons::X,
-        22.0,
-        14.0,
-        colors.subtext,
-        colors.surface1,
-    )
-    .press_fill(theme::alpha(colors.text, 0.08))
-    .role("button")
-    .label("Dismiss toast")
-    .help("Dismiss")
-    .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-        state.clear_toast_if(Some(seq));
-    });
+    let left = ((toast.expires - state.clock) / TOAST_LIFETIME).clamp(0.0, 1.0);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the remaining fraction is clamped to 0..=1"
+    )]
+    let fraction = left as f32;
+    let bar_width = progress_width * fraction;
+    // A held card shows its frozen remainder; releasing it starts the bar over
+    // from that remainder, so the countdown resumes where the hover stopped it.
+    let counting = !reduce_motion && index >= held;
+    let tween = counting.then(|| progress_tween(state, seq, bar_width, left));
     let body = col()
         .key(format!("toast-card-{seq}"))
         .w(width)
         .h(height)
         .radius(10.0)
         .fill(colors.surface0)
+        .hover_fill(colors.surface1)
+        .press_fill(theme::alpha(colors.text, 0.08))
         .border(1.0, colors.surface1)
         .clip_rounded(10.0)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(format!("Dismiss notification: {}", toast.text))
+        .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
+            state.clear_toast_if(Some(seq));
+        })
+        .on_hover_change(move |state: &mut AppState, inside, tx: &mut Tx| {
+            if inside {
+                state.hold_toast(seq, tx.clock());
+            } else {
+                state.release_toast(seq, tx.clock());
+            }
+        })
         .motion(spring)
         .transition(if reduce_motion {
             Transition::none()
@@ -207,8 +206,7 @@ fn toast_card(
                         .grow(1.0)
                         .min_w(0.0)
                         .wrap(),
-                )
-                .child(dismiss),
+                ),
         )
         .child(toast_progress(
             seq,
@@ -266,29 +264,49 @@ fn toast_progress(
         .child(presented_fill)
 }
 
-/// Keeps one countdown per visible message so the bar does not restart when
-/// the stack expands or another message arrives.
-fn progress_tween(state: &AppState, seq: u64, width: f32) -> Tween<[f32; 4]> {
-    let mut cache = state.nav.progress.borrow_mut();
-    cache.retain(|active, _| {
-        state.toasts.iter().any(|toast| toast.seq == *active)
+/// Drops the countdown of every card that is gone or held, so a released card
+/// starts its bar over from the remainder it kept.
+fn prune_countdowns(state: &AppState, held: usize) {
+    state.nav.progress.borrow_mut().retain(|seq, _| {
+        state
+            .toasts
+            .iter()
+            .position(|toast| toast.seq == *seq)
+            .is_some_and(|index| index >= held)
     });
-    cache
+}
+
+/// Keeps one countdown per counting message so the bar does not restart when
+/// the stack expands or another message arrives.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the bar needs the cache, its message, and the remainder it starts from"
+)]
+fn progress_tween(
+    state: &AppState,
+    seq: u64,
+    width: f32,
+    left: f64,
+) -> Tween<[f32; 4]> {
+    state
+        .nav
+        .progress
+        .borrow_mut()
         .entry(seq)
         .or_insert_with(|| {
             Tween::linear(
                 [0.0, 0.0, width, 3.0],
                 [0.0, 0.0, 0.0, 3.0],
-                Duration::from_secs_f64(TOAST_LIFETIME),
+                Duration::from_secs_f64(left * TOAST_LIFETIME),
             )
         })
         .clone()
 }
 
-/// Estimated card height from wrapped message text. The icon, close button,
-/// and padding leave about 230 points for text at the default width.
+/// Estimated card height from wrapped message text. The icon, its gap, and the
+/// padding leave about 260 points for text at the default width.
 fn toast_height(text: &str, width: f32) -> f32 {
-    let text_width = (width - 90.0).max(1.0);
+    let text_width = (width - 58.0).max(1.0);
     let per_line = if text_width >= 220.0 {
         40
     } else if text_width >= 160.0 {
