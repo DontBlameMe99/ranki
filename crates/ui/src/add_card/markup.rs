@@ -9,6 +9,7 @@ use crate::{
     theme::{self, Palette},
 };
 
+use super::color::color_buttons;
 use super::occlusion::upload_image;
 use super::preview::update_preview;
 use super::style as s;
@@ -58,6 +59,7 @@ pub(super) fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
                 wrap_markup(s, index, open, close);
             }));
     }
+    row_el = row_el.children(color_buttons(colors, index));
     row_el = row_el.child(tool_button(
         colors,
         "Image",

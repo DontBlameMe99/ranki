@@ -34,21 +34,17 @@ impl ColorTarget {
     }
 }
 
-#[expect(
-    dead_code,
-    reason = "color buttons stay available to the color picker"
-)]
-fn color_buttons(colors: Palette, index: usize) -> Vec<El> {
+pub(super) fn color_buttons(colors: Palette, index: usize) -> Vec<El> {
     [
         (
             "Text color",
-            "Change text color",
+            "Text color",
             &icons::TEXT_COLOR,
             ColorTarget::Text,
         ),
         (
-            "Highlight",
-            "Highlight text",
+            "Background",
+            "Background color",
             &icons::HIGHLIGHT,
             ColorTarget::Background,
         ),
