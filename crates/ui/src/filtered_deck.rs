@@ -27,7 +27,8 @@ pub struct State {
     pub search: TextEdit,
     pub limit: TextEdit,
     pub order: FilteredOrder,
-    pub second_enabled: bool,
+    /// Whether the ordering listbox is open.
+    pub order_open: bool,
     pub second_search: TextEdit,
     pub second_limit: TextEdit,
     pub reschedule: bool,
@@ -46,7 +47,7 @@ impl Default for State {
             search: TextEdit::new(""),
             limit: TextEdit::new("100"),
             order: FilteredOrder::Due,
-            second_enabled: false,
+            order_open: false,
             second_search: TextEdit::new(""),
             second_limit: TextEdit::new("20"),
             reschedule: true,
@@ -98,7 +99,6 @@ pub fn open_edit(state: &mut AppState, deck_id: Id) {
         search: TextEdit::new(first.map_or("", |term| term.search.as_str())),
         limit: TextEdit::new(first.map_or(100, |term| term.limit).to_string()),
         order: first.map_or(FilteredOrder::Due, |term| term.order),
-        second_enabled: second.is_some(),
         second_search: TextEdit::new(
             second.map_or("", |term| term.search.as_str()),
         ),
@@ -200,7 +200,11 @@ pub fn empty(state: &mut AppState, deck_id: Id) {
     clippy::needless_pass_by_ref_mut,
     reason = "the module contract receives the view context"
 )]
-pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
+pub fn dialog(
+    state: &AppState,
+    cx: &mut Cx<AppState>,
+    layer: &mut Vec<El>,
+) -> Option<El> {
     if !state.filtered_deck.is_open() {
         return None;
     }
@@ -233,53 +237,49 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
             "Filtered deck name",
             |state: &mut AppState| &mut state.filtered_deck.name,
         ))
-        .child(field(
-            &kit,
-            "Search",
-            &form.search,
-            "tag:exam is:due",
-            |state: &mut AppState| &mut state.filtered_deck.search,
-        ))
         .child(
             row()
                 .w_full()
                 .gap(theme::SPACE_BLOCK)
                 .child(col().grow(1.0).min_w(0.0).child(field(
                     &kit,
+                    "Search",
+                    &form.search,
+                    "tag:exam is:due",
+                    |state: &mut AppState| &mut state.filtered_deck.search,
+                )))
+                .child(col().w(96.0).child(field(
+                    &kit,
                     "Limit",
                     &form.limit,
                     "100",
                     |state: &mut AppState| &mut state.filtered_deck.limit,
+                ))),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(theme::SPACE_BLOCK)
+                .child(col().grow(1.0).min_w(0.0).child(field(
+                    &kit,
+                    "Second search",
+                    &form.second_search,
+                    "Leave empty for one filter",
+                    |state: &mut AppState| {
+                        &mut state.filtered_deck.second_search
+                    },
                 )))
-                .child(order_chip(state, style)),
-        );
-    if form.second_enabled {
-        body = body
-            .child(field(
-                &kit,
-                "Second search",
-                &form.second_search,
-                "is:new",
-                |state: &mut AppState| &mut state.filtered_deck.second_search,
-            ))
-            .child(field(
-                &kit,
-                "Second limit",
-                &form.second_limit,
-                "20",
-                |state: &mut AppState| &mut state.filtered_deck.second_limit,
-            ));
-    }
-    body = body
-        .child(toggle_row(
-            style,
-            "Second filter",
-            form.second_enabled,
-            |state: &mut AppState| {
-                state.filtered_deck.second_enabled =
-                    !state.filtered_deck.second_enabled;
-            },
-        ))
+                .child(col().w(96.0).child(field(
+                    &kit,
+                    "Second limit",
+                    &form.second_limit,
+                    "20",
+                    |state: &mut AppState| {
+                        &mut state.filtered_deck.second_limit
+                    },
+                ))),
+        )
+        .child(order_select(state, &kit, layer))
         .child(toggle_row(
             style,
             "Reschedule cards based on my answers",
@@ -294,7 +294,8 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
             .child(
                 text("Preview delays in seconds. Zero returns the card home.")
                     .font(theme::text_style(12.0, 400.0))
-                    .color(colors.subtext),
+                    .color(colors.subtext)
+                    .wrap(),
             )
             .child(
                 row()
@@ -333,26 +334,6 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
                 .color(colors.red),
         );
     }
-    body = body.child(
-        row()
-            .w_full()
-            .justify_end()
-            .gap(theme::SPACE_RELATED)
-            .child(
-                components::button(style, ButtonTone::Neutral, "Cancel")
-                    .key("filtered-deck-cancel")
-                    .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
-                        close(state);
-                    }),
-            )
-            .child(
-                components::button(style, ButtonTone::Primary, "Build")
-                    .key("filtered-deck-build")
-                    .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-                        save(state, tx);
-                    }),
-            ),
-    );
 
     let mut panel = col()
         .key("filtered-deck-modal")
@@ -383,7 +364,33 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
                 .scroll(ScrollSpec::default())
                 .child(body),
             &kit,
-        ));
+        ))
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(theme::SPACE_RELATED)
+                .child(
+                    components::button(style, ButtonTone::Neutral, "Cancel")
+                        .key("filtered-deck-cancel")
+                        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+                            close(state);
+                        }),
+                )
+                .child(
+                    components::button(
+                        style,
+                        ButtonTone::Primary,
+                        "Create deck",
+                    )
+                    .key("filtered-deck-create")
+                    .on_press_tx(
+                        |state: &mut AppState, tx: &mut Tx| {
+                            save(state, tx);
+                        },
+                    ),
+                ),
+        );
     if mobile {
         panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
     }
@@ -401,9 +408,10 @@ fn read_form(state: &AppState) -> Result<FilteredDeck, String> {
         limit: parse_count(&form.limit.text)?,
         order: form.order,
     }];
-    if form.second_enabled {
+    let second = form.second_search.text.trim();
+    if !second.is_empty() {
         terms.push(FilteredSearchTerm {
-            search: form.second_search.text.trim().to_owned(),
+            search: second.to_owned(),
             limit: parse_count(&form.second_limit.text)?,
             order: form.order,
         });
@@ -477,26 +485,38 @@ where
         .child(field(kit, label, edit, "0", access))
 }
 
-fn order_chip(state: &AppState, style: Style) -> El {
-    let label = state.filtered_deck.order.label();
-    components::button(style, ButtonTone::Neutral, label)
-        .key("filtered-deck-order")
-        .label("Change the order")
-        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
-            let supported = FilteredOrder::SUPPORTED;
-            let current = state.filtered_deck.order;
-            let next = match supported
-                .iter()
-                .position(|order| *order == current)
-            {
-                Some(index) if index.saturating_add(1) < supported.len() => {
-                    index.saturating_add(1)
-                }
-                Some(_) | None => 0,
-            };
-            state.filtered_deck.order =
-                supported.get(next).copied().unwrap_or(current);
+fn order_select(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) -> El {
+    let options: Vec<&str> = FilteredOrder::SUPPORTED
+        .iter()
+        .map(|order| order.label())
+        .collect();
+    let select = kit::Select::new("filtered-deck-order", &options)
+        .label("Ordering")
+        .appearance(kit::SelectAppearance::Field)
+        .fill()
+        .current(Some(state.filtered_deck.order.label()))
+        .open(state.filtered_deck.order_open)
+        .on_toggle(|s: &mut AppState| {
+            s.filtered_deck.order_open = !s.filtered_deck.order_open;
         })
+        .on_close(|s: &mut AppState| {
+            s.filtered_deck.order_open = false;
+        })
+        .on_choose(|s: &mut AppState, value: &str, _tx: &mut Tx| {
+            if let Some(order) = FilteredOrder::SUPPORTED
+                .iter()
+                .copied()
+                .find(|order| order.label() == value)
+            {
+                s.filtered_deck.order = order;
+            }
+            s.filtered_deck.order_open = false;
+        })
+        .build(kit, layer);
+    kit::Field::new()
+        .label("Ordering")
+        .control(select)
+        .build(kit)
 }
 
 #[expect(

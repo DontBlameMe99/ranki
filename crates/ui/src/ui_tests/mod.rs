@@ -5,6 +5,7 @@ mod add_card;
 mod app;
 mod browse;
 mod decks;
+mod filtered_deck;
 mod review;
 mod settings;
 mod statistics;
