@@ -10,11 +10,16 @@ use super::{
 use crate::{add_card, browse, decks, nav, review, statistics, sync};
 
 /// Routes one action to the screen that owns it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table lists every action the shell routes"
+)]
 pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
     if state.stale_external
         && matches!(
             &action,
             UiAction::Grade(_)
+                | UiAction::SetAside(_)
                 | UiAction::Undo
                 | UiAction::SaveNote
                 | UiAction::Space
@@ -25,9 +30,13 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         return;
     }
     match action {
+        UiAction::SetAside(_) if state.view == View::Browse => {
+            browse::handle(state, action, tx);
+        }
         UiAction::Reveal
         | UiAction::Space
         | UiAction::Grade(_)
+        | UiAction::SetAside(_)
         | UiAction::Retry
         | UiAction::Undo
         | UiAction::StudyAgain

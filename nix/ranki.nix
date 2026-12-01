@@ -41,6 +41,8 @@ self: {
       "hard"
       "good"
       "easy"
+      "suspend"
+      "bury"
     ];
     backup = [
       "enabled"

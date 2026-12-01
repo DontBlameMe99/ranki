@@ -4,7 +4,7 @@ use ranki_model::Rating;
 use rune::{Key, KeyEvent, Tx};
 
 use super::answer_keys::{answer_key_matches, single_char};
-use super::{State, UiAction, View, dispatch};
+use super::{SetAside, State, UiAction, View, dispatch};
 
 /// Keys the app handles once no focused control takes them.
 pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -68,6 +68,11 @@ fn action_for_key(state: &State, event: &KeyEvent) -> Option<UiAction> {
     {
         return Some(UiAction::Grade(rating));
     }
+    if matches!(state.view, View::Review | View::Browse)
+        && let Some(action) = set_aside_for_key(state, event)
+    {
+        return Some(action);
+    }
     Some(match &event.key {
         Key::Escape => {
             if state.confirmation.is_some() || state.help_open {
@@ -127,4 +132,16 @@ fn grade_for_key(state: &State, event: &KeyEvent) -> Option<Rating> {
         .find(|rating| {
             answer_key_matches(state.options.study.answer_key(*rating), event)
         })
+}
+
+/// The suspend or bury the configured shortcut raises, if this key is one.
+pub fn set_aside_for_key(state: &State, event: &KeyEvent) -> Option<UiAction> {
+    let study = &state.options.study;
+    if answer_key_matches(&study.suspend, event) {
+        return Some(UiAction::SetAside(SetAside::Suspend));
+    }
+    if answer_key_matches(&study.bury, event) {
+        return Some(UiAction::SetAside(SetAside::Bury));
+    }
+    None
 }

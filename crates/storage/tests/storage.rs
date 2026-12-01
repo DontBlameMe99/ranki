@@ -3075,6 +3075,46 @@ fn card_updates_write_state_without_a_manual_log() {
 }
 
 #[test]
+fn queue_writes_suspend_and_manually_bury_without_a_review_log() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let ids = store
+        .add_note(&note(&["Front?", "Answer!"], &[]))
+        .expect("note");
+    let card = store.card(ids[0]).expect("card").expect("card present");
+
+    store.bury_card(&card).expect("bury");
+    let buried = store.card(card.id).expect("card").expect("card present");
+    assert_eq!(buried.queue, CardQueue::ManuallyBuried);
+    assert_eq!(buried.queue.code(), -3);
+    assert_eq!(buried.due, card.due, "a manual bury keeps the due date");
+    assert!(buried.modified >= card.modified, "the write is stamped");
+    assert_eq!(store.review_history().expect("history").len(), 0);
+
+    store.suspend_card(&buried).expect("suspend");
+    let suspended = store.card(card.id).expect("card").expect("card present");
+    assert_eq!(suspended.queue, CardQueue::Suspended);
+    assert_eq!(suspended.queue.code(), -1);
+    assert_eq!(store.review_history().expect("history").len(), 0);
+}
+
+#[test]
+fn a_stale_queue_write_is_rejected() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let ids = store
+        .add_note(&note(&["Front?", "Answer!"], &[]))
+        .expect("note");
+    let card = store.card(ids[0]).expect("card").expect("card present");
+    let now = now_secs() + 10;
+    store
+        .update_card(&card, now)
+        .expect("stamp the card after it was loaded");
+    let error = store.bury_card(&card).expect_err("stale card");
+    assert!(matches!(error, StoreError::InvalidData(_)));
+}
+
+#[test]
 fn update_cards_commits_every_card_in_one_call() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");

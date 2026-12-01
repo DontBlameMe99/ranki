@@ -159,7 +159,7 @@ mod tests {
             mods: Mods::default(),
         });
         rt.frame(0.2);
-        assert_eq!(rt.state.settings.answer_fields[0].text, "q");
+        assert_eq!(rt.state.settings.key_fields[0].text, "q");
         assert_eq!(rt.state.options.study.again, "q");
 
         rt.pointer_down(x, y);
@@ -175,7 +175,7 @@ mod tests {
             });
         }
         rt.frame(0.2);
-        assert_eq!(rt.state.settings.answer_fields[0].text, "ctrl+shift+a");
+        assert_eq!(rt.state.settings.key_fields[0].text, "ctrl+shift+a");
         let values = saved.lock().map_err(|error| error.to_string())?;
         assert!(
             values
@@ -247,10 +247,10 @@ mod tests {
         let cards = [
             ("settings-appearance", 102.0, 323.0),
             ("settings-study", 449.0, 486.0),
-            ("settings-answer-keys", 959.0, 206.0),
-            ("settings-easy-days", 1189.0, 281.0),
-            ("settings-backup", 1494.0, 357.0),
-            ("settings-sync", 1875.0, 232.0),
+            ("settings-answer-keys", 959.0, 298.0),
+            ("settings-easy-days", 1281.0, 281.0),
+            ("settings-backup", 1586.0, 357.0),
+            ("settings-sync", 1967.0, 232.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {

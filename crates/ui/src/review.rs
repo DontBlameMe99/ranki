@@ -20,7 +20,7 @@ use crate::{
 };
 
 use self::{
-    grade::{grade, toggle_reveal, undo_grade},
+    grade::{grade, set_aside, toggle_reveal, undo},
     progress::{session_complete, session_elapsed, whole_seconds},
     session::{end, study_again},
     store::reopen_store_session,
@@ -53,14 +53,23 @@ pub enum Phase {
     Answer,
 }
 
-/// One reversible grade, kept as plain data.
+/// One reversible action on the stage, kept as plain data.
 #[derive(Clone, Debug)]
-pub struct UndoEntry {
-    pub card: Card,
-    pub revlog_id: Id,
-    pub rating: Rating,
-    /// Time the graded card contributed to the session total.
-    pub spent: f64,
+pub enum UndoEntry {
+    /// A graded answer, reversed by deleting its review log.
+    Grade {
+        card: Card,
+        revlog_id: Id,
+        rating: Rating,
+        /// Time the graded card contributed to the session total.
+        spent: f64,
+    },
+    /// A card suspended or buried from the stage, as it was before.
+    SetAside {
+        card: Card,
+        /// Time the card had been on the stage when it was set aside.
+        spent: f64,
+    },
 }
 
 /// Everything a study session needs, with no entity or clock handles.
@@ -153,8 +162,9 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
             }
         }
         UiAction::Grade(rating) => grade(state, rating, tx),
+        UiAction::SetAside(kind) => set_aside(state, kind, tx),
         UiAction::Retry => toggle_reveal(state, tx),
-        UiAction::Undo => undo_grade(state, tx),
+        UiAction::Undo => undo(state, tx),
         UiAction::StudyAgain => {
             if state.review.current.is_none()
                 && (state.review.answered > 0

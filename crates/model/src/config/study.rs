@@ -1,4 +1,4 @@
-//! The `[study]` table: leech handling and the answer-button keys.
+//! The `[study]` table: leech handling and the review shortcut keys.
 
 use serde::Deserialize;
 use serde::Deserializer;
@@ -20,6 +20,10 @@ pub struct StudyConfig {
     pub good: String,
     #[serde(deserialize_with = "easy_field")]
     pub easy: String,
+    #[serde(deserialize_with = "suspend_field")]
+    pub suspend: String,
+    #[serde(deserialize_with = "bury_field")]
+    pub bury: String,
 }
 
 impl Default for StudyConfig {
@@ -30,6 +34,8 @@ impl Default for StudyConfig {
             hard: String::from("2"),
             good: String::from("3"),
             easy: String::from("4"),
+            suspend: String::from("@"),
+            bury: String::from("-"),
         }
     }
 }
@@ -127,6 +133,20 @@ where
     answer_key_field(deserializer, "study.easy", "4")
 }
 
+fn suspend_field<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    answer_key_field(deserializer, "study.suspend", "@")
+}
+
+fn bury_field<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    answer_key_field(deserializer, "study.bury", "-")
+}
+
 #[cfg(test)]
 mod tests {
     use super::StudyConfig;
@@ -142,6 +162,8 @@ mod tests {
         assert_eq!(study.hard, "2");
         assert_eq!(study.good, "3");
         assert_eq!(study.easy, "4");
+        assert_eq!(study.suspend, "@");
+        assert_eq!(study.bury, "-");
         assert_eq!(parse("").study, study);
         assert_eq!(Settings::default().study, study);
     }
@@ -150,13 +172,15 @@ mod tests {
     fn study_section_is_parsed() {
         let config = parse(
             "[study]\nleech_enabled = false\nagain = ' a '\nhard = '2'\n\
-             good = '3'\neasy = '4'\n",
+             good = '3'\neasy = '4'\nsuspend = ' ! '\nbury = '-'\n",
         );
         assert!(!config.study.leech_enabled);
         assert_eq!(config.study.again, "a");
         assert_eq!(config.study.hard, "2");
         assert_eq!(config.study.good, "3");
         assert_eq!(config.study.easy, "4");
+        assert_eq!(config.study.suspend, "!");
+        assert_eq!(config.study.bury, "-");
         let text = toml::to_string(&config).unwrap();
         assert_eq!(parse(&text), config);
     }
@@ -166,13 +190,15 @@ mod tests {
         let config = parse(
             "[study]\nleech_enabled = 'yes'\nagain = 1\nhard = '   '\n\
              good = 'abcdefghijklmnopqrstuvwxy'\neasy = '  4  '\n\
-             leech = true\n",
+             suspend = 7\nbury = 'abcdefghijklmnopqrstuvwxy'\nleech = true\n",
         );
         assert!(config.study.leech_enabled);
         assert_eq!(config.study.again, "1");
         assert_eq!(config.study.hard, "");
         assert_eq!(config.study.good, "3");
         assert_eq!(config.study.easy, "4");
+        assert_eq!(config.study.suspend, "@");
+        assert_eq!(config.study.bury, "-");
     }
 
     #[test]
