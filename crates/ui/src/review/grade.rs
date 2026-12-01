@@ -122,15 +122,11 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     state.review.progress_from = before;
     state.review.studied += state.review.focused_elapsed;
     let requeued = decision.card.queue == CardQueue::Learning;
-    if !requeued {
-        state.review.completed = state.review.completed.saturating_add(1);
-    }
     state.review.last_grade = Some(UndoEntry {
         card,
         revlog_id: log_id,
         rating,
         spent: state.review.focused_elapsed,
-        requeued,
     });
     if requeued {
         state.review.seen.remove(&decision.card.id);
@@ -195,10 +191,6 @@ pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
                 }
             }
             state.review.pending.retain(|card| card.id != entry.card.id);
-            if !entry.requeued {
-                state.review.completed =
-                    state.review.completed.saturating_sub(1);
-            }
             state.review.seen.remove(&entry.card.id);
             let Some(restored) = state.store.card(entry.card.id).ok().flatten()
             else {
