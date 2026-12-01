@@ -19,6 +19,9 @@ use ranki_model::DeckCommon;
 use ranki_model::DeckKind;
 use ranki_model::DeckOverrides;
 use ranki_model::EffectiveDeck;
+use ranki_model::FilteredDeck;
+use ranki_model::FilteredOrder;
+use ranki_model::FilteredSearchTerm;
 use ranki_model::Id;
 use serde_json::Value as Json;
 use serde_json::json;
@@ -55,6 +58,7 @@ pub fn deck_from_json(id: Id, value: &Json) -> EffectiveDeck {
     };
     let desired_retention = unsigned(value.get("desiredRetention"))
         .map(|percent| f32::from(u16::try_from(percent).unwrap_or(90)) / 100.0);
+    let filtered = (dynamic == 1).then(|| filtered_from_json(value));
     EffectiveDeck {
         id,
         name: text(value.get("name")).unwrap_or_default(),
@@ -100,7 +104,114 @@ pub fn deck_from_json(id: Id, value: &Json) -> EffectiveDeck {
         raw_json: serde_json::to_string(value).ok(),
         raw_common: Vec::new(),
         raw_kind: None,
+        filtered,
     }
+}
+
+/// Anki accepts resched as a boolean or as 0/1, and terms as
+/// [limit, search, order] triples.
+fn filtered_from_json(value: &Json) -> FilteredDeck {
+    let reschedule = match value.get("resched") {
+        Some(Json::Bool(flag)) => *flag,
+        other => other.and_then(Json::as_i64).unwrap_or_default() != 0,
+    };
+    let terms = value
+        .get("terms")
+        .and_then(Json::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| entry.as_array())
+                .map(|entry| FilteredSearchTerm {
+                    limit: entry
+                        .first()
+                        .and_then(Json::as_u64)
+                        .and_then(|limit| u32::try_from(limit).ok())
+                        .unwrap_or_default(),
+                    search: entry
+                        .get(1)
+                        .and_then(Json::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    order: FilteredOrder::from_code(
+                        entry
+                            .get(2)
+                            .and_then(Json::as_i64)
+                            .and_then(|code| i32::try_from(code).ok())
+                            .unwrap_or_default(),
+                    ),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    FilteredDeck {
+        reschedule,
+        terms,
+        preview_again_secs: unsigned(value.get("previewAgainSecs"))
+            .unwrap_or_default(),
+        preview_hard_secs: unsigned(value.get("previewHardSecs"))
+            .unwrap_or_default(),
+        preview_good_secs: unsigned(value.get("previewGoodSecs"))
+            .unwrap_or_default(),
+    }
+}
+
+/// Decodes the Deck.Filtered message from the protobuf kind blob.
+fn filtered_from_proto(bytes: &[u8]) -> FilteredDeck {
+    FilteredDeck {
+        reschedule: anki::protobuf_varint(bytes, 1).unwrap_or_default() != 0,
+        terms: anki::protobuf_messages(bytes, 2)
+            .into_iter()
+            .map(|term| FilteredSearchTerm {
+                search: anki::protobuf_string(&term, 1).unwrap_or_default(),
+                limit: proto_u32(&term, 2).unwrap_or_default(),
+                order: FilteredOrder::from_code(
+                    i32::try_from(
+                        anki::protobuf_varint(&term, 3).unwrap_or_default(),
+                    )
+                    .unwrap_or_default(),
+                ),
+            })
+            .collect(),
+        preview_again_secs: proto_u32(bytes, 7).unwrap_or_default(),
+        preview_hard_secs: proto_u32(bytes, 5).unwrap_or_default(),
+        preview_good_secs: proto_u32(bytes, 6).unwrap_or_default(),
+    }
+}
+
+/// Encodes the Deck.Filtered message in field order, the way Anki writes it.
+fn filtered_to_proto(filtered: &FilteredDeck) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    if filtered.reschedule {
+        anki::put_varint(&mut bytes, 1, 1);
+    }
+    for term in &filtered.terms {
+        let mut message = Vec::new();
+        if !term.search.is_empty() {
+            anki::put_bytes(&mut message, 1, term.search.as_bytes());
+        }
+        if term.limit != 0 {
+            put_u32(&mut message, 2, term.limit);
+        }
+        if term.order != FilteredOrder::default() {
+            anki::put_varint(
+                &mut message,
+                3,
+                u64::try_from(term.order.code()).unwrap_or_default(),
+            );
+        }
+        anki::put_bytes(&mut bytes, 2, &message);
+    }
+    if filtered.preview_hard_secs != 0 {
+        put_u32(&mut bytes, 5, filtered.preview_hard_secs);
+    }
+    if filtered.preview_good_secs != 0 {
+        put_u32(&mut bytes, 6, filtered.preview_good_secs);
+    }
+    if filtered.preview_again_secs != 0 {
+        put_u32(&mut bytes, 7, filtered.preview_again_secs);
+    }
+    bytes
 }
 
 /// Reads a deck from schema-18 `decks.common` and `decks.kind` blobs.
@@ -124,6 +235,7 @@ pub fn deck_from_proto(
             DeckKind::Normal
         },
         raw_common: anki::protobuf_bytes(common, 255).unwrap_or_default(),
+        filtered: filtered.as_deref().map(filtered_from_proto),
         raw_kind: filtered,
         ..default
     };
@@ -185,9 +297,10 @@ pub fn deck_to_proto(deck: &EffectiveDeck) -> (Vec<u8>, Vec<u8>) {
         anki::put_bytes(&mut common, 255, &deck.raw_common);
     }
     if deck.kind == DeckKind::Filtered {
-        let filtered = deck.raw_kind.clone().unwrap_or_else(|| {
-            anki::protobuf_bytes(&[], 2).unwrap_or_default()
-        });
+        let filtered = deck.filtered.as_ref().map_or_else(
+            || deck.raw_kind.clone().unwrap_or_default(),
+            filtered_to_proto,
+        );
         let mut kind = Vec::new();
         anki::put_bytes(&mut kind, 2, &filtered);
         return (common, kind);
@@ -273,7 +386,9 @@ pub fn deck_to_json(deck: &EffectiveDeck) -> Json {
         return entry;
     };
     object.insert("name".into(), json!(deck.name));
-    object.insert("conf".into(), json!(deck.preset_id));
+    if deck.kind == DeckKind::Normal {
+        object.insert("conf".into(), json!(deck.preset_id));
+    }
     object.insert("desc".into(), json!(deck.description));
     object.insert("dyn".into(), json!(deck.kind.code()));
     object.insert("extendNew".into(), json!(deck.overrides.extend_new));
@@ -335,6 +450,34 @@ pub fn deck_to_json(deck: &EffectiveDeck) -> Json {
     }
     if deck.markdown_description {
         object.insert("md".into(), json!(true));
+    }
+    if let Some(filtered) = &deck.filtered {
+        object.insert("resched".into(), json!(filtered.reschedule));
+        object.insert(
+            "terms".into(),
+            Json::Array(
+                filtered
+                    .terms
+                    .iter()
+                    .map(|term| {
+                        json!([term.limit, term.search, term.order.code()])
+                    })
+                    .collect(),
+            ),
+        );
+        object.insert(
+            "previewAgainSecs".into(),
+            json!(filtered.preview_again_secs),
+        );
+        object.insert(
+            "previewHardSecs".into(),
+            json!(filtered.preview_hard_secs),
+        );
+        object.insert(
+            "previewGoodSecs".into(),
+            json!(filtered.preview_good_secs),
+        );
+        object.insert("separate".into(), json!(false));
     }
     entry
 }

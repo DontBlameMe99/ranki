@@ -1,5 +1,7 @@
 //! Deck listing, creation, renaming, and removal.
 
+use ranki_model::FilteredDeck;
+use ranki_model::FilteredSearchTerm;
 use ranki_model::Id;
 use ranki_model::Store;
 use ranki_storage::Collection;
@@ -9,6 +11,7 @@ use crate::CliError;
 use crate::CliResult;
 use crate::cli::Command;
 use crate::cli::DeckRef;
+use crate::cli::FilteredCommand;
 use crate::output::write_json;
 use crate::output::write_line;
 use crate::store::now_secs;
@@ -55,6 +58,7 @@ pub fn run_deck_command(
         #[cfg(feature = "desktop")]
         Command::Gui { .. } => {}
         Command::Decks
+        | Command::DeckFilter { .. }
         | Command::Due { .. }
         | Command::Search { .. }
         | Command::Show { .. }
@@ -80,6 +84,140 @@ pub fn run_deck_command(
         | Command::Completions { .. } => {}
     }
     Ok(())
+}
+
+/// Handles the filtered deck subcommands.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the four filtered subcommands share one match"
+)]
+#[expect(
+    clippy::excessive_nesting,
+    reason = "the create arm builds its terms and reports them"
+)]
+pub fn run_filter_command(
+    collection: &mut Collection,
+    command: Command,
+    json_output: bool,
+) -> CliResult<()> {
+    let Command::DeckFilter { command } = command else {
+        return Ok(());
+    };
+    match command {
+        FilteredCommand::Create {
+            name,
+            search,
+            limit,
+            order,
+            second_search,
+            second_limit,
+            second_order,
+            no_reschedule,
+            preview_again,
+            preview_hard,
+            preview_good,
+            allow_empty,
+        } => {
+            let mut terms = vec![FilteredSearchTerm {
+                search,
+                limit: gather_limit(limit),
+                order,
+            }];
+            if let Some(second) = second_search {
+                terms.push(FilteredSearchTerm {
+                    search: second,
+                    limit: gather_limit(second_limit),
+                    order: second_order.unwrap_or(order),
+                });
+            }
+            let definition = FilteredDeck {
+                reschedule: !no_reschedule,
+                terms,
+                preview_again_secs: preview_again,
+                preview_hard_secs: preview_hard,
+                preview_good_secs: preview_good,
+            };
+            let (id, cards) = collection.create_filtered_deck(
+                &name,
+                &definition,
+                allow_empty,
+            )?;
+            if json_output {
+                write_json(&json!({
+                    "id": id,
+                    "name": name,
+                    "cards": cards,
+                    "reschedule": definition.reschedule,
+                }))?;
+            } else {
+                write_line(format_args!("created\t{id}\t{name}\t{cards}"))?;
+            }
+        }
+        FilteredCommand::Rebuild { deck } => {
+            let deck_id = resolve_deck(collection, &deck)?;
+            let cards = collection.rebuild_filtered_deck(deck_id)?;
+            if json_output {
+                write_json(&json!({"id": deck_id, "cards": cards}))?;
+            } else {
+                write_line(format_args!("rebuilt\t{deck_id}\t{cards}"))?;
+            }
+        }
+        FilteredCommand::Empty { deck } => {
+            let deck_id = resolve_deck(collection, &deck)?;
+            let cards = collection.empty_filtered_deck(deck_id)?;
+            if json_output {
+                write_json(&json!({"id": deck_id, "returned": cards}))?;
+            } else {
+                write_line(format_args!("emptied\t{deck_id}\t{cards}"))?;
+            }
+        }
+        FilteredCommand::Show { deck } => {
+            let deck_id = resolve_deck(collection, &deck)?;
+            let Some(definition) = collection.filtered_deck(deck_id)? else {
+                return Err(CliError::Message(format!(
+                    "deck {deck_id} is not a filtered deck"
+                )));
+            };
+            if json_output {
+                write_json(&json!({
+                    "id": deck_id,
+                    "reschedule": definition.reschedule,
+                    "terms": definition.terms.iter().map(|term| json!({
+                        "search": term.search,
+                        "limit": term.limit,
+                        "order": term.order.slug(),
+                    })).collect::<Vec<_>>(),
+                    "preview_again_secs": definition.preview_again_secs,
+                    "preview_hard_secs": definition.preview_hard_secs,
+                    "preview_good_secs": definition.preview_good_secs,
+                }))?;
+            } else {
+                write_line(format_args!(
+                    "reschedule\t{}",
+                    definition.reschedule
+                ))?;
+                for term in &definition.terms {
+                    write_line(format_args!(
+                        "term\t{}\t{}\t{}",
+                        term.order.slug(),
+                        term.limit,
+                        term.search
+                    ))?;
+                }
+                write_line(format_args!(
+                    "preview\t{}\t{}\t{}",
+                    definition.preview_again_secs,
+                    definition.preview_hard_secs,
+                    definition.preview_good_secs
+                ))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn gather_limit(limit: usize) -> u32 {
+    u32::try_from(limit).unwrap_or(u32::MAX)
 }
 
 fn require_force(

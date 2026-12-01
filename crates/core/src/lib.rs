@@ -72,7 +72,10 @@ pub fn scheduler_for_card<S: Store + ?Sized>(
     if let Some(retention) =
         store.desired_retention(home_deck_id).unwrap_or(None)
     {
-        return deck_scheduler.with_desired_retention(retention);
+        deck_scheduler = deck_scheduler.with_desired_retention(retention);
     }
-    deck_scheduler
+    // The card is being studied in a filtered deck, which owns the preview
+    // delays and the rescheduling switch.
+    let preview = store.filtered_deck(card.deck_id).unwrap_or(None);
+    deck_scheduler.with_preview(preview)
 }

@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Id;
+use crate::filtered::FilteredDeck;
 
 /// Collection-wide Anki configuration.
 ///
@@ -159,6 +160,8 @@ pub struct EffectiveDeck {
     pub raw_common: Vec<u8>,
     /// Unknown fields in a filtered deck's `kind` message.
     pub raw_kind: Option<Vec<u8>>,
+    /// The saved searches and preview delays of a filtered deck.
+    pub filtered: Option<FilteredDeck>,
 }
 
 impl EffectiveDeck {

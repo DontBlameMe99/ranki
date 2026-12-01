@@ -27,6 +27,7 @@ mod col;
 mod conn;
 mod decks;
 mod entities;
+mod filtered;
 mod ids;
 mod notes;
 mod options;
@@ -92,9 +93,6 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 pub const SEARCH_SYNTAX: &str = "deck:, tag:, note:, is:new/learn/review/due/suspended/buried, plain field text, * wildcard";
-const HOME_DECK_SQL: &str = "CASE WHEN c.odid != 0 THEN c.odid ELSE c.did END";
-const TRUE_DUE_SQL: &str = "CASE WHEN c.odid != 0 THEN c.odue ELSE c.due END";
-
 pub(crate) const fn home_deck(deck_id: Id, original_deck_id: Id) -> Id {
     if original_deck_id == 0 {
         deck_id

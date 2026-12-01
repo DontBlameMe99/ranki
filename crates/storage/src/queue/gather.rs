@@ -380,7 +380,7 @@ impl Gather<'_> {
         limit: usize,
     ) -> Result<(), StoreError> {
         let source = format!(
-            "FROM cards c WHERE c.queue = 1 AND c.due <= ? AND {}",
+            "FROM cards c WHERE c.queue IN (1, 4) AND c.due <= ? AND {}",
             self.filter
         );
         let order = "ORDER BY (c.reps = 0), c.due, c.id";

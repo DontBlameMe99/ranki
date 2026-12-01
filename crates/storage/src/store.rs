@@ -6,8 +6,6 @@
 //! collection file lifecycle.
 
 use crate::Collection;
-use crate::HOME_DECK_SQL;
-use crate::TRUE_DUE_SQL;
 use crate::TagsCache;
 use crate::anki;
 use crate::answers::write_card;
@@ -70,11 +68,13 @@ use ranki_model::Card;
 use ranki_model::DEFAULT_DECK_ID;
 use ranki_model::Deck;
 use ranki_model::DeckFsrsConfig;
+use ranki_model::DeckKind;
 use ranki_model::DeckPreset;
 use ranki_model::DeckSettings;
 use ranki_model::DeckStats;
 use ranki_model::DeckSteps;
 use ranki_model::DeckTotals;
+use ranki_model::FilteredDeck;
 use ranki_model::Id;
 use ranki_model::NewNote;
 use ranki_model::Note;
@@ -256,9 +256,57 @@ impl Store for Collection {
         })
     }
 
+    fn filtered_deck(
+        &self,
+        deck_id: Id,
+    ) -> Result<Option<FilteredDeck>, StoreError> {
+        Self::filtered_deck(self, deck_id)
+    }
+
+    fn create_filtered_deck(
+        &mut self,
+        name: &str,
+        definition: &FilteredDeck,
+        allow_empty: bool,
+    ) -> Result<(Id, usize), StoreError> {
+        Self::create_filtered_deck(self, name, definition, allow_empty)
+    }
+
+    fn update_filtered_deck(
+        &mut self,
+        deck_id: Id,
+        definition: &FilteredDeck,
+        allow_empty: bool,
+    ) -> Result<usize, StoreError> {
+        Self::update_filtered_deck(self, deck_id, definition, allow_empty)
+    }
+
+    fn rebuild_filtered_deck(
+        &mut self,
+        deck_id: Id,
+    ) -> Result<usize, StoreError> {
+        Self::rebuild_filtered_deck(self, deck_id)
+    }
+
+    fn empty_filtered_deck(
+        &mut self,
+        deck_id: Id,
+    ) -> Result<usize, StoreError> {
+        Self::empty_filtered_deck(self, deck_id)
+    }
+
     fn remove_deck(&mut self, id: Id) -> Result<(), StoreError> {
         if id == DEFAULT_DECK_ID {
             return Err(invalid("the Default deck cannot be removed"));
+        }
+        // Removing a filtered deck never deletes cards: it puts them back in
+        // their home decks first, so the rest of this path finds none here.
+        if self
+            .effective_decks()?
+            .iter()
+            .any(|deck| deck.id == id && deck.kind == DeckKind::Filtered)
+        {
+            self.empty_filtered_deck(id)?;
         }
         let transaction = self.conn.transaction().map_err(backend)?;
         let decks = deck_list_from(&transaction)?;
@@ -408,6 +456,14 @@ impl Store for Collection {
         limit: usize,
         now_secs: i64,
     ) -> Result<Vec<Card>, StoreError> {
+        if let Some(id) = deck_id
+            && self
+                .effective_decks()?
+                .iter()
+                .any(|deck| deck.id == id && deck.kind == DeckKind::Filtered)
+        {
+            return self.filtered_due_cards(id, limit, now_secs);
+        }
         let timing = self.timing(now_secs)?;
         let real_today = self.timing(anki::now_secs()?)?.days_elapsed;
         let (decks, presets) = self.queue_options()?;
@@ -692,8 +748,8 @@ impl Store for Collection {
         } else {
             let list = placeholders(3, filter.params.len());
             (
-                format!("AND {HOME_DECK_SQL} IN ({list})"),
-                format!("WHERE {HOME_DECK_SQL} IN ({list})"),
+                format!("AND c.did IN ({list})"),
+                format!("WHERE c.did IN ({list})"),
             )
         };
         let sql = stats_sql(&deck_and, &deck_where);
@@ -1271,17 +1327,17 @@ pub(crate) fn stats_sql(deck_and: &str, deck_where: &str) -> String {
     format!(
         "SELECT \
          (SELECT COUNT(*) FROM cards c WHERE c.queue = 0 {deck_and}), \
-         (SELECT COUNT(*) FROM cards c WHERE ((c.queue = 1 AND {TRUE_DUE_SQL} <= ?1) OR \
-          (c.queue = 3 AND {TRUE_DUE_SQL} <= ?2)) {deck_and}), \
-         (SELECT COUNT(*) FROM cards c WHERE c.queue = 2 AND {TRUE_DUE_SQL} <= ?2 {deck_and}), \
+         (SELECT COUNT(*) FROM cards c WHERE ((c.queue IN (1, 4) AND c.due <= ?1) OR \
+          (c.queue = 3 AND c.due <= ?2)) {deck_and}), \
+         (SELECT COUNT(*) FROM cards c WHERE c.queue = 2 AND c.due <= ?2 {deck_and}), \
          (SELECT COUNT(*) FROM cards c {deck_where})"
     )
 }
 
 pub(crate) fn due_forecast_sql() -> String {
-    format!(
-        "SELECT CASE WHEN c.queue IN (1, 4) OR {TRUE_DUE_SQL} < ?1 THEN ?1 ELSE {TRUE_DUE_SQL} END AS due_day, \
-         COUNT(*) FROM cards c WHERE (c.queue IN (1, 4) AND {TRUE_DUE_SQL} <= ?2) \
-         OR (c.queue IN (2, 3) AND {TRUE_DUE_SQL} <= ?3) GROUP BY due_day"
+    String::from(
+        "SELECT CASE WHEN c.queue IN (1, 4) OR c.due < ?1 THEN ?1 ELSE c.due END AS due_day, \
+         COUNT(*) FROM cards c WHERE (c.queue IN (1, 4) AND c.due <= ?2) \
+         OR (c.queue IN (2, 3) AND c.due <= ?3) GROUP BY due_day",
     )
 }

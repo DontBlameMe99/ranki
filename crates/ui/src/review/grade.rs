@@ -9,7 +9,7 @@ use super::{
     DEBOUNCE_SECS, Phase, UndoEntry,
     cards::{apply_loaded, clear_stage, render_state},
     progress::{answer_millis, now_secs, progress_fraction, session_complete},
-    queue::{ensure_current, insert_pending, requeue_learning},
+    queue::{self, ensure_current, insert_pending, requeue_learning},
     store::{
         end_store_session, record_write, reopen_store_session,
         sync_after_session, timing,
@@ -121,7 +121,7 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     }
     state.review.progress_from = before;
     state.review.studied += state.review.focused_elapsed;
-    let requeued = decision.card.queue == CardQueue::Learning;
+    let requeued = queue::waits_in_session(decision.card.queue);
     state.review.last_grade = Some(UndoEntry {
         card,
         revlog_id: log_id,

@@ -17,8 +17,8 @@ use super::{
 };
 use crate::{
     Options, SettingsSaver, add_card, browse, card_view, components,
-    deck_options, decks, nav, persist, review, settings, statistics, sync,
-    theme,
+    deck_options, decks, filtered_deck, nav, persist, review, settings,
+    statistics, sync, theme,
 };
 
 /// Which full-view screen is visible.
@@ -112,6 +112,7 @@ pub struct State {
     pub confirmation: Option<Confirmation>,
     pub import_running: bool,
     pub deck_options: deck_options::State,
+    pub filtered_deck: filtered_deck::State,
     pub decks_ui: decks::State,
     pub browse: browse::State,
     pub review: review::State,
@@ -188,6 +189,7 @@ impl State {
             confirmation: None,
             import_running: false,
             deck_options: deck_options::State::default(),
+            filtered_deck: filtered_deck::State::default(),
             decks_ui: decks::State::default(),
             browse: browse::State::default(),
             review: review::State::default(),

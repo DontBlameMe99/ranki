@@ -3,7 +3,7 @@
 use ranki_model::{Deck, DeckStats};
 
 use super::{Confirmation, PendingScene, State, ToastKind, View};
-use crate::{add_card, browse, deck_options, decks, sync};
+use crate::{add_card, browse, deck_options, decks, filtered_deck, sync};
 
 type Scene = (&'static str, fn(&mut State));
 
@@ -22,6 +22,7 @@ pub const SCENES: &[Scene] = &[
     ("settings", scene_settings),
     ("help", scene_help),
     ("deck-options", scene_deck_options),
+    ("filtered-deck", scene_filtered_deck),
     ("toast", scene_toast),
     ("confirm", scene_confirm),
 ];
@@ -148,6 +149,18 @@ fn scene_deck_options(state: &mut State) {
     if let Some(deck) = state.selected {
         deck_options::open(state, deck);
     }
+}
+
+/// A filtered deck form in preview mode, so the delay fields show too.
+fn scene_filtered_deck(state: &mut State) {
+    state.view = View::Decks;
+    select_first_deck(state);
+    decks::refresh(state);
+    filtered_deck::open_create(state);
+    state.filtered_deck.search = rune::TextEdit::new("tag:exam is:due");
+    state.filtered_deck.reschedule = false;
+    state.filtered_deck.second_enabled = true;
+    state.filtered_deck.second_search = rune::TextEdit::new("is:new");
 }
 
 fn scene_toast(state: &mut State) {

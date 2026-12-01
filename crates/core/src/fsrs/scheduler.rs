@@ -10,9 +10,13 @@ use ranki_model::Card;
 use ranki_model::CardQueue;
 use ranki_model::CardType;
 use ranki_model::DeckSteps;
+use ranki_model::FilteredDeck;
 use ranki_model::Rating;
+use ranki_model::RevLog;
+use ranki_model::RevLogKind;
 use ranki_model::ReviewDecision;
 use ranki_model::Timing;
+use ranki_model::next_id;
 
 use crate::shared::FuzzInput;
 use crate::shared::ReviewContext;
@@ -103,6 +107,8 @@ impl Default for FsrsPreset {
 pub struct FsrsScheduler {
     preset: FsrsPreset,
     params: FsrsParams,
+    /// The filtered deck the card is being studied in, when it has one.
+    preview: Option<FilteredDeck>,
 }
 
 struct Prepared {
@@ -123,6 +129,90 @@ impl FsrsScheduler {
         Self {
             preset: clamped,
             params: FsrsParams::default(),
+            preview: None,
+        }
+    }
+
+    /// Studies the card in a filtered deck.
+    ///
+    /// With rescheduling off, answers only decide when the card comes back
+    /// inside the session, and the card returns home finished.
+    #[must_use]
+    pub fn with_preview(mut self, preview: Option<FilteredDeck>) -> Self {
+        self.preview = preview;
+        self
+    }
+
+    /// True when answers in this deck must not touch real scheduling.
+    fn is_preview(&self) -> Option<&FilteredDeck> {
+        self.preview.as_ref().filter(|deck| !deck.reschedule)
+    }
+
+    /// One answer in a preview deck.
+    ///
+    /// Again, Hard and Good come back after the delay the deck sets, and a
+    /// zero delay or Easy sends the card home exactly as it arrived.
+    fn preview_decision(
+        card: &Card,
+        rating: Rating,
+        timing: &Timing,
+        deck: &FilteredDeck,
+    ) -> ReviewDecision {
+        let delay = match rating {
+            Rating::Again => deck.preview_again_secs,
+            Rating::Hard => deck.preview_hard_secs,
+            Rating::Good => deck.preview_good_secs,
+            Rating::Easy => 0,
+        };
+        let finished = delay == 0 || rating == Rating::Easy;
+        let mut answered = card.clone();
+        answered.modified = timing.now;
+        answered.usn = -1;
+        if finished {
+            answered.deck_id = card.original_deck_id;
+            answered.original_deck_id = 0;
+            if card.original_due != 0 {
+                answered.due = card.original_due;
+            }
+            answered.original_due = 0;
+            if card.queue.is_due() {
+                answered.queue =
+                    restored_queue(answered.card_type, answered.due);
+            }
+        } else {
+            answered.queue = CardQueue::Preview;
+            answered.due = timing.now.saturating_add(i64::from(delay));
+        }
+        // The delay the card carried, recovered from the due stamp and the
+        // answer that set it.
+        let last_interval = if card.queue == CardQueue::Preview {
+            i32::try_from(card.due.saturating_sub(card.modified))
+                .unwrap_or_default()
+                .wrapping_neg()
+        } else {
+            0
+        };
+        let interval = if finished {
+            0
+        } else {
+            i32::try_from(delay).unwrap_or_default().saturating_neg()
+        };
+        let revlog = RevLog {
+            id: next_id(timing.now.saturating_mul(1_000)),
+            card_id: card.id,
+            usn: -1,
+            ease: rating.code(),
+            interval,
+            last_interval,
+            factor: answered.factor,
+            time_ms: 0,
+            kind: RevLogKind::Filtered,
+        };
+        ReviewDecision {
+            card: answered,
+            revlog,
+            expected_modified: card.modified,
+            expected_usn: card.usn,
         }
     }
 
@@ -162,6 +252,7 @@ impl FsrsScheduler {
         Self {
             preset,
             params: self.params.clone(),
+            preview: self.preview.clone(),
         }
     }
 
@@ -458,12 +549,19 @@ impl FsrsScheduler {
         last_review_secs: Option<i64>,
         answer_ms: u32,
     ) -> Option<ReviewDecision> {
-        let ctx =
-            self.context(card, rating, timing, last_review_secs, answer_ms);
         if !is_schedulable(card) {
             return None;
         }
-        Some(finish(&ctx, self.plan(&ctx)))
+        if let Some(deck) = self.is_preview() {
+            return Some(Self::preview_decision(card, rating, timing, deck));
+        }
+        let ctx =
+            self.context(card, rating, timing, last_review_secs, answer_ms);
+        let mut decision = finish(&ctx, self.plan(&ctx));
+        if self.preview.is_some() {
+            settle_filtered_card(card, timing, &mut decision);
+        }
+        Some(decision)
     }
 
     /// Returns the interval a rating would produce without writing a log.
@@ -480,6 +578,9 @@ impl FsrsScheduler {
         if !is_schedulable(card) {
             return card.interval;
         }
+        if let Some(deck) = self.is_preview() {
+            return preview_seconds(deck, rating);
+        }
         let ctx = self.context(card, rating, timing, last_review_secs, 0);
         preview_interval(&self.plan(&ctx))
     }
@@ -494,6 +595,14 @@ impl FsrsScheduler {
     ) -> [i32; 4] {
         if !is_schedulable(card) {
             return [card.interval; 4];
+        }
+        if let Some(deck) = self.is_preview() {
+            return [
+                preview_seconds(deck, Rating::Again),
+                preview_seconds(deck, Rating::Hard),
+                preview_seconds(deck, Rating::Good),
+                preview_seconds(deck, Rating::Easy),
+            ];
         }
         let card_data = CardData::parse(&card.data);
         let elapsed = CardData::elapsed_days(card, last_review_secs, *timing);
@@ -541,6 +650,58 @@ impl FsrsScheduler {
             &self.preset.learning_steps_seconds
         };
         step_preview_interval(ctx, steps, graduation)
+    }
+}
+
+/// Keeps a card in its filtered deck until it graduates, then sends it home.
+///
+/// Anki mirrors the card's due into odue while it stays, so a review that is
+/// ahead of schedule keeps its place in line, and clears both od fields when
+/// the answer leaves the card in a review state.
+fn settle_filtered_card(
+    card: &Card,
+    timing: &Timing,
+    decision: &mut ReviewDecision,
+) {
+    if decision.card.original_deck_id == 0 {
+        return;
+    }
+    if decision.card.card_type == CardType::Review {
+        decision.card.deck_id = decision.card.original_deck_id;
+        decision.card.original_deck_id = 0;
+        decision.card.original_due = 0;
+        // Reviewing ahead of schedule is a cram answer, not a real review.
+        if card.original_due > i64::from(timing.days_elapsed) {
+            decision.revlog.kind = RevLogKind::Filtered;
+        }
+    } else {
+        decision.card.original_due = decision.card.due;
+    }
+}
+
+/// The delay a preview rating shows on its button, as negative seconds.
+fn preview_seconds(deck: &FilteredDeck, rating: Rating) -> i32 {
+    let delay = match rating {
+        Rating::Again => deck.preview_again_secs,
+        Rating::Hard => deck.preview_hard_secs,
+        Rating::Good => deck.preview_good_secs,
+        Rating::Easy => 0,
+    };
+    i32::try_from(delay).unwrap_or(i32::MAX).wrapping_neg()
+}
+
+/// The queue a card returns to, derived from its type and restored due.
+const fn restored_queue(card_type: CardType, due: i64) -> CardQueue {
+    match card_type {
+        CardType::New => CardQueue::New,
+        CardType::Review => CardQueue::Review,
+        CardType::Learning | CardType::Relearning => {
+            if due > 1_000_000_000 {
+                CardQueue::Learning
+            } else {
+                CardQueue::DayLearning
+            }
+        }
     }
 }
 

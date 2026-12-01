@@ -513,7 +513,7 @@ fn schema11_preset_write_keeps_new_card_order_mapping() {
 }
 
 #[test]
-fn schema18_i64_preset_ids_survive_and_filtered_kind_is_not_rewrapped() {
+fn schema18_i64_preset_ids_survive_and_filtered_kind_round_trips() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("collection.anki2");
     let conn = schema18(&path);
@@ -529,9 +529,19 @@ fn schema18_i64_preset_ids_survive_and_filtered_kind_is_not_rewrapped() {
         params![nested(1, &payload)],
     )
     .expect("normal deck");
+    // A filtered deck's kind carries its own message: rescheduling on, one
+    // empty search term with a limit of 5 and the due order, and a 60 second
+    // preview delay, which is Anki's default shape.
+    let mut term = varint(1, 0);
+    term.clear();
+    term.extend(varint(2, 5));
+    term.extend(varint(3, 6));
+    let mut filtered_payload = varint(1, 1);
+    filtered_payload.extend(nested(2, &term));
+    filtered_payload.extend(varint(7, 60));
     conn.execute(
         "INSERT INTO decks VALUES (10, 'Filtered', 0, 0, x'', ?1)",
-        params![nested(2, &payload)],
+        params![nested(2, &filtered_payload)],
     )
     .expect("deck");
     drop(conn);
@@ -555,7 +565,13 @@ fn schema18_i64_preset_ids_survive_and_filtered_kind_is_not_rewrapped() {
         .find(|deck| deck.id == 11)
         .expect("normal deck");
     assert_eq!(wide.preset_id, id);
-    assert_eq!(deck.raw_kind.as_deref(), Some(payload.as_slice()));
+    assert_eq!(deck.raw_kind.as_deref(), Some(filtered_payload.as_slice()));
+    let definition = deck.filtered.clone().expect("definition");
+    assert!(definition.reschedule);
+    assert_eq!(definition.preview_again_secs, 60);
+    assert_eq!(definition.terms.len(), 1);
+    assert_eq!(definition.terms[0].limit, 5);
+    assert_eq!(definition.terms[0].order, ranki_model::FilteredOrder::Due);
     let mut changed = deck;
     changed.name = "Renamed".into();
     store.write_deck(&changed).expect("write deck");
@@ -567,12 +583,12 @@ fn schema18_i64_preset_ids_survive_and_filtered_kind_is_not_rewrapped() {
         .expect("filtered deck");
     assert_eq!(reread.name, "Renamed");
     assert_eq!(reread.kind, DeckKind::Filtered);
-    assert_eq!(reread.raw_kind.as_deref(), Some(payload.as_slice()));
+    assert_eq!(reread.filtered, Some(definition));
     let conn = open(&path);
     let kind: Vec<u8> = conn
         .query_row("SELECT kind FROM decks WHERE id = 10", [], |row| row.get(0))
         .expect("kind");
-    assert_eq!(kind, nested(2, &payload));
+    assert_eq!(kind, nested(2, &filtered_payload));
 
     let mut preset = preset;
     preset.new_per_day = 9;

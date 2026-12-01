@@ -24,7 +24,7 @@ pub(super) fn seed_session(state: &mut AppState, cards: Vec<Card>) {
     }
     state.review.session_weight = state.review.weights.values().sum();
     for card in cards {
-        if card.queue == CardQueue::Learning {
+        if waits_in_session(card.queue) {
             insert_pending(&mut state.review.pending, card);
         } else {
             state.review.queue.push_back(card);
@@ -35,6 +35,12 @@ pub(super) fn seed_session(state: &mut AppState, cards: Vec<Card>) {
 /// The learning and relearning steps a deck walks its cards through.
 fn deck_steps(state: &AppState, deck_id: Id) -> DeckSteps {
     state.store.deck_steps(deck_id).unwrap_or_default()
+}
+
+/// Learning steps and preview repeats both wait for their delay, then come
+/// back inside the same session.
+pub const fn waits_in_session(queue: CardQueue) -> bool {
+    matches!(queue, CardQueue::Learning | CardQueue::Preview)
 }
 
 const fn pending_key(card: &Card) -> (bool, i64) {
@@ -67,9 +73,9 @@ pub(super) fn take_due_learning(
     pending: &mut VecDeque<Card>,
     cutoff: i64,
 ) -> Option<Card> {
-    let index = pending.iter().position(|card| {
-        card.queue == CardQueue::Learning && card.due <= cutoff
-    })?;
+    let index = pending
+        .iter()
+        .position(|card| waits_in_session(card.queue) && card.due <= cutoff)?;
     if index == 0 {
         pending.pop_front()
     } else {
