@@ -184,6 +184,20 @@ jobs:
           restore-keys: |
             cargo-bench-release-${{ runner.os }}-${{ steps.variant.outputs.skip_gui }}-${{ steps.variant.outputs.legacy_api }}-
 
+      - name: Freshen the sources
+        env:
+          DIR: ${{ steps.variant.outputs.dir }}
+        run: |
+          # A restored build tree arrives with the mtimes it was cached with,
+          # and cargo decides whether an output is up to date by comparing it
+          # with the source mtimes. A tree saved by another variant could
+          # therefore be accepted as this variant's own and the measurement
+          # would describe the wrong commit. Touching the sources makes every
+          # workspace crate newer than anything the cache brought, while the
+          # dependencies still come from the vendored tree and are reused.
+          find "$GITHUB_WORKSPACE" "$(realpath "$DIR")" -path '*/target' -prune -o -type f -print0 |
+            xargs -0 -r touch
+
       - name: Build variant
         env:
           SHA: ${{ matrix.sha }}
