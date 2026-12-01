@@ -1,13 +1,13 @@
 //! The estimated review load of a set of cards at a desired retention.
 
+use fsrs::MemoryState;
 use ranki_model::Card;
 use ranki_model::Rating;
 use ranki_model::Timing;
 
 use super::interval::interval_days_for_stability;
 use super::memory::CardData;
-use super::memory::Memory;
-use super::memory::update_memory;
+use super::memory::next_states;
 use super::params::FsrsParams;
 
 /// The FSRS state the estimate needs from one card.
@@ -55,7 +55,7 @@ pub fn estimated_reviews(
 ) -> Vec<usize> {
     let mut counts = vec![0_usize; horizon];
     for card in cards {
-        let mut memory = Memory {
+        let mut memory = MemoryState {
             stability: card.stability,
             difficulty: card.difficulty,
         };
@@ -77,7 +77,9 @@ pub fn estimated_reviews(
             };
             *slot = slot.saturating_add(1);
             let answered = elapsed.max(interval_days);
-            memory = update_memory(params, memory, answered, Rating::Good);
+            memory = next_states(params, Some(memory), retention, answered)
+                .get(usize::from(Rating::Good.code()).saturating_sub(1))
+                .map_or(memory, |state| state.memory);
             elapsed = 0;
         }
     }
