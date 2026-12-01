@@ -1079,6 +1079,65 @@ fn undo_review_restores_card_and_deletes_log() {
 }
 
 #[test]
+fn remove_cards_returns_what_restore_removed_puts_back() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let ids = store
+        .add_note(&note(&["gone soon", "answer"], &["kept"]))
+        .expect("add note");
+    let now = now_secs();
+    let before = store
+        .due_cards(None, 1, now)
+        .expect("due")
+        .pop()
+        .expect("due card");
+    let decision = FsrsScheduler::default().schedule(
+        &before,
+        Rating::Good,
+        now,
+        store.collection_created().expect("created"),
+    );
+    store.apply_review(&decision).expect("grade");
+    let graded = store.card(ids[0]).expect("card").expect("exists");
+    let kept_note = store
+        .note(graded.note_id)
+        .expect("note")
+        .expect("kept note");
+
+    let removed = store.remove_cards(&[graded.id]).expect("remove");
+    assert_eq!(removed.cards, vec![graded.clone()]);
+    assert_eq!(removed.notes.first(), Some(&kept_note));
+    assert_eq!(removed.logs.len(), 1);
+    assert!(store.card(graded.id).expect("card").is_none());
+    assert!(store.note(kept_note.id).expect("note").is_none());
+    assert_eq!(store.review_history().expect("history").len(), 0);
+
+    store.restore_removed(&removed).expect("restore");
+    assert_eq!(
+        store.card(graded.id).expect("card").expect("back"),
+        graded,
+        "the card comes back with its scheduling and its id"
+    );
+    assert_eq!(
+        store.note(kept_note.id).expect("note").expect("back"),
+        kept_note
+    );
+    let history = store.review_history().expect("history");
+    assert_eq!(history.len(), 1, "the review log comes back");
+    assert_eq!(history[0].card_id, graded.id);
+
+    let graves = Connection::open(&path).expect("read");
+    let count: i64 = graves
+        .query_row(
+            "SELECT COUNT(*) FROM graves WHERE oid IN (?1, ?2)",
+            [graded.id, kept_note.id],
+            |row| row.get(0),
+        )
+        .expect("graves");
+    assert_eq!(count, 0, "the removal graves are gone");
+}
+
+#[test]
 fn grade_undo_grade_uses_the_restored_revision() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");

@@ -30,7 +30,9 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         return;
     }
     match action {
-        UiAction::SetAside(_) if state.view == View::Browse => {
+        UiAction::SetAside(_) | UiAction::Undo
+            if state.view == View::Browse =>
+        {
             browse::handle(state, action, tx);
         }
         UiAction::Reveal

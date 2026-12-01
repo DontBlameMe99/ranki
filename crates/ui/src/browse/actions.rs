@@ -3,7 +3,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ranki_model::{Card, CardQueue, Id};
+use ranki_model::{Card, CardQueue, Id, StoreError};
 use rune::{Key, KeyEvent, PointerPress, Tx};
 
 use crate::app::{
@@ -13,7 +13,7 @@ use crate::app::{
 use crate::review;
 
 use super::{
-    CardMenu,
+    CardMenu, UndoEntry,
     collapse::COLLAPSE_MOTION,
     data::{BrowseEntry, ensure_card_loaded, load_visible_rows},
     query::{rebuild_browse_entries, refresh_browse, schedule_refresh},
@@ -76,6 +76,7 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
         UiAction::SetAside(set_aside_action) if state.view == View::Browse => {
             set_aside(state, set_aside_action);
         }
+        UiAction::Undo if state.view == View::Browse => undo(state),
         _ => {}
     }
 }
@@ -210,9 +211,10 @@ pub(super) fn open_selection_menu(state: &mut AppState, at: PointerPress) {
 /// Moves the cards to `deck_id`, restoring a filtered card's home first the
 /// way the CLI's `card move` does.
 pub(super) fn move_cards(state: &mut AppState, ids: &[Id], deck_id: Id) {
+    let before = load_cards(state, ids);
     let mut written = Vec::new();
     let mut failure = None;
-    for mut card in load_cards(state, ids) {
+    for mut card in before.iter().cloned() {
         if card.deck_id == deck_id && card.original_deck_id == 0 {
             continue;
         }
@@ -226,15 +228,17 @@ pub(super) fn move_cards(state: &mut AppState, ids: &[Id], deck_id: Id) {
         }
     }
     let moved = written.len();
-    finish(state, &written, failure);
+    let session = finish(state, &written, failure);
+    remember(state, before, &written, session);
     report(state, moved, ("moved", "move"));
 }
 
 /// Suspends the cards, or restores them when they are suspended.
 pub(super) fn suspend_cards(state: &mut AppState, ids: &[Id], suspend: bool) {
+    let before = load_cards(state, ids);
     let mut written = Vec::new();
     let mut failure = None;
-    for mut card in load_cards(state, ids) {
+    for mut card in before.iter().cloned() {
         if (card.queue == CardQueue::Suspended) == suspend {
             continue;
         }
@@ -258,14 +262,16 @@ pub(super) fn suspend_cards(state: &mut AppState, ids: &[Id], suspend: bool) {
     } else {
         ("unsuspended", "unsuspend")
     };
-    finish(state, &written, failure);
+    let session = finish(state, &written, failure);
+    remember(state, before, &written, session);
     report(state, changed, (done, verb));
 }
 
 /// Buries the cards for the rest of the day, or brings them back.
 pub(super) fn bury_cards(state: &mut AppState, ids: &[Id], bury: bool) {
-    let candidates = load_cards(state, ids)
-        .into_iter()
+    let before = load_cards(state, ids);
+    let candidates = before
+        .iter()
         .filter(|card| bury != is_buried(card.queue))
         .map(|card| card.id)
         .collect::<Vec<_>>();
@@ -286,10 +292,13 @@ pub(super) fn bury_cards(state: &mut AppState, ids: &[Id], bury: bool) {
     };
     match result {
         Ok(changed) => {
-            finish(state, &candidates, None);
+            let session = finish(state, &candidates, None);
+            remember(state, before, &candidates, session);
             report(state, changed, (done, verb));
         }
-        Err(error) => finish(state, &[], Some(error)),
+        Err(error) => {
+            finish(state, &[], Some(error));
+        }
     }
 }
 
@@ -310,6 +319,7 @@ pub(super) fn edit_tags(
     remove: &[String],
 ) {
     let notes = note_ids(state, ids);
+    let before = note_tags(state, &notes);
     match state.store.edit_note_tags(&notes, add, remove) {
         Ok(0) => {
             finish(state, &[], None);
@@ -317,13 +327,16 @@ pub(super) fn edit_tags(
         }
         Ok(changed) => {
             finish(state, &[], None);
+            state.browse.undo = Some(UndoEntry::Tags { before });
             let noun = if changed == 1 { "note" } else { "notes" };
             state.toast(
                 ToastKind::Success,
                 format!("Tags saved on {changed} {noun}"),
             );
         }
-        Err(error) => finish(state, &[], Some(error)),
+        Err(error) => {
+            finish(state, &[], Some(error));
+        }
     }
 }
 
@@ -332,35 +345,30 @@ pub fn remove_cards(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     if ids.is_empty() {
         return;
     }
-    let mut gone = Vec::new();
-    let mut failure = None;
-    for id in ids {
-        match state.store.remove_card(*id) {
-            Ok(()) => {
-                gone.push(*id);
-                let _ = state.browse.rows.remove(id);
-            }
-            Err(error) => failure = Some(error),
+    let removed = match state.store.remove_cards(ids) {
+        Ok(removed) => removed,
+        Err(error) => {
+            state.toast(
+                ToastKind::Error,
+                format!("Could not remove card: {error}"),
+            );
+            return;
         }
-    }
-    let removed = gone.len();
-    if removed > 0 {
-        state.browse.selected.clear();
-        state.browse.menu = None;
-        review::forget_cards(state, &gone);
-        state.reload_collection();
-        refresh_browse(state);
-        let message = if removed == 1 {
-            String::from("Card removed")
-        } else {
-            format!("Removed {removed} cards")
-        };
-        state.toast(ToastKind::Success, message);
-    }
-    if let Some(error) = failure {
-        state
-            .toast(ToastKind::Error, format!("Could not remove card: {error}"));
-    }
+    };
+    let gone = removed.cards.iter().map(|card| card.id).collect::<Vec<_>>();
+    let count = gone.len();
+    state.browse.selected.clear();
+    state.browse.menu = None;
+    let session = review::forget_cards(state, &gone);
+    state.browse.undo = Some(UndoEntry::Removed { removed, session });
+    state.reload_collection();
+    refresh_browse(state);
+    let message = if count == 1 {
+        String::from("Card removed")
+    } else {
+        format!("Removed {count} cards")
+    };
+    state.toast(ToastKind::Success, message);
 }
 
 /// The cards behind `ids`, read from the store so a card scrolled out of the
@@ -386,6 +394,162 @@ fn note_ids(state: &AppState, ids: &[Id]) -> Vec<Id> {
     notes
 }
 
+/// The tags each of `notes` had, so an undo can put them back.
+fn note_tags(state: &AppState, notes: &[Id]) -> Vec<(Id, Vec<String>)> {
+    notes
+        .iter()
+        .filter_map(|id| {
+            let note = state.store.note(*id).ok().flatten()?;
+            Some((note.id, note.tags))
+        })
+        .collect()
+}
+
+/// Keeps the cards a write changed, so Ctrl Z can put them back.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the entry names the cards, what changed, and what left the session"
+)]
+fn remember(
+    state: &mut AppState,
+    before: Vec<Card>,
+    written: &[Id],
+    session: Vec<Card>,
+) {
+    if written.is_empty() {
+        return;
+    }
+    let changed = before
+        .into_iter()
+        .filter(|card| written.contains(&card.id))
+        .collect();
+    state.browse.undo = Some(UndoEntry::Cards {
+        before: changed,
+        session,
+    });
+}
+
+/// Reverses the last write this screen made.
+fn undo(state: &mut AppState) {
+    let Some(entry) = state.browse.undo.take() else {
+        return;
+    };
+    let reversed = match entry {
+        UndoEntry::Cards { before, session } => {
+            restore_cards_state(state, &before).map(|()| session)
+        }
+        UndoEntry::Tags { before } => {
+            restore_tags(state, &before).map(|()| Vec::new())
+        }
+        UndoEntry::Removed { removed, session } => {
+            state.store.restore_removed(&removed).map(|()| session)
+        }
+    };
+    state.browse.menu = None;
+    state.reload_collection();
+    refresh_browse(state);
+    match reversed {
+        Ok(session) => review::restore_cards(state, &session),
+        Err(error) => {
+            state.toast(ToastKind::Error, format!("Could not undo: {error}"));
+        }
+    }
+}
+
+/// Puts every card back the way `before` describes.
+fn restore_cards_state(
+    state: &mut AppState,
+    before: &[Card],
+) -> Result<(), StoreError> {
+    let mut failure = None;
+    for card in before {
+        if let Err(error) = restore_card(state, card) {
+            failure.get_or_insert(error);
+        }
+    }
+    failure.map_or(Ok(()), Err)
+}
+
+/// Puts a card back the way `before` describes, keeping the stamps it has now.
+fn restore_card(state: &mut AppState, before: &Card) -> Result<(), StoreError> {
+    let Some(mut card) = state.store.card(before.id)? else {
+        return Err(StoreError::NotFound(format!("card {}", before.id)));
+    };
+    card.deck_id = before.deck_id;
+    card.card_type = before.card_type;
+    card.queue = before.queue;
+    card.due = before.due;
+    card.interval = before.interval;
+    card.factor = before.factor;
+    card.reps = before.reps;
+    card.lapses = before.lapses;
+    card.left = before.left;
+    card.original_due = before.original_due;
+    card.original_deck_id = before.original_deck_id;
+    state.store.update_card(&card, now_secs())
+}
+
+/// Puts each note's tags back, one write per distinct change.
+fn restore_tags(
+    state: &mut AppState,
+    before: &[(Id, Vec<String>)],
+) -> Result<(), StoreError> {
+    let mut groups: Vec<TagChange> = Vec::new();
+    for (note_id, tags) in before {
+        let Some(note) = state.store.note(*note_id)? else {
+            continue;
+        };
+        let change = TagChange {
+            add: tags
+                .iter()
+                .filter(|tag| !has_tag(&note.tags, tag))
+                .cloned()
+                .collect(),
+            remove: note
+                .tags
+                .iter()
+                .filter(|tag| !has_tag(tags, tag))
+                .cloned()
+                .collect(),
+            notes: vec![*note_id],
+        };
+        if change.is_empty() {
+            continue;
+        }
+        match groups.iter_mut().find(|group| {
+            group.add == change.add && group.remove == change.remove
+        }) {
+            Some(group) => group.notes.push(*note_id),
+            None => groups.push(change),
+        }
+    }
+    for group in groups {
+        state
+            .store
+            .edit_note_tags(&group.notes, &group.add, &group.remove)?;
+    }
+    Ok(())
+}
+
+/// The tags one undo adds back and takes away, with the notes it does it to.
+struct TagChange {
+    add: Vec<String>,
+    remove: Vec<String>,
+    notes: Vec<Id>,
+}
+
+impl TagChange {
+    const fn is_empty(&self) -> bool {
+        self.add.is_empty() && self.remove.is_empty()
+    }
+}
+
+/// Whether `tags` holds `wanted`, matching the store's case-blind comparison.
+fn has_tag(tags: &[String], wanted: &str) -> bool {
+    let key = wanted.to_lowercase();
+    tags.iter().any(|tag| tag.to_lowercase() == key)
+}
+
 /// Restores a card that lives in a filtered deck to its home deck's queue.
 fn restore_home(card: &mut Card) {
     if card.original_deck_id == 0 {
@@ -406,13 +570,14 @@ fn restore_home(card: &mut Card) {
 /// Reloads the collection and the table after a write, and reports a failure.
 ///
 /// `written` is the cards the write changed: only those leave the session, so a
-/// tag edit, a no-op and a failed write keep the queue as it was.
+/// tag edit, a no-op and a failed write keep the queue as it was. Returns the
+/// cards the write dropped from the session.
 fn finish(
     state: &mut AppState,
     written: &[Id],
     failure: Option<ranki_model::StoreError>,
-) {
-    review::forget_cards(state, written);
+) -> Vec<Card> {
+    let session = review::forget_cards(state, written);
     state.browse.menu = None;
     state.browse.prompt = None;
     state.reload_collection();
@@ -423,6 +588,7 @@ fn finish(
             format!("Could not save the change: {error}"),
         );
     }
+    session
 }
 
 /// Reports one bulk write with the count it changed.

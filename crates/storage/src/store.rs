@@ -60,6 +60,7 @@ use crate::notes::normalize_note_text;
 use crate::options;
 use crate::queue;
 use crate::records;
+use crate::restore;
 use crate::scheduling::clamped_retention;
 use crate::scheduling::next_position;
 use crate::scheduling::read_deck_steps;
@@ -89,6 +90,7 @@ use ranki_model::LoadBalance;
 use ranki_model::NewNote;
 use ranki_model::Note;
 use ranki_model::NoteModel;
+use ranki_model::RemovedCards;
 use ranki_model::RevLog;
 use ranki_model::ReviewDecision;
 use ranki_model::StockModelKind;
@@ -756,6 +758,44 @@ impl Store for Collection {
                 decks: Vec::new(),
             },
         )?;
+        transaction.commit().map_err(backend)
+    }
+
+    fn remove_cards(&mut self, ids: &[Id]) -> Result<RemovedCards, StoreError> {
+        if ids.is_empty() {
+            return Ok(RemovedCards::default());
+        }
+        let mut cards = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(card) = self.card(*id)? else {
+                return Err(StoreError::NotFound(format!("card {id}")));
+            };
+            cards.push(card);
+        }
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let removed = restore::take_removed(&transaction, &cards)?;
+        let col = records::read_col(&transaction)?;
+        let stamp = col_stamp(&col)?;
+        write_col_metadata(&transaction, &stamp, None)?;
+        write_graves(
+            &transaction,
+            &stamp,
+            &Graves {
+                cards: removed.cards.iter().map(|card| card.id).collect(),
+                notes: removed.notes.iter().map(|note| note.id).collect(),
+                decks: Vec::new(),
+            },
+        )?;
+        transaction.commit().map_err(backend)?;
+        Ok(removed)
+    }
+
+    fn restore_removed(
+        &mut self,
+        removed: &RemovedCards,
+    ) -> Result<(), StoreError> {
+        let transaction = self.conn.transaction().map_err(backend)?;
+        restore::restore_removed(&transaction, removed)?;
         transaction.commit().map_err(backend)
     }
 

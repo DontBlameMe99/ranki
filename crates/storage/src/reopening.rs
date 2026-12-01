@@ -33,6 +33,7 @@ use ranki_model::LoadBalance;
 use ranki_model::NewNote;
 use ranki_model::Note;
 use ranki_model::NoteModel;
+use ranki_model::RemovedCards;
 use ranki_model::RevLog;
 use ranki_model::ReviewDecision;
 use ranki_model::StockModelKind;
@@ -304,6 +305,8 @@ impl Store for ReopeningCollection {
             -> Result<Vec<Id>, StoreError>;
         update_note(note: &Note, deck_id: Id) -> Result<(), StoreError>;
         remove_card(id: Id) -> Result<(), StoreError>;
+        remove_cards(ids: &[Id]) -> Result<RemovedCards, StoreError>;
+        restore_removed(removed: &RemovedCards) -> Result<(), StoreError>;
         apply_review(decision: &ReviewDecision) -> Result<Id, StoreError>;
         apply_review_with_options(decision: &ReviewDecision, options: &ApplyReviewOptions)
             -> Result<Id, StoreError>;

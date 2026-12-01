@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
-use ranki_model::{BrowseCard, Id};
+use ranki_model::{BrowseCard, Card, Id, RemovedCards};
 use rune::{PointerPress, TextEdit, Tx};
 
 use crate::app::{State as AppState, View};
@@ -79,6 +79,24 @@ enum Prompt {
     },
 }
 
+/// One browse write, kept so Ctrl Z can put it back.
+#[derive(Clone, Debug)]
+pub enum UndoEntry {
+    /// The scheduling each card had before a move, suspend, or bury.
+    Cards {
+        before: Vec<Card>,
+        /// The cards the write dropped from the review session.
+        session: Vec<Card>,
+    },
+    /// The tags each note had before a tag prompt wrote to it.
+    Tags { before: Vec<(Id, Vec<String>)> },
+    /// What a removal deleted, and the cards it dropped from the session.
+    Removed {
+        removed: RemovedCards,
+        session: Vec<Card>,
+    },
+}
+
 #[derive(Default)]
 pub struct State {
     pub search: TextEdit,
@@ -110,6 +128,8 @@ pub struct State {
     prompt: Option<Prompt>,
     tag_input: TextEdit,
     tag_chips: Vec<String>,
+    /// The last write this screen made, until Ctrl Z reverses it.
+    undo: Option<UndoEntry>,
 }
 
 /// Invalidates the cached result set and rebuilds it from the current query.

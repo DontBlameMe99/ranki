@@ -36,6 +36,7 @@ mod options;
 mod queue;
 mod records;
 mod reopening;
+mod restore;
 mod scheduling;
 mod schema;
 mod search;

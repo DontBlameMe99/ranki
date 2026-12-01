@@ -2473,3 +2473,240 @@ fn browse_tag_edit_keeps_the_review_stage() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// The primary-modifier Z the window sends for Ctrl Z off macOS.
+fn ctrl_z(rt: &mut Rt) {
+    press(rt, Key::Command('z'), Mods::default());
+}
+
+#[test]
+fn browse_ctrl_z_puts_a_deleted_card_and_note_back() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id =
+        f.rt.state
+            .browse
+            .hits
+            .first()
+            .map(|hit| hit.card_id)
+            .ok_or("no card row")?;
+    let note = f.rt.state.store.card(id).unwrap().unwrap();
+    let tags = f.rt.state.store.note(note.note_id).unwrap().unwrap().tags;
+
+    click_key(&mut f.rt, &format!("browse-row-{id}"))?;
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    click_key(&mut f.rt, "browse-remove")?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::Confirm, tx));
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.state.store.card(id).unwrap().is_none(),
+        "the card is deleted before the undo"
+    );
+
+    ctrl_z(&mut f.rt);
+    let restored =
+        f.rt.state
+            .store
+            .card(id)
+            .unwrap()
+            .ok_or("the deleted card does not come back")?;
+    assert_eq!(restored.note_id, note.note_id, "the note keeps its id");
+    assert_eq!(restored.due, note.due, "the scheduling comes back");
+    assert_eq!(
+        f.rt.state.store.note(note.note_id).unwrap().unwrap().tags,
+        tags,
+        "the tags come back"
+    );
+    assert!(
+        f.rt.state.browse.hits.iter().any(|hit| hit.card_id == id),
+        "the table rows the card again"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_ctrl_z_moves_the_cards_back_to_their_deck() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    let archive =
+        f.rt.state
+            .store
+            .create_deck("Archive")
+            .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| state.reload_collection());
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id =
+        f.rt.state
+            .browse
+            .hits
+            .first()
+            .map(|hit| hit.card_id)
+            .ok_or("no card row")?;
+    let home = f.rt.state.store.card(id).unwrap().unwrap().deck_id;
+    let home_path =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .find(|hit| hit.card_id == id)
+            .map(|hit| hit.deck_path.clone());
+
+    click_key(&mut f.rt, &format!("browse-row-{id}"))?;
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    click_key(&mut f.rt, "browse-move")?;
+    let choice =
+        f.rt.state
+            .decks
+            .iter()
+            .position(|deck| deck.id == archive.id)
+            .ok_or("the new deck is missing from the picker")?;
+    click_key(&mut f.rt, "browse-deck-select-trigger")?;
+    click_key(&mut f.rt, &format!("option{choice}"))?;
+    click_key(&mut f.rt, "browse-deck-move")?;
+    assert_eq!(
+        f.rt.state.store.card(id).unwrap().unwrap().deck_id,
+        archive.id
+    );
+
+    ctrl_z(&mut f.rt);
+    assert_eq!(
+        f.rt.state.store.card(id).unwrap().unwrap().deck_id,
+        home,
+        "the card is back in its deck"
+    );
+    let path =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .find(|hit| hit.card_id == id)
+            .map(|hit| hit.deck_path.clone());
+    assert_eq!(path, home_path, "the table reloaded");
+    Ok(())
+}
+
+#[test]
+fn browse_ctrl_z_removes_a_tag_from_the_notes_that_lacked_it()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    let notes = ids
+        .iter()
+        .map(|id| f.rt.state.store.card(*id).unwrap().unwrap().note_id)
+        .collect::<Vec<_>>();
+    f.rt.state
+        .store
+        .edit_note_tags(&notes[..1], &[String::from("hard")], &[])
+        .map_err(|error| error.to_string())?;
+
+    click_key(&mut f.rt, &format!("browse-row-{}", ids[0]))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{}", ids[1]),
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    )?;
+    click_key(&mut f.rt, &format!("browse-menu-{}", ids[0]))?;
+    click_key(&mut f.rt, "browse-add-tags")?;
+    click_key(&mut f.rt, "browse-tags-input")?;
+    text(&mut f.rt, "hard");
+    click_key(&mut f.rt, "browse-tags-save")?;
+    f.rt.frame(STEP);
+    for note in &notes {
+        assert_eq!(
+            f.rt.state.store.note(*note).unwrap().unwrap().tags,
+            vec![String::from("hard")]
+        );
+    }
+
+    ctrl_z(&mut f.rt);
+    assert_eq!(
+        f.rt.state.store.note(notes[0]).unwrap().unwrap().tags,
+        vec![String::from("hard")],
+        "the note that already had the tag keeps it"
+    );
+    assert!(
+        f.rt.state
+            .store
+            .note(notes[1])
+            .unwrap()
+            .unwrap()
+            .tags
+            .is_empty(),
+        "the note the prompt tagged loses it"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_ctrl_z_suspends_and_unsuspends_from_the_selection()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    start_review(&mut f);
+    let queued =
+        f.rt.state
+            .review
+            .queue
+            .iter()
+            .map(|card| card.id)
+            .collect::<Vec<_>>();
+    let id = *queued.first().ok_or("the session queued no card")?;
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{id}"))?;
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    click_key(&mut f.rt, "browse-suspend")?;
+    assert_eq!(
+        f.rt.state.store.card(id).unwrap().unwrap().queue,
+        CardQueue::Suspended
+    );
+
+    ctrl_z(&mut f.rt);
+    assert_eq!(
+        f.rt.state.store.card(id).unwrap().unwrap().queue,
+        CardQueue::New,
+        "the card is unsuspended again"
+    );
+    assert!(
+        f.rt.state.review.queue.iter().any(|card| card.id == id),
+        "the card is back in the session queue"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_ctrl_z_does_nothing_without_a_write() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let stamp =
+        f.rt.state
+            .store
+            .collection_modified()
+            .map_err(|error| error.to_string())?;
+
+    ctrl_z(&mut f.rt);
+    assert_eq!(
+        f.rt.state.store.collection_modified().unwrap(),
+        stamp,
+        "an undo without a write changes nothing"
+    );
+    Ok(())
+}

@@ -82,6 +82,15 @@ pub struct BrowseCard {
     pub sort_field: String,
 }
 
+/// Cards, notes, and review logs a removal deleted, as [`Store::remove_cards`]
+/// returns them and [`Store::restore_removed`] puts them back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RemovedCards {
+    pub cards: Vec<Card>,
+    pub notes: Vec<Note>,
+    pub logs: Vec<RevLog>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("not found: {0}")]
@@ -683,6 +692,43 @@ pub trait Store {
             "remove_card is not supported for card {id}"
         )))
     }
+
+    /// Deletes cards with their review logs, deletes the notes left without
+    /// cards, writes their graves, and returns what it deleted so
+    /// [`Self::restore_removed`] can put it back.
+    ///
+    /// Implementations that cannot delete cards return
+    /// [`StoreError::Unsupported`].
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if a card is missing or the write fails.
+    fn remove_cards(
+        &mut self,
+        _ids: &[Id],
+    ) -> Result<RemovedCards, StoreError> {
+        Err(StoreError::Unsupported(String::from(
+            "remove_cards is not supported by this store",
+        )))
+    }
+
+    /// Puts back what [`Self::remove_cards`] deleted, with the ids, fields,
+    /// tags, and scheduling it had.
+    ///
+    /// Notes still in the collection are left as they are, and the graves the
+    /// removal wrote are dropped. Implementations that cannot put cards back
+    /// return [`StoreError::Unsupported`].
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the write fails.
+    fn restore_removed(
+        &mut self,
+        _removed: &RemovedCards,
+    ) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(String::from(
+            "restore_removed is not supported by this store",
+        )))
+    }
+
     /// Persists a scheduled review and its log entry atomically.
     ///
     /// # Errors
