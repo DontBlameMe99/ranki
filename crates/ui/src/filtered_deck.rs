@@ -214,6 +214,9 @@ pub fn dialog(
     let kit = state.kit();
     let width = (state.width - 32.0).clamp(0.0, 460.0);
     let viewport = cx.layout("root").map_or(state.height, |rect| rect[3]);
+    let order_width = cx
+        .layout_size("filtered-deck-order-trigger")
+        .map_or(0.0, |size| size[0]);
     let mobile = theme::is_mobile_width(state.width);
     let reserved = if mobile {
         theme::MOBILE_NAV_HEIGHT
@@ -279,7 +282,7 @@ pub fn dialog(
                     },
                 ))),
         )
-        .child(order_select(state, &kit, layer))
+        .child(order_select(state, &kit, layer, order_width))
         .child(toggle_row(
             style,
             "Reschedule cards based on my answers",
@@ -485,17 +488,28 @@ where
         .child(field(kit, label, edit, "0", access))
 }
 
-fn order_select(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) -> El {
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the listbox needs the form state, kit, layer and its field's width"
+)]
+fn order_select(
+    state: &AppState,
+    kit: &kit::Kit,
+    layer: &mut Vec<El>,
+    width: f32,
+) -> El {
     let options: Vec<&str> = FilteredOrder::SUPPORTED
         .iter()
         .map(|order| order.label())
         .collect();
+    // The listbox opens at least as wide as the field it hangs under.
     let select = kit::Select::new("filtered-deck-order", &options)
         .label("Ordering")
         .appearance(kit::SelectAppearance::Field)
         .fill()
         .current(Some(state.filtered_deck.order.label()))
         .open(state.filtered_deck.order_open)
+        .menu_width(width)
         .on_toggle(|s: &mut AppState| {
             s.filtered_deck.order_open = !s.filtered_deck.order_open;
         })
@@ -511,11 +525,10 @@ fn order_select(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) -> El {
                 s.filtered_deck.order = order;
             }
             s.filtered_deck.order_open = false;
-        })
-        .build(kit, layer);
+        });
     kit::Field::new()
         .label("Ordering")
-        .control(select)
+        .control(select.build(kit, layer))
         .build(kit)
 }
 

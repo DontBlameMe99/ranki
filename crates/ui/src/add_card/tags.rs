@@ -249,8 +249,8 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
                 })),
         );
     }
-    let [anchor_x, y, _w, h] = state.add.tag_anchor;
-    let width = 280.0;
+    let [anchor_x, y, anchor_w, h] = state.add.tag_anchor;
+    let width = anchor_w.max(280.0);
     let x = anchor_x
         .min(
             state.width
