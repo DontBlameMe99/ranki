@@ -157,12 +157,16 @@ jobs:
             echo "skip_gui=$skip_gui"
           } >> "$GITHUB_OUTPUT"
 
+      # The dependency artifacts do not depend on which commit is being built,
+      # only on the lock file and the feature set. Keying the cache on the
+      # commit gave every variant its own copy that no other variant could
+      # use, and the pool could not hold them all, so variants kept paying for
+      # a cold build of the whole dependency tree.
       - uses: actions/cache@v4
         with:
           path: target
-          key: cargo-bench-release-${{ runner.os }}-${{ matrix.sha }}-${{ steps.variant.outputs.skip_gui }}-${{ steps.variant.outputs.legacy_api }}-${{ steps.variant.outputs.key }}
+          key: cargo-bench-release-${{ runner.os }}-${{ steps.variant.outputs.skip_gui }}-${{ steps.variant.outputs.legacy_api }}-${{ steps.variant.outputs.key }}
           restore-keys: |
-            cargo-bench-release-${{ runner.os }}-${{ matrix.sha }}-${{ steps.variant.outputs.skip_gui }}-${{ steps.variant.outputs.legacy_api }}-${{ steps.variant.outputs.key }}-
             cargo-bench-release-${{ runner.os }}-${{ steps.variant.outputs.skip_gui }}-${{ steps.variant.outputs.legacy_api }}-
 
       - name: Build variant
