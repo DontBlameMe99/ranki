@@ -1,434 +1,55 @@
 //! Syntax highlighting for the languages Anki code blocks carry.
 
+use rune_kit::syntax::{self, Paint, Syntax};
+
 use crate::card_view::content::{CodeSpan, TokenKind};
 
+/// Highlights `code` as `language`, one span list per line.
 #[must_use]
 pub(super) fn highlight_code(
     code: &str,
     language: Option<&str>,
 ) -> Vec<Vec<CodeSpan>> {
-    code.split('\n')
-        .map(|line| highlight_line(line, language))
-        .collect()
+    let highlights = syntax::highlight(language, code);
+    let mut lines = vec![Vec::new()];
+    let mut cursor = 0usize;
+    for (range, paint) in highlights.iter() {
+        let plain = code.get(cursor..range.start).unwrap_or("");
+        append(&mut lines, plain, TokenKind::Plain);
+        let token = code.get(range.start..range.end).unwrap_or("");
+        append(&mut lines, token, token_kind(*paint));
+        cursor = range.end;
+    }
+    let tail = code.get(cursor..).unwrap_or("");
+    append(&mut lines, tail, TokenKind::Plain);
+    lines
 }
 
-#[must_use]
-fn highlight_line(line: &str, language: Option<&str>) -> Vec<CodeSpan> {
-    let syntax = Syntax::from_language(language);
-    let chars = line.char_indices().collect::<Vec<_>>();
-    let mut spans = Vec::new();
-    let mut index = 0usize;
-    while index < chars.len() {
-        let (_, current) = chars[index];
-        if let Some(closing) = syntax.comment_at(&chars, index) {
-            let tail = chars
-                .get(index..)
-                .unwrap_or(&[])
-                .iter()
-                .map(|(_, c)| *c)
-                .collect::<String>();
-            let (end, closed) = match closing {
-                Comment::Line => (tail.len(), false),
-                Comment::Block(mark) => {
-                    tail.find(mark).map_or((tail.len(), false), |at| {
-                        (at.saturating_add(mark.len()), true)
-                    })
-                }
-            };
-            push_span(
-                &mut spans,
-                TokenKind::Comment,
-                tail.get(..end).unwrap_or(""),
-            );
-            index = if closed {
-                index.saturating_add(
-                    tail.get(..end).map_or(0, |part| part.chars().count()),
-                )
-            } else {
-                chars.len()
-            };
-            continue;
+/// Pushes `text` onto the last of `lines`, starting one at each line end.
+fn append(lines: &mut Vec<Vec<CodeSpan>>, text: &str, kind: TokenKind) {
+    for (offset, piece) in text.split('\n').enumerate() {
+        if offset > 0 {
+            lines.push(Vec::new());
         }
-        if current == '"'
-            || current == '\''
-            || (current == '`' && syntax.has_backticks())
-        {
-            let end = string_end(&chars, index, current, syntax);
-            let text = slice(&chars, line, index, end);
-            push_span(&mut spans, TokenKind::String, text);
-            index = end;
-            continue;
+        if let Some(spans) = lines.last_mut() {
+            push_span(spans, kind, piece);
         }
-        if current.is_ascii_digit() {
-            let mut end = index.saturating_add(1);
-            while let Some((_, character)) = chars.get(end) {
-                if character.is_ascii_alphanumeric()
-                    || matches!(character, '_' | '.')
-                {
-                    end = end.saturating_add(1);
-                } else {
-                    break;
-                }
-            }
-            push_span(
-                &mut spans,
-                TokenKind::Number,
-                slice(&chars, line, index, end),
-            );
-            index = end;
-            continue;
-        }
-        if current.is_alphabetic() || current == '_' {
-            let mut end = index.saturating_add(1);
-            while let Some((_, character)) = chars.get(end) {
-                if character.is_alphanumeric() || *character == '_' {
-                    end = end.saturating_add(1);
-                } else {
-                    break;
-                }
-            }
-            let word = slice(&chars, line, index, end);
-            let kind = if syntax.is_keyword(word) {
-                TokenKind::Keyword
-            } else if chars.get(end).is_some_and(|(_, c)| *c == '(') {
-                TokenKind::Function
-            } else if syntax.is_type(word) {
-                TokenKind::Type
-            } else {
-                TokenKind::Plain
-            };
-            push_span(&mut spans, kind, word);
-            index = end;
-            continue;
-        }
-        if is_operator(current) {
-            let mut end = index.saturating_add(1);
-            while let Some((_, character)) = chars.get(end) {
-                if is_operator(*character) {
-                    end = end.saturating_add(1);
-                } else {
-                    break;
-                }
-            }
-            push_span(
-                &mut spans,
-                TokenKind::Operator,
-                slice(&chars, line, index, end),
-            );
-            index = end;
-            continue;
-        }
-        let kind = if current.is_whitespace() {
-            TokenKind::Plain
-        } else {
-            TokenKind::Punctuation
-        };
-        push_span(
-            &mut spans,
-            kind,
-            slice(&chars, line, index, index.saturating_add(1)),
-        );
-        index = index.saturating_add(1);
-    }
-    spans
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Comment {
-    Line,
-    Block(&'static str),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Syntax {
-    Rust,
-    Python,
-    Javascript,
-    Shell,
-    Json,
-    Sql,
-    CStyle,
-    Css,
-    Html,
-    Generic,
-}
-
-impl Syntax {
-    fn from_language(language: Option<&str>) -> Self {
-        match language.unwrap_or("").to_ascii_lowercase().as_str() {
-            "rs" | "rust" => Self::Rust,
-            "py" | "python" | "python3" => Self::Python,
-            "js" | "jsx" | "javascript" | "ts" | "tsx" | "typescript" => {
-                Self::Javascript
-            }
-            "sh" | "bash" | "zsh" | "shell" | "console" => Self::Shell,
-            "json" | "jsonc" => Self::Json,
-            "sql" => Self::Sql,
-            "c" | "cc" | "cpp" | "c++" | "h" | "hpp" | "java" | "go" | "cs"
-            | "csharp" => Self::CStyle,
-            "css" | "scss" => Self::Css,
-            "html" | "xml" => Self::Html,
-            _ => Self::Generic,
-        }
-    }
-
-    const fn comment_prefixes(self) -> &'static [&'static str] {
-        match self {
-            Self::Python | Self::Shell => &["#"],
-            Self::Sql => &["--", "/*"],
-            Self::Json => &[],
-            Self::Html => &["<!--"],
-            Self::Css
-            | Self::CStyle
-            | Self::Rust
-            | Self::Javascript
-            | Self::Generic => &["//", "/*"],
-        }
-    }
-
-    fn comment_at(
-        self,
-        chars: &[(usize, char)],
-        index: usize,
-    ) -> Option<Comment> {
-        self.comment_prefixes().iter().find_map(|prefix| {
-            let found = prefix.chars().enumerate().all(|(offset, expected)| {
-                chars
-                    .get(index.saturating_add(offset))
-                    .is_some_and(|(_, c)| *c == expected)
-            });
-            let comment = match *prefix {
-                "/*" => Comment::Block("*/"),
-                "<!--" => Comment::Block("-->"),
-                _ => Comment::Line,
-            };
-            found.then_some(comment)
-        })
-    }
-
-    const fn has_backticks(self) -> bool {
-        matches!(self, Self::Javascript | Self::Shell | Self::Generic)
-    }
-
-    fn is_keyword(self, word: &str) -> bool {
-        let keywords = match self {
-            Self::Rust => RUST_KEYWORDS,
-            Self::Python => PYTHON_KEYWORDS,
-            Self::Javascript => JAVASCRIPT_KEYWORDS,
-            Self::Shell => SHELL_KEYWORDS,
-            Self::Json => JSON_KEYWORDS,
-            Self::Sql => SQL_KEYWORDS,
-            Self::CStyle => CSTYLE_KEYWORDS,
-            Self::Css | Self::Html | Self::Generic => COMMON_KEYWORDS,
-        };
-        keywords
-            .iter()
-            .any(|keyword| keyword.eq_ignore_ascii_case(word))
-    }
-
-    fn is_type(self, word: &str) -> bool {
-        let types = match self {
-            Self::Rust => RUST_TYPES,
-            Self::Python => PYTHON_TYPES,
-            Self::Javascript => JAVASCRIPT_TYPES,
-            Self::CStyle => CSTYLE_TYPES,
-            Self::Sql => SQL_TYPES,
-            Self::Json
-            | Self::Shell
-            | Self::Css
-            | Self::Html
-            | Self::Generic => COMMON_TYPES,
-        };
-        types
-            .iter()
-            .any(|candidate| candidate.eq_ignore_ascii_case(word))
-            || word.chars().next().is_some_and(char::is_uppercase)
     }
 }
 
-const RUST_KEYWORDS: &[&str] = &[
-    "as", "async", "await", "break", "const", "continue", "crate", "dyn",
-    "else", "enum", "false", "fn", "for", "if", "impl", "in", "let", "loop",
-    "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self",
-    "static", "struct", "super", "trait", "true", "type", "unsafe", "use",
-    "where", "while",
-];
-const PYTHON_KEYWORDS: &[&str] = &[
-    "and", "as", "assert", "async", "await", "break", "class", "continue",
-    "def", "del", "elif", "else", "except", "False", "finally", "for", "from",
-    "global", "if", "import", "in", "is", "lambda", "None", "nonlocal", "not",
-    "or", "pass", "raise", "return", "True", "try", "while", "with", "yield",
-];
-const JAVASCRIPT_KEYWORDS: &[&str] = &[
-    "async",
-    "await",
-    "break",
-    "case",
-    "catch",
-    "class",
-    "const",
-    "continue",
-    "default",
-    "delete",
-    "else",
-    "export",
-    "extends",
-    "false",
-    "finally",
-    "for",
-    "from",
-    "function",
-    "if",
-    "import",
-    "in",
-    "instanceof",
-    "interface",
-    "let",
-    "new",
-    "null",
-    "of",
-    "private",
-    "protected",
-    "public",
-    "readonly",
-    "return",
-    "static",
-    "switch",
-    "this",
-    "throw",
-    "true",
-    "try",
-    "type",
-    "typeof",
-    "undefined",
-    "var",
-    "while",
-];
-const SHELL_KEYWORDS: &[&str] = &[
-    "case", "cd", "do", "done", "echo", "elif", "else", "esac", "export", "fi",
-    "for", "function", "if", "in", "local", "return", "set", "source", "then",
-    "while",
-];
-const JSON_KEYWORDS: &[&str] = &["false", "null", "true"];
-const SQL_KEYWORDS: &[&str] = &[
-    "and", "as", "by", "create", "delete", "drop", "false", "from", "group",
-    "insert", "into", "join", "limit", "not", "null", "on", "or", "order",
-    "select", "set", "table", "true", "update", "values", "where",
-];
-const CSTYLE_KEYWORDS: &[&str] = &[
-    "bool",
-    "break",
-    "case",
-    "char",
-    "class",
-    "const",
-    "continue",
-    "default",
-    "defer",
-    "delete",
-    "double",
-    "else",
-    "false",
-    "final",
-    "float",
-    "for",
-    "func",
-    "go",
-    "if",
-    "include",
-    "int",
-    "make",
-    "map",
-    "namespace",
-    "new",
-    "nil",
-    "private",
-    "public",
-    "range",
-    "return",
-    "static",
-    "struct",
-    "switch",
-    "template",
-    "true",
-    "void",
-    "while",
-];
-const COMMON_KEYWORDS: &[&str] = &[
-    "and", "break", "class", "const", "continue", "else", "false", "fn", "for",
-    "from", "function", "if", "import", "in", "let", "new", "not", "null",
-    "or", "return", "true", "while",
-];
-const RUST_TYPES: &[&str] = &[
-    "bool", "char", "f32", "f64", "i16", "i32", "i64", "isize", "Option",
-    "Result", "str", "String", "u16", "u32", "u64", "usize", "Vec",
-];
-const PYTHON_TYPES: &[&str] = &[
-    "bool", "bytes", "dict", "float", "int", "list", "object", "set", "str",
-    "tuple",
-];
-const JAVASCRIPT_TYPES: &[&str] = &[
-    "Array", "Date", "Map", "number", "object", "Promise", "RegExp", "Set",
-    "string", "boolean",
-];
-const CSTYLE_TYPES: &[&str] = &[
-    "bool", "byte", "char", "double", "float", "int", "long", "short",
-    "size_t", "string", "uchar", "uint", "void",
-];
-const SQL_TYPES: &[&str] = &["INTEGER", "REAL", "TEXT", "BLOB"];
-const COMMON_TYPES: &[&str] = &["bool", "float", "int", "str", "string"];
-
-fn slice<'a>(
-    chars: &[(usize, char)],
-    line: &'a str,
-    start: usize,
-    end: usize,
-) -> &'a str {
-    let from = chars.get(start).map_or(0, |(at, _)| *at);
-    let to = chars.get(end).map_or(line.len(), |(at, _)| *at);
-    line.get(from..to).unwrap_or("")
-}
-
-fn string_end(
-    chars: &[(usize, char)],
-    start: usize,
-    quote: char,
-    syntax: Syntax,
-) -> usize {
-    let mut end = start.saturating_add(1);
-    let mut escaped = false;
-    let mut triple = false;
-    if syntax == Syntax::Python
-        && chars.get(end).is_some_and(|(_, c)| *c == quote)
-        && chars
-            .get(end.saturating_add(1))
-            .is_some_and(|(_, c)| *c == quote)
-    {
-        triple = true;
-        end = end.saturating_add(2);
+/// rune's kinds that a card has no separate color for draw in the text color.
+const fn token_kind(paint: Paint) -> TokenKind {
+    match paint {
+        Paint::Kind(Syntax::Keyword) => TokenKind::Keyword,
+        Paint::Kind(Syntax::String | Syntax::Regex) => TokenKind::String,
+        Paint::Kind(Syntax::Number) => TokenKind::Number,
+        Paint::Kind(Syntax::Comment) => TokenKind::Comment,
+        Paint::Kind(Syntax::Type | Syntax::Property) => TokenKind::Type,
+        Paint::Kind(Syntax::Function) => TokenKind::Function,
+        Paint::Kind(Syntax::Punctuation) => TokenKind::Punctuation,
+        Paint::Kind(Syntax::Operator) => TokenKind::Operator,
+        Paint::Kind(_) | Paint::Color(_) => TokenKind::Plain,
     }
-    let limit = if triple { 3 } else { 1 };
-    while let Some((_, character)) = chars.get(end) {
-        if escaped {
-            escaped = false;
-        } else if *character == '\\' {
-            escaped = true;
-        } else if *character == quote {
-            let mut close = end.saturating_add(1);
-            let mut count: usize = 1;
-            while count < limit
-                && chars.get(close).is_some_and(|(_, c)| *c == quote)
-            {
-                close = close.saturating_add(1);
-                count = count.saturating_add(1);
-            }
-            if count == limit {
-                return close;
-            }
-        }
-        end = end.saturating_add(1);
-    }
-    end
 }
 
 fn push_span(spans: &mut Vec<CodeSpan>, kind: TokenKind, text: &str) {
@@ -447,21 +68,298 @@ fn push_span(spans: &mut Vec<CodeSpan>, kind: TokenKind, text: &str) {
     });
 }
 
-fn is_operator(character: char) -> bool {
-    matches!(
-        character,
-        '+' | '-'
-            | '*'
-            | '/'
-            | '%'
-            | '='
-            | '<'
-            | '>'
-            | '!'
-            | '&'
-            | '|'
-            | '^'
-            | '~'
-            | '?'
-    )
+#[cfg(test)]
+mod tests {
+    use super::{TokenKind, highlight_code, syntax};
+    use crate::card_view::content::CodeSpan;
+
+    fn line(spans: &[(&str, TokenKind)]) -> Vec<CodeSpan> {
+        spans
+            .iter()
+            .map(|(text, kind)| CodeSpan {
+                text: (*text).to_owned(),
+                kind: *kind,
+            })
+            .collect()
+    }
+
+    fn spans(code: &str, language: &str) -> Vec<Vec<CodeSpan>> {
+        highlight_code(code, Some(language))
+    }
+
+    #[test]
+    fn spans_match_the_frozen_vectors() {
+        assert_eq!(
+            spans(
+                "fn main() {\n    let total: u32 = add(1, 2) * 3; // sum\n    /* one\n       two */\n}",
+                "rust"
+            ),
+            vec![
+                line(&[
+                    ("fn ", TokenKind::Keyword),
+                    ("main", TokenKind::Function),
+                    ("() {", TokenKind::Punctuation)
+                ]),
+                line(&[
+                    ("    ", TokenKind::Punctuation),
+                    ("let ", TokenKind::Keyword),
+                    ("total", TokenKind::Plain),
+                    (": ", TokenKind::Punctuation),
+                    ("u32 ", TokenKind::Type),
+                    ("= ", TokenKind::Operator),
+                    ("add", TokenKind::Function),
+                    ("(", TokenKind::Punctuation),
+                    ("1", TokenKind::Number),
+                    (", ", TokenKind::Punctuation),
+                    ("2", TokenKind::Number),
+                    (") ", TokenKind::Punctuation),
+                    ("* ", TokenKind::Operator),
+                    ("3", TokenKind::Number),
+                    ("; ", TokenKind::Punctuation),
+                    ("// sum", TokenKind::Comment)
+                ]),
+                line(&[("    /* one", TokenKind::Comment)]),
+                line(&[("       two */", TokenKind::Comment)]),
+                line(&[("}", TokenKind::Punctuation)]),
+            ]
+        );
+        assert_eq!(
+            spans(
+                "def triple(n):\n    \"\"\"one\n    two\"\"\"\n    return n * 2  # tail",
+                "python"
+            ),
+            vec![
+                line(&[
+                    ("def ", TokenKind::Keyword),
+                    ("triple", TokenKind::Function),
+                    ("(", TokenKind::Punctuation),
+                    ("n", TokenKind::Plain),
+                    ("):", TokenKind::Punctuation)
+                ]),
+                line(&[
+                    ("    ", TokenKind::Punctuation),
+                    ("\"\"\"one", TokenKind::String)
+                ]),
+                line(&[("    two\"\"\"", TokenKind::String)]),
+                line(&[
+                    ("    ", TokenKind::String),
+                    ("return ", TokenKind::Keyword),
+                    ("n ", TokenKind::Plain),
+                    ("* ", TokenKind::Operator),
+                    ("2  ", TokenKind::Number),
+                    ("# tail", TokenKind::Comment)
+                ]),
+            ]
+        );
+        assert_eq!(
+            spans(
+                "const s = \"a \\\" b\";\nif (a >= b && c != d) { run(1 + 2); }",
+                "js"
+            ),
+            vec![
+                line(&[
+                    ("const ", TokenKind::Keyword),
+                    ("s ", TokenKind::Plain),
+                    ("= ", TokenKind::Operator),
+                    ("\"a ", TokenKind::String),
+                    ("\\\"", TokenKind::Number),
+                    (" b\"", TokenKind::String),
+                    (";", TokenKind::Punctuation)
+                ]),
+                line(&[
+                    ("if ", TokenKind::Keyword),
+                    ("(", TokenKind::Punctuation),
+                    ("a ", TokenKind::Plain),
+                    (">= ", TokenKind::Operator),
+                    ("b ", TokenKind::Plain),
+                    ("&& ", TokenKind::Operator),
+                    ("c ", TokenKind::Plain),
+                    ("!= ", TokenKind::Operator),
+                    ("d", TokenKind::Plain),
+                    (") { ", TokenKind::Punctuation),
+                    ("run", TokenKind::Function),
+                    ("(", TokenKind::Punctuation),
+                    ("1 ", TokenKind::Number),
+                    ("+ ", TokenKind::Operator),
+                    ("2", TokenKind::Number),
+                    ("); }", TokenKind::Punctuation)
+                ]),
+            ]
+        );
+        assert_eq!(
+            spans("for f in *.rs; do\n  echo \"$f\"  # each\ndone", "shell"),
+            vec![
+                line(&[
+                    ("for ", TokenKind::Keyword),
+                    ("f ", TokenKind::Plain),
+                    ("in ", TokenKind::Keyword),
+                    ("*.rs", TokenKind::Plain),
+                    ("; ", TokenKind::Operator),
+                    ("do", TokenKind::Keyword)
+                ]),
+                line(&[
+                    ("  ", TokenKind::Keyword),
+                    ("echo ", TokenKind::Function),
+                    ("\"", TokenKind::String),
+                    ("$f", TokenKind::Plain),
+                    ("\"  ", TokenKind::String),
+                    ("# each", TokenKind::Comment)
+                ]),
+                line(&[("done", TokenKind::Keyword)]),
+            ]
+        );
+        assert_eq!(
+            spans("{\"key\": true, \"n\": [1, 2]}", "json"),
+            vec![line(&[
+                ("{", TokenKind::Punctuation),
+                ("\"key\"", TokenKind::Type),
+                (": ", TokenKind::Punctuation),
+                ("true", TokenKind::Number),
+                (", ", TokenKind::Punctuation),
+                ("\"n\"", TokenKind::Type),
+                (": [", TokenKind::Punctuation),
+                ("1", TokenKind::Number),
+                (", ", TokenKind::Punctuation),
+                ("2", TokenKind::Number),
+                ("]}", TokenKind::Punctuation)
+            ])]
+        );
+        assert_eq!(
+            spans("SELECT a, b FROM t WHERE a = 1;", "sql"),
+            vec![line(&[
+                ("SELECT ", TokenKind::Keyword),
+                ("a", TokenKind::Plain),
+                (", ", TokenKind::Punctuation),
+                ("b ", TokenKind::Plain),
+                ("FROM ", TokenKind::Keyword),
+                ("t ", TokenKind::Plain),
+                ("WHERE ", TokenKind::Keyword),
+                ("a ", TokenKind::Plain),
+                ("= ", TokenKind::Operator),
+                ("1", TokenKind::Number),
+                (";", TokenKind::Punctuation)
+            ])]
+        );
+        assert_eq!(
+            spans(
+                "#include <string>\nint add(int a, int b) { return a + b; }",
+                "cpp"
+            ),
+            vec![
+                line(&[
+                    ("#include ", TokenKind::Keyword),
+                    ("<string>", TokenKind::String)
+                ]),
+                line(&[
+                    ("int ", TokenKind::Type),
+                    ("add", TokenKind::Function),
+                    ("(", TokenKind::Punctuation),
+                    ("int ", TokenKind::Type),
+                    ("a", TokenKind::Plain),
+                    (", ", TokenKind::Punctuation),
+                    ("int ", TokenKind::Type),
+                    ("b", TokenKind::Plain),
+                    (") { ", TokenKind::Punctuation),
+                    ("return ", TokenKind::Keyword),
+                    ("a ", TokenKind::Plain),
+                    ("+ ", TokenKind::Operator),
+                    ("b", TokenKind::Plain),
+                    ("; }", TokenKind::Punctuation)
+                ]),
+            ]
+        );
+        assert_eq!(
+            spans("body { color: red; margin: 0; }", "css"),
+            vec![line(&[
+                ("body ", TokenKind::Keyword),
+                ("{ ", TokenKind::Punctuation),
+                ("color", TokenKind::Type),
+                (": ", TokenKind::Punctuation),
+                ("red", TokenKind::Number),
+                ("; ", TokenKind::Punctuation),
+                ("margin", TokenKind::Type),
+                (": ", TokenKind::Punctuation),
+                ("0", TokenKind::Number),
+                ("; }", TokenKind::Punctuation)
+            ])]
+        );
+        assert_eq!(
+            spans("<!-- note --><p class=\"x\">hi</p>", "html"),
+            vec![line(&[
+                ("<!-- note -->", TokenKind::Comment),
+                ("<", TokenKind::Punctuation),
+                ("p ", TokenKind::Keyword),
+                ("class", TokenKind::Plain),
+                ("=", TokenKind::Punctuation),
+                ("\"x\"", TokenKind::String),
+                (">", TokenKind::Punctuation),
+                ("hi", TokenKind::Plain),
+                ("</", TokenKind::Punctuation),
+                ("p", TokenKind::Keyword),
+                (">", TokenKind::Punctuation)
+            ])]
+        );
+    }
+
+    #[test]
+    fn the_fences_real_decks_use_color() {
+        let fences: &[(&[&str], &str)] = &[
+            (&["rs", "rust"], "fn main() { let x = 1; }"),
+            (&["py", "python"], "def f():\n    return 1"),
+            (
+                &["js", "jsx", "javascript", "ts", "tsx", "typescript"],
+                "const x = 1;",
+            ),
+            (&["sh", "bash", "zsh", "shell"], "echo \"$x\""),
+            (&["json", "jsonc"], "{\"a\": 1}"),
+            (&["sql"], "SELECT a FROM t"),
+            (
+                &["c", "cc", "cpp", "c++", "h", "hpp"],
+                "int f() { return 1; }",
+            ),
+            (&["java", "cs", "csharp"], "class A { }"),
+            (&["go"], "func f() { }"),
+            (&["css", "scss"], "a { color: red; }"),
+            (&["html", "xml"], "<p>hi</p>"),
+        ];
+        for (names, code) in fences {
+            for language in *names {
+                assert!(syntax::known(language), "{language} is unknown");
+                assert!(
+                    spans(code, language)
+                        .iter()
+                        .flatten()
+                        .any(|span| span.kind != TokenKind::Plain),
+                    "{language} drew no colors"
+                );
+            }
+        }
+        // The old table knew these two, rune's 211 names do not, so they draw
+        // plain. Pinned so a rune bump cannot change it silently.
+        for language in ["python3", "console"] {
+            assert!(!syntax::known(language), "{language} is known now");
+        }
+    }
+
+    #[test]
+    fn no_language_draws_plain_on_every_line() {
+        for language in [None, Some("brainfuck")] {
+            assert_eq!(
+                highlight_code("if x:\n    y()\n", language),
+                vec![
+                    line(&[("if x:", TokenKind::Plain)]),
+                    line(&[("    y()", TokenKind::Plain)]),
+                    line(&[]),
+                ],
+                "{language:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_line_of_the_code_gets_a_span_list() {
+        assert_eq!(spans("let x = 1;\n", "rust").len(), 2);
+        assert_eq!(spans("", "rust").len(), 1);
+        assert_eq!(spans("a\n\nb", "rust").len(), 3);
+    }
 }

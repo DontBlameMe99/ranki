@@ -1,7 +1,6 @@
 #![expect(
     clippy::absolute_paths,
     clippy::excessive_nesting,
-    clippy::indexing_slicing,
     clippy::map_unwrap_or,
     clippy::match_same_arms,
     clippy::missing_const_for_fn,
