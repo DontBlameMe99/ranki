@@ -71,15 +71,20 @@
         # repackage (it runs `cargo package` in each crate). One `cargo vendor`
         # pass over the lockfile copies the checkouts as they are.
         #
-        # `cargo vendor` only reads the manifests, so the vendor tree is keyed
-        # on those alone. Handing it the whole source would give every commit a
-        # new dependency build.
+        # `cargo vendor` only reads the manifests and refuses a workspace member
+        # that declares no target, so the crate roots come along too. Handing it
+        # the whole source would give every commit a new dependency build.
         manifestSrc = pkgs.lib.cleanSourceWith {
           src = ./.;
           filter = path: type: let
             name = baseNameOf (toString path);
+            isDirectory = type == "directory";
           in
-            type == "directory" || name == "Cargo.toml" || name == "Cargo.lock";
+            isDirectory
+            || name == "Cargo.toml"
+            || name == "Cargo.lock"
+            || name == "lib.rs"
+            || name == "main.rs";
         };
 
         vendoredSources = pkgs.stdenvNoCC.mkDerivation {
