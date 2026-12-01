@@ -13,6 +13,7 @@ use std::sync::Mutex;
 
 use crate::CliError;
 use crate::CliResult;
+use crate::backup;
 use crate::cli::Cli;
 use crate::cli::Command;
 use crate::commands::package::ImportSnapshot;
@@ -65,6 +66,9 @@ pub fn run_with_sync(
     transport: &mut dyn SyncTransport,
     paths: ranki_model::DataPaths,
 ) -> CliResult<()> {
+    if let Err(error) = backup::at_launch(config, &paths) {
+        eprintln!("ranki: backup: {error}");
+    }
     let json = cli.json;
     let (command, mut run) = setup_sync_run(cli, config, transport, paths)?;
     let result = dispatch_command(command, &mut run, config, transport, json);
@@ -868,6 +872,26 @@ mod tests {
         );
         assert!(message.contains("backup"), "{message}");
         assert!(!paths.collection.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_data_dir_does_not_block_startup() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().to_path_buf();
+        let paths = ranki_model::DataPaths::new(&root);
+        assert!(open_or_create(&paths.collection).is_ok());
+        let mut config = ranki_model::Config::default();
+        config.scheduler.auto_optimize = false;
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let cli = parse(&["ranki", "decks"]);
+        let result =
+            run_with_sync(cli, &mut config, &mut MockTransport::new(), paths);
+
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_ok(), "{result:?}");
+        assert!(!root.join("ranki_latest.colpkg").exists());
     }
 
     #[test]

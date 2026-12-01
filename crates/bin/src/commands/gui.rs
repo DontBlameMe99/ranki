@@ -50,15 +50,18 @@ pub fn open_gui(
             || updated.sync.auto_sync != current.sync.auto
             || updated.sync.username != current.sync.username;
         let study_changed = config::apply_study_settings(&mut updated, current);
+        let backup_changed =
+            config::apply_backup_settings(&mut updated, current);
         let ui_changed = config::apply_ui_settings(&mut updated, current);
-        let config_result = if sync_changed || study_changed || ui_changed {
-            updated.sync.enabled = current.sync.enabled;
-            updated.sync.auto_sync = current.sync.auto;
-            updated.sync.username.clone_from(&current.sync.username);
-            config::save(&updated).map(|()| *config_guard = updated)
-        } else {
-            Ok(())
-        };
+        let config_result =
+            if sync_changed || study_changed || backup_changed || ui_changed {
+                updated.sync.enabled = current.sync.enabled;
+                updated.sync.auto_sync = current.sync.auto;
+                updated.sync.username.clone_from(&current.sync.username);
+                config::save(&updated).map(|()| *config_guard = updated)
+            } else {
+                Ok(())
+            };
         state_result
             .and(config_result)
             .map_err(|error| error.to_string())

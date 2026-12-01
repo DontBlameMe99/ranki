@@ -132,17 +132,21 @@ auto_sync = true
 # key_file = "/run/agenix/anki/sync-key"   # unset by default
 # retries = 2                     # 0 to 5
 # backoff_ms = 1000               # up to 10000
+
+[backup]
+enabled = true
+keep = 10                         # 0 to 99 older copies
 ```
 
 Leave out a key to keep its default. `ui.math_syntax` sets how math is written in
 note fields, and the stored form stays LaTeX either way.
 
 The build checks the theme, the font size, the batch size, the keyboard hints
-flag, `math_syntax`, `desired_retention`, and the sync types, so a bad value
-stops `home-manager switch`. Other values are read at run time: a retry count
-above 5, a `decay` outside 0.1 to 0.8, or an answer key over 24 characters
-passes the build, then Ranki prints a `ranki: config:` warning and uses the
-default.
+flag, `math_syntax`, `desired_retention`, `backup.keep`, and the sync types, so
+a bad value stops `home-manager switch`. Other values are read at run time: a
+retry count above 5, a `decay` outside 0.1 to 0.8, or an answer key over 24
+characters passes the build, then Ranki prints a `ranki: config:` warning and
+uses the default.
 
 The four commented scheduler keys hold FSRS state written by the auto-optimizer.
 Leave them out and Ranki trains from your reviews. Add `params` only to pin a
@@ -171,6 +175,14 @@ Auto sync also needs credentials at run time: a usable key file,
 one file with owner-only permissions holding one short printable line. An empty,
 unreadable, or group or world readable key file disables auto sync instead of
 falling back to an older key.
+
+With `[backup]` enabled, every launch writes a copy of the collection before
+anything changes it. The newest copy is `ranki_latest.colpkg` beside the
+collection, and the copies it replaced are kept as
+`ranki_backup_<timestamp>.colpkg`, newest first, up to `keep` of them. A launch
+skips the copy when the collection has not changed since the last one. Media is
+not included, so a copy costs one collection database. A backup that fails only
+prints a `ranki: backup:` warning and startup continues.
 
 The window keeps `ui-state.json` in the cache directory, `$RANKI_CACHE_DIR`,
 `$XDG_CACHE_HOME/ranki`, or `~/.cache/ranki`. It holds window state only:
