@@ -80,7 +80,7 @@ impl super::State {
             .map_or(card.deck.as_str(), |hit| hit.deck_path.as_str());
         detail.push_child(fact(
             "Deck",
-            text(path.to_owned())
+            text(path.replace("::", " › "))
                 .key("browse-preview-deck")
                 .font(VALUE_STYLE)
                 .color(colors.text)

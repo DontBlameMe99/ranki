@@ -784,6 +784,46 @@ fn browse_shows_every_matching_card_without_a_footer() -> Result<(), String> {
 }
 
 #[test]
+fn browse_preview_separates_deck_segments() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let leaf =
+        f.rt.state
+            .store
+            .create_deck("Seeded::Child")
+            .map_err(|error| error.to_string())?;
+    let cards = f
+        .rt
+        .state
+        .store
+        .add_note(&NewNote {
+            model_id,
+            deck_id: leaf.id,
+            fields: vec![String::from("Nested card?"), String::from("Answer")],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+    let card_id = *cards.first().ok_or("new note has no card")?;
+
+    f.rt.update(|state, tx| {
+        state.reload_collection();
+        state.goto(View::Browse, tx);
+    });
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{card_id}"))?;
+
+    let deck = by_key(&f.rt, "browse-preview-deck");
+    assert_eq!(deck.text.as_deref(), Some("Seeded › Child"));
+    Ok(())
+}
+
+#[test]
 fn browse_preview_lists_tags_in_their_own_section() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     let model_id =
