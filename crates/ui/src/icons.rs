@@ -152,6 +152,12 @@ pub static DECK_CHEVRON_RIGHT: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></g>"#,
 };
 
+pub static DECK_CHEVRON_LEFT: Icon = Icon {
+    name: "icon-deck-chevron-left",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></g>"#,
+};
+
 const _: [&Icon; 2] = [&UPLOAD, &PLAY];
 pub static SUN: Icon = Icon {
     name: "icon-sun",

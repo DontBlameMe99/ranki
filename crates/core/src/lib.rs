@@ -3,6 +3,7 @@
 
 mod fsrs;
 mod optimizer;
+pub mod plan;
 pub(crate) mod shared;
 
 #[cfg(test)]
@@ -11,8 +12,9 @@ mod tests;
 pub use fsrs::{
     ANKI_DEFAULT_PARAMS, CardMemory, DEFAULT_DECAY, FsrsParams, FsrsPreset,
     FsrsScheduler, MAX_DESIRED_RETENTION, MIN_DESIRED_RETENTION, card_memories,
-    clamp_desired_retention, estimated_reviews, interval_days_for_stability,
-    raw_interval_days_for_stability,
+    clamp_desired_retention, estimated_reviews, initial_memory,
+    interval_days_for_stability, raw_interval_days_for_stability,
+    retrievability, review_memory,
 };
 pub use optimizer::{
     AUTO_OPTIMIZE_MIN_DAYS, AUTO_OPTIMIZE_MIN_REVIEWS, BATCH_SIZE, EPOCHS,

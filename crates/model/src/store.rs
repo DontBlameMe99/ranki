@@ -8,6 +8,8 @@ use crate::DeckFsrsConfig;
 use crate::DeckStats;
 use crate::DeckSteps;
 use crate::DeckTotals;
+use crate::ExamPlan;
+use crate::ExamStatus;
 use crate::Id;
 use crate::LoadBalance;
 use crate::NewNote;
@@ -455,6 +457,61 @@ pub trait Store {
     /// Returns [`StoreError`] if the collection metadata cannot be read.
     fn deck_presets(&self) -> Result<Vec<DeckPreset>, StoreError> {
         Ok(Vec::new())
+    }
+
+    /// Returns every stored exam plan.
+    ///
+    /// Stores without collection config return no plans.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection config cannot be read.
+    fn exam_plans(&self) -> Result<Vec<ExamPlan>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    /// Stores a deck's exam plan, replacing the plan it already had.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the plan is invalid, names a missing deck, or
+    /// the write fails.
+    fn write_exam_plan(&mut self, _plan: &ExamPlan) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(
+            "exam plans are not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Removes a deck's exam plan, returning whether one was stored.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection config cannot be written.
+    fn delete_exam_plan(&mut self, _deck: Id) -> Result<bool, StoreError> {
+        Ok(false)
+    }
+
+    /// Projects every stored plan as of `now_secs`.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection cannot be read.
+    fn exam_status(
+        &self,
+        _now_secs: i64,
+    ) -> Result<Vec<ExamStatus>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    /// Projects one plan without storing it, so a dialog can preview it.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the deck is missing or the collection cannot
+    /// be read.
+    fn exam_preview(
+        &self,
+        _plan: &ExamPlan,
+        _now_secs: i64,
+    ) -> Result<ExamStatus, StoreError> {
+        Err(StoreError::Unsupported(
+            "exam plans are not supported by this store".to_owned(),
+        ))
     }
 
     /// Writes one Anki deck preset, replacing it when the id already exists.

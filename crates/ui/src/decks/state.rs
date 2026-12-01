@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use ranki_model::{DeckStats, Id};
+use ranki_model::{DeckStats, ExamStatus, Id};
 use rune::{PointerPress, TextEdit};
 
 use crate::app::{State as AppState, ToastKind};
@@ -70,6 +70,7 @@ pub struct State {
     pub search: TextEdit,
     pub menu: Option<MenuState>,
     pub stats: Vec<DeckStats>,
+    pub exam: Vec<ExamStatus>,
     pub forecast: Vec<usize>,
     pub totals: DeckStats,
     pub collection_start: i64,
@@ -95,6 +96,7 @@ impl Default for State {
             search: TextEdit::new(""),
             menu: None,
             stats: Vec::new(),
+            exam: Vec::new(),
             forecast: Vec::new(),
             totals: DeckStats::default(),
             collection_start: 0,
@@ -152,10 +154,14 @@ pub fn refresh(state: &mut AppState) {
             add_stats(&mut totals, *stat);
         }
     }
+    let read = state.store.exam_status(now);
     let ui = &mut state.decks_ui;
     ui.stats = stats;
     ui.forecast = forecast;
     ui.totals = totals;
+    if let Ok(exam) = read {
+        ui.exam = exam;
+    }
     ui.today =
         i64::from(state.store.timing(now).map(|t| t.days_elapsed).unwrap_or(0));
     ui.collection_start = state.store.collection_created().unwrap_or(0);

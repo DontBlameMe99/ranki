@@ -47,6 +47,24 @@ pub fn local_minutes_west(now_secs: i64) -> Result<i32, StoreError> {
         .div_euclid(60))
 }
 
+/// Local calendar day number: days since 1970-01-01 in the local time zone.
+///
+/// # Errors
+/// Returns an error when the timestamp cannot be represented.
+pub fn local_day(now_secs: i64) -> Result<i64, StoreError> {
+    let stamp =
+        chrono::DateTime::from_timestamp(now_secs, 0).ok_or_else(|| {
+            StoreError::InvalidData(format!("invalid timestamp: {now_secs}"))
+        })?;
+    let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1)
+        .ok_or_else(|| StoreError::Backend("invalid epoch".into()))?;
+    Ok(stamp
+        .with_timezone(&chrono::Local)
+        .date_naive()
+        .signed_duration_since(epoch)
+        .num_days())
+}
+
 pub fn next_id() -> Result<Id, StoreError> {
     Ok(ranki_model::next_id(now_ms()?))
 }

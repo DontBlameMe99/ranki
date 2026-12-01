@@ -66,6 +66,11 @@ impl State {
         if let Some(menu) = self.menu {
             let filtered =
                 state.store.filtered_deck(menu.id).ok().flatten().is_some();
+            let today = crate::exam::local_day(crate::exam::now_secs());
+            let planned = state.decks_ui.exam.iter().any(|status| {
+                status.plan.deck == menu.id
+                    && crate::exam::cram_allowed(&status.plan, today)
+            });
             let mut builder = kit::Menu::new(format!("decks-menu-{}", menu.id))
                 .label("Deck actions")
                 .open(true)
@@ -97,13 +102,29 @@ impl State {
                         },
                     ));
             } else {
-                builder =
-                    builder.item(kit::MenuItem::new("Options").on_select_tx(
+                builder = builder
+                    .item(kit::MenuItem::new("Options").on_select_tx(
                         move |s: &mut AppState, _tx: &mut Tx| {
                             s.decks_ui.menu = None;
                             crate::deck_options::open(s, menu.id);
                         },
+                    ))
+                    .item(kit::MenuItem::new("Exam date...").on_select_tx(
+                        move |s: &mut AppState, _tx: &mut Tx| {
+                            s.decks_ui.menu = None;
+                            crate::exam::open(s, menu.id);
+                        },
                     ));
+                if planned {
+                    builder = builder.item(
+                        kit::MenuItem::new("Study by exam date").on_select_tx(
+                            move |s: &mut AppState, _tx: &mut Tx| {
+                                s.decks_ui.menu = None;
+                                crate::exam::start_cram(s, menu.id);
+                            },
+                        ),
+                    );
+                }
             }
             builder = builder
                 .separator()

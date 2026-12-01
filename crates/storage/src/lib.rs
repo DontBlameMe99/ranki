@@ -27,6 +27,7 @@ mod col;
 mod conn;
 mod decks;
 mod entities;
+mod exam;
 mod filtered;
 mod ids;
 mod load_balance;

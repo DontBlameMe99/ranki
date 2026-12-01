@@ -1,0 +1,179 @@
+//! Exam date: the deck row chip and the dialog at phone width.
+
+use super::{
+    by_key, click_key, click_label, contains, create_collection, no_save,
+    runtime_at,
+};
+use crate::app::Launch;
+use crate::app::State;
+use crate::decks;
+use crate::exam;
+use ranki_model::ExamPlan;
+use std::sync::Arc;
+use std::sync::Mutex;
+
+fn phone_state() -> (tempfile::TempDir, State, i64) {
+    let (dir, store, deck, _cards) = create_collection(3).expect("seed");
+    let mut options = crate::Options::default();
+    options.paths.collection = dir.path().join("collection.anki2");
+    let state = State::launch(Launch {
+        store: Box::new(store),
+        options,
+        save_settings: no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+    });
+    (dir, state, deck)
+}
+
+fn plan(deck: i64, days: i64, buffer: u8) -> ExamPlan {
+    ExamPlan {
+        deck,
+        date: exam::local_day(exam::now_secs()).saturating_add(days),
+        buffer_days: buffer,
+        review_cap: 200,
+        created_at: exam::now_secs(),
+    }
+}
+
+#[test]
+fn a_live_plan_draws_a_chip_on_the_deck_row() {
+    let (_dir, mut state, deck) = phone_state();
+    state
+        .store
+        .write_exam_plan(&plan(deck, 24, 3))
+        .expect("write");
+    decks::refresh(&mut state);
+    let rt = runtime_at(state, (1280.0, 800.0));
+
+    let chip = by_key(&rt, "exam-chip-Seeded");
+    let row = by_key(&rt, "deck-row-Seeded");
+    assert!(
+        contains(row.rect, chip.rect),
+        "the chip sits in the deck row: {:?} in {:?}",
+        chip.rect,
+        row.rect
+    );
+    let label = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.text.as_deref() == Some("24d - 1 new/day"))
+        .expect("chip label");
+    assert!(contains(chip.rect, label.rect));
+}
+
+#[test]
+fn the_dialog_fits_a_phone_and_previews_the_plan() {
+    let (_dir, state, deck) = phone_state();
+    let mut rt = runtime_at(state, (390.0, 844.0));
+    rt.update(|state, _tx| exam::open(state, deck));
+    rt.frame(0.2);
+
+    let modal = by_key(&rt, "exam-modal");
+    assert!(modal.rect[2] <= 390.0, "modal width {}", modal.rect[2]);
+    assert!(modal.rect[3] <= 844.0, "modal height {}", modal.rect[3]);
+    assert!(modal.rect[0] >= 0.0 && modal.rect[1] >= 0.0);
+
+    let save = by_key(&rt, "exam-save");
+    assert!(
+        contains(modal.rect, save.rect),
+        "the save button stays inside the modal: {:?}",
+        save.rect
+    );
+    by_key(&rt, "exam-preview");
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|element| element.text.as_deref() == Some("Pace")),
+        "the preview lists the pace"
+    );
+}
+
+#[test]
+fn the_calendar_steps_months_and_picks_a_day() {
+    let (_dir, state, deck) = phone_state();
+    let mut rt = runtime_at(state, (390.0, 844.0));
+    rt.update(|state, _tx| exam::open(state, deck));
+    rt.frame(0.2);
+
+    let modal = by_key(&rt, "exam-modal").rect;
+    let grid = by_key(&rt, "exam-calendar").rect;
+    assert!(contains(modal, grid), "the calendar sits in the modal");
+    assert!(grid[2] <= modal[2], "the grid fits the modal width");
+
+    let opened = exam::month_of(rt.state.exam.month);
+    click_key(&mut rt, "exam-month-next").expect("next month");
+    let stepped = exam::month_of(rt.state.exam.month);
+    assert!(stepped.first > opened.first, "the header steps forward");
+    click_key(&mut rt, "exam-month-prev").expect("previous month");
+    assert_eq!(rt.state.exam.month, opened.first);
+
+    let day = stepped.first + 9;
+    let key = format!(
+        "exam-day-{}",
+        exam::date_of(day).expect("date").format("%Y-%m-%d")
+    );
+    click_key(&mut rt, "exam-month-next").expect("next month");
+    click_key(&mut rt, &key).expect("a day cell");
+    assert_eq!(rt.state.exam.date, day);
+    assert!(rt.state.exam.preview.as_ref().is_some_and(Result::is_ok));
+}
+
+#[test]
+fn the_deck_menu_crams_by_the_exam_date() {
+    let (_dir, mut state, deck) = phone_state();
+    state
+        .store
+        .write_exam_plan(&plan(deck, 24, 3))
+        .expect("write");
+    state.reload_collection();
+    decks::refresh(&mut state);
+    let mut rt = runtime_at(state, (1280.0, 800.0));
+
+    click_key(&mut rt, &format!("decks-menu-{deck}-trigger")).expect("menu");
+    click_label(&mut rt, "Study by exam date").expect("cram item");
+
+    let cram = rt
+        .state
+        .decks
+        .iter()
+        .find(|item| item.name == "Seeded (exam)")
+        .expect("the cram deck exists");
+    let definition = rt
+        .state
+        .store
+        .filtered_deck(cram.id)
+        .expect("read")
+        .expect("a filtered deck");
+    assert!(!definition.reschedule);
+    assert_eq!(
+        definition.terms.first().map(|term| term.search.as_str()),
+        Some("deck:\"Seeded\" prop:due<=24")
+    );
+}
+
+#[test]
+fn the_closest_parent_plan_sets_the_chip() {
+    let (_dir, mut state, deck) = phone_state();
+    let _ = deck;
+    let root = state.store.create_deck("Fall").expect("root");
+    let middle = state.store.create_deck("Fall::Bio").expect("middle");
+    let leaf = state.store.create_deck("Fall::Bio::Cells").expect("leaf");
+    state
+        .store
+        .write_exam_plan(&plan(root.id, 60, 3))
+        .expect("root plan");
+    state
+        .store
+        .write_exam_plan(&plan(middle.id, 20, 3))
+        .expect("middle plan");
+    state.reload_collection();
+    decks::refresh(&mut state);
+
+    let chip = exam::chip_label(&state, "Fall::Bio::Cells").expect("a chip");
+    assert!(
+        chip.starts_with("20d"),
+        "the closest parent governs, got {chip}"
+    );
+    assert_eq!(leaf.name, "Fall::Bio::Cells");
+}
