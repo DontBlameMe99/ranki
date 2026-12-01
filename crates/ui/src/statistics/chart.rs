@@ -49,11 +49,21 @@ pub(super) fn bar_height(value: usize, peak: usize) -> f32 {
     if value == 0 || peak == 0 {
         return MIN_BAR;
     }
-    let count = u16::try_from(value).unwrap_or(u16::MAX);
-    let top = u16::try_from(peak).unwrap_or(u16::MAX);
-    (PEAK_HEIGHT * f32::from(count) / f32::from(top))
+    (PEAK_HEIGHT * part(value, peak) / 1_000.0)
         .round()
         .max(MIN_BAR)
+}
+
+/// `count` as a share of `total`, in tenths of a percent.
+///
+/// Flex weights and bar heights need the ratio, not the count, so a year of
+/// answers keeps its proportions instead of clamping at `u16::MAX`.
+pub(super) fn part(count: usize, total: usize) -> f32 {
+    let scaled = u64::try_from(count).unwrap_or(0).saturating_mul(1_000);
+    let share = scaled
+        .checked_div(u64::try_from(total).unwrap_or(0))
+        .unwrap_or_default();
+    f32::from(u16::try_from(share).unwrap_or(u16::MAX))
 }
 
 /// An empty plot: its bars grow from the bottom edge.
@@ -191,7 +201,7 @@ pub(super) fn peak_label(value: impl Into<String>, colors: Palette) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::{MIN_BAR, PEAK_HEIGHT, bar_height, geometry};
+    use super::{MIN_BAR, PEAK_HEIGHT, bar_height, geometry, part};
 
     #[test]
     fn bar_heights_keep_a_stub_for_empty_bars() {
@@ -199,6 +209,13 @@ mod tests {
         assert_eq!(bar_height(120, 120), PEAK_HEIGHT);
         assert_eq!(bar_height(60, 120), 75.0);
         assert_eq!(bar_height(5, 0), MIN_BAR);
+    }
+
+    #[test]
+    fn big_counts_keep_their_ratio() {
+        assert_eq!(bar_height(80_000, 100_000), 120.0);
+        assert_eq!(part(79_000, 120_000), 658.0);
+        assert_eq!(part(5, 0), 0.0, "an empty plot has no share");
     }
 
     #[test]

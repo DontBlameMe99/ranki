@@ -9,6 +9,7 @@ use crate::{
 };
 
 use super::aggregate::{STATE_NAMES, Slice, Trend};
+use super::chart::part;
 use super::{State, card, days_copy, grouped, label};
 
 /// Rating labels in log order: `Again`, `Hard`, `Good`, `Easy`.
@@ -94,7 +95,7 @@ fn mix_bar(
         let code = u8::try_from(index).unwrap_or(0).saturating_add(1);
         bar = bar.child(
             el().key(format!("{key}-segment-{index}"))
-                .grow(f32::from(u16::try_from(count).unwrap_or(u16::MAX)))
+                .grow(part(count, total))
                 .h(height)
                 .fill(theme::rating_fill(code, state.theme()))
                 .label(format!(

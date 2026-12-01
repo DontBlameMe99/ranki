@@ -461,13 +461,7 @@ fn statistics_reopening_aligns_to_today_again() -> Result<(), String> {
 #[test]
 fn statistics_large_totals_are_grouped_in_subtitles() -> Result<(), String> {
     let mut f = statistics_fixture(1)?;
-    for _ in 0..40 {
-        if !f.rt.state.statistics.pending {
-            break;
-        }
-        f.rt.frame(0.05);
-    }
-    assert!(!f.rt.state.statistics.pending, "statistics read settles");
+    settle(&mut f.rt);
     f.rt.update(|state, _| {
         let statistics = &mut state.statistics;
         statistics.generation = statistics.generation.wrapping_add(1);
@@ -609,6 +603,8 @@ fn statistics_cards_keep_their_reading_order() -> Result<(), String> {
 #[test]
 fn statistics_activity_counts_only_the_days_it_draws() -> Result<(), String> {
     let mut f = statistics_fixture(1)?;
+    // A read still in flight would land on top of the fixture below.
+    settle(&mut f.rt);
     f.rt.update(|state, _| {
         let days = &mut state.statistics.stats.days;
         if let Some(day) = days.first_mut() {
