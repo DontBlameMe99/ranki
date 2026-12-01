@@ -11,8 +11,9 @@ use super::open::refresh_with;
 use super::preview::update_preview;
 use super::style as s;
 
-/// Stock types the picker leaves out. Ranki cannot ask for or grade a typed
-/// answer, so the form does not offer one.
+/// Stock types the picker leaves out, so the form offers plain Basic over
+/// Basic (type in the answer). A note written with one keeps its type, and
+/// review still asks for the typed answer.
 const fn is_hidden(kind: StockModelKind) -> bool {
     matches!(kind, StockModelKind::BasicTyping)
 }

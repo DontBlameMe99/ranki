@@ -209,6 +209,17 @@ fn editing_a_hidden_type_card_shows_it_as_basic() -> Result<(), String> {
         Some("Shows a front, then its back."),
         "the fallback type explains itself"
     );
+    assert!(
+        f.rt.elements()
+            .iter()
+            .any(|element| element.key.as_deref() == Some("typeans-box")),
+        "the preview shows the answer box the card asks for"
+    );
+    assert_eq!(
+        by_key(&f.rt, "typeans-expected").text.as_deref(),
+        Some("Paris"),
+        "the preview shows what the answer compares against"
+    );
 
     press(
         &mut f.rt,

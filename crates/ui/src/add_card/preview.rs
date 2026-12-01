@@ -88,6 +88,15 @@ pub(super) fn preview_panel(
         s::PREVIEW_QUESTION_MIN_H,
         max_width,
     ));
+    if preview.question.typing.is_some() {
+        panel = panel.child(card_view::typing_box(
+            state,
+            max_width,
+            text("Type the answer")
+                .font(s::preview_body())
+                .color(colors.overlay),
+        ));
+    }
     if !preview.question.media.is_empty() {
         panel = panel.child(card_view::media_column(
             state,
@@ -107,6 +116,10 @@ pub(super) fn preview_panel(
                 0.0,
                 max_width,
             ));
+    if let Some(typing) = &preview.answer.typing {
+        panel = panel
+            .child(card_view::typing_comparison(state, typing, "", max_width));
+    }
     if !preview.answer.media.is_empty() {
         panel = panel.child(card_view::media_column(
             state,

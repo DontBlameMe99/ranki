@@ -188,6 +188,11 @@ impl State {
             let reading = (review.phase == Phase::Answer)
                 .then(|| reading_label(state))
                 .flatten();
+            let typing = review
+                .question
+                .as_ref()
+                .filter(|_| review.phase == Phase::Question)
+                .and_then(|side| side.typing.as_ref());
             let card_id = review
                 .current
                 .as_ref()
@@ -205,12 +210,19 @@ impl State {
                         overline("RECALL THE MEANING", colors.subtext)
                     }))
                     .children(question)
+                    .children(
+                        typing.map(|_| super::typing::input(state, text_width)),
+                    )
                     .children(reading.map(|label| {
                         text(label)
                             .font(TextStyle::new(18.0, 400.0))
                             .color(colors.subtext)
                     }));
             if review.phase == Phase::Answer {
+                let answer_typing = review
+                    .answer
+                    .as_ref()
+                    .and_then(|side| side.typing.as_ref());
                 let answer = review.answer.as_ref().map(|rendered| {
                     let sized = rendered.clone().with_size(
                         (answer_size.unwrap_or(32.0) * CARD_TEXT_SCALE)
@@ -223,7 +235,20 @@ impl State {
                         reveal,
                         cx,
                     );
-                    col().max_w(text_width).color(colors.mauve).child(body)
+                    col()
+                        .max_w(text_width)
+                        .items_center()
+                        .gap(theme::SPACE_GROUP)
+                        .color(colors.mauve)
+                        .child(body)
+                        .children(answer_typing.map(|prompt| {
+                            card_view::typing_comparison(
+                                state,
+                                prompt,
+                                &review.typed.text,
+                                text_width,
+                            )
+                        }))
                 });
                 let mut answer_group = col().key("review-answer");
                 if occlusion {

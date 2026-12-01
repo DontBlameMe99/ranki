@@ -4,7 +4,7 @@
 use super::{
     EPS, Fixture, Rt, STEP, assert_close, by_key, click_key, color_near,
     counting_seed, counting_seed_with, no_save, press, runtime_at, seed,
-    start_review, stats_descendants, stats_element, text,
+    start_review, stats_descendants, stats_element, text, typing_seed,
 };
 use crate::{
     app::{
@@ -1095,5 +1095,145 @@ fn the_suspend_and_bury_keys_come_from_the_study_config() -> Result<(), String>
         },
     );
     assert_eq!(stored_queue(&f.rt, second)?, CardQueue::ManuallyBuried);
+    Ok(())
+}
+
+#[test]
+fn a_typing_card_takes_an_answer_and_compares_it_on_reveal()
+-> Result<(), String> {
+    let mut f = typing_seed()?;
+    start_review(&mut f);
+    assert_eq!(f.rt.state.review.phase, Phase::Question);
+    assert!(
+        by_key(&f.rt, "review-typeans-input").focused,
+        "the answer box takes the keyboard, as Anki's does"
+    );
+
+    text(&mut f.rt, "Pariss");
+    assert_eq!(
+        f.rt.state.review.typed.text, "Pariss",
+        "the box takes typing"
+    );
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(f.rt.state.review.phase, Phase::Answer);
+    assert_eq!(f.rt.state.review.answered, 0, "revealing is not a grade");
+    assert_eq!(
+        by_key(&f.rt, "typeans-typed").text.as_deref(),
+        Some("Pariss"),
+        "the typed answer is shown"
+    );
+    assert_eq!(
+        by_key(&f.rt, "typeans-expected").text.as_deref(),
+        Some("Paris"),
+        "the expected answer is shown under it"
+    );
+    assert!(
+        !f.rt.state.review.typed.focused,
+        "the box goes away with the question"
+    );
+
+    press(&mut f.rt, Key::Text("3".into()), Mods::default());
+    assert_eq!(f.rt.state.review.answered, 1, "grading stays manual");
+    Ok(())
+}
+
+#[test]
+fn a_typing_answer_that_matches_shows_one_line() -> Result<(), String> {
+    let mut f = typing_seed()?;
+    start_review(&mut f);
+    text(&mut f.rt, "Paris");
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(f.rt.state.review.phase, Phase::Answer);
+    assert!(
+        f.rt.elements()
+            .iter()
+            .all(|element| element.key.as_deref() != Some("typeans-typed")),
+        "a matching answer needs no second line"
+    );
+    assert_eq!(
+        by_key(&f.rt, "typeans-expected").text.as_deref(),
+        Some("Paris")
+    );
+    Ok(())
+}
+
+#[test]
+fn revealing_an_empty_typing_answer_shows_the_expected_one()
+-> Result<(), String> {
+    let mut f = typing_seed()?;
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.typed.text, " ",
+        "space types in the box, as in Anki"
+    );
+    assert_eq!(
+        f.rt.state.review.phase,
+        Phase::Question,
+        "space does not reveal while the box has the keyboard"
+    );
+    f.rt.state.review.typed = rune::TextEdit::new("");
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(f.rt.state.review.phase, Phase::Answer);
+    assert!(
+        f.rt.elements()
+            .iter()
+            .all(|element| element.key.as_deref() != Some("typeans-typed")),
+        "nothing was typed, so only the answer shows"
+    );
+    assert_eq!(
+        by_key(&f.rt, "typeans-expected").text.as_deref(),
+        Some("Paris")
+    );
+    Ok(())
+}
+
+#[test]
+fn toggling_back_to_the_question_keeps_the_typed_answer() -> Result<(), String>
+{
+    let mut f = typing_seed()?;
+    start_review(&mut f);
+    text(&mut f.rt, "Pariss");
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(f.rt.state.review.phase, Phase::Answer);
+    press(&mut f.rt, Key::Text("r".into()), Mods::default());
+    assert_eq!(f.rt.state.review.phase, Phase::Question);
+    assert_eq!(
+        f.rt.state.review.typed.text, "Pariss",
+        "toggling back keeps the typed answer"
+    );
+    assert!(
+        f.rt.state.review.typed.focused,
+        "toggling back asks for the box again"
+    );
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(f.rt.state.review.phase, Phase::Answer);
+    assert_eq!(
+        by_key(&f.rt, "typeans-typed").text.as_deref(),
+        Some("Pariss"),
+        "the comparison still uses what was typed"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_card_without_the_filter_has_no_answer_box() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    start_review(&mut f);
+    assert!(
+        f.rt.elements()
+            .iter()
+            .all(|element| element.key.as_deref()
+                != Some("review-typeans-input")),
+        "a basic card asks for nothing"
+    );
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    assert_eq!(f.rt.state.review.phase, Phase::Answer);
+    assert!(
+        f.rt.elements()
+            .iter()
+            .all(|element| element.key.as_deref() != Some("typeans-expected")),
+        "a basic card compares nothing"
+    );
     Ok(())
 }

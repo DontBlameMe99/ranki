@@ -1,4 +1,5 @@
-//! Anki templates: `{{Field}}`, `{{cloze:Text}}`, and `{{#Field}}` sections.
+//! Anki templates: `{{Field}}`, `{{cloze:Text}}`, `{{type:Field}}`, and
+//! `{{#Field}}` sections.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -11,6 +12,12 @@ pub enum TemplateNode {
     Field {
         key: String,
         filters: Vec<String>,
+    },
+    /// Anki's `{{type:Field}}` filter: the reviewer types this field instead of
+    /// reading it.
+    Typing {
+        key: String,
+        combining: bool,
     },
     Conditional {
         key: String,
@@ -87,6 +94,10 @@ pub fn parse_template(template: &str) -> Vec<TemplateNode> {
             stack.push((key.to_owned(), true, Vec::new()));
             continue;
         }
+        if let Some(prompt) = typing_prompt(raw) {
+            push_node(&mut stack, &mut roots, prompt);
+            continue;
+        }
         let (key, filters) = match raw.split_once(':') {
             Some((filter, field))
                 if filter.trim().eq_ignore_ascii_case("cloze") =>
@@ -140,6 +151,32 @@ fn conditional_node(
     }
 }
 
+/// Parses Anki's `{{type:Field}}` filter, its `nc:` form included.
+///
+/// The cloze form keeps the old fallback: the cloze field itself, drawn as
+/// cloze. Ranki does not extract a cloze answer to type.
+fn typing_prompt(raw: &str) -> Option<TemplateNode> {
+    let rest = raw.strip_prefix("type:")?;
+    if let Some(key) = rest.strip_prefix("cloze:") {
+        let key = key.trim();
+        if key.is_empty() {
+            return None;
+        }
+        return Some(TemplateNode::Field {
+            key: key.to_owned(),
+            filters: vec![String::from("cloze")],
+        });
+    }
+    let (combining, key) = rest
+        .strip_prefix("nc:")
+        .map_or((true, rest), |key| (false, key));
+    let key = key.trim();
+    (!key.is_empty() && !key.contains(':')).then(|| TemplateNode::Typing {
+        key: key.to_owned(),
+        combining,
+    })
+}
+
 /// Field names and values, parallel slices straight from the note.
 #[derive(Clone, Copy, Debug)]
 pub struct FieldValues<'a> {
@@ -154,57 +191,31 @@ impl<'a> FieldValues<'a> {
     }
 }
 
-/// Renders a template with field values, conditionals, and `FrontSide` support.
+/// Renders a template with field values, conditionals, and `FrontSide`
+/// support, reporting the field a `{{type:Field}}` filter asks the reviewer to
+/// type, if the side has one.
 #[must_use]
 pub fn render_template(
     template: &str,
     fields: FieldValues<'_>,
     front_side: &str,
-) -> String {
-    render_nodes(&parsed_template(template), fields, front_side)
+) -> (String, Option<TypePrompt>) {
+    let mut prompt = None;
+    let text = render_nodes(
+        &parsed_template(template),
+        fields,
+        front_side,
+        &mut prompt,
+    );
+    (text, prompt)
 }
 
-/// Rewrites Anki's type-in-the-answer filter, `{{type:Field}}`, into a plain
-/// field reference or nothing.
-///
-/// Ranki never takes a typed answer, so the question and its `FrontSide` drop
-/// the filter instead of asking, and the answer side shows the field itself.
-#[must_use]
-pub fn resolve_typing(template: &str, show_field: bool) -> String {
-    let mut output = String::with_capacity(template.len());
-    let mut cursor = 0;
-    while let Some(found) =
-        template.get(cursor..).and_then(|rest| rest.find("{{"))
-    {
-        let open = cursor.saturating_add(found);
-        let Some(body) = template.get(open.saturating_add(2)..) else {
-            break;
-        };
-        let Some(end) = body.find("}}") else {
-            break;
-        };
-        let close = open.saturating_add(2).saturating_add(end);
-        let after = close.saturating_add(2);
-        output.push_str(template.get(cursor..open).unwrap_or(""));
-        match body
-            .get(..end)
-            .map(str::trim)
-            .and_then(|inner| inner.strip_prefix("type:"))
-        {
-            Some(field) if show_field => {
-                output.push_str("{{");
-                output.push_str(field.trim());
-                output.push_str("}}");
-            }
-            Some(_) => {}
-            None => {
-                output.push_str(template.get(open..after).unwrap_or(""));
-            }
-        }
-        cursor = after;
-    }
-    output.push_str(template.get(cursor..).unwrap_or(""));
-    output
+/// The field a `{{type:Field}}` filter asks the reviewer to type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypePrompt {
+    pub field: String,
+    /// `{{type:nc:Field}}`: compare without accents.
+    pub combining: bool,
 }
 
 const TEMPLATE_CACHE_LIMIT: usize = 128;
@@ -233,11 +244,22 @@ fn render_nodes(
     nodes: &[TemplateNode],
     fields: FieldValues<'_>,
     front_side: &str,
+    prompt: &mut Option<TypePrompt>,
 ) -> String {
     let mut output = String::new();
     for node in nodes {
         match node {
             TemplateNode::Text(text) => output.push_str(text),
+            TemplateNode::Typing { key, combining } => {
+                // Anki draws the answer box, and the comparison, in the
+                // filter's place; the side carries the prompt instead.
+                if prompt.is_none() {
+                    *prompt = Some(TypePrompt {
+                        field: key.clone(),
+                        combining: *combining,
+                    });
+                }
+            }
             TemplateNode::Field { key, .. } => {
                 if key.eq_ignore_ascii_case("FrontSide") {
                     output.push_str(front_side);
@@ -257,8 +279,9 @@ fn render_nodes(
                 let value = find_field(fields, key).unwrap_or("");
                 let present = !value.trim().is_empty() && !is_empty_html(value);
                 if present != *negated {
-                    output
-                        .push_str(&render_nodes(children, fields, front_side));
+                    output.push_str(&render_nodes(
+                        children, fields, front_side, prompt,
+                    ));
                 }
             }
         }
@@ -266,7 +289,10 @@ fn render_nodes(
     output
 }
 
-fn find_field<'a>(fields: FieldValues<'a>, key: &str) -> Option<&'a str> {
+pub(super) fn find_field<'a>(
+    fields: FieldValues<'a>,
+    key: &str,
+) -> Option<&'a str> {
     fields
         .names
         .iter()
@@ -281,23 +307,87 @@ fn is_empty_html(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{FieldValues, render_template, resolve_typing};
+    use super::{FieldValues, TypePrompt, render_template};
     use crate::card_view::{fixtures::model, markup::blocks::card_blocks};
 
     #[test]
-    fn a_typed_field_is_shown_or_hidden_by_side() {
+    fn a_typed_field_becomes_a_prompt_and_draws_nothing() {
+        let model = model(&["Front", "Back"], "{{Front}}", "{{Front}}", false);
+        let values = ["capital?".to_owned(), "Paris".to_owned()];
+        let fields = FieldValues::new(&model.fields, &values);
+        let (text, prompt) =
+            render_template("{{Front}}\n\n{{type:Back}}", fields, "");
+        assert_eq!(text, "capital?\n\n", "the answer stays hidden");
         assert_eq!(
-            resolve_typing("{{Front}}\n\n{{type:Back}}", false),
-            "{{Front}}\n\n"
+            prompt,
+            Some(TypePrompt {
+                field: String::from("Back"),
+                combining: true,
+            })
+        );
+        let (text, prompt) = render_template(
+            "{{FrontSide}}\n\n<hr id=answer>\n\n{{type: Back }}",
+            fields,
+            "capital?",
         );
         assert_eq!(
-            resolve_typing("{{FrontSide}}\n\n{{type: Back }}", true),
-            "{{FrontSide}}\n\n{{Back}}"
+            text, "capital?\n\n<hr id=answer>\n\n",
+            "the back keeps its template"
         );
         assert_eq!(
-            resolve_typing("{{type:Back}}{{#Hint}}x{{/Hint}}", true),
-            "{{Back}}{{#Hint}}x{{/Hint}}"
+            prompt,
+            Some(TypePrompt {
+                field: String::from("Back"),
+                combining: true,
+            })
         );
+    }
+
+    #[test]
+    fn a_prompt_inside_a_conditional_needs_the_conditional() {
+        let model = model(&["Front", "Hint"], "{{Front}}", "{{Front}}", false);
+        let blank = ["one".to_owned(), String::new()];
+        let hidden = FieldValues::new(&model.fields, &blank);
+        assert_eq!(
+            render_template(
+                "{{Front}}{{#Hint}}{{type:Hint}}{{/Hint}}",
+                hidden,
+                ""
+            )
+            .1,
+            None
+        );
+        let filled = ["one".to_owned(), "two".to_owned()];
+        let shown = FieldValues::new(&model.fields, &filled);
+        assert_eq!(
+            render_template(
+                "{{Front}}{{#Hint}}{{type:Hint}}{{/Hint}}",
+                shown,
+                ""
+            )
+            .1,
+            Some(TypePrompt {
+                field: String::from("Hint"),
+                combining: true,
+            })
+        );
+    }
+
+    #[test]
+    fn the_nc_form_asks_for_no_accents_and_the_cloze_form_draws_the_field() {
+        let model = model(&["Back"], "{{Back}}", "{{Back}}", true);
+        let values = ["Paris".to_owned()];
+        let fields = FieldValues::new(&model.fields, &values);
+        assert_eq!(
+            render_template("{{type:nc:Back}}", fields, "").1,
+            Some(TypePrompt {
+                field: String::from("Back"),
+                combining: false,
+            })
+        );
+        let (text, prompt) = render_template("{{type:cloze:Back}}", fields, "");
+        assert_eq!(text, "Paris", "the cloze back keeps its field");
+        assert_eq!(prompt, None);
     }
 
     #[test]
@@ -315,7 +405,8 @@ mod tests {
                 &["One".to_owned(), String::new(), "Two".to_owned()],
             ),
             "",
-        );
+        )
+        .0;
         assert_eq!(text, "One");
         let text = render_template(
             "{{Front}}{{#Add Reverse}} + {{Back}}{{/Add Reverse}}",
@@ -324,7 +415,8 @@ mod tests {
                 &["One".to_owned(), "yes".to_owned(), "Two".to_owned()],
             ),
             "",
-        );
+        )
+        .0;
         assert_eq!(text, "One + Two");
         let _ = card_blocks("plain");
     }

@@ -6,12 +6,13 @@ mod progress;
 mod queue;
 mod session;
 mod store;
+mod typing;
 mod view;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use ranki_model::{Card, Id, Note, Rating};
-use rune::Tx;
+use rune::{TextEdit, Tx};
 
 use crate::{
     add_card,
@@ -87,6 +88,8 @@ pub struct State {
     pub note: Option<Note>,
     pub question: Option<card_view::Rendered>,
     pub answer: Option<card_view::Rendered>,
+    /// What the reviewer has typed into a `{{type:Field}}` answer box.
+    pub typed: TextEdit,
     pub phase: Phase,
     pub focused_elapsed: f64,
     pub last_tick: Option<f64>,

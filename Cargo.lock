@@ -3720,6 +3720,7 @@ dependencies = [
  "serde_json",
  "symphonia",
  "tempfile",
+ "unicode-normalization",
 ]
 
 [[package]]

@@ -14,6 +14,7 @@ use super::{
         end_store_session, record_write, reopen_store_session,
         sync_after_session, timing,
     },
+    typing,
 };
 
 /// Shows the answer, or grades `Good` when the answer is already visible.
@@ -25,6 +26,7 @@ pub fn reveal(state: &mut AppState, tx: &mut Tx) {
         Phase::Question => {
             tx.instant();
             state.review.phase = Phase::Answer;
+            typing::focus(state, false);
             state.review.last_tick = Some(state.clock);
             tx.scroll_into_view("review-answer");
             play_answer(state);
@@ -44,6 +46,7 @@ pub fn toggle_reveal(state: &mut AppState, tx: &mut Tx) {
         Phase::Question => Phase::Answer,
         Phase::Answer => Phase::Question,
     };
+    typing::focus(state, !revealing);
     if revealing {
         tx.scroll_into_view("review-answer");
         play_answer(state);
