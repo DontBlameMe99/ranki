@@ -696,14 +696,7 @@ impl Store for Collection {
                 format!("WHERE {HOME_DECK_SQL} IN ({list})"),
             )
         };
-        let sql = format!(
-            "SELECT \
-             (SELECT COUNT(*) FROM cards c WHERE c.queue = 0 {deck_and}), \
-             (SELECT COUNT(*) FROM cards c WHERE ((c.queue = 1 AND {TRUE_DUE_SQL} <= ?1) OR \
-              (c.queue = 3 AND {TRUE_DUE_SQL} <= ?2)) {deck_and}), \
-             (SELECT COUNT(*) FROM cards c WHERE c.queue = 2 AND {TRUE_DUE_SQL} <= ?2 {deck_and}), \
-             (SELECT COUNT(*) FROM cards c {deck_where})"
-        );
+        let sql = stats_sql(&deck_and, &deck_where);
         let mut parameters =
             vec![SqlValue::Integer(learn_cutoff), SqlValue::Integer(today)];
         parameters.extend(filter.params);
@@ -740,11 +733,7 @@ impl Store for Collection {
             .ok_or_else(|| invalid("forecast overflow"))?;
         let learn_cutoff =
             now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
-        let sql = format!(
-            "SELECT CASE WHEN c.queue IN (1, 4) OR {TRUE_DUE_SQL} < ?1 THEN ?1 ELSE {TRUE_DUE_SQL} END AS due_day, \
-             COUNT(*) FROM cards c WHERE (c.queue IN (1, 4) AND {TRUE_DUE_SQL} <= ?2) \
-             OR (c.queue IN (2, 3) AND {TRUE_DUE_SQL} <= ?3) GROUP BY due_day"
-        );
+        let sql = due_forecast_sql();
         let mut statement = self.conn.prepare(&sql).map_err(backend)?;
         let rows = statement
             .query_map(params![today, learn_cutoff, horizon], |row| {
@@ -1273,4 +1262,23 @@ pub(crate) fn scratch_dir() -> io::Result<tempfile::TempDir> {
 #[cfg(not(unix))]
 pub(crate) fn scratch_dir() -> io::Result<tempfile::TempDir> {
     tempfile::Builder::new().tempdir()
+}
+
+pub(crate) fn stats_sql(deck_and: &str, deck_where: &str) -> String {
+    format!(
+        "SELECT \
+         (SELECT COUNT(*) FROM cards c WHERE c.queue = 0 {deck_and}), \
+         (SELECT COUNT(*) FROM cards c WHERE ((c.queue = 1 AND {TRUE_DUE_SQL} <= ?1) OR \
+          (c.queue = 3 AND {TRUE_DUE_SQL} <= ?2)) {deck_and}), \
+         (SELECT COUNT(*) FROM cards c WHERE c.queue = 2 AND {TRUE_DUE_SQL} <= ?2 {deck_and}), \
+         (SELECT COUNT(*) FROM cards c {deck_where})"
+    )
+}
+
+pub(crate) fn due_forecast_sql() -> String {
+    format!(
+        "SELECT CASE WHEN c.queue IN (1, 4) OR {TRUE_DUE_SQL} < ?1 THEN ?1 ELSE {TRUE_DUE_SQL} END AS due_day, \
+         COUNT(*) FROM cards c WHERE (c.queue IN (1, 4) AND {TRUE_DUE_SQL} <= ?2) \
+         OR (c.queue IN (2, 3) AND {TRUE_DUE_SQL} <= ?3) GROUP BY due_day"
+    )
 }
