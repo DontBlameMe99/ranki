@@ -1,6 +1,7 @@
 //! Tool registry: each tool's schema, annotations, and dispatch.
 
 mod cards;
+mod collection;
 mod decks;
 mod models;
 mod notes;
@@ -23,16 +24,21 @@ use crate::mcp::inputs::DueCardsInput;
 use crate::mcp::inputs::FindCardsInput;
 use crate::mcp::inputs::GetCardInput;
 use crate::mcp::inputs::GetCardsInput;
+use crate::mcp::inputs::GetDeckConfigInput;
 use crate::mcp::inputs::GetNoteInput;
+use crate::mcp::inputs::GetRolloverInput;
 use crate::mcp::inputs::ListDecksInput;
 use crate::mcp::inputs::PackageInput;
 use crate::mcp::inputs::RemoveDeckInput;
 use crate::mcp::inputs::RenameDeckInput;
+use crate::mcp::inputs::SetDeckConfigInput;
+use crate::mcp::inputs::SetRolloverInput;
 use crate::mcp::inputs::StatsInput;
 use crate::mcp::inputs::UpdateNoteInput;
 use crate::mcp::views::CardAndNote;
 use crate::mcp::views::CardIds;
 use crate::mcp::views::CardList;
+use crate::mcp::views::DeckConfigView;
 use crate::mcp::views::DeckList;
 use crate::mcp::views::DeckView;
 use crate::mcp::views::DueCards;
@@ -42,6 +48,7 @@ use crate::mcp::views::ModelList;
 use crate::mcp::views::NoteCards;
 use crate::mcp::views::NoteView;
 use crate::mcp::views::ReviewResult;
+use crate::mcp::views::RolloverView;
 use crate::mcp::views::StatsResult;
 
 #[tool_router(vis = "pub(super)")]
@@ -134,6 +141,78 @@ impl RankiMcp {
         Parameters(input): Parameters<RemoveDeckInput>,
     ) -> Result<Json<DeckView>, ToolError> {
         decks::remove_deck(self, &input)
+    }
+
+    #[tool(
+        title = "Get deck config",
+        description = "Read a deck's daily new and review limits",
+        annotations(
+            title = "Get deck config",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    pub(super) fn get_deck_config(
+        &self,
+        Parameters(input): Parameters<GetDeckConfigInput>,
+    ) -> Result<Json<DeckConfigView>, ToolError> {
+        decks::get_deck_config(self, &input)
+    }
+
+    #[tool(
+        title = "Set deck config",
+        description = "Set a deck's daily new and review limits",
+        annotations(
+            title = "Set deck config",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    pub(super) fn set_deck_config(
+        &self,
+        Parameters(input): Parameters<SetDeckConfigInput>,
+    ) -> Result<Json<DeckConfigView>, ToolError> {
+        decks::set_deck_config(self, &input)
+    }
+
+    #[tool(
+        title = "Get rollover",
+        description = "Read the hour a new Anki day starts",
+        annotations(
+            title = "Get rollover",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    pub(super) fn get_rollover(
+        &self,
+        Parameters(_): Parameters<GetRolloverInput>,
+    ) -> Result<Json<RolloverView>, ToolError> {
+        collection::get_rollover(self)
+    }
+
+    #[tool(
+        title = "Set rollover",
+        description = "Set the hour a new Anki day starts, 0 to 23",
+        annotations(
+            title = "Set rollover",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    pub(super) fn set_rollover(
+        &self,
+        Parameters(input): Parameters<SetRolloverInput>,
+    ) -> Result<Json<RolloverView>, ToolError> {
+        collection::set_rollover(self, &input)
     }
 
     #[tool(

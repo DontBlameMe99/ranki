@@ -46,6 +46,11 @@ self: {
       "enabled"
       "keep"
     ];
+    defaults = [
+      "rollover"
+      "new_per_day"
+      "reviews_per_day"
+    ];
   };
 
   # config.toml is snake_case, so a camelCase or misspelled key stops the build
@@ -85,6 +90,7 @@ self: {
     ui = section "ui";
     scheduler = section "scheduler";
     sync = section "sync";
+    defaults = section "defaults";
     syncAuto = sync.auto_sync or null;
     syncKey = sync.key_file or null;
     backup = section "backup";
@@ -106,6 +112,15 @@ self: {
     )
     && validOrNull (value: builtins.isFloat value && value >= 0.7 && value <= 0.99) (
       scheduler.desired_retention or null
+    )
+    && validOrNull (value: builtins.isInt value && value >= 0 && value <= 23) (
+      defaults.rollover or null
+    )
+    && validOrNull (value: builtins.isInt value && value >= 0 && value <= 9999) (
+      defaults.new_per_day or null
+    )
+    && validOrNull (value: builtins.isInt value && value >= 0 && value <= 9999) (
+      defaults.reviews_per_day or null
     )
     && validOrNull builtins.isBool syncAuto
     && validOrNull (value: builtins.isString value || builtins.isPath value) syncKey
@@ -161,6 +176,7 @@ in {
         ui.show_keyboard_hints = true;
         ui.math_syntax = "latex";
         scheduler.desired_retention = 0.9;
+        defaults.rollover = 4;
         sync.auto_sync = true;
         sync.key_file = "/run/agenix/anki/sync-key";
         backup.enabled = true;
@@ -169,7 +185,8 @@ in {
       description = ''
         Freeform TOML attribute set written to ~/.config/ranki/config.toml.
         Sections and keys are the ones Ranki reads from that file, in snake_case:
-        ui, scheduler, sync, study, and backup. An unknown key fails the build.
+        ui, scheduler, sync, study, backup, and defaults. An unknown key fails
+        the build.
         `ui.math_syntax` is "latex" or "typst" and sets how math is written in
         note fields.
       '';

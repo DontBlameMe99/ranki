@@ -123,7 +123,7 @@ fn tool_metadata_is_discoverable() {
     );
 
     let tools = RankiMcp::tool_router().list_all();
-    assert_eq!(tools.len(), 16);
+    assert_eq!(tools.len(), 20);
     for tool in tools {
         assert!(tool.title.is_some(), "{} needs a title", tool.name);
         assert!(

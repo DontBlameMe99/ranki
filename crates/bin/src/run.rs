@@ -279,6 +279,12 @@ pub const fn automatic_sync_allowed(command: &Command) -> bool {
             | Command::CardInfo { .. }
             | Command::Models
             | Command::Stats { .. }
+            | Command::DeckLimits {
+                new: None,
+                reviews: None,
+                ..
+            }
+            | Command::Rollover { set: None }
     )
 }
 
@@ -789,6 +795,8 @@ mod tests {
             &["ranki", "card-info", "1"],
             &["ranki", "models"],
             &["ranki", "stats"],
+            &["ranki", "deck-limits", "Default"],
+            &["ranki", "rollover"],
         ];
         for args in read_only {
             let command = parse(args).command.expect("subcommand");
@@ -818,6 +826,9 @@ mod tests {
             &["ranki", "export", "backup.apkg"],
             &["ranki", "export-colpkg", "backup.colpkg"],
             &["ranki", "connect"],
+            &["ranki", "rollover", "--set", "9"],
+            &["ranki", "deck-limits", "Default", "--new", "5"],
+            &["ranki", "deck-limits", "Default", "--reviews", "5"],
         ];
         for args in allowed {
             let command = parse(args).command.expect("subcommand");

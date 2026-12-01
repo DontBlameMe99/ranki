@@ -4,6 +4,7 @@
 //! [`parse`] reads it while falling back field by field.
 
 mod backup;
+mod defaults;
 mod scheduler;
 mod settings;
 mod study;
@@ -17,6 +18,8 @@ use serde::de::DeserializeOwned;
 pub use backup::BackupConfig;
 pub use backup::DEFAULT_BACKUP_KEEP;
 pub use backup::MAX_BACKUP_KEEP;
+pub use defaults::DefaultsConfig;
+pub use defaults::MAX_LIMIT;
 pub use scheduler::SchedulerConfig;
 pub use settings::DataPaths;
 pub use settings::Settings;
@@ -43,6 +46,7 @@ pub struct Config {
     pub sync: SyncConfig,
     pub study: StudyConfig,
     pub backup: BackupConfig,
+    pub defaults: DefaultsConfig,
 }
 
 const UI_KEYS: &[&str] = &[
@@ -66,6 +70,8 @@ const STUDY_KEYS: &[&str] = &["leech_enabled", "again", "hard", "good", "easy"];
 
 const BACKUP_KEYS: &[&str] = &["enabled", "keep"];
 
+const DEFAULTS_KEYS: &[&str] = &["rollover", "new_per_day", "reviews_per_day"];
+
 /// Parses a config file, warning and falling back field by field.
 #[must_use]
 pub fn parse(input: &str) -> Config {
@@ -86,6 +92,7 @@ pub fn parse(input: &str) -> Config {
         sync: sync::section(root),
         study: section(root, "study", STUDY_KEYS),
         backup: section(root, "backup", BACKUP_KEYS),
+        defaults: section(root, "defaults", DEFAULTS_KEYS),
     }
 }
 

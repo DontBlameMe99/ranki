@@ -64,6 +64,9 @@ ranki add-note --model Basic --deck Default \
   --field "Question" --field "Answer" --tag practice
 ranki answer 1649450000000 good
 ranki stats --deck Default
+ranki deck-limits Default
+ranki deck-limits Default --new 20 --reviews 200
+ranki rollover --set 4
 ranki models
 ranki note-edit 123456 --field Updated --field Answer --tag practice
 ranki check
@@ -94,6 +97,29 @@ change real scheduling, the three `--preview-*` delays decide when a card comes
 back in the session, and a zero delay returns it home. `create` refuses a search
 that matches nothing unless `--allow-empty` is given. Deleting a filtered deck
 with `deck-remove` returns its cards instead of deleting them.
+
+## Daily limits and the day rollover
+
+```bash
+ranki deck-limits Languages::Spanish
+ranki deck-limits Languages::Spanish --new 10
+ranki deck-limits Languages::Spanish --reviews 120 --json
+ranki rollover
+ranki rollover --set 4
+```
+
+`deck-limits` takes a deck id or name and prints `new_per_day` and `reviews_per_day`. Pass `--new`, `--reviews`, or both to write them first, then print the stored values. Limits are Anki deck options, so they live on the deck's preset and travel with `AnkiWeb` sync and `.apkg` files. A deck that shares a preset with another deck gets its own preset when you set a limit, so the other decks keep theirs. When a deck also stores its own limit, that limit wins, as in Anki, and `deck-limits` reports it.
+
+`rollover` prints the hour at which a new Anki day starts, `0` to `23`. `--set` writes it. The value is collection config, so it also syncs and travels with packages. Limits run from `0` to `9999`, where `0` turns the limit off.
+
+The `[defaults]` table in `config.toml` seeds a collection Ranki creates. It never overwrites a collection that already exists.
+
+```toml
+[defaults]
+rollover = 4
+new_per_day = 20
+reviews_per_day = 200
+```
 
 ## Import, export, and restore
 
@@ -148,7 +174,7 @@ curl -s http://127.0.0.1:8765/ -H 'Content-Type: application/json' \
 
 For a free port, run `ranki connect --port 0`. Use the address printed on stderr in place of the URL above.
 
-The server listens on `127.0.0.1:8765` by default. Actions include `deckNames`, `modelNames`, `modelFieldNames`, `addNote`, `findCards`, `cardsInfo`, `answerCards`, `createDeck`, `renameDeck`, `deleteDeck`, `suspend`, `unsuspend`, and `changeDeck`. The server has no authentication, so keep it on loopback.
+The server listens on `127.0.0.1:8765` by default. Actions include `deckNames`, `modelNames`, `modelFieldNames`, `addNote`, `findCards`, `cardsInfo`, `answerCards`, `createDeck`, `renameDeck`, `deleteDeck`, `getDeckConfig`, `saveDeckConfig`, `suspend`, `unsuspend`, and `changeDeck`. `getDeckConfig` takes a deck id or `deck` name and returns that deck's deck config object, `Default` included. `saveDeckConfig` writes `new.perDay` and `rev.perDay` on the config, which is the limit every deck using that config starts from. A deck that stores its own limit keeps it, the same precedence `Anki` uses. `AnkiConnect` has no collection config action, so the rollover hour has no action here. The server has no authentication, so keep it on loopback.
 
 ## MCP server
 
@@ -158,7 +184,7 @@ The server listens on `127.0.0.1:8765` by default. Actions include `deckNames`, 
 {"mcpServers":{"ranki":{"command":"ranki","args":["mcp"]}}}
 ```
 
-Tools include `list_decks`, `list_models`, `due_cards`, `find_cards`, `add_note`, `answer_card`, `import_apkg`, and `export_apkg`. Write tools require `confirm: true`. MCP `import_apkg` and `export_apkg` paths are relative to the collection directory. CLI `import`, `export`, and `export-colpkg` paths resolve from the current working directory.
+Tools include `list_decks`, `list_models`, `due_cards`, `find_cards`, `add_note`, `answer_card`, `get_deck_config`, `set_deck_config`, `get_rollover`, `set_rollover`, `import_apkg`, and `export_apkg`. `get_deck_config` and `set_deck_config` take `deck_id` or `deck_name` and report the deck's daily limits. `set_rollover` takes the hour, `0` to `23`. Write tools require `confirm: true`. MCP `import_apkg` and `export_apkg` paths are relative to the collection directory. CLI `import`, `export`, and `export-colpkg` paths resolve from the current working directory.
 
 ## Shell completions
 
@@ -176,6 +202,6 @@ ranki completions fish > ~/.config/fish/completions/ranki.fish
 
 `decks`, `due`, and `show` print tab-separated fields. `search` and `add-note` print ids one per line. Import, export, and sync print short status lines. Text is the default.
 
-The global `--json` flag works before or after the subcommand. `decks`, `due`, `search`, `show`, `card-info`, `models`, `stats`, and `answer` print one JSON object. List commands put rows in `decks`, `cards`, or `models`. `card-suspend`, `card-unsuspend`, `card-move`, `card-delete`, and `note-delete` print one JSON status object per line with `--json`. `ranki import --json` emits one JSON status object either way: an `.apkg` merge reports `notes`, `new`, `updated`, `duplicate`, `conflicting`, `cards`, and `media`, and a colpkg restore reports the media count with the backup path. When that backup path is not valid UTF-8, the status adds `backup_unix_bytes` with the exact path bytes. Other commands keep their text output by default. Errors stay on stderr with a nonzero exit code.
+The global `--json` flag works before or after the subcommand. `decks`, `due`, `search`, `show`, `card-info`, `models`, `stats`, `deck-limits`, `rollover`, and `answer` print one JSON object. List commands put rows in `decks`, `cards`, or `models`. `card-suspend`, `card-unsuspend`, `card-move`, `card-delete`, and `note-delete` print one JSON status object per line with `--json`. `ranki import --json` emits one JSON status object either way: an `.apkg` merge reports `notes`, `new`, `updated`, `duplicate`, `conflicting`, `cards`, and `media`, and a colpkg restore reports the media count with the backup path. When that backup path is not valid UTF-8, the status adds `backup_unix_bytes` with the exact path bytes. Other commands keep their text output by default. Errors stay on stderr with a nonzero exit code.
 
-Read commands do not create a collection. On a fresh data directory, run `ranki check` before `decks`, `due`, `search`, `show`, `card-info`, `models`, or `stats`. `answer` also needs an existing collection. `--help`, `--version`, `completions`, and explicit subcommands work in non-interactive use.
+Read commands do not create a collection. On a fresh data directory, run `ranki check` before `decks`, `due`, `search`, `show`, `card-info`, `models`, `stats`, `deck-limits`, or `rollover`. `answer` also needs an existing collection. `--help`, `--version`, `completions`, and explicit subcommands work in non-interactive use.

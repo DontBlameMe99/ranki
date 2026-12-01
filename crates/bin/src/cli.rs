@@ -10,6 +10,7 @@ use ranki_format::UpdateCondition;
 use ranki_model::FilteredOrder;
 use ranki_model::Id;
 use ranki_model::Rating;
+use ranki_model::config::MAX_LIMIT;
 use std::env;
 use std::fmt;
 use std::fmt::Display;
@@ -269,6 +270,23 @@ pub enum Command {
         /// Remove decks that contain cards.
         #[arg(long)]
         force: bool,
+    },
+    /// Show a deck's daily new and review limits, or set them.
+    DeckLimits {
+        #[arg(value_name = "ID_OR_NAME")]
+        deck: DeckRef,
+        /// New cards per day, 0 to 9999.
+        #[arg(long, value_name = "N", value_parser = parse_daily_limit)]
+        new: Option<u32>,
+        /// Reviews per day, 0 to 9999.
+        #[arg(long, value_name = "N", value_parser = parse_daily_limit)]
+        reviews: Option<u32>,
+    },
+    /// Show the hour a new Anki day starts, or set it.
+    Rollover {
+        /// Hour from 0 to 23; omit to print the current hour.
+        #[arg(long, value_name = "HOUR", value_parser = parse_rollover)]
+        set: Option<u8>,
     },
     /// Show cards that are due.
     Due {
@@ -584,6 +602,26 @@ fn parse_order(value: &str) -> Result<FilteredOrder, String> {
         .ok_or_else(|| format!("unknown order '{value}'"))
 }
 
+fn parse_daily_limit(value: &str) -> Result<u32, String> {
+    let limit = value
+        .parse::<u32>()
+        .map_err(|_| format!("invalid limit '{value}'"))?;
+    if limit > MAX_LIMIT {
+        return Err(format!("limit must be between 0 and {MAX_LIMIT}"));
+    }
+    Ok(limit)
+}
+
+fn parse_rollover(value: &str) -> Result<u8, String> {
+    let hour = value
+        .parse::<u8>()
+        .map_err(|_| format!("invalid rollover hour '{value}'"))?;
+    if hour > 23 {
+        return Err(String::from("rollover hour must be between 0 and 23"));
+    }
+    Ok(hour)
+}
+
 fn parse_limit(value: &str) -> Result<usize, String> {
     let limit = value
         .parse::<usize>()
@@ -647,7 +685,9 @@ mod tests {
     use super::Command;
     use super::DeckRef;
     use super::ModelRef;
+    use super::parse_daily_limit;
     use super::parse_rating;
+    use super::parse_rollover;
     use super::write_completions;
     use crate::commands::decks::resolve_deck;
     use crate::test_cli::parse;
@@ -785,6 +825,56 @@ mod tests {
                 deck: Some(DeckRef::Name(ref name)),
             }) if name == "languages"
         ));
+    }
+
+    #[test]
+    fn deck_limits_read_and_set_by_id_or_name() {
+        let cli = parse(&["ranki", "deck-limits", "Study"]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::DeckLimits {
+                deck: DeckRef::Name(ref name),
+                new: None,
+                reviews: None,
+            }) if name == "Study"
+        ));
+        let cli = parse(&[
+            "ranki",
+            "deck-limits",
+            "17",
+            "--new",
+            "5",
+            "--reviews",
+            "40",
+        ]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::DeckLimits {
+                deck: DeckRef::Id(17, _),
+                new: Some(5),
+                reviews: Some(40),
+            })
+        ));
+        assert_eq!(parse_daily_limit("0").unwrap(), 0);
+        assert_eq!(parse_daily_limit("9999").unwrap(), 9999);
+        assert!(parse_daily_limit("10000").is_err());
+        assert!(parse_daily_limit("-1").is_err());
+    }
+
+    #[test]
+    fn rollover_reads_alone_and_writes_with_set() {
+        assert!(matches!(
+            parse(&["ranki", "rollover"]).command,
+            Some(Command::Rollover { set: None })
+        ));
+        assert!(matches!(
+            parse(&["ranki", "rollover", "--set", "9"]).command,
+            Some(Command::Rollover { set: Some(9) })
+        ));
+        assert_eq!(parse_rollover("0").unwrap(), 0);
+        assert_eq!(parse_rollover("23").unwrap(), 23);
+        assert!(parse_rollover("24").is_err());
+        assert!(parse_rollover("midnight").is_err());
     }
 
     #[test]

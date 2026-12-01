@@ -430,6 +430,10 @@ fn read_commands_fail_without_creating_a_collection() {
         &["show", "1"],
         &["stats"],
         &["models"],
+        &["deck-limits", "Default"],
+        &["deck-limits", "Default", "--json"],
+        &["rollover"],
+        &["rollover", "--json"],
     ] {
         let stderr = app.failure(args);
         assert!(
@@ -561,6 +565,86 @@ fn deck_create_rename_and_remove_commands_update_the_collection() {
 
     let store = Collection::open(&path).unwrap();
     assert_eq!(store.find_cards("deck command").unwrap(), [] as [i64; 0]);
+}
+
+#[test]
+fn deck_limits_and_rollover_round_trip_through_the_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let path = app.collection();
+
+    let created = app.run(&["deck-create", "Study"]);
+    let id: i64 = created.trim().split('\t').nth(1).unwrap().parse().unwrap();
+
+    assert_eq!(
+        app.run(&["deck-limits", "Study"]),
+        "new_per_day\t20\nreviews_per_day\t200\n"
+    );
+    assert_eq!(
+        app.run(&["deck-limits", &id.to_string(), "--new", "5"]),
+        "new_per_day\t5\nreviews_per_day\t200\n"
+    );
+    assert_eq!(
+        app.run(&["deck-limits", "study", "--reviews", "40", "--json"])
+            .trim(),
+        format!(
+            "{{\"deck\":{id},\"name\":\"Study\",\"new_per_day\":5,\"reviews_per_day\":40}}"
+        )
+    );
+    assert_eq!(
+        app.run(&["deck-limits", "Default", "--json"]).trim(),
+        "{\"deck\":1,\"name\":\"Default\",\"new_per_day\":20,\"reviews_per_day\":200}"
+    );
+    assert_eq!(app.run(&["rollover"]), "rollover\t4\n");
+    assert_eq!(
+        app.run(&["rollover", "--set", "9", "--json"]).trim(),
+        "{\"rollover\":9}"
+    );
+    assert_eq!(app.run(&["rollover", "--json"]).trim(), "{\"rollover\":9}");
+
+    let failure = app
+        .command()
+        .args(["deck-limits", "Study", "--new", "10000"])
+        .output()
+        .unwrap();
+    assert!(!failure.status.success());
+    assert!(
+        String::from_utf8_lossy(&failure.stderr).contains("0 and 9999"),
+        "{}",
+        String::from_utf8_lossy(&failure.stderr)
+    );
+
+    let store = Collection::open(&path).unwrap();
+    assert_eq!(store.anki_config().unwrap().rollover, 9);
+    let settings = store.deck_settings(id).unwrap().unwrap();
+    assert_eq!(settings.new_per_day, 5);
+    assert_eq!(settings.reviews_per_day, 40);
+}
+
+#[test]
+fn config_defaults_seed_a_new_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    fs::write(
+        app.config.join("ranki/config.toml"),
+        "[defaults]\nrollover = 7\nnew_per_day = 3\nreviews_per_day = 30\n",
+    )
+    .unwrap();
+
+    let created = app.run(&["deck-create", "First"]);
+    let id: i64 = created.trim().split('\t').nth(1).unwrap().parse().unwrap();
+
+    assert_eq!(app.run(&["rollover", "--json"]).trim(), "{\"rollover\":7}");
+    assert_eq!(
+        app.run(&["deck-limits", "Default", "--json"]).trim(),
+        "{\"deck\":1,\"name\":\"Default\",\"new_per_day\":3,\"reviews_per_day\":30}"
+    );
+    assert_eq!(
+        app.run(&["deck-limits", "First", "--json"]).trim(),
+        format!(
+            "{{\"deck\":{id},\"name\":\"First\",\"new_per_day\":3,\"reviews_per_day\":30}}"
+        )
+    );
 }
 
 #[test]
