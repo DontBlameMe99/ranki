@@ -13,8 +13,8 @@ use crate::app::State as AppState;
 use super::{
     DEBOUNCE, INITIAL_ROWS, PendingResult, QueryResult,
     data::{
-        BrowseHit, build_browse_entries, ensure_card_loaded, load_visible_rows,
-        sort_browse_cards,
+        BrowseHit, build_browse_entries, ensure_card_loaded, expand_path,
+        load_visible_rows, sort_browse_cards,
     },
 };
 
@@ -201,10 +201,11 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
     {
         state.browse.selected.select(first.card_id);
     }
+    state.browse.hits = hits;
     if query_changed {
         state.browse.expanded.clear();
+        reveal_selected_card(state);
     }
-    state.browse.hits = hits;
     state.browse.rows.clear();
     state.browse.visible = 0..0;
     rebuild_browse_entries(state);
@@ -219,6 +220,21 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
     state.browse.query = Some(query);
     state.browse.modified = Some(modified);
     state.browse.loading = false;
+}
+
+/// Opens the decks above the selected card, so its row is in the table.
+fn reveal_selected_card(state: &mut AppState) {
+    let Some(path) = state.browse.selected.primary().and_then(|id| {
+        state
+            .browse
+            .hits
+            .iter()
+            .find(|hit| hit.card_id == id)
+            .map(|hit| hit.deck_path.clone())
+    }) else {
+        return;
+    };
+    expand_path(&mut state.browse.expanded, &path);
 }
 
 pub(super) fn rebuild_browse_entries(state: &mut AppState) {

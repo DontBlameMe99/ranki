@@ -236,6 +236,15 @@ pub(super) fn build_browse_entries(
     entries
 }
 
+/// Opens `path` and every deck above it, so the row of a card it holds is on
+/// screen.
+pub(super) fn expand_path(expanded: &mut HashSet<String>, path: &str) {
+    let _ = expanded.insert(path.to_owned());
+    for (index, _) in path.match_indices("::") {
+        let _ = expanded.insert(path[..index].to_owned());
+    }
+}
+
 /// Builds the row both the table and the detail panel read from.
 #[expect(
     clippy::too_many_arguments,

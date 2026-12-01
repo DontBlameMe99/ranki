@@ -337,6 +337,9 @@ fn expand_browse_decks(rt: &mut Rt) -> Result<(), String> {
     paths.dedup();
     paths.sort_by_key(|path| path.matches("::").count());
     for path in paths {
+        if rt.state.browse.expanded.contains(&path) {
+            continue;
+        }
         click_key(rt, &format!("browse-group-{path}"))?;
     }
     Ok(())
