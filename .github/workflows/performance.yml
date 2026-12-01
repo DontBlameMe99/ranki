@@ -167,6 +167,7 @@ jobs:
       # is the variant's own source being built, the bench harness copied in
       # from the head, the feature split and the lock file.
       - name: Cache built benchmarks
+        id: binaries
         uses: actions/cache@v4
         with:
           path: binaries
@@ -178,6 +179,7 @@ jobs:
       # and those copies filled the repository's cache pool until it evicted
       # the caches the rest of the checks depend on.
       - uses: actions/cache@v4
+        if: steps.binaries.outputs.cache-hit != 'true'
         with:
           path: target
           key: cargo-bench-release-${{ runner.os }}-${{ steps.variant.outputs.skip_gui }}-${{ steps.variant.outputs.legacy_api }}-${{ steps.variant.outputs.key }}
@@ -238,7 +240,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 10
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
