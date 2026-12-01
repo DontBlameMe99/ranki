@@ -198,7 +198,7 @@ impl super::State {
             .radius(SEARCH_RADIUS)
             .fill(colors.base)
             .border(1.0, colors.surface0)
-            .focus_ring(2.0, 2.0, colors.mauve)
+            .focus_within_ring(1.0, -1.0, colors.mauve)
             .child(
                 el().absolute(SEARCH_ICON_X, (SEARCH_HEIGHT - 18.0) / 2.0)
                     .child(components::icon(&SEARCH, 18.0, colors.subtext)),

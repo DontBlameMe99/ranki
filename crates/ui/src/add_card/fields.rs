@@ -96,32 +96,37 @@ pub(super) fn field_box(
     } else {
         colors.surface0
     };
-    let mut box_el = col()
-        .key(format!("add-field-{index}"))
+    let mut body = col()
         .min_h(min_height)
         .radius(s::EDITOR_RADIUS)
         .clip_rounded(s::EDITOR_RADIUS)
-        .border(1.0, outline)
         .fill(colors.base);
     if index == 0 {
-        box_el = box_el.child(toolbar(state, colors, index));
+        body = body.child(toolbar(state, colors, index));
     }
-    box_el = box_el.child(editor_el);
+    body = body.child(editor_el);
     let field_error = add
         .errors
         .get(&format!("field:{index}"))
         .or_else(|| add.errors.get(&format!("math:{index}")));
     if let Some(error) = field_error {
-        box_el = box_el.child(validation(error, colors).px(16.0).pb(6.0));
+        body = body.child(validation(error, colors).px(16.0).pb(6.0));
     }
-    box_el = box_el.child(
-        el().absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .radius(s::EDITOR_RADIUS)
-            .border(1.0, outline)
-            .a11y_hidden(),
-    );
+    // The body paints over the frame's edge, so the border is drawn again
+    // above it: a filled child such as the toolbar would otherwise wash out
+    // the corner arcs.
+    let box_el = col()
+        .key(format!("add-field-{index}"))
+        .radius(s::EDITOR_RADIUS)
+        .child(body)
+        .child(
+            el().absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .radius(s::EDITOR_RADIUS)
+                .border(1.0, outline)
+                .a11y_hidden(),
+        );
     col()
         .gap(8.0)
         .child(

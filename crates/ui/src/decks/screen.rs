@@ -167,6 +167,7 @@ impl State {
         let colors = style.colors;
         let title = components::page_title("Decks", colors.text);
         let search = components::search_shell(colors, 0.0)
+            .focus_within_ring(1.0, -1.0, colors.mauve)
             .child(components::icon(&icons::DECK_SEARCH, 18.0, colors.subtext))
             .child(
                 rune::text_input(&self.search, theme::text_style(15.0, 400.0))
@@ -181,7 +182,6 @@ impl State {
                         theme::placeholder_color(style.theme),
                     )
                     .caret(colors.text, theme::alpha(colors.mauve, 0.3))
-                    .focus_ring(2.0, 2.0, colors.mauve)
                     .on_edit(|s: &mut AppState| &mut s.decks_ui.search)
                     .on_input_change(|s: &mut AppState, _| {
                         s.decks_ui.invalidate()
