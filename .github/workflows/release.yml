@@ -155,7 +155,7 @@ jobs:
             runs-on: ubuntu-24.04
           - name: macOS arm64
             suite: macos-aarch64
-            runs-on: macos-14
+            runs-on: macos-15
           - name: Windows x86_64
             suite: windows-x86_64
             runs-on: windows-latest
