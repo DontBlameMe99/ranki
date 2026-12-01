@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, slice};
 use ranki_model::{
     Deck, NewNote, NoteModel, cloze_ordinals, occlusion::image_occlusion_fields,
 };
-use rune::{El, Tx, text};
+use rune::{El, Transition, Tx, text};
 
 use crate::{
     app::{State as AppState, ToastKind, View},
@@ -238,10 +238,12 @@ fn validate(
 
 pub(super) fn validation(message: &str, colors: theme::Palette) -> El {
     text(message.to_owned())
+        .key(format!("validation:{message}"))
         .font(TEXT_CAPTION)
         .color(colors.red)
         .wrap_anywhere()
         .w_full()
+        .transition(Transition::none())
 }
 
 impl AppState {

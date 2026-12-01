@@ -203,7 +203,7 @@ fn read_equation(
     let body = equation.body().to_untyped();
     if body.clone().into_text().trim().is_empty() {
         return Err(String::from(
-            "empty math: put an expression between the $ signs, or delete the span",
+            "empty math: put an expression between the $ signs, or delete the math block",
         ));
     }
     reject_typst_code(body)?;
