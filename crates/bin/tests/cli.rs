@@ -971,6 +971,44 @@ fn colpkg_restore_invalidates_sync_state_without_temporary_files() {
 }
 
 #[test]
+fn failed_colpkg_restore_leaves_the_collection_usable() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Isolated::new(&dir, "source");
+    add_basic_note(&source, "restore front", "back", &[]);
+    let package = dir.path().join("backup.colpkg");
+    source.run(&["export-colpkg", package.to_str().unwrap()]);
+
+    let app = Isolated::new(&dir, "app");
+    app.run(&["check"]);
+    add_basic_note(&app, "kept front", "back", &[]);
+    let sync_state = app.data.join("ranki/ranki-sync.json");
+    fs::write(
+        &sync_state,
+        r#"{"last_scm":42,"last_local_mod":7,"kept":true}"#,
+    )
+    .unwrap();
+    let collection = app.collection();
+    let untouched = fs::read(&collection).unwrap();
+    let media = app.media();
+    let _ = fs::remove_dir(&media);
+    // A file where the media directory belongs fails the restore after the
+    // sync state invalidation is committed and before the collection is
+    // replaced.
+    fs::write(&media, b"not a directory").unwrap();
+
+    let stderr = app.failure(&["import", package.to_str().unwrap(), "--yes"]);
+    assert!(!stderr.is_empty(), "the restore reports a failure");
+
+    assert_eq!(fs::read(&collection).unwrap(), untouched);
+    assert_eq!(app.run(&["search", "kept front"]).lines().count(), 1);
+    let state: Value =
+        serde_json::from_slice(&fs::read(&sync_state).unwrap()).unwrap();
+    assert_eq!(state["last_scm"], 42, "the stamps are put back");
+    let temporaries = sync_temporary_names(sync_state.parent().unwrap());
+    assert!(temporaries.is_empty(), "{temporaries:?}");
+}
+
+#[test]
 fn invalid_import_update_policy_is_rejected_before_sync() {
     let dir = tempfile::tempdir().unwrap();
     let isolated = Isolated::new(&dir, "invalid-policy");
@@ -1369,6 +1407,41 @@ fn image_occlusion_stdout_failure_keeps_committed_media() {
     assert!(!output.status.success(), "command unexpectedly succeeded");
     assert_eq!(fs::read(media.join("diagram.png")).unwrap(), b"fake png");
     assert!(app.run(&["stats"]).contains("total=1"));
+}
+
+#[cfg(unix)]
+#[test]
+fn image_occlusion_publishes_media_like_a_plain_write() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    app.run(&["check"]);
+    let image = dir.path().join("diagram.png");
+    fs::write(&image, b"fake png").unwrap();
+    app.run(&[
+        "add-image-occlusion",
+        "--deck",
+        "1",
+        "--image",
+        image.to_str().unwrap(),
+        "--rect",
+        "0.1,0.1,0.2,0.2",
+    ]);
+
+    let media = app.media();
+    let probe = media.join("plain.bin");
+    fs::write(&probe, b"x").unwrap();
+    let expected = fs::metadata(&probe).unwrap().permissions().mode() & 0o777;
+    let published = fs::metadata(media.join("diagram.png"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(
+        published, expected,
+        "the published media file keeps the mode a plain write in the same directory gives"
+    );
 }
 
 #[test]

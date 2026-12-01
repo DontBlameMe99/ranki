@@ -2,12 +2,8 @@
 
 use std::fmt;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 
 use base64::Engine as _;
 use base64::alphabet;
@@ -20,8 +16,6 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::connect::params::param_str;
 use crate::connect::rpc::RpcError;
-
-static MEDIA_STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 pub struct MediaAttachment {
     filename: String,
@@ -123,21 +117,15 @@ pub fn apply_media(attachments: &[MediaAttachment], fields: &mut [String]) {
 }
 
 fn create_stage_dir(media_dir: &Path) -> Result<PathBuf, RpcError> {
-    loop {
-        let sequence = MEDIA_STAGE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let path = media_dir
-            .join(format!(".ranki-stage-{}-{sequence}", process::id()));
-        match fs::create_dir(&path) {
-            Ok(()) => return Ok(path),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) => {
-                return Err(format!(
-                    "cannot create media staging directory: {error}"
-                )
-                .into());
-            }
-        }
-    }
+    tempfile::Builder::new()
+        .prefix(".ranki-stage-")
+        .tempdir_in(media_dir)
+        // Publication and rollback remove the stage directory by path, so the
+        // caller owns the cleanup.
+        .map(tempfile::TempDir::keep)
+        .map_err(|error| {
+            format!("cannot create media staging directory: {error}").into()
+        })
 }
 
 pub fn stage_media(
@@ -447,6 +435,37 @@ mod tests {
             })
             .collect();
         assert!(staged.is_empty(), "{staged:?}");
+    }
+
+    #[test]
+    fn stage_media_publishes_from_a_temporary_stage_directory() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let media = directory.path().join("collection.media");
+        fs::create_dir_all(&media).expect("media dir");
+        let attachment = super::MediaAttachment {
+            filename: String::from("pic.png"),
+            bytes: b"pixels".to_vec(),
+            marker: String::from("<img src=\"pic.png\">"),
+            field_indices: vec![0],
+        };
+        let attachments = [attachment];
+
+        let (stage, staged) =
+            super::stage_media(&attachments, &media).expect("staged media");
+        let name = stage.file_name().unwrap_or_default().to_string_lossy();
+        assert!(name.starts_with(".ranki-stage-"), "{name}");
+        assert_eq!(fs::read(&staged[0]).expect("staged file"), b"pixels");
+
+        let published =
+            super::publish_media(&attachments, &staged, &stage, &media)
+                .expect("published media");
+        super::finish_media(&published).expect("cleanup");
+        assert_eq!(fs::read(media.join("pic.png")).expect("media"), b"pixels");
+        assert!(
+            !stage.exists(),
+            "publishing removes the stage directory: {}",
+            stage.display()
+        );
     }
 
     #[test]
