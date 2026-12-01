@@ -9,6 +9,11 @@ use std::process;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
+use base64::Engine as _;
+use base64::alphabet;
+use base64::engine::DecodePaddingMode;
+use base64::engine::general_purpose::GeneralPurpose;
+use base64::engine::general_purpose::GeneralPurposeConfig;
 use ranki_model::Id;
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
@@ -299,49 +304,23 @@ fn escape_html_attribute(value: &str) -> String {
     escaped
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "base64 padding is checked inside the byte decoder"
-)]
+/// Clients send canonical padding, but unpadded input was always accepted,
+/// so the padding mode stays indifferent. Unlike the old loop, a final group
+/// with non-zero trailing bits is now rejected.
+const BASE64: GeneralPurpose = GeneralPurpose::new(
+    &alphabet::STANDARD,
+    GeneralPurposeConfig::new()
+        .with_decode_padding_mode(DecodePaddingMode::Indifferent),
+);
+
 fn decode_base64(input: &str) -> Result<Vec<u8>, RpcError> {
-    let mut output = Vec::new();
-    let mut accumulator = 0u32;
-    let mut bits = 0usize;
-    let mut padding = 0usize;
-    for byte in input.bytes() {
-        if padding > 0 && !matches!(byte, b'=' | b' ' | b'\n' | b'\r' | b'\t') {
-            return Err("invalid base64 media data".into());
-        }
-        let value = match byte {
-            b'=' => {
-                if padding >= 2 {
-                    return Err("invalid base64 media data".into());
-                }
-                padding = padding.saturating_add(1);
-                continue;
-            }
-            b' ' | b'\n' | b'\r' | b'\t' => continue,
-            b'A'..=b'Z' => byte.saturating_sub(b'A'),
-            b'a'..=b'z' => byte.saturating_sub(b'a').saturating_add(26),
-            b'0'..=b'9' => byte.saturating_sub(b'0').saturating_add(52),
-            b'+' => 62,
-            b'/' => 63,
-            _ => return Err("invalid base64 media data".into()),
-        };
-        accumulator = accumulator
-            .saturating_mul(64)
-            .saturating_add(u32::from(value));
-        bits = bits.saturating_add(6);
-        if bits >= 8 {
-            let shift = bits.saturating_sub(8);
-            let decoded = u8::try_from((accumulator >> shift) & 0xff)
-                .map_err(|_| RpcError::from("invalid base64 media data"))?;
-            output.push(decoded);
-            bits = shift;
-            accumulator &= (1u32 << bits).wrapping_sub(1);
-        }
-    }
-    Ok(output)
+    let encoded: String = input
+        .chars()
+        .filter(|character| !matches!(character, ' ' | '\n' | '\r' | '\t'))
+        .collect();
+    BASE64
+        .decode(encoded)
+        .map_err(|_| RpcError::from("invalid base64 media data"))
 }
 
 #[cfg(test)]
@@ -530,6 +509,32 @@ mod tests {
         for input in ["YQ==junk", "YQ=Zg==", "YQ==="] {
             assert!(super::decode_base64(input).is_err(), "{input}");
         }
+    }
+
+    #[test]
+    fn base64_media_accepts_unpadded_and_partially_padded_input() {
+        assert_eq!(super::decode_base64("YQ").ok(), Some(b"a".to_vec()));
+        assert_eq!(super::decode_base64("YQ=").ok(), Some(b"a".to_vec()));
+        assert_eq!(super::decode_base64("YWI").ok(), Some(b"ab".to_vec()));
+        assert_eq!(
+            super::decode_base64("cGl4ZWw").ok(),
+            Some(b"pixel".to_vec())
+        );
+    }
+
+    #[test]
+    fn add_note_accepts_unpadded_media_data() {
+        let (dir, mut store) = fixture();
+        let mut payload = note("Default");
+        payload["picture"] = json!({
+            "filename": "pic.png",
+            "fields": ["Front"],
+            "data": "cGl4ZWw",
+        });
+        let response = call_media(&dir, &mut store, json!({"note": payload}));
+        assert_eq!(response.error, None, "{response:?}");
+        let media = dir.path().join("collection.media");
+        assert_eq!(fs::read(media.join("pic.png")).unwrap(), b"pixel");
     }
 
     #[test]

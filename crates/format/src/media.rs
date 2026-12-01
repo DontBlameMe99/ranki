@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::io::Write as _;
@@ -9,6 +8,10 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
+use percent_encoding::AsciiSet;
+use percent_encoding::NON_ALPHANUMERIC;
+use percent_encoding::utf8_percent_encode;
+use ranki_model::encode_hex;
 use sha1::Digest;
 use sha1::Sha1;
 use unicode_normalization::UnicodeNormalization;
@@ -308,11 +311,7 @@ pub fn sha1_bytes(bytes: &[u8]) -> [u8; 20] {
 
 #[cfg(test)]
 pub fn sha1_hex(bytes: &[u8]) -> String {
-    let mut output = String::with_capacity(40);
-    for byte in sha1_bytes(bytes) {
-        let _ = write!(output, "{byte:02x}");
-    }
-    output
+    encode_hex(&sha1_bytes(bytes))
 }
 
 pub fn write_new_file(
@@ -430,13 +429,7 @@ fn hash_suffix_name(preferred: &str, hash: &[u8; 20]) -> String {
         .saturating_sub(ext.len())
         .saturating_sub(2);
     let base = truncate_boundary(stem, stem_length);
-    let hash_text = {
-        let mut output = String::with_capacity(40);
-        for byte in hash {
-            let _ = write!(output, "{byte:02x}");
-        }
-        output
-    };
+    let hash_text = encode_hex(hash);
     if ext.is_empty() {
         format!("{base}-{hash_text}")
     } else {
@@ -515,19 +508,15 @@ impl ReferenceMatcher {
     }
 }
 
+/// Every byte escapes except the four RFC 3986 unreserved punctuation marks.
+const MEDIA_NAME_SET: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
 pub fn percent_encode(value: &str) -> String {
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.as_bytes() {
-        let byte = *byte;
-        if byte.is_ascii_alphanumeric()
-            || matches!(byte, b'-' | b'_' | b'.' | b'~')
-        {
-            encoded.push(char::from(byte));
-        } else {
-            let _ = write!(encoded, "%{byte:02X}");
-        }
-    }
-    encoded
+    utf8_percent_encode(value, MEDIA_NAME_SET).to_string()
 }
 
 #[cfg(test)]
@@ -714,6 +703,14 @@ mod tests {
             "pic:a.png plain <img src=\"backup.png\"> [sound:pic_a.png]"
         );
         assert!(matches!(matcher.rewrite("plain text"), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn hash_suffix_name_writes_lowercase_hex() {
+        assert_eq!(
+            super::hash_suffix_name("pic.png", &[0xab; 20]),
+            format!("pic-{}.png", "ab".repeat(20))
+        );
     }
 
     #[test]

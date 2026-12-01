@@ -1,7 +1,7 @@
 use std::borrow::Cow;
-use std::str::from_utf8;
 use std::sync::LazyLock;
 
+use percent_encoding::percent_decode_str;
 use regex::Regex;
 
 use crate::media::percent_encode;
@@ -287,30 +287,14 @@ fn reference_replacement(old: &str, lookup: &Lookup) -> Option<String> {
 }
 
 fn percent_decode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut output = Vec::with_capacity(bytes.len());
-    let mut cursor = 0;
-    while let Some(byte) = bytes.get(cursor).copied() {
-        let next = cursor.saturating_add(1);
-        let end = next.saturating_add(2);
-        if byte == b'%'
-            && let Some(hex) = bytes.get(next..end)
-            && let Ok(octet) =
-                u8::from_str_radix(from_utf8(hex).unwrap_or_default(), 16)
-        {
-            output.push(octet);
-            cursor = end;
-        } else {
-            output.push(byte);
-            cursor = next;
-        }
-    }
-    String::from_utf8_lossy(&output).into_owned()
+    percent_decode_str(value).decode_utf8_lossy().into_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::media_reference_names;
+    use super::percent_decode;
+    use super::percent_encode;
     use super::rewrite_media_references;
     use super::strip_html;
 
@@ -424,6 +408,28 @@ mod tests {
             rewrite_media_references(text, &lookup, false),
             "<img src=\"new%20sound.mp3\"> <img src=\"x&amp;y.png\">"
         );
+    }
+
+    #[test]
+    fn percent_encoding_round_trips_media_names() {
+        let cases = [
+            ("plain.png", "plain.png"),
+            ("my photo.png", "my%20photo.png"),
+            ("1+1=2.png", "1%2B1%3D2.png"),
+            ("100%.png", "100%25.png"),
+            ("naïve.png", "na%C3%AFve.png"),
+            ("日本語.png", "%E6%97%A5%E6%9C%AC%E8%AA%9E.png"),
+            ("My%20Photo.png", "My%2520Photo.png"),
+            (
+                "tilde~dash-name_under.dot.png",
+                "tilde~dash-name_under.dot.png",
+            ),
+        ];
+        for (name, anki) in cases {
+            assert_eq!(percent_encode(name), anki, "{name}");
+            assert_eq!(percent_decode(anki), name, "{anki}");
+            assert_eq!(percent_encode(&percent_decode(anki)), anki, "{anki}");
+        }
     }
 
     #[test]

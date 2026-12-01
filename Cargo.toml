@@ -21,14 +21,17 @@ ranki-math = { path = "crates/math" }
 ranki-ui = { path = "crates/ui" }
 ranki-sync = { path = "crates/sync" }
 
+base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
+hex = "0.4"
 # Rune is pinned to a `dev` revision. `dev` is never rewritten, and the
 # `[patch.crates-io]` block below must use the same revision. `rune check`
 # verifies both.
 rune = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e", features = ["native-file-dialog", "tooling"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e", default-features = false }
 latex-rust = { version = "3.0", features = ["png"] }
+percent-encoding = "2"
 rand = "=0.10.1"
 sha1 = "0.10"
 rusqlite = { version = "0.43", features = ["bundled"] }

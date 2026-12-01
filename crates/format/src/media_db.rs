@@ -1,8 +1,8 @@
 use std::ffi::OsStr;
-use std::fmt::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
 
+use ranki_model::encode_hex;
 use rusqlite::Connection;
 
 use crate::FormatError;
@@ -62,7 +62,7 @@ pub fn record_media(
         )
         .map_err(db_error("cannot prepare media insert"))?;
     for record in records {
-        let checksum = hex(&record.sha1);
+        let checksum = encode_hex(&record.sha1);
         statement
             .execute(rusqlite::params![
                 record.name,
@@ -78,14 +78,6 @@ pub fn record_media(
         .map_err(db_error("cannot commit media database"))?;
     drop(connection);
     Ok(())
-}
-
-fn hex(bytes: &[u8; 20]) -> String {
-    let mut output = String::with_capacity(40);
-    for byte in bytes {
-        let _ = write!(output, "{byte:02x}");
-    }
-    output
 }
 
 #[cfg(test)]
