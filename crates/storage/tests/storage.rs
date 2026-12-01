@@ -4299,6 +4299,36 @@ fn caller_timestamp_does_not_persist_rollover_state() {
 }
 
 #[test]
+fn read_only_due_cards_leave_the_rollover_unbury_to_writes() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        insert_queue_card(&conn, 10, 10, 1, 0, -2, 1);
+        conn.execute(
+            "UPDATE col SET crt = ?1 WHERE id = 1",
+            rusqlite::params![now.saturating_sub(86_400 * 3)],
+        )
+        .expect("roll over the day");
+    }
+    let store = Collection::open_read_only(&path).expect("open read only");
+    let _ = store.due_cards(None, 20, now).expect("read only due");
+
+    let conn = read_only(&path);
+    let queue: i64 = conn
+        .query_row("SELECT queue FROM cards WHERE id = 10", [], |row| {
+            row.get(0)
+        })
+        .expect("queue");
+    assert_eq!(queue, -2, "a read-only view leaves buried cards buried");
+    let stored_conf: String = conn
+        .query_row("SELECT conf FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("conf");
+    let parsed: Value = serde_json::from_str(&stored_conf).expect("conf JSON");
+    assert!(parsed.get("lastUnburied").is_none());
+}
+
+#[test]
 fn multi_deck_review_order_keeps_each_deck_budget() {
     let (_directory, path) = fixture();
     let now = now_secs();

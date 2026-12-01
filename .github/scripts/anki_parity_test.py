@@ -1,0 +1,270 @@
+"""Tests for the nightly Anki parity harness.
+
+The harness never needs Anki for these: every test works on the plan, report
+and issue payload contracts.
+"""
+
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import anki_parity as harness
+
+SHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+
+def plan_fixture(deck="471314658", date="2026-12-01"):
+    return {
+        "version": harness.VERSION,
+        "id": "plan",
+        "date": date,
+        "frozen_time": "2026-12-01T12:00:00Z",
+        "epoch": 1796126400,
+        "seeds": {stage: date.replace("-", "") + "-" + stage
+                  for stage in harness.STAGES},
+        "anki": {"version": "26.9.4"},
+        "ranki": {"sha": "b" * 40},
+        "fixtures": {
+            "dir": ".",
+            "manifest": None,
+            "decks": [{"id": deck, "category": "geography", "title": "Deck",
+                       "license": "CC0-1.0", "cards": 1, "size": 1,
+                       "path": "deck.apkg", "sha256": SHA}],
+        },
+        "repository": "owner/repo",
+        "shards": [{"name": f"{stage}-{deck}", "stage": stage, "deck": deck}
+                   for stage in harness.STAGES],
+    }
+
+
+def report_fixture(plan, stage="replay", findings=None):
+    deck = plan["fixtures"]["decks"][0]
+    return {
+        "version": harness.VERSION,
+        "manifest": {
+            "plan_id": plan["id"],
+            "stage": stage,
+            "deck": deck["id"],
+            "deck_hash": deck["sha256"],
+            "seed": plan["seeds"][stage],
+            "frozen_time": plan["frozen_time"],
+            "epoch": plan["epoch"],
+            "date": plan["date"],
+            "anki_version": plan["anki"]["version"],
+            "ranki_sha": plan["ranki"]["sha"],
+            "repository": plan["repository"],
+            "ranki_bin": "ranki",
+        },
+        "notes": {},
+        "findings": findings or [],
+        "failed": bool(findings),
+    }
+
+
+def finding(field, left=1, right=2):
+    return {"kind": "state", "stage": "after replay", "field": field,
+            "section": "cards", "key": "key", "left": left, "right": right,
+            "note": f"{field} differs"}
+
+
+class HarnessTest(unittest.TestCase):
+    def write(self, root, name, value):
+        path = Path(root) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return path
+
+    def report(self, *arguments):
+        return harness.main(["report", *map(str, arguments)])
+
+    def test_fixture_rows_read_the_manifest(self):
+        digest = hashlib.sha256(b"package").hexdigest()
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "decks").mkdir()
+            (Path(root) / "decks" / "7.apkg").write_bytes(b"package")
+            self.write(root, "decks/7.json",
+                       {"id": 7, "category": "geography", "title": "Real deck"})
+            self.write(root, "manifest.json",
+                       {"schema": 1, "fixtures": [
+                           {"id": 7, "file": "7.apkg", "sha256": digest}]})
+            decks, manifest = harness.fixture_rows(root)
+        self.assertEqual(manifest, str(Path(root).resolve() / "manifest.json"))
+        self.assertEqual([deck["id"] for deck in decks], ["7"])
+        self.assertEqual(decks[0]["title"], "Real deck")
+        self.assertEqual(decks[0]["category"], "geography")
+        self.assertEqual(decks[0]["sha256"], digest)
+
+    def test_fixture_rows_reject_a_changed_package(self):
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "decks").mkdir()
+            (Path(root) / "decks" / "7.apkg").write_bytes(b"package")
+            self.write(root, "manifest.json", {"fixtures": [
+                {"id": 7, "sha256": "0" * 64}]})
+            with self.assertRaises(harness.HarnessError):
+                harness.fixture_rows(root)
+
+    def test_fixture_rows_fail_on_a_missing_package(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "manifest.json", {"fixtures": [{"id": 9}]})
+            with self.assertRaises(harness.HarnessError):
+                harness.fixture_rows(root)
+
+    def test_ratings_and_days_are_reproducible(self):
+        first = harness.ratings_for("20261201-replay")
+        second = harness.ratings_for("20261201-replay")
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), harness.STEPS)
+        self.assertTrue(all(1 <= rating <= 4 for rating in first))
+        self.assertNotEqual(first, harness.ratings_for("20261202-replay"))
+
+        steps = harness.replay_steps(1796126400)
+        self.assertEqual(steps, sorted(steps))
+        self.assertEqual(steps[0], 1796126400)
+        self.assertEqual(steps[-1] - steps[0],
+                         (harness.DAYS - 1) * 86400)
+
+    def test_payload_carries_the_night_identity(self):
+        plan = plan_fixture()
+        report = report_fixture(plan, findings=[finding("cards.key.data")])
+        payload = harness.issue_payload(report, plan, report["findings"], 3,
+                                       plan["repository"])
+        harness.validate_payload(payload, "payload")
+        body = payload["body"]
+        for expected in (plan["seeds"]["replay"], plan["frozen_time"],
+                         plan["anki"]["version"], plan["ranki"]["sha"],
+                         SHA, "cards.key.data", "- Occurrences: 3"):
+            self.assertIn(expected, body)
+        self.assertIn(f"<!-- {harness.LABEL}:{payload['key']} -->", body)
+        self.assertEqual(payload["title"],
+                         f"[{harness.LABEL}] replay deck 471314658: cards.key.data")
+
+    def test_issue_key_survives_a_new_night(self):
+        tonight = plan_fixture(date="2026-12-01")
+        tomorrow = plan_fixture(date="2026-12-02")
+        findings = [finding("cards.key.data")]
+        first = harness.issue_payload(
+            report_fixture(tonight, findings=findings), tonight, findings, 1, "o/r")
+        second = harness.issue_payload(
+            report_fixture(tomorrow, findings=findings), tomorrow, findings, 1, "o/r")
+        self.assertEqual(first["key"], second["key"])
+        self.assertIn(tomorrow["seeds"]["replay"], second["body"])
+        self.assertIn(tomorrow["frozen_time"], second["body"])
+
+    def test_validate_payload_rejects_a_missing_marker(self):
+        plan = plan_fixture()
+        payload = harness.issue_payload(
+            report_fixture(plan, findings=[finding("cards.key.data")]),
+            plan, [finding("cards.key.data")], 1, plan["repository"])
+        payload["body"] = payload["body"].replace(harness.LABEL, "other")
+        with self.assertRaises(harness.HarnessError):
+            harness.validate_payload(payload, "payload")
+
+    def test_diff_reports_only_changed_leaves(self):
+        left = {"cards": {"a:0": {"due": 1, "data": "{}"}},
+                "notes": {"a": {"fields": ["x"]}}}
+        right = {"cards": {"a:0": {"due": 2, "data": "{}"}},
+                 "notes": {"a": {"fields": ["x"]}}}
+        findings = harness.diff_snapshots(left, right, "after replay")
+        self.assertEqual([item["field"] for item in findings],
+                         ["cards.a:0.due"])
+        self.assertEqual(findings[0]["left"], 1)
+        self.assertEqual(findings[0]["right"], 2)
+
+    def test_report_reopens_and_closes_one_issue(self):
+        plan = plan_fixture()
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            self.write(root, "plan.json", plan)
+            findings = [finding("cards.key.data"), finding("cards.key.factor")]
+            for night in ("one", "two"):
+                for stage in harness.STAGES:
+                    reports = findings if stage == "replay" else []
+                    self.write(root, f"{night}/reports/{stage}-471314658.json",
+                               report_fixture(plan, stage, reports))
+            first = self.report(
+                "--plan", root / "plan.json", "--reports", root / "one/reports",
+                "--out", root / "one/summary.json", "--issues-dir",
+                root / "one/issues", "--summary-md", root / "one/summary.md")
+            self.assertEqual(first, 1)
+            key = harness.issue_family(
+                "replay", SHA,
+                harness.signature_for([finding("cards.key.data"),
+                                       finding("cards.key.factor")]))
+            opened = json.loads((root / "one/issues" / f"{key}.json").read_text())
+            self.assertEqual((opened["state"], opened["occurrences"]), ("open", 1))
+
+            self.report(
+                "--plan", root / "plan.json", "--reports", root / "two/reports",
+                "--out", root / "two/summary.json", "--issues-dir",
+                root / "two/issues", "--previous", root / "one/issues",
+                "--summary-md", root / "two/summary.md")
+            again = json.loads((root / "two/issues" / f"{key}.json").read_text())
+            self.assertEqual((again["state"], again["occurrences"]), ("open", 2))
+
+            self.write(root, "three/reports/import-471314658.json",
+                       report_fixture(plan, "import"))
+            self.write(root, "three/reports/replay-471314658.json",
+                       report_fixture(plan, "replay"))
+            self.write(root, "three/reports/export-471314658.json",
+                       report_fixture(plan, "export"))
+            self.write(root, "three/reports/reimport-471314658.json",
+                       report_fixture(plan, "reimport"))
+            clean = self.report(
+                "--plan", root / "plan.json", "--reports", root / "three/reports",
+                "--out", root / "three/summary.json", "--issues-dir",
+                root / "three/issues", "--previous", root / "two/issues",
+                "--summary-md", root / "three/summary.md")
+            self.assertEqual(clean, 0)
+            closed = json.loads((root / "three/issues" / f"{key}.json").read_text())
+            self.assertEqual(closed["state"], "closed")
+            summary = json.loads((root / "three/summary.json").read_text())
+            self.assertEqual(summary["closed_issue_keys"], [key])
+            self.assertFalse(summary["failed"])
+
+    def test_report_keeps_issues_open_when_a_shard_is_missing(self):
+        plan = plan_fixture()
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            self.write(root, "plan.json", plan)
+            findings = [finding("cards.key.data")]
+            self.write(root, "one/reports/replay-471314658.json",
+                       report_fixture(plan, "replay", findings))
+            self.report(
+                "--plan", root / "plan.json", "--reports", root / "one/reports",
+                "--out", root / "one/summary.json", "--issues-dir",
+                root / "one/issues", "--summary-md", root / "one/summary.md")
+            empty = self.report(
+                "--plan", root / "plan.json", "--reports", root / "missing",
+                "--out", root / "two/summary.json", "--issues-dir",
+                root / "two/issues", "--previous", root / "one/issues",
+                "--summary-md", root / "two/summary.md")
+            self.assertEqual(empty, 1)
+            summary = json.loads((root / "two/summary.json").read_text())
+            self.assertFalse(summary["complete"])
+            self.assertTrue(summary["stale_closure_skipped"])
+            self.assertEqual(summary["closed_issue_keys"], [])
+            self.assertEqual(list((root / "two/issues").glob("*.json")), [])
+
+    def test_report_rejects_a_report_from_another_plan(self):
+        plan = plan_fixture()
+        stale = report_fixture(plan, "replay", [finding("cards.key.data")])
+        stale["manifest"]["frozen_time"] = "2026-11-30T12:00:00Z"
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            self.write(root, "plan.json", plan)
+            self.write(root, "reports/replay-471314658.json", stale)
+            status = self.report(
+                "--plan", root / "plan.json", "--reports", root / "reports",
+                "--out", root / "summary.json", "--issues-dir", root / "issues",
+                "--summary-md", root / "summary.md")
+            summary = json.loads((root / "summary.json").read_text())
+        self.assertEqual(status, 1)
+        self.assertEqual(len(summary["invalid"]), 1)
+        self.assertEqual(len(summary["missing"]), 3)
+        self.assertEqual(summary["reports"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
