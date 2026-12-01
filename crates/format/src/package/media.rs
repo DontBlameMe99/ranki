@@ -1,13 +1,16 @@
 //! The media mapping a package carries and the media files it lists.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fs;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
-use std::str;
 
+use prost::Message;
+use prost_reflect::DynamicMessage;
+use prost_reflect::Value;
 use zip::ZipArchive;
 use zip::result::ZipError;
 
@@ -20,32 +23,15 @@ use crate::media::MediaFile;
 use crate::media::sanitize_filename;
 use crate::media::sha1_bytes;
 use crate::media::write_new_file;
+use crate::proto;
 
 use super::compression::decode_versioned;
 use super::compression::maybe_decompress;
 use super::read::read_bytes;
-use super::read::read_varint;
 use super::version::PackageVersion;
 
-fn append_varint(bytes: &mut Vec<u8>, mut value: u64) {
-    while value >= 0x80 {
-        let byte = u8::try_from(value & 0x7F).unwrap_or_default();
-        bytes.push(byte | 0x80);
-        value >>= 7;
-    }
-    bytes.push(u8::try_from(value & 0x7F).unwrap_or_default());
-}
-
-fn append_bytes_field(bytes: &mut Vec<u8>, field: u32, value: &[u8]) {
-    append_varint(bytes, u64::from(field) << 3 | 2);
-    append_varint(bytes, u64::try_from(value.len()).unwrap_or_default());
-    bytes.extend_from_slice(value);
-}
-
-fn append_varint_field(bytes: &mut Vec<u8>, field: u32, value: u64) {
-    append_varint(bytes, u64::from(field) << 3);
-    append_varint(bytes, value);
-}
+pub(super) const MEDIA_ENTRIES: &str = "anki.import_export.MediaEntries";
+const MEDIA_ENTRY: &str = "anki.import_export.MediaEntries.MediaEntry";
 
 pub(super) fn is_media_entry(name: &str) -> bool {
     name.starts_with("media/") && !name.ends_with('/')
@@ -166,107 +152,65 @@ fn parse_protobuf_mapping(
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
-    let mut entries = Vec::new();
-    let mut offset = 0;
-    while offset < bytes.len() {
-        let (tag, next) = read_varint(bytes, offset)?;
-        offset = next;
-        if tag >> 3 != 1 || tag & 0x07 != 2 {
-            return Err(invalid_media_mapping());
-        }
-        let (raw_length, next) = read_varint(bytes, offset)?;
-        offset = next;
-        let length =
-            usize::try_from(raw_length).map_err(|_| invalid_media_mapping())?;
-        let end = offset
-            .checked_add(length)
-            .ok_or_else(invalid_media_mapping)?;
-        let message =
-            bytes.get(offset..end).ok_or_else(invalid_media_mapping)?;
-        offset = end;
-        entries.push(parse_media_entry(message, entries.len())?);
-    }
-    Ok(entries)
+    let mapping = DynamicMessage::decode(proto::message(MEDIA_ENTRIES), bytes)
+        .map_err(|_| invalid_media_mapping())?;
+    let Some(Value::List(entries)) =
+        mapping.get_field_by_name("entries").map(Cow::into_owned)
+    else {
+        return Err(invalid_media_mapping());
+    };
+    entries
+        .into_iter()
+        .enumerate()
+        .map(|(index, entry)| parse_media_entry(entry, index))
+        .collect()
 }
 
-#[expect(
-    clippy::excessive_nesting,
-    reason = "protobuf field handling is clearer inline"
-)]
 fn parse_media_entry(
-    message: &[u8],
+    value: Value,
     fallback_index: usize,
 ) -> Result<MappingEntry, FormatError> {
-    let mut offset = 0;
-    let mut name = None;
-    let mut size = None;
-    let mut sha1 = None;
-    let mut index = None;
-    while offset < message.len() {
-        let (tag, next) = read_varint(message, offset)?;
-        offset = next;
-        let field = tag >> 3;
-        match tag & 0x07 {
-            0 => {
-                let (value, next) = read_varint(message, offset)?;
-                offset = next;
-                if field == 2 {
-                    size = Some(
-                        u32::try_from(value)
-                            .map_err(|_| invalid_media_mapping())?,
-                    );
-                } else if field == 255 {
-                    index = Some(
-                        usize::try_from(value)
-                            .map_err(|_| invalid_media_mapping())?,
-                    );
-                }
-            }
-            2 => {
-                let (raw_length, next) = read_varint(message, offset)?;
-                offset = next;
-                let length = usize::try_from(raw_length)
-                    .map_err(|_| invalid_media_mapping())?;
-                let end = offset
-                    .checked_add(length)
-                    .ok_or_else(invalid_media_mapping)?;
-                let value = message
-                    .get(offset..end)
-                    .ok_or_else(invalid_media_mapping)?;
-                offset = end;
-                match field {
-                    1 => {
-                        name = Some(
-                            str::from_utf8(value)
-                                .map_err(|_| invalid_media_mapping())?
-                                .to_owned(),
-                        );
-                    }
-                    3 => {
-                        let mut hash = [0_u8; 20];
-                        if value.len() != hash.len() {
-                            return Err(invalid_media_mapping());
-                        }
-                        hash.copy_from_slice(value);
-                        sha1 = Some(hash);
-                    }
-                    _ => {}
-                }
-            }
-            _ => return Err(invalid_media_mapping()),
-        }
-    }
-    let original_name = name.ok_or_else(invalid_media_mapping)?;
-    if sanitize_filename(&original_name).is_empty() {
+    let Value::Message(entry) = value else {
+        return Err(invalid_media_mapping());
+    };
+    let Some(Value::String(name)) =
+        entry.get_field_by_name("name").map(Cow::into_owned)
+    else {
+        return Err(invalid_media_mapping());
+    };
+    if sanitize_filename(&name).is_empty() {
         return Err(invalid_media_mapping());
     }
-    let file_size = size.unwrap_or_default();
-    let file_sha1 = sha1.ok_or_else(invalid_media_mapping)?;
+    let Some(Value::Bytes(digest)) =
+        entry.get_field_by_name("sha1").map(Cow::into_owned)
+    else {
+        return Err(invalid_media_mapping());
+    };
+    let sha1: [u8; 20] = digest
+        .as_ref()
+        .try_into()
+        .map_err(|_| invalid_media_mapping())?;
+    let Some(Value::U32(size)) =
+        entry.get_field_by_name("size").map(Cow::into_owned)
+    else {
+        return Err(invalid_media_mapping());
+    };
+    let index = if entry.has_field_by_name("legacy_zip_filename") {
+        let Some(Value::U32(index)) = entry
+            .get_field_by_name("legacy_zip_filename")
+            .map(Cow::into_owned)
+        else {
+            return Err(invalid_media_mapping());
+        };
+        usize::try_from(index).map_err(|_| invalid_media_mapping())?
+    } else {
+        fallback_index
+    };
     Ok(MappingEntry {
-        index: index.unwrap_or(fallback_index),
-        name: original_name,
-        size: Some(file_size),
-        sha1: Some(file_sha1),
+        index,
+        name,
+        size: Some(size),
+        sha1: Some(sha1),
     })
 }
 
@@ -304,7 +248,7 @@ pub(super) fn read_media_bytes(
 pub(super) struct MediaMappingBuilder {
     version: PackageVersion,
     names: Vec<String>,
-    protobuf: Vec<u8>,
+    entries: Vec<DynamicMessage>,
 }
 
 impl MediaMappingBuilder {
@@ -312,7 +256,7 @@ impl MediaMappingBuilder {
         Self {
             version,
             names: Vec::new(),
-            protobuf: Vec::new(),
+            entries: Vec::new(),
         }
     }
 
@@ -324,11 +268,12 @@ impl MediaMappingBuilder {
         if self.version.protobuf_media_map() {
             let size =
                 u32::try_from(bytes.len()).map_err(|_| media_too_large())?;
-            let mut entry = Vec::new();
-            append_bytes_field(&mut entry, 1, media.name.as_bytes());
-            append_varint_field(&mut entry, 2, u64::from(size));
-            append_bytes_field(&mut entry, 3, &sha1_bytes(bytes));
-            append_bytes_field(&mut self.protobuf, 1, &entry);
+            let sha1 = sha1_bytes(bytes);
+            let mut entry = DynamicMessage::new(proto::message(MEDIA_ENTRY));
+            set_field(&mut entry, "name", Value::String(media.name.clone()))?;
+            set_field(&mut entry, "size", Value::U32(size))?;
+            set_field(&mut entry, "sha1", Value::Bytes(sha1.to_vec().into()))?;
+            self.entries.push(entry);
         } else {
             self.names.push(media.name.clone());
         }
@@ -337,10 +282,35 @@ impl MediaMappingBuilder {
 
     pub(super) fn finish(self) -> Result<Vec<u8>, FormatError> {
         if self.version.protobuf_media_map() {
-            Ok(self.protobuf)
+            encode_mapping(self.entries)
         } else {
             serde_json::to_vec(&legacy_media_mapping(&self.names))
                 .map_err(json_error("cannot encode media mapping"))
         }
     }
+}
+
+fn encode_mapping(
+    entries: Vec<DynamicMessage>,
+) -> Result<Vec<u8>, FormatError> {
+    let mut mapping = DynamicMessage::new(proto::message(MEDIA_ENTRIES));
+    let values: Vec<Value> = entries.into_iter().map(Value::Message).collect();
+    set_field(&mut mapping, "entries", Value::List(values))?;
+    let mut bytes = Vec::new();
+    mapping.encode(&mut bytes).map_err(|_| mapping_error())?;
+    Ok(bytes)
+}
+
+fn mapping_error() -> FormatError {
+    FormatError::new("cannot encode media mapping in package")
+}
+
+fn set_field(
+    message: &mut DynamicMessage,
+    name: &str,
+    value: Value,
+) -> Result<(), FormatError> {
+    message
+        .try_set_field_by_name(name, value)
+        .map_err(|_| mapping_error())
 }

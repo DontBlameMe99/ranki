@@ -1,1 +1,3 @@
 exclude = ["https://fsf.org/"]
+# The vendored Anki schema keeps its upstream license header verbatim.
+exclude_path = ["proto/"]

@@ -245,6 +245,34 @@ fn media_map(entries: &[(&str, &[u8])]) -> Vec<u8> {
     bytes
 }
 
+/// The same mapping, plus field 4 and 5 on the entry and field 2 on the map:
+/// numbers a newer Anki could add without telling this build about them.
+fn media_map_with_unknown_fields(name: &str, data: &[u8]) -> Vec<u8> {
+    let mut entry = Vec::new();
+    append_varint(&mut entry, 0x0A);
+    append_varint(&mut entry, u64::try_from(name.len()).unwrap_or_default());
+    entry.extend_from_slice(name.as_bytes());
+    append_varint(&mut entry, 0x10);
+    append_varint(&mut entry, u64::try_from(data.len()).unwrap_or_default());
+    append_varint(&mut entry, 0x1A);
+    append_varint(&mut entry, 20);
+    entry.extend_from_slice(Sha1::digest(data).as_slice());
+    append_varint(&mut entry, 0x20);
+    append_varint(&mut entry, 7);
+    append_varint(&mut entry, 0x2A);
+    append_varint(&mut entry, 4);
+    entry.extend_from_slice(b"next");
+
+    let mut bytes = Vec::new();
+    append_varint(&mut bytes, 0x0A);
+    append_varint(&mut bytes, u64::try_from(entry.len()).unwrap_or_default());
+    bytes.extend_from_slice(&entry);
+    append_varint(&mut bytes, 0x12);
+    append_varint(&mut bytes, 6);
+    bytes.extend_from_slice(b"future");
+    bytes
+}
+
 #[test]
 fn legacy_one_and_two_packages_read_media_and_ignore_unmapped_entries() {
     for (version, collection_name) in
@@ -323,6 +351,53 @@ fn latest_package_uses_zstd_and_validates_media_metadata() {
     )
     .unwrap_err();
     assert!(error.to_string().contains("wrong checksum"), "{error}");
+}
+
+#[test]
+fn exported_media_mapping_omits_a_zero_size() {
+    let fixture = Fixture::new("<img src=empty.png> front");
+    fs::write(fixture.media.join("empty.png"), b"").unwrap();
+    {
+        let connection = Connection::open(&fixture.collection).unwrap();
+        connection
+            .execute("UPDATE col SET ver = 18 WHERE id = 1", [])
+            .unwrap();
+    }
+    let package = fixture.dir.path().join("empty.apkg");
+    export_apkg_with_options(
+        &fixture.collection,
+        &fixture.media,
+        &package,
+        ExportOptions::default(),
+    )
+    .unwrap();
+
+    let stored = decode_all(zip_bytes(&package, "media").as_slice()).unwrap();
+    assert_eq!(stored, media_map_without_size("empty.png"));
+}
+
+#[test]
+fn unknown_media_mapping_fields_are_tolerated() {
+    let fixture = Fixture::new("<img src=pic.png> front");
+    let package = fixture.dir.path().join("future-media.apkg");
+    write_zip(
+        &package,
+        &[
+            (
+                "collection.anki21b",
+                zstd(&fs::read(&fixture.collection).unwrap()),
+            ),
+            ("0", zstd(b"image")),
+            (
+                "media",
+                zstd(&media_map_with_unknown_fields("pic.png", b"image")),
+            ),
+            ("meta", vec![0x08, 3]),
+        ],
+    );
+
+    let (_, media) = fixture.import(&package, "future-media");
+    assert_eq!(fs::read(media.join("pic.png")).unwrap(), b"image");
 }
 
 #[test]
