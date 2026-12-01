@@ -24,7 +24,7 @@ use self::{
     cards::clear_stage,
     grade::{grade, set_aside, toggle_reveal, undo},
     progress::{session_complete, session_elapsed, whole_seconds},
-    queue::ensure_current,
+    queue::{ensure_current, insert_pending, waits_in_session},
     session::{end, study_again},
     store::reopen_store_session,
 };
@@ -145,21 +145,56 @@ pub fn tick(state: &mut AppState, now: f64) -> bool {
 /// Drops cards a browser write changed from the session, so a resumed session
 /// never shows a card that is now suspended, buried, moved or gone.
 ///
-/// The card on the stage gives way to the next queued card.
-pub fn forget_cards(state: &mut AppState, ids: &[Id]) {
-    state.review.queue.retain(|card| !ids.contains(&card.id));
-    state.review.pending.retain(|card| !ids.contains(&card.id));
+/// The card on the stage gives way to the next queued card. Returns the cards
+/// it dropped, so an undo can put them back.
+pub fn forget_cards(state: &mut AppState, ids: &[Id]) -> Vec<Card> {
+    let mut dropped = Vec::new();
+    state.review.queue.retain(|card| {
+        let keep = !ids.contains(&card.id);
+        if !keep {
+            dropped.push(card.clone());
+        }
+        keep
+    });
+    state.review.pending.retain(|card| {
+        let keep = !ids.contains(&card.id);
+        if !keep {
+            dropped.push(card.clone());
+        }
+        keep
+    });
     let staged = state
         .review
         .current
         .as_ref()
         .is_some_and(|card| ids.contains(&card.id));
     if !staged {
-        return;
+        return dropped;
     }
-    state.review.current = None;
+    if let Some(card) = state.review.current.take() {
+        dropped.push(card);
+    }
     clear_stage(state);
     ensure_current(state);
+    dropped
+}
+
+/// Puts cards a browser write dropped back into the session's queues.
+pub fn restore_cards(state: &mut AppState, cards: &[Card]) {
+    if cards.is_empty() {
+        return;
+    }
+    for card in cards {
+        state.review.seen.remove(&card.id);
+        if waits_in_session(card.queue) {
+            insert_pending(&mut state.review.pending, card.clone());
+        } else {
+            state.review.queue.push_back(card.clone());
+        }
+    }
+    if state.review.session_open && state.review.current.is_none() {
+        ensure_current(state);
+    }
 }
 
 #[expect(

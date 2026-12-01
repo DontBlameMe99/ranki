@@ -75,6 +75,7 @@ pub use stock::stock_models;
 pub use store::AddNoteOptions;
 pub use store::BrowseCard;
 pub use store::DuplicateScope;
+pub use store::RemovedCards;
 pub use store::Store;
 pub use store::StoreError;
 pub use timing::Timing;
