@@ -3622,6 +3622,7 @@ name = "ranki-ui"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "imagesize",
  "latex-rust",
  "ranki-core",
  "ranki-format",

@@ -25,6 +25,7 @@ base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 hex = "0.4"
+imagesize = "0.13"
 # Rune is pinned to a `dev` revision. `dev` is never rewritten, and the
 # `[patch.crates-io]` block below must use the same revision. `rune check`
 # verifies both.

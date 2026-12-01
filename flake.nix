@@ -55,7 +55,13 @@
           src = ./.;
           filter = path: type:
             craneLib.filterCargoSources path type
-            || (pkgs.lib.hasSuffix ".ttf" path && type == "regular");
+            || (pkgs.lib.hasSuffix ".ttf" path && type == "regular")
+            # Tests open these from the crate's `tests/fixtures` directory, and
+            # crane's own filter drops every file that is not Rust.
+            || (
+              pkgs.lib.hasInfix "/tests/fixtures/" (toString path)
+              && type == "regular"
+            );
         };
 
         guiLibs = pkgs.lib.makeLibraryPath [
