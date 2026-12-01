@@ -299,6 +299,27 @@
             export LD_LIBRARY_PATH="${guiLibs}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           '';
         };
+
+        # The interactive shell carries editors, coverage, git hooks and the
+        # audit tools, which is 4.7 GiB of closure to fetch on a fresh runner
+        # before the first command runs. CI needs the toolchain and the native
+        # libraries, nothing else.
+        devShells.ci = craneLib.devShell {
+          inputsFrom = [package];
+
+          packages = [
+            rustToolchain
+            pkgs.pkg-config
+            pkgs.clang
+            pkgs.cargo-nextest
+          ];
+
+          RUST_BACKTRACE = "1";
+
+          shellHook = ''
+            export LD_LIBRARY_PATH="${guiLibs}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          '';
+        };
       }
     )
     // {
