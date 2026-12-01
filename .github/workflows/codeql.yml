@@ -1,9 +1,11 @@
 name: CodeQL
 
+# Analysis is a static pass over the whole workspace and takes about eight
+# minutes, which is longer than the rest of the pull request checks together.
+# Rust source changes still get scanned on the way into main, and the weekly run
+# keeps the alerts fresh, so pull requests are not held for it.
 on:
   push:
-    branches: [main]
-  pull_request:
     branches: [main]
   schedule:
     - cron: "0 3 * * 1"
