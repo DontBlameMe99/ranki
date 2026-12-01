@@ -291,6 +291,17 @@ pub trait Store {
         now_secs: i64,
     ) -> Result<Vec<Card>, StoreError>;
 
+    /// Returns the cards of a deck, including subdecks.
+    ///
+    /// The deck options estimate reads the FSRS state of these cards. Stores
+    /// without a bulk card read return an empty list.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection cannot be read.
+    fn deck_cards(&self, _deck_id: Id) -> Result<Vec<Card>, StoreError> {
+        Ok(Vec::new())
+    }
+
     /// Returns Anki's learn-ahead window in seconds, `collapseTime`.
     ///
     /// Stores without collection config use the default of 1200 seconds.

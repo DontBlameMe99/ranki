@@ -1,9 +1,16 @@
 //! Deck options dialog: daily limits, learning steps and FSRS retention.
 
+mod chart;
 mod save;
 mod view;
 
-use ranki_model::{Id, format_steps};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use ranki_core::{
+    CardMemory, FsrsParams, FsrsPreset, card_memories, clamp_desired_retention,
+    estimated_reviews,
+};
+use ranki_model::{Id, Timing, format_steps};
 use rune::{Cx, El, ScrollSpec, TextEdit, TextStyle, col, text};
 use rune_kit::ScrollBar;
 
@@ -24,6 +31,48 @@ pub struct State {
     pub relearning_steps: TextEdit,
     pub desired_retention: TextEdit,
     pub error: Option<String>,
+    /// FSRS state of the deck's cards, read when the dialog opens.
+    pub memory: Vec<CardMemory>,
+    /// Weights and maximum interval the estimate runs with.
+    pub params: FsrsParams,
+    pub preset: FsrsPreset,
+}
+
+impl State {
+    /// Retention the form asks for, once the field parses.
+    pub fn retention(&self) -> f32 {
+        self.desired_retention
+            .text
+            .trim()
+            .parse::<f32>()
+            .map_or_else(
+                |_| clamp_desired_retention(self.preset.desired_retention),
+                clamp_desired_retention,
+            )
+    }
+
+    /// Reviews the deck's cards need on each of the next `days` days.
+    pub fn estimate(&self, days: usize) -> Vec<usize> {
+        estimated_reviews(
+            &self.memory,
+            self.retention(),
+            &self.params,
+            self.preset.maximum_interval,
+            days,
+        )
+    }
+}
+
+/// Anki day boundaries for the wall clock, for the estimate's elapsed days.
+fn timing(state: &AppState) -> Timing {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        });
+    state.store.timing(now).unwrap_or_else(|_| {
+        Timing::v1(now, state.store.collection_created().unwrap_or(now))
+    })
 }
 
 /// Opens the dialog for one deck, seeded from its stored settings.
@@ -36,6 +85,9 @@ pub fn open(state: &mut AppState, deck: Id) {
         .iter()
         .find(|item| item.id == deck)
         .map_or_else(|| String::from("Deck"), |item| item.name.clone());
+    let cards = state.store.deck_cards(deck).unwrap_or_default();
+    let fsrs = state.store.deck_fsrs_config(deck).unwrap_or(None);
+    let timing = timing(state);
     let ui = &mut state.deck_options;
     ui.deck = Some(deck);
     ui.name = name;
@@ -47,6 +99,22 @@ pub fn open(state: &mut AppState, deck: Id) {
     ui.desired_retention =
         TextEdit::new(settings.desired_retention.to_string());
     ui.error = None;
+    ui.params = fsrs
+        .as_ref()
+        .and_then(|config| FsrsParams::from_slice(&config.params))
+        .unwrap_or_default();
+    ui.preset = fsrs.as_ref().map_or_else(
+        || FsrsPreset {
+            desired_retention: settings.desired_retention,
+            ..FsrsPreset::default()
+        },
+        |config| FsrsPreset {
+            desired_retention: settings.desired_retention,
+            maximum_interval: config.maximum_interval,
+            ..FsrsPreset::default()
+        },
+    );
+    ui.memory = card_memories(&cards, &timing);
 }
 
 /// The dialog, mounted above the shell, or `None` while closed.
@@ -98,7 +166,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
                 .min_h(0.0)
                 .min_w(0.0)
                 .scroll(ScrollSpec::default())
-                .child(view::body(&state.deck_options, &kit, colors)),
+                .child(view::body(&state.deck_options, &kit, colors, width)),
             &kit,
         ));
     if let Some(error) = &state.deck_options.error {
@@ -132,9 +200,28 @@ mod tests {
     use ranki_model::{NewNote, StockModelKind, Store};
     use rune::{Env, Runtime};
 
+    use super::chart::DAYS;
     use super::open;
     use super::save::save;
     use crate::app::{Launch, State, view as app_view};
+
+    fn is_estimate_bar(element: &rune::ElementInfo) -> bool {
+        element
+            .key
+            .as_deref()
+            .is_some_and(|key| key.starts_with("deck-options-estimate-bar-"))
+    }
+
+    fn studied(count: usize) -> Vec<ranki_core::CardMemory> {
+        vec![
+            ranki_core::CardMemory {
+                stability: 12.0,
+                difficulty: 5.0,
+                elapsed_days: 0,
+            };
+            count
+        ]
+    }
 
     fn seeded() -> (tempfile::TempDir, State, ranki_model::Id) {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -271,5 +358,84 @@ mod tests {
         assert!(modal.rect[1] + modal.rect[3] <= nav.rect[1]);
         assert!(cancel.rect[1] + cancel.rect[3] <= save.rect[1]);
         assert!(save.rect[0] + save.rect[2] <= modal.rect[0] + modal.rect[2]);
+    }
+
+    #[test]
+    fn opening_reads_the_fsrs_state_of_the_deck() {
+        let (_dir, mut state, deck) = seeded();
+        let card_id = state
+            .store
+            .find_cards("deck:Seeded")
+            .expect("cards")
+            .first()
+            .copied()
+            .expect("card");
+        let mut card = state.store.card(card_id).expect("read").expect("card");
+        card.data = String::from(r#"{"s":12.0,"d":5.0,"lrt":1698272000}"#);
+        state
+            .store
+            .update_card(&card, card.modified)
+            .expect("update");
+
+        open(&mut state, deck);
+        let memory = &state.deck_options.memory;
+        assert_eq!(memory.len(), 1);
+        assert_eq!(memory.first().map(|card| card.stability), Some(12.0));
+    }
+
+    #[test]
+    fn estimate_follows_the_retention_field() {
+        let (_dir, mut state, deck) = seeded();
+        open(&mut state, deck);
+        state.deck_options.memory = studied(8);
+        state.deck_options.desired_retention = rune::TextEdit::new("0.8");
+        let loose: usize = state.deck_options.estimate(DAYS).iter().sum();
+        state.deck_options.desired_retention = rune::TextEdit::new("0.95");
+        let strict: usize = state.deck_options.estimate(DAYS).iter().sum();
+        assert!(strict > loose, "{strict} reviews against {loose}");
+    }
+
+    #[test]
+    fn estimate_falls_back_when_the_retention_does_not_parse() {
+        let (_dir, mut state, deck) = seeded();
+        open(&mut state, deck);
+        state.deck_options.desired_retention = rune::TextEdit::new("0.85");
+        save(&mut state);
+        open(&mut state, deck);
+        state.deck_options.desired_retention = rune::TextEdit::new("");
+        assert!((state.deck_options.retention() - 0.85).abs() < 0.001);
+        state.deck_options.desired_retention = rune::TextEdit::new("0.5");
+        assert!((state.deck_options.retention() - 0.7).abs() < 0.001);
+    }
+
+    #[test]
+    fn the_estimate_chart_lays_out_every_day() {
+        let (_dir, mut state, deck) = seeded();
+        open(&mut state, deck);
+        state.deck_options.memory = studied(24);
+        state.width = 390.0;
+        state.height = 844.0;
+        let mut rt =
+            Runtime::new(state, app_view, (390.0, 844.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.0);
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let modal = elements
+            .iter()
+            .find(|element| {
+                element.key.as_deref() == Some("deck-options-modal")
+            })
+            .expect("modal");
+        let bars: Vec<_> = elements
+            .iter()
+            .filter(|element| is_estimate_bar(element))
+            .collect();
+        assert_eq!(bars.len(), DAYS);
+        for bar in bars {
+            assert!(bar.rect[2] > 0.0 && bar.rect[3] > 0.0);
+            assert!(bar.rect[0] >= modal.rect[0]);
+            assert!(bar.rect[0] + bar.rect[2] <= modal.rect[0] + modal.rect[2]);
+        }
     }
 }
