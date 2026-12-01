@@ -784,6 +784,57 @@ fn browse_shows_every_matching_card_without_a_footer() -> Result<(), String> {
 }
 
 #[test]
+fn browse_preview_lists_tags_in_their_own_section() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let cards = f
+        .rt
+        .state
+        .store
+        .add_note(&NewNote {
+            model_id,
+            deck_id: f.deck,
+            fields: vec![String::from("Tagged card?"), String::from("Answer")],
+            tags: vec![String::from("verbs"), String::from("spanish")],
+        })
+        .map_err(|error| error.to_string())?;
+    let card_id = *cards.first().ok_or("new note has no card")?;
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{card_id}"))?;
+
+    let name = by_key(&f.rt, &format!("browse-question-{card_id}"));
+    assert_eq!(
+        name.text.as_deref(),
+        Some("Tagged card?"),
+        "the name column holds only the question"
+    );
+    let deck = by_key(&f.rt, "browse-preview-deck");
+    assert_eq!(deck.text.as_deref(), Some("Seeded"));
+    let tags = descendants(&f.rt, "browse-preview-tags")
+        .iter()
+        .filter_map(|element| element.text.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(tags, ["spanish", "verbs"], "the preview lists every tag");
+
+    let untagged = *f.cards.first().ok_or("the seeded card is missing")?;
+    click_key(&mut f.rt, &format!("browse-row-{untagged}"))?;
+    let tags = descendants(&f.rt, "browse-preview-tags")
+        .iter()
+        .filter_map(|element| element.text.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(tags, ["None"], "an untagged card still names the section");
+    Ok(())
+}
+
+#[test]
 fn browse_question_keeps_the_full_text() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     let model_id =

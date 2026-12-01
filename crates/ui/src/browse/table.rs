@@ -283,11 +283,7 @@ fn question_element(
 ) -> El {
     let mut content = row_data.question.clone();
     let mut spans = Vec::new();
-    let marks = row_data
-        .occlusion
-        .then_some("Occlusion")
-        .into_iter()
-        .chain(row_data.source.as_deref());
+    let marks = row_data.occlusion.then_some("Occlusion").into_iter();
     for label in marks {
         content.push(' ');
         let start = content.len();

@@ -21,7 +21,7 @@ pub struct BrowserRow {
     pub deck: String,
     pub preview: String,
     pub question: String,
-    pub source: Option<String>,
+    pub tags: Vec<String>,
     pub due: String,
     pub model: String,
     pub ordinal: u16,
@@ -262,13 +262,18 @@ pub(super) fn browser_row(
         |name| (*name).to_owned(),
     );
     let question = front_text(model, note, card.ordinal);
-    let source = note.tags.iter().find(|tag| !tag.trim().is_empty()).cloned();
+    let tags = note
+        .tags
+        .iter()
+        .filter(|tag| !tag.trim().is_empty())
+        .cloned()
+        .collect();
     Some(BrowserRow {
         note: note.clone(),
         deck,
         preview: question.clone(),
         question,
-        source,
+        tags,
         due: due_label(card),
         model: model.name.clone(),
         ordinal: card.ordinal,
@@ -428,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn browser_row_keeps_the_full_question_and_first_tag() {
+    fn browser_row_keeps_the_full_question_and_its_tags() {
         let model = NoteModel {
             id: 10,
             name: "Basic".into(),
@@ -446,7 +451,7 @@ mod tests {
             browser_row(&card(7, 0), &note, &decks, &models).expect("row");
         assert_eq!(row.preview, question);
         assert_eq!(row.question, question);
-        assert_eq!(row.source.as_deref(), Some("spanish"));
+        assert_eq!(row.tags, ["spanish", "later"]);
         assert_eq!(row.deck, "rbbk::spanish");
         assert_eq!(row.model, "Basic");
     }
@@ -471,7 +476,7 @@ mod tests {
         let row = browser_row(&card(9, 1), &image_note, &decks, &models)
             .expect("row");
         assert_eq!(row.question, "flag.png");
-        assert_eq!(row.source, None);
+        assert_eq!(row.tags.len(), 0);
         assert_eq!(row.deck, "Deck 9");
     }
 
