@@ -115,7 +115,6 @@ mod tests {
         add_card,
         app::{Launch, State, UiAction, View, dispatch},
         components::{TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY},
-        decks,
         theme::NAV_WIDTH_MIN,
     };
     use ranki_model::{NewNote, StockModelKind, Store};
@@ -145,8 +144,7 @@ mod tests {
             tags: Vec::new(),
         };
         store.add_note(&note).expect("note");
-        let mut state = State::launch(launch(Box::new(store)));
-        decks::refresh(&mut state);
+        let state = State::launch(launch(Box::new(store)));
         (dir, state)
     }
 

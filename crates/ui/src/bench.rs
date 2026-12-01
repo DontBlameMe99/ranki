@@ -60,7 +60,6 @@ impl BenchApp {
         }
         state.expanded = expanded;
         state.view = View::Decks;
-        decks::refresh(&mut state);
         let runtime = rune::Runtime::new(
             state,
             app::view,

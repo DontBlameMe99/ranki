@@ -10,6 +10,7 @@ use crate::{
     app::{self, Launch, State, View},
     decks, nav, theme,
 };
+use ranki_model::{DeckStats, Store};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::sync::{Arc, Mutex};
 
@@ -374,6 +375,57 @@ fn dragging_the_rail_divider_writes_the_final_width_once() -> Result<(), String>
             .and_then(|settings| settings.ui_state.nav_width),
         Some(final_width),
         "the saved width is the one the drag ended on"
+    );
+    Ok(())
+}
+
+#[test]
+fn launch_fills_one_stats_entry_per_deck() -> Result<(), String> {
+    let (_dir, mut store, deck, _cards) = create_collection(1)?;
+    let child = store
+        .create_deck("Parent::Child")
+        .map_err(|error| error.to_string())?;
+    let state = State::launch(Launch {
+        store: Box::new(store),
+        options: Options::default(),
+        save_settings: no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+    });
+
+    assert!(!state.decks_ui.stale, "the deck screen starts up to date");
+    assert_eq!(
+        state.decks_ui.stats.len(),
+        state.decks.len(),
+        "every cached deck needs its own stats entry"
+    );
+    let seeded = state
+        .decks
+        .iter()
+        .position(|cached| cached.id == deck)
+        .ok_or("the seeded deck is not cached")?;
+    assert_eq!(
+        state.decks_ui.stats.get(seeded).copied(),
+        Some(DeckStats {
+            new_cards: 1,
+            total_cards: 1,
+            ..DeckStats::default()
+        }),
+        "the seeded card counts as new for its own deck"
+    );
+    let nested = state
+        .decks
+        .iter()
+        .position(|cached| cached.id == child.id)
+        .ok_or("the child deck is not cached")?;
+    assert_eq!(
+        state.decks_ui.stats.get(nested).copied(),
+        Some(DeckStats::default()),
+        "the child deck holds no cards of its own"
+    );
+    assert_eq!(
+        state.decks_ui.totals.new_cards, 1,
+        "the summary counts the seeded card"
     );
     Ok(())
 }
