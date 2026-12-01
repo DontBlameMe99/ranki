@@ -1,0 +1,97 @@
+//! The filtered deck dialog: its ordering listbox, its buttons and what
+//! `Create deck` sends to the store.
+
+use super::{Fixture, STEP, click_key, no_save, seed};
+use crate::filtered_deck;
+use ranki_model::{FilteredDeck, FilteredOrder};
+use rune::TextEdit;
+
+/// A decks screen with the create dialog open on a search that matches cards.
+fn dialog() -> Result<Fixture, String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, _| {
+        state.reload_collection();
+        filtered_deck::open_create(state);
+        state.filtered_deck.search = TextEdit::new("is:new");
+    });
+    f.rt.frame(STEP);
+    Ok(f)
+}
+
+fn created_definition(f: &Fixture) -> Result<FilteredDeck, String> {
+    let deck =
+        f.rt.state
+            .selected
+            .ok_or("no deck selected after creating one")?;
+    f.rt.state
+        .store
+        .filtered_deck(deck)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| String::from("the created deck is not filtered"))
+}
+
+#[test]
+fn the_ordering_row_lists_the_orders_and_takes_the_chosen_one()
+-> Result<(), String> {
+    let mut f = dialog()?;
+    assert_eq!(f.rt.state.filtered_deck.order, FilteredOrder::Due);
+
+    click_key(&mut f.rt, "filtered-deck-order-trigger")?;
+    assert!(
+        f.rt.state.filtered_deck.order_open,
+        "the ordering listbox did not open"
+    );
+
+    click_key(&mut f.rt, "option2")?;
+    assert_eq!(
+        f.rt.state.filtered_deck.order,
+        FilteredOrder::IntervalsAscending
+    );
+    assert!(
+        !f.rt.state.filtered_deck.order_open,
+        "the listbox stayed open after a choice"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_empty_second_search_sends_one_filter() -> Result<(), String> {
+    let mut f = dialog()?;
+    assert!(
+        f.rt.state.filtered_deck.second_search.text.is_empty(),
+        "the second search did not start empty"
+    );
+
+    click_key(&mut f.rt, "filtered-deck-create")?;
+    let definition = created_definition(&f)?;
+    assert_eq!(
+        definition.terms.len(),
+        1,
+        "an empty second search still sent a second filter"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_filled_second_search_sends_two_filters() -> Result<(), String> {
+    let mut f = dialog()?;
+    f.rt.update(|state, _| {
+        state.filtered_deck.second_search = TextEdit::new("tag:hard");
+        state.filtered_deck.second_limit = TextEdit::new("20");
+        state.filtered_deck.order = FilteredOrder::Lapses;
+    });
+    f.rt.frame(STEP);
+
+    click_key(&mut f.rt, "filtered-deck-create")?;
+    let definition = created_definition(&f)?;
+    assert_eq!(definition.terms.len(), 2, "the second filter was dropped");
+    let second = definition.terms.get(1).ok_or("no second term")?;
+    assert_eq!(second.search, "tag:hard");
+    assert_eq!(second.limit, 20);
+    assert_eq!(second.order, FilteredOrder::Lapses);
+    assert!(
+        !f.rt.state.filtered_deck.is_open(),
+        "the dialog stayed open after creating"
+    );
+    Ok(())
+}

@@ -117,7 +117,7 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
     state.add.overlays(state, cx, &mut layer, &kit);
     state.sync.overlays(state, cx, &mut layer);
     nav::overlays(state, cx, &mut layer);
-    if let Some(dialog) = filtered_deck::dialog(state, cx) {
+    if let Some(dialog) = filtered_deck::dialog(state, cx, &mut layer) {
         layer.push(dialog);
     }
     if let Some(dialog) = deck_options::dialog(state, cx) {

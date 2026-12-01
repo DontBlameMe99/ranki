@@ -239,8 +239,8 @@ impl State {
                 actions
                     .child(search)
                     .child(import)
-                    .child(create)
-                    .child(filtered),
+                    .child(filtered)
+                    .child(create),
             )
     }
 

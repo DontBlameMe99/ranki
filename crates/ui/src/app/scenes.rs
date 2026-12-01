@@ -159,7 +159,6 @@ fn scene_filtered_deck(state: &mut State) {
     filtered_deck::open_create(state);
     state.filtered_deck.search = rune::TextEdit::new("tag:exam is:due");
     state.filtered_deck.reschedule = false;
-    state.filtered_deck.second_enabled = true;
     state.filtered_deck.second_search = rune::TextEdit::new("is:new");
 }
 
