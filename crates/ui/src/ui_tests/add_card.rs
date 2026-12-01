@@ -431,6 +431,58 @@ fn add_card_geometry_and_styles_match_the_measurements() -> Result<(), String> {
 }
 
 #[test]
+fn backspace_on_an_empty_tag_field_removes_the_last_chip() -> Result<(), String>
+{
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+
+    click_key(&mut f.rt, "add-tags-input")?;
+    text(&mut f.rt, "geography ");
+    text(&mut f.rt, "history ");
+    assert_eq!(
+        f.rt.state.add.draft().tag_chips,
+        ["geography", "history"],
+        "two chips wait in the box"
+    );
+
+    press(&mut f.rt, Key::Backspace, Mods::default());
+    assert_eq!(
+        f.rt.state.add.draft().tag_chips,
+        ["geography"],
+        "backspace on the empty field removed the last chip"
+    );
+
+    text(&mut f.rt, "art");
+    press(&mut f.rt, Key::Backspace, Mods::default());
+    assert_eq!(
+        f.rt.state.add.draft().tags,
+        "ar",
+        "backspace edits the text while the field has any"
+    );
+    assert_eq!(
+        f.rt.state.add.draft().tag_chips,
+        ["geography"],
+        "the chips stay put while the field has text"
+    );
+
+    for _ in 0..3 {
+        press(&mut f.rt, Key::Backspace, Mods::default());
+    }
+    assert_eq!(f.rt.state.add.draft().tags, "", "the text is gone");
+    assert!(
+        f.rt.state.add.draft().tag_chips.is_empty(),
+        "the last chip went with the last backspace"
+    );
+    press(&mut f.rt, Key::Backspace, Mods::default());
+    assert!(
+        f.rt.state.add.draft().tag_chips.is_empty(),
+        "backspace with nothing left keeps the box empty"
+    );
+    Ok(())
+}
+
+#[test]
 fn tag_box_centers_its_row_vertically() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));

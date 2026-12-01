@@ -94,6 +94,12 @@ pub(super) fn tag_key(state: &mut AppState, event: &KeyEvent) -> bool {
             choose_tag(state, index);
             count > 0
         }
+        Key::Backspace
+            if state.add.tags.text.is_empty()
+                && state.add.tags.preedit().is_none() =>
+        {
+            state.add.tag_chips.pop().is_some()
+        }
         Key::Escape => {
             state.add.tag_suggestions_dismissed = true;
             true
