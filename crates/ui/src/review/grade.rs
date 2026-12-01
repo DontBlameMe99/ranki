@@ -7,7 +7,7 @@ use crate::app::{SetAside, State as AppState, ToastKind, View};
 
 use super::{
     DEBOUNCE_SECS, Phase, UndoEntry,
-    cards::{apply_loaded, clear_stage, play_answer, render_state},
+    cards::{apply_loaded, clear_stage, render_state},
     progress::{answer_millis, now_secs, progress_fraction, session_complete},
     queue::{self, ensure_current, insert_pending, requeue_learning},
     store::{
@@ -29,7 +29,6 @@ pub fn reveal(state: &mut AppState, tx: &mut Tx) {
             typing::focus(state, false);
             state.review.last_tick = Some(state.clock);
             tx.scroll_into_view("review-answer");
-            play_answer(state);
         }
         Phase::Answer => grade(state, Rating::Good, tx),
     }
@@ -49,7 +48,6 @@ pub fn toggle_reveal(state: &mut AppState, tx: &mut Tx) {
     typing::focus(state, !revealing);
     if revealing {
         tx.scroll_into_view("review-answer");
-        play_answer(state);
     }
     state.review.last_tick = Some(state.clock);
 }

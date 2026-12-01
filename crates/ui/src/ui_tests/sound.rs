@@ -1,5 +1,5 @@
-//! Card sounds: the question plays as the card appears, the answer plays when
-//! it shows, and the row replays them.
+//! Card sounds: a card appears and reveals in silence, and a click on a
+//! sound's row plays that file.
 
 use super::{
     Fixture, click_key, expand_browse_decks, no_save, press, runtime,
@@ -95,30 +95,47 @@ fn heard(played: &Played) -> Vec<String> {
 }
 
 #[test]
-fn the_question_plays_as_the_card_appears_and_the_answer_when_it_shows()
--> Result<(), String> {
+fn a_card_shows_and_reveals_without_playing_its_sounds() -> Result<(), String> {
     let (mut f, played) = sound_fixture()?;
     start_review(&mut f);
-    assert_eq!(heard(&played), ["question.mp3"]);
+    assert!(heard(&played).is_empty(), "the card appears silently");
 
     press(&mut f.rt, Key::Text(String::from(" ")), Mods::default());
-    assert_eq!(
-        heard(&played),
-        ["question.mp3", "answer.mp3"],
-        "the answer side plays its own sound once it shows"
+    assert!(heard(&played).is_empty(), "the answer shows silently");
+
+    press(&mut f.rt, Key::Text(String::from("r")), Mods::default());
+    press(&mut f.rt, Key::Text(String::from("r")), Mods::default());
+    for _ in 0..40 {
+        f.rt.frame(0.25);
+    }
+    assert!(
+        heard(&played).is_empty(),
+        "hiding and revealing the answer again plays nothing"
     );
     Ok(())
 }
 
 #[test]
-fn clicking_a_sound_row_replays_it() -> Result<(), String> {
+fn clicking_a_sound_row_plays_it_once() -> Result<(), String> {
     let (mut f, played) = sound_fixture()?;
     start_review(&mut f);
+    assert!(heard(&played).is_empty(), "the card appears silently");
+
+    click_key(&mut f.rt, "sound-question.mp3")?;
+    for _ in 0..40 {
+        f.rt.frame(0.25);
+    }
+    assert_eq!(
+        heard(&played),
+        ["question.mp3"],
+        "one click plays the file once, and nothing repeats it"
+    );
+
     click_key(&mut f.rt, "sound-question.mp3")?;
     assert_eq!(
         heard(&played),
         ["question.mp3", "question.mp3"],
-        "the row plays the file it names"
+        "a second click plays it again"
     );
     Ok(())
 }
