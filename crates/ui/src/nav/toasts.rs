@@ -159,7 +159,7 @@ fn toast_card(
         .radius(10.0)
         .fill(colors.surface0)
         .hover_fill(colors.surface1)
-        .press_fill(theme::alpha(colors.text, 0.08))
+        .press_fill(colors.surface1)
         .border(1.0, colors.surface1)
         .clip_rounded(10.0)
         .cursor(Cursor::Pointer)
