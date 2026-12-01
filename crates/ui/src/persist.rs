@@ -56,6 +56,7 @@ pub fn capture(state: &State) -> UiState {
         selected,
         pending_scene: _,
         last_saved: _,
+        pending_ui_write: _,
     } = state;
 
     UiState {
