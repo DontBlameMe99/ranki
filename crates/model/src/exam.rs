@@ -24,7 +24,9 @@ pub const AFTERMATH_DAYS: i64 = 7;
 /// One deck's exam plan.
 ///
 /// `date` is a local calendar day number: days since 1970-01-01 in the
-/// machine's time zone. `review_cap` caps the reviews one day may carry.
+/// machine's time zone. `review_cap` is the busiest review day the plan may
+/// reach: it clamps the new-card pace, and a projection that still exceeds it
+/// reports a shortfall.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExamPlan {
@@ -140,8 +142,11 @@ pub struct ExamDeckState {
     pub unseen: u32,
     /// Reviews already due today.
     pub due: u32,
-    /// The deck's configured new-card limit, before the plan.
+    /// The user's own new-card limit for the deck, set as an override.
     pub manual_new_limit: Option<u32>,
+    /// The deck preset's new-card limit, which the plan may raise while it is
+    /// introducing cards.
+    pub preset_new_limit: u32,
 }
 
 /// One day of a projection.

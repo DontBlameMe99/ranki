@@ -337,12 +337,13 @@ fn name_cell(
         row().items_center().min_w(0.0).grow(1.0).child(label)
     };
     if depth == 0 {
+        let key = format!("exam-chip-{}", deck_row.path);
         let meta_line = row()
             .items_center()
             .gap(theme::SPACE_GROUP)
             .min_w(0.0)
             .child(meta())
-            .children(chip.map(|label| chip_pill(label, colors)));
+            .children(chip.map(|label| chip_pill(key, label, colors)));
         name.child(components::icon_tile(
             deck_hue(&deck_row.path, colors),
             if deck_row.has_children {
@@ -360,15 +361,16 @@ fn name_cell(
                 .child(meta_line),
         )
     } else {
+        let key = format!("exam-chip-{}", deck_row.path);
         name.child(label)
-            .children(chip.map(|label| chip_pill(label, colors)))
+            .children(chip.map(|label| chip_pill(key, label, colors)))
     }
 }
 
 /// The exam chip a deck row shows.
-fn chip_pill(label: &str, colors: theme::Palette) -> El {
+fn chip_pill(key: String, label: &str, colors: theme::Palette) -> El {
     row()
-        .key("exam-chip")
+        .key(key)
         .shrink()
         .px(theme::SPACE_GROUP)
         .py(3.0)

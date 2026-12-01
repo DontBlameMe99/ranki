@@ -46,7 +46,7 @@ fn a_live_plan_draws_a_chip_on_the_deck_row() {
     decks::refresh(&mut state);
     let rt = runtime_at(state, (1280.0, 800.0));
 
-    let chip = by_key(&rt, "exam-chip");
+    let chip = by_key(&rt, "exam-chip-Seeded");
     let row = by_key(&rt, "deck-row-Seeded");
     assert!(
         contains(row.rect, chip.rect),
@@ -148,6 +148,6 @@ fn the_deck_menu_crams_by_the_exam_date() {
     assert!(!definition.reschedule);
     assert_eq!(
         definition.terms.first().map(|term| term.search.as_str()),
-        Some("prop:due<=24")
+        Some("deck:\"Seeded\" prop:due<=24")
     );
 }

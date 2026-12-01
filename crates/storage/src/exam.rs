@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use ranki_core::plan::limit as plan_limit;
 use ranki_core::plan::project;
+use ranki_model::DeckPreset;
 use ranki_model::DeckStats;
 use ranki_model::EXAM_PLANS_KEY;
 use ranki_model::EffectiveDeck;
@@ -138,8 +139,11 @@ pub(crate) fn exam_preview(
     let preset = collection.preset(deck.preset_id)?.unwrap_or_default();
     let counts: HashMap<Id, DeckStats> =
         collection.deck_stats(now_secs)?.into_iter().collect();
-    let state =
-        exam_state(deck, counts.get(&plan.deck).copied().unwrap_or_default());
+    let state = exam_state(
+        deck,
+        preset.new_per_day,
+        counts.get(&plan.deck).copied().unwrap_or_default(),
+    );
     Ok(ExamStatus {
         plan: *plan,
         phase: plan.phase(today),
@@ -157,6 +161,7 @@ pub(crate) fn exam_preview(
 )]
 pub(crate) fn apply_plan_limits(
     decks: &mut [EffectiveDeck],
+    presets: &[DeckPreset],
     plans: &[ExamPlan],
     stats: &HashMap<Id, DeckStats>,
     today: i64,
@@ -177,18 +182,28 @@ pub(crate) fn apply_plan_limits(
             continue;
         };
         let counts = stats.get(&deck.id).copied().unwrap_or_default();
-        let deck_state = exam_state(deck, counts);
+        let preset = presets
+            .iter()
+            .find(|preset| preset.id == deck.preset_id)
+            .cloned()
+            .unwrap_or_default();
+        let deck_state = exam_state(deck, preset.new_per_day, counts);
         if let Some(applied) = plan_limit(today, &plan, deck_state) {
             deck.overrides.new_limit = Some(applied);
         }
     }
 }
 
-fn exam_state(deck: &EffectiveDeck, counts: DeckStats) -> ExamDeckState {
+fn exam_state(
+    deck: &EffectiveDeck,
+    preset_limit: u32,
+    counts: DeckStats,
+) -> ExamDeckState {
     ExamDeckState {
         unseen: u32::try_from(counts.new_cards).unwrap_or(u32::MAX),
         due: u32::try_from(counts.review_cards).unwrap_or(u32::MAX),
         manual_new_limit: deck.overrides.new_limit,
+        preset_new_limit: preset_limit,
     }
 }
 
@@ -336,7 +351,7 @@ mod tests {
                 ..DeckStats::default()
             },
         );
-        apply_plan_limits(&mut decks, &[plan(1, 20_010)], &counts, 20_000);
+        apply_plan_limits(&mut decks, &[], &[plan(1, 20_010)], &counts, 20_000);
         assert_eq!(limits(&decks), [Some(10), Some(10)]);
     }
 
@@ -354,6 +369,7 @@ mod tests {
         );
         apply_plan_limits(
             &mut decks,
+            &[],
             &[plan(1, 20_010), plan(2, 20_020)],
             &counts,
             20_000,
@@ -366,6 +382,7 @@ mod tests {
         let mut decks = vec![deck(1, "Exams", Some(2))];
         apply_plan_limits(
             &mut decks,
+            &[],
             &[plan(1, 20_010)],
             &counts(1, 100),
             20_000,
@@ -378,6 +395,7 @@ mod tests {
         let mut decks = vec![deck(1, "Exams", None)];
         apply_plan_limits(
             &mut decks,
+            &[],
             &[plan(1, 20_010)],
             &counts(1, 300),
             20_000,

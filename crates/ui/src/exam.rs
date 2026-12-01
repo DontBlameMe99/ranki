@@ -329,16 +329,26 @@ pub fn chip_label(state: &AppState, path: &str) -> Option<String> {
     })
 }
 
-/// Everything due by the exam, gathered into a filtered deck.
+/// Everything in one deck due by the exam, gathered into a filtered deck.
 ///
-/// An ordinary filtered deck, not a tag or a saved search. `prop:due` counts
-/// days from today, so `today` is a local day number.
+/// An ordinary filtered deck, not a tag or a saved search. The `deck:` term
+/// keeps the gather inside `name`, because a filtered deck's terms are
+/// collection wide. `prop:due` counts days from today, so `today` is a local
+/// day number.
 #[must_use]
-pub fn cram_definition(plan: &ExamPlan, today: i64) -> FilteredDeck {
+pub fn cram_definition(
+    name: &str,
+    plan: &ExamPlan,
+    today: i64,
+) -> FilteredDeck {
     FilteredDeck {
         reschedule: false,
         terms: vec![FilteredSearchTerm {
-            search: format!("prop:due<={}", plan.date.saturating_sub(today)),
+            search: format!(
+                "deck:\"{}\" prop:due<={}",
+                quoted(name),
+                plan.date.saturating_sub(today)
+            ),
             limit: CRAM_LIMIT,
             order: FilteredOrder::Due,
         }],
@@ -346,7 +356,19 @@ pub fn cram_definition(plan: &ExamPlan, today: i64) -> FilteredDeck {
     }
 }
 
-/// Builds the cram deck for a saved plan, or refills the one already there.
+/// Escapes a deck name for a quoted search term.
+fn quoted(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for character in name.chars() {
+        if matches!(character, '\\' | '"') {
+            out.push('\\');
+        }
+        out.push(character);
+    }
+    out
+}
+
+/// Builds the cram deck for a live plan, or refills the one already there.
 ///
 /// Answers in it are previews: `reschedule` is off, so the card's real
 /// scheduling is untouched and the plan keeps its pace.
@@ -357,16 +379,24 @@ pub fn start_cram(state: &mut AppState, deck: Id) {
         .exam_plans()
         .unwrap_or_default()
         .into_iter()
-        .find(|plan| plan.deck == deck)
+        .find(|plan| plan.deck == deck && plan.is_live(today))
     else {
         return;
     };
-    let definition = cram_definition(&plan, today);
-    let name = cram_name(state, deck);
+    let Some(name) = state
+        .decks
+        .iter()
+        .find(|item| item.id == deck)
+        .map(|item| item.name.clone())
+    else {
+        return;
+    };
+    let definition = cram_definition(&name, &plan, today);
+    let cram = format!("{name} (exam)");
     let existing = state
         .decks
         .iter()
-        .find(|item| item.name == name)
+        .find(|item| item.name == cram)
         .filter(|item| {
             state.store.filtered_deck(item.id).ok().flatten().is_some()
         })
@@ -375,7 +405,7 @@ pub fn start_cram(state: &mut AppState, deck: Id) {
         Some(id) => state.store.update_filtered_deck(id, &definition, true),
         None => state
             .store
-            .create_filtered_deck(&name, &definition, true)
+            .create_filtered_deck(&cram, &definition, true)
             .map(|(_id, count)| count),
     };
     match result {
@@ -392,18 +422,6 @@ pub fn start_cram(state: &mut AppState, deck: Id) {
             format!("Could not build the cram deck: {error}"),
         ),
     }
-}
-
-/// The cram deck's name: the deck's own name plus a suffix, so a second
-/// request refills this deck instead of adding another one.
-fn cram_name(state: &AppState, deck: Id) -> String {
-    let full = state
-        .decks
-        .iter()
-        .find(|item| item.id == deck)
-        .map_or_else(|| String::from("Deck"), |item| item.name.clone());
-    let leaf = full.rsplit("::").next().unwrap_or(&full);
-    format!("{leaf} (exam)")
 }
 
 /// The dialog, mounted above the shell, or `None` while closed.
@@ -665,13 +683,21 @@ mod tests {
     #[test]
     fn the_cram_deck_searches_due_cards_and_previews_them() {
         let plan = plan(7, 24, 3);
-        let definition = cram_definition(&plan, local_day(now_secs()));
+        let definition =
+            cram_definition("Midterms", &plan, local_day(now_secs()));
         assert!(!definition.reschedule, "answers must not reschedule");
         let term = definition.terms.first().expect("one term");
-        assert_eq!(term.search, "prop:due<=24");
+        assert_eq!(term.search, "deck:\"Midterms\" prop:due<=24");
         assert_eq!(term.limit, 99_999);
         assert!(term.order.is_supported());
         assert_eq!(definition.preview_good_secs, 0, "Good sends cards home");
+
+        let quoted =
+            cram_definition("Bio 2::\"x\"", &plan, local_day(now_secs()));
+        assert_eq!(
+            quoted.terms.first().map(|term| term.search.as_str()),
+            Some("deck:\"Bio 2::\\\"x\\\"\" prop:due<=24")
+        );
     }
 
     #[test]
@@ -697,7 +723,7 @@ mod tests {
             .expect("a filtered deck");
         assert_eq!(
             definition.terms.first().map(|term| term.search.as_str()),
-            Some("prop:due<=24")
+            Some("deck:\"Midterms\" prop:due<=24")
         );
 
         start_cram(&mut state, deck);

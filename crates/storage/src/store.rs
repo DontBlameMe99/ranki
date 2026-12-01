@@ -510,7 +510,9 @@ impl Store for Collection {
             let today = anki::local_day(now_secs)?;
             let stats: HashMap<Id, DeckStats> =
                 self.deck_stats(now_secs)?.into_iter().collect();
-            exam::apply_plan_limits(&mut decks, &plans, &stats, today);
+            exam::apply_plan_limits(
+                &mut decks, &presets, &plans, &stats, today,
+            );
         }
         queue::gather_due_cards(
             &self.conn, deck_id, limit, now_secs, timing, real_today, &decks,

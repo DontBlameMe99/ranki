@@ -57,9 +57,8 @@ pub fn limit(today: i64, plan: &ExamPlan, state: ExamDeckState) -> Option<u32> {
         }
         ExamPhase::Consolidate { .. } => Some(0),
         ExamPhase::Aftermath { .. } => {
-            Some(manual.map_or(AFTERMATH_NEW_LIMIT, |deck_limit| {
-                deck_limit.min(AFTERMATH_NEW_LIMIT)
-            }))
+            let ceiling = AFTERMATH_NEW_LIMIT.min(state.preset_new_limit);
+            Some(manual.map_or(ceiling, |deck_limit| deck_limit.min(ceiling)))
         }
         ExamPhase::ExamDay | ExamPhase::Done => None,
     }
@@ -312,10 +311,19 @@ mod tests {
     }
 
     fn deck(unseen: u32, manual: Option<u32>) -> ExamDeckState {
+        deck_with_preset(unseen, manual, DeckPreset::default().new_per_day)
+    }
+
+    fn deck_with_preset(
+        unseen: u32,
+        manual: Option<u32>,
+        preset_limit: u32,
+    ) -> ExamDeckState {
         ExamDeckState {
             unseen,
             due: 0,
             manual_new_limit: manual,
+            preset_new_limit: preset_limit,
         }
     }
 
@@ -381,6 +389,13 @@ mod tests {
             project(TODAY, &plan(-2, 3, 200), deck(100, Some(20)), &preset());
         assert_eq!(projection.applied, 5);
         assert_eq!(projection.rows.len(), 1);
+        let quiet = project(
+            TODAY,
+            &plan(-2, 3, 200),
+            deck_with_preset(100, None, 2),
+            &preset(),
+        );
+        assert_eq!(quiet.applied, 2, "a low preset stays low");
     }
 
     #[test]
