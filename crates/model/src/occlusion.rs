@@ -232,7 +232,7 @@ pub fn media_images(dir: &Path) -> Vec<String> {
 /// Returns an error for a missing, unsupported, or unsafe file name, or when
 /// the copy into `media_dir` fails.
 pub fn import_image(source: &Path, media_dir: &Path) -> io::Result<String> {
-    import(source, media_dir, &IMAGE_EXTENSIONS)
+    import(source, media_dir, &IMAGE_EXTENSIONS, "choose an image file")
 }
 
 /// Converts a window position into image-relative coordinates.

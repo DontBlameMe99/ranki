@@ -44,7 +44,12 @@ pub fn media_field(name: &str) -> String {
 /// Returns an error for a missing, unsupported, or unsafe file name, or when
 /// the copy into `media_dir` fails.
 pub fn import_media(source: &Path, media_dir: &Path) -> io::Result<String> {
-    import(source, media_dir, &media_extensions())
+    import(
+        source,
+        media_dir,
+        &media_extensions(),
+        "choose an image or a sound file",
+    )
 }
 
 /// The extensions card media may use, images first.
@@ -61,11 +66,17 @@ pub fn media_extensions() -> Vec<&'static str> {
 /// and returns the stored name.
 ///
 /// An existing name gets a numeric suffix so uploads never overwrite media.
-/// A sound name may not hold brackets: `[sound:...]` ends at the first one.
+/// A sound name may not hold brackets, because `[sound:...]` ends at the first
+/// one, so only sounds are refused for them.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a copy needs its source, its target, what it takes, and how to say no"
+)]
 pub(crate) fn import(
     source: &Path,
     media_dir: &Path,
     extensions: &[&str],
+    wanted: &str,
 ) -> io::Result<String> {
     let invalid =
         |message: &str| io::Error::new(ErrorKind::InvalidInput, message);
@@ -79,9 +90,10 @@ pub(crate) fn import(
             .any(|known| known.eq_ignore_ascii_case(extension))
     });
     if !accepted {
-        return Err(invalid("choose an image or a sound file"));
+        return Err(invalid(wanted));
     }
-    if name.contains(['\\', '"', '<', '>', '[', ']']) {
+    let bracketed = is_sound_name(name) && name.contains(['[', ']']);
+    if bracketed || name.contains(['\\', '"', '<', '>']) {
         return Err(invalid("unsafe media file name"));
     }
     let (stem, extension) = name
@@ -167,11 +179,11 @@ mod tests {
     fn an_image_imports_through_the_same_copy() {
         let root = scratch("image");
         let media = root.join("collection.media");
-        let source = root.join("diagram.png");
+        let source = root.join("shot[1].png");
         fs::write(&source, b"pixels").expect("image");
 
         let stored = import_image(&source, &media).expect("copy image");
-        assert_eq!(stored, "diagram.png");
+        assert_eq!(stored, "shot[1].png", "only sound names refuse brackets");
         assert_eq!(fs::read(media.join(&stored)).expect("stored"), b"pixels");
         fs::remove_dir_all(&root).expect("cleanup");
     }

@@ -7,7 +7,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rune::{AudioOutput, AudioOutputSpec, AudioOutputState, SampleFormat};
 use symphonia::core::audio::SampleBuffer;
@@ -28,6 +28,10 @@ const CHANNELS: u16 = 2;
 const PUSH_FRAMES: usize = 1024;
 /// How long a worker waits for the ring to make room before trying again.
 const PUSH_WAIT: Duration = Duration::from_millis(5);
+/// How long a worker waits for room in the ring before giving up on a sound.
+const ROOM_WAIT: Duration = Duration::from_secs(5);
+/// How long a worker waits for the device to play a sound out.
+const DRAIN_WAIT: Duration = Duration::from_secs(5);
 
 /// The system audio device, opened by the first sound that needs it.
 #[derive(Default)]
@@ -50,10 +54,18 @@ impl Sink for Output {
         }
         queue.working = true;
         drop(queue);
-        // A machine that cannot start a thread stays silent.
-        let _ = thread::Builder::new()
+        let worker = Arc::clone(&device);
+        let started = thread::Builder::new()
             .name(String::from("ranki-sound"))
-            .spawn(move || device.drain());
+            .spawn(move || worker.drain());
+        // A machine that cannot start a thread stays silent, and the next sound
+        // tries again instead of queueing behind a worker that never ran.
+        if started.is_err()
+            && let Ok(mut queue) = device.queue.lock()
+        {
+            queue.pending.clear();
+            queue.working = false;
+        }
     }
 }
 
@@ -93,11 +105,7 @@ impl Device {
         self.audio.get_or_init(open).as_ref()
     }
 
-    /// Decodes `path` and writes it to the device.
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "one sound is decode, wait for room, push: three steps around a device"
-    )]
+    /// Decodes `path` and plays it on the device.
     fn stream(&self, path: &Path) {
         let Some(audio) = self.audio() else {
             return;
@@ -105,31 +113,55 @@ impl Device {
         let Some(samples) = decode(path) else {
             return;
         };
-        audio.flush();
-        audio.play();
-        let push = PUSH_FRAMES.saturating_mul(usize::from(CHANNELS));
-        for chunk in samples.chunks(push) {
-            if !wait_for_room(audio, chunk.len()) {
-                return;
-            }
-            if audio.push_f32(chunk).is_err() {
-                return;
-            }
-        }
-        audio.finish();
+        play_on(audio, &samples);
     }
+}
+
+/// Plays interleaved samples on `audio` and waits until they have been heard.
+///
+/// Waiting matters: the next sound flushes the device first, so returning early
+/// would cut this one short.
+fn play_on(audio: &AudioOutput, samples: &[f32]) {
+    audio.flush();
+    audio.play();
+    let push = PUSH_FRAMES.saturating_mul(usize::from(CHANNELS));
+    for chunk in samples.chunks(push) {
+        if !wait_for_room(audio, chunk.len()) {
+            return;
+        }
+        if audio.push_f32(chunk).is_err() {
+            return;
+        }
+    }
+    audio.finish();
+    wait_for_drain(audio);
 }
 
 /// Waits until the ring can take `bytes` of interleaved samples.
 ///
-/// False when the device went away: a lost device never makes room.
+/// False when the device went away or stopped making room: a stuck device must
+/// not park the worker for the rest of the session.
 fn wait_for_room(audio: &AudioOutput, bytes: usize) -> bool {
+    let deadline = Instant::now().checked_add(ROOM_WAIT);
     loop {
         if audio.free_frames().saturating_mul(usize::from(CHANNELS)) >= bytes {
             return true;
         }
-        if matches!(audio.state(), AudioOutputState::DeviceLost(_)) {
+        let expired = deadline.is_none_or(|at| Instant::now() >= at);
+        if expired || matches!(audio.state(), AudioOutputState::DeviceLost(_)) {
             return false;
+        }
+        thread::sleep(PUSH_WAIT);
+    }
+}
+
+/// Waits until the device has played what it holds, so the next sound starts
+/// from silence instead of cutting this one off.
+fn wait_for_drain(audio: &AudioOutput) {
+    let deadline = Instant::now().checked_add(DRAIN_WAIT);
+    while audio.is_playing() {
+        if deadline.is_none_or(|at| Instant::now() >= at) {
+            return;
         }
         thread::sleep(PUSH_WAIT);
     }
@@ -242,7 +274,8 @@ fn mix(samples: &[f32], channels: usize, rate: u32) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SAMPLE_RATE, decode};
+    use super::{CHANNELS, SAMPLE_RATE, decode, play_on};
+    use rune::{AudioOutput, AudioOutputSpec, SampleFormat};
     use std::fs;
     use std::path::PathBuf;
     use std::process;
@@ -300,6 +333,26 @@ mod tests {
         assert!(peak > 0.9, "the peak survives the mix: {peak}");
         fs::remove_dir_all(path.parent().expect("scratch dir"))
             .expect("cleanup");
+    }
+
+    #[test]
+    fn a_sound_is_heard_before_the_next_one_starts() {
+        /// 40 ms at the device rate: long enough that a cut would show.
+        const FRAMES: usize = 1_764;
+        let audio = AudioOutput::open_silent(AudioOutputSpec::new(
+            SampleFormat::F32,
+            SAMPLE_RATE,
+            CHANNELS,
+        ))
+        .expect("silent output");
+        let silence =
+            vec![0.0f32; FRAMES.saturating_mul(usize::from(CHANNELS))];
+        play_on(&audio, &silence);
+        let heard = audio.heard_frames();
+        assert!(
+            heard >= 800,
+            "the sound reached the device before the next one could flush it: {heard} frames"
+        );
     }
 
     #[test]
