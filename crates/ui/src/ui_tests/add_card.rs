@@ -11,7 +11,7 @@ use crate::{
     app::{self, ToastKind, UiAction, View, dispatch},
     theme,
 };
-use ranki_model::{Id, MathSyntax, Note, Settings, StockModelKind};
+use ranki_model::{Id, MathSyntax, NewNote, Note, Settings, StockModelKind};
 use rune::{ElementInfo, Key, Mods};
 use std::sync::{Arc, Mutex};
 
@@ -139,6 +139,90 @@ fn editing_a_card_offers_only_its_own_type() -> Result<(), String> {
         "the edit form offers the card's own type only"
     );
     assert_eq!(types[0].label.as_deref(), Some("Basic"));
+    Ok(())
+}
+
+/// Writes a note under the hidden type and opens its card in the form.
+fn open_a_typing_card(f: &mut Fixture) -> Result<(Id, Id), String> {
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::BasicTyping)
+            .map_err(|error| error.to_string())?
+            .id;
+    let cards =
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id,
+                deck_id: f.deck,
+                fields: vec![
+                    String::from("Capital of France"),
+                    String::from("Paris"),
+                ],
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    let card_id = *cards.first().ok_or("new note has no card")?;
+    f.rt.state.reload_collection();
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    let note_id =
+        f.rt.state
+            .store
+            .card(card_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("no typed card")?
+            .note_id;
+    f.rt.update(|state, tx| {
+        add_card::edit_note(state, card_id, note_id, tx);
+    });
+    f.rt.frame(STEP);
+    Ok((model_id, note_id))
+}
+
+#[test]
+fn editing_a_hidden_type_card_shows_it_as_basic() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    let (model_id, note_id) = open_a_typing_card(&mut f)?;
+
+    let types: Vec<_> =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| !element.exiting && element.role == "radio")
+            .collect();
+    assert_eq!(types.len(), 1, "the edit form offers one type");
+    assert_eq!(
+        types[0].label.as_deref(),
+        Some("Basic"),
+        "a hidden type reads as Basic"
+    );
+    assert_eq!(
+        types[0].help.as_deref(),
+        Some("Shows a front, then its back."),
+        "the fallback type explains itself"
+    );
+
+    press(
+        &mut f.rt,
+        Key::Enter,
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    assert_eq!(f.rt.state.view, View::Browse, "the save leaves the form");
+    let saved =
+        f.rt.state
+            .store
+            .note(note_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("the edited note is gone")?;
+    assert_eq!(
+        saved.model_id, model_id,
+        "saving the card writes the type it was written with"
+    );
     Ok(())
 }
 

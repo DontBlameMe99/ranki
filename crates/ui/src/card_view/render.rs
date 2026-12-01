@@ -10,7 +10,7 @@ use crate::card_view::{
     media::{MediaKind, MediaRef, media_refs},
     occlusion::{MaskOverlay, occlusion_overlays},
     runs::parse_content,
-    template::{FieldValues, render_template},
+    template::{FieldValues, render_template, resolve_typing},
 };
 
 /// A card body prepared for drawing: text, code, media, and occlusion data.
@@ -164,6 +164,7 @@ fn template_output(
     } else {
         source.to_owned()
     };
+    let source = resolve_typing(&source, side == Side::Answer);
     let fields = FieldValues::new(&model.fields, &note.fields);
     let front = if side == Side::Question {
         let question = if model.is_image_occlusion() {
@@ -171,7 +172,7 @@ fn template_output(
         } else {
             template.question_format.clone()
         };
-        render_template(&question, fields, "")
+        render_template(&resolve_typing(&question, false), fields, "")
     } else {
         String::new()
     };
@@ -219,6 +220,29 @@ mod tests {
         assert!(
             rendered.text.contains("let x = 1;"),
             "conditional must be included"
+        );
+    }
+
+    #[test]
+    fn a_typing_card_asks_without_the_typed_field_and_answers_with_it() {
+        let typing = model(
+            &["Front", "Back"],
+            "{{Front}}\n\n{{type:Back}}",
+            "{{FrontSide}}\n\n<hr id=answer>\n\n{{type:Back}}",
+            false,
+        );
+        let note = note(&["Capital of France", "Paris"]);
+        let question = build(&typing, &note, 0, Side::Question);
+        assert!(
+            !question.text.contains("Paris"),
+            "the question must not give the answer away: {}",
+            question.text
+        );
+        let answer = build(&typing, &note, 0, Side::Answer);
+        assert!(
+            answer.text.contains("Paris"),
+            "the answer shows what the typing card asks for: {}",
+            answer.text
         );
     }
 

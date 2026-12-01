@@ -11,6 +11,24 @@ use super::open::refresh_with;
 use super::preview::update_preview;
 use super::style as s;
 
+/// Stock types the picker leaves out. Ranki cannot ask for or grade a typed
+/// answer, so the form does not offer one.
+const fn is_hidden(kind: StockModelKind) -> bool {
+    matches!(kind, StockModelKind::BasicTyping)
+}
+
+/// The type the form shows for a model. A hidden type reads as Basic, so a
+/// note written with one never names a type the picker leaves out.
+fn shown_kind(model: &NoteModel) -> Option<StockModelKind> {
+    let kind =
+        duplicate_base(&model.name).or_else(|| StockModelKind::of(model))?;
+    Some(if is_hidden(kind) {
+        StockModelKind::Basic
+    } else {
+        kind
+    })
+}
+
 /// Distinct note-type tabs, preferring installed genanki models.
 ///
 /// A note being edited keeps the type it was written with, so `editing`
@@ -27,7 +45,7 @@ pub(super) fn note_tabs(
     }
     let mut tabs: Vec<(String, usize)> = StockModelKind::ALL
         .iter()
-        .filter(|kind| **kind != StockModelKind::BasicTyping)
+        .filter(|kind| !is_hidden(**kind))
         .filter_map(|kind| {
             let (index, _) = models
                 .iter()
@@ -39,7 +57,7 @@ pub(super) fn note_tabs(
         .collect();
     for (index, model) in models.iter().enumerate() {
         if StockModelKind::from_name(&model.name).is_none()
-            && !is_imported_duplicate(&model.name)
+            && duplicate_base(&model.name).is_none()
             && !tabs.iter().any(|(_, chosen)| *chosen == index)
         {
             tabs.push((model.name.clone(), index));
@@ -48,12 +66,15 @@ pub(super) fn note_tabs(
     tabs
 }
 
-/// Anki renames an imported stock note type with a trailing underscore when
-/// another note type already uses that name.
-fn is_imported_duplicate(name: &str) -> bool {
+/// Stock type an imported duplicate stands for. Anki renames a stock note type
+/// with a trailing underscore when another note type already uses that name.
+fn duplicate_base(name: &str) -> Option<StockModelKind> {
     let trimmed = name.trim();
     let base = trimmed.trim_end_matches('_');
-    base != trimmed && StockModelKind::from_name(base).is_some()
+    if base == trimmed {
+        return None;
+    }
+    StockModelKind::from_name(base)
 }
 
 fn tab_rank(model: &NoteModel) -> (bool, bool) {
@@ -101,7 +122,7 @@ fn tab_help(state: &AppState, index: usize) -> String {
     let Some(model) = state.models.get(index) else {
         return String::new();
     };
-    StockModelKind::of(model)
+    shown_kind(model)
         .map_or_else(|| custom_help(model), |kind| note_help(kind).to_owned())
 }
 
@@ -125,7 +146,7 @@ fn counted(count: usize, noun: &str) -> String {
 
 /// The tab label for a note type: the stock name, or an imported model's own.
 fn tab_title(model: &NoteModel) -> String {
-    StockModelKind::of(model)
+    shown_kind(model)
         .map_or_else(|| model.name.clone(), |kind| note_title(kind).to_owned())
 }
 
@@ -185,7 +206,7 @@ pub(super) fn note_cards(
     for (label, index) in tabs {
         let index = *index;
         let selected = index == state.add.model_index;
-        let kind = state.models.get(index).and_then(StockModelKind::of);
+        let kind = state.models.get(index).and_then(shown_kind);
         let icon = kind.map_or(&icons::CARD_BASIC, note_icon);
         let ink = if selected { colors.mauve } else { colors.text };
         let mut card = if wide {
@@ -286,7 +307,7 @@ pub(super) fn select_model(state: &mut AppState, index: usize, tx: &mut Tx) {
 
 #[cfg(test)]
 mod tests {
-    use super::custom_help;
+    use super::{custom_help, shown_kind};
     use ranki_model::StockModelKind;
 
     #[test]
@@ -296,5 +317,18 @@ mod tests {
             custom_help(&model),
             "Custom note type with 2 fields and 1 card template."
         );
+    }
+
+    #[test]
+    fn a_hidden_or_renamed_stock_type_reads_as_its_stock_name() {
+        let typing = StockModelKind::BasicTyping.definition();
+        assert_eq!(shown_kind(&typing), Some(StockModelKind::Basic));
+        let mut duplicate = StockModelKind::Basic.definition();
+        duplicate.name = String::from("Basic_");
+        duplicate.original_stock_kind = None;
+        assert_eq!(shown_kind(&duplicate), Some(StockModelKind::Basic));
+        let mut renamed = StockModelKind::Cloze.definition();
+        renamed.name = String::from("Meine Karten");
+        assert_eq!(shown_kind(&renamed), Some(StockModelKind::Cloze));
     }
 }

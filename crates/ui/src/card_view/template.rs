@@ -164,6 +164,49 @@ pub fn render_template(
     render_nodes(&parsed_template(template), fields, front_side)
 }
 
+/// Rewrites Anki's type-in-the-answer filter, `{{type:Field}}`, into a plain
+/// field reference or nothing.
+///
+/// Ranki never takes a typed answer, so the question and its `FrontSide` drop
+/// the filter instead of asking, and the answer side shows the field itself.
+#[must_use]
+pub fn resolve_typing(template: &str, show_field: bool) -> String {
+    let mut output = String::with_capacity(template.len());
+    let mut cursor = 0;
+    while let Some(found) =
+        template.get(cursor..).and_then(|rest| rest.find("{{"))
+    {
+        let open = cursor.saturating_add(found);
+        let Some(body) = template.get(open.saturating_add(2)..) else {
+            break;
+        };
+        let Some(end) = body.find("}}") else {
+            break;
+        };
+        let close = open.saturating_add(2).saturating_add(end);
+        let after = close.saturating_add(2);
+        output.push_str(template.get(cursor..open).unwrap_or(""));
+        match body
+            .get(..end)
+            .map(str::trim)
+            .and_then(|inner| inner.strip_prefix("type:"))
+        {
+            Some(field) if show_field => {
+                output.push_str("{{");
+                output.push_str(field.trim());
+                output.push_str("}}");
+            }
+            Some(_) => {}
+            None => {
+                output.push_str(template.get(open..after).unwrap_or(""));
+            }
+        }
+        cursor = after;
+    }
+    output.push_str(template.get(cursor..).unwrap_or(""));
+    output
+}
+
 const TEMPLATE_CACHE_LIMIT: usize = 128;
 
 thread_local! {
@@ -238,8 +281,24 @@ fn is_empty_html(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{FieldValues, render_template};
+    use super::{FieldValues, render_template, resolve_typing};
     use crate::card_view::{fixtures::model, markup::blocks::card_blocks};
+
+    #[test]
+    fn a_typed_field_is_shown_or_hidden_by_side() {
+        assert_eq!(
+            resolve_typing("{{Front}}\n\n{{type:Back}}", false),
+            "{{Front}}\n\n"
+        );
+        assert_eq!(
+            resolve_typing("{{FrontSide}}\n\n{{type: Back }}", true),
+            "{{FrontSide}}\n\n{{Back}}"
+        );
+        assert_eq!(
+            resolve_typing("{{type:Back}}{{#Hint}}x{{/Hint}}", true),
+            "{{Back}}{{#Hint}}x{{/Hint}}"
+        );
+    }
 
     #[test]
     fn conditionals_hide_empty_fields() {
