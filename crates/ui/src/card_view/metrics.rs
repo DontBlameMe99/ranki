@@ -34,6 +34,11 @@ fn fit_size(characters: f32, available: f32, width: f32) -> f32 {
 /// Smallest card text size. Longer bodies scroll instead of shrinking below it.
 pub const MIN_STAGE_TEXT_SIZE: f32 = 16.0;
 
+/// Room a typing card spends on its answer box, or on the comparison that
+/// replaces it, plus the gap above it. The text shrinks so the box stays on
+/// the stage instead of scrolling below it.
+const TYPEANS_HEIGHT: f32 = 72.0;
+
 /// Sizes question and answer text for one review stage frame.
 ///
 /// Both halves share one budget when the answer shows, so a long question and a
@@ -57,15 +62,18 @@ pub fn stage_text_sizes(
     let answer_chars = characters(answer);
     let with_media = question.is_some_and(media)
         || (answer_visible && answer.is_some_and(media));
+    let typing = question.is_some_and(|card| card.typing.is_some())
+        || (answer_visible && answer.is_some_and(|card| card.typing.is_some()));
     // Showing both halves spends part of the stage on the separator and gaps.
-    let available = stage_height
+    let available = (stage_height
         * if with_media {
             0.42
         } else if answer_visible {
             0.52
         } else {
             0.68
-        };
+        })
+        - if typing { TYPEANS_HEIGHT } else { 0.0 };
     let width = (stage_width - 2.0 * crate::theme::STAGE_PADDING).max(0.0);
     let shared = if answer_visible {
         question_chars + answer_chars
@@ -210,6 +218,27 @@ mod tests {
         );
         let total = (question_size + answer_size.unwrap()) * 1.25 * 6.0;
         assert!(total <= 490.0 * 0.52 + 0.01, "lines take {total}");
+    }
+
+    #[test]
+    fn a_typing_card_leaves_room_for_its_answer_box() {
+        let question = "x".repeat(200);
+        let typed = Rendered {
+            typing: Some(crate::card_view::typing::Typing {
+                combining: true,
+                expected: String::from("Paris"),
+            }),
+            ..body(&question, false)
+        };
+        let plain = body(&question, false);
+        let (with_box, _) =
+            stage_text_sizes(Some(&typed), None, 490.0, 1064.0, false);
+        let (without_box, _) =
+            stage_text_sizes(Some(&plain), None, 490.0, 1064.0, false);
+        assert!(
+            with_box < without_box,
+            "the box takes room from the question: {with_box} against {without_box}"
+        );
     }
 
     #[test]

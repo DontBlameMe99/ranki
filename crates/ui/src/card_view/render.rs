@@ -10,7 +10,8 @@ use crate::card_view::{
     media::{MediaKind, MediaRef, media_refs},
     occlusion::{MaskOverlay, occlusion_overlays},
     runs::parse_content,
-    template::{FieldValues, render_template, resolve_typing},
+    template::{FieldValues, TypePrompt, find_field, render_template},
+    typing::{Typing, strip_expected},
 };
 
 /// A card body prepared for drawing: text, code, media, and occlusion data.
@@ -27,6 +28,8 @@ pub struct Rendered {
     pub occlusion: Option<MediaRef>,
     /// Natural pixel size, when the caller already knows it.
     pub occlusion_size: Option<(f32, f32)>,
+    /// The `{{type:Field}}` prompt this side asks for, if it has one.
+    pub typing: Option<Typing>,
     pub side: Side,
     /// Overrides the size chosen by [`view`](crate::card_view::view) when
     /// nonzero.
@@ -99,7 +102,8 @@ pub fn build(
     ordinal: u16,
     side: Side,
 ) -> Rendered {
-    let Some(rendered_source) = template_output(model, note, ordinal, side)
+    let Some((rendered_source, prompt)) =
+        template_output(model, note, ordinal, side)
     else {
         return Rendered {
             text: String::from("This note has no template."),
@@ -107,6 +111,7 @@ pub fn build(
             ..Rendered::default()
         };
     };
+    let typing = prompt.and_then(|prompt| typing_answer(model, note, &prompt));
     let mut preparer = math::MathPreparer::default();
     let (text, runs, blocks) = parse_content(
         &rendered_source,
@@ -143,9 +148,27 @@ pub fn build(
         masks,
         occlusion,
         occlusion_size: None,
+        typing,
         side,
         text_size: 0.0,
     }
+}
+
+/// The field a side asks for, compared the way Anki compares it.
+///
+/// Anki drops the filter when the field is empty, so an empty answer asks
+/// nothing.
+fn typing_answer(
+    model: &NoteModel,
+    note: &Note,
+    prompt: &TypePrompt,
+) -> Option<Typing> {
+    let fields = FieldValues::new(&model.fields, &note.fields);
+    let value = find_field(fields, &prompt.field)?;
+    (!value.is_empty()).then(|| Typing {
+        combining: prompt.combining,
+        expected: strip_expected(value),
+    })
 }
 
 fn template_output(
@@ -153,7 +176,7 @@ fn template_output(
     note: &Note,
     ordinal: u16,
     side: Side,
-) -> Option<String> {
+) -> Option<(String, Option<TypePrompt>)> {
     let template = model.template_for(ordinal)?;
     let source = match side {
         Side::Question => template.question_format.as_str(),
@@ -164,7 +187,6 @@ fn template_output(
     } else {
         source.to_owned()
     };
-    let source = resolve_typing(&source, side == Side::Answer);
     let fields = FieldValues::new(&model.fields, &note.fields);
     let front = if side == Side::Question {
         let question = if model.is_image_occlusion() {
@@ -172,7 +194,7 @@ fn template_output(
         } else {
             template.question_format.clone()
         };
-        render_template(&resolve_typing(&question, false), fields, "")
+        render_template(&question, fields, "").0
     } else {
         String::new()
     };
@@ -190,6 +212,7 @@ mod tests {
         content::{CardBlock, MathKind, Side},
         fixtures::{card, model, note},
         math,
+        typing::Typing,
     };
 
     #[test]
@@ -224,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn a_typing_card_asks_without_the_typed_field_and_answers_with_it() {
+    fn a_typing_card_asks_for_the_field_and_answers_with_it() {
         let typing = model(
             &["Front", "Back"],
             "{{Front}}\n\n{{type:Back}}",
@@ -238,12 +261,49 @@ mod tests {
             "the question must not give the answer away: {}",
             question.text
         );
+        assert_eq!(
+            question.typing,
+            Some(Typing {
+                combining: true,
+                expected: String::from("Paris"),
+            }),
+            "the question asks for the typed field"
+        );
         let answer = build(&typing, &note, 0, Side::Answer);
         assert!(
-            answer.text.contains("Paris"),
-            "the answer shows what the typing card asks for: {}",
+            !answer.text.contains("Paris"),
+            "the comparison is drawn, not the field: {}",
             answer.text
         );
+        assert!(
+            answer.typing.is_some(),
+            "the answer side compares what was typed"
+        );
+    }
+
+    #[test]
+    fn an_empty_typed_field_asks_nothing() {
+        let typing = model(
+            &["Front", "Back"],
+            "{{Front}}\n\n{{type:Back}}",
+            "{{Front}}\n\n{{type:Back}}",
+            false,
+        );
+        let note = note(&["Capital of France", ""]);
+        for side in [Side::Question, Side::Answer] {
+            assert_eq!(build(&typing, &note, 0, side).typing, None, "{side:?}");
+        }
+    }
+
+    #[test]
+    fn a_card_without_the_filter_asks_nothing() {
+        let basic =
+            model(&["Front", "Back"], "{{Front}}", "{{Front}}{{Back}}", false);
+        let note = note(&["Capital of France", "Paris"]);
+        for side in [Side::Question, Side::Answer] {
+            let rendered = build(&basic, &note, 0, side);
+            assert_eq!(rendered.typing, None, "{side:?} has no answer box");
+        }
     }
 
     #[test]

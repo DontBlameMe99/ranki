@@ -287,6 +287,44 @@ fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
     })
 }
 
+/// A collection holding one type-in-the-answer card.
+fn typing_seed() -> Result<Fixture, String> {
+    let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let path = dir.path().join("collection.anki2");
+    let mut store = ranki_storage::Collection::create(&path)
+        .map_err(|error| error.to_string())?;
+    let model = store
+        .ensure_model(StockModelKind::BasicTyping)
+        .map_err(|error| error.to_string())?;
+    let deck = store
+        .create_deck("Seeded")
+        .map_err(|error| error.to_string())?;
+    let cards = store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: deck.id,
+            fields: vec!["Capital of France?".to_owned(), "Paris".to_owned()],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+    let mut options = Options::default();
+    options.paths.collection = path;
+    let state = State::launch(Launch {
+        store: Box::new(store),
+        options,
+        save_settings: no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+    });
+    let rt = runtime(state);
+    Ok(Fixture {
+        dir,
+        rt,
+        deck: deck.id,
+        cards,
+    })
+}
+
 fn runtime(state: State) -> Rt {
     runtime_at(state, (1280.0, 800.0))
 }

@@ -7,7 +7,7 @@ use crate::{
     card_view::{self, Side},
 };
 
-use super::{Phase, progress::now_secs, store::timing};
+use super::{Phase, progress::now_secs, store::timing, typing};
 
 pub(super) struct LoadedCard {
     note: Note,
@@ -98,6 +98,7 @@ pub(super) fn apply_loaded(
     state.review.note = Some(loaded.note);
     state.review.question = Some(loaded.question);
     state.review.answer = Some(loaded.answer);
+    typing::reset(state);
     state.review.last_tick = Some(state.clock);
     refresh_previews(state);
     play_question(state);

@@ -23,6 +23,7 @@ mod occlusion;
 mod render;
 mod runs;
 mod template;
+mod typing;
 mod view;
 
 #[cfg(test)]
@@ -33,4 +34,4 @@ pub use media::{MediaKind, media_column, media_refs, play_sounds};
 pub use metrics::{MIN_STAGE_TEXT_SIZE, stage_text_sizes};
 pub use occlusion::occlusion_media;
 pub use render::{Cache, Rendered, build, render};
-pub use view::{body_parts, field_view, view};
+pub use view::{body_parts, field_view, typing_box, typing_comparison, view};

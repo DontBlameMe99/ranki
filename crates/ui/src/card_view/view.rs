@@ -16,6 +16,7 @@ use crate::card_view::{
     occlusion::occlusion_media,
     render::Rendered,
     runs::{prepare_blocks, split_lines},
+    typing::{self, Token, Typing},
 };
 use crate::{
     app::State as AppState,
@@ -136,6 +137,97 @@ pub fn body_parts(
         }
     }
     parts
+}
+
+/// The box Anki draws where a `{{type:Field}}` filter was, holding `content`.
+///
+/// The reviewer fills it with a text field; the add-card preview shows an
+/// empty one so authors see the card's shape.
+#[must_use]
+pub fn typing_box(state: &AppState, width: f32, content: El) -> El {
+    let colors = state.colors();
+    col()
+        .key("typeans-box")
+        .w(width)
+        .h(56.0)
+        .fill(colors.mantle)
+        .radius(crate::theme::CONTROL_RADIUS)
+        .border_sides([1.0, 1.0, 3.0, 1.0], colors.surface1)
+        .border_layout()
+        .focus_within_ring(2.0, 2.0, colors.mauve)
+        .center_y()
+        .child(content)
+}
+
+/// Anki's comparison of a typed answer with the expected one: what was typed,
+/// then the expected answer, each character marked as matched or not.
+#[must_use]
+pub fn typing_comparison(
+    state: &AppState,
+    typing: &Typing,
+    typed: &str,
+    width: f32,
+) -> El {
+    let colors = state.colors();
+    let style = TextStyle::new(20.0, 400.0).mono();
+    let compared = typing::compare(typing, typed);
+    let mut block = col()
+        .key("typeans-comparison")
+        .w(width)
+        .items_center()
+        .gap(crate::theme::SPACE_INLINE);
+    if let Some(typed) = &compared.typed {
+        block = block
+            .child(tokens_line(typed, "typeans-typed", style, colors))
+            .child(
+                text("\u{2193}")
+                    .font(TextStyle::new(16.0, 400.0))
+                    .color(colors.overlay),
+            );
+    }
+    block.child(tokens_line(
+        &compared.expected,
+        "typeans-expected",
+        style,
+        colors,
+    ))
+}
+
+fn tokens_line(
+    tokens: &[Token],
+    key: &str,
+    style: TextStyle,
+    colors: Palette,
+) -> El {
+    let mut content = String::new();
+    let mut ranges = Vec::new();
+    for token in tokens {
+        let start = content.len();
+        content.push_str(&token.text);
+        let end = content.len();
+        if start == end {
+            continue;
+        }
+        ranges.push(
+            Span::new(start, end).color(typing_color(token.kind, colors)),
+        );
+    }
+    rich(content, ranges)
+        .key(key)
+        .font(style)
+        .color(colors.text)
+        .wrap_anywhere()
+        .w_full()
+        .align(rune::Align::Center)
+}
+
+fn typing_color(kind: typing::TokenKind, colors: Palette) -> Color {
+    match kind {
+        typing::TokenKind::Plain => colors.text,
+        typing::TokenKind::Good => colors.green,
+        typing::TokenKind::Bad => colors.red,
+        typing::TokenKind::Missed => colors.overlay,
+    }
 }
 
 fn text_lines(card: &Rendered) -> Vec<Vec<TextRun>> {

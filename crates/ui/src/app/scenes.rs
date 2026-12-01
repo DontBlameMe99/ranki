@@ -1,11 +1,18 @@
 //! Scenes the headless tooling renders, and the fixtures they seed.
 
 use ranki_core::CardMemory;
-use ranki_model::{Deck, DeckStats};
+use ranki_model::{
+    Card, CardQueue, CardType, Deck, DeckStats, Note, StockModelKind,
+};
+use rune::TextEdit;
 
 use super::{Confirmation, PendingScene, State, ToastKind, View};
 use crate::{
-    add_card, browse, deck_options, decks, filtered_deck, study_ahead, sync,
+    add_card, browse,
+    card_view::{self, Side},
+    deck_options, decks, filtered_deck,
+    review::Phase,
+    study_ahead, sync,
 };
 
 type Scene = (&'static str, fn(&mut State));
@@ -16,6 +23,8 @@ pub const SCENES: &[Scene] = &[
     ("browse", scene_browse),
     ("question", scene_question),
     ("answer", scene_answer),
+    ("typing", scene_typing),
+    ("typing-answer", scene_typing_answer),
     ("add", scene_add),
     ("add-occlusion", scene_add_occlusion),
     ("add-long", scene_add_long),
@@ -89,6 +98,74 @@ const fn scene_answer(state: &mut State) {
     state.view = View::Review;
     state.review.scope_all = true;
     state.pending_scene = Some(PendingScene::Review { reveal: true });
+}
+
+/// A type-in-the-answer card on the stage, half answered.
+fn scene_typing(state: &mut State) {
+    scene_typing_card(state, false);
+}
+
+/// The same card revealed, with the typed answer compared to the expected one.
+fn scene_typing_answer(state: &mut State) {
+    scene_typing_card(state, true);
+}
+
+/// Seeds a typing card on the stage without leaning on the collection, so the
+/// headless render shows the answer box whatever the fixture holds.
+fn scene_typing_card(state: &mut State, reveal: bool) {
+    let model = StockModelKind::BasicTyping.definition();
+    let note = Note {
+        id: 1,
+        guid: String::new(),
+        model_id: model.id,
+        modified: 0,
+        usn: 0,
+        tags: Vec::new(),
+        fields: vec![String::from("Capital of France?"), String::from("Paris")],
+        sort_field: String::from("Capital of France?"),
+        checksum: 0,
+        flags: 0,
+        data: String::new(),
+    };
+    let card = Card {
+        id: 1,
+        note_id: 1,
+        deck_id: 1,
+        ordinal: 0,
+        modified: 0,
+        usn: 0,
+        card_type: CardType::New,
+        queue: CardQueue::New,
+        due: 0,
+        interval: 0,
+        factor: 0,
+        reps: 0,
+        lapses: 0,
+        left: 0,
+        original_due: 0,
+        original_deck_id: 0,
+        flags: 0,
+        data: String::new(),
+    };
+    state.view = View::Review;
+    state.review.scope_all = true;
+    select_first_deck(state);
+    state.review.question =
+        Some(card_view::build(&model, &note, 0, Side::Question));
+    state.review.answer =
+        Some(card_view::build(&model, &note, 0, Side::Answer));
+    state.review.note = Some(note);
+    state.review.current = Some(card);
+    state.review.typed = TextEdit::new("Pariss");
+    state.review.typed.focused = !reveal;
+    state.review.session_weight = 2;
+    let _ = state.review.weights.insert(1, 2);
+    state.review.previews = [-60, -600, 1, 4];
+    state.review.phase = if reveal {
+        Phase::Answer
+    } else {
+        Phase::Question
+    };
 }
 
 fn scene_add(state: &mut State) {
