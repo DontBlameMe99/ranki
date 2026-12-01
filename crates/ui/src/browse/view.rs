@@ -40,6 +40,9 @@ use super::{
     table::{card_row, empty_state, group_row, header_row},
 };
 
+/// How far a control that cannot act right now fades.
+const DISABLED_ALPHA: f32 = 0.45;
+
 fn content_width(state: &AppState, pad_x: f32) -> f32 {
     let nav_width = theme::nav_width(
         state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH),
@@ -349,7 +352,9 @@ impl super::State {
     ) {
         self.card_menu(layer, kit);
         match &self.prompt {
-            Some(Prompt::Deck { ids }) => deck_prompt(state, ids, layer, kit),
+            Some(Prompt::Deck { ids, choice, open }) => {
+                deck_prompt(state, ids, *choice, *open, layer, kit);
+            }
             Some(Prompt::Tags { remove, .. }) => {
                 tag_prompt(state, &self.tag_input, *remove, layer, kit);
             }
@@ -387,46 +392,123 @@ impl super::State {
     }
 }
 
+/// Shuts the deck dropdown, after a choice or a press outside it.
+const fn close_deck_dropdown(state: &mut AppState) {
+    if let Some(Prompt::Deck { open, .. }) = &mut state.browse.prompt {
+        *open = false;
+    }
+}
+
+/// Opens or shuts the deck dropdown, as its trigger's press does.
+const fn toggle_deck_dropdown(state: &mut AppState) {
+    if let Some(Prompt::Deck { open, .. }) = &mut state.browse.prompt {
+        *open = !*open;
+    }
+}
+
 /// The deck picker the move action opens.
 #[expect(
     clippy::too_many_arguments,
-    reason = "an overlay needs its state, cards, layer, and kit"
+    reason = "an overlay needs its state, cards, choice, open state, layer,
+              and kit"
 )]
 fn deck_prompt(
     state: &AppState,
     ids: &[Id],
+    choice: Option<Id>,
+    open: bool,
     layer: &mut Vec<El>,
     kit: &kit::Kit,
 ) {
     let colors = state.colors();
     let style = Style::new(colors, state.theme());
-    let mut list = col()
-        .key("browse-deck-choices")
+    let width = prompt_width(state);
+    let names = state
+        .decks
+        .iter()
+        .map(|deck| deck.name.as_str())
+        .collect::<Vec<_>>();
+    let current = choice
+        .and_then(|id| state.decks.iter().find(|deck| deck.id == id))
+        .map(|deck| deck.name.as_str());
+    // The listbox opens as wide as the field it hangs under.
+    let select = kit::Select::new("browse-deck-select", &names)
+        .label("Deck")
+        .appearance(kit::SelectAppearance::Field)
+        .fill()
+        .current(current)
+        .placeholder("Choose a deck")
+        .open(open)
+        .menu_width(width - 2.0 * theme::SPACE_SECTION)
+        .on_toggle(toggle_deck_dropdown)
+        .on_close(close_deck_dropdown)
+        .on_choose(|state: &mut AppState, name: &str, _tx: &mut Tx| {
+            let chosen = state
+                .decks
+                .iter()
+                .find(|deck| deck.name == name)
+                .map(|deck| deck.id);
+            if let Some(Prompt::Deck { choice, .. }) = &mut state.browse.prompt
+            {
+                *choice = chosen;
+            }
+            close_deck_dropdown(state);
+        });
+    let field = kit::Field::new()
+        .label("Deck")
+        .control(select.build(kit, layer))
+        .build(kit);
+    let body = col()
         .w_full()
-        .gap(theme::SPACE_GROUP)
-        .max_h(320.0)
-        .scroll(ScrollSpec::default());
-    for deck in &state.decks {
-        let deck_id = deck.id;
-        let moved = ids.to_vec();
-        list = list.child(
-            components::button(style, ButtonTone::Neutral, deck.name.clone())
-                .key(format!("browse-deck-choice-{deck_id}"))
-                .w_full()
-                .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-                    state.browse.prompt = None;
-                    move_cards(state, &moved, deck_id);
-                }),
-        );
-    }
+        .px(theme::SPACE_SECTION)
+        .pb(theme::SPACE_SECTION)
+        .gap(theme::SPACE_BLOCK)
+        .child(field)
+        .child(deck_actions(style, ids.to_vec(), choice));
     Dialog::new("browse-deck-prompt", "Move to deck")
         .description("Choose the deck the selected cards move to.")
-        .width(prompt_width(state))
+        .width(width)
         .fit()
         .open(true)
         .on_close(|app: &mut AppState| app.browse.prompt = None)
-        .child(list)
+        .child(body)
         .build(kit, layer);
+}
+
+/// The prompt's footer: Cancel, and Move once a deck is chosen.
+fn deck_actions(style: Style, ids: Vec<Id>, choice: Option<Id>) -> El {
+    let cancel = components::dialog_button(
+        style,
+        ButtonTone::Neutral,
+        "browse-deck-cancel",
+        "Cancel",
+        Some("Esc"),
+    )
+    .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+        state.browse.prompt = None;
+    });
+    let button = components::dialog_button(
+        style,
+        ButtonTone::Primary,
+        "browse-deck-move",
+        "Move",
+        None,
+    );
+    let confirm = match choice {
+        Some(deck_id) => {
+            button.on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
+                state.browse.prompt = None;
+                move_cards(state, &ids, deck_id);
+            })
+        }
+        None => button.disabled(true).dim(DISABLED_ALPHA),
+    };
+    row()
+        .w_full()
+        .gap(theme::SPACE_GROUP)
+        .justify_end()
+        .child(cancel)
+        .child(confirm)
 }
 
 /// The tag prompt the add and remove tag actions open.
@@ -595,7 +677,11 @@ fn deck_item(ids: Vec<Id>) -> kit::MenuItem {
         .icon(&DECK_BOOK)
         .on_select_tx(move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.menu = None;
-            state.browse.prompt = Some(Prompt::Deck { ids: ids.clone() });
+            state.browse.prompt = Some(Prompt::Deck {
+                ids: ids.clone(),
+                choice: None,
+                open: false,
+            });
         })
 }
 
