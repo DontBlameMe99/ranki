@@ -1021,7 +1021,7 @@ fn ctrl_shift_c_inserts_a_cloze_marker_into_the_focused_field()
 }
 
 #[test]
-fn occlusion_modes_show_the_mockup_captions_and_switch() -> Result<(), String> {
+fn occlusion_modes_show_their_titles_and_switch() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
     f.rt.frame(STEP);
@@ -1033,29 +1033,30 @@ fn occlusion_modes_show_the_mockup_captions_and_switch() -> Result<(), String> {
             .into_iter()
             .filter_map(|element| element.text)
             .collect();
+    for title in ["Hide all, guess one", "Hide one, guess one"] {
+        assert!(
+            texts.iter().any(|text| text == title),
+            "missing mode title {title}"
+        );
+    }
     for caption in [
-        "Hide all, guess one",
         "Every mask shows; one is revealed per card",
-        "Hide one, guess one",
         "Only the mask being tested is shown",
     ] {
         assert!(
-            texts.iter().any(|text| text == caption),
-            "missing mode caption {caption}"
+            !texts.iter().any(|text| text == caption),
+            "a mode caption still renders: {caption}"
         );
     }
 
     let before = mode_style(&f.rt, "Hide one, guess one")?;
-    let target =
-        f.rt.elements()
-            .into_iter()
-            .find(|element| {
-                element.text.as_deref()
-                    == Some("Only the mask being tested is shown")
-                    || element.text.as_deref() == Some("Hide one, guess one")
-            })
-            .map(|element| element.rect)
-            .ok_or("no second mode button")?;
+    let target = f
+        .rt
+        .elements()
+        .into_iter()
+        .find(|element| element.text.as_deref() == Some("Hide one, guess one"))
+        .map(|element| element.rect)
+        .ok_or("no second mode button")?;
     click_center(&mut f.rt, target);
     f.rt.frame(STEP);
     let after = mode_style(&f.rt, "Hide one, guess one")?;
