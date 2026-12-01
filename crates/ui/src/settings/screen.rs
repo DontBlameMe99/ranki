@@ -245,12 +245,12 @@ mod tests {
         );
 
         let cards = [
-            ("settings-appearance", 102.0, 323.0),
-            ("settings-study", 449.0, 486.0),
-            ("settings-answer-keys", 959.0, 298.0),
-            ("settings-easy-days", 1281.0, 373.0),
-            ("settings-backup", 1678.0, 389.0),
-            ("settings-sync", 2091.0, 232.0),
+            ("settings-appearance", 102.0, 317.0),
+            ("settings-study", 443.0, 479.0),
+            ("settings-answer-keys", 946.0, 298.0),
+            ("settings-easy-days", 1268.0, 373.0),
+            ("settings-backup", 1665.0, 384.0),
+            ("settings-sync", 2073.0, 232.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
@@ -304,27 +304,19 @@ mod tests {
             "appearance-motion",
             "appearance-math-syntax",
             "study-action",
-            "study-threshold",
-            "study-rollover",
-            "backup-keep",
         ] {
             let control = by_key(&rt, key);
-            near(control.rect[3], 52.0, key);
-            let prefix = format!("{}/", control.path);
-            let shell = rt
-                .elements()
-                .into_iter()
-                .find(|element| {
-                    element.path.starts_with(&prefix)
-                        && (element.radius - 12.0).abs() <= 0.1
-                })
-                .unwrap_or_else(|| panic!("missing shell for {key}"));
-            assert_eq!(shell.fill.hex(), "#181825ff", "{key} fill");
-            assert_eq!(
-                shell.border_color.unwrap().hex(),
-                "#313244ff",
-                "{key} border"
-            );
+            near(control.rect[3], 50.0, key);
+            near(control.radius, 12.0, key);
+            assert_eq!(control.fill.hex(), "#181825ff", "{key} fill");
+        }
+
+        for key in ["study-threshold", "study-rollover", "backup-keep"] {
+            let field = by_key(&rt, key);
+            near(field.rect[2], 170.0, key);
+            near(field.rect[3], 44.0, key);
+            near(field.radius, 6.0, key);
+            assert_eq!(field.fill.hex(), "#1e1e2eff", "{key} fill");
         }
 
         for key in [
@@ -336,7 +328,14 @@ mod tests {
             let toggle = by_key(&rt, key);
             near(toggle.rect[2], 52.0, key);
             near(toggle.rect[3], 32.0, key);
-            near(toggle.radius, 16.0, key);
+            let prefix = format!("{}/", toggle.path);
+            assert!(
+                rt.elements().into_iter().any(|element| {
+                    element.path.starts_with(&prefix)
+                        && (element.radius - 16.0).abs() <= 0.1
+                }),
+                "missing track for {key}"
+            );
         }
 
         for slot in 0..4 {
@@ -355,7 +354,7 @@ mod tests {
         let appearance = by_key(&rt, "settings-appearance");
         near(appearance.rect[0], 16.0, "phone card x");
         near(appearance.rect[2], 358.0, "phone card width");
-        near(appearance.rect[3], 490.0, "phone appearance height");
+        near(appearance.rect[3], 484.0, "phone appearance height");
 
         let first = by_key(&rt, "study-answer-0");
         let second = by_key(&rt, "study-answer-1");
@@ -366,7 +365,7 @@ mod tests {
 
         let theme = by_key(&rt, "appearance-theme");
         near(theme.rect[0], 45.0, "phone theme x");
-        near(theme.rect[3], 52.0, "phone theme height");
+        near(theme.rect[3], 50.0, "phone theme height");
         let sunday = by_key(&rt, "study-easy-6");
         assert!(
             sunday.rect[0] + sunday.rect[2] <= 390.0,

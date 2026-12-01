@@ -2,7 +2,7 @@
 //! scrolling.
 
 use super::{
-    Fixture, Rt, STEP, by_key, click_key, create_collection,
+    Fixture, Rt, STEP, by_key, click_key, click_label, create_collection,
     expand_browse_decks, no_save, press, runtime_at, seed, start_review,
 };
 use crate::{
@@ -301,10 +301,9 @@ fn animations_off_leaves_no_frame_to_animate() -> Result<(), String> {
     press(&mut f.rt, Key::Text("4".into()), Mods::default());
     assert_eq!(moving_frames(&mut f.rt), 0, "a grade lands at once");
 
-    // A picked setting segment changes its fill.
     press(&mut f.rt, Key::Text(",".into()), Mods::default());
-    click_key(&mut f.rt, "appearance-motion-On")?;
-    click_key(&mut f.rt, "appearance-motion-Off")?;
+    click_label(&mut f.rt, "Typst")?;
+    click_label(&mut f.rt, "LaTeX")?;
     assert_eq!(
         moving_frames(&mut f.rt),
         0,

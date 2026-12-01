@@ -1,8 +1,8 @@
 //! Settings screen: the navigation shell and saved preferences.
 
 use super::{
-    EPS, STEP, by_key, click_label, create_collection, no_save, runtime_at,
-    seed,
+    EPS, STEP, by_key, click_key, click_label, create_collection, no_save,
+    press, runtime_at, seed,
 };
 use crate::{
     SettingsSaver, ThemeChoice, add_card,
@@ -10,6 +10,7 @@ use crate::{
 };
 use ranki_model::Settings;
 use ranki_model::config::apply_ui_settings;
+use rune::{Key, Mods};
 use std::sync::{Arc, Mutex};
 
 #[test]
@@ -160,4 +161,173 @@ fn every_window_change_is_saved_once_and_restored() -> Result<(), String> {
     assert_eq!(restored.add.draft().model_index, 1);
     drop(dir);
     Ok(())
+}
+
+#[test]
+fn keyboard_focus_walks_the_settings_controls_in_order() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
+    f.rt.frame(STEP);
+
+    // The two "System" stops are the theme and animation groups, each at its
+    // selected segment.
+    let walk = [
+        ("radio", "System"),
+        ("radio", "System"),
+        ("radio", "LaTeX"),
+        ("switch", "Mark leeches"),
+        ("spinbutton", "Leech threshold"),
+        ("radio", "Tag only"),
+        ("spinbutton", "Next day starts at"),
+    ];
+    for (role, label) in walk {
+        press(&mut f.rt, Key::Tab, Mods::default());
+        let focused =
+            f.rt.elements()
+                .into_iter()
+                .find(|element| element.focused && !element.exiting)
+                .ok_or_else(|| {
+                    format!("Tab left nothing focused, expected {label}")
+                })?;
+        assert_eq!(focused.role, role, "{label} role");
+        assert_eq!(focused.label.as_deref(), Some(label), "{label} label");
+        assert!(focused.focus_visible, "{label} shows a focus ring");
+    }
+    Ok(())
+}
+
+#[test]
+fn keyboard_picks_and_steps_persist_the_setting() -> Result<(), String> {
+    let saved_settings: Arc<Mutex<Vec<Settings>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let saver: SettingsSaver = Arc::new({
+        let sink = Arc::clone(&saved_settings);
+        move |settings| {
+            sink.lock()
+                .map_err(|error| error.to_string())?
+                .push(settings.clone());
+            Ok(())
+        }
+    });
+    let mut f = seed(0, saver)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
+    f.rt.frame(STEP);
+
+    // Arrow keys walk the focused segment group.
+    press(&mut f.rt, Key::Tab, Mods::default());
+    press(&mut f.rt, Key::Left, Mods::default());
+    assert_eq!(f.rt.state.options.theme, ThemeChoice::Dark);
+    let values = saved_settings.lock().map_err(|error| error.to_string())?;
+    assert_eq!(
+        values.last().map(|settings| settings.theme),
+        Some(ThemeChoice::Dark),
+        "the keyboard pick is saved"
+    );
+    drop(values);
+
+    // Tab past the animation and math groups and the leech switch.
+    for _ in 0..4 {
+        press(&mut f.rt, Key::Tab, Mods::default());
+    }
+    let focused =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.focused && !element.exiting)
+            .ok_or("no focused control")?;
+    assert_eq!(focused.label.as_deref(), Some("Leech threshold"));
+
+    press(&mut f.rt, Key::Up, Mods::default());
+    assert_eq!(f.rt.state.settings.leech_threshold, 9);
+    assert_eq!(stored_threshold(&f)?, 9, "Up writes the preset");
+    for _ in 0..2 {
+        press(&mut f.rt, Key::Down, Mods::default());
+    }
+    assert_eq!(f.rt.state.settings.leech_threshold, 7);
+    assert_eq!(stored_threshold(&f)?, 7, "Down writes the preset");
+    assert_eq!(f.rt.state.settings.threshold.text(), "7");
+
+    // A typed value waits for Enter or blur instead of rewriting the presets on
+    // every keystroke.
+    press(&mut f.rt, Key::Text("5".into()), Mods::default());
+    assert_eq!(stored_threshold(&f)?, 7, "typing writes nothing yet");
+    press(&mut f.rt, Key::Enter, Mods::default());
+    let typed = f.rt.state.settings.threshold.as_i64().unwrap_or_default();
+    assert_eq!(
+        stored_threshold(&f)?,
+        u32::try_from(typed).unwrap_or_default(),
+        "Enter writes the typed value"
+    );
+    Ok(())
+}
+
+#[test]
+fn settings_controls_show_the_hand() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
+    f.rt.frame(STEP);
+    for key in ["appearance-theme", "study-action", "study-leech"] {
+        // A quarter in, clear of the groove's gap between segments.
+        let rect = by_key(&f.rt, key).rect;
+        let (x, y) = (rect[0] + rect[2] * 0.25, rect[1] + rect[3] * 0.5);
+        f.rt.pointer_move(x, y);
+        f.rt.frame(0.0);
+        assert_eq!(f.rt.cursor(), rune::Cursor::Pointer, "{key}");
+    }
+    Ok(())
+}
+
+fn stored_threshold(f: &super::Fixture) -> Result<u32, String> {
+    f.rt.state
+        .store
+        .deck_presets()
+        .map_err(|error| error.to_string())?
+        .first()
+        .map(|preset| preset.leech_threshold)
+        .ok_or_else(|| String::from("no preset"))
+}
+
+#[test]
+fn switch_thumb_lands_at_once_when_animations_are_off() -> Result<(), String> {
+    let track = |reduce: bool| -> Result<Vec<f32>, String> {
+        let mut f = seed(0, no_save())?;
+        f.rt.update(|state, _| state.options.reduce_motion = Some(reduce));
+        f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
+        f.rt.frame(STEP);
+        let before = f.rt.state.options.study.leech_enabled;
+        click_key(&mut f.rt, "study-leech")?;
+        assert_ne!(
+            f.rt.state.options.study.leech_enabled, before,
+            "the switch toggles"
+        );
+        let mut xs = Vec::new();
+        for _ in 0..8 {
+            xs.push(thumb_x(&f.rt)?);
+            f.rt.frame(1.0 / 60.0);
+        }
+        Ok(xs)
+    };
+    let still = track(true)?;
+    assert!(
+        still
+            .windows(2)
+            .all(|pair| (pair[0] - pair[1]).abs() <= EPS),
+        "the thumb lands at once with animations off: {still:?}"
+    );
+    let sliding = track(false)?;
+    assert!(
+        sliding
+            .windows(2)
+            .any(|pair| (pair[0] - pair[1]).abs() > EPS),
+        "the thumb slides across frames with animations on: {sliding:?}"
+    );
+    Ok(())
+}
+
+/// The left edge of the switch's thumb under the study card.
+fn thumb_x(rt: &super::Rt) -> Result<f32, String> {
+    rt.elements()
+        .into_iter()
+        .find(|element| element.path.ends_with("study-leech/control/thumb"))
+        .map(|element| element.rect[0])
+        .ok_or_else(|| String::from("no switch thumb"))
 }

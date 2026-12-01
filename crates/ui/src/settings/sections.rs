@@ -3,21 +3,23 @@
 use ranki_model::LeechAction;
 use rune::tok::TextStyle;
 use rune::{Align, Color, Cursor, El, Tx, col, edit_access, el, row, text};
+use rune_kit as kit;
 
 use crate::{
     ThemeChoice,
     app::{self, State as AppState, UiAction},
     components, icons,
-    theme::{CONTROL_RADIUS, Palette, parse_hex_color, text_style},
+    theme::{
+        BUTTON_HEIGHT, CONTROL_RADIUS, Palette, parse_hex_color, text_style,
+    },
 };
 
 use super::study::{
-    self, DAYS, SHORTCUTS, Shortcut, easy_day_choice, set_leech_action,
-    set_leech_enabled, set_leech_threshold, set_rollover, set_shortcut,
+    self, DAYS, MAX_LEECH_THRESHOLD, SHORTCUTS, Shortcut, easy_day_choice,
+    set_leech_action, set_leech_enabled, set_leech_threshold, set_rollover,
+    set_shortcut,
 };
-use super::widgets::{
-    card, note, segmented, setting_row, stepper, subsection, switch,
-};
+use super::widgets::{STEPPER_WIDTH, card, note, setting_row, subsection};
 
 /// The appearance card.
 #[expect(
@@ -29,6 +31,7 @@ pub(super) fn appearance_card(
     colors: Palette,
     compact: bool,
 ) -> El {
+    let kit = state.kit();
     let theme_index = match state.options.theme {
         ThemeChoice::Light => 0,
         ThemeChoice::Dark => 1,
@@ -54,62 +57,68 @@ pub(super) fn appearance_card(
                 compact,
                 "Theme",
                 None,
-                segmented(
-                    "appearance-theme",
-                    "Theme",
+                kit::SegmentedControl::new(
                     &["Light", "Dark", "System"],
                     Some(theme_index),
-                    |s: &mut AppState, index, tx| {
-                        let choice = match index {
-                            0 => ThemeChoice::Light,
-                            1 => ThemeChoice::Dark,
-                            _ => ThemeChoice::System,
-                        };
-                        app::dispatch(s, UiAction::SetTheme(choice), tx);
-                    },
-                    colors,
-                ),
+                )
+                .label("Theme")
+                .fit()
+                .on_pick(|s: &mut AppState, index, tx| {
+                    let choice = match index {
+                        0 => ThemeChoice::Light,
+                        1 => ThemeChoice::Dark,
+                        _ => ThemeChoice::System,
+                    };
+                    app::dispatch(s, UiAction::SetTheme(choice), tx);
+                })
+                .build(&kit)
+                .cursor(Cursor::Pointer)
+                .key("appearance-theme"),
                 colors,
             ),
             setting_row(
                 compact,
                 "Animations",
                 Some("Off turns off all motion."),
-                segmented(
-                    "appearance-motion",
-                    "Animations",
+                kit::SegmentedControl::new(
                     &["Off", "On", "System"],
                     Some(motion_index),
-                    |s: &mut AppState, index, tx| {
-                        let choice = match index {
-                            0 => Some(true),
-                            1 => Some(false),
-                            _ => None,
-                        };
-                        app::dispatch(s, UiAction::SetReduceMotion(choice), tx);
-                    },
-                    colors,
-                ),
+                )
+                .label("Animations")
+                .fit()
+                .on_pick(|s: &mut AppState, index, tx| {
+                    let choice = match index {
+                        0 => Some(true),
+                        1 => Some(false),
+                        _ => None,
+                    };
+                    app::dispatch(s, UiAction::SetReduceMotion(choice), tx);
+                })
+                .build(&kit)
+                .cursor(Cursor::Pointer)
+                .key("appearance-motion"),
                 colors,
             ),
             setting_row(
                 compact,
                 "Math syntax",
                 Some("How math is written in note fields."),
-                segmented(
-                    "appearance-math-syntax",
-                    "Math syntax",
+                kit::SegmentedControl::new(
                     &["LaTeX", "Typst"],
                     Some(math_index),
-                    |s: &mut AppState, index, tx| {
-                        let choice = match index {
-                            0 => ranki_model::MathSyntax::Latex,
-                            _ => ranki_model::MathSyntax::Typst,
-                        };
-                        app::dispatch(s, UiAction::SetMathSyntax(choice), tx);
-                    },
-                    colors,
-                ),
+                )
+                .label("Math syntax")
+                .fit()
+                .on_pick(|s: &mut AppState, index, tx| {
+                    let choice = match index {
+                        0 => ranki_model::MathSyntax::Latex,
+                        _ => ranki_model::MathSyntax::Typst,
+                    };
+                    app::dispatch(s, UiAction::SetMathSyntax(choice), tx);
+                })
+                .build(&kit)
+                .cursor(Cursor::Pointer)
+                .key("appearance-math-syntax"),
                 colors,
             ),
         ],
@@ -125,58 +134,87 @@ pub(super) fn study_card(
     colors: Palette,
     compact: bool,
 ) -> El {
+    let kit = state.kit();
     let leech_enabled = state.options.study.leech_enabled;
-    let leech_control = switch(
-        "study-leech",
-        "Mark leeches",
-        leech_enabled,
-        move |s, _tx| set_leech_enabled(s, !leech_enabled),
-        colors,
-    );
+    let leech_control = kit::Switch::new(leech_enabled)
+        .label("Mark leeches")
+        .hide_label()
+        .on_toggle(move |s: &mut AppState| set_leech_enabled(s, !leech_enabled))
+        .build(&kit)
+        .cursor(Cursor::Pointer)
+        .key("study-leech");
 
-    let threshold = state.settings.leech_threshold;
-    let threshold_control = stepper(
-        "study-threshold",
-        threshold.to_string(),
-        "times",
-        "Decrease leech threshold",
-        "Increase leech threshold",
-        move |s| set_leech_threshold(s, threshold.saturating_sub(1)),
-        move |s| set_leech_threshold(s, threshold.saturating_add(1)),
-        colors,
-    );
+    let threshold_control = kit::NumberField::new(&state.settings.threshold)
+        .label("Leech threshold")
+        .range(1.0..=f64::from(MAX_LEECH_THRESHOLD))
+        .integer()
+        .stepper(true)
+        .suffix("times")
+        .height(BUTTON_HEIGHT)
+        .width(Some(STEPPER_WIDTH))
+        .on_edit(|s: &mut AppState| &mut s.settings.threshold)
+        .on_commit(|s: &mut AppState, _| {
+            if let Some(next) = s
+                .settings
+                .threshold
+                .as_i64()
+                .and_then(|count| u32::try_from(count).ok())
+            {
+                set_leech_threshold(s, next);
+            }
+            let stored = s.settings.leech_threshold;
+            s.settings.threshold.set_value(Some(f64::from(stored)));
+        })
+        .build(&kit)
+        .cursor(Cursor::Pointer)
+        .key("study-threshold");
 
     let configured_action = state.settings.leech_action;
-    let action_control = segmented(
-        "study-action",
-        "Leech action",
+    let action_control = kit::SegmentedControl::new(
         &["Tag only", "Suspend"],
         Some(match configured_action {
             LeechAction::TagOnly => 0,
             LeechAction::Suspend => 1,
         }),
-        |s: &mut AppState, index, _tx| {
-            let action = if index == 0 {
-                LeechAction::TagOnly
-            } else {
-                LeechAction::Suspend
-            };
-            set_leech_action(s, action);
-        },
-        colors,
-    );
+    )
+    .label("Leech action")
+    .fit()
+    .on_pick(|s: &mut AppState, index, _tx| {
+        let action = if index == 0 {
+            LeechAction::TagOnly
+        } else {
+            LeechAction::Suspend
+        };
+        set_leech_action(s, action);
+    })
+    .build(&kit)
+    .cursor(Cursor::Pointer)
+    .key("study-action");
 
-    let rollover = state.settings.rollover;
-    let rollover_control = stepper(
-        "study-rollover",
-        rollover.to_string(),
-        "h",
-        "Decrease hours",
-        "Increase hours",
-        move |s| set_rollover(s, rollover.saturating_sub(1)),
-        move |s| set_rollover(s, rollover.saturating_add(1)),
-        colors,
-    );
+    let rollover_control = kit::NumberField::new(&state.settings.rollover_hour)
+        .label("Next day starts at")
+        .range(0.0..=23.0)
+        .integer()
+        .stepper(true)
+        .suffix("h")
+        .height(BUTTON_HEIGHT)
+        .width(Some(STEPPER_WIDTH))
+        .on_edit(|s: &mut AppState| &mut s.settings.rollover_hour)
+        .on_commit(|s: &mut AppState, _| {
+            if let Some(next) = s
+                .settings
+                .rollover_hour
+                .as_i64()
+                .and_then(|hour| u8::try_from(hour).ok())
+            {
+                set_rollover(s, next);
+            }
+            let stored = s.settings.rollover;
+            s.settings.rollover_hour.set_value(Some(f64::from(stored)));
+        })
+        .build(&kit)
+        .cursor(Cursor::Pointer)
+        .key("study-rollover");
 
     card(
         colors,
@@ -366,6 +404,7 @@ pub(super) fn easy_days_card(
     colors: Palette,
     compact: bool,
 ) -> El {
+    let kit = state.kit();
     let stored = &state.settings.easy_days_percentages;
     let balancing = state.settings.load_balancer_enabled;
 
@@ -487,13 +526,15 @@ pub(super) fn easy_days_card(
                 compact,
                 "Load balancing",
                 Some("Spread reviews across the days near their interval."),
-                switch(
-                    "study-load-balancing",
-                    "Load balancing",
-                    balancing,
-                    move |s, _tx| study::set_load_balancing(s, !balancing),
-                    colors,
-                ),
+                kit::Switch::new(balancing)
+                    .label("Load balancing")
+                    .hide_label()
+                    .on_toggle(move |s: &mut AppState| {
+                        study::set_load_balancing(s, !balancing);
+                    })
+                    .build(&kit)
+                    .cursor(Cursor::Pointer)
+                    .key("study-load-balancing"),
                 colors,
             )),
             note(

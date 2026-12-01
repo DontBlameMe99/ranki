@@ -1,16 +1,18 @@
 //! Settings widgets: cards, rows, and the controls shared by settings views.
 
-use rune::{Anim, Color, Cursor, El, Icon, Tx, col, el, row};
+use rune::{Color, Cursor, El, Tx, col, row};
 
 use crate::{
-    components::{self, ButtonTone},
-    icons,
+    components::ButtonTone,
     theme::{
         BUTTON_HEIGHT, BUTTON_TEXT_SIZE, CONTROL_RADIUS, PANEL_RADIUS, Palette,
         SPACE_GROUP, SPACE_RELATED, SPACE_SECTION, Style, TEXT_CAPTION,
         TEXT_LABEL, TEXT_OVERLINE, text_style,
     },
 };
+
+/// Room for a number field's value, its unit, and its two step buttons.
+pub const STEPPER_WIDTH: f32 = 170.0;
 
 /// A card surface and its one point rim.
 #[expect(
@@ -102,181 +104,6 @@ pub fn note(text: &'static str, colors: Palette, top: f32) -> El {
         .wrap()
         .mt(top)
         .mb(SPACE_RELATED)
-}
-
-/// A custom radio group with one focusable segment per choice.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a group is its key, name, choices, state, handler, and palette"
-)]
-#[must_use]
-pub fn segmented<S: 'static>(
-    key: &'static str,
-    label: &'static str,
-    choices: &'static [&'static str],
-    selected: Option<usize>,
-    on_pick: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
-    colors: Palette,
-) -> El {
-    let mut shell = row()
-        .h(51.245)
-        .padding(3.0)
-        .gap(2.0)
-        .radius(CONTROL_RADIUS)
-        .items_center()
-        .fill(colors.mantle)
-        .border(1.0, colors.surface0)
-        .border_layout();
-    for (index, choice) in choices.iter().copied().enumerate() {
-        let picked = selected == Some(index);
-        let pick = on_pick.clone();
-        shell = shell.child(
-            row()
-                .key(format!("{key}-{choice}"))
-                .role("button")
-                .checked(picked)
-                .focusable(true)
-                .label(choice)
-                .h(BUTTON_HEIGHT)
-                .px(18.0)
-                .radius(9.0)
-                .items_center()
-                .justify_center()
-                .cursor(Cursor::Pointer)
-                .hover_group_pointer()
-                .hover_motion(Anim::INSTANT, Anim::INSTANT)
-                .fill(if picked {
-                    colors.mauve
-                } else {
-                    Color::TRANSPARENT
-                })
-                .focus_ring(2.0, 2.0, colors.mauve)
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                    pick(s, index, tx);
-                })
-                .child(
-                    rune::text(choice)
-                        .font(text_style(
-                            14.0,
-                            if picked { 600.0 } else { 500.0 },
-                        ))
-                        .color(if picked {
-                            colors.crust
-                        } else {
-                            colors.subtext
-                        })
-                        .group_color(if picked {
-                            colors.crust
-                        } else {
-                            colors.text
-                        }),
-                ),
-        );
-    }
-    el().key(key)
-        .role("group")
-        .label(label)
-        .focus_group()
-        .h(52.0)
-        .child(shell)
-}
-
-/// A value between two icon buttons.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a stepper is its key, value, unit, handlers, and palette"
-)]
-#[must_use]
-pub fn stepper<S: 'static>(
-    key: &'static str,
-    value: String,
-    unit: &'static str,
-    minus_label: &'static str,
-    plus_label: &'static str,
-    minus: impl Fn(&mut S) + Clone + 'static,
-    plus: impl Fn(&mut S) + Clone + 'static,
-    colors: Palette,
-) -> El {
-    el().key(key).h(52.0).child(
-        row()
-            .h(51.245)
-            .padding(3.0)
-            .radius(CONTROL_RADIUS)
-            .items_center()
-            .fill(colors.mantle)
-            .border(1.0, colors.surface0)
-            .border_layout()
-            .child(step_button(
-                format!("{key}-minus"),
-                minus_label,
-                &icons::MINUS,
-                colors,
-                minus,
-            ))
-            .child(
-                row()
-                    .min_w(72.0)
-                    .h(BUTTON_HEIGHT)
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        rune::text(value).font(TEXT_LABEL).color(colors.text),
-                    )
-                    .child(
-                        rune::text(unit)
-                            .font(TEXT_CAPTION)
-                            .color(colors.subtext)
-                            .ml(3.0),
-                    ),
-            )
-            .child(step_button(
-                format!("{key}-plus"),
-                plus_label,
-                &icons::PLUS,
-                colors,
-                plus,
-            )),
-    )
-}
-
-/// A custom switch with a knob that slides between the track ends.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a switch is its key, accessible name, state, handler, and palette"
-)]
-#[must_use]
-pub fn switch<S: 'static>(
-    key: &'static str,
-    label: &'static str,
-    checked: bool,
-    on_toggle: impl Fn(&mut S, &mut Tx) + Clone + 'static,
-    colors: Palette,
-) -> El {
-    let track = row()
-        .key(key)
-        .w(52.0)
-        .h(32.0)
-        .padding(4.0)
-        .radius(16.0)
-        .items_center()
-        .fill(if checked {
-            colors.mauve
-        } else {
-            colors.surface1
-        })
-        .role("switch")
-        .checked(checked)
-        .focusable(true)
-        .label(label)
-        .focus_ring(2.0, 2.0, colors.mauve)
-        .cursor(Cursor::Pointer)
-        .on_press_tx(on_toggle);
-    let knob = el().size(24.0, 24.0).radius(12.0).fill(colors.crust);
-    if checked {
-        track.justify_end().child(knob)
-    } else {
-        track.justify_start().child(knob)
-    }
 }
 
 /// A compact action button with a tone, label, and optional trailing art.
@@ -409,31 +236,4 @@ fn row_shell(compact: bool, label: El, control: El, colors: Palette) -> El {
         .border_layout();
     let wrapped = if compact { shell.flex_wrap() } else { shell };
     wrapped.child(label).child(control)
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a step button is its key, glyph, palette, and handler"
-)]
-fn step_button<S: 'static>(
-    key: String,
-    label: &'static str,
-    glyph: &'static Icon,
-    colors: Palette,
-    action: impl Fn(&mut S) + 'static,
-) -> El {
-    el().key(key)
-        .role("button")
-        .label(label)
-        .w(44.0)
-        .h(BUTTON_HEIGHT)
-        .radius(9.0)
-        .fill(colors.surface0)
-        .items_center()
-        .justify_center()
-        .focusable(true)
-        .focus_ring(2.0, 2.0, colors.mauve)
-        .cursor(Cursor::Pointer)
-        .on_press_tx(move |s: &mut S, _tx: &mut Tx| action(s))
-        .child(components::icon(glyph, 18.0, colors.text))
 }

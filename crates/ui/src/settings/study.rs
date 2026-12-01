@@ -4,6 +4,7 @@ use std::array;
 
 use ranki_model::{DeckPreset, LeechAction, Rating, StudyConfig};
 use rune::TextEdit;
+use rune_kit::NumberFieldState;
 
 use crate::app::{
     self, EXTERNAL_CHANGE_MESSAGE, State as AppState, ToastKind, is_single_key,
@@ -59,7 +60,7 @@ pub const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub const EASY_AMOUNTS: [f32; 3] = [0.0, 0.5, 1.0];
 
 const MAX_KEY_CHARS: usize = 24;
-const MAX_LEECH_THRESHOLD: u32 = 9999;
+pub(super) const MAX_LEECH_THRESHOLD: u32 = 9999;
 
 /// Cached values for the study panel. Refreshed when the screen opens.
 #[expect(
@@ -75,6 +76,12 @@ pub struct State {
     pub rollover: u8,
     pub key_fields: [TextEdit; 6],
     pub export: super::export::Job,
+    /// The leech threshold field, mirroring `leech_threshold`.
+    pub threshold: NumberFieldState,
+    /// The rollover hour field, mirroring `rollover`.
+    pub rollover_hour: NumberFieldState,
+    /// The backup retention field, mirroring `options.backup.keep`.
+    pub backup_keep: NumberFieldState,
 }
 
 impl Default for State {
@@ -89,6 +96,13 @@ impl Default for State {
             rollover: 0,
             key_fields: array::from_fn(|_| TextEdit::new(String::new())),
             export: super::export::Job::default(),
+            threshold: NumberFieldState::new(Some(f64::from(
+                preset.leech_threshold,
+            ))),
+            rollover_hour: NumberFieldState::new(Some(0.0)),
+            backup_keep: NumberFieldState::new(Some(f64::from(
+                crate::Options::default().backup.keep,
+            ))),
         }
     }
 }
@@ -182,6 +196,18 @@ pub fn refresh(state: &mut AppState) {
         let key = saved_key(&state.options.study, shortcut);
         *key_field_mut(state, shortcut.slot()) = TextEdit::new(key);
     }
+    state
+        .settings
+        .threshold
+        .set_value(Some(f64::from(state.settings.leech_threshold)));
+    state
+        .settings
+        .rollover_hour
+        .set_value(Some(f64::from(state.settings.rollover)));
+    state
+        .settings
+        .backup_keep
+        .set_value(Some(f64::from(state.options.backup.keep)));
     state.settings.loaded = true;
 }
 

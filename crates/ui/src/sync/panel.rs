@@ -1,7 +1,7 @@
 //! The sync card: sign-in form, progress pill, conflict choice, and auto sync.
 
 use ranki_sync::MediaProgress;
-use rune::{Color, Cx, El, TextEdit, Tx, col, row, text};
+use rune::{Color, Cursor, Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::{
@@ -141,15 +141,16 @@ fn sync_body(
         None,
         |s: &mut AppState, tx: &mut Tx| start_sync(s, false, None, tx),
     );
-    let auto_sync = widgets::switch(
-        "sync-auto",
-        "Auto sync",
-        state.options.sync.auto && !sync.auto_disabled,
-        |s: &mut AppState, tx: &mut Tx| {
-            app::dispatch(s, UiAction::ToggleAutoSync, tx);
-        },
-        colors,
-    );
+    let auto_sync =
+        kit::Switch::new(state.options.sync.auto && !sync.auto_disabled)
+            .label("Auto sync")
+            .hide_label()
+            .on_toggle_tx(|s: &mut AppState, tx: &mut Tx| {
+                app::dispatch(s, UiAction::ToggleAutoSync, tx);
+            })
+            .build(kit)
+            .cursor(Cursor::Pointer)
+            .key("sync-auto");
 
     col()
         .child(widgets::plain_row(compact, last_label, sync_now, colors))
