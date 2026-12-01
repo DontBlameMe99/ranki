@@ -20,6 +20,7 @@ mod persist;
 mod review;
 mod settings;
 mod statistics;
+mod study_ahead;
 mod sync;
 mod theme;
 #[cfg(test)]
