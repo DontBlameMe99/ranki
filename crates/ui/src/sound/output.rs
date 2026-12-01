@@ -1,7 +1,6 @@
 //! The platform backend: a sound file decodes on a worker thread and streams
 //! into Rune's audio output.
 
-use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -57,7 +56,10 @@ impl Sink for Output {
         let Ok(mut queue) = device.queue.lock() else {
             return;
         };
-        queue.pending.push_back(path);
+        queue.asked = Some(path);
+        // The worker lets go of the sound it streams, so a click replaces it
+        // instead of lining up behind it.
+        queue.generation = queue.generation.wrapping_add(1);
         if queue.working {
             return;
         }
@@ -68,61 +70,126 @@ impl Sink for Output {
             .name(String::from("ranki-sound"))
             .spawn(move || worker.drain());
         // A machine that cannot start a thread stays silent, and the next sound
-        // tries again instead of queueing behind a worker that never ran.
+        // tries again instead of waiting on a worker that never ran.
         if started.is_err()
             && let Ok(mut queue) = device.queue.lock()
         {
-            queue.pending.clear();
+            queue.asked = None;
             queue.working = false;
         }
+    }
+
+    fn stop(&self) {
+        let Ok(mut queue) = self.device.queue.lock() else {
+            return;
+        };
+        queue.asked = None;
+        queue.current = None;
+        queue.generation = queue.generation.wrapping_add(1);
+        drop(queue);
+        // Drops the frames the device already holds, so the sound stops on the
+        // click instead of at the end of its buffer.
+        if let Some(audio) = self.device.opened() {
+            audio.flush();
+        }
+    }
+
+    fn playing(&self) -> Option<PathBuf> {
+        self.device.queue.lock().ok()?.current.clone()
     }
 }
 
 #[derive(Default)]
 struct Device {
     audio: OnceLock<Option<AudioOutput>>,
-    /// Sounds waiting for the worker, and whether it is running.
+    /// The sound that plays, and whether a worker is streaming it.
     queue: Mutex<Queue>,
 }
 
-/// The sounds one worker plays, in the order the card lists them.
+/// The one sound a click asked for, and the sound streaming now.
 #[derive(Default)]
 struct Queue {
-    pending: VecDeque<PathBuf>,
+    /// The sound the worker streams, so a click on it stops instead of playing.
+    current: Option<PathBuf>,
+    /// The sound the worker has yet to start.
+    asked: Option<PathBuf>,
     working: bool,
+    /// Counts clicks, so a worker streaming an older sound lets go of it.
+    generation: u64,
 }
 
 impl Device {
-    /// Plays queued sounds one after another until the queue runs dry.
+    /// Plays the sounds clicks ask for, one at a time.
     fn drain(&self) {
-        while let Some(path) = self.next_sound() {
-            self.stream(&path);
+        while let Some((path, generation)) = self.next_sound() {
+            self.stream(&path, generation);
+            self.done(generation);
         }
     }
 
-    /// Takes the next sound, marking the worker idle when the queue is empty.
-    fn next_sound(&self) -> Option<PathBuf> {
+    /// Takes the sound a click asked for, marking the worker idle when nothing
+    /// waits.
+    fn next_sound(&self) -> Option<(PathBuf, u64)> {
         let mut queue = self.queue.lock().ok()?;
-        let path = queue.pending.pop_front();
-        if path.is_none() {
+        let Some(path) = queue.asked.take() else {
             queue.working = false;
+            queue.current = None;
+            return None;
+        };
+        queue.current = Some(path.clone());
+        Some((path, queue.generation))
+    }
+
+    /// Drops the sound once it played out, unless a click replaced it while the
+    /// worker was letting go.
+    fn done(&self, generation: u64) {
+        if let Ok(mut queue) = self.queue.lock()
+            && queue.generation == generation
+        {
+            queue.current = None;
         }
-        path
     }
 
     fn audio(&self) -> Option<&AudioOutput> {
         self.audio.get_or_init(open).as_ref()
     }
 
-    /// Decodes `path` and plays it on the device.
-    fn stream(&self, path: &Path) {
+    /// The output a sound already opened, which never opens the device: a
+    /// machine that stayed quiet stays quiet.
+    fn opened(&self) -> Option<&AudioOutput> {
+        self.audio.get().and_then(Option::as_ref)
+    }
+
+    /// Decodes `path` and plays it on the device, letting go when a click asks
+    /// for another sound.
+    fn stream(&self, path: &Path, generation: u64) {
         let Some(audio) = self.audio() else {
             return;
         };
         let Some(samples) = decode(path) else {
             return;
         };
-        play_on(audio, &samples);
+        let claim = Claim {
+            queue: &self.queue,
+            generation,
+        };
+        play_on(audio, &samples, &claim);
+    }
+}
+
+/// One click's claim on the device: a worker streaming it lets go once a later
+/// click takes it.
+struct Claim<'a> {
+    queue: &'a Mutex<Queue>,
+    generation: u64,
+}
+
+impl Claim<'_> {
+    /// Whether a later click asked for another sound.
+    fn lost(&self) -> bool {
+        self.queue
+            .lock()
+            .map_or(true, |state| state.generation != self.generation)
     }
 }
 
@@ -130,29 +197,42 @@ impl Device {
 ///
 /// Waiting matters: the next sound flushes the device first, so returning early
 /// would cut this one short.
-fn play_on(audio: &AudioOutput, samples: &[f32]) {
+fn play_on(audio: &AudioOutput, samples: &[f32], claim: &Claim) {
     audio.flush();
     audio.play();
     let push = PUSH_FRAMES.saturating_mul(usize::from(CHANNELS));
     for chunk in samples.chunks(push) {
-        if !wait_for_room(audio, chunk.len()) {
+        if claim.lost() {
+            break;
+        }
+        if !wait_for_room(audio, chunk.len(), claim) {
             return;
         }
         if audio.push_f32(chunk).is_err() {
             return;
         }
     }
+    if claim.lost() {
+        // A click landed while the last chunk went out, and the frames it
+        // already handed over would still be heard.
+        audio.flush();
+        return;
+    }
     audio.finish();
-    wait_for_drain(audio);
+    wait_for_drain(audio, claim);
 }
 
 /// Waits until the ring can take `bytes` of interleaved samples.
 ///
-/// False when the device went away or stopped making room: a stuck device must
-/// not park the worker for the rest of the session.
-fn wait_for_room(audio: &AudioOutput, bytes: usize) -> bool {
+/// False when a click asked for another sound, the device went away, or it
+/// stopped making room: a stuck device must not park the worker for the rest of
+/// the session.
+fn wait_for_room(audio: &AudioOutput, bytes: usize, claim: &Claim) -> bool {
     let deadline = Instant::now().checked_add(ROOM_WAIT);
     loop {
+        if claim.lost() {
+            return false;
+        }
         if audio.free_frames().saturating_mul(usize::from(CHANNELS)) >= bytes {
             return true;
         }
@@ -166,10 +246,10 @@ fn wait_for_room(audio: &AudioOutput, bytes: usize) -> bool {
 
 /// Waits until the device has played what it holds, so the next sound starts
 /// from silence instead of cutting this one off.
-fn wait_for_drain(audio: &AudioOutput) {
+fn wait_for_drain(audio: &AudioOutput, claim: &Claim) {
     let deadline = Instant::now().checked_add(DRAIN_WAIT);
     while audio.is_playing() {
-        if deadline.is_none_or(|at| Instant::now() >= at) {
+        if deadline.is_none_or(|at| Instant::now() >= at) || claim.lost() {
             return;
         }
         thread::sleep(PUSH_WAIT);
@@ -187,6 +267,16 @@ fn open() -> Option<AudioOutput> {
         },
         Some,
     )
+}
+
+#[cfg(test)]
+impl Device {
+    /// A device that streams into `audio` instead of opening the speakers.
+    fn on(audio: AudioOutput) -> Self {
+        let device = Self::default();
+        let _ = device.audio.set(Some(audio));
+        device
+    }
 }
 
 /// Decodes a sound file to the device's rate and channel count.
@@ -387,11 +477,17 @@ fn mix(samples: &[f32], channels: usize, rate: u32) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CHANNELS, SAMPLE_RATE, decode, play_on};
+    use super::{
+        CHANNELS, Claim, Device, Output, Queue, SAMPLE_RATE, Sink, decode,
+        play_on,
+    };
     use rune::{AudioOutput, AudioOutputSpec, SampleFormat};
     use std::fs;
     use std::path::PathBuf;
     use std::process;
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     /// A canonical 16-bit mono WAV holding `samples` at `rate`.
     fn wav(rate: u32, samples: &[i16]) -> Vec<u8> {
@@ -460,12 +556,82 @@ mod tests {
         .expect("silent output");
         let silence =
             vec![0.0f32; FRAMES.saturating_mul(usize::from(CHANNELS))];
-        play_on(&audio, &silence);
+        let queue = Mutex::new(Queue::default());
+        let claim = Claim {
+            queue: &queue,
+            generation: 0,
+        };
+        play_on(&audio, &silence, &claim);
         let heard = audio.heard_frames();
         assert!(
             heard >= 800,
             "the sound reached the device before the next one could flush it: {heard} frames"
         );
+    }
+
+    #[test]
+    fn a_click_that_lands_mid_sound_leaves_the_rest_unplayed() {
+        /// 400 ms at the device rate: many chunks of sound to cut through.
+        const FRAMES: usize = 17_640;
+        let audio = AudioOutput::open_silent(AudioOutputSpec::new(
+            SampleFormat::F32,
+            SAMPLE_RATE,
+            CHANNELS,
+        ))
+        .expect("silent output");
+        let silence =
+            vec![0.0f32; FRAMES.saturating_mul(usize::from(CHANNELS))];
+        let queue = Mutex::new(Queue::default());
+        let claim = Claim {
+            queue: &queue,
+            generation: 0,
+        };
+        // A click that already arrived belongs to the next sound, so this one
+        // must not start at all.
+        queue.lock().expect("queue").generation = 1;
+        play_on(&audio, &silence, &claim);
+        assert_eq!(
+            audio.heard_frames(),
+            0,
+            "an interrupted sound never reaches the device"
+        );
+    }
+
+    #[test]
+    fn a_second_click_cuts_the_sound_that_plays() {
+        let audio = AudioOutput::open_silent(AudioOutputSpec::new(
+            SampleFormat::F32,
+            SAMPLE_RATE,
+            CHANNELS,
+        ))
+        .expect("silent output");
+        let device = Arc::new(Device::on(audio));
+        let output = Output {
+            device: Arc::clone(&device),
+        };
+        // The silent machine paces itself by the clock, so four seconds of
+        // sound take four seconds unless the click cuts them.
+        let four_seconds = vec![1_000i16; 176_400];
+        let long = scratch("long", &wav(SAMPLE_RATE, &four_seconds));
+        let short = scratch("short", &wav(SAMPLE_RATE, &[1_000; 4_410]));
+        let started = Instant::now();
+        output.play(long.clone());
+        thread::sleep(Duration::from_millis(100));
+        output.play(short.clone());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while device.queue.lock().expect("queue").working {
+            assert!(Instant::now() < deadline, "the worker never let go");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the click cuts the four second sound: {:?}",
+            started.elapsed()
+        );
+        for path in [long, short] {
+            fs::remove_dir_all(path.parent().expect("scratch dir"))
+                .expect("cleanup");
+        }
     }
 
     #[test]

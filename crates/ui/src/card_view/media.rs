@@ -319,6 +319,7 @@ mod tests {
     #[derive(Default)]
     struct Recorder {
         played: Arc<Mutex<Vec<String>>>,
+        playing: Arc<Mutex<Option<PathBuf>>>,
     }
 
     impl sound::Sink for Recorder {
@@ -330,6 +331,19 @@ mod tests {
                         .unwrap_or_default(),
                 );
             }
+            if let Ok(mut playing) = self.playing.lock() {
+                *playing = Some(path);
+            }
+        }
+
+        fn stop(&self) {
+            if let Ok(mut playing) = self.playing.lock() {
+                *playing = None;
+            }
+        }
+
+        fn playing(&self) -> Option<PathBuf> {
+            self.playing.lock().ok().and_then(|playing| playing.clone())
         }
     }
 
@@ -395,6 +409,38 @@ mod tests {
             played.lock().expect("played").as_slice(),
             ["beep.mp3"],
             "the row asks for the file it names"
+        );
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn clicking_the_row_again_stops_the_sound() {
+        let dir = scratch("toggle");
+        let recorder = Recorder::default();
+        let played = Arc::clone(&recorder.played);
+        let playing = Arc::clone(&recorder.playing);
+        let media_dir = dir.join("collection.media");
+        fs::create_dir_all(&media_dir).expect("media directory");
+        fs::write(media_dir.join("beep.mp3"), b"sound").expect("sound file");
+        let state = state(&dir, Arc::new(recorder));
+
+        let mut rt = Runtime::new(
+            state,
+            sound_column,
+            (320.0, 120.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        click(&mut rt, "sound-beep.mp3");
+        click(&mut rt, "sound-beep.mp3");
+        assert_eq!(
+            played.lock().expect("played").as_slice(),
+            ["beep.mp3"],
+            "the second click asks for silence, not another play"
+        );
+        assert!(
+            playing.lock().expect("playing").is_none(),
+            "the row is quiet again"
         );
         fs::remove_dir_all(&dir).expect("cleanup");
     }

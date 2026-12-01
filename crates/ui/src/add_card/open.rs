@@ -135,6 +135,7 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
     state.add.tag_chips.clone_from(&note.tags);
     state.add.tags.replace_text(String::new());
     state.previous_view = View::Browse;
+    state.sound.stop();
     state.view = View::AddCard;
     state.options.ui_state.view = View::AddCard.into();
     state.options.ui_state.previous_view = View::Browse.into();

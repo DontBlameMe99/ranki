@@ -105,6 +105,8 @@ pub(super) fn apply_loaded(
 
 /// Drops the rendered sides so nothing stale shows on an empty stage.
 pub(super) fn clear_stage(state: &mut AppState) {
+    // The sound was the card's, and the card just left the stage.
+    state.sound.stop();
     state.review.question = None;
     state.review.answer = None;
     state.review.note = None;
