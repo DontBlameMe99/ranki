@@ -9,10 +9,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use opuscule::{Channels, Decoder as OpusDecoder, SampleRate};
 use rune::{AudioOutput, AudioOutputSpec, AudioOutputState, SampleFormat};
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
-use symphonia::core::formats::FormatOptions;
+use symphonia::core::codecs::{
+    CODEC_TYPE_NULL, CODEC_TYPE_OPUS, DecoderOptions,
+};
+use symphonia::core::formats::{FormatOptions, FormatReader};
 use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
@@ -24,6 +27,10 @@ use super::Sink;
 const SAMPLE_RATE: u32 = 44_100;
 /// The channel count every sound mixes to.
 const CHANNELS: u16 = 2;
+/// Every Opus stream decodes at this rate, whatever the file claims.
+const OPUS_RATE: u32 = 48_000;
+/// The longest Opus packet, 120 ms, which sizes its scratch buffer.
+const OPUS_FRAMES: usize = 5_760;
 /// Frames handed to the device in one push.
 const PUSH_FRAMES: usize = 1024;
 /// How long a worker waits for the ring to make room before trying again.
@@ -211,6 +218,13 @@ fn decode(path: &Path) -> Option<Vec<f32>> {
         .find(|track| track.codec_params.codec != CODEC_TYPE_NULL)?;
     let track_id = track.id;
     let params = track.codec_params.clone();
+    if params.codec == CODEC_TYPE_OPUS {
+        return opus_stream(
+            format.as_mut(),
+            track_id,
+            params.extra_data.as_deref()?,
+        );
+    }
     let mut decoder = get_codecs()
         .make(&params, &DecoderOptions::default())
         .ok()?;
@@ -236,6 +250,97 @@ fn decode(path: &Path) -> Option<Vec<f32>> {
         return None;
     }
     Some(mix(&interleaved, channels, rate))
+}
+
+/// Decodes an Ogg Opus stream: symphonia demuxes it, opuscule reads each packet.
+///
+/// Symphonia maps Opus in Ogg but ships no decoder for it, so a sound Anki plays
+/// was otherwise silent here.
+fn opus_stream(
+    format: &mut dyn FormatReader,
+    track_id: u32,
+    head: &[u8],
+) -> Option<Vec<f32>> {
+    let mut opus = Opus::new(head)?;
+    let mut interleaved = Vec::new();
+    while let Ok(packet) = format.next_packet() {
+        if packet.track_id() == track_id {
+            interleaved.extend_from_slice(opus.decode(&packet.data));
+        }
+    }
+    if interleaved.is_empty() {
+        return None;
+    }
+    Some(mix(&interleaved, opus.channels, OPUS_RATE))
+}
+
+/// One Opus stream's decoder, read from its `OpusHead` header (RFC 7845 §5.1).
+struct Opus {
+    decoder: OpusDecoder,
+    channels: usize,
+    /// Frames at the start of the stream to drop, so it starts where the
+    /// encoder trimmed it.
+    skip: usize,
+    /// The header's output gain, linear.
+    gain: f32,
+    buffer: Vec<f32>,
+    samples: Vec<f32>,
+}
+
+impl Opus {
+    fn new(head: &[u8]) -> Option<Self> {
+        if head.get(..8)? != b"OpusHead" {
+            return None;
+        }
+        let channels = usize::from(*head.get(9)?);
+        if !(1..=2).contains(&channels) {
+            return None;
+        }
+        let skip =
+            usize::from(u16::from_le_bytes([*head.get(10)?, *head.get(11)?]));
+        let gain_db =
+            f32::from(i16::from_le_bytes([*head.get(16)?, *head.get(17)?]))
+                / 256.0;
+        Some(Self {
+            decoder: OpusDecoder::new(
+                SampleRate::Hz48000,
+                if channels == 1 {
+                    Channels::Mono
+                } else {
+                    Channels::Stereo
+                },
+            ),
+            channels,
+            skip,
+            gain: 10f32.powf(gain_db / 20.0),
+            buffer: vec![0.0; OPUS_FRAMES.saturating_mul(channels)],
+            samples: Vec::new(),
+        })
+    }
+
+    /// Decodes one packet to interleaved samples at [`OPUS_RATE`].
+    ///
+    /// A damaged packet plays nothing, the way a player skips it.
+    fn decode(&mut self, packet: &[u8]) -> &[f32] {
+        self.samples.clear();
+        let Ok(frames) =
+            self.decoder.decode(Some(packet), &mut self.buffer, false)
+        else {
+            return &self.samples;
+        };
+        let dropped = self.skip.min(frames);
+        self.skip = self.skip.saturating_sub(dropped);
+        let gain = self.gain;
+        let start = dropped.saturating_mul(self.channels);
+        let end = frames.saturating_mul(self.channels);
+        let Some(played) = self.buffer.get(start..end) else {
+            return &self.samples;
+        };
+        self.samples.extend(
+            played.iter().map(|sample| (sample * gain).clamp(-1.0, 1.0)),
+        );
+        &self.samples
+    }
 }
 
 /// Mixes decoded samples to the device's rate and channel count.
@@ -361,6 +466,19 @@ mod tests {
             heard >= 800,
             "the sound reached the device before the next one could flush it: {heard} frames"
         );
+    }
+
+    #[test]
+    fn an_opus_file_decodes_to_the_device_layout() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/beep.opus");
+        let decoded = decode(&path).expect("decoded opus");
+        assert_eq!(decoded.len() % 2, 0, "stereo, interleaved");
+        // A quarter second at the device's 44.1 kHz.
+        let frames = decoded.as_chunks::<2>().0.len();
+        assert!((10_000..=12_000).contains(&frames), "{frames} frames");
+        let peak = decoded.iter().copied().fold(f32::MIN, f32::max);
+        assert!(peak > 0.5, "the tone survives the mix: {peak}");
     }
 
     #[test]
