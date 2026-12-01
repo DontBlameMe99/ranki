@@ -142,7 +142,9 @@ pub fn body_parts(
 /// The box Anki draws where a `{{type:Field}}` filter was, holding `content`.
 ///
 /// The reviewer fills it with a text field; the add-card preview shows an
-/// empty one so authors see the card's shape.
+/// empty one so authors see the card's shape. Its focus line is drawn just
+/// inside the box, like the other text fields, so the stage's width does not
+/// clip it at the sides.
 #[must_use]
 pub fn typing_box(state: &AppState, width: f32, content: El) -> El {
     let colors = state.colors();
@@ -154,7 +156,7 @@ pub fn typing_box(state: &AppState, width: f32, content: El) -> El {
         .radius(crate::theme::CONTROL_RADIUS)
         .border_sides([1.0, 1.0, 3.0, 1.0], colors.surface1)
         .border_layout()
-        .focus_within_ring(2.0, 2.0, colors.mauve)
+        .focus_within_ring(1.0, -1.0, colors.mauve)
         .center_y()
         .child(content)
 }

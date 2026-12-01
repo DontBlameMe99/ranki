@@ -11,23 +11,10 @@ use super::open::refresh_with;
 use super::preview::update_preview;
 use super::style as s;
 
-/// Stock types the picker leaves out, so the form offers plain Basic over
-/// Basic (type in the answer). A note written with one keeps its type, and
-/// review still asks for the typed answer.
-const fn is_hidden(kind: StockModelKind) -> bool {
-    matches!(kind, StockModelKind::BasicTyping)
-}
-
-/// The type the form shows for a model. A hidden type reads as Basic, so a
-/// note written with one never names a type the picker leaves out.
+/// The type the form shows for a model: the stock kind it was written with,
+/// its name's base when Anki renamed a duplicate, or nothing for a custom one.
 fn shown_kind(model: &NoteModel) -> Option<StockModelKind> {
-    let kind =
-        duplicate_base(&model.name).or_else(|| StockModelKind::of(model))?;
-    Some(if is_hidden(kind) {
-        StockModelKind::Basic
-    } else {
-        kind
-    })
+    duplicate_base(&model.name).or_else(|| StockModelKind::of(model))
 }
 
 /// Distinct note-type tabs, preferring installed genanki models.
@@ -46,7 +33,6 @@ pub(super) fn note_tabs(
     }
     let mut tabs: Vec<(String, usize)> = StockModelKind::ALL
         .iter()
-        .filter(|kind| !is_hidden(**kind))
         .filter_map(|kind| {
             let (index, _) = models
                 .iter()
@@ -333,9 +319,9 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_or_renamed_stock_type_reads_as_its_stock_name() {
+    fn a_renamed_stock_type_reads_as_its_stock_name() {
         let typing = StockModelKind::BasicTyping.definition();
-        assert_eq!(shown_kind(&typing), Some(StockModelKind::Basic));
+        assert_eq!(shown_kind(&typing), Some(StockModelKind::BasicTyping));
         let mut duplicate = StockModelKind::Basic.definition();
         duplicate.name = String::from("Basic_");
         duplicate.original_stock_kind = None;
