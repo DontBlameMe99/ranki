@@ -170,6 +170,18 @@ fn note_icon(kind: StockModelKind) -> &'static Icon {
     }
 }
 
+/// Columns in the wide type row: one per type, six at most. The edit form
+/// offers a single type and keeps one slot of the six rather than filling the
+/// row.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "the column count divides the row width"
+)]
+fn wide_columns(tabs: usize) -> f32 {
+    let columns = if tabs > 1 { tabs.min(6) } else { 6 };
+    columns as f32
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "the card grid view contract includes content width"
@@ -184,7 +196,7 @@ pub(super) fn note_cards(
     let wide = content_width >= s::NARROW_WIDTH;
     let tile_min = if wide { s::TYPE_MIN_W } else { 130.0 };
     let columns = if wide {
-        6.0
+        wide_columns(tabs.len())
     } else if content_width >= 3.0 * tile_min + 2.0 * s::TYPE_GAP {
         3.0
     } else if content_width >= 2.0 * tile_min + s::TYPE_GAP {
