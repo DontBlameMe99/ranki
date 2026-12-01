@@ -1,18 +1,12 @@
 //! Shared bar-chart pieces for the statistics cards.
 
-use rune::{Color, El, col, el, row, text};
+use rune::{Color, El, el, row, text};
 
 use crate::theme::{self, Palette};
 
 /// Height of a plot and of its tallest bar.
 pub(super) const PLOT_HEIGHT: f32 = 176.0;
 pub(super) const PEAK_HEIGHT: f32 = 150.0;
-/// Height of a plot whose bars carry a count above and a name below.
-pub(super) const NAMED_PLOT_HEIGHT: f32 =
-    PEAK_HEIGHT + 2.0 * (LABEL_LINE + BAR_GAP);
-/// One line of a bar's caption, and the gap between it and the bar.
-const LABEL_LINE: f32 = 16.0;
-const BAR_GAP: f32 = 6.0;
 /// Stub height for a bar without a count, so the baseline stays visible.
 pub(super) const MIN_BAR: f32 = 5.0;
 /// Bar width below which per-bar axis labels are dropped.
@@ -105,48 +99,6 @@ pub(super) fn bar(
         )
 }
 
-/// One bar with its count above it and its name under it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a tall bar carries its key, values, hue, and both captions"
-)]
-pub(super) fn tall_bar(
-    key: String,
-    value: usize,
-    peak: usize,
-    hue: Color,
-    count: &str,
-    name: &str,
-    colors: Palette,
-) -> El {
-    col()
-        .grow(1.0)
-        .min_w(0.0)
-        .items_center()
-        .justify_end()
-        .gap(BAR_GAP)
-        .child(
-            text(count)
-                .font(theme::text_style(13.0, 500.0))
-                .color(colors.text),
-        )
-        .child(
-            el().key(key)
-                .w_full()
-                .max_w(56.0)
-                .h(bar_height(value, peak))
-                .radius(8.0)
-                .fill(hue),
-        )
-        .child(text(name).font(theme::text_style(13.0, 500.0)).color(
-            if value == 0 {
-                colors.overlay
-            } else {
-                colors.subtext
-            },
-        ))
-}
-
 /// The row an axis sits in, above the dates of a plot.
 pub(super) fn axis_row(key: &'static str, gap: f32) -> El {
     row().key(key).w_full().h(AXIS_HEIGHT).gap(gap)
@@ -188,15 +140,6 @@ pub(super) fn axis_ends(
                 .font(theme::text_style(11.0, 400.0))
                 .color(colors.subtext),
         )
-}
-
-/// The plot's ceiling, named in the corner above it.
-pub(super) fn peak_label(value: impl Into<String>, colors: Palette) -> El {
-    row().w_full().justify_end().child(
-        text(value.into())
-            .font(theme::text_style(11.0, 400.0))
-            .color(colors.overlay),
-    )
 }
 
 #[cfg(test)]

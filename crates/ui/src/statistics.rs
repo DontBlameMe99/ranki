@@ -25,7 +25,6 @@ use crate::{
     theme::{self, Palette, SPACE_GROUP, SPACE_SECTION},
 };
 
-use self::forecast::DEFAULT_HORIZON;
 use self::refresh::PendingResult;
 
 pub use self::aggregate::{Range, Statistics, trend};
@@ -54,8 +53,6 @@ pub struct State {
     pub hover: Option<i64>,
     /// Window the trend charts cover.
     pub range: Range,
-    /// Days of dues the forecast card draws.
-    pub horizon: usize,
     /// Generation of the newest refresh, used to drop late background reads.
     pub generation: u64,
     /// Whether a background snapshot is still in flight.
@@ -78,7 +75,6 @@ impl Default for State {
             error: None,
             hover: None,
             range: Range::Month,
-            horizon: DEFAULT_HORIZON,
             generation: 0,
             pending: false,
             heatmap_aligned_width: 0.0,
@@ -109,24 +105,29 @@ impl State {
             .max(0.0);
         col()
             .w_full()
-            .max_w(1240.0)
-            .self_center()
             .h_full()
-            .gap(SPACE_SECTION)
+            .min_h(0.0)
             .key("statistics-scroll")
             .scroll(ScrollSpec::default())
-            .px(page_x)
-            .pt(page_top)
-            .pb(page_bottom)
-            .child(header(state, self.range))
-            .child(self.activity(state, content_width))
-            .child(self.trends(state, &window, content_width))
-            .child(self.retention(state, slice))
-            .child(Self::answers(state, &window, slice))
-            .child(Self::intervals(state, slice, content_width))
-            .child(Self::time_of_day(state, &window, slice))
-            .child(self.forecast(state, content_width))
-            .child(self.card_counts(colors))
+            .child(
+                col()
+                    .w_full()
+                    .max_w(1240.0)
+                    .self_center()
+                    .gap(SPACE_SECTION)
+                    .px(page_x)
+                    .pt(page_top)
+                    .pb(page_bottom)
+                    .child(header(state, self.range))
+                    .child(self.activity(state, content_width))
+                    .child(self.trends(state, &window))
+                    .child(self.retention(state, slice))
+                    .child(Self::answers(state, &window, slice))
+                    .child(Self::intervals(state, slice, content_width))
+                    .child(Self::time_of_day(state, &window, slice))
+                    .child(self.forecast(state))
+                    .child(self.card_counts(colors)),
+            )
     }
 }
 

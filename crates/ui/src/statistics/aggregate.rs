@@ -10,8 +10,15 @@ pub(super) const SECONDS_PER_DAY: i64 = 86_400;
 pub(super) const DAYS: usize = 7;
 pub(super) const HEATMAP_WEEKS: usize = 24;
 pub(super) const HEATMAP_DAYS: usize = HEATMAP_WEEKS * DAYS;
-/// Days of review history kept for the trend charts.
+/// Days the month and the quarter windows cover.
+pub(super) const MONTH_DAYS: usize = 30;
+pub(super) const QUARTER_DAYS: usize = 91;
+/// Least days of review history the screen keeps, so the heatmap and the
+/// widest range always have a year to draw.
 pub(super) const HISTORY_DAYS: usize = 365;
+/// Most days it keeps, so a collection older than twenty years cannot grow
+/// the window without bound.
+pub(super) const MAX_HISTORY_DAYS: usize = 20 * HISTORY_DAYS;
 pub(super) const WEEKDAYS: [&str; 7] =
     ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /// Card states an answer is counted under, by the interval it had before it.
@@ -23,10 +30,8 @@ pub(super) const INTERVAL_LABELS: [&str; INTERVALS] =
     ["1d", "2-7d", "8-30d", "1-6m", "6-12m", "1y+"];
 const INTERVAL_MAX: [i32; INTERVALS] = [1, 7, 30, 182, 365, i32::MAX];
 pub(super) const HOURS: usize = 24;
-/// Forecast horizons the card offers, in days.
-pub(super) const HORIZONS: [usize; 3] = [7, 30, 90];
-/// Days of dues the store is asked for, so every horizon can be drawn.
-pub(super) const FORECAST_DAYS: usize = 90;
+/// Days of dues the store is asked for, so every range can be drawn.
+pub(super) const FORECAST_DAYS: usize = HISTORY_DAYS;
 
 /// One day of the review heatmap, oldest first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -105,6 +110,8 @@ pub struct Slice {
     pub millis: u64,
     /// `Again`, `Hard`, `Good`, and `Easy` counts for every answer.
     pub ratings: [usize; 4],
+    /// Answers of cards that were out of learning, and how many stuck.
+    pub retention: Tally,
     /// Answers split by the state the card was in.
     pub states: [StateAnswers; STATES],
     /// Review cards by the interval they were given.
@@ -131,6 +138,9 @@ impl Slice {
         self.reviews = self.reviews.saturating_add(1);
         self.millis = self.millis.saturating_add(answer.millis);
         bump(&mut self.ratings, answer.rating);
+        if let Some(passed) = answer.retained {
+            self.retention.add(passed);
+        }
         if let Some(state) = self.states.get_mut(answer.state) {
             state.add(answer);
         }
@@ -164,37 +174,17 @@ impl Slice {
 }
 
 /// Review history aggregated for the statistics screen.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Statistics {
     pub reviews_today: usize,
     pub millis_today: u64,
     /// `Again`, `Hard`, `Good`, and `Easy` counts for today.
     pub ratings_today: [usize; 4],
     /// Days ending today, oldest first.
-    pub days: [DayReviews; HISTORY_DAYS],
+    pub days: Vec<DayReviews>,
     pub streak: usize,
     /// Per range window totals, in [`Range::ALL`] order.
     pub slices: [Slice; 3],
-    /// True retention over the last week, month, and all history.
-    pub retention_week: Tally,
-    pub retention_month: Tally,
-    pub retention_all: Tally,
-}
-
-impl Default for Statistics {
-    fn default() -> Self {
-        Self {
-            reviews_today: 0,
-            millis_today: 0,
-            ratings_today: [0; 4],
-            days: empty_days(),
-            streak: 0,
-            slices: [Slice::default(); 3],
-            retention_week: Tally::default(),
-            retention_month: Tally::default(),
-            retention_all: Tally::default(),
-        }
-    }
 }
 
 impl Statistics {
@@ -218,25 +208,26 @@ impl Statistics {
     }
 }
 
-/// Window the trend charts cover, and how finely they split it.
+/// Window the time-scoped cards cover, and how finely they split it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Range {
     #[default]
     Month,
     Quarter,
-    Year,
+    All,
 }
 
 impl Range {
     /// Every window, shortest first.
-    pub const ALL: [Self; 3] = [Self::Month, Self::Quarter, Self::Year];
+    pub const ALL: [Self; 3] = [Self::Month, Self::Quarter, Self::All];
 
-    /// Days the window covers.
-    pub const fn days(self) -> usize {
+    /// Days of a `history`-long window this range covers.
+    #[must_use]
+    pub const fn window(self, history: usize) -> usize {
         match self {
-            Self::Month => 30,
-            Self::Quarter => 91,
-            Self::Year => HISTORY_DAYS,
+            Self::Month => MONTH_DAYS,
+            Self::Quarter => QUARTER_DAYS,
+            Self::All => history,
         }
     }
 
@@ -245,16 +236,7 @@ impl Range {
         match self {
             Self::Month => "1 month",
             Self::Quarter => "3 months",
-            Self::Year => "1 year",
-        }
-    }
-
-    /// What one bar of this range counts.
-    pub const fn unit(self) -> &'static str {
-        match self {
-            Self::Month => "day",
-            Self::Quarter => "week",
-            Self::Year => "month",
+            Self::All => "All time",
         }
     }
 
@@ -263,16 +245,7 @@ impl Range {
         match self {
             Self::Month => "month",
             Self::Quarter => "quarter",
-            Self::Year => "year",
-        }
-    }
-
-    /// Axis label for one bar, short enough to sit under it.
-    #[must_use]
-    pub fn bucket_label(self, bucket: &TrendBucket, start: i64) -> String {
-        match self {
-            Self::Month | Self::Quarter => short_date(bucket.first_day, start),
-            Self::Year => month_name(bucket.first_day, start),
+            Self::All => "all",
         }
     }
 }
@@ -313,7 +286,7 @@ pub fn trend(days: &[DayReviews], range: Range, start: i64) -> Trend {
         .iter()
         .position(|day| day.day >= 0)
         .unwrap_or(days.len());
-    let first = live.max(days.len().saturating_sub(range.days()));
+    let first = live.max(days.len().saturating_sub(range.window(days.len())));
     let window = days.get(first..).unwrap_or_default();
     let mut trend = Trend {
         days: window.len(),
@@ -325,7 +298,7 @@ pub fn trend(days: &[DayReviews], range: Range, start: i64) -> Trend {
     trend.buckets = match range {
         Range::Month => window.iter().map(|day| daily_bucket(*day)).collect(),
         Range::Quarter => weekly_buckets(window),
-        Range::Year => monthly_buckets(window, start),
+        Range::All => monthly_buckets(window, start),
     };
     trend
 }
@@ -440,13 +413,9 @@ fn days_i64(days: usize) -> i64 {
     i64::try_from(days).unwrap_or(i64::MAX)
 }
 
-/// A full window of empty days, oldest first.
-#[expect(
-    clippy::large_stack_arrays,
-    reason = "the window is a fixed year of day buckets"
-)]
-pub(super) fn empty_days() -> [DayReviews; HISTORY_DAYS] {
-    [DayReviews::default(); HISTORY_DAYS]
+/// An empty window of `len` days, oldest first.
+pub(super) fn empty_days(len: usize) -> Vec<DayReviews> {
+    vec![DayReviews::default(); len]
 }
 
 /// Anki numbers days from the collection's creation time, not from midnight.
@@ -477,15 +446,6 @@ pub fn heatmap_start(first_day: i64, collection_start_secs: i64) -> i64 {
     first_day.saturating_sub(offset)
 }
 
-/// Weekday name for a heatmap day, using the Unix epoch as the anchor.
-#[must_use]
-pub fn weekday(day: i64, collection_start_secs: i64) -> &'static str {
-    WEEKDAYS
-        .get(weekday_index(day, collection_start_secs))
-        .copied()
-        .unwrap_or("Sun")
-}
-
 /// ISO calendar week for an Anki day.
 #[cfg(test)]
 #[must_use]
@@ -500,8 +460,8 @@ pub fn calendar_week(day: i64, collection_start_secs: i64) -> u32 {
         .map_or(1, |date| date.iso_week().week())
 }
 
-/// One bar of the forecast: the cards due over one day, or one week when the
-/// horizon is too long to read day by day.
+/// One bar of the forecast: the cards due over one day, one week, or one
+/// month, whichever keeps the plot readable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DueBar {
     pub first_day: i64,
@@ -520,7 +480,13 @@ impl DueBar {
 /// Days a forecast bar spans for a horizon.
 #[must_use]
 pub const fn forecast_step(horizon: usize) -> usize {
-    if horizon > 30 { DAYS } else { 1 }
+    if horizon > QUARTER_DAYS {
+        30
+    } else if horizon > MONTH_DAYS {
+        DAYS
+    } else {
+        1
+    }
 }
 
 /// Buckets the due counts of `horizon` days into forecast bars.
@@ -579,6 +545,28 @@ pub fn build_statistics(
     )
 }
 
+/// Days of history the screen keeps: from the oldest answer to today, never
+/// fewer than a year and never more than [`MAX_HISTORY_DAYS`].
+fn kept_days(
+    history: &[RevLog],
+    today: i64,
+    day_of: &impl Fn(i64) -> i64,
+) -> usize {
+    let oldest = history
+        .iter()
+        .filter(|log| {
+            !matches!(log.kind, RevLogKind::Manual | RevLogKind::Rescheduled)
+        })
+        .map(|log| day_of(log.id.div_euclid(1_000)))
+        .filter(|day| *day <= today)
+        .min();
+    let span = oldest.map_or(1, |day| {
+        usize::try_from(today.saturating_sub(day).saturating_add(1))
+            .unwrap_or(MAX_HISTORY_DAYS)
+    });
+    span.clamp(HISTORY_DAYS, MAX_HISTORY_DAYS)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "one pass needs the history, today, and how to read a day"
@@ -589,9 +577,10 @@ fn build_statistics_impl(
     offset_secs: i32,
     day_of: impl Fn(i64) -> i64,
 ) -> Statistics {
-    let mut days = empty_days();
+    let mut days = empty_days(kept_days(history, today, &day_of));
+    let last = days.len().saturating_sub(1);
     for (index, day) in days.iter_mut().enumerate() {
-        let remaining = HISTORY_DAYS.saturating_sub(1).saturating_sub(index);
+        let remaining = last.saturating_sub(index);
         day.day = today.saturating_sub(i64::try_from(remaining).unwrap_or(0));
     }
     let mut summary = Statistics::default();
@@ -634,7 +623,7 @@ fn hour_of(stamp_secs: i64, offset_secs: i32) -> usize {
 )]
 fn tally(
     summary: &mut Statistics,
-    days: &mut [DayReviews; HISTORY_DAYS],
+    days: &mut [DayReviews],
     log: &RevLog,
     today: i64,
     offset_secs: i32,
@@ -648,9 +637,8 @@ fn tally(
     let millis = u64::from(log.time_ms);
     let rating = usize::from(log.ease.saturating_sub(1).min(3));
     let offset = today.saturating_sub(day);
-    let window = i64::try_from(HISTORY_DAYS).unwrap_or(365);
-    if day <= today && offset < window {
-        let back = usize::try_from(offset).unwrap_or(HISTORY_DAYS);
+    if day <= today && offset < days_i64(days.len()) {
+        let back = usize::try_from(offset).unwrap_or(days.len());
         add_review(days, back, millis, rating);
     }
     if day == today {
@@ -664,15 +652,6 @@ fn tally(
     let schedulable =
         matches!(log.kind, RevLogKind::Review | RevLogKind::Relearn);
     let passed = log.ease > 1;
-    if schedulable {
-        summary.retention_all.add(passed);
-        if day > today.saturating_sub(days_i64(DAYS)) {
-            summary.retention_week.add(passed);
-        }
-        if day > today.saturating_sub(30) {
-            summary.retention_month.add(passed);
-        }
-    }
     let answer = Answer {
         millis,
         rating,
@@ -683,9 +662,7 @@ fn tally(
         retained: schedulable.then_some(passed),
     };
     for (index, range) in Range::ALL.iter().enumerate() {
-        let window = i64::try_from(range.days())
-            .unwrap_or_else(|_| days_i64(HISTORY_DAYS));
-        if offset >= window {
+        if offset >= days_i64(range.window(days.len())) {
             continue;
         }
         if let Some(slice) = summary.slices.get_mut(index) {
@@ -699,12 +676,12 @@ fn tally(
     reason = "one day bucket needs its source values"
 )]
 fn add_review(
-    days: &mut [DayReviews; HISTORY_DAYS],
+    days: &mut [DayReviews],
     back: usize,
     millis: u64,
     rating: usize,
 ) {
-    let index = HISTORY_DAYS.saturating_sub(1).saturating_sub(back);
+    let index = days.len().saturating_sub(1).saturating_sub(back);
     let Some(day) = days.get_mut(index) else {
         return;
     };
@@ -720,10 +697,10 @@ mod tests {
     use ranki_model::{Rating, RevLog, RevLogKind};
 
     use super::{
-        DayReviews, HEATMAP_DAYS, HISTORY_DAYS, Range, Statistics, Tally,
-        Trend, build_statistics, build_statistics_impl, calendar_week,
-        due_bars, empty_days, forecast_step, heatmap_start, trend, weekday,
-        weekday_index,
+        DAYS, DayReviews, HEATMAP_DAYS, HISTORY_DAYS, MONTH_DAYS, QUARTER_DAYS,
+        Range, Statistics, Tally, Trend, build_statistics,
+        build_statistics_impl, calendar_week, due_bars, empty_days,
+        forecast_step, heatmap_start, trend, weekday_index,
     };
 
     const START: i64 = 1_700_000_000;
@@ -777,7 +754,6 @@ mod tests {
         let oldest = 6 - i64::try_from(HEATMAP_DAYS - 1).unwrap();
         let start = heatmap_start(oldest, START);
         assert_eq!(weekday_index(start, START), 0);
-        assert_eq!(weekday(0, START), "Tue");
         assert!(start <= oldest);
     }
 
@@ -787,8 +763,8 @@ mod tests {
         assert_eq!(calendar_week(0, START), 46);
     }
 
-    fn history(reviews: usize) -> [DayReviews; HISTORY_DAYS] {
-        let mut days = empty_days();
+    fn history(reviews: usize) -> Vec<DayReviews> {
+        let mut days = empty_days(HISTORY_DAYS);
         for (index, day) in days.iter_mut().enumerate() {
             day.day = i64::try_from(index).unwrap_or(0);
             day.reviews = reviews;
@@ -820,12 +796,12 @@ mod tests {
     }
 
     #[test]
-    fn a_year_of_trends_is_calendar_months() {
-        let year = trend(&history(1), Range::Year, START);
-        assert_eq!(year.days, HISTORY_DAYS);
-        assert_eq!(year.buckets.len(), 13, "a year of study spans 13 months");
+    fn all_time_trends_are_calendar_months() {
+        let all = trend(&history(1), Range::All, START);
+        assert_eq!(all.days, HISTORY_DAYS);
+        assert_eq!(all.buckets.len(), 13, "a year of study spans 13 months");
         assert_eq!(
-            year.buckets.iter().fold(0_usize, |sum, bucket| sum
+            all.buckets.iter().fold(0_usize, |sum, bucket| sum
                 .saturating_add(bucket.reviews)),
             HISTORY_DAYS
         );
@@ -833,7 +809,7 @@ mod tests {
 
     #[test]
     fn trends_stop_at_the_day_the_collection_was_created() {
-        let mut days = empty_days();
+        let mut days = empty_days(HISTORY_DAYS);
         for (index, day) in days.iter_mut().enumerate() {
             day.day = i64::try_from(index).unwrap_or(0)
                 - i64::try_from(HISTORY_DAYS - 4).unwrap_or(0);
@@ -864,8 +840,7 @@ mod tests {
             },
             "a relearning lapse still counts as a review"
         );
-        assert_eq!(summary.retention_all.percent(), Some(50));
-        assert_eq!(summary.retention_week.percent(), Some(50));
+        assert_eq!(slice.retention.percent(), Some(50));
     }
 
     #[test]
@@ -950,38 +925,67 @@ mod tests {
             2,
             "days 150 and 200"
         );
-        assert_eq!(summary.slice(Range::Year).reviews, 4);
-        assert_eq!(summary.retention_all.total, 4);
+        assert_eq!(summary.slice(Range::All).reviews, 4);
+        assert_eq!(summary.slice(Range::All).retention.total, 4);
     }
 
     #[test]
-    fn a_forecast_buckets_days_and_weeks() {
-        let due: Vec<usize> = (1..=90).collect();
-        let week = due_bars(&due, 0, 7);
-        assert_eq!(week.len(), 7);
-        assert_eq!(week.first().map(|bar| bar.due), Some(1));
-        assert_eq!(week.last().map(|bar| bar.last_day), Some(6));
-        let month = due_bars(&due, 0, 30);
-        assert_eq!(month.len(), 30);
-        let quarter = due_bars(&due, 0, 90);
-        assert_eq!(quarter.len(), 13, "90 days is thirteen weeks");
+    fn a_forecast_buckets_days_weeks_and_months() {
+        let due: Vec<usize> = (1..=HISTORY_DAYS).collect();
+        let month = due_bars(&due, 0, MONTH_DAYS);
+        assert_eq!(month.len(), MONTH_DAYS);
+        assert_eq!(month.first().map(|bar| bar.due), Some(1));
+        assert_eq!(month.last().map(|bar| bar.last_day), Some(29));
+        let quarter = due_bars(&due, 0, QUARTER_DAYS);
+        assert_eq!(quarter.len(), 13, "91 days is thirteen weeks");
         assert_eq!(
             quarter
                 .iter()
                 .fold(0_usize, |sum, bar| sum.saturating_add(bar.due)),
-            due.iter().sum::<usize>(),
+            due.iter().take(QUARTER_DAYS).sum::<usize>(),
             "no card is dropped"
         );
-        assert_eq!(forecast_step(90), 7);
-        assert_eq!(forecast_step(30), 1);
+        let all = due_bars(&due, 0, Range::All.window(HISTORY_DAYS));
+        assert_eq!(all.len(), 13, "a year is thirteen months of dues");
+        assert_eq!(forecast_step(MONTH_DAYS), 1);
+        assert_eq!(forecast_step(QUARTER_DAYS), DAYS);
+        assert_eq!(forecast_step(Range::All.window(HISTORY_DAYS)), 30);
 
         // A store that returns fewer days than the horizon still draws.
-        for bar in due_bars(&[], 0, 90) {
+        for bar in due_bars(&[], 0, Range::All.window(HISTORY_DAYS)) {
             assert!(
                 bar.last_day >= bar.first_day,
                 "a short forecast never ends before it starts"
             );
         }
+    }
+
+    #[test]
+    fn all_time_reaches_past_a_year_of_history() {
+        let now = START.saturating_add(400 * 86_400);
+        let summary = build_statistics(
+            &[log(0, Rating::Good, 1_000), log(400, Rating::Good, 1_000)],
+            now,
+            START,
+        );
+        assert_eq!(
+            summary.days.len(),
+            401,
+            "the window starts at the first answer"
+        );
+        assert_eq!(
+            summary.slice(Range::Month).reviews,
+            1,
+            "the month keeps today"
+        );
+        assert_eq!(summary.slice(Range::All).reviews, 2, "all time keeps both");
+        assert_eq!(summary.slice(Range::All).retention.total, 2);
+        let all = trend(&summary.days, Range::All, START);
+        assert_eq!(all.days, 401, "the chart reaches the oldest answer");
+        assert!(
+            all.buckets.len() > 13,
+            "a year and a month is more than thirteen months"
+        );
     }
 
     #[test]

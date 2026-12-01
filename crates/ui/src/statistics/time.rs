@@ -9,7 +9,7 @@ use crate::{
 };
 
 use super::aggregate::{HOURS, Slice, Trend};
-use super::chart::{PLOT_HEIGHT, bar, bar_hue, gap_for, peak_label, plot};
+use super::chart::{PLOT_HEIGHT, bar, bar_hue, gap_for, plot};
 use super::{State, card, days_copy, duration_label, grouped, label};
 
 /// Hour marks under the day histogram.
@@ -50,10 +50,6 @@ impl State {
             col()
                 .w_full()
                 .gap(8.0)
-                .child(peak_label(
-                    format!("max {} reviews", grouped(peak)),
-                    colors,
-                ))
                 .child(bars)
                 .child(hour_axis(colors))
                 .child(tiles(colors, slice)),

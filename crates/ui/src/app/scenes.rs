@@ -33,7 +33,7 @@ pub const SCENES: &[Scene] = &[
     ("add-typst", scene_add_typst),
     ("add-typst-error", scene_add_typst_error),
     ("statistics", scene_statistics),
-    ("statistics-year", scene_statistics_year),
+    ("statistics-all", scene_statistics_all),
     ("settings", scene_settings),
     ("help", scene_help),
     ("deck-options", scene_deck_options),
@@ -218,10 +218,9 @@ fn scene_statistics(state: &mut State) {
     statistics::seed_scene(state);
 }
 
-fn scene_statistics_year(state: &mut State) {
+fn scene_statistics_all(state: &mut State) {
     scene_statistics(state);
-    state.statistics.range = statistics::Range::Year;
-    state.statistics.horizon = 90;
+    state.statistics.range = statistics::Range::All;
 }
 
 fn scene_settings(state: &mut State) {
