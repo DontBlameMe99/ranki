@@ -180,9 +180,7 @@ pub(super) fn tags_group(
                 .fill(Color::TRANSPARENT),
         );
     let tags_row = tags.child(tags_input);
-    let outline = if add.errors.contains_key("tags") {
-        colors.red
-    } else if add.tags.focused {
+    let outline = if add.tags.focused {
         colors.mauve
     } else {
         colors.surface0
