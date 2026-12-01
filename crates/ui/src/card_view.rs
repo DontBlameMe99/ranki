@@ -30,7 +30,9 @@ mod view;
 mod fixtures;
 
 pub use content::Side;
-pub use media::{MediaKind, media_column, media_refs};
+pub use media::{
+    MediaKind, media_column, media_path, media_refs, picture_size,
+};
 pub use metrics::{MIN_STAGE_TEXT_SIZE, stage_text_sizes};
 pub use occlusion::occlusion_media;
 pub use render::{Cache, Rendered, build, render};

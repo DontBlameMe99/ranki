@@ -136,7 +136,6 @@ pub fn seed_occlusion_scene(state: &mut AppState) {
     }
     let occlusion = &mut state.add.occlusion;
     occlusion.image = Some(SCENE_IMAGE.to_owned());
-    occlusion.image_size = Some((720.0, 340.0));
     occlusion.masks = [223.0, 393.0, 563.0]
         .into_iter()
         .map(|x| OcclusionMask {

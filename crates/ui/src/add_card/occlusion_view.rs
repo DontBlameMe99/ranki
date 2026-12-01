@@ -7,6 +7,7 @@ use rune::{
 };
 use rune_kit as kit;
 
+use crate::card_view::{media_path, picture_size as header_size};
 use crate::{app::State as AppState, components, icons, theme};
 
 use super::occlusion::{OcclusionMode, upload_image};
@@ -14,6 +15,23 @@ use super::save::validation;
 use super::style as s;
 
 const OCCLUSION_HEIGHT: f32 = s::CANVAS_MIN_H - 2.0 * s::CANVAS_PAD;
+
+/// Pixel size of the picture the masks sit on.
+///
+/// Masks are fractions of the picture, so its shape has to be known before the
+/// first frame draws them. The decoder answers off-thread, and a finished
+/// decode reports no layout, so the file header answers until then.
+fn picture_size(state: &AppState, name: &str) -> Option<(f32, f32)> {
+    let path = media_path(&state.options.paths.media_dir, name)?;
+    let decoded = state.images.as_ref().and_then(|cache| {
+        cache.file(&path, OCCLUSION_HEIGHT, 1.0).intrinsic_size()
+    });
+    if let Some([width, height]) = decoded {
+        return Some((width, height));
+    }
+    let side = |value: u32| f32::from(u16::try_from(value).unwrap_or(u16::MAX));
+    header_size(&path).map(|(width, height)| (side(width), side(height)))
+}
 
 #[expect(
     clippy::too_many_arguments,
@@ -173,12 +191,23 @@ pub(super) fn occlusion_editor(
         })
         .on_drag(|s: &mut AppState, drag: &mut Drag, tx: &mut Tx| {
             let canvas_size = s.add.occlusion.canvas;
+            let natural = s
+                .add
+                .occlusion
+                .image
+                .as_deref()
+                .and_then(|name| picture_size(s, name));
             let local = (drag.x - s::CANVAS_PAD, drag.y - s::CANVAS_PAD);
             let moved = match drag.phase {
-                Phase::Down => {
-                    s.add.occlusion.press(local, canvas_size, tx.button())
+                Phase::Down => s.add.occlusion.press(
+                    local,
+                    canvas_size,
+                    natural,
+                    tx.button(),
+                ),
+                Phase::Move => {
+                    s.add.occlusion.drag_to(local, canvas_size, natural)
                 }
-                Phase::Move => s.add.occlusion.drag_to(local, canvas_size),
                 Phase::Up if !drag.cancelled() => s.add.occlusion.finish(),
                 Phase::Up => s.add.occlusion.drag.take().is_some(),
             };
@@ -187,27 +216,20 @@ pub(super) fn occlusion_editor(
                 tx.instant();
             }
         });
+    let natural = images
+        .image
+        .as_deref()
+        .and_then(|name| picture_size(state, name));
     if let Some(name) = images.image.as_deref() {
-        let path = state.options.paths.media_dir.join(name);
-        if let Some(cache) = state.images.as_ref() {
-            let image = cache.file(path.clone(), OCCLUSION_HEIGHT, 1.0);
+        if let Some((path, cache)) =
+            media_path(&state.options.paths.media_dir, name)
+                .zip(state.images.as_ref())
+        {
+            let image = cache.file(path, OCCLUSION_HEIGHT, 1.0);
             canvas = canvas.child(
                 el().key("io-image")
                     .w_full()
                     .h(OCCLUSION_HEIGHT)
-                    .on_layout_tx(move |s: &mut AppState, _, _| {
-                        let size = s.images.as_ref().and_then(|cache| {
-                            cache
-                                .file(&path, OCCLUSION_HEIGHT, 1.0)
-                                .intrinsic_size()
-                        });
-                        if let Some([width, height]) = size {
-                            let next = (width, height);
-                            if s.add.occlusion.image_size != Some(next) {
-                                s.add.occlusion.image_size = Some(next);
-                            }
-                        }
-                    })
                     .pixels_fit(image.pixels(), SurfaceFit::Fit),
             );
         }
@@ -218,7 +240,7 @@ pub(super) fn occlusion_editor(
                 .color(colors.overlay),
         );
     }
-    let fitted = images.image_rect();
+    let fitted = images.image_rect(natural);
     let cw = images.canvas.0;
     let ch = images.canvas.1;
     let position = |rect: NormalizedRect| -> (f32, f32, f32, f32) {
@@ -376,7 +398,10 @@ mod tests {
 
     use crate::app::Launch;
 
-    use super::{AppState, occlusion_editor, theme};
+    use crate::add_card::occlusion::Occlusion;
+    use crate::add_card::seed_occlusion_scene;
+
+    use super::{AppState, occlusion_editor, picture_size, theme};
 
     fn editor_view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
         let colors = state.colors();
@@ -423,5 +448,45 @@ mod tests {
             image.rect[0] + image.rect[2] <= editor.rect[0] + editor.rect[2]
         );
         assert!(image.rect[1] >= add.rect[1] + add.rect[3]);
+    }
+
+    /// Masks are fractions of the picture, so the editor has to know its shape.
+    /// The decoder answers off-thread, and nothing re-reports a layout once it
+    /// is done, so the header answers instead of leaving the masks on the
+    /// whole canvas until the next scroll.
+    #[test]
+    fn the_picture_size_comes_from_the_file_before_the_decoder_answers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("collection.anki2");
+        let store = ranki_storage::Collection::create(&path).expect("create");
+        let mut options = crate::Options::default();
+        options.paths.media_dir = dir.path().join("collection.media");
+        let mut state = AppState::launch(Launch {
+            store: Box::new(store),
+            options,
+            save_settings: Arc::new(|_| Ok(())),
+            sync_at_startup: false,
+            startup_sync_result: Arc::new(Mutex::new(None)),
+        });
+        seed_occlusion_scene(&mut state);
+        // No decoder: only the picture file itself can answer.
+        state.images = None;
+
+        let size = {
+            let name =
+                state.add.occlusion.image.clone().expect("scene picture");
+            picture_size(&state, &name)
+        };
+        assert_eq!(size, Some((720.0, 340.0)), "the header answers");
+
+        let occlusion = Occlusion {
+            canvas: (576.0, 358.0),
+            ..Occlusion::default()
+        };
+        assert_eq!(occlusion.image_rect(None).height, 1.0, "no size box");
+        assert!(
+            occlusion.image_rect(size).height < 0.9,
+            "a 720x340 picture is letterboxed in a 576x358 canvas"
+        );
     }
 }

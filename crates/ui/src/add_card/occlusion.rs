@@ -49,7 +49,6 @@ pub(super) enum DragState {
 #[derive(Default)]
 pub(super) struct Occlusion {
     pub(super) image: Option<String>,
-    pub(super) image_size: Option<(f32, f32)>,
     pub(super) masks: Vec<OcclusionMask>,
     pub(super) selected: Option<usize>,
     pub(super) mode: OcclusionMode,
@@ -63,10 +62,14 @@ pub(super) struct Occlusion {
     reason = "pointer geometry uses the old occlusion algorithm"
 )]
 impl Occlusion {
-    pub(super) fn image_rect(&self) -> NormalizedRect {
-        match self.image_size {
-            Some(size) if self.canvas.0 > 0.0 && self.canvas.1 > 0.0 => {
-                contain_rect(size, self.canvas)
+    /// Where the picture sits inside the canvas, from its pixel size.
+    pub(super) fn image_rect(
+        &self,
+        size: Option<(f32, f32)>,
+    ) -> NormalizedRect {
+        match size {
+            Some(picture) if self.canvas.0 > 0.0 && self.canvas.1 > 0.0 => {
+                contain_rect(picture, self.canvas)
             }
             _ => NormalizedRect {
                 left: 0.0,
@@ -81,11 +84,12 @@ impl Occlusion {
         &self,
         local: (f32, f32),
         canvas: (f32, f32),
+        size: Option<(f32, f32)>,
     ) -> Option<(f32, f32)> {
         if canvas.0 <= 0.0 || canvas.1 <= 0.0 {
             return None;
         }
-        let rect = self.image_rect();
+        let rect = self.image_rect(size);
         let width = rect.width * canvas.0;
         let height = rect.height * canvas.1;
         if width <= 0.0 || height <= 0.0 {
@@ -109,12 +113,13 @@ impl Occlusion {
         &mut self,
         local: (f32, f32),
         canvas: (f32, f32),
+        size: Option<(f32, f32)>,
         button: PointerButton,
     ) -> bool {
         if self.image.is_none() {
             return false;
         }
-        let Some(point) = self.point(local, canvas) else {
+        let Some(point) = self.point(local, canvas, size) else {
             return false;
         };
         let hit = self.mask_at(point);
@@ -175,11 +180,12 @@ impl Occlusion {
         &mut self,
         local: (f32, f32),
         canvas: (f32, f32),
+        size: Option<(f32, f32)>,
     ) -> bool {
         let Some(drag) = self.drag else {
             return false;
         };
-        let Some(point) = self.point(local, canvas) else {
+        let Some(point) = self.point(local, canvas, size) else {
             return false;
         };
         match drag {
@@ -307,7 +313,6 @@ impl Occlusion {
 
     pub(super) fn clear(&mut self) {
         self.image = None;
-        self.image_size = None;
         self.masks.clear();
         self.selected = None;
         self.drag = None;
@@ -317,7 +322,7 @@ impl Occlusion {
 /// Opens the image picker and sets the picture the masks sit on.
 #[expect(
     clippy::excessive_nesting,
-    reason = "one file dialog, its copy, and the two fields it resets"
+    reason = "one file dialog, its copy, and the field it resets"
 )]
 pub(super) fn upload_image(tx: &mut Tx) {
     let options = FileDialogOptions {
@@ -335,7 +340,6 @@ pub(super) fn upload_image(tx: &mut Tx) {
                 if s.add.occlusion.image.as_deref() != Some(name.as_str()) {
                     s.add.occlusion.masks.clear();
                 }
-                s.add.occlusion.image_size = None;
                 s.add.occlusion.image = Some(name);
                 s.add.errors.remove("occlusion");
             }
