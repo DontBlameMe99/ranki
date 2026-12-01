@@ -1,8 +1,6 @@
 //! Card media: the images and sounds a field names, and how they draw.
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -41,14 +39,11 @@ pub fn media_path(media_dir: &Path, name: &str) -> Option<PathBuf> {
     single.then(|| media_dir.join(path))
 }
 
-/// How much of the file the size lives in. JPEG puts it after the tables.
-const HEADER_BYTES: u64 = 64 * 1024;
-
 /// The pixel size of an image file, read from its header.
 ///
 /// Image occlusion places masks by fractions of the picture, and the decoder
 /// reports its size off-thread, so the first frames have no size to ask for.
-/// A header is a few dozen bytes, read once per file.
+/// The answer is cached, so each file is read once.
 #[must_use]
 pub fn picture_size(path: &Path) -> Option<(u32, u32)> {
     static SIZES: OnceLock<Mutex<HashMap<PathBuf, (u32, u32)>>> =
@@ -59,132 +54,15 @@ pub fn picture_size(path: &Path) -> Option<(u32, u32)> {
     {
         return Some(size);
     }
-    let size = read_picture_size(path)?;
+    let size = imagesize::size(path).ok()?;
+    let size = (
+        u32::try_from(size.width).ok()?,
+        u32::try_from(size.height).ok()?,
+    );
     if let Ok(mut sizes) = sizes.lock() {
         let _ = sizes.insert(path.to_path_buf(), size);
     }
     Some(size)
-}
-
-fn read_picture_size(path: &Path) -> Option<(u32, u32)> {
-    let mut head = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(HEADER_BYTES)
-        .read_to_end(&mut head)
-        .ok()?;
-    png_size(&head)
-        .or_else(|| gif_size(&head))
-        .or_else(|| jpeg_size(&head))
-        .or_else(|| webp_size(&head))
-}
-
-fn png_size(head: &[u8]) -> Option<(u32, u32)> {
-    let signature = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-    if head.get(..8)? != signature || head.get(12..16)? != b"IHDR" {
-        return None;
-    }
-    Some((be32(head.get(16..20)?)?, be32(head.get(20..24)?)?))
-}
-
-fn gif_size(head: &[u8]) -> Option<(u32, u32)> {
-    if head.get(..6)? != b"GIF87a" && head.get(..6)? != b"GIF89a" {
-        return None;
-    }
-    Some((
-        u32::from(le16(head.get(6..8)?)?),
-        u32::from(le16(head.get(8..10)?)?),
-    ))
-}
-
-fn jpeg_size(head: &[u8]) -> Option<(u32, u32)> {
-    if head.get(..2)? != [0xff, 0xd8] {
-        return None;
-    }
-    let mut at = 2;
-    loop {
-        if head.get(at) != Some(&0xff) {
-            return None;
-        }
-        let marker = head.get(at.checked_add(1)?).copied()?;
-        // Standalone markers carry no length.
-        if (0xd0..=0xd9).contains(&marker) {
-            at = at.checked_add(2)?;
-            continue;
-        }
-        let length_at = at.checked_add(2)?;
-        let length =
-            usize::from(be16(head.get(length_at..length_at.checked_add(2)?)?)?);
-        // Every start-of-frame marker holds the size after its precision.
-        let frame = matches!(
-            marker,
-            0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf
-        );
-        if frame {
-            let height_at = length_at.checked_add(3)?;
-            let width_at = height_at.checked_add(2)?;
-            let height = u32::from(be16(head.get(height_at..width_at)?)?);
-            let width =
-                u32::from(be16(head.get(width_at..width_at.checked_add(2)?)?)?);
-            return Some((width, height));
-        }
-        if length < 2 {
-            return None;
-        }
-        at = at.checked_add(2)?.checked_add(length)?;
-    }
-}
-
-fn webp_size(head: &[u8]) -> Option<(u32, u32)> {
-    if head.get(..4)? != b"RIFF" || head.get(8..12)? != b"WEBP" {
-        return None;
-    }
-    match head.get(12..16)? {
-        b"VP8 " => {
-            if head.get(23..26)? != [0x9d, 0x01, 0x2a] {
-                return None;
-            }
-            let width = le16(head.get(26..28)?)? & 0x3fff;
-            let height = le16(head.get(28..30)?)? & 0x3fff;
-            Some((u32::from(width), u32::from(height)))
-        }
-        b"VP8L" => {
-            if head.get(20) != Some(&0x2f) {
-                return None;
-            }
-            let bits = le32(head.get(21..25)?)?;
-            let width = (bits & 0x3fff).checked_add(1)?;
-            let height = ((bits >> 14) & 0x3fff).checked_add(1)?;
-            Some((width, height))
-        }
-        b"VP8X" => {
-            let width = le24(head.get(24..27)?)?.checked_add(1)?;
-            let height = le24(head.get(27..30)?)?.checked_add(1)?;
-            Some((width, height))
-        }
-        _ => None,
-    }
-}
-
-fn be16(bytes: &[u8]) -> Option<u16> {
-    Some(u16::from_be_bytes(bytes.try_into().ok()?))
-}
-
-fn be32(bytes: &[u8]) -> Option<u32> {
-    Some(u32::from_be_bytes(bytes.try_into().ok()?))
-}
-
-fn le16(bytes: &[u8]) -> Option<u16> {
-    Some(u16::from_le_bytes(bytes.try_into().ok()?))
-}
-
-fn le24(bytes: &[u8]) -> Option<u32> {
-    let [low, middle, high] = <[u8; 3]>::try_from(bytes).ok()?;
-    Some(u32::from(low) | (u32::from(middle) << 8) | (u32::from(high) << 16))
-}
-
-fn le32(bytes: &[u8]) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.try_into().ok()?))
 }
 
 fn media_image(
@@ -380,71 +258,45 @@ mod tests {
     use ranki_model::media::media_field;
     use rune::{Cx, El, Env, Runtime};
     use std::fs;
-    use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::process;
     use std::sync::{Arc, Mutex};
 
-    fn sized(name: &str, head: &[u8]) -> Option<(u32, u32)> {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = dir.path().join(name);
-        let mut file = std::fs::File::create(&path).expect("write fixture");
-        file.write_all(head).expect("write fixture");
+    /// Every fixture came out of an image encoder, so the size is read from the
+    /// same bytes a card points at. The sizes differ per file, so a header
+    /// parsed as the wrong format cannot pass.
+    fn fixture(name: &str) -> Option<(u32, u32)> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join(name);
         picture_size(&path)
     }
 
-    fn png(width: u32, height: u32) -> Vec<u8> {
-        let mut head = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-        head.extend_from_slice(&13u32.to_be_bytes());
-        head.extend_from_slice(b"IHDR");
-        head.extend_from_slice(&width.to_be_bytes());
-        head.extend_from_slice(&height.to_be_bytes());
-        head.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
-        head
-    }
-
     #[test]
-    fn reads_the_size_from_a_png() {
-        assert_eq!(sized("card.png", &png(720, 340)), Some((720, 340)));
-    }
-
-    #[test]
-    fn reads_the_size_from_a_gif() {
-        let mut head = b"GIF89a".to_vec();
-        head.extend_from_slice(&320u16.to_le_bytes());
-        head.extend_from_slice(&240u16.to_le_bytes());
-        assert_eq!(sized("card.gif", &head), Some((320, 240)));
-    }
-
-    #[test]
-    fn reads_the_size_past_the_jpeg_tables() {
-        let mut head = vec![0xff, 0xd8];
-        // An APP0 segment the size sits behind, as a real photo has.
-        head.extend_from_slice(&[0xff, 0xe0, 0x00, 0x10]);
-        head.extend_from_slice(&[0u8; 14]);
-        head.extend_from_slice(&[0xff, 0xc0, 0x00, 0x11, 0x08]);
-        head.extend_from_slice(&300u16.to_be_bytes());
-        head.extend_from_slice(&500u16.to_be_bytes());
-        head.extend_from_slice(&[0u8; 8]);
-        assert_eq!(sized("card.jpg", &head), Some((500, 300)));
-    }
-
-    #[test]
-    fn reads_the_size_from_a_lossless_webp() {
-        let mut head = b"RIFF".to_vec();
-        head.extend_from_slice(&[0u8; 4]);
-        head.extend_from_slice(b"WEBP");
-        head.extend_from_slice(b"VP8L");
-        head.extend_from_slice(&[0u8; 4]);
-        head.push(0x2f);
-        let bits = 0x012b_u32 | (0x00c7_u32 << 14);
-        head.extend_from_slice(&bits.to_le_bytes());
-        assert_eq!(sized("card.webp", &head), Some((300, 200)));
+    fn reads_the_size_from_every_format_a_card_uses() {
+        let sizes = [
+            ("card.png", (12, 8)),
+            ("card.gif", (10, 6)),
+            // The size sits behind the tables, as it does in a photograph.
+            ("card.jpg", (9, 7)),
+            // And behind an 8 KiB EXIF block here.
+            ("card-exif.jpg", (7, 5)),
+            ("card-vp8.webp", (6, 4)),
+            ("card-vp8l.webp", (5, 3)),
+            ("card-vp8x.webp", (4, 2)),
+        ];
+        for (name, size) in sizes {
+            assert_eq!(fixture(name), Some(size), "{name}");
+        }
     }
 
     #[test]
     fn a_file_that_is_not_an_image_has_no_size() {
-        assert_eq!(sized("card.png", b"not an image"), None);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("card.png");
+        std::fs::write(&path, b"not an image").expect("write fixture");
+        assert_eq!(picture_size(&path), None);
     }
 
     #[test]
