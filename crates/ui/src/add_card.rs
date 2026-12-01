@@ -5,6 +5,7 @@ mod color;
 mod deck_picker;
 mod fields;
 mod markup;
+mod media;
 mod note_types;
 mod occlusion;
 mod occlusion_view;

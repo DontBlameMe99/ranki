@@ -10,6 +10,7 @@ mod deck;
 mod filtered;
 mod id;
 pub mod image_occlusion;
+pub mod media;
 mod note;
 pub mod occlusion;
 pub mod options;

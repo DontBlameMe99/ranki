@@ -4,11 +4,14 @@ use rune::{Cx, El, col, row};
 use rune_kit as kit;
 
 use super::{State, View};
-use crate::{components, deck_options, filtered_deck, nav, study_ahead, theme};
+use crate::{
+    components, deck_options, filtered_deck, nav, sound, study_ahead, theme,
+};
 
-/// Sets up the state that needs the app's waker.
+/// Sets up the state that needs the app's waker and its process.
 pub fn setup(state: &mut State, waker: rune::Waker) {
     state.images = Some(rune::ImageCache::new(waker));
+    state.sound = sound::Player::open();
 }
 
 /// The app's view: the shell around the visible screen.

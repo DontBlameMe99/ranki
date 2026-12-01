@@ -99,6 +99,29 @@ pub(super) fn apply_loaded(
     state.review.answer = Some(loaded.answer);
     state.review.last_tick = Some(state.clock);
     refresh_previews(state);
+    play_question(state);
+}
+
+/// Plays the sounds the question names as the card appears, like Anki.
+pub(super) fn play_question(state: &AppState) {
+    if let Some(question) = state.review.question.as_ref() {
+        card_view::play_sounds(
+            &state.sound,
+            &state.options.paths.media_dir,
+            &question.media,
+        );
+    }
+}
+
+/// Plays the sounds the answer names when the answer shows.
+pub(super) fn play_answer(state: &AppState) {
+    if let Some(answer) = state.review.answer.as_ref() {
+        card_view::play_sounds(
+            &state.sound,
+            &state.options.paths.media_dir,
+            &answer.media,
+        );
+    }
 }
 
 /// Drops the rendered sides so nothing stale shows on an empty stage.

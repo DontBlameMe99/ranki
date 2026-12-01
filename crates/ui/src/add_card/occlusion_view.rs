@@ -110,7 +110,7 @@ pub(super) fn occlusion_editor(
             s.add.occlusion.clear();
             tx.instant();
         } else {
-            upload_image(s, 0, tx, true);
+            upload_image(tx);
         }
     });
     let mut editor = col()

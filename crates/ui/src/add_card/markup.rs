@@ -10,7 +10,7 @@ use crate::{
 };
 
 use super::color::color_buttons;
-use super::occlusion::upload_image;
+use super::media::upload_media;
 use super::preview::update_preview;
 use super::style as s;
 
@@ -62,10 +62,10 @@ pub(super) fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
     row_el = row_el.children(color_buttons(colors, index));
     row_el = row_el.child(tool_button(
         colors,
-        "Image",
-        "Insert image",
-        Some((&icons::TOOL_IMAGE, 20.0)),
-        move |s: &mut AppState, tx: &mut Tx| upload_image(s, index, tx, false),
+        "Media",
+        "Add media",
+        Some((&icons::TOOL_MEDIA, 20.0)),
+        move |_s: &mut AppState, tx: &mut Tx| upload_media(index, tx),
     ));
     if state
         .models

@@ -54,6 +54,7 @@ pub fn capture(state: &State) -> UiState {
         sync: _,
         nav,
         images: _,
+        sound: _,
         cards: _,
         expanded,
         selected,

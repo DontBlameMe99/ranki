@@ -2,14 +2,11 @@
 
 use ranki_model::occlusion::{
     IMAGE_EXTENSIONS, MaskShape, NormalizedRect, OcclusionMask, contain_rect,
-    default_mask, image_field, import_image,
+    default_mask, import_image,
 };
 use rune::{FileDialogOptions, PointerButton, Tx};
 
 use crate::app::{State as AppState, ToastKind};
-
-use super::fields::field_at;
-use super::preview::update_preview;
 
 const MIN_MASK_SIZE: f32 = 0.01;
 
@@ -317,17 +314,12 @@ impl Occlusion {
     }
 }
 
+/// Opens the image picker and sets the picture the masks sit on.
 #[expect(
-    clippy::too_many_arguments,
     clippy::excessive_nesting,
-    reason = "one file dialog and its two targets"
+    reason = "one file dialog, its copy, and the two fields it resets"
 )]
-pub(super) fn upload_image(
-    _state: &mut AppState,
-    index: usize,
-    tx: &mut Tx,
-    occlusion: bool,
-) {
+pub(super) fn upload_image(tx: &mut Tx) {
     let options = FileDialogOptions {
         title: "Choose image".to_owned(),
         ..FileDialogOptions::default()
@@ -340,18 +332,12 @@ pub(super) fn upload_image(
         let media_dir = s.options.paths.media_dir.clone();
         match import_image(&path, &media_dir) {
             Ok(name) => {
-                if occlusion {
-                    if s.add.occlusion.image.as_deref() != Some(name.as_str()) {
-                        s.add.occlusion.masks.clear();
-                    }
-                    s.add.occlusion.image_size = None;
-                    s.add.occlusion.image = Some(name);
-                    s.add.errors.remove("occlusion");
-                } else {
-                    let markup = image_field(&name);
-                    field_at(&mut s.add, index).insert(&markup);
-                    update_preview(s);
+                if s.add.occlusion.image.as_deref() != Some(name.as_str()) {
+                    s.add.occlusion.masks.clear();
                 }
+                s.add.occlusion.image_size = None;
+                s.add.occlusion.image = Some(name);
+                s.add.errors.remove("occlusion");
             }
             Err(error) => {
                 s.toast(

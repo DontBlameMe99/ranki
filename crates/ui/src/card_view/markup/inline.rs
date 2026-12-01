@@ -45,6 +45,13 @@ pub fn styled_text(input: &str) -> Vec<TextRun> {
             }
             continue;
         }
+        // Anki hides the sound tag; the media row stands in for it.
+        if rest.starts_with("[sound:")
+            && let Some(end) = rest.find(']')
+        {
+            cursor = cursor.saturating_add(end).saturating_add(1);
+            continue;
+        }
         if rest.starts_with("<code")
             && let Some(tag_end) = rest.find('>')
         {
@@ -270,6 +277,16 @@ mod tests {
     #[test]
     fn strip_tags_keeps_math_inequalities() {
         assert_eq!(strip_tags("x \\(a < b\\) y"), "x \\(a < b\\) y");
+    }
+
+    #[test]
+    fn strip_tags_hides_sound_tags_the_way_anki_does() {
+        assert_eq!(
+            strip_tags("[sound:beep.mp3] what does this card sound like?"),
+            "what does this card sound like?",
+            "the media row stands in for the tag"
+        );
+        assert_eq!(strip_tags("plain words"), "plain words");
     }
 
     #[test]
