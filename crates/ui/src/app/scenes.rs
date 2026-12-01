@@ -15,6 +15,7 @@ pub const SCENES: &[Scene] = &[
     ("answer", scene_answer),
     ("add", scene_add),
     ("add-occlusion", scene_add_occlusion),
+    ("add-long", scene_add_long),
     ("add-typst", scene_add_typst),
     ("add-typst-error", scene_add_typst_error),
     ("statistics", scene_statistics),
@@ -90,6 +91,13 @@ fn scene_add(state: &mut State) {
     select_first_deck(state);
     add_card::refresh(state);
     add_card::seed_cloze_scene(state);
+}
+
+fn scene_add_long(state: &mut State) {
+    state.view = View::AddCard;
+    select_first_deck(state);
+    add_card::refresh(state);
+    add_card::seed_long_edit_scene(state);
 }
 
 fn scene_add_typst(state: &mut State) {

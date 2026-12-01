@@ -430,6 +430,79 @@ fn add_card_geometry_and_styles_match_the_measurements() -> Result<(), String> {
     Ok(())
 }
 
+fn open_long_edit(f: Fixture, viewport: (f32, f32)) -> Result<Fixture, String> {
+    let mut f = f;
+    let state = f.rt.state;
+    f.rt = runtime_at(state, viewport);
+    let card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    let (card_id, note_id) = (card.id, card.note_id);
+    f.rt.update(|state, tx| add_card::edit_note(state, card_id, note_id, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(
+        &mut f.rt,
+        " and a tail long enough to run well past the middle of the header",
+    );
+    f.rt.frame(STEP);
+    Ok(f)
+}
+
+#[test]
+fn a_long_title_stays_in_its_half_of_the_header() -> Result<(), String> {
+    let f = open_long_edit(seed(1, no_save())?, (1280.0, 800.0))?;
+
+    let header = element_by_key(&f.rt, "add-header")?;
+    let title = element_by_key(&f.rt, "add-title")?;
+    assert!(
+        title.rect[2] <= header.rect[2] / 2.0 + 1.0,
+        "title keeps its half: {} of {}",
+        title.rect[2],
+        header.rect[2]
+    );
+
+    let deck = element_by_key(&f.rt, "add-deck-picker")?;
+    assert!(
+        near(deck.rect[1], header.rect[1]),
+        "deck button stays on the header row: {} vs {}",
+        deck.rect[1],
+        header.rect[1]
+    );
+    assert!(
+        deck.rect[0] + deck.rect[2] <= header.rect[0] + header.rect[2] + 1.0,
+        "deck button ends inside the header"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_long_title_takes_the_row_when_the_deck_button_wraps() -> Result<(), String>
+{
+    let f = open_long_edit(seed(1, no_save())?, (700.0, 800.0))?;
+
+    let header = element_by_key(&f.rt, "add-header")?;
+    let title = element_by_key(&f.rt, "add-title")?;
+    assert!(
+        title.rect[2] > header.rect[2] / 2.0,
+        "title takes the row: {} of {}",
+        title.rect[2],
+        header.rect[2]
+    );
+
+    let deck = element_by_key(&f.rt, "add-deck-picker")?;
+    assert!(
+        deck.rect[1] >= header.rect[1] + title.rect[3],
+        "deck button wraps below the title: {} vs {}",
+        deck.rect[1],
+        header.rect[1] + title.rect[3]
+    );
+    Ok(())
+}
+
 #[test]
 fn backspace_on_an_empty_tag_field_removes_the_last_chip() -> Result<(), String>
 {

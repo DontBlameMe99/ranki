@@ -10,6 +10,7 @@ use ranki_model::{
 use crate::app::State as AppState;
 
 use super::fields::reset_fields;
+use super::open::reset_draft;
 use super::preview::update_preview;
 use super::scene_image;
 
@@ -38,6 +39,22 @@ pub fn seed_cloze_scene(state: &mut AppState) {
         );
     }
     state.add.tag_chips = vec!["numbers".to_owned()];
+    update_preview(state);
+}
+
+/// Seeds an edited card whose question is long enough to overrun the header.
+pub fn seed_long_edit_scene(state: &mut AppState) {
+    reset_draft(state);
+    seed_cloze_scene(state);
+    if let Some(field) = state.add.fields.first_mut() {
+        field.replace_text(
+            "In the first chapter of the manual the author explains why the \
+             long established procedure for replacing a worn timing belt \
+             should never be attempted while the engine is still warm"
+                .to_owned(),
+        );
+    }
+    state.add.edit = Some((1, 1));
     update_preview(state);
 }
 

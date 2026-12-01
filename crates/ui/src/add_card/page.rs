@@ -75,6 +75,16 @@ impl State {
                 }
             });
 
+        // The title and the deck button share the row: the title keeps half of
+        // it, or all of it once the button has to wrap below.
+        let header_width = content_width.min(s::PAGE_MAX_WIDTH);
+        let title_half = (header_width - s::HEADER_GAP) / 2.0;
+        let title_max =
+            if title_half + s::HEADER_GAP + s::DECK_MIN_W <= header_width {
+                title_half
+            } else {
+                header_width
+            };
         let header = row()
             .key("add-header")
             .w_full()
@@ -82,7 +92,14 @@ impl State {
             .gap(s::HEADER_GAP)
             .justify_between()
             .flex_wrap()
-            .child(text(title).font(s::title()).color(colors.text))
+            .child(
+                text(title)
+                    .key("add-title")
+                    .font(s::title())
+                    .color(colors.text)
+                    .truncate()
+                    .max_w(title_max),
+            )
             .child(deck_button(state, &kit));
 
         let mut page = col()
