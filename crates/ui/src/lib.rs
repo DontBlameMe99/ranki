@@ -33,7 +33,9 @@ use ranki_model::{Settings, Store};
 use ranki_sync::SyncOutcome;
 use rune::{App, AppSpec};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+pub use app::SchedulerUpdate;
 pub use bench::{BenchApp, BenchKey};
 pub use ranki_model::ThemeChoice;
 
@@ -63,6 +65,7 @@ pub fn run(
     save_settings: SettingsSaver,
     sync_at_startup: bool,
     startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
+    scheduler_update: app::SchedulerUpdate,
 ) {
     rune::set_app_id("ranki");
     let spec = AppSpec {
@@ -80,13 +83,20 @@ pub fn run(
     };
     App::new(spec)
         .init(move || {
-            app::State::launch(app::Launch {
+            let mut state = app::State::launch_loading(app::Launch {
                 store,
                 options,
                 save_settings,
                 sync_at_startup,
                 startup_sync_result,
-            })
+            });
+            state.scheduler_update = scheduler_update;
+            state
+        })
+        // A headless capture waits for the collection read, so a snapshot of
+        // the real collection shows the decks instead of an empty table.
+        .settle_ready(Duration::from_secs(5), |state| {
+            !state.startup_load.pending()
         })
         .on_quit(|state, _tx| {
             if let Err(error) = state.save_now() {

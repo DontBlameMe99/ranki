@@ -13,7 +13,8 @@ use rune::Tx;
 use rune_kit as kit;
 
 use super::{
-    Confirmation, MAX_TOASTS, TOAST_LIFETIME, Toast, ToastHold, ToastKind,
+    Confirmation, MAX_TOASTS, StartupLoad, TOAST_LIFETIME, Toast, ToastHold,
+    ToastKind,
 };
 use crate::{
     Options, SettingsSaver, add_card, browse, card_view, components,
@@ -58,6 +59,9 @@ impl From<View> for UiView {
         }
     }
 }
+
+/// Scheduler weights the auto-optimizer fitted while the window was open.
+pub type SchedulerUpdate = Arc<Mutex<Option<ranki_core::FsrsParams>>>;
 
 /// Values the window needs before the Rune state exists.
 pub struct Launch {
@@ -140,6 +144,10 @@ pub struct State {
     pub pending_ui_write: Option<(f64, UiState)>,
     /// The last component theme built, with the appearance it belongs to.
     pub kit_cache: RefCell<Option<(theme::Theme, kit::Kit)>>,
+    /// The deck and model read the first frame waits for.
+    pub startup_load: StartupLoad,
+    /// Weights the optimizer fitted while the window was open.
+    pub scheduler_update: SchedulerUpdate,
 }
 /// Scene work that needs the frame's `Tx`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,8 +161,36 @@ impl State {
         unreachable!("ranki-ui builds its state with App::init")
     }
 
-    /// Builds the window state from the binary's arguments.
+    /// Builds the window state from the binary's arguments, reading the
+    /// collection before the first frame.
     pub fn launch(launch: Launch) -> Self {
+        let mut state = Self::build(launch);
+        let saved = state.options.ui_state.clone();
+        state.reload_collection();
+        persist::restore(&mut state, &saved);
+        state.options.ui_state = persist::capture(&state);
+        state.last_saved = state.options.clone();
+        // The deck screen draws its counts on the first frame, so they are
+        // filled here instead of by the scroll container's layout callback.
+        decks::refresh(&mut state);
+        state
+    }
+
+    /// Builds the window state the same way, and leaves the deck list, the
+    /// note models, and their counts to [`super::startup`], so the first frame
+    /// draws without opening the collection.
+    pub fn launch_loading(launch: Launch) -> Self {
+        let mut state = Self::build(launch);
+        let saved = state.options.ui_state.clone();
+        persist::restore(&mut state, &saved);
+        state.options.ui_state = persist::capture(&state);
+        state.last_saved = state.options.clone();
+        state.startup_load = StartupLoad::deferred();
+        state
+    }
+
+    /// The field values both launches share.
+    fn build(launch: Launch) -> Self {
         let Launch {
             store,
             options,
@@ -165,7 +201,7 @@ impl State {
         let scheduler = ranki_core::from_settings(&options);
         let saved = options.ui_state.clone();
         let last_saved = options.clone();
-        let mut state = Self {
+        Self {
             store,
             options,
             save_settings,
@@ -214,15 +250,9 @@ impl State {
             last_saved,
             pending_ui_write: None,
             kit_cache: RefCell::new(None),
-        };
-        state.reload_collection();
-        persist::restore(&mut state, &saved);
-        state.options.ui_state = persist::capture(&state);
-        state.last_saved = state.options.clone();
-        // The deck screen draws its counts on the first frame, so they are
-        // filled here instead of by the scroll container's layout callback.
-        decks::refresh(&mut state);
-        state
+            startup_load: StartupLoad::default(),
+            scheduler_update: SchedulerUpdate::default(),
+        }
     }
 
     /// The resolved appearance.

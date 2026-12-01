@@ -57,7 +57,8 @@ pub fn run_deck_command(
         }
         #[cfg(feature = "desktop")]
         Command::Gui { .. } => {}
-        Command::Decks
+        Command::SyncAfterQuit
+        | Command::Decks
         | Command::DeckFilter { .. }
         | Command::Due { .. }
         | Command::Search { .. }

@@ -136,7 +136,7 @@ fn review_records(history: &[RevLog]) -> Vec<ReviewRecord> {
     records
 }
 
-fn configured_params(config: &Config) -> FsrsParams {
+pub(super) fn configured_params(config: &Config) -> FsrsParams {
     let params =
         FsrsParams::from_slice(&config.scheduler.params).unwrap_or_default();
     params.with_decay(config.scheduler.decay)

@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use ranki_model::{DeckStats, ExamStatus, Id};
+use ranki_model::{Deck, DeckStats, ExamStatus, Id, Store};
 use rune::{PointerPress, TextEdit};
 
 use crate::app::{State as AppState, ToastKind};
@@ -116,59 +116,94 @@ impl Default for State {
     }
 }
 
+/// The counts that drive the summary, forecast, and table.
+#[derive(Default)]
+pub struct Counts {
+    pub stats: Vec<DeckStats>,
+    pub forecast: Vec<usize>,
+    pub totals: DeckStats,
+    /// Replaced only when `exam_status` read, so a failure keeps what is shown.
+    pub exam: Option<Vec<ExamStatus>>,
+    pub today: i64,
+    pub collection_start: i64,
+}
+
+impl Counts {
+    /// Reads every count the screen shows, on the caller's connection.
+    #[must_use]
+    pub fn read(store: &dyn Store, decks: &[Deck], now: i64) -> Self {
+        let stats: Vec<DeckStats> = match store.deck_stats(now) {
+            Ok(totals) => {
+                let lookup = totals.into_iter().collect::<HashMap<_, _>>();
+                decks
+                    .iter()
+                    .map(|deck| {
+                        lookup.get(&deck.id).copied().unwrap_or_default()
+                    })
+                    .collect()
+            }
+            Err(_) => decks
+                .iter()
+                .map(|deck| store.stats(Some(deck.id), now).unwrap_or_default())
+                .collect(),
+        };
+        let forecast =
+            store.due_forecast(FORECAST_DAYS, now).unwrap_or_default();
+        let names = decks
+            .iter()
+            .map(|deck| deck.name.as_str())
+            .collect::<HashSet<_>>();
+        let mut totals = DeckStats::default();
+        for (deck, stat) in decks.iter().zip(stats.iter()) {
+            let nested = deck.name.match_indices("::").any(|(index, _)| {
+                deck.name
+                    .get(..index)
+                    .is_some_and(|prefix| names.contains(prefix))
+            });
+            if !nested {
+                add_stats(&mut totals, *stat);
+            }
+        }
+        Self {
+            stats,
+            forecast,
+            totals,
+            exam: store.exam_status(now).ok(),
+            today: i64::from(
+                store.timing(now).map(|t| t.days_elapsed).unwrap_or(0),
+            ),
+            collection_start: store.collection_created().unwrap_or(0),
+        }
+    }
+}
+
 /// Recomputes the counts that drive the summary, forecast, and table.
 pub fn refresh(state: &mut AppState) {
-    let now = unix_now();
-    let decks = state.decks.clone();
-    let stats: Vec<DeckStats> = match state.store.deck_stats(now) {
-        Ok(totals) => {
-            let lookup = totals.into_iter().collect::<HashMap<_, _>>();
-            decks
-                .iter()
-                .map(|deck| lookup.get(&deck.id).copied().unwrap_or_default())
-                .collect()
-        }
-        Err(_) => decks
-            .iter()
-            .map(|deck| {
-                state.store.stats(Some(deck.id), now).unwrap_or_default()
-            })
-            .collect(),
-    };
-    let forecast = state
-        .store
-        .due_forecast(FORECAST_DAYS, now)
-        .unwrap_or_default();
-    let names = decks
-        .iter()
-        .map(|deck| deck.name.as_str())
-        .collect::<HashSet<_>>();
-    let mut totals = DeckStats::default();
-    for (deck, stat) in decks.iter().zip(stats.iter()) {
-        let nested = deck.name.match_indices("::").any(|(index, _)| {
-            deck.name
-                .get(..index)
-                .is_some_and(|prefix| names.contains(prefix))
-        });
-        if !nested {
-            add_stats(&mut totals, *stat);
-        }
+    if state.startup_load.pending() {
+        return;
     }
-    let read = state.store.exam_status(now);
+    let counts = Counts::read(state.store.as_ref(), &state.decks, unix_now());
+    apply(state, counts);
+}
+
+/// Draws counts read here or by the background startup read.
+pub fn apply(state: &mut AppState, counts: Counts) {
     let ui = &mut state.decks_ui;
-    ui.stats = stats;
-    ui.forecast = forecast;
-    ui.totals = totals;
-    if let Ok(exam) = read {
+    ui.stats = counts.stats;
+    ui.forecast = counts.forecast;
+    ui.totals = counts.totals;
+    if let Some(exam) = counts.exam {
         ui.exam = exam;
     }
-    ui.today =
-        i64::from(state.store.timing(now).map(|t| t.days_elapsed).unwrap_or(0));
-    ui.collection_start = state.store.collection_created().unwrap_or(0);
+    ui.today = counts.today;
+    ui.collection_start = counts.collection_start;
     ui.stale = false;
     ui.invalidate();
 }
 pub fn needs_refresh(state: &AppState) -> bool {
+    if state.startup_load.pending() {
+        return false;
+    }
     if state.decks_ui.stale {
         return true;
     }

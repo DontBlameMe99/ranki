@@ -14,6 +14,8 @@ use ranki_sync::SyncClient;
 use ranki_sync::SyncError;
 use ranki_sync::SyncState;
 use ranki_sync::SyncTransport;
+#[cfg(feature = "desktop")]
+use ranki_sync::set_host_key;
 
 /// Credentials loaded for one process. Passwords are only held for login.
 pub(crate) struct SyncAuth {
@@ -57,11 +59,36 @@ fn read_state(path: &Path) -> Option<SyncState> {
         .and_then(|text| serde_json::from_str::<SyncState>(&text).ok())
 }
 
+/// The host key these credentials carry, if they carry one.
+#[must_use]
+pub(crate) fn host_key(auth: Option<&SyncAuth>) -> Option<&str> {
+    auth.and_then(|credentials| credentials.host_key.as_deref())
+}
+
 /// Whether a previous login left a host key in the local sync state.
 #[must_use]
 pub(crate) fn has_stored_key(settings: &Settings) -> bool {
     read_state(&settings.paths.sync_state)
         .is_some_and(|state| !state.host_key.is_empty())
+}
+
+/// Hands the host key this command resolved to the state file, so the window's
+/// own startup sync can use it, and reports whether the window can sign in.
+///
+/// A one-time username and password is the one credential the window cannot
+/// take over, so that command still syncs before it opens.
+#[cfg(feature = "desktop")]
+#[must_use]
+pub(crate) fn hand_key_to_window(
+    settings: &Settings,
+    auth: Option<&SyncAuth>,
+) -> bool {
+    if let Some(key) = host_key(auth)
+        && let Err(error) = set_host_key(&settings.paths.sync_state, key)
+    {
+        eprintln!("ranki: sync: cannot store the host key: {error}");
+    }
+    has_stored_key(settings)
 }
 
 #[cfg(test)]
@@ -224,12 +251,37 @@ mod tests {
     use super::SyncAuth;
     use super::SyncEnv;
     use super::credentials_for;
+    use super::hand_key_to_window;
     use super::load_auth;
     use crate::config::CliSyncOverrides;
     use crate::sync::TransportRef;
     use crate::sync::fixtures::seed_state;
     use crate::sync::fixtures::settings;
     use crate::sync::sync_once;
+
+    #[test]
+    fn a_configured_host_key_is_handed_to_the_window() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = settings(directory.path());
+        let auth = SyncAuth::stored("file-key");
+
+        assert!(hand_key_to_window(&settings, Some(&auth)));
+        let state = ranki_sync::SyncState::load(&settings.paths.sync_state)
+            .expect("sync state");
+        assert_eq!(state.host_key, "file-key");
+    }
+
+    #[test]
+    fn a_login_without_a_key_still_syncs_before_the_window() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = settings(directory.path());
+        let auth = SyncAuth {
+            host_key: None,
+            login: Some(Credentials::new("alice", "secret")),
+        };
+
+        assert!(!hand_key_to_window(&settings, Some(&auth)));
+    }
 
     #[test]
     fn env_credentials_are_loaded() {

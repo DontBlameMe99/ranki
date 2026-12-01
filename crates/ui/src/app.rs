@@ -9,6 +9,7 @@ mod poll;
 mod save;
 mod scenes;
 mod shell;
+mod startup;
 mod state;
 mod toast;
 
@@ -20,7 +21,10 @@ pub use keys::{on_key, set_aside_for_key};
 pub use poll::poll;
 pub use scenes::SCENES;
 pub use shell::{setup, view};
-pub use state::{Launch, PendingScene, State, View};
+pub use startup::{
+    StartupLoad, poll as poll_startup_load, start as start_startup_load,
+};
+pub use state::{Launch, PendingScene, SchedulerUpdate, State, View};
 pub use toast::{
     EXTERNAL_CHANGE_MESSAGE, MAX_TOASTS, TOAST_LIFETIME, Toast, ToastHold,
     ToastKind,

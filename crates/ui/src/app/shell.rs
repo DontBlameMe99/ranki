@@ -1,9 +1,11 @@
 //! The app shell: the visible screen's frame, its overlays, and setup.
 
+use std::sync::Arc;
+
 use rune::{Cx, El, col, row};
 use rune_kit as kit;
 
-use super::{State, View};
+use super::{State, View, start_startup_load};
 use crate::{
     components, deck_options, exam, filtered_deck, nav, sound, study_ahead,
     theme,
@@ -11,8 +13,10 @@ use crate::{
 
 /// Sets up the state that needs the app's waker and its process.
 pub fn setup(state: &mut State, waker: rune::Waker) {
-    state.images = Some(rune::ImageCache::new(waker));
     state.sound = sound::Player::open();
+    // The window is up: now the collection can answer.
+    start_startup_load(state, Arc::clone(&waker));
+    state.images = Some(rune::ImageCache::new(waker));
 }
 
 /// The app's view: the shell around the visible screen.

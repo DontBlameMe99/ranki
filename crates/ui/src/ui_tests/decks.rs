@@ -3,17 +3,19 @@
 
 use super::{
     Fixture, Rt, STEP, assert_near, by_key, click_key, click_label, contains,
-    counting_seed, near, no_save, press, row_count, runtime_at, seed,
+    counting_seed, near, no_save, press, row_count, runtime, runtime_at, seed,
     start_review, style, text, text_in,
 };
 use crate::{
-    ThemeChoice,
-    app::{UiAction, View, dispatch},
+    Options, ThemeChoice,
+    app::{Launch, State, UiAction, View, dispatch, start_startup_load},
     decks, review, theme,
 };
-use ranki_model::{CardQueue, CardType};
+use ranki_model::{CardQueue, CardType, NewNote, StockModelKind, Store};
 use rune::{ElementInfo, Key, Mods};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn text_element(rt: &Rt, value: &str) -> ElementInfo {
     rt.elements()
@@ -993,4 +995,81 @@ fn the_deck_table_keeps_the_page_bottom_at_the_end_of_the_scroll()
         "the table ends {bottom}, the page bottom {end}"
     );
     Ok(())
+}
+
+/// A window that opens before the collection is read draws the deck table on
+/// the frame after the background read lands, not before it.
+#[test]
+fn a_deferred_launch_fills_the_deck_table_from_the_background_read()
+-> Result<(), String> {
+    let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let path = directory.path().join("collection.anki2");
+    let mut store = ranki_storage::Collection::create(&path)
+        .map_err(|error| error.to_string())?;
+    let model = store
+        .ensure_model(StockModelKind::Basic)
+        .map_err(|error| error.to_string())?;
+    let deck = store
+        .create_deck("Seeded")
+        .map_err(|error| error.to_string())?;
+    for index in 0..3 {
+        let _ = store
+            .add_note(&NewNote {
+                model_id: model.id,
+                deck_id: deck.id,
+                fields: vec![
+                    format!("Question {index}?"),
+                    format!("Answer {index}!"),
+                ],
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    }
+    let mut options = Options::default();
+    options.paths.collection = path;
+    let mut rt = runtime(State::launch_loading(Launch {
+        store: Box::new(store),
+        options,
+        save_settings: no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+    }));
+
+    assert!(rt.state.startup_load.pending(), "the read is still owed");
+    assert!(rt.state.decks.is_empty(), "no deck list on the first frame");
+    let first = by_key(&rt, "decks-pending");
+    assert_eq!(first.role, "group");
+    assert!(
+        !row_keys(&rt).iter().any(|key| key.starts_with("deck-row-")),
+        "no rows before the read lands"
+    );
+
+    let waker: rune::Waker = Arc::new(|| {});
+    rt.update(|state, _tx| start_startup_load(state, waker));
+    let mut waited = 0;
+    while rt.state.startup_load.pending() && waited < 500 {
+        thread::sleep(Duration::from_millis(2));
+        rt.frame(0.02);
+        waited += 1;
+    }
+
+    assert!(!rt.state.startup_load.pending(), "the read landed");
+    rt.frame(0.02);
+    assert_eq!(rt.state.decks.len(), 1, "one deck was read");
+    assert_eq!(rt.state.decks_ui.totals.new_cards, 3, "three new cards");
+    let row = by_key(&rt, "deck-row-Seeded");
+    assert_eq!(row.role, "button");
+    assert!(
+        !row_keys(&rt).iter().any(|key| key == "decks-pending"),
+        "the loading panel is gone"
+    );
+    Ok(())
+}
+
+fn row_keys(rt: &Rt) -> Vec<String> {
+    rt.elements()
+        .into_iter()
+        .filter(|element| !element.exiting)
+        .filter_map(|element| element.key)
+        .collect()
 }
