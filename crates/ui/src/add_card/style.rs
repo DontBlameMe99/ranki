@@ -44,6 +44,9 @@ pub const TOOLBAR_BUTTON_H: f32 = 44.0;
 pub const TOOLBAR_RADIUS: f32 = 10.0;
 pub const FIELD_PAD: f32 = 16.0;
 pub const FIELD_MIN_H: f32 = 104.0;
+/// A field's label row and the gap under it. The preview rail clears this much
+/// so its outline sits level with the first field's outline.
+pub const FIELD_LABEL_OFFSET: f32 = 24.0;
 pub const BACK_MIN_H: f32 = 80.0;
 pub const TAG_MIN_H: f32 = 60.0;
 pub const TAG_PAD_Y: f32 = 8.0;

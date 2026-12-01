@@ -51,12 +51,13 @@ impl State {
             state.width - 2.0 * s::NARROW_X
         } else {
             theme::page_width(state.width, nav_width)
-        };
+        }
+        .min(s::PAGE_MAX_WIDTH);
         let wide = !mobile && content_width >= s::NARROW_WIDTH;
         let form_width = if wide && !occlusion_mode {
             content_width - s::PREVIEW_W - s::PAGE_GAP
         } else {
-            content_width.min(s::PAGE_MAX_WIDTH)
+            content_width
         };
         let tabs = note_tabs(&state.models, add.edit.map(|_| add.model_index));
         let title = add
@@ -77,13 +78,12 @@ impl State {
 
         // The title and the deck button share the row: the title keeps half of
         // it, or all of it once the button has to wrap below.
-        let header_width = content_width.min(s::PAGE_MAX_WIDTH);
-        let title_half = (header_width - s::HEADER_GAP) / 2.0;
+        let title_half = (content_width - s::HEADER_GAP) / 2.0;
         let title_max =
-            if title_half + s::HEADER_GAP + s::DECK_MIN_W <= header_width {
+            if title_half + s::HEADER_GAP + s::DECK_MIN_W <= content_width {
                 title_half
             } else {
-                header_width
+                content_width
             };
         let header = row()
             .key("add-header")
@@ -200,7 +200,10 @@ impl State {
                     .gap(s::PAGE_GAP)
                     .items_start()
                     .child(editor.w(form_width))
-                    .child(preview_panel(state, colors, s::PREVIEW_W))
+                    .child(
+                        preview_panel(state, colors, s::PREVIEW_W)
+                            .mt(s::FIELD_LABEL_OFFSET),
+                    )
             } else {
                 col()
                     .w_full()
@@ -225,13 +228,7 @@ impl State {
                     add_shortcuts(s, event, tx)
                 },
             )
-            .child(page.child(footer(
-                state,
-                style,
-                colors,
-                add.edit.is_some(),
-                form_width,
-            )))
+            .child(page.child(footer(style, colors, add.edit.is_some())))
             .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
     }
 
@@ -277,19 +274,16 @@ impl State {
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "footer style and label state")]
 pub(super) fn footer(
-    _state: &AppState,
     style: theme::Style,
     colors: Palette,
     editing: bool,
-    width: f32,
 ) -> El {
     row()
         .key("add-footer")
         .pt(s::FOOTER_PAD_TOP)
         .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
-        .w(width)
+        .w_full()
         .gap(16.0)
         .flex_wrap()
         .items_center()

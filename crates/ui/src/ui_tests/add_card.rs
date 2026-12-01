@@ -139,6 +139,13 @@ fn editing_a_card_offers_only_its_own_type() -> Result<(), String> {
         "the edit form offers the card's own type only"
     );
     assert_eq!(types[0].label.as_deref(), Some("Basic"));
+    let page = element_by_key(&f.rt, "add-page")?;
+    let slot = (page.rect[2] - 5.0 * 12.0) / 6.0;
+    assert!(
+        near(types[0].rect[2], slot),
+        "the card keeps one slot of the six-column grid: {} vs {slot}",
+        types[0].rect[2]
+    );
     Ok(())
 }
 
@@ -490,6 +497,42 @@ fn add_card_shows_five_supported_note_type_cards_in_reference_order()
 }
 
 #[test]
+fn note_type_cards_fill_one_row_to_the_page_edge() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+
+    let page = element_by_key(&f.rt, "add-page")?;
+    let page_end = page.rect[0] + page.rect[2];
+    let cards: Vec<ElementInfo> =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| !element.exiting && element.role == "radio")
+            .collect();
+    let first = cards.first().ok_or("no note type cards")?;
+    for card in &cards {
+        assert!(
+            near(card.rect[1], first.rect[1]),
+            "{:?} shares the first row",
+            card.label
+        );
+    }
+    let last = cards.last().ok_or("no note type cards")?;
+    assert!(
+        near(first.rect[0], page.rect[0]),
+        "the first card starts with the page: {} vs {}",
+        first.rect[0],
+        page.rect[0]
+    );
+    assert!(
+        near(last.rect[0] + last.rect[2], page_end),
+        "the last card ends with the page: {} vs {page_end}",
+        last.rect[0] + last.rect[2]
+    );
+    Ok(())
+}
+
+#[test]
 fn add_card_geometry_and_styles_match_the_measurements() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
@@ -532,6 +575,13 @@ fn add_card_geometry_and_styles_match_the_measurements() -> Result<(), String> {
         color_near(preview.fill, theme::mocha().surface0),
         "preview fill: {}",
         preview.fill.hex()
+    );
+    let field = element_by_key(&f.rt, "add-field-0")?;
+    assert!(
+        near(preview.rect[1], field.rect[1]),
+        "the preview outline sits level with the field outline: {} vs {}",
+        preview.rect[1],
+        field.rect[1]
     );
 
     let save = element_by_key(&f.rt, "add-save")?;
@@ -689,29 +739,66 @@ fn tag_box_centers_its_row_vertically() -> Result<(), String> {
     Ok(())
 }
 
+/// Runs the frames a viewport change needs before the new rects are read.
+fn settle(rt: &mut Rt) {
+    for _ in 0..6 {
+        rt.frame(STEP);
+    }
+}
+
 #[test]
-fn add_card_footer_stops_at_the_field_column() -> Result<(), String> {
+fn add_card_footer_spans_the_whole_page() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
     f.rt.frame(STEP);
 
+    let page = element_by_key(&f.rt, "add-page")?;
+    let page_end = page.rect[0] + page.rect[2];
     let field = element_by_key(&f.rt, "add-field-0")?;
-    let column_end = field.rect[0] + field.rect[2];
-    let footer = element_by_key(&f.rt, "add-footer")?;
-    let footer_end = footer.rect[0] + footer.rect[2];
     assert!(
-        near(footer_end, column_end),
-        "divider ends with the field column: {footer_end} vs {column_end}"
+        field.rect[0] + field.rect[2] < page_end,
+        "the field column stops before the preview rail"
+    );
+    let footer = element_by_key(&f.rt, "add-footer")?;
+    assert!(
+        near(footer.rect[0], page.rect[0]),
+        "the divider starts with the page: {} vs {}",
+        footer.rect[0],
+        page.rect[0]
+    );
+    assert!(
+        near(footer.rect[0] + footer.rect[2], page_end),
+        "the divider crosses the preview rail: {} vs {page_end}",
+        footer.rect[0] + footer.rect[2]
     );
 
     let save = element_by_key(&f.rt, "add-save")?;
     assert!(
-        near(save.rect[0] + save.rect[2], column_end),
-        "the save button ends with the field column"
+        near(save.rect[0] + save.rect[2], page_end),
+        "the save button ends with the page: {} vs {page_end}",
+        save.rect[0] + save.rect[2]
     );
 
+    f.rt.set_viewport((2100.0, 1000.0), 1.0);
+    settle(&mut f.rt);
+    let page = element_by_key(&f.rt, "add-page")?;
+    let page_end = page.rect[0] + page.rect[2];
+    assert!(
+        near(page.rect[2], 1240.0),
+        "the page keeps its cap: {}",
+        page.rect[2]
+    );
+    for key in ["add-footer", "add-preview", "add-deck-picker", "add-save"] {
+        let element = element_by_key(&f.rt, key)?;
+        assert!(
+            near(element.rect[0] + element.rect[2], page_end),
+            "{key} ends with the page past the cap: {} vs {page_end}",
+            element.rect[0] + element.rect[2]
+        );
+    }
+
     f.rt.set_viewport((390.0, 844.0), 1.0);
-    f.rt.frame(STEP);
+    settle(&mut f.rt);
     let field = element_by_key(&f.rt, "add-field-0")?;
     let footer = element_by_key(&f.rt, "add-footer")?;
     assert!(
@@ -722,24 +809,10 @@ fn add_card_footer_stops_at_the_field_column() -> Result<(), String> {
         "the phone divider still ends with the field column"
     );
 
-    f.rt.set_viewport((2100.0, 1000.0), 1.0);
-    f.rt.frame(STEP);
-    f.rt.frame(STEP);
-    let field = element_by_key(&f.rt, "add-field-0")?;
-    let footer = element_by_key(&f.rt, "add-footer")?;
-    assert!(
-        near(
-            footer.rect[0] + footer.rect[2],
-            field.rect[0] + field.rect[2]
-        ),
-        "the divider still ends with the column past the page width"
-    );
-
     f.rt.update(|state, _| add_card::seed_occlusion_scene(state));
     f.rt.frame(STEP);
     f.rt.set_viewport((1600.0, 1000.0), 1.0);
-    f.rt.frame(STEP);
-    f.rt.frame(STEP);
+    settle(&mut f.rt);
     let page = element_by_key(&f.rt, "add-page")?;
     let footer = element_by_key(&f.rt, "add-footer")?;
     assert!(
