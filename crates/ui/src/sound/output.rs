@@ -29,8 +29,10 @@ const PUSH_FRAMES: usize = 1024;
 /// How long a worker waits for the ring to make room before trying again.
 const PUSH_WAIT: Duration = Duration::from_millis(5);
 /// How long a worker waits for room in the ring before giving up on a sound.
+/// Longer than Rune's default ring, so a chunk always gets room once the device plays.
 const ROOM_WAIT: Duration = Duration::from_secs(5);
-/// How long a worker waits for the device to play a sound out.
+/// How long a worker waits for the device to play a sound out. Longer than the
+/// ring it may hold, so a fully buffered sound still finishes draining.
 const DRAIN_WAIT: Duration = Duration::from_secs(5);
 
 /// The system audio device, opened by the first sound that needs it.
