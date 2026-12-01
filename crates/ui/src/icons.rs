@@ -243,8 +243,8 @@ pub static PLUS_THIN: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></g>"#,
 };
 
-pub static TOOL_IMAGE: Icon = Icon {
-    name: "icon-tool-image",
+pub static TOOL_MEDIA: Icon = Icon {
+    name: "icon-tool-media",
     view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="m20 16-5-5-8 8"/></g>"#,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12.5 12 21a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></g>"#,
 };

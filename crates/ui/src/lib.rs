@@ -19,6 +19,7 @@ mod nav;
 mod persist;
 mod review;
 mod settings;
+mod sound;
 mod statistics;
 mod study_ahead;
 mod sync;

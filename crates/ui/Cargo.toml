@@ -17,6 +17,7 @@ rune.workspace = true
 rune-kit.workspace = true
 latex-rust.workspace = true
 serde_json.workspace = true
+symphonia.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

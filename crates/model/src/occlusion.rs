@@ -3,10 +3,11 @@
 //! Masks live in image-relative coordinates, so the same numbers are written to
 //! Anki's `Occlusion` field and drawn by the add-card editor.
 
-use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::Path;
+
+use crate::media::import;
 
 /// Smallest normalized side a drawn mask may have.
 pub const MIN_MASK_SIZE: f32 = 0.01;
@@ -231,33 +232,7 @@ pub fn media_images(dir: &Path) -> Vec<String> {
 /// Returns an error for a missing, unsupported, or unsafe file name, or when
 /// the copy into `media_dir` fails.
 pub fn import_image(source: &Path, media_dir: &Path) -> io::Result<String> {
-    let invalid =
-        |message: &str| io::Error::new(ErrorKind::InvalidInput, message);
-    let name = source
-        .file_name()
-        .and_then(OsStr::to_str)
-        .ok_or_else(|| invalid("invalid image file name"))?;
-    if !is_image_name(name) {
-        return Err(invalid("choose an image file"));
-    }
-    if name.contains(['\\', '"', '<', '>']) {
-        return Err(invalid("unsafe image file name"));
-    }
-    let (stem, extension) = name
-        .rsplit_once('.')
-        .ok_or_else(|| invalid("invalid image file name"))?;
-
-    fs::create_dir_all(media_dir)?;
-    let mut stored = name.to_owned();
-    let mut suffix: u32 = 2;
-    while media_dir.join(&stored).exists() {
-        stored = format!("{stem}-{suffix}.{extension}");
-        suffix = suffix
-            .checked_add(1)
-            .ok_or_else(|| invalid("too many duplicate image names"))?;
-    }
-    fs::copy(source, media_dir.join(&stored))?;
-    Ok(stored)
+    import(source, media_dir, &IMAGE_EXTENSIONS)
 }
 
 /// Converts a window position into image-relative coordinates.

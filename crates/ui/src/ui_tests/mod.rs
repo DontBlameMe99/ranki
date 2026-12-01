@@ -8,6 +8,7 @@ mod decks;
 mod filtered_deck;
 mod review;
 mod settings;
+mod sound;
 mod statistics;
 
 use add_card::color_near;

@@ -6,10 +6,13 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use rune::{El, SurfaceFit, TextStyle, col, el, row, text};
+use rune::{Cursor, El, SurfaceFit, TextStyle, Tx, col, el, row, text};
 
 use crate::app::State as AppState;
 use crate::card_view::markup::inline::decode_entities;
+use crate::components;
+use crate::icons;
+use crate::sound;
 use crate::theme::{Palette, SPACE_GROUP};
 
 /// A media reference extracted from a field value.
@@ -214,7 +217,59 @@ fn unavailable_media(colors: Palette, height: f32) -> El {
         .center()
 }
 
-/// Renders field value media into a column of images and sound captions.
+/// One sound: a play glyph, the caption Anki draws, and the file name.
+///
+/// Clicking the row plays the file. Where nothing can play, the same row draws
+/// and the click does nothing.
+fn sound_row(state: &AppState, name: &str, colors: Palette) -> El {
+    let player = state.sound.clone();
+    let path = media_path(&state.options.paths.media_dir, name);
+    let mut row_el = row()
+        .items_center()
+        .gap(SPACE_GROUP)
+        .px(10.0)
+        .py(5.0)
+        .radius(999.0)
+        .fill(colors.surface0)
+        .cursor(Cursor::Pointer)
+        .help(String::from("Play sound"))
+        .key(format!("sound-{name}"))
+        .child(components::icon(&icons::PLAY, 14.0, colors.mauve))
+        .child(
+            text("[sound]")
+                .font(TextStyle::new(12.0, 400.0))
+                .color(colors.subtext),
+        )
+        .child(
+            text(name.to_owned())
+                .font(TextStyle::new(12.0, 400.0))
+                .color(colors.mauve),
+        );
+    if let Some(path) = path {
+        row_el = row_el.on_press_tx(move |_: &mut AppState, _: &mut Tx| {
+            player.play(&path);
+        });
+    }
+    row_el
+}
+
+/// Plays every sound `refs` names, in the order the card lists them.
+pub fn play_sounds(
+    player: &sound::Player,
+    media_dir: &Path,
+    refs: &[MediaRef],
+) {
+    for media in refs {
+        if media.kind != MediaKind::Sound {
+            continue;
+        }
+        if let Some(path) = media_path(media_dir, &media.name) {
+            player.play(&path);
+        }
+    }
+}
+
+/// Renders field value media into a column of images and sounds.
 #[must_use]
 pub fn media_column(
     state: &AppState,
@@ -234,19 +289,7 @@ pub fn media_column(
                 max_width,
                 colors,
             ),
-            MediaKind::Sound => row()
-                .items_center()
-                .gap(SPACE_GROUP)
-                .child(
-                    text("[sound]")
-                        .font(TextStyle::new(12.0, 400.0))
-                        .color(colors.subtext),
-                )
-                .child(
-                    text(media.name.clone())
-                        .font(TextStyle::new(12.0, 400.0))
-                        .color(colors.mauve),
-                ),
+            MediaKind::Sound => sound_row(state, &media.name, colors),
         });
     }
     column
@@ -325,8 +368,22 @@ pub fn media_refs(input: &str) -> Vec<MediaRef> {
 
 #[cfg(test)]
 mod tests {
-    use super::picture_size;
+    use super::{
+        MediaKind, media_column, media_refs, picture_size, play_sounds,
+    };
+    use crate::{
+        Options, SettingsSaver,
+        app::{Launch, State},
+        card_view::markup::inline::decode_entities,
+        sound,
+    };
+    use ranki_model::media::media_field;
+    use rune::{Cx, El, Env, Runtime};
+    use std::fs;
     use std::io::Write;
+    use std::path::{Path, PathBuf};
+    use std::process;
+    use std::sync::{Arc, Mutex};
 
     fn sized(name: &str, head: &[u8]) -> Option<(u32, u32)> {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -388,5 +445,167 @@ mod tests {
     #[test]
     fn a_file_that_is_not_an_image_has_no_size() {
         assert_eq!(sized("card.png", b"not an image"), None);
+    }
+
+    #[test]
+    fn extracts_images_and_sounds_in_the_order_they_appear() {
+        let refs = media_refs(
+            "<img src=\"flag.png\"> gap [sound:beep.mp3]<br>[sound:say&#39;.ogg]",
+        );
+        let kinds = refs
+            .iter()
+            .map(|media| (media.kind, media.name.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            kinds,
+            [
+                (MediaKind::Image, "flag.png"),
+                (MediaKind::Sound, "beep.mp3"),
+                (MediaKind::Sound, "say&#39;.ogg"),
+            ]
+        );
+        assert!(
+            media_refs("no media here").is_empty(),
+            "plain text names nothing"
+        );
+    }
+
+    #[test]
+    fn the_markup_the_add_form_inserts_reads_back_as_its_media() {
+        for name in ["diagram.png", "beep.mp3"] {
+            let inserted = media_field(name);
+            let refs = media_refs(&inserted);
+            assert_eq!(refs.len(), 1, "{inserted}");
+            assert_eq!(refs[0].name, name, "{inserted}");
+        }
+        assert_eq!(media_field("beep.mp3"), "[sound:beep.mp3]");
+        assert_eq!(decode_entities("say&#39;.ogg"), "say'.ogg");
+    }
+
+    /// A sink that records what a click asked for, standing in for the device.
+    #[derive(Default)]
+    struct Recorder {
+        played: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl sound::Sink for Recorder {
+        fn play(&self, path: PathBuf) {
+            if let Ok(mut played) = self.played.lock() {
+                played.push(
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                );
+            }
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(".tmp")
+            .join(format!("card-media-{name}-{}", process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch directory");
+        dir
+    }
+
+    fn state(dir: &Path, sink: Arc<dyn sound::Sink>) -> State {
+        let path = dir.join("collection.anki2");
+        let store = ranki_storage::Collection::create(&path).expect("create");
+        let mut options = Options::default();
+        options.paths.collection = path;
+        options.paths.media_dir = dir.join("collection.media");
+        let save: SettingsSaver = Arc::new(|_| Ok(()));
+        let mut state = State::launch(Launch {
+            store: Box::new(store),
+            options,
+            save_settings: save,
+            sync_at_startup: false,
+            startup_sync_result: Arc::new(Mutex::new(None)),
+        });
+        state.sound = sound::Player::with_sink(sink);
+        state
+    }
+
+    fn sound_column(state: &State, _cx: &mut Cx<State>) -> El {
+        let refs = media_refs("[sound:beep.mp3]");
+        media_column(state, &refs, state.colors(), 40.0, 300.0)
+    }
+
+    fn click(rt: &mut Runtime<State>, key: &str) {
+        let rect = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_down(rect.0, rect.1);
+        rt.pointer_up(rect.0, rect.1);
+        rt.frame(0.0);
+    }
+
+    #[test]
+    fn clicking_a_sound_row_plays_it() {
+        let dir = scratch("click");
+        let recorder = Recorder::default();
+        let played = Arc::clone(&recorder.played);
+        let path = dir.join("collection.media");
+        fs::create_dir_all(&path).expect("media directory");
+        fs::write(path.join("beep.mp3"), b"sound").expect("sound file");
+        let state = state(&dir, Arc::new(recorder));
+
+        let mut rt = Runtime::new(
+            state,
+            sound_column,
+            (320.0, 120.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        click(&mut rt, "sound-beep.mp3");
+        assert_eq!(
+            played.lock().expect("played").as_slice(),
+            ["beep.mp3"],
+            "the row asks for the file it names"
+        );
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_silent_player_draws_the_same_row_and_a_click_does_nothing() {
+        let dir = scratch("silent");
+        let recorder = Recorder::default();
+        let played = Arc::clone(&recorder.played);
+        let mut silent = state(&dir, Arc::new(recorder));
+        silent.sound = sound::Player::silent();
+
+        let mut rt = Runtime::new(
+            silent,
+            sound_column,
+            (320.0, 120.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(
+            rt.find("sound-beep.mp3").is_some(),
+            "the caption row still draws"
+        );
+        click(&mut rt, "sound-beep.mp3");
+        assert!(
+            played.lock().expect("played").is_empty(),
+            "a player with no sink swallows the click"
+        );
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn every_sound_of_a_side_is_asked_for_in_order() {
+        let dir = scratch("order");
+        let recorder = Recorder::default();
+        let played = Arc::clone(&recorder.played);
+        let sink = sound::Player::with_sink(Arc::new(recorder));
+        let refs =
+            media_refs("<img src=\"a.png\">[sound:one.mp3][sound:two.mp3]");
+        play_sounds(&sink, &dir, &refs);
+        assert_eq!(
+            played.lock().expect("played").as_slice(),
+            ["one.mp3", "two.mp3"]
+        );
+        fs::remove_dir_all(&dir).expect("cleanup");
     }
 }

@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     Options, SettingsSaver, add_card, browse, card_view, components,
-    deck_options, decks, filtered_deck, nav, persist, review, settings,
+    deck_options, decks, filtered_deck, nav, persist, review, settings, sound,
     statistics, study_ahead, sync, theme,
 };
 
@@ -124,6 +124,8 @@ pub struct State {
     pub nav: nav::State,
     /// Decoded images for cards, previews, and media.
     pub images: Option<rune::ImageCache>,
+    /// Sound playback for card media.
+    pub sound: sound::Player,
     /// Parsed and rasterized card bodies, keyed by note and side.
     pub cards: card_view::Cache,
     pub expanded: HashSet<String>,
@@ -201,6 +203,7 @@ impl State {
             sync: sync::State::new(),
             nav: nav::State::default(),
             images: None,
+            sound: sound::Player::silent(),
             cards: card_view::Cache::new(),
             expanded: saved.expanded_decks.iter().cloned().collect(),
             selected: saved.selected_deck,
