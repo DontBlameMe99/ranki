@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 
 use ranki_model::{Card, CardQueue, DeckSteps, Id};
 
-use crate::app::State as AppState;
+use crate::{app::State as AppState, study_ahead};
 
 use super::{
     LEARN_AHEAD_SECS,
@@ -135,6 +135,7 @@ pub(super) fn ensure_current(state: &mut AppState) {
                 .store
                 .due_cards(scope, 1, now_secs())
                 .is_ok_and(|cards| !cards.is_empty());
+            state.review.study_ahead = study_ahead::offer(state);
         }
         state.decks_ui.mark_stale();
     }

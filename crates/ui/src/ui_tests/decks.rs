@@ -9,7 +9,7 @@ use super::{
 use crate::{
     ThemeChoice,
     app::{UiAction, View, dispatch},
-    decks, theme,
+    decks, review, theme,
 };
 use ranki_model::{CardQueue, CardType};
 use rune::{ElementInfo, Key, Mods};
@@ -529,23 +529,61 @@ fn a_deck_with_nothing_due_offers_study_ahead() -> Result<(), String> {
 
     click_key(&mut f.rt, "deck-row-Seeded")?;
 
+    assert_eq!(f.rt.state.view, View::Review, "the session still opens");
+    assert_eq!(
+        f.rt.state.review.study_ahead,
+        Some(f.deck),
+        "the caught-up panel offers the deck"
+    );
+    assert!(
+        !f.rt.state.study_ahead.is_open(),
+        "nothing opens until the offer is pressed"
+    );
+    assert!(
+        f.rt.elements().into_iter().any(|element| {
+            !element.exiting
+                && element.role == "text"
+                && element.text.as_deref() == Some("All caught up")
+        }),
+        "the caught-up panel shows"
+    );
+
+    click_key(&mut f.rt, "caught-up-study-ahead")?;
+
     assert!(
         f.rt.state.study_ahead.is_open(),
-        "a deck with nothing due opens the dialog"
-    );
-    assert_eq!(f.rt.state.view, View::Decks, "the deck screen stays");
-    assert!(
-        !f.rt.state.review.session_open,
-        "no session opens before the mulligan is confirmed"
+        "the offer opens the dialog"
     );
     let tomorrow = by_key(&f.rt, "study-ahead-day-1");
     text_in(&f.rt, "2", &tomorrow);
-    text_in(&f.rt, "Tomorrow", &tomorrow);
+    text_in(&f.rt, "+1d", &tomorrow);
     let later = by_key(&f.rt, "study-ahead-day-4");
     text_in(&f.rt, "1", &later);
     text_in(&f.rt, "+4d", &later);
     let zero = by_key(&f.rt, "study-ahead-day-2");
     text_in(&f.rt, "0", &zero);
+    Ok(())
+}
+
+#[test]
+fn studying_every_deck_offers_no_study_ahead() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    schedule_ahead(&mut f, &[3, 5])?;
+    f.rt.update(|state, tx| review::start(state, None, tx));
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.view, View::Review);
+    assert_eq!(
+        f.rt.state.review.study_ahead, None,
+        "every-deck scope has no deck to gather into"
+    );
+    assert!(
+        !f.rt.elements().into_iter().any(|element| {
+            !element.exiting
+                && element.key.as_deref() == Some("caught-up-study-ahead")
+        }),
+        "no offer is drawn"
+    );
     Ok(())
 }
 
@@ -557,10 +595,11 @@ fn study_ahead_only_offers_cards_the_days_cover() -> Result<(), String> {
     f.rt.frame(STEP);
 
     click_key(&mut f.rt, "deck-row-Seeded")?;
+    click_key(&mut f.rt, "caught-up-study-ahead")?;
 
     assert!(
         f.rt.state.study_ahead.is_open(),
-        "the dialog opens on the deck"
+        "the offer opens the dialog"
     );
     assert!(
         f.rt.elements().into_iter().any(|element| {
@@ -582,6 +621,7 @@ fn study_ahead_gathers_the_cards_and_opens_the_session() -> Result<(), String> {
     f.rt.frame(STEP);
 
     click_key(&mut f.rt, "deck-row-Seeded")?;
+    click_key(&mut f.rt, "caught-up-study-ahead")?;
     click_key(&mut f.rt, "study-ahead-start")?;
 
     assert!(
@@ -620,6 +660,7 @@ fn a_second_study_ahead_refills_the_deck_it_made() -> Result<(), String> {
     decks::refresh(&mut f.rt.state);
     f.rt.frame(STEP);
     click_key(&mut f.rt, "deck-row-Seeded")?;
+    click_key(&mut f.rt, "caught-up-study-ahead")?;
     click_key(&mut f.rt, "study-ahead-start")?;
     let ahead =
         f.rt.state
@@ -638,6 +679,7 @@ fn a_second_study_ahead_refills_the_deck_it_made() -> Result<(), String> {
     f.rt.frame(STEP);
 
     click_key(&mut f.rt, "deck-row-Seeded")?;
+    click_key(&mut f.rt, "caught-up-study-ahead")?;
     assert!(
         f.rt.state.study_ahead.is_open(),
         "the empty collection offers it again"

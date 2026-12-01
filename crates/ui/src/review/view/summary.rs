@@ -157,7 +157,35 @@ pub(super) fn summary_view(
     centered_state(style, card_width, children, "review-summary")
 }
 
-pub(super) fn caught_up_view(style: Style, card_width: f32) -> El {
+/// The caught-up panel, with the study ahead offer when the deck has cards
+/// coming.
+pub(super) fn caught_up_view(
+    state: &AppState,
+    style: Style,
+    card_width: f32,
+) -> El {
+    let mut buttons = col().items_center().gap(theme::SPACE_RELATED);
+    if state.review.study_ahead.is_some() {
+        buttons = buttons.child(
+            components::dialog_button(
+                style,
+                components::ButtonTone::Neutral,
+                "caught-up-study-ahead",
+                "Study ahead",
+                None,
+            )
+            .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+                dispatch(state, UiAction::StudyAhead, tx);
+            }),
+        );
+    }
+    buttons = buttons.child(summary_button(
+        style,
+        components::ButtonTone::Primary,
+        "Back to decks",
+        "Esc",
+        UiAction::EndSession,
+    ));
     centered_state(
         style,
         card_width,
@@ -165,13 +193,7 @@ pub(super) fn caught_up_view(style: Style, card_width: f32) -> El {
             text("All caught up")
                 .font(theme::text_style(32.0, 700.0))
                 .color(style.colors.text),
-            summary_button(
-                style,
-                components::ButtonTone::Primary,
-                "Back to decks",
-                "Esc",
-                UiAction::EndSession,
-            ),
+            buttons,
         ],
         "review-caught-up",
     )

@@ -35,6 +35,7 @@ pub enum UiAction {
     Reload,
     Undo,
     StudyAgain,
+    StudyAhead,
     EndSession,
     OpenDecks,
     OpenStatistics,
