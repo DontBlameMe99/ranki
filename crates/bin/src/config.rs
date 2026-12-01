@@ -1,11 +1,12 @@
 //! Loads the shared config schema from disk.
 
+use ranki_model::Store;
 #[cfg(feature = "desktop")]
 pub use ranki_model::UiState;
 #[cfg(feature = "desktop")]
 pub use ranki_model::config::apply_ui_settings;
 use ranki_model::config::parse;
-pub use ranki_model::{Config, DataPaths, Settings};
+pub use ranki_model::{Config, DataPaths, DefaultsConfig, Settings};
 use std::cell::RefCell;
 use std::env;
 use std::ffi::OsStr;
@@ -15,6 +16,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::path::PathBuf;
 
+use crate::CliResult;
 use crate::cli::Cli;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -34,6 +36,32 @@ pub fn cli_sync_overrides() -> CliSyncOverrides {
 
 fn set_cli_sync_overrides(overrides: CliSyncOverrides) {
     CLI_SYNC_OVERRIDES.with(|slot| *slot.borrow_mut() = overrides);
+}
+
+/// Copies `[defaults]` into a collection Ranki just created.
+///
+/// An existing collection keeps what it stores, because that copy is the one
+/// `AnkiWeb` and packages carry. Stock values are already in a new collection,
+/// so they write nothing.
+pub fn apply_defaults(
+    collection: &mut ranki_storage::Collection,
+    defaults: &DefaultsConfig,
+) -> CliResult<()> {
+    let stock = DefaultsConfig::default();
+    if defaults.rollover != stock.rollover {
+        collection.set_rollover(defaults.rollover)?;
+    }
+    if defaults.new_per_day != stock.new_per_day
+        || defaults.reviews_per_day != stock.reviews_per_day
+    {
+        let mut presets = collection.deck_presets()?;
+        for preset in &mut presets {
+            preset.new_per_day = defaults.new_per_day;
+            preset.reviews_per_day = defaults.reviews_per_day;
+            collection.write_preset(preset)?;
+        }
+    }
+    Ok(())
 }
 
 /// Reads the config file from an explicit directory or desktop defaults.
@@ -587,6 +615,64 @@ mod tests {
         assert_eq!(config.ui.reduce_motion, Some(false));
         assert_eq!(config.ui.math_syntax, MathSyntax::Typst);
         assert!(!apply_ui_settings(&mut config, &settings));
+    }
+
+    #[test]
+    fn a_new_collection_takes_the_configured_defaults() {
+        use ranki_model::Store;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("collection.anki2");
+        let mut collection = ranki_storage::Collection::create(&path)
+            .expect("create collection");
+        let mut config = Config::default();
+        config.defaults.rollover = 9;
+        config.defaults.new_per_day = 5;
+        config.defaults.reviews_per_day = 50;
+
+        super::apply_defaults(&mut collection, &config.defaults)
+            .expect("apply defaults");
+
+        assert_eq!(collection.anki_config().expect("config").rollover, 9);
+        let settings = collection
+            .deck_settings(1)
+            .expect("deck settings")
+            .expect("default deck");
+        assert_eq!(settings.new_per_day, 5);
+        assert_eq!(settings.reviews_per_day, 50);
+
+        drop(collection);
+        let reopened =
+            ranki_storage::Collection::open(&path).expect("reopen collection");
+        assert_eq!(reopened.anki_config().expect("config").rollover, 9);
+        assert_eq!(
+            reopened
+                .deck_settings(1)
+                .expect("deck settings")
+                .expect("default deck")
+                .new_per_day,
+            5
+        );
+    }
+
+    #[test]
+    fn stock_defaults_leave_a_new_collection_untouched() {
+        use ranki_model::Store;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("collection.anki2");
+        let mut collection = ranki_storage::Collection::create(&path)
+            .expect("create collection");
+        super::apply_defaults(&mut collection, &Config::default().defaults)
+            .expect("apply defaults");
+        assert_eq!(collection.anki_config().expect("config").rollover, 4);
+        assert_eq!(
+            collection
+                .deck_settings(1)
+                .expect("deck settings")
+                .expect("default deck"),
+            ranki_model::DeckSettings::default()
+        );
     }
 
     #[test]

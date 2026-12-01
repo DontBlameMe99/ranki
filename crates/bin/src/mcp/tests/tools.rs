@@ -26,10 +26,14 @@ use crate::mcp::inputs::DuplicateScopeInput;
 use crate::mcp::inputs::FindCardsInput;
 use crate::mcp::inputs::GetCardInput;
 use crate::mcp::inputs::GetCardsInput;
+use crate::mcp::inputs::GetDeckConfigInput;
 use crate::mcp::inputs::GetNoteInput;
+use crate::mcp::inputs::GetRolloverInput;
 use crate::mcp::inputs::ListDecksInput;
 use crate::mcp::inputs::RemoveDeckInput;
 use crate::mcp::inputs::RenameDeckInput;
+use crate::mcp::inputs::SetDeckConfigInput;
+use crate::mcp::inputs::SetRolloverInput;
 use crate::mcp::inputs::StatsInput;
 use crate::mcp::inputs::UpdateNoteInput;
 
@@ -223,6 +227,136 @@ fn paginated_results_report_continuation() {
     })));
     assert_eq!(second.cards.len(), 1);
     assert!(!second.has_more);
+}
+
+#[test]
+fn deck_config_and_rollover_tools_round_trip() {
+    let (_directory, server) = mcp_server();
+    let created = ok(server.create_deck(Parameters(CreateDeckInput {
+        name: String::from("Limits"),
+        confirm: true,
+    })));
+
+    let read = ok(server.get_deck_config(Parameters(GetDeckConfigInput {
+        deck_id: Some(created.id),
+        deck_name: None,
+    })));
+    assert_eq!(read.id, created.id);
+    assert_eq!(read.name, "Limits");
+    assert_eq!(read.new_per_day, 20);
+    assert_eq!(read.reviews_per_day, 200);
+
+    let written = ok(server.set_deck_config(Parameters(SetDeckConfigInput {
+        deck_id: None,
+        deck_name: Some(String::from("limits")),
+        new_per_day: Some(5),
+        reviews_per_day: Some(50),
+        confirm: true,
+    })));
+    assert_eq!(written.id, created.id);
+    assert_eq!(written.new_per_day, 5);
+    assert_eq!(written.reviews_per_day, 50);
+
+    let read = ok(server.get_deck_config(Parameters(GetDeckConfigInput {
+        deck_id: None,
+        deck_name: Some(String::from("Limits")),
+    })));
+    assert_eq!(read.new_per_day, 5);
+    assert_eq!(read.reviews_per_day, 50);
+
+    assert_eq!(
+        ok(server.get_rollover(Parameters(GetRolloverInput {}))).hour,
+        4
+    );
+    let written = ok(server.set_rollover(Parameters(SetRolloverInput {
+        hour: 9,
+        confirm: true,
+    })));
+    assert_eq!(written.hour, 9);
+    assert_eq!(
+        ok(server.get_rollover(Parameters(GetRolloverInput {}))).hour,
+        9
+    );
+}
+
+#[test]
+fn deck_config_and_rollover_writes_need_confirmation() {
+    let (_directory, server) = mcp_server();
+    for error in [
+        server
+            .set_deck_config(Parameters(SetDeckConfigInput {
+                deck_id: Some(1),
+                deck_name: None,
+                new_per_day: Some(5),
+                reviews_per_day: None,
+                confirm: false,
+            }))
+            .err()
+            .unwrap(),
+        server
+            .set_rollover(Parameters(SetRolloverInput {
+                hour: 9,
+                confirm: false,
+            }))
+            .err()
+            .unwrap(),
+    ] {
+        let ToolError::Call(error) = error else {
+            panic!("unconfirmed writes must be tool errors");
+        };
+        assert_eq!(error.code(), ErrorCode::Message);
+    }
+    assert!(
+        server
+            .set_deck_config(Parameters(SetDeckConfigInput {
+                deck_id: Some(1),
+                deck_name: None,
+                new_per_day: Some(10_000),
+                reviews_per_day: None,
+                confirm: true,
+            }))
+            .is_err()
+    );
+    assert!(
+        server
+            .set_deck_config(Parameters(SetDeckConfigInput {
+                deck_id: Some(1),
+                deck_name: None,
+                new_per_day: None,
+                reviews_per_day: None,
+                confirm: true,
+            }))
+            .is_err()
+    );
+    assert!(
+        server
+            .set_rollover(Parameters(SetRolloverInput {
+                hour: 24,
+                confirm: true,
+            }))
+            .is_err()
+    );
+    assert_not_found(
+        server
+            .get_deck_config(Parameters(GetDeckConfigInput {
+                deck_id: Some(999),
+                deck_name: None,
+            }))
+            .err()
+            .unwrap(),
+    );
+    assert_not_found(
+        server
+            .set_deck_config(Parameters(SetDeckConfigInput {
+                deck_id: Some(999),
+                deck_name: None,
+                new_per_day: Some(5),
+                reviews_per_day: None,
+                confirm: true,
+            }))
+            .err()
+            .unwrap(),
+    );
 }
 
 #[test]

@@ -14,6 +14,7 @@ use std::time::UNIX_EPOCH;
 
 use crate::CliError;
 use crate::CliResult;
+use crate::config;
 
 pub fn open_existing(path: &Path) -> CliResult<Collection> {
     Collection::open(path).map_err(|error| {
@@ -40,7 +41,9 @@ pub fn open_or_create(path: &Path) -> CliResult<Collection> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    Ok(Collection::create(path)?)
+    let mut collection = Collection::create(path)?;
+    config::apply_defaults(&mut collection, &config::load().defaults)?;
+    Ok(collection)
 }
 
 fn unix_i64(value: u128) -> CliResult<i64> {

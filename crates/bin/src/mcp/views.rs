@@ -112,6 +112,19 @@ pub(super) struct DeckList {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
+pub(super) struct DeckConfigView {
+    pub(super) id: Id,
+    pub(super) name: String,
+    pub(super) new_per_day: u32,
+    pub(super) reviews_per_day: u32,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub(super) struct RolloverView {
+    pub(super) hour: u8,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
 pub(super) struct ModelView {
     pub(super) id: Option<Id>,
     pub(super) name: String,

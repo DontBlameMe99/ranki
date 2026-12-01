@@ -16,7 +16,9 @@ use crate::connect::actions::cards::find_cards;
 use crate::connect::actions::decks::create_deck;
 use crate::connect::actions::decks::deck_names;
 use crate::connect::actions::decks::delete_deck;
+use crate::connect::actions::decks::get_deck_config;
 use crate::connect::actions::decks::rename_deck;
+use crate::connect::actions::decks::save_deck_config;
 use crate::connect::actions::models::model_field_names;
 use crate::connect::actions::models::model_names;
 use crate::connect::actions::notes::add_note;
@@ -110,6 +112,8 @@ pub fn dispatch(
         "createDeck" => create_deck(store, params),
         "renameDeck" => rename_deck(store, params),
         "deleteDeck" => delete_deck(store, params),
+        "getDeckConfig" => get_deck_config(store, params),
+        "saveDeckConfig" => save_deck_config(store, params),
         "suspend" => {
             let suspend = params
                 .get("suspend")

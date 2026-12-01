@@ -5,6 +5,7 @@ pub mod check;
 pub mod decks;
 #[cfg(feature = "desktop")]
 pub mod gui;
+pub mod limits;
 pub mod models;
 pub mod notes;
 pub mod occlusion;

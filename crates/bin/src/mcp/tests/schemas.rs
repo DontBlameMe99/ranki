@@ -12,11 +12,15 @@ use crate::mcp::inputs::CreateDeckInput;
 use crate::mcp::inputs::DueCardsInput;
 use crate::mcp::inputs::FindCardsInput;
 use crate::mcp::inputs::GetCardsInput;
+use crate::mcp::inputs::GetDeckConfigInput;
 use crate::mcp::inputs::GetNoteInput;
+use crate::mcp::inputs::GetRolloverInput;
 use crate::mcp::inputs::ListDecksInput;
 use crate::mcp::inputs::PackageInput;
 use crate::mcp::inputs::RemoveDeckInput;
 use crate::mcp::inputs::RenameDeckInput;
+use crate::mcp::inputs::SetDeckConfigInput;
+use crate::mcp::inputs::SetRolloverInput;
 use crate::mcp::inputs::StatsInput;
 use crate::mcp::inputs::UpdateNoteInput;
 use crate::mcp::inputs::page_items;
@@ -41,6 +45,10 @@ fn input_schemas_close_unknown_fields() {
         schema_for!(CreateDeckInput),
         schema_for!(RenameDeckInput),
         schema_for!(RemoveDeckInput),
+        schema_for!(GetDeckConfigInput),
+        schema_for!(SetDeckConfigInput),
+        schema_for!(GetRolloverInput),
+        schema_for!(SetRolloverInput),
         schema_for!(AnswerCardInput),
         schema_for!(StatsInput),
         schema_for!(PackageInput),
@@ -60,6 +68,8 @@ fn write_tools_require_const_true() {
         schema_for!(CreateDeckInput),
         schema_for!(RenameDeckInput),
         schema_for!(RemoveDeckInput),
+        schema_for!(SetDeckConfigInput),
+        schema_for!(SetRolloverInput),
         schema_for!(AnswerCardInput),
         schema_for!(PackageInput),
     ] {

@@ -125,6 +125,11 @@ hard = "2"
 good = "3"
 easy = "4"
 
+[defaults]
+rollover = 4                      # 0 to 23, the hour a new Anki day starts
+new_per_day = 20                  # 0 to 9999
+reviews_per_day = 200             # 0 to 9999
+
 [sync]
 auto_sync = true
 # enabled = true                  # inferred from auto_sync or a key file
@@ -141,12 +146,18 @@ keep = 10                         # 0 to 99 older copies
 Leave out a key to keep its default. `ui.math_syntax` sets how math is written in
 note fields, and the stored form stays LaTeX either way.
 
+`[defaults]` seeds a collection Ranki creates: the rollover hour goes into
+collection config and the limits go onto the deck presets. An existing
+collection keeps what it stores, because those values are the ones `AnkiWeb`
+and `.apkg` files carry. `ranki deck-limits` and `ranki rollover` change them
+afterward.
+
 The build checks the theme, the font size, the batch size, the keyboard hints
-flag, `math_syntax`, `desired_retention`, `backup.keep`, and the sync types, so
-a bad value stops `home-manager switch`. Other values are read at run time: a
-retry count above 5, a `decay` outside 0.1 to 0.8, or an answer key over 24
-characters passes the build, then Ranki prints a `ranki: config:` warning and
-uses the default.
+flag, `math_syntax`, `desired_retention`, `backup.keep`, the `[defaults]`
+rollover and limits, and the sync types, so a bad value stops
+`home-manager switch`. Other values are read at run time: a retry count above
+5, a `decay` outside 0.1 to 0.8, or an answer key over 24 characters passes the
+build, then Ranki prints a `ranki: config:` warning and uses the default.
 
 The four commented scheduler keys hold FSRS state written by the auto-optimizer.
 Leave them out and Ranki trains from your reviews. Add `params` only to pin a

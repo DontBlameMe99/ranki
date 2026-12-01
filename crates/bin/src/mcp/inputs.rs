@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use ranki_model::Id;
 use ranki_model::Rating;
 use ranki_model::Store;
+use ranki_model::config::MAX_LIMIT;
 use ranki_storage::Collection;
 use rmcp::ErrorData;
 use rmcp::schemars;
@@ -175,6 +176,22 @@ pub(super) fn validate_deck_name(name: &str) -> Result<&str, ErrorData> {
     Ok(trimmed)
 }
 
+pub(super) fn validate_daily_limit(limit: u32) -> Result<u32, ErrorData> {
+    if limit > MAX_LIMIT {
+        return Err(invalid(format!(
+            "limit must be between 0 and {MAX_LIMIT}"
+        )));
+    }
+    Ok(limit)
+}
+
+pub(super) fn validate_rollover(hour: u8) -> Result<u8, ErrorData> {
+    if hour > 23 {
+        return Err(invalid("rollover hour must be between 0 and 23"));
+    }
+    Ok(hour)
+}
+
 pub(super) fn validate_path(raw: &str) -> Result<PathBuf, ErrorData> {
     let path = Path::new(raw);
     if raw.is_empty() || !path.is_relative() {
@@ -203,6 +220,45 @@ pub(super) fn validate_path(raw: &str) -> Result<PathBuf, ErrorData> {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ListDecksInput {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GetDeckConfigInput {
+    #[schemars(description = "Id of the deck whose limits to read")]
+    pub(super) deck_id: Option<Id>,
+    #[schemars(description = "Name of the deck whose limits to read")]
+    pub(super) deck_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SetDeckConfigInput {
+    #[schemars(description = "Id of the deck whose limits to write")]
+    pub(super) deck_id: Option<Id>,
+    #[schemars(description = "Name of the deck whose limits to write")]
+    pub(super) deck_name: Option<String>,
+    #[schemars(description = "New cards per day, 0 to 9999")]
+    pub(super) new_per_day: Option<u32>,
+    #[schemars(description = "Reviews per day, 0 to 9999")]
+    pub(super) reviews_per_day: Option<u32>,
+    #[schemars(description = "Set true to apply the change")]
+    #[schemars(extend("const" = true))]
+    pub(super) confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GetRolloverInput {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SetRolloverInput {
+    #[schemars(description = "Hour from 0 to 23 when a new Anki day starts")]
+    pub(super) hour: u8,
+    #[schemars(description = "Set true to apply the change")]
+    #[schemars(extend("const" = true))]
+    pub(super) confirm: bool,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

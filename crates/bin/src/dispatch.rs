@@ -22,6 +22,8 @@ use crate::commands::decks::run_deck_command;
 use crate::commands::decks::run_filter_command;
 #[cfg(feature = "desktop")]
 use crate::commands::gui::open_gui;
+use crate::commands::limits::deck_limits;
+use crate::commands::limits::rollover;
 use crate::commands::models::print_models;
 use crate::commands::notes::add_note;
 use crate::commands::notes::delete_note;
@@ -233,7 +235,13 @@ pub fn dispatch_command(
         | Command::Show { .. }
         | Command::CardInfo { .. }
         | Command::Models
-        | Command::Stats { .. } => {
+        | Command::Stats { .. }
+        | Command::DeckLimits {
+            new: None,
+            reviews: None,
+            ..
+        }
+        | Command::Rollover { set: None } => {
             let mut collection = open_existing_read_only(collection_path)?;
             run_store_command(
                 &mut collection,
@@ -266,7 +274,9 @@ pub fn dispatch_command(
         | Command::CardMove { .. }
         | Command::CardDelete { .. }
         | Command::NoteDelete { .. }
-        | Command::Answer { .. } => {
+        | Command::Answer { .. }
+        | Command::DeckLimits { .. }
+        | Command::Rollover { .. } => {
             let mut collection = open_existing(collection_path)?;
             run_store_command(
                 &mut collection,
@@ -379,6 +389,10 @@ pub fn run_store_command(
             json,
         ),
         Command::Models => print_models(collection, json),
+        Command::DeckLimits { deck, new, reviews } => {
+            deck_limits(collection, &deck, new, reviews, json)
+        }
+        Command::Rollover { set } => rollover(collection, set, json),
         Command::Answer { card_id, rating } => {
             print_answer(collection, card_id, rating, scheduler, json)
         }
