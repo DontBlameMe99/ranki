@@ -15,6 +15,10 @@ zstd = "0.13.5"
 rusqlite = { version = "0.43.0", features = ["bundled", "collation"] }
 sha1 = { workspace = true }
 zip = { workspace = true }
+hex = { workspace = true }
+http = { workspace = true }
+rayon = { workspace = true }
+rand = { workspace = true }
 
 [dev-dependencies]
 ranki-model.workspace = true
