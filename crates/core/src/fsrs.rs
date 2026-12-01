@@ -1,5 +1,9 @@
 //! FSRS weights, the retention-to-interval formula, memory state, and the
 //! scheduler that ties them together.
+//!
+//! Memory state and the forgetting curve come from the `fsrs` crate, the same
+//! model Anki ships. Learning steps, fuzz, and the queue rules around it are
+//! Anki's scheduler, which the crate does not implement.
 
 mod estimate;
 mod interval;

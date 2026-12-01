@@ -955,8 +955,8 @@ fn schedule_keeps_persisted_card_data_bytes() {
             fsrs_card(),
             Rating::Good,
             expected_persisted_data(
-                r#"{"d":4.996,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":10.0}"#,
-                r#"{"s":10.0,"d":4.996,"dr":0.9,"decay":0.154,"lrt":1700000000}"#,
+                r#"{"d":4.99,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":10.0}"#,
+                r#"{"s":10.0,"d":4.99,"dr":0.9,"decay":0.154,"lrt":1700000000}"#,
             ),
         ),
         (
@@ -967,8 +967,8 @@ fn schedule_keeps_persisted_card_data_bytes() {
             },
             Rating::Easy,
             expected_persisted_data(
-                r#"{"custom":"x","d":3.32,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":15.5343,"z":1}"#,
-                r#"{"z":1,"s":15.5343,"d":3.32,"custom":"x","dr":0.9,"decay":0.154,"lrt":1700000000}"#,
+                r#"{"custom":"x","d":3.314,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":15.5343,"z":1}"#,
+                r#"{"z":1,"s":15.5343,"d":3.314,"custom":"x","dr":0.9,"decay":0.154,"lrt":1700000000}"#,
             ),
         ),
         (
@@ -991,8 +991,8 @@ fn schedule_keeps_persisted_card_data_bytes() {
             },
             Rating::Good,
             expected_persisted_data(
-                r#"{"d":4.996,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":87.3073}"#,
-                r#"{"s":87.3073,"d":4.996,"lrt":1700000000,"dr":0.9,"decay":0.154}"#,
+                r#"{"d":4.99,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":87.3073}"#,
+                r#"{"s":87.3073,"d":4.99,"lrt":1700000000,"dr":0.9,"decay":0.154}"#,
             ),
         ),
         (
@@ -1012,8 +1012,8 @@ fn schedule_keeps_persisted_card_data_bytes() {
             },
             Rating::Hard,
             expected_persisted_data(
-                r#"{"d":6.672,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":10.0}"#,
-                r#"{"s":10.0,"d":6.672,"lrt":1700000000,"dr":0.9,"decay":0.154}"#,
+                r#"{"d":6.666,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":10.0}"#,
+                r#"{"s":10.0,"d":6.666,"lrt":1700000000,"dr":0.9,"decay":0.154}"#,
             ),
         ),
     ];
@@ -1253,4 +1253,38 @@ fn deck_desired_retention_overrides_the_base_scheduler() {
             .desired_retention,
         0.9
     );
+}
+
+fn stored_difficulty(data: &str) -> f64 {
+    serde_json::from_str::<serde_json::Value>(data)
+        .ok()
+        .and_then(|value| value.get("d").and_then(serde_json::Value::as_f64))
+        .unwrap_or(0.0)
+}
+
+/// Memory states Anki 26.9.4 writes for a review card with `s=10, d=5`,
+/// for a same-day answer and for one eight days later.
+#[test]
+fn fsrs_answers_match_anki_memory_states() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
+    let vectors = [
+        (0, Rating::Again, 3.0512, 8.342),
+        (0, Rating::Hard, 10.0, 6.666),
+        (0, Rating::Good, 10.0, 4.99),
+        (0, Rating::Easy, 15.5343, 3.314),
+        (8, Rating::Again, 1.3589, 8.342),
+        (8, Rating::Hard, 21.2484, 6.666),
+        (8, Rating::Good, 28.7037, 4.99),
+        (8, Rating::Easy, 45.0302, 3.314),
+    ];
+    for (elapsed_days, rating, stability, difficulty) in vectors {
+        let last_review = NOW.saturating_sub(elapsed_days * 86_400);
+        let card = Card {
+            data: format!(r#"{{"s":10.0,"d":5.0,"lrt":{last_review}}}"#),
+            ..fsrs_card()
+        };
+        let decision = scheduler.schedule(&card, rating, NOW, COLLECTION_START);
+        assert_eq!(stored_stability(&decision.card.data), stability);
+        assert_eq!(stored_difficulty(&decision.card.data), difficulty);
+    }
 }

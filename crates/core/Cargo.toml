@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 ranki-model.workspace = true
 chrono.workspace = true
+fsrs.workspace = true
 rand.workspace = true
 serde_json.workspace = true
 

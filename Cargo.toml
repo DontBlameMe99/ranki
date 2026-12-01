@@ -23,6 +23,7 @@ ranki-sync = { path = "crates/sync" }
 
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
+fsrs = "=6.6.2"
 clap = { version = "4", features = ["derive"] }
 hex = "0.4"
 # Rune is pinned to a `dev` revision. `dev` is never rewritten, and the
