@@ -180,6 +180,13 @@ pub(super) fn tags_group(
                 .fill(Color::TRANSPARENT),
         );
     let tags_row = tags.child(tags_input);
+    let outline = if add.errors.contains_key("tags") {
+        colors.red
+    } else if add.tags.focused {
+        colors.mauve
+    } else {
+        colors.surface0
+    };
     col()
         .gap(8.0)
         .child(text("Tags").font(s::field_label()).color(colors.subtext))
@@ -191,7 +198,7 @@ pub(super) fn tags_group(
                 .py(s::TAG_PAD_Y)
                 .justify_center()
                 .radius(16.0)
-                .border(1.0, colors.surface0)
+                .border(1.0, outline)
                 .fill(colors.base)
                 .child(tags_row),
         )

@@ -747,6 +747,33 @@ fn settle(rt: &mut Rt) {
 }
 
 #[test]
+fn tag_box_border_follows_the_tag_input_focus() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    let colors = f.rt.state.colors();
+
+    assert_border(
+        by_key(&f.rt, "add-tags").border_color,
+        &colors.surface0.hex(),
+        "tags at rest",
+    );
+    click_key(&mut f.rt, "add-tags-input")?;
+    assert_border(
+        by_key(&f.rt, "add-tags").border_color,
+        &colors.mauve.hex(),
+        "tags focused",
+    );
+    click_key(&mut f.rt, "add-field-0")?;
+    assert_border(
+        by_key(&f.rt, "add-tags").border_color,
+        &colors.surface0.hex(),
+        "tags blurred",
+    );
+    Ok(())
+}
+
+#[test]
 fn add_card_footer_spans_the_whole_page() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
