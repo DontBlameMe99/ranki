@@ -355,16 +355,16 @@ def main():
             config.preview_hard_secs = int(spec["preview_hard_secs"])
             config.preview_good_secs = int(spec["preview_good_secs"])
             request.allow_empty = bool(spec.get("allow_empty", False))
-            created = col.decks.add_or_update_filtered_deck(request)
-            stored = col.decks.get_or_create_filtered_deck(created.id)
+            created = col.sched.add_or_update_filtered_deck(request)
+            stored = col.sched.get_or_create_filtered_deck(created.id)
             print(json.dumps({"id": int(created.id), "name": stored.name}))
         elif command == "filtered_rebuild":
             deck_id = int(sys.argv[3])
-            col.decks.rebuild_filtered_deck(deck_id)
+            col.sched.rebuild_filtered_deck(deck_id)
             print(json.dumps({"ok": True, "id": deck_id}))
         elif command == "filtered_empty":
             deck_id = int(sys.argv[3])
-            col.decks.empty_filtered_deck(deck_id)
+            col.sched.empty_filtered_deck(deck_id)
             print(json.dumps({"ok": True, "id": deck_id}))
         elif command == "export":
             col.export_anki_package(
@@ -952,6 +952,7 @@ def sqlite_snapshot(path, media_dir=None):
                 "lapses, left, odue, odid, flags, data FROM cards"):
             guid = card_keys.get(str(row["nid"]), str(row["nid"]))
             queue = int(row["queue"])
+            odid = int(row["odid"])
             cards[f"{guid}:{row['ord']}"] = {
                 "deck": deck_names.get(str(row["did"]), str(row["did"])),
                 "type": int(row["type"]),
@@ -963,7 +964,7 @@ def sqlite_snapshot(path, media_dir=None):
                 "lapses": int(row["lapses"]),
                 "left": int(row["left"]),
                 "odue": 0 if queue in (1, 4) else int(row["odue"]),
-                "odid": int(row["odid"]),
+                "odid": 0 if odid == 0 else deck_names.get(str(odid), str(odid)),
                 "flags": int(row["flags"]),
                 "data": norm_data(row["data"]),
             }
@@ -1221,8 +1222,18 @@ def filtered_create_payload(spec):
 def deck_id_by_name(collection, name):
     connection = sqlite_connection(collection)
     try:
-        row = connection.execute("SELECT id FROM decks WHERE name=?",
-                                 (name,)).fetchone()
+        row = None
+        if "decks" in table_names(connection):
+            row = connection.execute("SELECT id FROM decks WHERE name=?",
+                                     (name,)).fetchone()
+        else:
+            colrow = connection.execute(
+                "SELECT decks FROM col WHERE id=1").fetchone()
+            for key, entry in (json_blob(colrow[0]) if colrow else {}).items():
+                stored = ptext(entry.get("name", "")).replace("\x1f", "::")
+                if stored == name:
+                    row = (entry.get("id", key),)
+                    break
     finally:
         connection.close()
     if not row:

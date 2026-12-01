@@ -6,6 +6,7 @@ and issue payload contracts.
 
 import hashlib
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -380,6 +381,52 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(len(summary["invalid"]), 1)
         self.assertEqual(len(summary["missing"]), len(harness.STAGES) - 1)
         self.assertEqual(summary["reports"], 0)
+
+
+def ranki_shaped_collection(path):
+    """A collection shaped like Ranki's: decks in col JSON, no decks table."""
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "CREATE TABLE col (id integer primary key, crt integer, mod integer, "
+        "scm integer, ver integer, dty integer, usn integer, ls integer, "
+        "conf text, models text, decks text, dconf text, tags text)")
+    decks = {"1": {"id": 1, "name": "Default"},
+             "42": {"id": 42, "name": "Home"}}
+    connection.execute(
+        "INSERT INTO col (id, conf, models, decks, dconf, tags) "
+        "VALUES (1, '{}', '{}', ?, '{}', '{}')", (json.dumps(decks),))
+    connection.execute(
+        "CREATE TABLE notes (id integer primary key, guid text, mid integer, "
+        "mod integer, usn integer, tags text, flds text, sfld text, "
+        "csum integer, flags integer, data text)")
+    connection.execute(
+        "INSERT INTO notes VALUES (1, 'guid-one', 1, 0, 0, '', 'front\x1fback', "
+        "'front', 1, 0, '')")
+    connection.execute(
+        "CREATE TABLE cards (id integer primary key, nid integer, did integer, "
+        "ord integer, mod integer, usn integer, type integer, queue integer, "
+        "due integer, ivl integer, factor integer, reps integer, lapses integer, "
+        "left integer, odue integer, odid integer, flags integer, data text)")
+    connection.execute(
+        "INSERT INTO cards VALUES (10, 1, 42, 0, 0, 0, 2, 2, 5, 3, 2500, 1, 0, 0, 0, 42, 0, '')")
+    connection.commit()
+    connection.close()
+    return path
+
+
+class CollectionShapeTest(unittest.TestCase):
+    def test_deck_lookup_reads_the_collection_json(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = ranki_shaped_collection(Path(root) / "collection.anki2")
+            self.assertEqual(harness.deck_id_by_name(path, "Home"), 42)
+
+    def test_a_filtered_card_reports_its_home_deck_by_name(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = ranki_shaped_collection(Path(root) / "collection.anki2")
+            snapshot = harness.sqlite_snapshot(path)
+        card = snapshot["cards"]["guid-one:0"]
+        self.assertEqual(card["deck"], "Home")
+        self.assertEqual(card["odid"], "Home")
 
 
 if __name__ == "__main__":
