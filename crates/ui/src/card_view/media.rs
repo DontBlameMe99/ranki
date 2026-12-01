@@ -10,7 +10,6 @@ use crate::app::State as AppState;
 use crate::card_view::markup::inline::decode_entities;
 use crate::components;
 use crate::icons;
-use crate::sound;
 use crate::theme::{Palette, SPACE_GROUP};
 
 /// A media reference extracted from a field value.
@@ -131,22 +130,6 @@ fn sound_row(state: &AppState, name: &str, colors: Palette) -> El {
     row_el
 }
 
-/// Plays every sound `refs` names, in the order the card lists them.
-pub fn play_sounds(
-    player: &sound::Player,
-    media_dir: &Path,
-    refs: &[MediaRef],
-) {
-    for media in refs {
-        if media.kind != MediaKind::Sound {
-            continue;
-        }
-        if let Some(path) = media_path(media_dir, &media.name) {
-            player.play(&path);
-        }
-    }
-}
-
 /// Renders field value media into a column of images and sounds.
 #[must_use]
 pub fn media_column(
@@ -246,9 +229,7 @@ pub fn media_refs(input: &str) -> Vec<MediaRef> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        MediaKind, media_column, media_refs, picture_size, play_sounds,
-    };
+    use super::{MediaKind, media_column, media_refs, picture_size};
     use crate::{
         Options, SettingsSaver,
         app::{Launch, State},
@@ -441,22 +422,6 @@ mod tests {
         assert!(
             played.lock().expect("played").is_empty(),
             "a player with no sink swallows the click"
-        );
-        fs::remove_dir_all(&dir).expect("cleanup");
-    }
-
-    #[test]
-    fn every_sound_of_a_side_is_asked_for_in_order() {
-        let dir = scratch("order");
-        let recorder = Recorder::default();
-        let played = Arc::clone(&recorder.played);
-        let sink = sound::Player::with_sink(Arc::new(recorder));
-        let refs =
-            media_refs("<img src=\"a.png\">[sound:one.mp3][sound:two.mp3]");
-        play_sounds(&sink, &dir, &refs);
-        assert_eq!(
-            played.lock().expect("played").as_slice(),
-            ["one.mp3", "two.mp3"]
         );
         fs::remove_dir_all(&dir).expect("cleanup");
     }
