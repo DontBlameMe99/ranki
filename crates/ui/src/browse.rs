@@ -66,8 +66,17 @@ struct CardMenu {
 /// remove.
 #[derive(Clone, Debug)]
 enum Prompt {
-    Deck { ids: Vec<Id> },
-    Tags { ids: Vec<Id>, remove: bool },
+    Deck {
+        ids: Vec<Id>,
+        /// The deck chosen in the dropdown, if one is.
+        choice: Option<Id>,
+        /// Whether the dropdown's listbox is open.
+        open: bool,
+    },
+    Tags {
+        ids: Vec<Id>,
+        remove: bool,
+    },
 }
 
 #[derive(Default)]

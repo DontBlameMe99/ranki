@@ -2067,7 +2067,25 @@ fn browse_card_menu_moves_the_selection_and_refreshes_deck_counts()
 
     click_key(&mut f.rt, &format!("browse-menu-{}", ids[0]))?;
     click_key(&mut f.rt, "browse-move")?;
-    click_key(&mut f.rt, &format!("browse-deck-choice-{}", archive.id))?;
+    let archive_choice =
+        f.rt.state
+            .decks
+            .iter()
+            .position(|deck| deck.id == archive.id)
+            .ok_or("the new deck is missing from the picker")?;
+    click_key(&mut f.rt, "browse-deck-select-trigger")?;
+    let field = by_key(&f.rt, "browse-deck-select-trigger");
+    let listbox = by_key(&f.rt, "browse-deck-select-content");
+    assert!(
+        listbox.rect[2] >= field.rect[2],
+        "the listbox is narrower than its field: {} < {}",
+        listbox.rect[2],
+        field.rect[2]
+    );
+    click_key(&mut f.rt, &format!("option{archive_choice}"))?;
+    let trigger = by_key(&f.rt, "browse-deck-select-trigger");
+    text_in(&f.rt, "Archive", &trigger);
+    click_key(&mut f.rt, "browse-deck-move")?;
 
     for id in &ids {
         assert_eq!(
@@ -2098,6 +2116,47 @@ fn browse_card_menu_moves_the_selection_and_refreshes_deck_counts()
             .and_then(|index| f.rt.state.decks_ui.stats.get(index))
             .map(|stats| stats.total_cards);
     assert_eq!(total, Some(2), "the deck screen recounts after the move");
+    Ok(())
+}
+
+/// Pressing Move before a deck is chosen moves nothing.
+#[test]
+fn browse_move_prompt_waits_for_a_chosen_deck() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    click_key(&mut f.rt, &format!("browse-row-{}", ids[0]))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{}", ids[1]),
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    )?;
+    let decks = |rt: &Rt| {
+        ids.iter()
+            .map(|id| rt.state.store.card(*id).unwrap().unwrap().deck_id)
+            .collect::<Vec<_>>()
+    };
+    let before = decks(&f.rt);
+    click_key(&mut f.rt, &format!("browse-menu-{}", ids[0]))?;
+    click_key(&mut f.rt, "browse-move")?;
+    click_key(&mut f.rt, "browse-deck-move")?;
+    assert_eq!(decks(&f.rt), before, "Move needs a chosen deck");
+    let prompt = by_key(&f.rt, "browse-deck-prompt-dialog");
+    assert_eq!(
+        prompt.role, "dialog",
+        "the prompt waits for a deck instead of closing"
+    );
     Ok(())
 }
 
