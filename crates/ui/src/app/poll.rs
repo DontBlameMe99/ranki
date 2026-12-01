@@ -57,11 +57,13 @@ fn poll_pending_scene(state: &mut State, tx: &mut Tx) -> bool {
 }
 
 fn poll_settings(state: &mut State) -> bool {
+    let mut changed = false;
     if state.view == View::Settings && !state.settings.loaded {
         settings::refresh(state);
-        return true;
+        changed = true;
     }
-    false
+    changed |= settings::poll(state);
+    changed
 }
 
 fn poll_collection_stamp(state: &mut State) -> bool {
@@ -69,7 +71,9 @@ fn poll_collection_stamp(state: &mut State) -> bool {
         return false;
     }
     state.collection_checked_at = state.clock + 1.0;
-    if state.stale_external {
+    // An import writes the collection from its own handle, and its own poll
+    // reloads the screen when the file is done.
+    if state.stale_external || state.import_running {
         return false;
     }
     let stamp = current_stamp(state);
@@ -110,4 +114,53 @@ fn poll_subsystems(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= decks::poll(state);
     changed |= statistics::poll_with_tx(state, tx);
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::poll_collection_stamp;
+    use crate::app::{Launch, State};
+
+    fn launched() -> (tempfile::TempDir, State) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("collection.anki2");
+        let store = ranki_storage::Collection::create(&path).unwrap();
+        let options = crate::Options {
+            paths: ranki_model::DataPaths::new(dir.path()),
+            ..crate::Options::default()
+        };
+        let mut state = State::launch(Launch {
+            store: Box::new(store),
+            options,
+            save_settings: Arc::new(|_| Ok(())),
+            sync_at_startup: false,
+            startup_sync_result: Arc::new(Mutex::new(None)),
+        });
+        state.clock = 2.0;
+        state.collection_checked_at = 0.0;
+        // A stamp the store cannot report, so the check always has news.
+        state.collection_modified = 0;
+        (dir, state)
+    }
+
+    #[test]
+    fn a_running_import_is_not_an_outside_change() {
+        let (_dir, mut state) = launched();
+        state.import_running = true;
+
+        assert!(!poll_collection_stamp(&mut state));
+        assert!(!state.stale_external);
+        assert!(state.toasts.is_empty());
+    }
+
+    #[test]
+    fn the_stamp_check_resumes_once_the_import_ends() {
+        let (_dir, mut state) = launched();
+        state.import_running = false;
+
+        assert!(poll_collection_stamp(&mut state));
+        assert!(state.stale_external);
+    }
 }

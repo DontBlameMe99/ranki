@@ -228,6 +228,12 @@ accept ids or names. Collection data lives under the XDG data directory; set
 `RANKI_DATA_DIR` or pass the global `--data-dir <DIR>` to use another location.
 Importing a `.colpkg` replaces the collection after making a backup.
 
+The window covers the same ground: Settings, Export data writes the whole
+collection and its media to a `.colpkg` you choose, and Import deck on the Decks
+screen reads `.apkg` files or `.csv` note lists. A CSV import previews its first
+rows, maps each column onto a note type field, and adds the notes to the deck you
+pick.
+
 ## Review
 
 ![Reviewing a card in Ranki](assets/readme-review.gif)

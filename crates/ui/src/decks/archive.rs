@@ -11,6 +11,7 @@ use rune::{FileDialogOptions, Tx};
 
 use crate::app::{State as AppState, ToastKind};
 
+use super::csv_import::{self, write_notes};
 use super::state::{ArchiveJob, ArchiveResult};
 
 fn run_archive(job: ArchiveJob) -> ArchiveResult {
@@ -53,11 +54,22 @@ fn run_archive(job: ArchiveJob) -> ArchiveResult {
             .map_err(|error| format!("Could not export {name}: {error}"));
             ArchiveResult::Export { result }
         }
+        ArchiveJob::ImportCsv {
+            collection,
+            notes,
+            name,
+        } => {
+            let result = write_notes(&collection, &notes);
+            ArchiveResult::ImportCsv { name, result }
+        }
     }
 }
 
-fn spawn_archive(state: &mut AppState, job: ArchiveJob) {
-    let is_import = matches!(&job, ArchiveJob::Import { .. });
+pub(super) fn spawn_archive(state: &mut AppState, job: ArchiveJob) {
+    let is_import = matches!(
+        &job,
+        ArchiveJob::Import { .. } | ArchiveJob::ImportCsv { .. }
+    );
     let slot = Arc::clone(&state.decks_ui.job_result);
     let spawned = thread::Builder::new()
         .name(String::from("ranki-apkg"))
@@ -77,6 +89,15 @@ fn spawn_archive(state: &mut AppState, job: ArchiveJob) {
 }
 
 pub(super) fn export_deck(state: &mut AppState, id: Id, tx: &mut Tx) {
+    if state.import_running {
+        // Both jobs report through one slot, so a finished export would
+        // replace the import result the screen still has to adopt.
+        state.toast(
+            ToastKind::Error,
+            "An import is running. Wait for it to finish.",
+        );
+        return;
+    }
     let Some(deck) = state.decks.iter().find(|deck| deck.id == id).cloned()
     else {
         return;
@@ -158,7 +179,7 @@ pub(super) fn import_deck(state: &mut AppState, tx: &mut Tx) {
         title: String::from("Import deck"),
         ..FileDialogOptions::default()
     }
-    .filter("Anki package", &["apkg", "colpkg"]);
+    .filter("Deck or spreadsheet", &["apkg", "colpkg", "csv"]);
     tx.pick_file(options, move |state: &mut AppState, result, _tx| {
         let handle = match result {
             Ok(Some(handle)) => handle,
@@ -183,10 +204,17 @@ pub(super) fn import_deck(state: &mut AppState, tx: &mut Tx) {
             );
             return;
         };
+        if is_csv(&path) {
+            if state.toast_seq == seq {
+                state.clear_toast_if(Some(seq));
+            }
+            csv_import::open(state, &path);
+            return;
+        }
         if !is_anki_package(&path) {
             state.toast(
                 ToastKind::Error,
-                format!("Not an Anki package: {}", path.display()),
+                format!("Not an Anki package or CSV file: {}", path.display()),
             );
             return;
         }
@@ -212,6 +240,12 @@ pub(super) fn import_deck(state: &mut AppState, tx: &mut Tx) {
             },
         );
     });
+}
+
+fn is_csv(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"))
 }
 
 fn is_anki_package(path: &Path) -> bool {

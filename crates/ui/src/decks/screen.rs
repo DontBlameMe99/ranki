@@ -14,7 +14,7 @@ use super::{
     State,
     actions::{open_create, start_rename, study, submit_create, submit_rename},
     archive::{export_deck, import_deck},
-    refresh,
+    csv_import, refresh,
     style::state_colors,
     tree::{due_total, forecast_height},
 };
@@ -146,6 +146,7 @@ impl State {
                 |s: &mut AppState| s.decks_ui.create_open = false,
             );
         }
+        csv_import::dialog(state, kit, layer);
         if let Some(id) = self.rename {
             dialog(
                 state,

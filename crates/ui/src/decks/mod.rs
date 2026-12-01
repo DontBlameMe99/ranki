@@ -21,6 +21,7 @@
 
 mod actions;
 mod archive;
+mod csv_import;
 mod screen;
 mod state;
 mod style;
@@ -29,5 +30,6 @@ mod view;
 
 pub use self::{
     actions::{handle, remove_deck},
+    csv_import::seed_scene as seed_csv_import,
     state::{MenuState, State, needs_refresh, poll, refresh},
 };
