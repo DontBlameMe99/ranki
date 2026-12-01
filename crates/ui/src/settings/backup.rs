@@ -11,6 +11,7 @@ use crate::{
     theme::{Palette, Style},
 };
 
+use super::export;
 use super::widgets::{button, card, note, setting_row, stepper, switch};
 
 /// The export data card.
@@ -85,6 +86,7 @@ pub(super) fn backup_card(
                 ),
                 colors,
             ),
+            export::export_row(state, compact, colors),
             note(
                 "The newest copy is ranki_latest.colpkg in the data directory, beside the collection. Media is not included.",
                 colors,

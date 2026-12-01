@@ -5,6 +5,7 @@
 //! survive an import.
 
 pub mod backup;
+pub mod csv;
 
 mod error;
 mod media;

@@ -1,4 +1,4 @@
-//! Decks screen state: counts, search, menus, and the `.apkg` job slot.
+//! Decks screen state: counts, search, menus, and the package job slot.
 
 use std::{
     cell::{Cell, RefCell},
@@ -13,6 +13,7 @@ use rune::{PointerPress, TextEdit};
 use crate::app::{State as AppState, ToastKind};
 
 use super::{
+    csv_import,
     style::unix_now,
     tree::{DeckRow, add_stats},
 };
@@ -35,6 +36,12 @@ pub(super) enum ArchiveJob {
         media_dir: PathBuf,
         name: String,
     },
+    /// Notes already mapped from a CSV file, written through the store.
+    ImportCsv {
+        collection: PathBuf,
+        notes: Vec<ranki_model::NewNote>,
+        name: String,
+    },
     Export {
         path: PathBuf,
         collection: PathBuf,
@@ -47,6 +54,10 @@ pub(super) enum ArchiveJob {
 /// The message a finished package job leaves for the UI thread to adopt.
 pub(super) enum ArchiveResult {
     Import {
+        name: String,
+        result: Result<String, String>,
+    },
+    ImportCsv {
         name: String,
         result: Result<String, String>,
     },
@@ -70,6 +81,8 @@ pub struct State {
     pub(super) job_result: Arc<Mutex<Option<ArchiveResult>>>,
     pub rename_edit: TextEdit,
     pub create_error: Option<String>,
+    /// The CSV file waiting for a deck, a note type, and a column mapping.
+    pub csv: Option<csv_import::Import>,
     // `view` rebuilds this cache with only `&self`.
     pub(super) rows: RefCell<Vec<DeckRow>>,
     pub(super) revision: Cell<u64>,
@@ -93,6 +106,7 @@ impl Default for State {
             job_result: Arc::new(Mutex::new(None)),
             rename_edit: TextEdit::new(""),
             create_error: None,
+            csv: None,
             rows: RefCell::new(Vec::new()),
             revision: Cell::new(0),
             dirty: Cell::new(true),
@@ -182,6 +196,25 @@ pub fn poll(state: &mut AppState) -> bool {
                     refresh(state);
                     state.toast(ToastKind::Success, message);
                 }
+                Err(error) => state.toast(
+                    ToastKind::Error,
+                    format!("Could not import {name}: {error}"),
+                ),
+            }
+        }
+        ArchiveResult::ImportCsv { name, result } => {
+            state.import_running = false;
+            // A file that fails partway still leaves the rows it stored, so
+            // the screen catches up on the error as well.
+            state.reload_collection();
+            state.statistics.mark_stale();
+            state.browse.mark_stale();
+            refresh(state);
+            match result {
+                Ok(message) => state.toast(
+                    ToastKind::Success,
+                    format!("{message} from {name}"),
+                ),
                 Err(error) => state.toast(
                     ToastKind::Error,
                     format!("Could not import {name}: {error}"),

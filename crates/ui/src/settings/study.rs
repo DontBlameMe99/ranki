@@ -74,6 +74,7 @@ pub struct State {
     pub load_balancer_enabled: bool,
     pub rollover: u8,
     pub key_fields: [TextEdit; 6],
+    pub export: super::export::Job,
 }
 
 impl Default for State {
@@ -87,6 +88,7 @@ impl Default for State {
             load_balancer_enabled: preset.load_balancer_enabled,
             rollover: 0,
             key_fields: array::from_fn(|_| TextEdit::new(String::new())),
+            export: super::export::Job::default(),
         }
     }
 }

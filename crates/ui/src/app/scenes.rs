@@ -36,6 +36,7 @@ pub const SCENES: &[Scene] = &[
     ("deck-options", scene_deck_options),
     ("filtered-deck", scene_filtered_deck),
     ("study-ahead", scene_study_ahead),
+    ("import-csv", scene_import_csv),
     ("toast", scene_toast),
     ("confirm", scene_confirm),
 ];
@@ -288,6 +289,11 @@ fn scene_study_ahead(state: &mut State) {
             17,
         );
     }
+}
+
+fn scene_import_csv(state: &mut State) {
+    scene_decks(state);
+    decks::seed_csv_import(state);
 }
 
 fn scene_toast(state: &mut State) {
