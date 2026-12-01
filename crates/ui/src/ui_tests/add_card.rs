@@ -989,11 +989,63 @@ fn saved_note(f: &Fixture, index: usize) -> Result<Note, String> {
 }
 
 fn math_button_rect(rt: &Rt) -> Result<[f32; 4], String> {
+    toolbar_button_rect(rt, "Inline math")
+}
+
+fn toolbar_button_rect(rt: &Rt, help: &str) -> Result<[f32; 4], String> {
     rt.elements()
         .into_iter()
-        .find(|element| element.help.as_deref() == Some("Inline math"))
+        .find(|element| element.help.as_deref() == Some(help))
         .map(|element| element.rect)
-        .ok_or_else(|| "no math toolbar button".to_owned())
+        .ok_or_else(|| format!("no toolbar button labelled {help}"))
+}
+
+#[test]
+fn the_color_buttons_wrap_the_selection_in_a_style_span() -> Result<(), String>
+{
+    for (help, swatch_name, property) in [
+        ("Text color", "Mauve", "color"),
+        ("Background color", "Red", "background-color"),
+    ] {
+        let mut f = seed(1, no_save())?;
+        f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+        f.rt.frame(STEP);
+        click_key(&mut f.rt, "add-field-0")?;
+        text(&mut f.rt, "Color me");
+        press(
+            &mut f.rt,
+            Key::Home,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
+        let button = toolbar_button_rect(&f.rt, help)?;
+        click_center(&mut f.rt, button);
+        let popup = by_key(&f.rt, "add-color-popup");
+        assert!(
+            near(popup.rect[0], button[0])
+                && popup.rect[1] >= button[1] + button[3],
+            "{help} opens its picker at the button: button {button:?}, popup {:?}",
+            popup.rect
+        );
+        click_label(&mut f.rt, swatch_name)?;
+
+        let hex = theme::card_colors(f.rt.state.theme())
+            .iter()
+            .find(|swatch| swatch.name == swatch_name)
+            .ok_or_else(|| format!("no {swatch_name} swatch"))?
+            .hex;
+        assert_eq!(
+            field_text(&f.rt, "Front").as_deref(),
+            Some(
+                format!("<span style=\"{property}: {hex}\">Color me</span>")
+                    .as_str()
+            ),
+            "{help} wraps the selection"
+        );
+    }
+    Ok(())
 }
 
 #[test]
