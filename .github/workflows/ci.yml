@@ -41,6 +41,16 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
+      - id: nix-store
+        uses: actions/cache@v4
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
+
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
+
       - uses: actions/cache@v4
         with:
           path: |
@@ -59,6 +69,12 @@ jobs:
             cargo clippy --workspace --all-features --all-targets -- -D warnings
           '
 
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
+        run: |
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
+
   test:
     name: Test
     runs-on: ubuntu-24.04
@@ -71,6 +87,16 @@ jobs:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
           extra_nix_config: |
             experimental-features = nix-command flakes
+
+      - id: nix-store
+        uses: actions/cache@v4
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
+
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
 
       - uses: actions/cache@v4
         with:
@@ -85,6 +111,12 @@ jobs:
 
       - run: nix develop .#ci --command cargo nextest run --profile ci --workspace --all-targets --no-fail-fast
 
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
+        run: |
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
+
   cli:
     name: CLI only
     runs-on: ubuntu-24.04
@@ -97,6 +129,16 @@ jobs:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
           extra_nix_config: |
             experimental-features = nix-command flakes
+
+      - id: nix-store
+        uses: actions/cache@v4
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
+
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
 
       - uses: actions/cache@v4
         with:
@@ -116,6 +158,12 @@ jobs:
             cargo test -p ranki --no-default-features --features cli --bin ranki --test cli
           '
 
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
+        run: |
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
+
   android:
     name: Android
     runs-on: ubuntu-24.04
@@ -128,6 +176,16 @@ jobs:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
           extra_nix_config: |
             experimental-features = nix-command flakes
+
+      - id: nix-store
+        uses: actions/cache@v4
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
+
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
 
       - uses: actions/cache@v4
         with:
@@ -147,6 +205,12 @@ jobs:
 
       - name: Packaging checks
         run: bash android/scripts/test-build-apk.sh
+
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
+        run: |
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
 
   flake:
     name: Flake package

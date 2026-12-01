@@ -70,6 +70,7 @@
         # `Cargo.toml.orig` files, which crane's per-crate vendoring cannot
         # repackage (it runs `cargo package` in each crate). One `cargo vendor`
         # pass over the lockfile copies the checkouts as they are.
+        #
         # `cargo vendor` only reads the manifests, so the vendor tree is keyed
         # on those alone. Handing it the whole source would give every commit a
         # new dependency build.
@@ -310,7 +311,6 @@
           packages = [
             rustToolchain
             pkgs.pkg-config
-            pkgs.clang
             pkgs.cargo-nextest
           ];
 
