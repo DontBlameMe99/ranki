@@ -6,6 +6,11 @@ use crate::transport::{
     normalize_endpoint,
 };
 use crate::wire::{self, MAX_COLLECTION_BYTES, SYNC_VERSION};
+use rayon::ThreadPoolBuilder;
+use rayon::iter::{
+    IndexedParallelIterator, IntoParallelRefIterator,
+    IntoParallelRefMutIterator, ParallelIterator,
+};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -13,9 +18,6 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{SyncSender, sync_channel};
-use std::thread;
 use std::thread::sleep;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tempfile::Builder;
@@ -482,7 +484,7 @@ impl<T: SyncTransport> SyncClient<T> {
     #[expect(
         clippy::excessive_nesting,
         clippy::too_many_arguments,
-        reason = "worker setup and result handling stay next to the scope"
+        reason = "the pool, the batch loop and its bookkeeping stay together"
     )]
     fn download_media_parallel(
         &mut self,
@@ -490,47 +492,63 @@ impl<T: SyncTransport> SyncClient<T> {
         workers: Vec<Box<dyn SyncTransport>>,
         next_group: &mut usize,
     ) -> Result<()> {
-        let shared = DownloadShared {
-            bodies: &plan.bodies,
-            next: AtomicUsize::new(0),
-            failed: AtomicBool::new(false),
-            endpoint: self.state.endpoint.clone(),
-        };
+        let endpoint = self.state.endpoint.clone();
+        let mut media_workers = workers
+            .into_iter()
+            .map(|transport| MediaWorker {
+                transport,
+                endpoint: endpoint.clone(),
+            })
+            .collect::<Vec<_>>();
+        let width = media_workers.len();
+        let pool = ThreadPoolBuilder::new()
+            .num_threads(width)
+            .build()
+            .map_err(|error| SyncError::Io(error.to_string()))?;
+        let bodies = &plan.bodies;
         let batch_groups = &plan.batch_groups;
         let groups = &mut plan.groups;
         let total = plan.total;
         let mut done = 0_usize;
-        let mut redirected = None;
-        thread::scope(|scope| -> Result<()> {
-            let (sender, receiver) = sync_channel(workers.len());
-            let shared = &shared;
-            for transport in workers {
-                let worker_sender = sender.clone();
-                scope.spawn(move || {
-                    download_worker(transport, shared, &worker_sender);
-                });
-            }
-            drop(sender);
-            for result in receiver {
-                let (index, response, endpoint) = result?;
-                let written = self.extract(&response)?;
-                done = done.saturating_add(written);
-                self.report_media(MediaProgress { done, total });
-                finish_media_batch(
-                    self,
-                    groups,
-                    batch_group(batch_groups, index)?,
-                    next_group,
-                )?;
-                if redirected.is_none() && endpoint != self.state.endpoint {
-                    redirected = Some(endpoint);
+        let mut failure = None;
+        for (offset, chunk) in bodies.chunks(width).enumerate() {
+            let results = pool.install(|| {
+                chunk
+                    .par_iter()
+                    .zip(media_workers.par_iter_mut())
+                    .map(|(body, worker)| worker.download(body))
+                    .collect::<Vec<_>>()
+            });
+            for (position, result) in results.into_iter().enumerate() {
+                let index =
+                    offset.saturating_mul(width).saturating_add(position);
+                match result {
+                    Ok(response) => {
+                        let written = self.extract(&response)?;
+                        done = done.saturating_add(written);
+                        self.report_media(MediaProgress { done, total });
+                        finish_media_batch(
+                            self,
+                            groups,
+                            batch_group(batch_groups, index)?,
+                            next_group,
+                        )?;
+                    }
+                    Err(error) => {
+                        failure.get_or_insert(error);
+                    }
                 }
             }
-            Ok(())
-        })?;
-
+            if let Some(error) = failure {
+                return Err(error);
+            }
+        }
+        let redirected = media_workers
+            .iter()
+            .map(|worker| worker.endpoint.as_str())
+            .find(|endpoint| *endpoint != self.state.endpoint);
         if let Some(endpoint) = redirected {
-            self.state.endpoint = endpoint;
+            self.state.endpoint = endpoint.to_owned();
             self.state.save(&self.state_path)?;
         }
         Ok(())
@@ -1075,44 +1093,21 @@ fn batch_group(groups: &[usize], index: usize) -> Result<usize> {
     })
 }
 
-/// State shared by the media download workers.
-struct DownloadShared<'a> {
-    bodies: &'a [Vec<u8>],
-    next: AtomicUsize,
-    failed: AtomicBool,
+/// One parallel media download worker: a transport and the endpoint it saw.
+struct MediaWorker {
+    transport: Box<dyn SyncTransport>,
     endpoint: String,
 }
 
-type DownloadResult = Result<(usize, SyncResponse, String)>;
-
-fn download_worker(
-    mut transport: Box<dyn SyncTransport>,
-    shared: &DownloadShared<'_>,
-    sender: &SyncSender<DownloadResult>,
-) {
-    let mut endpoint = shared.endpoint.clone();
-    while !shared.failed.load(Ordering::Relaxed) {
-        let index = shared.next.fetch_add(1, Ordering::Relaxed);
-        let Some(body) = shared.bodies.get(index) else {
-            break;
-        };
+impl MediaWorker {
+    fn download(&mut self, body: &[u8]) -> Result<SyncResponse> {
         let request = Request {
             method: SyncMethod::MediaDownload,
             body,
         };
-        let sent = match send_transport(&mut *transport, &mut endpoint, request)
-        {
-            Ok((response, _)) => {
-                sender.send(Ok((index, response, endpoint.clone())))
-            }
-            Err(error) => {
-                shared.failed.store(true, Ordering::Relaxed);
-                sender.send(Err(error))
-            }
-        };
-        if sent.is_err() {
-            break;
-        }
+        let (response, _) =
+            send_transport(&mut *self.transport, &mut self.endpoint, request)?;
+        Ok(response)
     }
 }
 

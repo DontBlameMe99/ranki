@@ -3685,8 +3685,12 @@ dependencies = [
 name = "ranki-sync"
 version = "0.1.0"
 dependencies = [
+ "hex",
+ "http",
+ "rand 0.10.1",
  "ranki-model",
  "ranki-storage",
+ "rayon",
  "rusqlite",
  "serde",
  "serde_json",

@@ -1,12 +1,11 @@
 use crate::error::{Result, SyncError};
 use crate::wire::{MAX_COLLECTION_BYTES, SYNC_VERSION};
-use std::collections::BTreeMap;
-use std::collections::hash_map::RandomState;
+use http::HeaderMap;
+use http::Uri;
+use rand::distr::{Alphanumeric, SampleString as _};
 use std::env::consts;
 use std::fmt;
-use std::hash::BuildHasher;
-use std::process;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use ureq::Agent;
 
 /// Default `AnkiWeb` endpoint.
@@ -31,8 +30,8 @@ pub fn meta_client_version() -> String {
 /// Header that carries the uncompressed response length.
 pub const ORIGINAL_SIZE_HEADER: &str = "anki-original-size";
 
-const BASE62: &[u8; 62] =
-    b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+/// Length of the random session key sent in the `anki-sync` header.
+const SESSION_KEY_LEN: usize = 11;
 
 /// The four collection endpoints used by this crate.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -69,12 +68,12 @@ impl fmt::Display for SyncMethod {
 }
 
 /// Raw response returned by a transport.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SyncResponse {
     /// HTTP status code.
     pub status: u16,
-    /// Lowercase response header names and their values.
-    pub headers: BTreeMap<String, String>,
+    /// Response headers, looked up case-insensitively.
+    pub headers: HeaderMap,
     /// Raw response bytes, normally a zstd frame.
     pub body: Vec<u8>,
 }
@@ -83,9 +82,7 @@ impl SyncResponse {
     /// Return a header value by name, case-insensitively.
     #[must_use]
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .get(&name.to_ascii_lowercase())
-            .map(String::as_str)
+        self.headers.get(name).and_then(|value| value.to_str().ok())
     }
 }
 
@@ -321,16 +318,28 @@ impl HttpTransport {
         self
     }
 
-    fn request(&self, method: SyncMethod, body: &[u8]) -> Result<SyncResponse> {
-        let endpoint = normalize_endpoint(&self.endpoint)?;
-        let url = format!("{endpoint}{method}");
-        let header = serde_json::json!({
+    fn url(&self, method: SyncMethod) -> Result<Uri> {
+        let endpoint = endpoint_uri(&self.endpoint)?;
+        let path = format!("{}{method}", endpoint.path());
+        let mut parts = endpoint.into_parts();
+        parts.path_and_query =
+            Some(path.parse().map_err(|_| invalid_endpoint())?);
+        Uri::from_parts(parts).map_err(|_| invalid_endpoint())
+    }
+
+    fn anki_sync_header(&self) -> String {
+        serde_json::json!({
             "v": SYNC_VERSION,
             "k": self.host_key,
             "c": self.client_version,
             "s": self.session_key,
         })
-        .to_string();
+        .to_string()
+    }
+
+    fn request(&self, method: SyncMethod, body: &[u8]) -> Result<SyncResponse> {
+        let url = self.url(method)?;
+        let header = self.anki_sync_header();
         let response = self
             .agent
             .post(url)
@@ -339,12 +348,7 @@ impl HttpTransport {
             .send(body)
             .map_err(|error| map_http_error(&error))?;
         let status = u16::from(response.status());
-        let mut headers = BTreeMap::new();
-        for (name, value) in response.headers() {
-            let header_value =
-                value.to_str().map(str::to_owned).unwrap_or_default();
-            headers.insert(name.as_str().to_ascii_lowercase(), header_value);
-        }
+        let headers = response.headers().clone();
         let body = response
             .into_body()
             .with_config()
@@ -412,18 +416,37 @@ impl SyncTransport for HttpTransport {
 ///
 /// Returns an error when the endpoint is not a usable HTTPS URL.
 pub fn normalize_endpoint(raw: &str) -> Result<String> {
-    let endpoint = raw.trim();
-    if !endpoint.starts_with("https://")
-        || endpoint.contains('?')
-        || endpoint.contains('#')
+    Ok(endpoint_uri(raw)?.to_string())
+}
+
+fn endpoint_uri(raw: &str) -> Result<Uri> {
+    let endpoint = parse_endpoint(raw)?;
+    if endpoint.path().ends_with('/') {
+        return Ok(endpoint);
+    }
+    let path = format!("{}/", endpoint.path());
+    let mut parts = endpoint.into_parts();
+    parts.path_and_query = Some(path.parse().map_err(|_| invalid_endpoint())?);
+    Uri::from_parts(parts).map_err(|_| invalid_endpoint())
+}
+
+fn parse_endpoint(raw: &str) -> Result<Uri> {
+    let trimmed = raw.trim();
+    if trimmed.contains('#') {
+        return Err(invalid_endpoint());
+    }
+    let endpoint: Uri = trimmed.parse().map_err(|_| invalid_endpoint())?;
+    if endpoint.scheme_str() != Some("https")
+        || endpoint.authority().is_none()
+        || endpoint.query().is_some()
     {
-        return Err(SyncError::Network("invalid sync endpoint".to_owned()));
+        return Err(invalid_endpoint());
     }
-    if endpoint.ends_with('/') {
-        Ok(endpoint.to_owned())
-    } else {
-        Ok(format!("{endpoint}/"))
-    }
+    Ok(endpoint)
+}
+
+fn invalid_endpoint() -> SyncError {
+    SyncError::Network("invalid sync endpoint".to_owned())
 }
 
 fn map_http_error(error: &ureq::Error) -> SyncError {
@@ -445,32 +468,113 @@ fn map_http_error(error: &ureq::Error) -> SyncError {
 }
 
 fn session_key() -> String {
-    let hasher = RandomState::new();
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let seed = nanos ^ u128::from(process::id());
-    base62(hasher.hash_one(seed))
+    Alphanumeric.sample_string(&mut rand::rng(), SESSION_KEY_LEN)
 }
 
-fn base62(mut value: u64) -> String {
-    if value == 0 {
-        return "0".to_owned();
-    }
-    let mut buffer = [0_u8; 11];
-    let mut index = buffer.len();
-    while value > 0 {
-        let digit = value.checked_rem(62).unwrap_or_default();
-        index = index.saturating_sub(1);
-        let character = BASE62
-            .get(usize::try_from(digit).unwrap_or_default())
-            .copied();
-        if let Some(slot) = buffer.get_mut(index) {
-            *slot = character.unwrap_or(b'0');
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// URLs pinned against the wire bytes this transport sent before the
+    /// endpoint was a URI type.
+    #[test]
+    fn requests_keep_their_wire_urls() -> Result<()> {
+        let transport = HttpTransport::new();
+        let expected = [
+            (SyncMethod::HostKey, "https://sync.ankiweb.net/sync/hostKey"),
+            (SyncMethod::Meta, "https://sync.ankiweb.net/sync/meta"),
+            (SyncMethod::Upload, "https://sync.ankiweb.net/sync/upload"),
+            (
+                SyncMethod::Download,
+                "https://sync.ankiweb.net/sync/download",
+            ),
+            (
+                SyncMethod::MediaBegin,
+                "https://sync.ankiweb.net/msync/begin",
+            ),
+            (
+                SyncMethod::MediaChanges,
+                "https://sync.ankiweb.net/msync/mediaChanges",
+            ),
+            (
+                SyncMethod::MediaDownload,
+                "https://sync.ankiweb.net/msync/downloadFiles",
+            ),
+        ];
+        for (method, url) in expected {
+            assert_eq!(transport.url(method)?, url);
         }
-        value = value.checked_div(62).unwrap_or_default();
+        let mirror = HttpTransport::with_config(
+            "https://mirror.example/anki",
+            TransportConfig::default(),
+        );
+        assert_eq!(
+            mirror.url(SyncMethod::Meta)?.to_string(),
+            "https://mirror.example/anki/sync/meta"
+        );
+        Ok(())
     }
-    let bytes = buffer.iter().skip(index).copied().collect::<Vec<u8>>();
-    String::from_utf8(bytes).unwrap_or_default()
+
+    #[test]
+    fn anki_sync_header_keeps_its_wire_bytes() {
+        let mut transport =
+            HttpTransport::new().with_client_version("ranki,0.1.0,1,linux");
+        transport.set_host_key("host-key");
+        let expected = format!(
+            "{{\"c\":\"ranki,0.1.0,1,linux\",\"k\":\"host-key\",\"s\":\"{}\",\"v\":11}}",
+            transport.session_key
+        );
+
+        assert_eq!(transport.anki_sync_header(), expected);
+    }
+
+    #[test]
+    fn session_key_uses_the_base62_alphabet() {
+        const BASE62: &str =
+            "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let first = session_key();
+        let second = session_key();
+
+        assert_eq!(first.len(), SESSION_KEY_LEN);
+        assert!(first.chars().all(|character| BASE62.contains(character)));
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn endpoint_normalization_keeps_the_stored_string() -> Result<()> {
+        assert_eq!(
+            normalize_endpoint("https://sync.ankiweb.net/")?,
+            "https://sync.ankiweb.net/"
+        );
+        assert_eq!(
+            normalize_endpoint("https://sync.ankiweb.net")?,
+            "https://sync.ankiweb.net/"
+        );
+        assert_eq!(
+            normalize_endpoint("  https://sync.ankiweb.net/  ")?,
+            "https://sync.ankiweb.net/"
+        );
+        assert_eq!(
+            normalize_endpoint("https://mirror.example/anki")?,
+            "https://mirror.example/anki/"
+        );
+        assert_eq!(
+            normalize_endpoint("https://SYNC.AnkiWeb.NET/")?,
+            "https://SYNC.AnkiWeb.NET/"
+        );
+        assert_eq!(
+            normalize_endpoint("HTTPS://sync.ankiweb.net/")?,
+            "https://sync.ankiweb.net/"
+        );
+
+        for invalid in [
+            "http://sync.ankiweb.net/",
+            "https://sync.ankiweb.net/?x=1",
+            "https://sync.ankiweb.net/#f",
+            "sync.ankiweb.net/",
+        ] {
+            assert!(normalize_endpoint(invalid).is_err(), "{invalid}");
+        }
+        Ok(())
+    }
 }

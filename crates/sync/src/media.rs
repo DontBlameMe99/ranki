@@ -5,7 +5,6 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::fs;
 use std::io::{Cursor, ErrorKind, Read, Write};
 use std::path::{Component, Path};
@@ -111,12 +110,7 @@ pub fn local_matches_sha1(
 }
 
 fn sha1_hex(bytes: &[u8]) -> String {
-    let digest = Sha1::digest(bytes);
-    let mut text = String::with_capacity(digest.len().saturating_mul(2));
-    for byte in digest {
-        let _ = write!(text, "{byte:02x}");
-    }
-    text
+    hex::encode(Sha1::digest(bytes))
 }
 
 /// Writes the files from an `AnkiWeb` media ZIP into the media directory.

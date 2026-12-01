@@ -4,6 +4,8 @@ use crate::transport::{
     SyncResponse, SyncTransport, normalize_endpoint,
 };
 use crate::wire;
+use http::HeaderMap;
+use http::HeaderValue;
 use serde::Serialize;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
@@ -22,12 +24,12 @@ pub struct RecordedRequest {
 }
 
 /// Scripted response for [`MockTransport`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MockResponse {
     /// HTTP status code.
     pub status: u16,
     /// Response headers.
-    pub headers: BTreeMap<String, String>,
+    pub headers: HeaderMap,
     /// Raw response body.
     pub body: Vec<u8>,
 }
@@ -51,9 +53,11 @@ impl MockResponse {
     pub fn ok_bytes(raw: impl Into<Vec<u8>>) -> Result<Self> {
         let bytes = raw.into();
         let body = wire::frame(&bytes)?;
-        let mut headers = BTreeMap::new();
+        let mut headers = HeaderMap::new();
         let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX).to_string();
-        headers.insert(ORIGINAL_SIZE_HEADER.to_owned(), size);
+        if let Ok(value) = HeaderValue::try_from(size) {
+            headers.insert(ORIGINAL_SIZE_HEADER, value);
+        }
         Ok(Self {
             status: 200,
             headers,
@@ -66,30 +70,19 @@ impl MockResponse {
     pub fn error(status: u16, message: impl Into<String>) -> Self {
         Self {
             status,
-            headers: BTreeMap::new(),
+            headers: HeaderMap::new(),
             body: message.into().into_bytes(),
         }
     }
 
     /// Build a response without framing it.
     #[must_use]
-    pub const fn raw(
-        status: u16,
-        body: Vec<u8>,
-        headers: BTreeMap<String, String>,
-    ) -> Self {
+    pub const fn raw(status: u16, body: Vec<u8>, headers: HeaderMap) -> Self {
         Self {
             status,
             headers,
             body,
         }
-    }
-
-    /// Add or replace a response header.
-    #[must_use]
-    pub fn with_header(mut self, name: &str, value: impl Into<String>) -> Self {
-        self.headers.insert(name.to_ascii_lowercase(), value.into());
-        self
     }
 }
 

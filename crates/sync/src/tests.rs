@@ -1,21 +1,25 @@
+use crate::media;
 use crate::{
     Credentials, MockResponse, MockTransport, ORIGINAL_SIZE_HEADER,
     RemoteStatus, RetryPolicy, SYNC_PLATFORM, SyncClient, SyncError,
     SyncMethod, SyncOutcome, SyncResponse, SyncState, SyncTransport,
     client_version, meta_client_version, set_host_key, wire,
 };
+use http::HeaderMap;
+use http::HeaderName;
+use http::HeaderValue;
 use ranki_model::DeckSteps;
 use ranki_model::Store;
 use ranki_storage::Collection as AnkiCollection;
 use rusqlite::{Connection, params};
 use serde_json::json;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Cursor, Write};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
@@ -107,6 +111,18 @@ fn now_secs() -> TestResult<i64> {
         .as_secs();
     i64::try_from(seconds)
         .map_err(|_| SyncError::State("clock out of range".to_owned()))
+}
+
+fn headers(entries: &[(&str, &str)]) -> TestResult<HeaderMap> {
+    let mut headers = HeaderMap::new();
+    for (name, value) in entries {
+        let header_name = HeaderName::try_from(*name)
+            .map_err(|error| SyncError::State(error.to_string()))?;
+        let header_value = HeaderValue::try_from(*value)
+            .map_err(|error| SyncError::State(error.to_string()))?;
+        headers.insert(header_name, header_value);
+    }
+    Ok(headers)
 }
 
 fn make_collection(
@@ -250,13 +266,26 @@ fn decode_request(request: &crate::RecordedRequest) -> TestResult<Vec<u8>> {
 }
 
 fn changes_last_usn(request: &crate::RecordedRequest) -> TestResult<i32> {
-    let bytes = decode_request(request)?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+    body_last_usn(&decode_request(request)?)
+}
+
+fn body_last_usn(body: &[u8]) -> TestResult<i32> {
+    let value: serde_json::Value = serde_json::from_slice(body)?;
     Ok(value
         .get("lastUsn")
         .and_then(serde_json::Value::as_i64)
         .and_then(|usn| i32::try_from(usn).ok())
         .unwrap_or(-1))
+}
+
+fn download_files(body: &[u8]) -> TestResult<Vec<String>> {
+    let response = SyncResponse {
+        body: body.to_vec(),
+        ..SyncResponse::default()
+    };
+    let request: DownloadFiles =
+        serde_json::from_slice(&wire::decode(&response)?)?;
+    Ok(request.files)
 }
 
 fn assert_status(
@@ -1433,10 +1462,10 @@ fn zstd_frame_roundtrips_with_size_header() -> TestResult {
     let payload = b"zstd payload".to_vec();
     let response = SyncResponse {
         status: 200,
-        headers: BTreeMap::from([(
-            ORIGINAL_SIZE_HEADER.to_owned(),
-            payload.len().to_string(),
-        )]),
+        headers: headers(&[(
+            ORIGINAL_SIZE_HEADER,
+            &payload.len().to_string(),
+        )])?,
         body: wire::frame(&payload)?,
     };
 
@@ -1466,11 +1495,13 @@ fn corrupt_download_keeps_old_collection() -> TestResult {
     fixture.make_collection((100, 100, 1))?;
     let before = fs::read(&fixture.collection)?;
     fixture.seed_default()?;
-    let mut headers = BTreeMap::new();
-    headers.insert(ORIGINAL_SIZE_HEADER.to_owned(), "4".to_owned());
     let transport = MockTransport::new().with_response(
         SyncMethod::Download,
-        MockResponse::raw(200, b"nope".to_vec(), headers),
+        MockResponse::raw(
+            200,
+            b"nope".to_vec(),
+            headers(&[(ORIGINAL_SIZE_HEADER, "4")])?,
+        ),
     );
     let mut client = fixture.client(transport)?;
 
@@ -1502,15 +1533,14 @@ fn redirect_updates_endpoint() -> TestResult {
     let fixture = Fixture::new()?;
     fixture.make_collection((100, 100, 1))?;
     fixture.seed_default()?;
-    let mut headers = BTreeMap::new();
-    headers.insert(
-        "location".to_owned(),
-        "https://sync.ankiweb.net/".to_owned(),
-    );
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
-            MockResponse::raw(308, Vec::new(), headers),
+            MockResponse::raw(
+                308,
+                Vec::new(),
+                headers(&[("location", "https://sync.ankiweb.net/")])?,
+            ),
         )
         .with_response(
             SyncMethod::Meta,
@@ -1674,6 +1704,306 @@ fn media_downloads_run_in_parallel_batches() -> TestResult {
     let state = transport.lock()?;
     assert_eq!(state.downloaded.len(), expected);
     assert!(state.peak > 1, "peak concurrency was {}", state.peak);
+    Ok(())
+}
+
+/// Media transport that records what it served, can fail one batch, and can
+/// hold every batch until the batches after it have finished.
+#[derive(Clone)]
+struct ScriptedMedia {
+    groups: Vec<Vec<String>>,
+    batches: Vec<Vec<String>>,
+    reverse: bool,
+    failure: Option<usize>,
+    state: Arc<Mutex<ScriptedState>>,
+    finished: Arc<Condvar>,
+}
+
+#[derive(Default)]
+struct ScriptedState {
+    requested: Vec<usize>,
+    completed: Vec<usize>,
+}
+
+fn poisoned(error: &PoisonError<MutexGuard<'_, ScriptedState>>) -> SyncError {
+    SyncError::State(format!("scripted media poisoned: {error}"))
+}
+
+impl ScriptedMedia {
+    fn new(groups: &[&[&str]], reverse: bool, failure: Option<usize>) -> Self {
+        let manifest = groups
+            .iter()
+            .map(|names| names.iter().map(|name| (*name).to_owned()).collect())
+            .collect::<Vec<Vec<String>>>();
+        let batches = manifest
+            .iter()
+            .flat_map(|group| {
+                group.chunks(media::DOWNLOAD_BATCH).map(<[String]>::to_vec)
+            })
+            .collect::<Vec<Vec<String>>>();
+        Self {
+            groups: manifest,
+            batches,
+            reverse,
+            failure,
+            state: Arc::new(Mutex::new(ScriptedState::default())),
+            finished: Arc::new(Condvar::new()),
+        }
+    }
+
+    fn lock(&self) -> TestResult<MutexGuard<'_, ScriptedState>> {
+        self.state.lock().map_err(|error| poisoned(&error))
+    }
+
+    fn batch_of(&self, files: &[String]) -> Option<usize> {
+        let first = files.first()?;
+        self.batches
+            .iter()
+            .position(|batch| batch.first() == Some(first))
+    }
+
+    fn request(&self, index: usize) -> TestResult<()> {
+        self.lock()?.requested.push(index);
+        Ok(())
+    }
+
+    /// Holds a batch until every batch after it is done, so the last batch
+    /// finishes first without sleeping.
+    fn wait_for_later(&self, index: usize) -> TestResult<()> {
+        let mut state = self.lock()?;
+        while self.pending(&state, index) {
+            state = self.wait_for_more(state)?;
+        }
+        Ok(())
+    }
+
+    fn wait_for_more<'a>(
+        &'a self,
+        state: MutexGuard<'a, ScriptedState>,
+    ) -> TestResult<MutexGuard<'a, ScriptedState>> {
+        let guard = self
+            .finished
+            .wait(state)
+            .map_err(|error| poisoned(&error))?;
+        Ok(guard)
+    }
+
+    fn pending(&self, state: &ScriptedState, index: usize) -> bool {
+        self.batches.iter().enumerate().any(|(other, _)| {
+            other > index && !state.completed.contains(&other)
+        })
+    }
+
+    fn complete(&self, index: usize) -> TestResult<()> {
+        let mut state = self.lock()?;
+        state.completed.push(index);
+        self.finished.notify_all();
+        Ok(())
+    }
+
+    fn completed(&self) -> TestResult<Vec<usize>> {
+        Ok(self.lock()?.completed.clone())
+    }
+
+    fn requested(&self) -> TestResult<Vec<usize>> {
+        Ok(self.lock()?.requested.clone())
+    }
+}
+
+impl SyncTransport for ScriptedMedia {
+    fn host_key(&mut self, _body: &[u8]) -> crate::Result<SyncResponse> {
+        Err(SyncError::Network("unexpected login".to_owned()))
+    }
+
+    fn meta(&mut self, _body: &[u8]) -> crate::Result<SyncResponse> {
+        Err(SyncError::Network("unexpected meta".to_owned()))
+    }
+
+    fn upload(&mut self, _body: &[u8]) -> crate::Result<SyncResponse> {
+        Err(SyncError::Network("unexpected upload".to_owned()))
+    }
+
+    fn download(&mut self, _body: &[u8]) -> crate::Result<SyncResponse> {
+        Err(SyncError::Network("unexpected download".to_owned()))
+    }
+
+    fn media_begin(&mut self, _body: &[u8]) -> crate::Result<SyncResponse> {
+        let usn = i32::try_from(self.groups.len())
+            .map_err(|error| SyncError::State(error.to_string()))?;
+        media_begin(usn).map(SyncResponse::from)
+    }
+
+    fn media_changes(&mut self, body: &[u8]) -> crate::Result<SyncResponse> {
+        let last_usn = body_last_usn(&wire::decode(&SyncResponse {
+            body: body.to_vec(),
+            ..SyncResponse::default()
+        })?)?;
+        let index = usize::try_from(last_usn)
+            .map_err(|error| SyncError::State(error.to_string()))?;
+        let names = self.groups.get(index).ok_or_else(|| {
+            SyncError::Decode("no media changes group".to_owned())
+        })?;
+        let usn = last_usn.saturating_add(1);
+        let data = names
+            .iter()
+            .map(|name| json!([name, usn, format!("sha-{name}")]))
+            .collect::<Vec<_>>();
+        MockResponse::ok_json(&json!({ "data": data, "err": "" }))
+            .map(SyncResponse::from)
+    }
+
+    fn media_download(&mut self, body: &[u8]) -> crate::Result<SyncResponse> {
+        let files = download_files(body)?;
+        let index = self.batch_of(&files).ok_or_else(|| {
+            SyncError::Decode("unknown media batch".to_owned())
+        })?;
+        self.request(index)?;
+        if self.reverse {
+            self.wait_for_later(index)?;
+        }
+        if self.failure == Some(index) {
+            return Err(SyncError::Timeout);
+        }
+        self.complete(index)?;
+        let entries = files
+            .iter()
+            .map(|name| (name.clone(), name.as_bytes().to_vec()))
+            .collect::<Vec<_>>();
+        MockResponse::ok_bytes(media_zip_many(&entries)?)
+            .map(SyncResponse::from)
+    }
+
+    fn media_download_worker(&self) -> Option<Box<dyn SyncTransport>> {
+        Some(Box::new(self.clone()))
+    }
+
+    fn set_endpoint(&mut self, _endpoint: &str) -> crate::Result<()> {
+        Ok(())
+    }
+
+    fn set_host_key(&mut self, _key: &str) {}
+
+    fn retry_policy(&self) -> RetryPolicy {
+        RetryPolicy {
+            retries: 0,
+            backoff: Duration::ZERO,
+        }
+    }
+}
+
+#[test]
+fn media_results_land_by_batch_index_when_downloads_finish_in_reverse()
+-> TestResult {
+    let files = (1..=60)
+        .map(|index| format!("file-{index}.png"))
+        .collect::<Vec<_>>();
+    let names = files.iter().map(String::as_str).collect::<Vec<_>>();
+    let transport = ScriptedMedia::new(&[&names], true, None);
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fixture.seed_default()?;
+    let mut client = fixture.client(transport.clone())?;
+    let reported = Arc::new(Mutex::new(Vec::<usize>::new()));
+    let sink = Arc::clone(&reported);
+    client.set_media_progress(Arc::new(move |progress| {
+        if let Ok(mut done) = sink.lock() {
+            done.push(progress.done);
+        }
+    }));
+
+    client.sync_media()?;
+
+    assert_eq!(fs::read_dir(&fixture.media)?.count(), 60);
+    assert_eq!(fs::read(fixture.media.join("file-51.png"))?, b"file-51.png");
+    assert_eq!(
+        transport.completed()?,
+        [2, 1, 0],
+        "the batches must finish in reverse"
+    );
+    let done = reported
+        .lock()
+        .map_err(|error| SyncError::State(error.to_string()))?
+        .clone();
+    assert_eq!(done, [0, 25, 50, 60], "results must be applied by index");
+    Ok(())
+}
+
+#[test]
+fn media_failure_surfaces_after_the_other_batches_land() -> TestResult {
+    let transport =
+        ScriptedMedia::new(&[&["first.png"], &["second.png"]], false, Some(1));
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
+    fs::write(fixture.media.join("keep.png"), b"keep bytes")?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_scm: Some(100),
+            last_media_usn: 0,
+            media_scan_usn: 0,
+            ..SyncState::default()
+        },
+    )?;
+    let mut client = fixture.client(transport.clone())?;
+
+    assert_eq!(client.sync_media(), Err(SyncError::Timeout));
+
+    assert_eq!(fs::read(fixture.media.join("first.png"))?, b"first.png");
+    assert!(!fixture.media.join("second.png").exists());
+    assert_eq!(transport.completed()?, [0]);
+    let state = SyncState::load(&fixture.state_path)?;
+    assert_eq!(state.media_scan_usn, 1);
+    assert_eq!(state.last_media_usn, 0);
+    Ok(())
+}
+
+#[test]
+fn media_failure_stops_the_batches_that_follow() -> TestResult {
+    let names = (0..10)
+        .map(|index| format!("file-{index}.png"))
+        .collect::<Vec<_>>();
+    let singles = names
+        .iter()
+        .map(|name| [name.as_str()])
+        .collect::<Vec<[&str; 1]>>();
+    let groups = singles
+        .iter()
+        .map(<[&str; 1]>::as_slice)
+        .collect::<Vec<&[&str]>>();
+    let transport = ScriptedMedia::new(&groups, false, Some(1));
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
+    fs::write(fixture.media.join("keep.png"), b"keep bytes")?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_scm: Some(100),
+            last_media_usn: 0,
+            media_scan_usn: 0,
+            ..SyncState::default()
+        },
+    )?;
+    let mut client = fixture.client(transport.clone())?;
+
+    assert_eq!(client.sync_media(), Err(SyncError::Timeout));
+
+    let requested = transport.requested()?;
+    assert!(
+        requested.iter().all(|index| *index < 8),
+        "the batches after the failure must not be requested: {requested:?}"
+    );
+    assert!(requested.contains(&1), "{requested:?}");
+    assert_eq!(fs::read_dir(&fixture.media)?.count(), 8);
+    assert!(!fixture.media.join("file-1.png").exists());
+    assert!(!fixture.media.join("file-8.png").exists());
+    assert!(!fixture.media.join("file-9.png").exists());
+    assert_eq!(SyncState::load(&fixture.state_path)?.media_scan_usn, 1);
     Ok(())
 }
 
