@@ -171,6 +171,9 @@ pub(super) fn discard(state: &mut AppState) {
     state.add.preview = None;
     state.add.tag_suggestions_dismissed = false;
     state.add.tag_suggestion = 0;
+    for field in &mut state.add.fields {
+        field.replace_text(String::new());
+    }
     reset_fields(state);
     end_session(state);
 }
@@ -178,9 +181,6 @@ pub(super) fn discard(state: &mut AppState) {
 /// Clears the saved draft after a write, so the next card starts on an empty
 /// form and a relaunch does not restore the note that was just saved.
 pub(super) fn reset_draft(state: &mut AppState) {
-    for field in &mut state.add.fields {
-        field.replace_text(String::new());
-    }
     discard(state);
     focus_first_field(state);
 }

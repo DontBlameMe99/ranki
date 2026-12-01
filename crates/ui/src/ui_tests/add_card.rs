@@ -233,6 +233,37 @@ fn saving_an_edit_ends_the_session_and_refreshes_browse() -> Result<(), String>
 }
 
 #[test]
+fn escaping_an_edit_clears_the_form_it_loaded() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    let card_id = card.id;
+    let note_id = card.note_id;
+    f.rt.update(|state, tx| add_card::edit_note(state, card_id, note_id, tx));
+    f.rt.frame(STEP);
+    assert_eq!(field_text(&f.rt, "Front").as_deref(), Some("Question 0?"));
+
+    press(&mut f.rt, Key::Escape, Mods::default());
+    assert_eq!(f.rt.state.view, View::Browse, "Escape leaves the form");
+    assert!(
+        f.rt.state.add.draft().fields.iter().all(String::is_empty),
+        "Escape clears the fields the edit loaded"
+    );
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert!(
+        field_text(&f.rt, "Front").is_none_or(|text| text.is_empty()),
+        "the next card opens on an empty field"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_failed_session_begin_keeps_the_form_usable() -> Result<(), String> {
     let (mut f, _, sessions) = counting_seed_with(1, true)?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
