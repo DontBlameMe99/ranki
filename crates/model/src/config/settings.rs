@@ -57,8 +57,8 @@ pub struct Settings {
     pub font_size: f32,
     pub review_batch_size: usize,
     pub show_keyboard_hints: bool,
-    /// `Some(true)` applies Reduce Motion across the app, `Some(false)` forces
-    /// full motion, and `None` follows the desktop preference.
+    /// `Some(true)` turns the app's animations off, `Some(false)` plays them,
+    /// and `None` follows the desktop's reduce motion preference.
     pub reduce_motion: Option<bool>,
     /// Math markup accepted from the editor and command line.
     pub math_syntax: MathSyntax,

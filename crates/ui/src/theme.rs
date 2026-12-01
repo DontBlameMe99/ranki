@@ -142,9 +142,18 @@ pub const MOTION_QUICK_MS: u64 = 120;
 #[cfg(test)]
 pub const MOTION_PROGRESS_MS: u64 = 180;
 
-/// Spring for the app's explicit state changes. Reduce Motion is decided once
-/// per frame in `app::view`, so springs never carry that policy.
+/// Spring for the app's explicit state changes.
 pub const SPRING: rune::Spring = motion::DEFAULT;
+
+/// The app's spring, or none at all when animations are off.
+#[must_use]
+pub const fn spring(animations: bool) -> rune::Spring {
+    if animations {
+        SPRING
+    } else {
+        rune::Spring::NONE
+    }
+}
 
 /// Mixes two roles in sRGB light, matching the original token arithmetic.
 #[must_use]

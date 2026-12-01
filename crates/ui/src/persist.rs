@@ -25,6 +25,7 @@ pub fn capture(state: &State) -> UiState {
         startup_sync_result: _,
         started: _,
         system_dark: _,
+        system_reduced_motion: _,
         width: _,
         height: _,
         clock: _,

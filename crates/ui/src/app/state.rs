@@ -84,6 +84,9 @@ pub struct State {
     pub started: bool,
     /// Whether the desktop is in dark mode, refreshed by every frame.
     pub system_dark: Cell<bool>,
+    /// Whether the desktop asks apps to reduce motion, refreshed by every
+    /// frame.
+    pub system_reduced_motion: Cell<bool>,
     /// The window's width in points, reported by the root's layout callback.
     pub width: f32,
     /// The window's height in points, reported by the root's layout callback.
@@ -165,6 +168,7 @@ impl State {
             startup_sync_result,
             started: false,
             system_dark: Cell::new(true),
+            system_reduced_motion: Cell::new(false),
             width: 1280.0,
             height: 800.0,
             clock: 0.0,
@@ -214,6 +218,15 @@ impl State {
     #[must_use]
     pub const fn theme(&self) -> theme::Theme {
         theme::resolve_theme(self.system_dark.get(), self.options.theme)
+    }
+
+    /// Whether animations play: the window's choice, else the desktop's.
+    #[must_use]
+    pub fn animations(&self) -> bool {
+        !self
+            .options
+            .reduce_motion
+            .unwrap_or_else(|| self.system_reduced_motion.get())
     }
 
     /// The Catppuccin roles for the resolved appearance.

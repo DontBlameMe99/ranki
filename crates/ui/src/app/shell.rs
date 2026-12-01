@@ -14,11 +14,9 @@ pub fn setup(state: &mut State, waker: rune::Waker) {
 /// The app's view: the shell around the visible screen.
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     state.system_dark.set(cx.system_dark());
-    let reduce_motion = state
-        .options
-        .reduce_motion
-        .unwrap_or_else(|| cx.system_reduced_motion());
-    cx.reduced_motion(reduce_motion);
+    state.system_reduced_motion.set(cx.system_reduced_motion());
+    let animations = state.animations();
+    cx.reduced_motion(!animations);
     let colors = state.colors();
     cx.help_look(components::tooltip_look(colors, state.theme()));
     let screen = match state.view {
@@ -60,16 +58,36 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
             .child(state.nav.rail(state, cx))
             .child(screen_shell)
     };
-    let layer = overlays(state, cx);
+    let layer: Vec<El> = overlays(state, cx)
+        .into_iter()
+        .map(|overlay| at_once(overlay, animations))
+        .collect();
     kit::root(
-        body.key("root").on_layout_tx(
-            |s: &mut State, [_x, _y, width, height], _tx| {
-                s.width = width;
-                s.height = height;
-            },
+        at_once(
+            body.key("root").on_layout_tx(
+                |s: &mut State, [_x, _y, width, height], _tx| {
+                    s.width = width;
+                    s.height = height;
+                },
+            ),
+            animations,
         ),
         layer,
     )
+}
+
+/// Lands every change inside `el` at once when animations are off: layout,
+/// opacity, transforms, the elements it gains or loses, its presence, and the
+/// pointer's own hover tracks.
+fn at_once(el: El, animations: bool) -> El {
+    if animations {
+        el
+    } else {
+        el.instant_changes()
+            .motion(rune::Spring::NONE)
+            .transition(rune::Transition::none())
+            .hover_motion_within(rune::Anim::INSTANT, rune::Anim::INSTANT)
+    }
 }
 
 fn wheel_scrolls_page(shell: El, view: View) -> El {

@@ -111,13 +111,14 @@ fn progress_header(state: &AppState, progress_width: f32) -> El {
                         .h_full()
                         .radius(3.0)
                         .fill(colors.mauve)
-                        .motion(theme::SPRING),
+                        .motion(theme::spring(state.animations())),
                 ),
         )
 }
 
 pub(super) fn topbar(state: &AppState, width: f32) -> El {
     let colors = state.colors();
+    let spring = theme::spring(state.animations());
     let topbar_compact = width < theme::NAV_AUTO_COMPACT_WIDTH;
     let progress_width = balanced_progress_width(width);
     let end_button = row()
@@ -135,7 +136,7 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
         .press_fill(theme::alpha(colors.text, 0.08))
         .focus_ring(2.0, 2.0, colors.mauve)
         .cursor(Cursor::Pointer)
-        .motion(theme::SPRING)
+        .motion(spring)
         .child(components::icon(&icons::ARROW_LEFT, 18.0, colors.text))
         .children((!topbar_compact).then(|| {
             text("End session")
@@ -145,8 +146,8 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
         .children(
             (!topbar_compact).then(|| components::keycap(colors, false, "Esc")),
         )
-        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-            dispatch(state, UiAction::EndSession, tx);
+        .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
+            dispatch(app, UiAction::EndSession, tx);
         });
 
     row()

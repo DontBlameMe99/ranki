@@ -16,7 +16,11 @@ use super::COMPACT_RATING_CELL_HEIGHT;
 /// including Undo's Ctrl Z keycap once a grade can be undone.
 const FULL_FOOTER_WIDTH: f32 = 600.0;
 
-pub(super) fn reveal_button(style: Style, card_width: f32) -> El {
+pub(super) fn reveal_button(
+    style: Style,
+    spring: rune::Spring,
+    card_width: f32,
+) -> El {
     components::pressable(
         components::tone_shades(components::ButtonTone::Primary, style),
         row()
@@ -31,7 +35,7 @@ pub(super) fn reveal_button(style: Style, card_width: f32) -> El {
             .radius(18.0)
             .fill(style.colors.mauve)
             .color(style.ink())
-            .motion(theme::SPRING)
+            .motion(spring)
             .child(
                 text("Show answer")
                     .font(theme::text_style(17.0, 600.0))
@@ -100,7 +104,7 @@ pub(super) fn rating_row(
                 .gap(theme::SPACE_INLINE)
                 .radius(18.0)
                 .fill(shades.fill)
-                .motion(theme::SPRING)
+                .motion(theme::spring(state.animations()))
                 .child(
                     text(theme::interval_label(interval))
                         .font(theme::text_style(12.0, 400.0))
@@ -144,6 +148,7 @@ pub(super) fn rating_row(
 )]
 fn footer_action<F>(
     style: Style,
+    spring: rune::Spring,
     id: &'static str,
     label: &'static str,
     key: Option<&'static str>,
@@ -193,7 +198,7 @@ where
             .press_fill(theme::alpha(style.colors.surface1, 0.75))
             .focus_ring(2.0, 2.0, style.colors.mauve)
             .cursor(Cursor::Pointer)
-            .motion(theme::SPRING)
+            .motion(spring)
             .on_press_tx(on_press);
     }
     button
@@ -201,6 +206,7 @@ where
 
 pub(super) fn footer(state: &AppState) -> El {
     let style = Style::new(state.colors(), state.theme());
+    let spring = theme::spring(state.animations());
     let full = state.width >= FULL_FOOTER_WIDTH;
     let (edit, add) = if full {
         ("Edit card", "Add card")
@@ -216,6 +222,7 @@ pub(super) fn footer(state: &AppState) -> El {
         .child(row().gap(theme::SPACE_INLINE).children(vec![
             footer_action(
                 style,
+                spring,
                 "Undo",
                 "Undo",
                 full.then_some("Ctrl Z"),
@@ -227,6 +234,7 @@ pub(super) fn footer(state: &AppState) -> El {
             ),
             footer_action(
                 style,
+                spring,
                 "Shortcuts",
                 "Shortcuts",
                 full.then_some("?"),
@@ -240,6 +248,7 @@ pub(super) fn footer(state: &AppState) -> El {
         .child(row().gap(theme::SPACE_INLINE).children(vec![
             footer_action(
                 style,
+                spring,
                 "Edit",
                 edit,
                 full.then_some("E"),
@@ -251,6 +260,7 @@ pub(super) fn footer(state: &AppState) -> El {
             ),
             footer_action(
                 style,
+                spring,
                 "Add",
                 add,
                 full.then_some("A"),

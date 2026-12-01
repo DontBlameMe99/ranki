@@ -23,27 +23,20 @@ static ERROR: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></g>"#,
 };
 
-#[expect(
-    clippy::needless_pass_by_ref_mut,
-    reason = "the overlay contract passes a mutable context to every overlay"
-)]
-pub fn toasts(state: &AppState, cx: &mut Cx<AppState>) -> El {
-    let reduce_motion = state
-        .options
-        .reduce_motion
-        .unwrap_or_else(|| cx.system_reduced_motion());
-    let spring = theme::SPRING;
+pub fn toasts(state: &AppState, _cx: &mut Cx<AppState>) -> El {
+    let animations = state.animations();
+    let spring = theme::spring(animations);
     let layout = ToastLayout::new(state);
     let held = state.held_toasts();
     prune_countdowns(state, held);
     let cards = state.toasts.iter().enumerate().map(|(index, toast)| {
-        toast_card(state, toast, index, held, &layout, reduce_motion, spring)
+        toast_card(state, toast, index, held, &layout, animations, spring)
     });
     el().key("toast-stack")
         .pin(None, None, Some(16.0), Some(layout.bottom))
         .w(layout.width)
         .h(layout.height)
-        .motion(theme::SPRING)
+        .motion(spring)
         .on_hover_change(|state: &mut AppState, inside, _tx: &mut Tx| {
             state.toast_stack_expanded = inside;
         })
@@ -134,7 +127,7 @@ fn toast_card(
     index: usize,
     held: usize,
     layout: &ToastLayout,
-    reduce_motion: bool,
+    animations: bool,
     spring: rune::Spring,
 ) -> El {
     let colors = state.colors();
@@ -157,7 +150,7 @@ fn toast_card(
     let bar_width = progress_width * fraction;
     // A held card shows its frozen remainder; releasing it starts the bar over
     // from that remainder, so the countdown resumes where the hover stopped it.
-    let counting = !reduce_motion && index >= held;
+    let counting = animations && index >= held;
     let tween = counting.then(|| progress_tween(state, seq, bar_width, left));
     let body = col()
         .key(format!("toast-card-{seq}"))
@@ -183,10 +176,10 @@ fn toast_card(
             }
         })
         .motion(spring)
-        .transition(if reduce_motion {
-            Transition::none()
-        } else {
+        .transition(if animations {
             Transition::offset(0.0, 12.0).combined(Transition::opacity())
+        } else {
+            Transition::none()
         })
         .transition_motion(spring, spring)
         .child(
@@ -219,16 +212,16 @@ fn toast_card(
         .key(format!("toast-{seq}"))
         .pin(None, None, Some(0.0), Some(offset))
         .w(width);
-    let settled_wrapper = if reduce_motion {
-        card_wrapper.instant_changes()
-    } else {
+    let settled_wrapper = if animations {
         card_wrapper
+    } else {
+        card_wrapper.instant_changes()
     };
     settled_wrapper
-        .transition(if reduce_motion {
-            Transition::none()
-        } else {
+        .transition(if animations {
             Transition::opacity()
+        } else {
+            Transition::none()
         })
         .transition_motion(spring, spring)
         .child(body)
