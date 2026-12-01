@@ -1,19 +1,28 @@
 //! Session queue: pending learning steps and the next card to put on stage.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
-use ranki_model::{Card, CardQueue};
+use ranki_model::{Card, CardQueue, DeckSteps, Id};
 
 use crate::app::State as AppState;
 
 use super::{
     LEARN_AHEAD_SECS,
     cards::{clear_stage, load_card},
-    progress::{now_secs, progress_fraction},
+    progress::{card_weight, now_secs, progress_fraction},
 };
 
 /// Splits the due cards into the queue and the pending learning steps.
 pub(super) fn seed_session(state: &mut AppState, cards: Vec<Card>) {
+    let mut per_deck: HashMap<Id, DeckSteps> = HashMap::new();
+    for card in &cards {
+        let steps = per_deck
+            .entry(card.deck_id)
+            .or_insert_with(|| deck_steps(state, card.deck_id));
+        let weight = card_weight(card, steps);
+        state.review.weights.insert(card.id, weight);
+    }
+    state.review.session_weight = state.review.weights.values().sum();
     for card in cards {
         if card.queue == CardQueue::Learning {
             insert_pending(&mut state.review.pending, card);
@@ -21,11 +30,11 @@ pub(super) fn seed_session(state: &mut AppState, cards: Vec<Card>) {
             state.review.queue.push_back(card);
         }
     }
-    state.review.session_total = state
-        .review
-        .queue
-        .len()
-        .saturating_add(state.review.pending.len());
+}
+
+/// The learning and relearning steps a deck walks its cards through.
+fn deck_steps(state: &AppState, deck_id: Id) -> DeckSteps {
+    state.store.deck_steps(deck_id).unwrap_or_default()
 }
 
 const fn pending_key(card: &Card) -> (bool, i64) {

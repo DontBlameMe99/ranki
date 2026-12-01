@@ -8,7 +8,7 @@ mod session;
 mod store;
 mod view;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use ranki_model::{Card, DeckSteps, Id, Note, Rating};
 use rune::Tx;
@@ -61,8 +61,6 @@ pub struct UndoEntry {
     pub rating: Rating,
     /// Time the graded card contributed to the session total.
     pub spent: f64,
-    /// Whether this grade left the card in the session for another step.
-    pub requeued: bool,
 }
 
 /// Everything a study session needs, with no entity or clock handles.
@@ -85,9 +83,10 @@ pub struct State {
     pub last_tick: Option<f64>,
     pub last_grade_at: Option<f64>,
     pub answered: usize,
-    /// Cards finished for session progress. Learning repeats stay pending.
-    pub completed: usize,
-    pub session_total: usize,
+    /// Grades each queued card needs before it leaves today.
+    pub weights: HashMap<Id, usize>,
+    /// Sum of `weights`: the progress bar's denominator for this session.
+    pub session_weight: usize,
     pub again_count: usize,
     pub scope_all: bool,
     /// Visible time spent on graded cards, accumulated per answer.

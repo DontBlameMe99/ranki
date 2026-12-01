@@ -16,7 +16,7 @@ use crate::{
 use ranki_model::occlusion::{
     MaskShape, NormalizedRect, OcclusionMask, image_occlusion_fields,
 };
-use ranki_model::{NewNote, Rating, StockModelKind};
+use ranki_model::{DeckSettings, Id, NewNote, Rating, StockModelKind};
 use rune::{ElementInfo, Key, KeyEvent, Mods};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -93,7 +93,10 @@ fn space_and_enter_reveal_and_number_keys_grade_cards() -> Result<(), String> {
     let mut f = seed(4, no_save())?;
     start_review(&mut f);
     assert_eq!(f.rt.state.view, View::Review);
-    assert_eq!(f.rt.state.review.session_total, 4);
+    assert_eq!(
+        f.rt.state.review.session_weight, 8,
+        "four new cards take two grades each"
+    );
 
     let first =
         f.rt.state
@@ -144,7 +147,6 @@ fn space_and_enter_reveal_and_number_keys_grade_cards() -> Result<(), String> {
     }
 
     assert_eq!(f.rt.state.review.answered, 4);
-    assert_eq!(f.rt.state.review.completed, 1);
     assert_eq!(
         f.rt.state
             .store
@@ -254,6 +256,7 @@ fn a_modifier_plus_answer_key_matches() -> Result<(), String> {
 fn ctrl_z_restores_the_graded_card_and_counters() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     let card_id = f.cards[0];
+    still_motion(&mut f);
     start_review(&mut f);
     let before =
         f.rt.state
@@ -265,7 +268,7 @@ fn ctrl_z_restores_the_graded_card_and_counters() -> Result<(), String> {
     press(&mut f.rt, Key::Text(" ".into()), Mods::default());
     press(&mut f.rt, Key::Text("4".into()), Mods::default());
     assert_eq!(f.rt.state.review.answered, 1);
-    assert_eq!(f.rt.state.review.completed, 1);
+    assert_bar(&f.rt, 1.0, "one card finished the session");
     assert_eq!(
         f.rt.state
             .store
@@ -299,7 +302,7 @@ fn ctrl_z_restores_the_graded_card_and_counters() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     assert_eq!(history, Vec::new());
     assert_eq!(f.rt.state.review.answered, 0);
-    assert_eq!(f.rt.state.review.completed, 0);
+    assert_bar(&f.rt, 0.0, "undo empties the bar again");
     assert_eq!(
         f.rt.state.review.current.as_ref().map(|card| card.id),
         Some(card_id)
@@ -792,5 +795,111 @@ fn long_review_card_keeps_bottom_padding_when_scrolled() -> Result<(), String> {
         !color_near(thumb.fill, f.rt.state.colors().surface0),
         "the scroll bar thumb contrasts with the panel"
     );
+    Ok(())
+}
+
+/// Turns motion off so the progress bar lands on its target width in a frame.
+fn still_motion(f: &mut Fixture) {
+    f.rt.update(|state, _| state.options.reduce_motion = Some(true));
+    f.rt.frame(0.0);
+}
+
+/// Asserts the share of the top bar's progress bar that is filled.
+fn assert_bar(rt: &Rt, share: f32, what: &str) {
+    let track = by_key(rt, "review-progress").rect[2];
+    let fill = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some("review-progress-fill"))
+        .map_or(0.0, |element| element.rect[2]);
+    let expected = track * share;
+    assert!(
+        (fill - expected).abs() <= 0.5,
+        "{what}: expected {expected} of {track} points filled, got {fill}"
+    );
+}
+
+/// A collection of two-step cards plus one card on a deck with a single step.
+fn seed_one_step_card(count: usize) -> Result<(Fixture, Id), String> {
+    let mut f = seed(count, no_save())?;
+    let quick =
+        f.rt.state
+            .store
+            .create_deck("Quick")
+            .map_err(|error| error.to_string())?;
+    let settings = DeckSettings {
+        learning_steps: vec![10.0],
+        ..DeckSettings::default()
+    };
+    f.rt.state
+        .store
+        .write_deck_settings(quick.id, &settings)
+        .map_err(|error| error.to_string())?;
+    let model_id = f.rt.state.models[0].id;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id,
+            deck_id: quick.id,
+            fields: vec!["Quick?".to_owned(), "Quick!".to_owned()],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| state.reload_collection());
+    Ok((f, quick.id))
+}
+
+#[test]
+fn progress_counts_the_grades_each_card_needs() -> Result<(), String> {
+    let (mut f, quick) = seed_one_step_card(2)?;
+    still_motion(&mut f);
+    f.rt.update(|state, tx| review::start(state, None, tx));
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.view, View::Review);
+    assert_eq!(
+        f.rt.state.review.session_weight, 5,
+        "two grades for each two-step card, one for the single-step card"
+    );
+    assert_bar(&f.rt, 0.0, "no grades yet");
+
+    let mut done = 0.0_f32;
+    while let Some(card) = f.rt.state.review.current.clone() {
+        done += if card.deck_id == quick { 1.0 } else { 2.0 } / 5.0;
+        press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+        press(&mut f.rt, Key::Text("4".into()), Mods::default());
+        assert_bar(
+            &f.rt,
+            done,
+            "Easy moves the bar by the grades the card needed",
+        );
+    }
+    assert_bar(&f.rt, 1.0, "a finished session fills it");
+    Ok(())
+}
+
+#[test]
+fn repeating_again_leaves_the_progress_bar_alone() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    still_motion(&mut f);
+    start_review(&mut f);
+    assert_eq!(f.rt.state.review.session_weight, 4);
+
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_bar(&f.rt, 0.5, "one two-step card is out");
+
+    for _ in 0..3 {
+        press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+        press(&mut f.rt, Key::Text("1".into()), Mods::default());
+        assert_bar(&f.rt, 0.5, "Again keeps the card today and the bar still");
+    }
+    assert_eq!(f.rt.state.review.answered, 4);
+
+    press(&mut f.rt, Key::Command('z'), Mods::default());
+    assert_bar(&f.rt, 0.5, "an undone repeat changes nothing");
+
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_bar(&f.rt, 1.0, "the last card fills the bar");
     Ok(())
 }
