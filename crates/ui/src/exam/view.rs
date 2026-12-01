@@ -90,7 +90,7 @@ fn buffer_field(kit: &kit::Kit, ui: &State) -> El {
     let labels = BUFFER_CHOICES.map(|days| days.to_string());
     let selected = BUFFER_CHOICES.iter().position(|days| *days == ui.buffer);
     kit::Field::new()
-        .label("Buffer before the exam")
+        .label("Buffer days")
         .control(
             kit::SegmentedControl::new(&labels, selected)
                 .label("Buffer days")
