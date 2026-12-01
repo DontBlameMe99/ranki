@@ -1,5 +1,7 @@
 //! Browse selection: which cards the table highlights and the click that set it.
 
+use std::collections::HashSet;
+
 use ranki_model::Id;
 use rune::Mods;
 
@@ -44,6 +46,23 @@ impl Selection {
         self.anchor = None;
     }
 
+    /// Selects every card in `order`, keeping an anchor that stays selected.
+    pub fn select_all(&mut self, order: &[Id]) {
+        self.ids = order.to_vec();
+        if self.anchor.is_none_or(|anchor| !self.contains(anchor)) {
+            self.anchor = self.ids.first().copied();
+        }
+    }
+
+    /// True when every card in `order` is selected.
+    pub fn covers(&self, order: &[Id]) -> bool {
+        if order.is_empty() || self.ids.len() < order.len() {
+            return false;
+        }
+        let selected = self.ids.iter().copied().collect::<HashSet<_>>();
+        order.iter().all(|id| selected.contains(id))
+    }
+
     /// Keeps the cards `keep` accepts, and moves the anchor to one that stays.
     pub fn retain(&mut self, keep: impl Fn(Id) -> bool) {
         self.ids.retain(|id| keep(*id));
@@ -69,7 +88,7 @@ impl Selection {
         }
     }
 
-    fn toggle(&mut self, id: Id) {
+    pub(super) fn toggle(&mut self, id: Id) {
         let Some(index) = self.ids.iter().position(|card| *card == id) else {
             self.ids.push(id);
             self.anchor = Some(id);

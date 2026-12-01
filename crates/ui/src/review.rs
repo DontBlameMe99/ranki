@@ -21,8 +21,10 @@ use crate::{
 };
 
 use self::{
+    cards::clear_stage,
     grade::{grade, set_aside, toggle_reveal, undo},
     progress::{session_complete, session_elapsed, whole_seconds},
+    queue::ensure_current,
     session::{end, study_again},
     store::reopen_store_session,
 };
@@ -135,6 +137,26 @@ pub fn tick(state: &mut AppState, now: f64) -> bool {
     let changed = seconds != state.review.shown_seconds;
     state.review.shown_seconds = seconds;
     changed && session_complete(state)
+}
+
+/// Drops cards a browser write changed from the session, so a resumed session
+/// never shows a card that is now suspended, buried, moved or gone.
+///
+/// The card on the stage gives way to the next queued card.
+pub fn forget_cards(state: &mut AppState, ids: &[Id]) {
+    state.review.queue.retain(|card| !ids.contains(&card.id));
+    state.review.pending.retain(|card| !ids.contains(&card.id));
+    let staged = state
+        .review
+        .current
+        .as_ref()
+        .is_some_and(|card| ids.contains(&card.id));
+    if !staged {
+        return;
+    }
+    state.review.current = None;
+    clear_stage(state);
+    ensure_current(state);
 }
 
 #[expect(

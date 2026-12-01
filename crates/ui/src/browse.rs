@@ -57,9 +57,17 @@ struct CardMenu {
     id: Id,
     note_id: Id,
     front: String,
-    /// The cards a removal from this menu deletes.
+    /// The cards the menu acts on.
     ids: Vec<Id>,
     at: PointerPress,
+}
+
+/// A prompt the selection opens: the deck to move to, or the tags to add or
+/// remove.
+#[derive(Clone, Debug)]
+enum Prompt {
+    Deck { ids: Vec<Id> },
+    Tags { ids: Vec<Id>, remove: bool },
 }
 
 #[derive(Default)]
@@ -90,6 +98,8 @@ pub struct State {
     pub dispatches: usize,
     query_due: Option<f64>,
     menu: Option<CardMenu>,
+    prompt: Option<Prompt>,
+    tag_input: TextEdit,
 }
 
 /// Invalidates the cached result set and rebuilds it from the current query.
@@ -142,6 +152,7 @@ impl State {
         self.loading = false;
         self.query_due = None;
         self.in_flight = None;
+        self.prompt = None;
         if let Ok(mut guard) = self.result.lock() {
             *guard = None;
         }

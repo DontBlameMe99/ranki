@@ -562,6 +562,58 @@ pub trait Store {
         ))
     }
 
+    /// Adds and removes tags on notes, leaving their cards where they are.
+    ///
+    /// Tag names are matched without case. Returns the number of notes whose
+    /// tags changed. Implementations that cannot edit tags return
+    /// [`StoreError::Unsupported`].
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if a note cannot be read or written.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the store contract fixes the notes, the tags to add and the tags to drop"
+    )]
+    fn edit_note_tags(
+        &mut self,
+        _note_ids: &[Id],
+        _add: &[String],
+        _remove: &[String],
+    ) -> Result<usize, StoreError> {
+        Err(StoreError::Unsupported(
+            "edit_note_tags is not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Buries cards for the rest of the day, Anki's manual bury.
+    ///
+    /// Cards restore through the day rollover, or through
+    /// [`Self::unbury_cards`]. Returns the number of cards buried.
+    /// Implementations that cannot bury cards return
+    /// [`StoreError::Unsupported`].
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the cards cannot be written.
+    fn bury_cards(&mut self, _ids: &[Id]) -> Result<usize, StoreError> {
+        Err(StoreError::Unsupported(
+            "bury_cards is not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Restores buried cards to the queue their type and due date imply.
+    ///
+    /// Cards that are not buried are left alone. Returns the number of cards
+    /// restored. Implementations that cannot unbury cards return
+    /// [`StoreError::Unsupported`].
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the cards cannot be read or written.
+    fn unbury_cards(&mut self, _ids: &[Id]) -> Result<usize, StoreError> {
+        Err(StoreError::Unsupported(
+            "unbury_cards is not supported by this store".to_owned(),
+        ))
+    }
+
     /// Deletes one card, its review log, and its note when no cards remain.
     ///
     /// Implementations that cannot delete cards return

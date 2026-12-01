@@ -9,10 +9,12 @@ use crate::conn::invalid;
 use crate::home_deck;
 use crate::ids::fresh_revlog_id;
 use crate::options;
+use crate::queue::restore_queue;
 use crate::tags;
 use ranki_model::AppliedReview;
 use ranki_model::Card;
 use ranki_model::CardQueue;
+use ranki_model::CardType;
 use ranki_model::Id;
 use ranki_model::LeechAction;
 use ranki_model::ReviewDecision;
@@ -245,6 +247,108 @@ pub fn bury_siblings_after_answer(
     Ok(())
 }
 
+/// Buries cards for the rest of the day, Anki's manual bury.
+///
+/// Cards that are already buried keep their row untouched, so the count is the
+/// number of cards the caller actually parked, and the collection stamp is only
+/// bumped for a card that changed.
+///
+/// # Errors
+/// Returns [`StoreError`] if the cards cannot be read or written.
+pub fn bury_cards(conn: &Connection, ids: &[Id]) -> Result<usize, StoreError> {
+    let modified = anki::now_secs()?;
+    let mut usn = None;
+    let mut buried: usize = 0;
+    for id in ids {
+        let stored: Option<i64> = conn
+            .query_row("SELECT queue FROM cards WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(backend)?;
+        let Some(stored_queue) = stored else {
+            continue;
+        };
+        if matches!(
+            CardQueue::from_code(stored_queue),
+            CardQueue::Buried | CardQueue::ManuallyBuried
+        ) {
+            continue;
+        }
+        let stamp = if let Some(value) = usn {
+            value
+        } else {
+            let value = update_col(conn, false)?;
+            usn = Some(value);
+            value
+        };
+        buried = buried.saturating_add(
+            conn.execute(
+                "UPDATE cards SET queue = ?2, mod = ?3, usn = ?4 WHERE id = ?1",
+                params![id, CardQueue::ManuallyBuried.code(), modified, stamp],
+            )
+            .map_err(backend)?,
+        );
+    }
+    Ok(buried)
+}
+
+/// Restores buried cards to the queue their type and due date imply.
+///
+/// The mapping is Anki's day-rollover restore, the same one the queue module
+/// applies when the day changes. A card that is not buried is left alone, and
+/// the collection stamp is only bumped for a card that changed.
+///
+/// # Errors
+/// Returns [`StoreError`] if the cards cannot be read or written.
+pub fn unbury_cards(
+    conn: &Connection,
+    ids: &[Id],
+) -> Result<usize, StoreError> {
+    let modified = anki::now_secs()?;
+    let mut usn = None;
+    let mut restored: usize = 0;
+    for id in ids {
+        let stored: Option<(i64, i64, i64)> = conn
+            .query_row(
+                "SELECT queue, type, due FROM cards WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(backend)?;
+        let Some((stored_queue, card_type, due)) = stored else {
+            continue;
+        };
+        if !matches!(
+            CardQueue::from_code(stored_queue),
+            CardQueue::Buried | CardQueue::ManuallyBuried
+        ) {
+            continue;
+        }
+        let stamp = if let Some(value) = usn {
+            value
+        } else {
+            let value = update_col(conn, false)?;
+            usn = Some(value);
+            value
+        };
+        restored = restored.saturating_add(
+            conn.execute(
+                "UPDATE cards SET queue = ?2, mod = ?3, usn = ?4 WHERE id = ?1",
+                params![
+                    id,
+                    restore_queue(CardType::from_code(card_type), due),
+                    modified,
+                    stamp
+                ],
+            )
+            .map_err(backend)?,
+        );
+    }
+    Ok(restored)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "a review write needs the transaction, stamp, decision, day and note effects"
@@ -397,4 +501,103 @@ pub fn mark_leech(
         .map_err(backend)?;
     }
     Ok(added)
+}
+
+#[cfg(test)]
+mod tests {
+    use ranki_model::CardQueue;
+    use ranki_model::CardType;
+    use ranki_model::Id;
+    use ranki_model::NewNote;
+    use ranki_model::Store as _;
+
+    use crate::Collection;
+
+    /// One card per `(type, queue, due)` in `cards`, each on its own note.
+    fn seeded(
+        cards: &[(CardType, CardQueue, i64)],
+    ) -> (tempfile::TempDir, Collection, Vec<Id>) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut collection = Collection::create(&path).unwrap();
+        let mut ids = Vec::new();
+        for (index, (card_type, queue, due)) in cards.iter().enumerate() {
+            let id = collection
+                .add_note(&NewNote {
+                    model_id: 1,
+                    deck_id: 1,
+                    fields: vec![
+                        format!("front {index}"),
+                        String::from("back"),
+                    ],
+                    tags: Vec::new(),
+                })
+                .unwrap()[0];
+            let mut card = collection.card(id).unwrap().unwrap();
+            card.card_type = *card_type;
+            card.queue = *queue;
+            card.due = *due;
+            collection.update_card(&card, 1).unwrap();
+            ids.push(id);
+        }
+        (directory, collection, ids)
+    }
+
+    fn queue(collection: &Collection, id: Id) -> CardQueue {
+        collection.card(id).unwrap().unwrap().queue
+    }
+
+    #[test]
+    fn manual_bury_parks_cards_and_unbury_restores_their_queues() {
+        let (_directory, mut collection, ids) = seeded(&[
+            (CardType::New, CardQueue::New, 3),
+            (CardType::Review, CardQueue::Review, 17),
+            (CardType::Learning, CardQueue::Learning, 1_700_000_000),
+            (CardType::Learning, CardQueue::DayLearning, 17),
+        ]);
+
+        assert_eq!(collection.bury_cards(&ids).unwrap(), 4);
+        for id in &ids {
+            assert_eq!(queue(&collection, *id), CardQueue::ManuallyBuried);
+        }
+        assert_eq!(
+            collection.find_cards("is:buried").unwrap().len(),
+            4,
+            "the browser search sees manually buried cards"
+        );
+        let stamp = collection.collection_modified().unwrap();
+        assert_eq!(
+            collection.bury_cards(&ids).unwrap(),
+            0,
+            "burying a buried card leaves its row alone"
+        );
+        assert_eq!(
+            collection.collection_modified().unwrap(),
+            stamp,
+            "a no-op bury does not stamp the collection"
+        );
+
+        assert_eq!(collection.unbury_cards(&ids).unwrap(), 4);
+        assert_eq!(queue(&collection, ids[0]), CardQueue::New);
+        assert_eq!(queue(&collection, ids[1]), CardQueue::Review);
+        assert_eq!(
+            queue(&collection, ids[2]),
+            CardQueue::Learning,
+            "a unix due restores the same-day learning queue"
+        );
+        assert_eq!(
+            queue(&collection, ids[3]),
+            CardQueue::DayLearning,
+            "a day due restores the interday learning queue"
+        );
+    }
+
+    #[test]
+    fn unbury_skips_cards_that_are_not_buried() {
+        let (_directory, mut collection, ids) =
+            seeded(&[(CardType::Review, CardQueue::Suspended, 17)]);
+
+        assert_eq!(collection.unbury_cards(&ids).unwrap(), 0);
+        assert_eq!(queue(&collection, ids[0]), CardQueue::Suspended);
+    }
 }

@@ -4,8 +4,10 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::collections::hash_map::Entry;
 
+use ranki_model::Id;
 use ranki_model::StoreError;
 use rusqlite::Connection;
+use rusqlite::OptionalExtension;
 use rusqlite::params;
 use serde_json::Map;
 use serde_json::Value as Json;
@@ -13,7 +15,10 @@ use serde_json::json;
 use unicase::UniCase;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::anki;
 use crate::backend;
+use crate::col::next_stamp;
+use crate::col::update_col;
 use crate::invalid;
 use crate::records;
 
@@ -95,6 +100,80 @@ pub fn canonify_batch(
     }
     registry.flush()?;
     Ok(result)
+}
+
+/// Adds and removes tags on notes, leaving their cards where they are.
+///
+/// Names are matched without case and canonified before they are stored, so a
+/// tag already in the registry keeps its stored spelling. Returns the number of
+/// notes whose tags changed. Nothing is written when no note changes.
+///
+/// # Errors
+///
+/// Returns an error when a note or the tag registry cannot be read or written.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a tag edit names the notes, the tags to add and the tags to drop"
+)]
+pub fn edit_note_tags(
+    conn: &Connection,
+    note_ids: &[Id],
+    add: &[String],
+    remove: &[String],
+) -> Result<usize, StoreError> {
+    if add.is_empty() && remove.is_empty() {
+        return Ok(0);
+    }
+    let mut usn = None;
+    let mut changed: usize = 0;
+    for id in note_ids {
+        let stored: Option<(String, i64)> = conn
+            .query_row(
+                "SELECT tags, mod FROM notes WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(backend)?;
+        let Some((encoded, modified)) = stored else {
+            continue;
+        };
+        let mut tags = anki::decode_tags(&encoded);
+        let before = tags.len();
+        tags.retain(|tag| {
+            !remove.iter().any(|name| name.eq_ignore_ascii_case(tag))
+        });
+        let mut edited = tags.len() != before;
+        for name in add {
+            if !tags.iter().any(|tag| tag.eq_ignore_ascii_case(name)) {
+                tags.push(name.clone());
+                edited = true;
+            }
+        }
+        if !edited {
+            continue;
+        }
+        let stamp = if let Some(value) = usn {
+            value
+        } else {
+            let value = update_col(conn, false)?;
+            usn = Some(value);
+            value
+        };
+        let canonified = canonify(&tags, conn, stamp)?;
+        conn.execute(
+            "UPDATE notes SET tags = ?1, mod = ?2, usn = ?3 WHERE id = ?4",
+            params![
+                anki::encode_tags(&canonified),
+                next_stamp(modified, anki::now_ms()?),
+                stamp,
+                id
+            ],
+        )
+        .map_err(backend)?;
+        changed = changed.saturating_add(1);
+    }
+    Ok(changed)
 }
 
 /// Returns the registered tag names in a stable order.
@@ -317,7 +396,11 @@ impl<'a> Registry<'a> {
 
 #[cfg(test)]
 mod tests {
+    use ranki_model::NewNote;
+    use ranki_model::Store as _;
+
     use super::normalize_name;
+    use crate::Collection;
 
     #[test]
     fn components_are_nfc_normalized_and_stripped() {
@@ -325,5 +408,52 @@ mod tests {
         assert_eq!(normalize_name("  spaced\u{3000}out  "), "spacedout");
         assert_eq!(normalize_name("a::\u{0001}::b"), "a::blank::b");
         assert_eq!(normalize_name("e\u{0001}\u{301}"), "é");
+    }
+
+    #[test]
+    fn editing_tags_keeps_cards_in_their_deck() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("collection.anki2");
+        let mut collection = Collection::create(&path).unwrap();
+        let card_id = collection
+            .add_note(&NewNote {
+                model_id: 1,
+                deck_id: 1,
+                fields: vec![String::from("front"), String::from("back")],
+                tags: vec![String::from("Old")],
+            })
+            .unwrap()[0];
+        let note_id = collection.card(card_id).unwrap().unwrap().note_id;
+        let other = collection.create_deck("Other").unwrap();
+        let mut card = collection.card(card_id).unwrap().unwrap();
+        card.deck_id = other.id;
+        collection.update_card(&card, 1).unwrap();
+
+        let changed = collection
+            .edit_note_tags(
+                &[note_id],
+                &[String::from("hard"), String::from("new")],
+                &[String::from("OLD")],
+            )
+            .unwrap();
+
+        assert_eq!(changed, 1);
+        let note = collection.note(note_id).unwrap().unwrap();
+        assert_eq!(
+            note.tags,
+            vec![String::from("hard"), String::from("new")],
+            "the removed tag keeps the spelling the registry gave it"
+        );
+        let saved = collection.card(card_id).unwrap().unwrap();
+        assert_eq!(saved.deck_id, other.id, "the card stays where it was");
+        let registered = collection.tags().unwrap();
+        assert!(registered.contains(&String::from("new")));
+        assert_eq!(
+            collection
+                .edit_note_tags(&[note_id], &[String::from("hard")], &[])
+                .unwrap(),
+            0,
+            "a repeated tag is not a change"
+        );
     }
 }

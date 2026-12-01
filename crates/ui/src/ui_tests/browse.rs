@@ -4,13 +4,13 @@
 use super::{
     EPS, Fixture, Rt, STEP, assert_close, assert_near, by_key, click_key,
     click_key_with, contains, counting_seed, descendants, expand_browse_decks,
-    no_save, press, row_count, runtime_at, seed, text, text_in,
+    no_save, press, row_count, runtime_at, seed, start_review, text, text_in,
 };
 use crate::{
     app::{self, Confirmation, ToastKind, UiAction, View, dispatch},
     browse::{self, QueryResult},
 };
-use ranki_model::{NewNote, StockModelKind};
+use ranki_model::{CardQueue, NewNote, StockModelKind};
 use rune::{Color, Key, Mods};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -1327,7 +1327,8 @@ fn browse_phone_rows_fit_inside_the_table() -> Result<(), String> {
 }
 
 #[test]
-fn browse_phone_keeps_the_preview_on_screen_at_568() -> Result<(), String> {
+fn browse_phone_scrolls_the_preview_above_the_nav_at_568() -> Result<(), String>
+{
     let f = seed(2, no_save())?;
     let mut rt = runtime_at(f.rt.state, (320.0, 568.0));
     rt.update(|state, tx| state.goto(View::Browse, tx));
@@ -1340,9 +1341,22 @@ fn browse_phone_keeps_the_preview_on_screen_at_568() -> Result<(), String> {
         .selected
         .primary()
         .ok_or("no selected card")?;
-    let preview = by_key(&rt, &format!("browse-detail-{selected}"));
+    let preview_key = format!("browse-detail-{selected}");
+    // The selection bar costs a row, so at 320x568 the page scrolls and the
+    // preview clears the nav once it reaches the end.
+    let table = by_key(&rt, "browse-table");
+    let x = table.rect[0] + table.rect[2] * 0.5;
+    let y = table.rect[1] + 20.0;
+    for _ in 0..4 {
+        rt.wheel(x, y, -400.0);
+        for _ in 0..10 {
+            rt.frame(STEP);
+        }
+    }
+
+    let preview = by_key(&rt, &preview_key);
     assert!(
-        preview.rect[1] + preview.rect[3] <= 568.0 - 56.0,
+        preview.rect[1] + preview.rect[3] <= 568.0 - 56.0 + EPS,
         "the preview is below the phone nav at 320x568: {}",
         preview.rect[1] + preview.rect[3]
     );
@@ -1920,7 +1934,7 @@ fn suspend_and_bury_keys_hit_the_focused_browse_card() -> Result<(), String> {
         f.rt.state
             .toasts
             .iter()
-            .any(|toast| { toast.text == "Card suspended" }),
+            .any(|toast| { toast.text == "1 card suspended" }),
         "the toast names the action"
     );
 
@@ -1935,6 +1949,432 @@ fn suspend_and_bury_keys_hit_the_focused_browse_card() -> Result<(), String> {
         buried.queue,
         ranki_model::CardQueue::ManuallyBuried,
         "the second shortcut buries the same card"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_checkboxes_select_cards_and_select_all_covers_the_table()
+-> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+
+    click_key(&mut f.rt, &format!("browse-check-{}", ids[1]))?;
+    assert_eq!(
+        f.rt.state.browse.selected.ids(),
+        &[ids[0], ids[1]],
+        "a checkbox press adds the card to the selection"
+    );
+
+    click_key(&mut f.rt, &format!("browse-check-{}", ids[0]))?;
+    assert_eq!(
+        f.rt.state.browse.selected.ids(),
+        &[ids[1]],
+        "pressing it again takes the card back out"
+    );
+
+    click_key(&mut f.rt, "browse-select-all")?;
+    assert_eq!(
+        f.rt.state.browse.selected.ids().len(),
+        ids.len(),
+        "select all covers every row"
+    );
+    assert_eq!(
+        by_key(&f.rt, "browse-selected-count").text.as_deref(),
+        Some("3 cards selected")
+    );
+
+    click_key(&mut f.rt, "browse-select-all")?;
+    assert!(
+        f.rt.state.browse.selected.ids().is_empty(),
+        "a second press clears the selection"
+    );
+    assert_eq!(
+        by_key(&f.rt, "browse-selected-count").text.as_deref(),
+        Some("No cards selected")
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_action_bar_moves_the_selection_and_refreshes_deck_counts()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    let archive =
+        f.rt.state
+            .store
+            .create_deck("Archive")
+            .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| state.reload_collection());
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+
+    click_key(&mut f.rt, "browse-select-all")?;
+    assert_eq!(f.rt.state.browse.selected.ids().len(), 2);
+    assert_eq!(
+        by_key(&f.rt, "browse-selected-count").text.as_deref(),
+        Some("2 cards selected")
+    );
+
+    click_key(&mut f.rt, "browse-selection-actions")?;
+    click_key(&mut f.rt, "browse-move")?;
+    click_key(&mut f.rt, &format!("browse-deck-choice-{}", archive.id))?;
+
+    for id in &ids {
+        assert_eq!(
+            f.rt.state.store.card(*id).unwrap().unwrap().deck_id,
+            archive.id
+        );
+        let path =
+            f.rt.state
+                .browse
+                .hits
+                .iter()
+                .find(|hit| hit.card_id == *id)
+                .map(|hit| hit.deck_path.clone());
+        assert_eq!(path.as_deref(), Some("Archive"), "the table reloaded");
+    }
+    assert!(f.rt.state.toasts.iter().any(|toast| {
+        toast.kind == ToastKind::Success && toast.text == "2 cards moved"
+    }));
+
+    let archive_id = archive.id;
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    f.rt.frame(STEP);
+    let total =
+        f.rt.state
+            .decks
+            .iter()
+            .position(|deck| deck.id == archive_id)
+            .and_then(|index| f.rt.state.decks_ui.stats.get(index))
+            .map(|stats| stats.total_cards);
+    assert_eq!(total, Some(2), "the deck screen recounts after the move");
+    Ok(())
+}
+
+#[test]
+fn browse_action_bar_edits_the_tags_on_each_notes_cards() -> Result<(), String>
+{
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    let notes = ids
+        .iter()
+        .map(|id| f.rt.state.store.card(*id).unwrap().unwrap().note_id)
+        .collect::<Vec<_>>();
+
+    click_key(&mut f.rt, "browse-select-all")?;
+    click_key(&mut f.rt, "browse-selection-actions")?;
+    click_key(&mut f.rt, "browse-add-tags")?;
+    assert!(
+        f.rt.find("browse-tags-input").is_some(),
+        "the menu opens the tag prompt"
+    );
+    click_key(&mut f.rt, "browse-tags-input")?;
+    text(&mut f.rt, "hard");
+    click_key(&mut f.rt, "browse-tags-save")?;
+    f.rt.frame(STEP);
+
+    for note in &notes {
+        let tags = f.rt.state.store.note(*note).unwrap().unwrap().tags;
+        assert_eq!(tags, vec![String::from("hard")]);
+    }
+
+    click_key(&mut f.rt, "browse-selection-actions")?;
+    click_key(&mut f.rt, "browse-remove-tags")?;
+    click_key(&mut f.rt, "browse-tags-input")?;
+    text(&mut f.rt, "HARD");
+    click_key(&mut f.rt, "browse-tags-save")?;
+    f.rt.frame(STEP);
+
+    for note in &notes {
+        let tags = f.rt.state.store.note(*note).unwrap().unwrap().tags;
+        assert!(tags.is_empty(), "tags match without case: {tags:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn browse_context_menu_suspends_buries_and_restores_one_card()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id =
+        f.rt.state
+            .browse
+            .selected
+            .primary()
+            .ok_or("no selected card")?;
+    let queue = |f: &Fixture, id: ranki_model::Id| {
+        f.rt.state.store.card(id).unwrap().unwrap().queue
+    };
+
+    let (x, y) =
+        f.rt.find(&format!("browse-question-{id}"))
+            .ok_or("no card question")?;
+    f.rt.secondary_down(x, y);
+    f.rt.secondary_up(x, y);
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "browse-suspend")?;
+    assert_eq!(queue(&f, id), CardQueue::Suspended);
+
+    let (x, y) =
+        f.rt.find(&format!("browse-question-{id}"))
+            .ok_or("no card question")?;
+    f.rt.secondary_down(x, y);
+    f.rt.secondary_up(x, y);
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "browse-bury")?;
+    assert_eq!(queue(&f, id), CardQueue::ManuallyBuried);
+
+    let stamp =
+        f.rt.state
+            .store
+            .collection_modified()
+            .map_err(|error| error.to_string())?;
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    click_key(&mut f.rt, "browse-bury")?;
+    assert_eq!(
+        f.rt.state.store.collection_modified().unwrap(),
+        stamp,
+        "burying a buried card writes nothing"
+    );
+    assert!(f.rt.state.toasts.iter().any(|toast| {
+        toast.kind == ToastKind::Warning && toast.text == "Nothing to bury"
+    }));
+
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    click_key(&mut f.rt, "browse-unsuspend")?;
+    assert_eq!(
+        queue(&f, id),
+        CardQueue::ManuallyBuried,
+        "unsuspend leaves a buried card alone"
+    );
+
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    click_key(&mut f.rt, "browse-unbury")?;
+    assert_eq!(queue(&f, id), CardQueue::New);
+    Ok(())
+}
+
+#[test]
+fn browse_bulk_suspend_clears_the_cards_from_the_queued_session()
+-> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    start_review(&mut f);
+    let queued =
+        f.rt.state
+            .review
+            .queue
+            .iter()
+            .map(|card| card.id)
+            .collect::<Vec<_>>();
+    assert!(!queued.is_empty(), "the session queued a card");
+    let target = queued[0];
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{target}"))?;
+    click_key(&mut f.rt, "browse-selection-actions")?;
+    click_key(&mut f.rt, "browse-suspend")?;
+
+    assert_eq!(
+        f.rt.state.store.card(target).unwrap().unwrap().queue,
+        CardQueue::Suspended
+    );
+    assert!(
+        !f.rt.state.review.queue.iter().any(|card| card.id == target),
+        "the queued session drops the suspended card"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_action_bar_deletes_the_selection_after_a_confirmation()
+-> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+
+    click_key(&mut f.rt, "browse-select-all")?;
+    click_key(&mut f.rt, "browse-selection-delete")?;
+    assert!(
+        matches!(
+            f.rt.state.confirmation,
+            Some(Confirmation::RemoveCards { ref ids, .. }) if ids.len() == 3
+        ),
+        "the bar asks before deleting the selection"
+    );
+    f.rt.update(|state, tx| dispatch(state, UiAction::Confirm, tx));
+    f.rt.frame(STEP);
+
+    assert_eq!(
+        f.rt.state.store.browse_cards("").unwrap().len(),
+        0,
+        "every selected card is gone"
+    );
+    assert_eq!(ids.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn browse_select_all_covers_cards_inside_closed_decks() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    let card = f.cards[0];
+    let model_id =
+        f.rt.state
+            .store
+            .note(f.rt.state.store.card(card).unwrap().unwrap().note_id)
+            .unwrap()
+            .unwrap()
+            .model_id;
+    let archive =
+        f.rt.state
+            .store
+            .create_deck("Archive")
+            .map_err(|error| error.to_string())?;
+    for index in 0..2 {
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id,
+                deck_id: archive.id,
+                fields: vec![format!("Archived {index}?"), String::from("yes")],
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    }
+    f.rt.update(|state, _| state.reload_collection());
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let matched =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    assert!(
+        row_count(&f.rt, "browse-row-") < matched.len(),
+        "Archive's rows stay hidden"
+    );
+    assert_eq!(matched.len(), 5);
+
+    click_key(&mut f.rt, "browse-select-all")?;
+    assert_eq!(
+        f.rt.state.browse.selected.ids().len(),
+        matched.len(),
+        "select all reaches the cards a closed deck hides"
+    );
+    assert_eq!(
+        by_key(&f.rt, "browse-selected-count").text.as_deref(),
+        Some("5 cards selected")
+    );
+
+    click_key(&mut f.rt, "browse-select-all")?;
+    assert_eq!(f.rt.state.browse.selected.ids().len(), 0);
+    Ok(())
+}
+
+#[test]
+fn browse_suspend_moves_the_review_stage_off_the_card() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    start_review(&mut f);
+    let staged =
+        f.rt.state
+            .review
+            .current
+            .as_ref()
+            .map(|card| card.id)
+            .ok_or("no staged card")?;
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{staged}"))?;
+    click_key(&mut f.rt, "browse-selection-actions")?;
+    click_key(&mut f.rt, "browse-suspend")?;
+
+    assert_eq!(
+        f.rt.state.store.card(staged).unwrap().unwrap().queue,
+        CardQueue::Suspended
+    );
+    assert_ne!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(staged),
+        "the suspended card leaves the stage"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_tag_edit_keeps_the_review_stage() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    start_review(&mut f);
+    let staged =
+        f.rt.state
+            .review
+            .current
+            .as_ref()
+            .map(|card| card.id)
+            .ok_or("no staged card")?;
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{staged}"))?;
+    click_key(&mut f.rt, "browse-selection-actions")?;
+    click_key(&mut f.rt, "browse-add-tags")?;
+    click_key(&mut f.rt, "browse-tags-input")?;
+    text(&mut f.rt, "hard");
+    click_key(&mut f.rt, "browse-tags-save")?;
+    f.rt.frame(STEP);
+
+    let note_id = f.rt.state.store.card(staged).unwrap().unwrap().note_id;
+    assert_eq!(
+        f.rt.state.store.note(note_id).unwrap().unwrap().tags,
+        vec![String::from("hard")]
+    );
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(staged),
+        "a tag edit leaves the stage where it was"
     );
     Ok(())
 }

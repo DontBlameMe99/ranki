@@ -1,28 +1,28 @@
 //! Rows, columns, and panels drawn by the browse screen.
 
 use ranki_model::Id;
-use rune::{
-    Align, Color, El, PointerPress, Span, TextStyle, Tx, col, el, rich, row,
-    text,
-};
+use rune::{Align, Color, El, Span, TextStyle, Tx, col, el, rich, row, text};
 
 use super::{
-    actions::{open_card_menu, select_card, toggle_group},
+    actions::{
+        open_card_menu, press_point, select_card, toggle_card, toggle_group,
+    },
     collapse::{COLLAPSE_MOTION, row_exit},
     data::{BrowseGroup, BrowserRow, LEECH_TAG},
     icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
     metrics::{
         BUTTON_RADIUS, BUTTON_SIZE, CARD_INDENT, CARD_MARKER_X,
-        HEADER_ROW_HEIGHT, MARKER_WIDTH, MARKER_X, MOBILE_CARD_INDENT,
-        MOBILE_CARD_MARKER_X, MOBILE_MARKER_X, MOBILE_SUB_INDENT, NAME_GAP,
-        ROW_GAP, ROW_MIN_HEIGHT, ROW_PAD_LEFT, ROW_PAD_RIGHT, SUB_INDENT,
-        TILE_ICON_SIZE, TILE_RADIUS, TILE_SIZE, TILE_SMALL_ICON_SIZE,
-        TILE_SMALL_RADIUS, TILE_SMALL_SIZE,
+        CHECKBOX_ICON_SIZE, CHECKBOX_RADIUS, CHECKBOX_SIZE, HEADER_ROW_HEIGHT,
+        MARKER_WIDTH, MARKER_X, MOBILE_CARD_INDENT, MOBILE_CARD_MARKER_X,
+        MOBILE_MARKER_X, MOBILE_SUB_INDENT, NAME_GAP, ROW_GAP, ROW_MIN_HEIGHT,
+        ROW_PAD_LEFT, ROW_PAD_RIGHT, SUB_INDENT, TILE_ICON_SIZE, TILE_RADIUS,
+        TILE_SIZE, TILE_SMALL_ICON_SIZE, TILE_SMALL_RADIUS, TILE_SMALL_SIZE,
     },
 };
 use crate::{
     app::{State as AppState, UiAction, dispatch},
     components::{self, ButtonTone},
+    icons::CHECK,
     theme::{self, Style},
 };
 
@@ -302,6 +302,50 @@ fn question_element(
         .min_w(24.0)
 }
 
+/// A square selection box. Callers attach the press that toggles it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a checkbox needs its key, state, palette, and label"
+)]
+pub(super) fn checkbox(
+    key: impl Into<String>,
+    checked: bool,
+    colors: theme::Palette,
+    label: impl Into<String>,
+) -> El {
+    let mut cell = row()
+        .key(key)
+        .size(CHECKBOX_SIZE, CHECKBOX_SIZE)
+        .radius(CHECKBOX_RADIUS)
+        .border(
+            1.5,
+            if checked {
+                colors.mauve
+            } else {
+                colors.surface1
+            },
+        )
+        .fill(if checked {
+            colors.mauve
+        } else {
+            Color::TRANSPARENT
+        })
+        .items_center()
+        .justify_center()
+        .role("checkbox")
+        .label(label)
+        .checked(checked)
+        .cursor(rune::Cursor::Pointer);
+    if checked {
+        cell = cell.child(components::icon(
+            &CHECK,
+            CHECKBOX_ICON_SIZE,
+            colors.base,
+        ));
+    }
+    cell
+}
+
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -321,6 +365,13 @@ pub(super) fn card_row(
         (CARD_INDENT, MARKER_X, CARD_MARKER_X)
     } else {
         (MOBILE_CARD_INDENT, MOBILE_MARKER_X, MOBILE_CARD_MARKER_X)
+    };
+    // On a phone the selection box sits in the card's indent gutter, so the
+    // question keeps the width it has without one.
+    let pad_left = if wide {
+        ROW_PAD_LEFT + card_indent
+    } else {
+        (ROW_PAD_LEFT + card_indent - CHECKBOX_SIZE - ROW_GAP).max(0.0)
     };
     let fill = if active {
         selected_fill(colors)
@@ -346,7 +397,7 @@ pub(super) fn card_row(
         .fold_glide(COLLAPSE_MOTION)
         .min_h(ROW_MIN_HEIGHT)
         .w_full()
-        .pl(ROW_PAD_LEFT + card_indent)
+        .pl(pad_left)
         .pr(ROW_PAD_RIGHT)
         .gap(ROW_GAP)
         .items_center()
@@ -362,6 +413,19 @@ pub(super) fn card_row(
         .on_secondary_press(move |state: &mut AppState, press, _tx| {
             open_card_menu(state, id, press);
         })
+        .child(
+            checkbox(
+                format!("browse-check-{id}"),
+                active,
+                colors,
+                format!("Select {question}"),
+            )
+            .on_press_tx(
+                move |state: &mut AppState, _tx: &mut Tx| {
+                    toggle_card(state, id);
+                },
+            ),
+        )
         .child(question_element(id, row_data, colors));
     if wide {
         line = line.child(el().w(columns.0));
@@ -396,16 +460,7 @@ pub(super) fn card_row(
                     .label("Card actions")
                     .help("Click to manage card")
                     .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                        let at = tx.press_point().map_or(
-                            PointerPress {
-                                x: state.width - 200.0,
-                                y: 120.0,
-                            },
-                            |press| PointerPress {
-                                x: press.window_x,
-                                y: press.window_y,
-                            },
-                        );
+                        let at = press_point(state, tx);
                         open_card_menu(state, id, at);
                     })
                     .child(components::icon(

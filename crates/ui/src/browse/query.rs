@@ -1,6 +1,6 @@
 //! Browse queries: the debounced worker read and the result it publishes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::thread;
 
@@ -192,10 +192,8 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
         })
         .collect::<Vec<_>>();
 
-    state
-        .browse
-        .selected
-        .retain(|id| hits.iter().any(|hit| hit.card_id == id));
+    let found = hits.iter().map(|hit| hit.card_id).collect::<HashSet<_>>();
+    state.browse.selected.retain(|id| found.contains(&id));
     if state.browse.selected.primary().is_none()
         && let Some(first) = hits.first()
     {
