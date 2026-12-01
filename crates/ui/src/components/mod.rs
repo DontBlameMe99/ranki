@@ -4,6 +4,7 @@ mod action;
 mod badge;
 mod look;
 mod surface;
+pub mod tags;
 
 pub use action::{button, button_keycap, dialog_button};
 pub use badge::{

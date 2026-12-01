@@ -48,13 +48,6 @@ pub const FIELD_MIN_H: f32 = 104.0;
 /// so its outline sits level with the first field's outline.
 pub const FIELD_LABEL_OFFSET: f32 = 24.0;
 pub const BACK_MIN_H: f32 = 80.0;
-pub const TAG_MIN_H: f32 = 60.0;
-pub const TAG_PAD_Y: f32 = 8.0;
-pub const TAG_PAD_X: f32 = 12.0;
-
-pub const TAG_INPUT_MIN_W: f32 = 120.0;
-pub const CHIP_H: f32 = 36.0;
-pub const CHIP_RADIUS: f32 = 10.0;
 pub const FOOTER_PAD_TOP: f32 = 20.0;
 pub const PRIMARY_H: f32 = 52.0;
 pub const PRIMARY_PAD_X: f32 = 22.0;
@@ -142,12 +135,6 @@ pub const fn toolbar_button() -> TextStyle {
 #[must_use]
 pub const fn keycap() -> TextStyle {
     font(12.0, 500.0)
-}
-
-/// Chip remove button label.
-#[must_use]
-pub const fn chip_remove() -> TextStyle {
-    TextStyle::new(16.0, 400.0).family(Family::Named("Arial"))
 }
 
 /// Preview panel heading.

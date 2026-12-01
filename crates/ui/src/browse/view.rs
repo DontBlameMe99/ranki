@@ -5,8 +5,8 @@ use std::borrow::Cow;
 
 use ranki_model::Id;
 use rune::{
-    Align, Cx, El, GrowthSpec, ScrollSpec, TextEdit, TextStyle, Tx, col, el,
-    row, text_input,
+    Align, Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col,
+    el, row, text_input,
 };
 use rune_kit::{self as kit, Dialog, ScrollBar};
 
@@ -351,7 +351,7 @@ impl super::State {
         match &self.prompt {
             Some(Prompt::Deck { ids }) => deck_prompt(state, ids, layer, kit),
             Some(Prompt::Tags { remove, .. }) => {
-                tag_prompt(state, &self.tag_input, *remove, layer, kit);
+                tag_prompt(state, *remove, layer, kit);
             }
             None => {}
         }
@@ -432,11 +432,11 @@ fn deck_prompt(
 /// The tag prompt the add and remove tag actions open.
 #[expect(
     clippy::too_many_arguments,
-    reason = "an overlay needs its state, input, mode, layer, and kit"
+    clippy::too_many_lines,
+    reason = "the prompt builds its field, chips, and actions in one place"
 )]
 fn tag_prompt(
     state: &AppState,
-    input: &TextEdit,
     remove: bool,
     layer: &mut Vec<El>,
     kit: &kit::Kit,
@@ -444,20 +444,33 @@ fn tag_prompt(
     let colors = state.colors();
     let style = Style::new(colors, state.theme());
     let title = if remove { "Remove tags" } else { "Add tags" };
-    let field = text_input(input, theme::text_style(15.0, 400.0))
+    let entry = col()
         .key("browse-tags-input")
-        .label("Tags")
-        .single_line()
-        .h(theme::BUTTON_HEIGHT)
-        .px(theme::SPACE_RELATED)
-        .radius(10.0)
-        .fill(colors.surface0)
-        .color(colors.text)
-        .autofocus()
-        .on_edit(|state: &mut AppState| &mut state.browse.tag_input)
-        .on_submit(move |state: &mut AppState, _tx: &mut Tx| {
-            save_tags(state, remove);
-        });
+        .grow(1.0)
+        .min_w(components::tags::INPUT_MIN_W)
+        .child(
+            kit::TextInput::new(&state.browse.tag_input)
+                .plain()
+                .width(None)
+                .text_style(theme::text_style(15.0, 400.0))
+                .height(components::tags::CHIP_H)
+                .placeholder("Add a tag")
+                .label("Tags")
+                .on_edit(|s: &mut AppState| &mut s.browse.tag_input)
+                .on_change(|s: &mut AppState, _| {
+                    components::tags::sync(
+                        &mut s.browse.tag_input,
+                        &mut s.browse.tag_chips,
+                    );
+                })
+                .on_key(|s: &mut AppState, event: &KeyEvent, _tx: &mut Tx| {
+                    tag_key(s, event)
+                })
+                .on_submit(move |s: &mut AppState, _tx: &mut Tx| {
+                    save_tags(s, remove);
+                })
+                .build(kit),
+        );
     let cancel = components::dialog_button(
         style,
         ButtonTone::Neutral,
@@ -465,8 +478,8 @@ fn tag_prompt(
         "Cancel",
         Some("Esc"),
     )
-    .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
-        close_tags(state);
+    .on_press_tx(|s: &mut AppState, _tx: &mut Tx| {
+        close_tags(s);
     });
     let save = components::dialog_button(
         style,
@@ -475,9 +488,31 @@ fn tag_prompt(
         "Save",
         Some("Enter"),
     )
-    .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-        save_tags(state, remove);
+    .on_press_tx(move |s: &mut AppState, _tx: &mut Tx| {
+        save_tags(s, remove);
     });
+    let body = col()
+        .w_full()
+        .padding(theme::SPACE_SECTION)
+        .pt(0.0)
+        .gap(theme::SPACE_SECTION)
+        .child(components::tags::field(
+            colors,
+            &state.browse.tag_chips,
+            state.browse.tag_input.focused,
+            entry,
+            |s: &mut AppState, index| {
+                let _ = s.browse.tag_chips.remove(index);
+            },
+        ))
+        .child(
+            row()
+                .w_full()
+                .gap(theme::SPACE_GROUP)
+                .justify_end()
+                .child(cancel)
+                .child(save),
+        );
     Dialog::new("browse-tag-prompt", title)
         .description(
             "Separate tags with spaces. Tags belong to the note, so every \
@@ -487,16 +522,20 @@ fn tag_prompt(
         .fit()
         .open(true)
         .on_close(|app: &mut AppState| close_tags(app))
-        .child(field)
-        .child(
-            row()
-                .w_full()
-                .gap(theme::SPACE_GROUP)
-                .justify_end()
-                .child(cancel)
-                .child(save),
-        )
+        .child(body)
         .build(kit, layer);
+}
+
+/// A backspace past the first character drops the last chip.
+#[expect(clippy::wildcard_enum_match_arm, reason = "Key is non_exhaustive")]
+fn tag_key(state: &mut AppState, event: &KeyEvent) -> bool {
+    match event.key {
+        Key::Backspace => components::tags::pop(
+            &state.browse.tag_input,
+            &mut state.browse.tag_chips,
+        ),
+        _ => false,
+    }
 }
 
 fn prompt_width(state: &AppState) -> f32 {
@@ -506,6 +545,7 @@ fn prompt_width(state: &AppState) -> f32 {
 fn close_tags(state: &mut AppState) {
     state.browse.prompt = None;
     state.browse.tag_input.clear();
+    state.browse.tag_chips.clear();
 }
 
 /// Writes the tags typed into the prompt onto the selected cards' notes.
@@ -513,15 +553,13 @@ fn save_tags(state: &mut AppState, remove: bool) {
     let Some(Prompt::Tags { ids, .. }) = state.browse.prompt.clone() else {
         return;
     };
-    let tags = state
-        .browse
-        .tag_input
-        .text
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
+    let tags = components::tags::collected(
+        &state.browse.tag_chips,
+        &state.browse.tag_input,
+    );
     state.browse.prompt = None;
     state.browse.tag_input.clear();
+    state.browse.tag_chips.clear();
     if tags.is_empty() {
         return;
     }
@@ -579,13 +617,15 @@ fn tags_item(ids: Vec<Id>, remove: bool) -> kit::MenuItem {
     kit::MenuItem::new(label)
         .key(key)
         .icon(&TAG_THIN)
-        .on_select_tx(move |state: &mut AppState, _tx: &mut Tx| {
+        .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
             state.browse.menu = None;
             state.browse.tag_input.clear();
+            state.browse.tag_chips.clear();
             state.browse.prompt = Some(Prompt::Tags {
                 ids: ids.clone(),
                 remove,
             });
+            tx.focus("browse-tags-input", true);
         })
 }
 
