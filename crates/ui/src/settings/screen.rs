@@ -249,8 +249,8 @@ mod tests {
             ("settings-study", 449.0, 486.0),
             ("settings-answer-keys", 959.0, 298.0),
             ("settings-easy-days", 1281.0, 373.0),
-            ("settings-backup", 1678.0, 433.0),
-            ("settings-sync", 2135.0, 232.0),
+            ("settings-backup", 1678.0, 389.0),
+            ("settings-sync", 2091.0, 232.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
