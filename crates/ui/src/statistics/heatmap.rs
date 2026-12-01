@@ -1,6 +1,5 @@
 //! Review activity card: the day heatmap, its legend, and the hover metrics.
 
-use chrono::DateTime;
 use rune::{El, Tx, col, el, row, text};
 
 use crate::{
@@ -10,8 +9,8 @@ use crate::{
 };
 
 use super::aggregate::{
-    DAYS, DayReviews, HEATMAP_DAYS, HEATMAP_WEEKS, SECONDS_PER_DAY, WEEKDAYS,
-    heatmap_start,
+    DAYS, DayReviews, HEATMAP_DAYS, HEATMAP_WEEKS, HISTORY_DAYS, WEEKDAYS,
+    day_date, heatmap_start, month_name,
 };
 use super::{
     CARD_PADDING_X, State, card, duration_label, grouped, label, strong,
@@ -30,16 +29,13 @@ const ACTIVITY_HEADER_FIT: f32 = 440.0;
 impl State {
     pub(super) fn activity(&self, state: &AppState, width: f32) -> El {
         let colors = state.colors();
-        let peak = self
+        let window = self
             .stats
             .days
-            .iter()
-            .map(|day| day.reviews)
-            .max()
-            .unwrap_or(0);
-        let total = self
-            .stats
-            .days
+            .get(HISTORY_DAYS.saturating_sub(HEATMAP_DAYS)..)
+            .unwrap_or_default();
+        let peak = window.iter().map(|day| day.reviews).max().unwrap_or(0);
+        let total = window
             .iter()
             .fold(0_usize, |sum, day| sum.saturating_add(day.reviews));
         let panel = card(
@@ -56,13 +52,17 @@ impl State {
         if let Some(error) = &self.error {
             return panel.child(error_state(state, error));
         }
+        // The KPI column sits beside the grid only when both fit, and only
+        // then does the grid owe it a gutter.
+        let inner = width - 2.0 * CARD_PADDING_X;
+        let viewport = inner.min(HEATMAP_VIEWPORT_MAX);
+        let beside = viewport + HEATMAP_SIDE_GAP + KPI_MIN_WIDTH <= inner;
         panel.child(
             row()
                 .w_full()
-                .gap(HEATMAP_SIDE_GAP)
                 .flex_wrap()
                 .items_start()
-                .child(self.heatmap(colors, peak, width))
+                .child(self.heatmap(colors, peak, width, beside))
                 .child(self.kpi(colors)),
         )
     }
@@ -71,7 +71,13 @@ impl State {
         clippy::too_many_arguments,
         reason = "the heatmap needs its own viewport width"
     )]
-    fn heatmap(&self, colors: Palette, peak: usize, width: f32) -> El {
+    fn heatmap(
+        &self,
+        colors: Palette,
+        peak: usize,
+        width: f32,
+        beside: bool,
+    ) -> El {
         let mut weekdays =
             col().gap(HEATMAP_GAP).w(HEATMAP_LABEL_WIDTH).mt(22.0);
         for name in WEEKDAYS {
@@ -124,27 +130,27 @@ impl State {
         // when it no longer fits beside it.
         let viewport = inner.min(HEATMAP_VIEWPORT_MAX);
         let scroller = (viewport - HEATMAP_LABEL_WIDTH - HEATMAP_GAP).max(0.0);
-        row()
+        let mut block = row()
             .w(viewport)
             .min_w(0.0)
             .items_start()
             .gap(HEATMAP_GAP)
-            .pb(4.0)
-            .child(weekdays)
-            .child(
-                col()
-                    .key("stats-heatmap-scroll")
-                    .w(scroller)
-                    .min_w(0.0)
-                    .scroll_x()
-                    .scroll_edge_fade(8.0)
-                    .on_layout_tx(|s, [_, _, scroller_width, _], tx| {
-                        Self::align_heatmap(s, scroller_width, tx);
-                    })
-                    .child(
-                        col().w(HEATMAP_GRID_WIDTH).child(months).child(grid),
-                    ),
-            )
+            .pb(4.0);
+        if beside {
+            block = block.mr(HEATMAP_SIDE_GAP);
+        }
+        block.child(weekdays).child(
+            col()
+                .key("stats-heatmap-scroll")
+                .w(scroller)
+                .min_w(0.0)
+                .scroll_x()
+                .scroll_edge_fade(8.0)
+                .on_layout_tx(|s, [_, _, scroller_width, _], tx| {
+                    Self::align_heatmap(s, scroller_width, tx);
+                })
+                .child(col().w(HEATMAP_GRID_WIDTH).child(months).child(grid)),
+        )
     }
 
     fn align_heatmap(state: &mut AppState, scroller_width: f32, tx: &mut Tx) {
@@ -252,11 +258,11 @@ impl State {
         }
         usize::try_from(today.saturating_sub(day))
             .ok()
-            .filter(|&offset| offset < HEATMAP_DAYS)
+            .filter(|&offset| offset < HISTORY_DAYS)
             .and_then(|offset| {
                 self.stats
                     .days
-                    .get(HEATMAP_DAYS.saturating_sub(1).saturating_sub(offset))
+                    .get(HISTORY_DAYS.saturating_sub(1).saturating_sub(offset))
             })
     }
 
@@ -274,7 +280,7 @@ impl State {
         col()
             .gap(20.0)
             .min_w(KPI_MIN_WIDTH)
-            .pt(22.0)
+            .mt(22.0)
             .child(metric(
                 "stats-kpi-streak",
                 "Streak",
@@ -407,15 +413,6 @@ fn activity_summary(total_days: usize, total: usize, peak: usize) -> String {
     )
 }
 
-const fn timestamp_of(
-    day: i64,
-    collection_start: i64,
-) -> Option<DateTime<chrono::Utc>> {
-    let secs =
-        collection_start.saturating_add(day.saturating_mul(SECONDS_PER_DAY));
-    DateTime::from_timestamp(secs, 0)
-}
-
 /// The month a week starts a new one in, or an empty label for the rest.
 /// Narrow cells have no room for a label.
 #[expect(
@@ -457,16 +454,5 @@ fn month_cell(
         week_start.saturating_sub(7),
         cell,
         collection_start,
-    )
-}
-fn month_name(day: i64, collection_start: i64) -> String {
-    timestamp_of(day, collection_start)
-        .map_or_else(String::new, |date| date.format("%b").to_string())
-}
-
-fn day_date(day: i64, collection_start: i64) -> String {
-    timestamp_of(day, collection_start).map_or_else(
-        || format!("Day {day}"),
-        |date| date.format("%b %d, %Y").to_string(),
     )
 }

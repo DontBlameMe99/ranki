@@ -1078,6 +1078,10 @@ impl Store for Collection {
         Self::learn_ahead_secs(self)
     }
 
+    fn local_utc_offset(&self, now_secs: i64) -> Result<i32, StoreError> {
+        Self::local_utc_offset(self, now_secs)
+    }
+
     fn collection_modified(&self) -> Result<i64, StoreError> {
         Ok(read_stamps(&self.conn)?.modified)
     }

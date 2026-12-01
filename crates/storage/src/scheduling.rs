@@ -353,6 +353,14 @@ impl Collection {
         Ok(timing)
     }
 
+    /// Returns the local offset from UTC at `now_secs`, in seconds west of UTC.
+    ///
+    /// # Errors
+    /// Returns an error when the local timezone cannot be read.
+    pub fn local_utc_offset(&self, now_secs: i64) -> Result<i32, StoreError> {
+        Ok(anki::local_minutes_west(now_secs)?.saturating_mul(60))
+    }
+
     /// Sets the local hour when Anki starts a new day.
     ///
     /// # Errors

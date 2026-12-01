@@ -55,7 +55,11 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         UiAction::SaveNote | UiAction::CancelAdd => {
             add_card::handle(state, action, tx);
         }
-        UiAction::RetryStatistics => statistics::handle(state, action, tx),
+        UiAction::RetryStatistics
+        | UiAction::SetStatsRange(_)
+        | UiAction::SetStatsHorizon(_) => {
+            statistics::handle(state, action, tx);
+        }
         UiAction::SyncNow | UiAction::ToggleAutoSync => {
             sync::handle(state, action, tx);
         }

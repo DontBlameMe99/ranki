@@ -1,0 +1,107 @@
+//! Time card: how long you studied, how long each card took, and when in the
+//! day the studying happened.
+
+use rune::{El, col, el, row, text};
+
+use crate::{
+    app::State as AppState,
+    theme::{self, Palette},
+};
+
+use super::aggregate::{HOURS, Slice, Trend};
+use super::chart::{PLOT_HEIGHT, bar, bar_hue, gap_for, peak_label, plot};
+use super::{State, card, days_copy, duration_label, grouped, label};
+
+/// Hour marks under the day histogram.
+const HOUR_TICKS: [&str; 5] = ["00", "06", "12", "18", "23"];
+const TILE_MIN_WIDTH: f32 = 150.0;
+
+impl State {
+    pub(super) fn time_of_day(
+        state: &AppState,
+        trend: &Trend,
+        slice: &Slice,
+    ) -> El {
+        let colors = state.colors();
+        let gap = gap_for(HOURS);
+        let peak = slice.hours.iter().copied().max().unwrap_or_default();
+        let mut bars = plot("stats-hour-bars", gap, PLOT_HEIGHT);
+        for hour in 0..HOURS {
+            let count = slice.hours.get(hour).copied().unwrap_or(0);
+            bars = bars.child(bar(
+                format!("stats-hour-bar-{hour}"),
+                count,
+                peak,
+                bar_hue(count, colors.surface0, colors.blue),
+                format!("{hour:02}:00, {} reviews", grouped(count)),
+            ));
+        }
+        card(
+            colors,
+            "stats-card-time",
+            "Time of day",
+            Some(format!(
+                "{}, by the hour you reviewed",
+                days_copy(trend.days)
+            )),
+            None,
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(peak_label(
+                    format!("max {} reviews", grouped(peak)),
+                    colors,
+                ))
+                .child(bars)
+                .child(hour_axis(colors))
+                .child(tiles(colors, slice)),
+        )
+    }
+}
+
+fn tiles(colors: Palette, slice: &Slice) -> El {
+    let per_card = slice
+        .seconds_per_card()
+        .map_or_else(|| String::from("\u{2013}"), |secs| format!("{secs}s"));
+    let mut grid = el().w_full().auto_fit_columns(TILE_MIN_WIDTH).gap(12.0);
+    for (key, name, value) in [
+        (
+            "stats-time-total",
+            "Time studied",
+            duration_label(slice.millis),
+        ),
+        ("stats-time-per-card", "Seconds per card", per_card),
+    ] {
+        grid = grid.child(
+            col()
+                .key(key)
+                .px(20.0)
+                .py(16.0)
+                .radius(14.0)
+                .fill(colors.mantle)
+                .child(label(name, 13.0, colors.subtext))
+                .child(
+                    text(value)
+                        .font(theme::text_style(22.0, 700.0))
+                        .color(colors.text)
+                        .mt(6.0),
+                ),
+        );
+    }
+    grid
+}
+
+/// Hour marks spread under the histogram.
+fn hour_axis(colors: Palette) -> El {
+    let mut ticks = row()
+        .key("stats-hour-axis")
+        .w_full()
+        .h(16.0)
+        .justify_between();
+    for tick in HOUR_TICKS {
+        ticks = ticks.child(label(tick, 11.0, colors.subtext).max_lines(1));
+    }
+    ticks
+}

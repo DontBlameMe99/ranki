@@ -2,6 +2,8 @@
 
 use ranki_model::{Id, Rating};
 
+use crate::statistics::Range;
+
 /// Takes the focused card out of today's queue until the user undoes it or
 /// lets it come back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +34,8 @@ pub enum UiAction {
     SetAside(SetAside),
     Retry,
     RetryStatistics,
+    SetStatsRange(Range),
+    SetStatsHorizon(usize),
     Reload,
     Undo,
     StudyAgain,

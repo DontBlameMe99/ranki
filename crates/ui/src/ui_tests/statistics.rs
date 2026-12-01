@@ -1,8 +1,9 @@
 //! Statistics screen: totals, heatmap, forecast and the responsive
 //! layout.
 
-use super::{Fixture, Rt, no_save, press, runtime_at, seed};
+use super::{Fixture, Rt, click_key, no_save, press, runtime_at, seed};
 use crate::app::{UiAction, View, dispatch};
+use crate::statistics::{Range, Slice, StateAnswers, Tally};
 use rune::{Key, Mods};
 use std::collections::HashSet;
 
@@ -224,25 +225,6 @@ fn statistics_kpis_are_keyed_in_vertical_order() -> Result<(), String> {
 }
 
 #[test]
-fn statistics_forecast_matches_the_spec_geometry() -> Result<(), String> {
-    let f = statistics_fixture(1)?;
-    let bars = stats_element(&f.rt, "stats-forecast-bars");
-    assert_close(bars.rect[3], 240.0, "forecast bars height");
-    for index in 0..14 {
-        let bar = stats_element(&f.rt, &format!("stats-forecast-bar-{index}"));
-        assert_close(bar.radius, 8.0, &format!("forecast bar {index} radius"));
-        assert!(
-            bar.rect[2] <= 56.0 + STAT_TOLERANCE,
-            "forecast bar {index} width {} exceeds 56",
-            bar.rect[2]
-        );
-    }
-    let divider = stats_element(&f.rt, "stats-forecast-divider");
-    assert_close(divider.rect[2], 1.0, "forecast divider width");
-    Ok(())
-}
-
-#[test]
 fn statistics_tiles_match_the_spec_insets() -> Result<(), String> {
     let f = statistics_fixture(1)?;
     for key in [
@@ -392,8 +374,8 @@ fn statistics_phone_layout_keeps_weekdays_fixed_while_heatmap_scrolls()
         .collect();
     for day in ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] {
         assert!(
-            !labels.iter().any(|label| label == day),
-            "compact forecast omits the {day} label"
+            labels.iter().any(|label| label == day),
+            "the week forecast names {day}"
         );
     }
     Ok(())
@@ -477,67 +459,6 @@ fn statistics_reopening_aligns_to_today_again() -> Result<(), String> {
 }
 
 #[test]
-fn statistics_phone_forecast_divider_has_even_gaps() -> Result<(), String> {
-    let f = statistics_fixture_at(1, (390.0, 844.0))?;
-    let divider = stats_element(&f.rt, "stats-forecast-divider");
-    let before = stats_element(&f.rt, "stats-forecast-bar-6");
-    let after = stats_element(&f.rt, "stats-forecast-bar-7");
-    assert_close(
-        divider.rect[0] - (before.rect[0] + before.rect[2]),
-        12.0,
-        "gap before divider",
-    );
-    assert_close(
-        after.rect[0] - (divider.rect[0] + divider.rect[2]),
-        12.0,
-        "gap after divider",
-    );
-    Ok(())
-}
-
-#[test]
-fn statistics_mid_width_uses_desktop_padding_and_forecast_spacing()
--> Result<(), String> {
-    let f = statistics_fixture_at(1, (1200.0, 800.0))?;
-    for key in [
-        "stats-card-activity",
-        "stats-card-forecast",
-        "stats-card-cards",
-    ] {
-        let card = stats_element(&f.rt, key);
-        assert_close(card.rect[0], 264.0, &format!("{key} x"));
-        assert_close(card.rect[2], 904.0, &format!("{key} width"));
-    }
-    let bars = stats_element(&f.rt, "stats-forecast-bars");
-    for index in [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12] {
-        let current =
-            stats_element(&f.rt, &format!("stats-forecast-bar-{index}"));
-        let next =
-            stats_element(&f.rt, &format!("stats-forecast-bar-{}", index + 1));
-        assert_close(
-            next.rect[0] - (current.rect[0] + current.rect[2]),
-            10.0,
-            &format!("forecast gap {index}"),
-        );
-    }
-    let sizes: Vec<f32> = stats_descendants(&f.rt, &bars)
-        .into_iter()
-        .filter_map(|element| element.text_style.map(|style| style.size))
-        .collect();
-    assert!(
-        sizes.len() >= 28,
-        "forecast bars label their values and days"
-    );
-    assert!(
-        sizes
-            .iter()
-            .all(|size| (size - 13.0).abs() <= STAT_TOLERANCE),
-        "forecast text uses the desktop size, got {sizes:?}"
-    );
-    Ok(())
-}
-
-#[test]
 fn statistics_large_totals_are_grouped_in_subtitles() -> Result<(), String> {
     let mut f = statistics_fixture(1)?;
     for _ in 0..40 {
@@ -550,22 +471,11 @@ fn statistics_large_totals_are_grouped_in_subtitles() -> Result<(), String> {
     f.rt.update(|state, _| {
         let statistics = &mut state.statistics;
         statistics.generation = statistics.generation.wrapping_add(1);
-        statistics.stats.total_reviews = 41_148;
-        statistics.stats.days[0].reviews = 41_148;
+        if let Some(day) = statistics.stats.days.last_mut() {
+            day.reviews = 41_148;
+        }
     });
     f.rt.frame(0.0);
-
-    let forecast = stats_element(&f.rt, "stats-card-forecast");
-    let forecast_texts: Vec<String> = stats_descendants(&f.rt, &forecast)
-        .into_iter()
-        .filter_map(|element| element.text)
-        .collect();
-    assert!(
-        forecast_texts
-            .iter()
-            .any(|text| text == "41,148 reviews, 0s studied"),
-        "forecast subtitle groups thousands, got {forecast_texts:?}"
-    );
 
     let activity = stats_element(&f.rt, "stats-card-activity");
     let activity_texts: Vec<String> = stats_descendants(&f.rt, &activity)
@@ -579,5 +489,545 @@ fn statistics_large_totals_are_grouped_in_subtitles() -> Result<(), String> {
         "activity subtitle groups thousands, got {activity_texts:?}"
     );
 
+    Ok(())
+}
+
+/// Gives the screen a year of history ending today, `reviews` a day.
+fn stats_history(rt: &mut Rt, reviews: usize) {
+    settle(rt);
+    rt.update(|state, _| {
+        for (index, day) in state.statistics.stats.days.iter_mut().enumerate() {
+            day.day = i64::try_from(index).unwrap_or(0);
+            day.reviews = reviews;
+            day.ratings = [1, 1, 6, 2];
+            day.millis = 4_000;
+        }
+    });
+}
+
+fn trend_bars(rt: &Rt) -> Vec<rune::ElementInfo> {
+    stats_elements(rt)
+        .into_iter()
+        .filter(|element| {
+            element.key.as_deref().is_some_and(|key| {
+                key.strip_prefix("stats-trend-bar-")
+                    .is_some_and(|suffix| suffix.parse::<usize>().is_ok())
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn statistics_trends_follow_the_range_picker() -> Result<(), String> {
+    let mut f = statistics_fixture_at(1, (1280.0, 1800.0))?;
+    stats_history(&mut f.rt, 5);
+    f.rt.frame(0.0);
+    assert_eq!(trend_bars(&f.rt).len(), 30, "a month is a bar a day");
+
+    click_key(&mut f.rt, "stats-range-quarter")?;
+    assert_eq!(f.rt.state.statistics.range, Range::Quarter);
+    assert_eq!(trend_bars(&f.rt).len(), 13, "a quarter is a bar a week");
+
+    click_key(&mut f.rt, "stats-range-year")?;
+    assert_eq!(f.rt.state.statistics.range, Range::Year);
+    assert!(
+        (12..=13).contains(&trend_bars(&f.rt).len()),
+        "a year is a bar a month"
+    );
+
+    click_key(&mut f.rt, "stats-range-month")?;
+    assert_eq!(f.rt.state.statistics.range, Range::Month);
+    assert_eq!(trend_bars(&f.rt).len(), 30);
+    Ok(())
+}
+
+#[test]
+fn statistics_trends_stop_at_the_collection_start() -> Result<(), String> {
+    let f = statistics_fixture_at(1, (1280.0, 1800.0))?;
+    assert_eq!(trend_bars(&f.rt).len(), 1, "one day of history, one bar");
+    let texts: Vec<String> =
+        stats_descendants(&f.rt, &stats_element(&f.rt, "stats-card-trends"))
+            .into_iter()
+            .filter_map(|element| element.text)
+            .collect();
+    assert!(
+        texts.iter().any(|text| text == "1 day, 0 reviews, 0/day"),
+        "the subtitle counts the days the collection exists, got {texts:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn statistics_trends_scale_bars_to_the_busiest_day() -> Result<(), String> {
+    let mut f = statistics_fixture_at(1, (1280.0, 1800.0))?;
+    stats_history(&mut f.rt, 10);
+    f.rt.update(|state, _| {
+        let days = &mut state.statistics.stats.days;
+        let last = days.len() - 1;
+        if let Some(day) = days.get_mut(last) {
+            day.reviews = 40;
+        }
+        if let Some(day) = days.get_mut(last - 1) {
+            day.reviews = 0;
+        }
+    });
+    f.rt.frame(0.0);
+    let bars = trend_bars(&f.rt);
+    let peak = bars.last().map(|bar| bar.rect[3]).unwrap_or_default();
+    let empty = bars
+        .get(bars.len().saturating_sub(2))
+        .map(|bar| bar.rect[3])
+        .unwrap_or_default();
+    assert_eq!(peak, 150.0, "the busiest day fills the plot");
+    assert_eq!(empty, 5.0, "a quiet day keeps a stub");
+    Ok(())
+}
+
+#[test]
+fn statistics_cards_keep_their_reading_order() -> Result<(), String> {
+    let f = statistics_fixture(1)?;
+    let order: Vec<f32> = [
+        "stats-card-activity",
+        "stats-card-trends",
+        "stats-card-retention",
+        "stats-card-answers",
+        "stats-card-intervals",
+        "stats-card-time",
+        "stats-card-forecast",
+        "stats-card-cards",
+    ]
+    .iter()
+    .map(|key| stats_element(&f.rt, key).rect[1])
+    .collect();
+    for pair in order.windows(2) {
+        let [above, below] = [pair[0], pair[1]];
+        assert!(above + STAT_TOLERANCE < below, "cards keep their order");
+    }
+    Ok(())
+}
+
+#[test]
+fn statistics_activity_counts_only_the_days_it_draws() -> Result<(), String> {
+    let mut f = statistics_fixture(1)?;
+    f.rt.update(|state, _| {
+        let days = &mut state.statistics.stats.days;
+        if let Some(day) = days.first_mut() {
+            day.reviews = 5_000;
+        }
+        if let Some(day) = days.last_mut() {
+            day.reviews = 2;
+        }
+    });
+    f.rt.frame(0.0);
+
+    let activity = stats_element(&f.rt, "stats-card-activity");
+    let texts: Vec<String> = stats_descendants(&f.rt, &activity)
+        .into_iter()
+        .filter_map(|element| element.text)
+        .collect();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "168 days, 2 reviews, max 2/day"),
+        "the heatmap counts its 24 weeks, not the whole year, got {texts:?}"
+    );
+    Ok(())
+}
+
+/// Gives every card a live year of history plus per-range totals it can tell
+/// apart: a month holds 100 answers, a quarter 200, a year 300.
+fn stats_seeded(rt: &mut Rt) {
+    rt.update(|state, _| {
+        let statistics = &mut state.statistics;
+        for (index, day) in statistics.stats.days.iter_mut().enumerate() {
+            day.day = i64::try_from(index).unwrap_or(0);
+            day.reviews = 3;
+            day.ratings = [0, 0, 2, 1];
+            day.millis = 12_000;
+        }
+        let stats = &mut statistics.stats;
+        stats.retention_week = Tally {
+            passed: 33,
+            total: 35,
+        };
+        stats.retention_month = Tally {
+            passed: 90,
+            total: 100,
+        };
+        stats.retention_all = Tally {
+            passed: 900,
+            total: 1_000,
+        };
+        for (index, (slice, range)) in
+            stats.slices.iter_mut().zip(Range::ALL).enumerate()
+        {
+            let step = u64::try_from(index.saturating_add(1)).unwrap_or(1);
+            let scale = usize::try_from(step).unwrap_or(1);
+            *slice = Slice {
+                reviews: 100_usize.saturating_mul(scale),
+                millis: 400_000_u64.saturating_mul(step),
+                ratings: [
+                    10_usize.saturating_mul(scale),
+                    10_usize.saturating_mul(scale),
+                    60_usize.saturating_mul(scale),
+                    20_usize.saturating_mul(scale),
+                ],
+                states: [
+                    StateAnswers {
+                        ratings: [1, 1, 6, 2],
+                        retention: Tally::default(),
+                    },
+                    StateAnswers {
+                        ratings: [3, 3, 18, 6],
+                        retention: Tally {
+                            passed: 25,
+                            total: 30,
+                        },
+                    },
+                    StateAnswers {
+                        ratings: [6, 6, 36, 12],
+                        retention: Tally {
+                            passed: 65,
+                            total: 70,
+                        },
+                    },
+                ],
+                intervals: [1, 2, 3, 4, 0, 0],
+                hours: hour_fixture(range),
+            };
+        }
+    });
+}
+
+/// A morning-heavy clock, distinct per range so tests can tell them apart.
+fn hour_fixture(range: Range) -> [usize; 24] {
+    let mut hours = [0_usize; 24];
+    let weight = match range {
+        Range::Month => 1,
+        Range::Quarter => 2,
+        Range::Year => 3,
+    };
+    for (hour, count) in hours.iter_mut().enumerate().skip(8).take(10) {
+        *count = hour.saturating_sub(7).saturating_mul(weight);
+    }
+    hours
+}
+
+/// Waits for the screen's background read, so a late snapshot cannot land on
+/// top of numbers a test wrote.
+fn settle(rt: &mut Rt) {
+    for _ in 0..40 {
+        if !rt.state.statistics.pending {
+            return;
+        }
+        rt.frame(0.05);
+    }
+    assert!(!rt.state.statistics.pending, "statistics read settles");
+}
+
+fn seeded_fixture(viewport: (f32, f32)) -> Result<Fixture, String> {
+    let mut f = statistics_fixture_at(1, viewport)?;
+    settle(&mut f.rt);
+    stats_seeded(&mut f.rt);
+    // Bars grow into place, so read their heights once the growth is done.
+    f.rt.frame(0.8);
+    Ok(f)
+}
+
+fn card_texts(rt: &Rt, key: &str) -> Vec<String> {
+    stats_descendants(rt, &stats_element(rt, key))
+        .into_iter()
+        .filter_map(|element| element.text)
+        .collect()
+}
+
+#[test]
+fn statistics_retention_names_its_windows_and_the_state_split()
+-> Result<(), String> {
+    let f = seeded_fixture((1280.0, 2000.0))?;
+    let texts = card_texts(&f.rt, "stats-card-retention");
+    for expected in ["Last 7 days", "Last 30 days", "All time"] {
+        assert!(
+            texts.iter().any(|text| text == expected),
+            "missing {expected}"
+        );
+    }
+    assert!(
+        texts.iter().any(|text| text == "94%"),
+        "the week reads 33 of 35"
+    );
+    assert!(texts.iter().any(|text| text == "90%"));
+    assert!(
+        texts.iter().any(|text| text == "Young cards, 1 month"),
+        "the state split says which window it covers"
+    );
+    assert!(texts.iter().any(|text| text == "Mature cards, 1 month"));
+    assert!(
+        texts.iter().any(|text| text == "30 reviews"),
+        "young cards count their own reviews, got {texts:?}"
+    );
+    for key in [
+        "stats-retention-week",
+        "stats-retention-month",
+        "stats-retention-all",
+        "stats-retention-young",
+        "stats-retention-mature",
+    ] {
+        let tile = stats_element(&f.rt, key);
+        assert_close(tile.radius, 14.0, &format!("{key} radius"));
+    }
+    Ok(())
+}
+
+#[test]
+fn statistics_answers_split_the_mix_by_card_state() -> Result<(), String> {
+    let f = seeded_fixture((1280.0, 2400.0))?;
+    let texts = card_texts(&f.rt, "stats-card-answers");
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "30 days, 100 answers, 90% correct")
+    );
+    for name in ["New", "Young", "Mature"] {
+        assert!(texts.iter().any(|text| text == name), "missing {name} row");
+    }
+    for index in 0..3 {
+        let row = stats_element(&f.rt, &format!("stats-answers-state-{index}"));
+        assert!(row.rect[2] > 0.0, "state row {index} is laid out");
+        let bar =
+            stats_element(&f.rt, &format!("stats-answers-state-{index}-bar"));
+        assert_close(bar.rect[3], 12.0, "state row bar height");
+    }
+    let widths: Vec<f32> = (0..4)
+        .filter_map(|index| {
+            f.rt.elements()
+                .into_iter()
+                .find(|element| {
+                    element.key.as_deref()
+                        == Some(
+                            format!("stats-answers-segment-{index}").as_str(),
+                        )
+                })
+                .map(|segment| segment.rect[2])
+        })
+        .collect();
+    assert_eq!(widths.len(), 4, "one segment a rating");
+    assert!(widths[2] > widths[3] && widths[3] > widths[0]);
+    Ok(())
+}
+
+#[test]
+fn statistics_intervals_draw_one_bar_a_bucket() -> Result<(), String> {
+    let f = seeded_fixture((1280.0, 2600.0))?;
+    for index in 0..6 {
+        let bar = stats_element(&f.rt, &format!("stats-interval-bar-{index}"));
+        assert!(bar.rect[3] > 0.0, "bucket {index} is drawn");
+    }
+    let texts = card_texts(&f.rt, "stats-card-intervals");
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "10 reviews, most cards last 1-6m"),
+        "the subtitle names the commonest bucket, got {texts:?}"
+    );
+    let peak = stats_element(&f.rt, "stats-interval-bar-3").rect[3];
+    let stub = stats_element(&f.rt, "stats-interval-bar-4").rect[3];
+    assert_close(peak, 150.0, "the busiest bucket fills the plot");
+    assert_close(stub, 5.0, "an empty bucket keeps a stub");
+    Ok(())
+}
+
+#[test]
+fn statistics_time_draws_the_day_and_the_totals() -> Result<(), String> {
+    let f = seeded_fixture((1280.0, 2800.0))?;
+    let mut drawn = 0;
+    for hour in 0..24 {
+        let bar = stats_element(&f.rt, &format!("stats-hour-bar-{hour}"));
+        if bar.rect[3] > 5.0 {
+            drawn += 1;
+        }
+    }
+    assert_eq!(drawn, 10, "the fixture studies from 08 to 17");
+    let texts = card_texts(&f.rt, "stats-card-time");
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "30 days, by the hour you reviewed")
+    );
+    assert!(
+        texts.iter().any(|text| text == "6m 40s"),
+        "the month's study time, got {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|text| text == "4s"),
+        "400s across 100 cards"
+    );
+    for key in ["stats-time-total", "stats-time-per-card", "stats-hour-axis"] {
+        stats_element(&f.rt, key);
+    }
+    Ok(())
+}
+
+/// Whether an element key names one of the forecast's bars.
+fn is_forecast_bar(key: Option<&str>) -> bool {
+    key.and_then(|name| name.strip_prefix("stats-forecast-bar-"))
+        .is_some_and(|suffix| suffix.parse::<usize>().is_ok())
+}
+
+#[test]
+fn statistics_forecast_switches_its_horizon() -> Result<(), String> {
+    let mut f = seeded_fixture((1280.0, 3000.0))?;
+    f.rt.update(|state, _| {
+        state.statistics.forecast = (1..=90).collect();
+    });
+    f.rt.frame(0.0);
+    let bars = |rt: &Rt| {
+        rt.elements()
+            .into_iter()
+            .filter(|element| !element.exiting)
+            .filter(|element| is_forecast_bar(element.key.as_deref()))
+            .count()
+    };
+    assert_eq!(bars(&f.rt), 7, "a week is a bar a day");
+    assert!(
+        card_texts(&f.rt, "stats-card-forecast")
+            .iter()
+            .any(|text| text == "next 7 days, 28 cards due")
+    );
+
+    click_key(&mut f.rt, "stats-horizon-30")?;
+    assert_eq!(f.rt.state.statistics.horizon, 30);
+    assert_eq!(bars(&f.rt), 30);
+    assert!(
+        card_texts(&f.rt, "stats-card-forecast")
+            .iter()
+            .any(|text| text == "next 30 days, 465 cards due")
+    );
+
+    click_key(&mut f.rt, "stats-horizon-90")?;
+    assert_eq!(f.rt.state.statistics.horizon, 90);
+    assert_eq!(bars(&f.rt), 13, "ninety days is thirteen weekly bars");
+    assert!(
+        card_texts(&f.rt, "stats-card-forecast")
+            .iter()
+            .any(|text| text == "next 90 days, 4,095 cards due"),
+        "the quarter keeps every card"
+    );
+    Ok(())
+}
+
+#[test]
+fn statistics_forecast_counts_stay_inside_the_plot() -> Result<(), String> {
+    let mut f = seeded_fixture((1280.0, 3000.0))?;
+    f.rt.update(|state, _| {
+        state.statistics.forecast = vec![2; 90];
+        if let Some(first) = state.statistics.forecast.first_mut() {
+            *first = 1_234;
+        }
+    });
+    // The count sits above its bar, so give the growth a frame to finish.
+    f.rt.frame(0.8);
+    let plot = stats_element(&f.rt, "stats-forecast-bars");
+    let count =
+        stats_descendants(&f.rt, &stats_element(&f.rt, "stats-card-forecast"))
+            .into_iter()
+            .find(|element| element.text.as_deref() == Some("1,234"))
+            .ok_or_else(|| String::from("the peak count is drawn"))?;
+    assert!(
+        count.rect[1] >= plot.rect[1] - STAT_TOLERANCE,
+        "the peak count starts at {} above the plot at {}",
+        count.rect[1],
+        plot.rect[1]
+    );
+    Ok(())
+}
+
+#[test]
+fn statistics_forecast_shortens_counts_on_a_phone() -> Result<(), String> {
+    let mut f = seeded_fixture((390.0, 3000.0))?;
+    f.rt.update(|state, _| {
+        state.statistics.forecast = vec![4_000; 90];
+    });
+    f.rt.frame(0.8);
+    let texts = card_texts(&f.rt, "stats-card-forecast");
+    assert!(
+        texts.iter().any(|text| text == "4.0k"),
+        "a narrow bar shortens its count, got {texts:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn statistics_range_drives_every_time_card() -> Result<(), String> {
+    let mut f = seeded_fixture((1280.0, 2400.0))?;
+    let answers = |rt: &Rt| card_texts(rt, "stats-card-answers");
+    assert!(
+        answers(&f.rt)
+            .iter()
+            .any(|text| text == "30 days, 100 answers, 90% correct")
+    );
+
+    click_key(&mut f.rt, "stats-range-year")?;
+    assert!(
+        answers(&f.rt)
+            .iter()
+            .any(|text| text == "365 days, 300 answers, 90% correct")
+    );
+    assert!(
+        card_texts(&f.rt, "stats-card-time")
+            .iter()
+            .any(|text| text == "20m 0s"),
+        "the year's study time"
+    );
+    assert_eq!(
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| element
+                .key
+                .as_deref()
+                .is_some_and(|key| { key.starts_with("stats-hour-bar-") }))
+            .count(),
+        24,
+        "a day of hours, whatever the range"
+    );
+    Ok(())
+}
+
+#[test]
+fn statistics_phone_stacks_the_new_cards() -> Result<(), String> {
+    let mut f = seeded_fixture((390.0, 844.0))?;
+    f.rt.settle_all();
+    f.rt.frame(0.0);
+    for key in [
+        "stats-card-trends",
+        "stats-card-retention",
+        "stats-card-answers",
+        "stats-card-intervals",
+        "stats-card-time",
+        "stats-card-forecast",
+    ] {
+        let card = stats_element(&f.rt, key);
+        assert_close(card.rect[0], 16.0, &format!("{key} x"));
+        assert_close(card.rect[2], 358.0, &format!("{key} width"));
+    }
+    let young = stats_element(&f.rt, "stats-retention-young");
+    let mature = stats_element(&f.rt, "stats-retention-mature");
+    assert!(
+        mature.rect[1] > young.rect[1],
+        "the state tiles take a row each, so their window fits"
+    );
+    assert_close(young.rect[0], mature.rect[0], "tiles share a left edge");
+    assert_close(young.rect[2], mature.rect[2], "tiles share a width");
+    let card = stats_element(&f.rt, "stats-card-retention");
+    let padding = young.rect[0] - card.rect[0];
+    assert!(
+        young.rect[0] + young.rect[2]
+            <= card.rect[0] + card.rect[2] - padding + STAT_TOLERANCE,
+        "the state tiles stay inside the card's padding"
+    );
+    assert!(
+        stats_element(&f.rt, "stats-hour-bar-23").rect[0] + 20.0 < 390.0,
+        "the hour histogram stays inside the card"
+    );
     Ok(())
 }

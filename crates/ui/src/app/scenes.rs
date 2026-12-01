@@ -8,11 +8,11 @@ use rune::TextEdit;
 
 use super::{Confirmation, PendingScene, State, ToastKind, View};
 use crate::{
-    add_card, browse,
+    ThemeChoice, add_card, browse,
     card_view::{self, Side},
     deck_options, decks, filtered_deck,
     review::Phase,
-    study_ahead, sync,
+    statistics, study_ahead, sync,
 };
 
 type Scene = (&'static str, fn(&mut State));
@@ -31,6 +31,7 @@ pub const SCENES: &[Scene] = &[
     ("add-typst", scene_add_typst),
     ("add-typst-error", scene_add_typst_error),
     ("statistics", scene_statistics),
+    ("statistics-year", scene_statistics_year),
     ("settings", scene_settings),
     ("help", scene_help),
     ("deck-options", scene_deck_options),
@@ -206,14 +207,20 @@ fn scene_add_occlusion(state: &mut State) {
     add_card::refresh(state);
     add_card::seed_occlusion_scene(state);
 }
-const fn scene_statistics(state: &mut State) {
+fn scene_statistics(state: &mut State) {
     state.view = View::Statistics;
-    state.pending_scene = Some(PendingScene::Statistics);
+    statistics::seed_scene(state);
+}
+
+fn scene_statistics_year(state: &mut State) {
+    scene_statistics(state);
+    state.statistics.range = statistics::Range::Year;
+    state.statistics.horizon = 90;
 }
 
 fn scene_settings(state: &mut State) {
     state.view = View::Settings;
-    state.options.theme = crate::ThemeChoice::System;
+    state.options.theme = ThemeChoice::System;
     state.options.reduce_motion = None;
     state.options.math_syntax = ranki_model::MathSyntax::Latex;
     let _ = state.store.set_rollover(0);
