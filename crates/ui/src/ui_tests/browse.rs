@@ -11,7 +11,7 @@ use crate::{
     browse::{self, QueryResult},
 };
 use ranki_model::{CardQueue, NewNote, StockModelKind};
-use rune::{Color, Key, Mods};
+use rune::{Color, Key, Mods, accesskit::Toggled};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -1922,10 +1922,16 @@ fn browse_rows_carry_no_checkbox_and_no_selection_bar() -> Result<(), String> {
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
     expand_browse_decks(&mut f.rt)?;
-    let id = f.rt.state.browse.hits[0].card_id;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
 
     assert!(
-        f.rt.find(&format!("browse-check-{id}")).is_none(),
+        f.rt.find(&format!("browse-check-{}", ids[0])).is_none(),
         "a card row shows no checkbox"
     );
     assert!(
@@ -1935,6 +1941,37 @@ fn browse_rows_carry_no_checkbox_and_no_selection_bar() -> Result<(), String> {
     assert!(f.rt.find("browse-select-all").is_none());
     assert!(f.rt.find("browse-selection-actions").is_none());
     assert!(f.rt.find("browse-selection-delete").is_none());
+
+    // Without a checkbox the row itself tells a reader whether it is picked.
+    let pressed = |f: &Fixture, id: ranki_model::Id| {
+        let key = format!("browse-row-{id}");
+        f.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .find(|(_, node)| node.author_id() == Some(key.as_str()))
+            .and_then(|(_, node)| node.toggled())
+    };
+    let picked =
+        f.rt.state
+            .browse
+            .selected
+            .ids()
+            .iter()
+            .filter(|id| ids.contains(id))
+            .count();
+    assert_eq!(picked, 1, "one card starts selected");
+    for id in &ids {
+        let expected = if f.rt.state.browse.selected.contains(*id) {
+            Toggled::True
+        } else {
+            Toggled::False
+        };
+        assert_eq!(
+            pressed(&f, *id),
+            Some(expected),
+            "row {id} reports its state"
+        );
+    }
     Ok(())
 }
 

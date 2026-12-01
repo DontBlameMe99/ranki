@@ -354,6 +354,7 @@ pub(super) fn card_row(
         .cursor(rune::Cursor::Pointer)
         .role("button")
         .label(label)
+        .checked(active)
         .on_press_tx(move |state: &mut AppState, tx| {
             select_card(state, id, tx);
         })
