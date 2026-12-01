@@ -1,5 +1,8 @@
 name: CodeQL
 
+# The ruleset on main requires a code scanning result for CodeQL before a pull
+# request can merge, so this has to run on pull requests as well as on the way
+# into main and on the weekly schedule.
 on:
   push:
     branches: [main]

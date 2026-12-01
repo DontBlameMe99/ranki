@@ -2,6 +2,12 @@ name: CI
 
 on:
   pull_request:
+    # A change that only touches prose cannot break the build, and the
+    # repository exempts documentation from the screenshot check for the same
+    # reason.
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
   push:
     branches: [main]
   workflow_dispatch:
@@ -13,9 +19,17 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+  # Debuginfo and incremental state make the cached build tree several times
+  # larger and slower to produce, and CI never debugs a build.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
 jobs:
-  ci:
-    name: CI
+  lint:
+    name: Format and clippy
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -27,23 +41,213 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - run: >-
-          nix build
-          .#checks.x86_64-linux.build
-          .#checks.x86_64-linux.clippy
-          .#checks.x86_64-linux.fmt
-          .#checks.x86_64-linux.nextest
-          --print-build-logs
+      - id: nix-store
+        uses: actions/cache@v4
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
 
-      - name: CLI-only check
-        run: |
-          nix develop --command cargo check -p ranki --no-default-features --features cli
-          nix develop --command cargo test -p ranki --no-default-features --features cli --bin ranki --test cli
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
 
-      - name: Android target check
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-lint-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-lint-${{ hashFiles('Cargo.lock', 'flake.lock') }}-
+            cargo-lint-
+
+      - run: |
+          nix develop .#ci --command bash -c '
+            set -euo pipefail
+            cargo fmt --all -- --check
+            cargo clippy --workspace --all-features --all-targets -- -D warnings
+          '
+
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
         run: |
-          nix develop --command bash -lc \
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
+
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - id: nix-store
+        uses: actions/cache@v4
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
+
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-test-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-test-${{ hashFiles('Cargo.lock', 'flake.lock') }}-
+            cargo-test-
+
+      - run: nix develop .#ci --command cargo nextest run --profile ci --workspace --all-targets --no-fail-fast
+
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
+        run: |
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
+
+  cli:
+    name: CLI only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - id: nix-store
+        uses: actions/cache@v4
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
+
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-cli-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-cli-${{ hashFiles('Cargo.lock', 'flake.lock') }}-
+            cargo-cli-
+
+      - run: |
+          nix develop .#ci --command bash -c '
+            set -euo pipefail
+            cargo check -p ranki --no-default-features --features cli
+            cargo test -p ranki --no-default-features --features cli --bin ranki --test cli
+          '
+
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
+        run: |
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
+
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - id: nix-store
+        uses: actions/cache@v4
+        with:
+          path: nix-store.zst
+          key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
+
+      - name: Import the development shell
+        if: steps.nix-store.outputs.cache-hit == 'true'
+        run: zstd -dc nix-store.zst | sudo nix-store --import || true
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-android-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-android-${{ hashFiles('Cargo.lock', 'flake.lock') }}-
+            cargo-android-
+
+      - name: Target check
+        run: |
+          nix develop .#ci --command bash -lc \
             'nix shell nixpkgs#cargo-ndk --command cargo ndk --target arm64-v8a --target x86_64 --platform 26 check --package ranki --no-default-features --lib'
 
-      - name: Android packaging checks
+      - name: Packaging checks
         run: bash android/scripts/test-build-apk.sh
+
+      - name: Export the development shell
+        if: steps.nix-store.outputs.cache-hit != 'true'
+        run: |
+          shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
+          nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
+
+  # The ruleset on main requires a check named exactly `CI`. The work moved
+  # into four jobs, so this one reports their outcome as a single check.
+  ci:
+    name: CI
+    if: always()
+    needs: [lint, test, cli, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+          CLI: ${{ needs.cli.result }}
+          ANDROID: ${{ needs.android.result }}
+        run: |
+          failed=0
+          for result in "$LINT" "$TEST" "$CLI" "$ANDROID"; do
+            if [ "$result" != "success" ]; then
+              echo "::error::a job reported $result"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+  flake:
+    name: Flake package
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - run: nix build .#checks.x86_64-linux.build --print-build-logs

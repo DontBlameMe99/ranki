@@ -96,6 +96,10 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # A pull request shares GitHub's concurrency pool with the rest of the
+      # checks, and letting every variant start at once starved the CI jobs
+      # behind it. Ten at a time stays well inside the pool.
+      max-parallel: 10
       matrix:
         sha: ${{ fromJSON(needs.plan.outputs.variants) }}
     steps:
@@ -157,13 +161,42 @@ jobs:
             echo "skip_gui=$skip_gui"
           } >> "$GITHUB_OUTPUT"
 
+      # Most of the matrix is ceiling commits that are already merged and never
+      # change, so their binaries are worth keeping: a cache hit skips the
+      # build entirely. The key covers everything the binary depends on, which
+      # is the variant's own source being built, the bench harness copied in
+      # from the head, the feature split and the lock file.
+      - name: Cache built benchmarks
+        uses: actions/cache@v4
+        with:
+          path: binaries
+          key: bench-bin-v1-${{ matrix.sha }}-${{ steps.variant.outputs.skip_gui }}-${{ steps.variant.outputs.legacy_api }}-${{ steps.variant.outputs.key }}-${{ hashFiles('crates/bench/**') }}
+
+      # The dependency artifacts do not depend on which commit is being built,
+      # only on the lock file and the feature set. Keying the cache on the
+      # commit gave every variant its own copy that no other variant could use,
+      # and those copies filled the repository's cache pool until it evicted
+      # the caches the rest of the checks depend on.
       - uses: actions/cache@v4
         with:
           path: target
-          key: cargo-bench-release-${{ runner.os }}-${{ matrix.sha }}-${{ steps.variant.outputs.skip_gui }}-${{ steps.variant.outputs.legacy_api }}-${{ steps.variant.outputs.key }}
+          key: cargo-bench-release-${{ runner.os }}-${{ steps.variant.outputs.skip_gui }}-${{ steps.variant.outputs.legacy_api }}-${{ steps.variant.outputs.key }}
           restore-keys: |
-            cargo-bench-release-${{ runner.os }}-${{ matrix.sha }}-${{ steps.variant.outputs.skip_gui }}-${{ steps.variant.outputs.legacy_api }}-${{ steps.variant.outputs.key }}-
             cargo-bench-release-${{ runner.os }}-${{ steps.variant.outputs.skip_gui }}-${{ steps.variant.outputs.legacy_api }}-
+
+      - name: Freshen the sources
+        env:
+          DIR: ${{ steps.variant.outputs.dir }}
+        run: |
+          # A restored build tree arrives with the mtimes it was cached with,
+          # and cargo decides whether an output is up to date by comparing it
+          # with the source mtimes. A tree saved by another variant could
+          # therefore be accepted as this variant's own and the measurement
+          # would describe the wrong commit. Touching the sources makes every
+          # workspace crate newer than anything the cache brought, while the
+          # dependencies still come from the vendored tree and are reused.
+          find "$GITHUB_WORKSPACE" "$(realpath "$DIR")" -path '*/target' -prune -o -type f -print0 |
+            xargs -0 -r touch
 
       - name: Build variant
         env:
@@ -175,15 +208,20 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
         run: |
           set -euo pipefail
-          features=()
-          if [ "$SKIP_GUI" = 1 ]; then
-            features=(--no-default-features)
-          fi
-          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
-          (cd "$DIR" && nix develop --command cargo build --release -p ranki -p ranki-bench "${features[@]}")
           mkdir -p "$RUNNER_TEMP/artifact/$SHA"
-          cp "$CARGO_TARGET_DIR/release/ranki" "$RUNNER_TEMP/artifact/$SHA/ranki"
-          cp "$CARGO_TARGET_DIR/release/ranki-bench" "$RUNNER_TEMP/artifact/$SHA/ranki-bench"
+          if [ -x binaries/ranki ] && [ -x binaries/ranki-bench ]; then
+            echo 'Reusing the built binaries for this variant.'
+          else
+            features=()
+            if [ "$SKIP_GUI" = 1 ]; then
+              features=(--no-default-features)
+            fi
+            export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+            (cd "$DIR" && nix develop --command cargo build --release -p ranki -p ranki-bench "${features[@]}")
+            mkdir -p binaries
+            cp "$CARGO_TARGET_DIR/release/ranki" "$CARGO_TARGET_DIR/release/ranki-bench" binaries/
+          fi
+          cp binaries/ranki binaries/ranki-bench "$RUNNER_TEMP/artifact/$SHA/"
           printf '{"sha":"%s","skip_gui":%s}\n' "$SHA" "$SKIP_GUI" \
             > "$RUNNER_TEMP/artifact/$SHA/meta.json"
 
@@ -200,6 +238,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
+      max-parallel: 6
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:

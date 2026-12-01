@@ -1,0 +1,6 @@
+# Tests that measure deadlines wake the runtime and compare clocks. One of them
+# failed once in CI while the same commit passed in the run before it, which
+# costs a whole pull request cycle. The CI profile retries a failed test before
+# giving up so a flake costs a few seconds instead.
+[profile.ci]
+retries = 2

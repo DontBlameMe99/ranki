@@ -70,9 +70,21 @@
         # `Cargo.toml.orig` files, which crane's per-crate vendoring cannot
         # repackage (it runs `cargo package` in each crate). One `cargo vendor`
         # pass over the lockfile copies the checkouts as they are.
+        #
+        # `cargo vendor` only reads the manifests, so the vendor tree is keyed
+        # on those alone. Handing it the whole source would give every commit a
+        # new dependency build.
+        manifestSrc = pkgs.lib.cleanSourceWith {
+          src = ./.;
+          filter = path: type: let
+            name = baseNameOf (toString path);
+          in
+            type == "directory" || name == "Cargo.toml" || name == "Cargo.lock";
+        };
+
         vendoredSources = pkgs.stdenvNoCC.mkDerivation {
           name = "ranki-cargo-vendor-sources";
-          inherit src;
+          src = manifestSrc;
           nativeBuildInputs = [rustToolchain pkgs.git pkgs.cacert];
           outputHashMode = "recursive";
           outputHashAlgo = "sha256";
@@ -96,6 +108,20 @@
           dontFixup = true;
         };
 
+        # The vendor tree and its config feed the dependency build, so they must
+        # not depend on the rest of the source. Files are addressed one by one
+        # for that, since `./Cargo.lock` alone would drag in the whole flake
+        # tree and rebuild every dependency on each edit.
+        cargoLock = builtins.path {
+          path = ./Cargo.lock;
+          name = "Cargo.lock";
+        };
+
+        vendorConfig = builtins.path {
+          path = ./nix/vendor-config.py;
+          name = "vendor-config.py";
+        };
+
         commonArgs = {
           inherit src;
           cargoVendorDir =
@@ -104,7 +130,7 @@
             } ''
               mkdir -p $out
               cp -r ${vendoredSources}/. $out/
-              python3 ${./nix/vendor-config.py} ${./Cargo.lock} "$out" > $out/config.toml
+              python3 ${vendorConfig} ${cargoLock} "$out" > $out/config.toml
             '';
 
           strictDeps = true;
@@ -119,12 +145,7 @@
           ];
         };
 
-        cargoArtifacts = craneLib.buildDepsOnly (
-          (builtins.removeAttrs commonArgs ["src"])
-          // {
-            dummySrc = src;
-          }
-        );
+        cargoArtifacts = craneLib.buildDepsOnly commonArgs;
 
         package = craneLib.buildPackage (
           commonArgs
@@ -276,6 +297,26 @@
 
           shellHook = ''
             ${hooks.shellHook}
+            export LD_LIBRARY_PATH="${guiLibs}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          '';
+        };
+
+        # The interactive shell carries editors, coverage, git hooks and the
+        # audit tools, which is 4.7 GiB of closure to fetch on a fresh runner
+        # before the first command runs. CI needs the toolchain and the native
+        # libraries, nothing else.
+        devShells.ci = craneLib.devShell {
+          inputsFrom = [package];
+
+          packages = [
+            rustToolchain
+            pkgs.pkg-config
+            pkgs.cargo-nextest
+          ];
+
+          RUST_BACKTRACE = "1";
+
+          shellHook = ''
             export LD_LIBRARY_PATH="${guiLibs}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           '';
         };
