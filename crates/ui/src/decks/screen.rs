@@ -66,11 +66,11 @@ impl State {
         if let Some(menu) = self.menu {
             let filtered =
                 state.store.filtered_deck(menu.id).ok().flatten().is_some();
-            let planned = state
-                .decks_ui
-                .exam
-                .iter()
-                .any(|status| status.plan.deck == menu.id);
+            let today = crate::exam::local_day(crate::exam::now_secs());
+            let planned = state.decks_ui.exam.iter().any(|status| {
+                status.plan.deck == menu.id
+                    && crate::exam::cram_allowed(&status.plan, today)
+            });
             let mut builder = kit::Menu::new(format!("decks-menu-{}", menu.id))
                 .label("Deck actions")
                 .open(true)

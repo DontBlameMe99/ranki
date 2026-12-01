@@ -332,9 +332,10 @@ pub fn chip_label(state: &AppState, path: &str) -> Option<String> {
 /// Everything in one deck due by the exam, gathered into a filtered deck.
 ///
 /// An ordinary filtered deck, not a tag or a saved search. The `deck:` term
-/// keeps the gather inside `name`, because a filtered deck's terms are
-/// collection wide. `prop:due` counts days from today, so `today` is a local
-/// day number.
+/// keeps the gather inside `name` and its subdecks, because a filtered deck's
+/// terms are collection wide. `prop:due` counts days from today, so `today`
+/// is a local day number. A deck name containing `*` still behaves as a
+/// wildcard: the search language has no escape for it.
 #[must_use]
 pub fn cram_definition(
     name: &str,
@@ -368,6 +369,17 @@ fn quoted(name: &str) -> String {
     out
 }
 
+/// Whether a plan still has cards worth cramming: before the exam, or on it.
+#[must_use]
+pub fn cram_allowed(plan: &ExamPlan, today: i64) -> bool {
+    matches!(
+        plan.phase(today),
+        ExamPhase::Learn { .. }
+            | ExamPhase::Consolidate { .. }
+            | ExamPhase::ExamDay
+    )
+}
+
 /// Builds the cram deck for a live plan, or refills the one already there.
 ///
 /// Answers in it are previews: `reschedule` is off, so the card's real
@@ -379,7 +391,7 @@ pub fn start_cram(state: &mut AppState, deck: Id) {
         .exam_plans()
         .unwrap_or_default()
         .into_iter()
-        .find(|plan| plan.deck == deck && plan.is_live(today))
+        .find(|plan| plan.deck == deck && cram_allowed(plan, today))
     else {
         return;
     };
@@ -503,6 +515,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
 #[cfg(test)]
 mod tests {
     use super::chip_label;
+    use super::cram_allowed;
     use super::cram_definition;
     use super::draft;
     use super::local_day;
@@ -733,5 +746,13 @@ mod tests {
             .filter(|item| item.name.ends_with("(exam)"))
             .count();
         assert_eq!(again, 1, "a second request refills the same deck");
+    }
+
+    #[test]
+    fn cramming_stops_once_the_exam_is_over() {
+        let today = local_day(now_secs());
+        assert!(cram_allowed(&plan(7, 24, 3), today), "before the exam");
+        assert!(cram_allowed(&plan(7, 0, 3), today), "on the exam day");
+        assert!(!cram_allowed(&plan(7, -3, 3), today), "after the exam");
     }
 }

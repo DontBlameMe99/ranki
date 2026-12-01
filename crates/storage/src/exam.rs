@@ -182,12 +182,14 @@ pub(crate) fn apply_plan_limits(
             continue;
         };
         let counts = stats.get(&deck.id).copied().unwrap_or_default();
-        let preset = presets
+        let preset_limit = presets
             .iter()
             .find(|preset| preset.id == deck.preset_id)
-            .cloned()
-            .unwrap_or_default();
-        let deck_state = exam_state(deck, preset.new_per_day, counts);
+            .map_or_else(
+                || DeckPreset::default().new_per_day,
+                |preset| preset.new_per_day,
+            );
+        let deck_state = exam_state(deck, preset_limit, counts);
         if let Some(applied) = plan_limit(today, &plan, deck_state) {
             deck.overrides.new_limit = Some(applied);
         }

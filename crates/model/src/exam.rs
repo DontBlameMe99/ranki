@@ -136,7 +136,7 @@ pub enum ExamPhase {
 }
 
 /// What a plan sees of a deck today.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExamDeckState {
     /// Cards in the deck subtree that were never introduced.
     pub unseen: u32,
