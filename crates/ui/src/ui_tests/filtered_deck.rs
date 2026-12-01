@@ -1,7 +1,7 @@
 //! The filtered deck dialog: its ordering listbox, its buttons and what
 //! `Create deck` sends to the store.
 
-use super::{Fixture, STEP, click_key, no_save, seed};
+use super::{Fixture, STEP, by_key, click_key, no_save, seed};
 use crate::filtered_deck;
 use ranki_model::{FilteredDeck, FilteredOrder};
 use rune::TextEdit;
@@ -50,6 +50,23 @@ fn the_ordering_row_lists_the_orders_and_takes_the_chosen_one()
     assert!(
         !f.rt.state.filtered_deck.order_open,
         "the listbox stayed open after a choice"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_ordering_listbox_opens_as_wide_as_its_field() -> Result<(), String> {
+    let mut f = dialog()?;
+    click_key(&mut f.rt, "filtered-deck-order-trigger")?;
+    f.rt.frame(STEP);
+
+    let field = by_key(&f.rt, "filtered-deck-order-trigger");
+    let listbox = by_key(&f.rt, "filtered-deck-order-content");
+    assert!(
+        listbox.rect[2] >= field.rect[2],
+        "the listbox is narrower than its field: {} < {}",
+        listbox.rect[2],
+        field.rect[2]
     );
     Ok(())
 }

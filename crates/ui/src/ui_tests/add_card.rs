@@ -852,6 +852,40 @@ fn settle(rt: &mut Rt) {
 }
 
 #[test]
+fn tag_suggestions_open_as_wide_as_the_tag_field() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let model =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: f.deck,
+            fields: vec![String::from("Q"), String::from("A")],
+            tags: vec![String::from("spanish")],
+        })
+        .map_err(|error| error.to_string())?;
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-tags-input")?;
+    text(&mut f.rt, "sp");
+
+    let field = by_key(&f.rt, "add-tags-input");
+    let popup = by_key(&f.rt, "add-tag-popup");
+    assert!(
+        popup.rect[2] >= field.rect[2],
+        "the suggestions are narrower than the tag field: {} < {}",
+        popup.rect[2],
+        field.rect[2]
+    );
+    Ok(())
+}
+
+#[test]
 fn tag_box_border_follows_the_tag_input_focus() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
