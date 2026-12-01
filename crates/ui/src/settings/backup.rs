@@ -1,6 +1,6 @@
 //! Export data: the automatic launch backup and its "Back up now" action.
 
-use ranki_format::backup::{BackupRun, backup, data_dir, latest_backup};
+use ranki_format::backup::{BackupRun, LATEST_BACKUP, backup, data_dir};
 use ranki_model::config::MAX_BACKUP_KEEP;
 use rune::{El, Tx};
 
@@ -12,7 +12,7 @@ use crate::{
 };
 
 use super::export;
-use super::widgets::{button, card, note, setting_row, stepper, switch};
+use super::widgets::{button, card, setting_row, stepper, switch};
 
 /// The export data card.
 pub(super) fn backup_card(
@@ -56,7 +56,7 @@ pub(super) fn backup_card(
             setting_row(
                 compact,
                 "Back up on launch",
-                Some("Copies the collection before anything changes it."),
+                Some("Automatically exports your collection."),
                 enabled_control,
                 colors,
             ),
@@ -87,11 +87,6 @@ pub(super) fn backup_card(
                 colors,
             ),
             export::export_row(state, compact, colors),
-            note(
-                "The newest copy is ranki_latest.colpkg in the data directory, beside the collection. Media is not included.",
-                colors,
-                0.0,
-            ),
         ],
     )
 }
@@ -117,17 +112,16 @@ pub fn set_keep(state: &mut AppState, keep: u32) {
 }
 
 /// Writes a backup now, whatever the launch setting says.
+///
+/// The toast names the copy rather than its full path: a toast does not wrap a
+/// long path, so the tail of it would be cut off.
 pub fn back_up_now(state: &mut AppState) {
-    let latest = latest_backup(data_dir(&state.options.paths.collection));
     match write_now(state) {
-        Ok(BackupRun::Skipped) => state.toast(
-            ToastKind::Success,
-            format!("Already up to date: {}", latest.display()),
-        ),
-        Ok(BackupRun::Written(_)) => state.toast(
-            ToastKind::Success,
-            format!("Backed up to {}", latest.display()),
-        ),
+        Ok(BackupRun::Skipped) => {
+            state.toast(ToastKind::Success, "Already up to date");
+        }
+        Ok(BackupRun::Written(_)) => state
+            .toast(ToastKind::Success, format!("Backed up to {LATEST_BACKUP}")),
         Err(error) => {
             state
                 .toast(ToastKind::Error, format!("Could not back up: {error}"));
@@ -248,7 +242,12 @@ mod tests {
         assert!(dir.path().join("ranki_latest.colpkg").is_file());
         let toast = state.toasts.last().expect("toast");
         assert_eq!(toast.kind, ToastKind::Success);
-        assert!(toast.text.starts_with("Backed up to "), "{}", toast.text);
+        assert_eq!(toast.text, "Backed up to ranki_latest.colpkg");
+
+        back_up_now(&mut state);
+
+        let toast = state.toasts.last().expect("toast");
+        assert_eq!(toast.text, "Already up to date");
     }
 
     #[test]
