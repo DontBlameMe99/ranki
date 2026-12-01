@@ -9,7 +9,7 @@ use rune::{
 use super::{
     actions::{open_card_menu, select_card, toggle_group},
     collapse::{COLLAPSE_MOTION, row_exit},
-    data::{BrowseGroup, BrowserRow},
+    data::{BrowseGroup, BrowserRow, LEECH_TAG},
     icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
     metrics::{
         BUTTON_RADIUS, BUTTON_SIZE, CARD_INDENT, CARD_MARKER_X,
@@ -327,6 +327,11 @@ pub(super) fn card_row(
     } else {
         colors.crust
     };
+    let label = if row_data.leech {
+        format!("Select card {question}, leech")
+    } else {
+        format!("Select card {question}")
+    };
     let menu_shades = components::Shades {
         border: theme::alpha(colors.text, 0.0),
         fill: Color::TRANSPARENT,
@@ -350,7 +355,7 @@ pub(super) fn card_row(
         .focus_ring(2.0, 2.0, colors.mauve)
         .cursor(rune::Cursor::Pointer)
         .role("button")
-        .label(format!("Select card {question}"))
+        .label(label)
         .on_press_tx(move |state: &mut AppState, tx| {
             select_card(state, id, tx);
         })
@@ -360,6 +365,13 @@ pub(super) fn card_row(
         .child(question_element(id, row_data, colors));
     if wide {
         line = line.child(el().w(columns.0));
+    }
+    if row_data.leech {
+        line = line.child(
+            components::keycap_tinted(colors.peach, LEECH_TAG)
+                .key(format!("browse-leech-{id}"))
+                .a11y_hidden(),
+        );
     }
     line = line
         .child(

@@ -15,6 +15,10 @@ pub struct BrowseHit {
 }
 
 /// One prepared result row, shared by the table and the detail panel.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "occlusion and leech are independent row marks"
+)]
 #[derive(Clone, Debug)]
 pub struct BrowserRow {
     pub note: Note,
@@ -27,6 +31,8 @@ pub struct BrowserRow {
     pub ordinal: u16,
     /// True when the row's note draws image-occlusion masks.
     pub occlusion: bool,
+    /// True when the note carries the tag review adds to a leech.
+    pub leech: bool,
 }
 
 /// One expandable deck in the browse table.
@@ -52,6 +58,9 @@ pub enum BrowseEntry {
 
 /// Rows beyond the visible range that stay loaded in each direction.
 pub(super) const ROW_OVERSCAN: usize = 16;
+
+/// The tag review adds to a note when one of its cards becomes a leech.
+pub(super) const LEECH_TAG: &str = "leech";
 
 /// Loads the requested cards and notes in one store call. Returns whether every
 /// requested row is available after the call.
@@ -268,6 +277,10 @@ pub(super) fn browser_row(
         .filter(|tag| !tag.trim().is_empty())
         .cloned()
         .collect();
+    let leech = note
+        .tags
+        .iter()
+        .any(|tag| tag.trim().eq_ignore_ascii_case(LEECH_TAG));
     Some(BrowserRow {
         note: note.clone(),
         deck,
@@ -278,6 +291,7 @@ pub(super) fn browser_row(
         model: model.name.clone(),
         ordinal: card.ordinal,
         occlusion: model.is_image_occlusion(),
+        leech,
     })
 }
 
@@ -454,6 +468,38 @@ mod tests {
         assert_eq!(row.tags, ["spanish", "later"]);
         assert_eq!(row.deck, "rbbk::spanish");
         assert_eq!(row.model, "Basic");
+    }
+
+    #[test]
+    fn browser_row_marks_leech_notes_from_their_tag() {
+        let model = NoteModel {
+            id: 10,
+            name: "Basic".into(),
+            ..NoteModel::default()
+        };
+        let decks = HashMap::<Id, &str>::new();
+        let models = HashMap::<Id, &NoteModel>::from([(10, &model)]);
+        let leeched = note(
+            10,
+            vec![String::from("Question?")],
+            vec![String::from("spanish"), String::from("Leech")],
+        );
+        let row =
+            browser_row(&card(9, 0), &leeched, &decks, &models).expect("row");
+        assert!(row.leech, "the leech tag marks the row");
+        assert_eq!(
+            row.tags,
+            ["spanish", "Leech"],
+            "the tag row still lists every tag"
+        );
+        let plain = note(
+            10,
+            vec![String::from("Question?")],
+            vec![String::from("leeching")],
+        );
+        let row =
+            browser_row(&card(9, 0), &plain, &decks, &models).expect("row");
+        assert!(!row.leech, "a longer tag is not the leech tag");
     }
 
     #[test]
