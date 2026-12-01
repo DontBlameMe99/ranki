@@ -47,6 +47,12 @@ pub(super) const MOBILE_MARKER_X: f32 = 22.0;
 pub(super) const MOBILE_CARD_MARKER_X: f32 = 38.0;
 pub(super) const MARKER_WIDTH: f32 = 2.0;
 
+pub(super) const CHECKBOX_SIZE: f32 = 20.0;
+pub(super) const CHECKBOX_RADIUS: f32 = 6.0;
+pub(super) const CHECKBOX_ICON_SIZE: f32 = 12.0;
+pub(super) const BAR_HEIGHT: f32 = 40.0;
+pub(super) const BAR_GAP: f32 = 12.0;
+
 pub(super) const BUTTON_SIZE: f32 = 44.0;
 pub(super) const BUTTON_RADIUS: f32 = 10.0;
 pub(super) const TILE_SIZE: f32 = 40.0;

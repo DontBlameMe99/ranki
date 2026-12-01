@@ -13,6 +13,7 @@ use crate::backend;
 
 const UNIX_DUE_THRESHOLD: i64 = 1_000_000_000;
 
+#[must_use]
 pub const fn restore_queue(card_type: CardType, due: i64) -> i64 {
     match card_type {
         CardType::New => 0,

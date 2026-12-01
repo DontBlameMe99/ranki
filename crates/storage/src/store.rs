@@ -9,7 +9,9 @@ use crate::Collection;
 use crate::TagsCache;
 use crate::anki;
 use crate::answers::bury_card;
+use crate::answers::bury_cards;
 use crate::answers::suspend_card;
+use crate::answers::unbury_cards;
 use crate::answers::write_card;
 use crate::col::Graves;
 use crate::col::col_mod;
@@ -666,6 +668,33 @@ impl Store for Collection {
         deck_id: Id,
     ) -> Result<(), StoreError> {
         self.write_note(note, Some(deck_id), None)
+    }
+
+    fn edit_note_tags(
+        &mut self,
+        note_ids: &[Id],
+        add: &[String],
+        remove: &[String],
+    ) -> Result<usize, StoreError> {
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let changed =
+            tags::edit_note_tags(&transaction, note_ids, add, remove)?;
+        transaction.commit().map_err(backend)?;
+        Ok(changed)
+    }
+
+    fn bury_cards(&mut self, ids: &[Id]) -> Result<usize, StoreError> {
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let buried = bury_cards(&transaction, ids)?;
+        transaction.commit().map_err(backend)?;
+        Ok(buried)
+    }
+
+    fn unbury_cards(&mut self, ids: &[Id]) -> Result<usize, StoreError> {
+        let transaction = self.conn.transaction().map_err(backend)?;
+        let restored = unbury_cards(&transaction, ids)?;
+        transaction.commit().map_err(backend)?;
+        Ok(restored)
     }
 
     fn remove_card(&mut self, id: Id) -> Result<(), StoreError> {

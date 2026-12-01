@@ -65,6 +65,7 @@ pub use options::{
     deck_from_json, deck_from_proto, deck_to_json, deck_to_proto,
     preset_from_json, preset_from_proto, preset_to_json, preset_to_proto,
 };
+pub use queue::restore_queue;
 pub use records::models_from_json;
 pub use records::models_from_tables_with_prefix;
 pub use records::models_to_json;
