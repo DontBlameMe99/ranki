@@ -30,8 +30,8 @@ use self::occlusion::Occlusion;
 pub use self::actions::handle;
 pub use self::open::{edit_note, end_session, refresh};
 pub use self::scenes::{
-    seed_cloze_scene, seed_occlusion_scene, seed_typst_error_scene,
-    seed_typst_scene,
+    seed_cloze_scene, seed_long_edit_scene, seed_occlusion_scene,
+    seed_typst_error_scene, seed_typst_scene,
 };
 
 /// State owned by the add/edit card form.
