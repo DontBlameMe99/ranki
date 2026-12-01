@@ -20,6 +20,15 @@ pub struct Toast {
     pub expires: f64,
 }
 
+/// A hovered card whose countdown, and the cards stacked above it, stay up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToastHold {
+    /// The card the pointer rests on.
+    pub seq: u64,
+    /// Frame clock value the countdowns were last slid forward to.
+    pub since: f64,
+}
+
 /// How long a toast stays on screen, in seconds.
 pub const TOAST_LIFETIME: f64 = 5.0;
 /// How many messages the stack keeps. Older ones leave first.

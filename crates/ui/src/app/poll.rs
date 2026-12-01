@@ -83,6 +83,7 @@ fn poll_collection_stamp(state: &mut State) -> bool {
 
 /// Retires expired toasts and schedules the next wake-up they need.
 fn poll_toast_expiry(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    state.hold_toasts_open(now);
     let before = state.toasts.len();
     state.toasts.retain(|toast| toast.expires > now);
     let changed = state.toasts.len() != before;

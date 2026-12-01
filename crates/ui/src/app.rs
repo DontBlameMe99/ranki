@@ -22,5 +22,6 @@ pub use scenes::SCENES;
 pub use shell::{setup, view};
 pub use state::{Launch, PendingScene, State, View};
 pub use toast::{
-    EXTERNAL_CHANGE_MESSAGE, MAX_TOASTS, TOAST_LIFETIME, Toast, ToastKind,
+    EXTERNAL_CHANGE_MESSAGE, MAX_TOASTS, TOAST_LIFETIME, Toast, ToastHold,
+    ToastKind,
 };

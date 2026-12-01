@@ -12,7 +12,9 @@ use ranki_sync::SyncOutcome;
 use rune::Tx;
 use rune_kit as kit;
 
-use super::{Confirmation, MAX_TOASTS, TOAST_LIFETIME, Toast, ToastKind};
+use super::{
+    Confirmation, MAX_TOASTS, TOAST_LIFETIME, Toast, ToastHold, ToastKind,
+};
 use crate::{
     Options, SettingsSaver, add_card, browse, card_view, components,
     deck_options, decks, nav, persist, review, settings, statistics, sync,
@@ -101,6 +103,8 @@ pub struct State {
     pub toast_seq: u64,
     /// Whether the bottom-right stack is expanded by a hover.
     pub toast_stack_expanded: bool,
+    /// The card a hover holds open, so it and the older cards above it stay.
+    pub toast_hold: Option<ToastHold>,
     pub help_open: bool,
     pub confirmation: Option<Confirmation>,
     pub import_running: bool,
@@ -175,6 +179,7 @@ impl State {
             toasts: Vec::new(),
             toast_seq: 0,
             toast_stack_expanded: false,
+            toast_hold: None,
             help_open: false,
             confirmation: None,
             import_running: false,
@@ -290,5 +295,52 @@ impl State {
         if self.toasts.is_empty() {
             self.toast_stack_expanded = false;
         }
+    }
+
+    /// Holds the countdown of the card `seq` and the older cards stacked above
+    /// it while the pointer rests on it.
+    pub fn hold_toast(&mut self, seq: u64, now: f64) {
+        self.hold_toasts_open(now);
+        self.toast_hold = Some(ToastHold { seq, since: now });
+    }
+
+    /// Releases what a hover held, when the pointer leaves the card `seq`,
+    /// after crediting the time it rested since the last poll.
+    pub fn release_toast(&mut self, seq: u64, now: f64) {
+        if self.toast_hold.is_some_and(|hold| hold.seq == seq) {
+            self.hold_toasts_open(now);
+            self.toast_hold = None;
+        }
+    }
+
+    /// Slides the held cards' deadline forward by the time the pointer rested
+    /// on them, so a hovered message waits instead of expiring.
+    pub fn hold_toasts_open(&mut self, now: f64) {
+        let Some(hold) = self.toast_hold else {
+            return;
+        };
+        let Some(index) =
+            self.toasts.iter().position(|toast| toast.seq == hold.seq)
+        else {
+            self.toast_hold = None;
+            return;
+        };
+        let held_for = (now - hold.since).max(0.0);
+        self.toast_hold = Some(ToastHold { since: now, ..hold });
+        for toast in self.toasts.iter_mut().take(index.saturating_add(1)) {
+            toast.expires += held_for;
+        }
+    }
+
+    /// How many of the stack's leading cards a hover holds open: the hovered
+    /// card and the older ones it sits in front of.
+    pub fn held_toasts(&self) -> usize {
+        let Some(hold) = self.toast_hold else {
+            return 0;
+        };
+        self.toasts
+            .iter()
+            .position(|toast| toast.seq == hold.seq)
+            .map_or(0, |index| index.saturating_add(1))
     }
 }
