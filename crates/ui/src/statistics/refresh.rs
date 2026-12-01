@@ -193,10 +193,6 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
         state.statistics.range = range;
         return;
     }
-    if let UiAction::SetStatsHorizon(horizon) = action {
-        state.statistics.horizon = horizon;
-        return;
-    }
     state.statistics.error = None;
     refresh(state, tx);
 }

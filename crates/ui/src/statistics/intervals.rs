@@ -7,7 +7,7 @@ use crate::{app::State as AppState, theme::Palette};
 use super::aggregate::{INTERVAL_LABELS, Slice};
 use super::chart::{
     LABEL_ROOM, PLOT_HEIGHT, axis_cell, axis_ends, axis_row, bar, bar_hue,
-    geometry, peak_label, plot,
+    geometry, plot,
 };
 use super::{CARD_PADDING_X, State, card, grouped};
 
@@ -41,17 +41,7 @@ impl State {
             Some(summary(slice, total)),
             None,
         )
-        .child(
-            col()
-                .w_full()
-                .gap(8.0)
-                .child(peak_label(
-                    format!("max {} reviews", grouped(peak)),
-                    colors,
-                ))
-                .child(bars)
-                .child(axis),
-        )
+        .child(col().w_full().gap(8.0).child(bars).child(axis))
     }
 }
 

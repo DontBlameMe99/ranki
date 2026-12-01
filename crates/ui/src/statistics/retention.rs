@@ -1,5 +1,5 @@
-//! Retention card: what share of the reviews you actually remembered, over the
-//! last week and month, and young against mature cards.
+//! Retention card: what share of the reviews you actually remembered over the
+//! chosen range, and young against mature cards.
 
 use rune::{Color, El, col, row, text};
 
@@ -8,35 +8,33 @@ use crate::{
     theme::{self, Palette},
 };
 
-use super::aggregate::{STATE_NAMES, Slice, Tally};
+use super::aggregate::{Slice, Tally};
 use super::{State, card, dot_label, grouped, strong};
 
-/// Width at which the retention tiles stop fitting side by side.
-const TILE_MIN_WIDTH: f32 = 130.0;
-/// Width the state tiles need, since each one names the window it covers.
-const STATE_TILE_MIN_WIDTH: f32 = 200.0;
+/// Width one retention tile needs, since each names the window it covers.
+const TILE_MIN_WIDTH: f32 = 200.0;
 
 impl State {
     pub(super) fn retention(&self, state: &AppState, slice: &Slice) -> El {
         let colors = state.colors();
         let windows = [
             (
-                "stats-retention-week",
-                "Last 7 days",
-                self.stats.retention_week,
+                "stats-retention-range",
+                self.range.label(),
+                slice.retention,
                 colors.blue,
             ),
             (
-                "stats-retention-month",
-                "Last 30 days",
-                self.stats.retention_month,
-                colors.teal,
+                "stats-retention-young",
+                "Young cards",
+                slice.states[1].retention,
+                colors.peach,
             ),
             (
-                "stats-retention-all",
-                "All time",
-                self.stats.retention_all,
-                colors.mauve,
+                "stats-retention-mature",
+                "Mature cards",
+                slice.states[2].retention,
+                colors.green,
             ),
         ];
         let tiles = row_of(
@@ -45,25 +43,6 @@ impl State {
             }),
             TILE_MIN_WIDTH,
         );
-        let learned = row_of(
-            [
-                (1, "stats-retention-young", colors.peach),
-                (2, "stats-retention-mature", colors.green),
-            ]
-            .into_iter()
-            .filter_map(|(index, key, hue)| {
-                let answers = slice.states.get(index)?;
-                let name = STATE_NAMES.get(index)?;
-                Some(tile(
-                    key,
-                    &format!("{name} cards, {}", self.range.label()),
-                    answers.retention,
-                    hue,
-                    colors,
-                ))
-            }),
-            STATE_TILE_MIN_WIDTH,
-        );
         card(
             colors,
             "stats-card-retention",
@@ -71,15 +50,7 @@ impl State {
             Some(String::from("The share of reviews you remembered")),
             None,
         )
-        .child(
-            col().w_full().gap(12.0).child(tiles).child(learned).child(
-                dot_label(
-                    colors.overlay,
-                    "Learning steps are not counted as reviews",
-                    colors.subtext,
-                ),
-            ),
-        )
+        .child(col().w_full().gap(12.0).child(tiles))
     }
 }
 

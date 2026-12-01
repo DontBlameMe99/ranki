@@ -35,7 +35,6 @@ pub enum UiAction {
     Retry,
     RetryStatistics,
     SetStatsRange(Range),
-    SetStatsHorizon(usize),
     Reload,
     Undo,
     StudyAgain,

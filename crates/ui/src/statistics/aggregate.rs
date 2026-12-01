@@ -23,10 +23,8 @@ pub(super) const INTERVAL_LABELS: [&str; INTERVALS] =
     ["1d", "2-7d", "8-30d", "1-6m", "6-12m", "1y+"];
 const INTERVAL_MAX: [i32; INTERVALS] = [1, 7, 30, 182, 365, i32::MAX];
 pub(super) const HOURS: usize = 24;
-/// Forecast horizons the card offers, in days.
-pub(super) const HORIZONS: [usize; 3] = [7, 30, 90];
-/// Days of dues the store is asked for, so every horizon can be drawn.
-pub(super) const FORECAST_DAYS: usize = 90;
+/// Days of dues the store is asked for, so every range can be drawn.
+pub(super) const FORECAST_DAYS: usize = HISTORY_DAYS;
 
 /// One day of the review heatmap, oldest first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -105,6 +103,8 @@ pub struct Slice {
     pub millis: u64,
     /// `Again`, `Hard`, `Good`, and `Easy` counts for every answer.
     pub ratings: [usize; 4],
+    /// Answers of cards that were out of learning, and how many stuck.
+    pub retention: Tally,
     /// Answers split by the state the card was in.
     pub states: [StateAnswers; STATES],
     /// Review cards by the interval they were given.
@@ -131,6 +131,9 @@ impl Slice {
         self.reviews = self.reviews.saturating_add(1);
         self.millis = self.millis.saturating_add(answer.millis);
         bump(&mut self.ratings, answer.rating);
+        if let Some(passed) = answer.retained {
+            self.retention.add(passed);
+        }
         if let Some(state) = self.states.get_mut(answer.state) {
             state.add(answer);
         }
@@ -175,10 +178,6 @@ pub struct Statistics {
     pub streak: usize,
     /// Per range window totals, in [`Range::ALL`] order.
     pub slices: [Slice; 3],
-    /// True retention over the last week, month, and all history.
-    pub retention_week: Tally,
-    pub retention_month: Tally,
-    pub retention_all: Tally,
 }
 
 impl Default for Statistics {
@@ -190,9 +189,6 @@ impl Default for Statistics {
             days: empty_days(),
             streak: 0,
             slices: [Slice::default(); 3],
-            retention_week: Tally::default(),
-            retention_month: Tally::default(),
-            retention_all: Tally::default(),
         }
     }
 }
@@ -218,25 +214,25 @@ impl Statistics {
     }
 }
 
-/// Window the trend charts cover, and how finely they split it.
+/// Window the time-scoped cards cover, and how finely they split it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Range {
     #[default]
     Month,
     Quarter,
-    Year,
+    All,
 }
 
 impl Range {
     /// Every window, shortest first.
-    pub const ALL: [Self; 3] = [Self::Month, Self::Quarter, Self::Year];
+    pub const ALL: [Self; 3] = [Self::Month, Self::Quarter, Self::All];
 
     /// Days the window covers.
     pub const fn days(self) -> usize {
         match self {
             Self::Month => 30,
             Self::Quarter => 91,
-            Self::Year => HISTORY_DAYS,
+            Self::All => HISTORY_DAYS,
         }
     }
 
@@ -245,16 +241,7 @@ impl Range {
         match self {
             Self::Month => "1 month",
             Self::Quarter => "3 months",
-            Self::Year => "1 year",
-        }
-    }
-
-    /// What one bar of this range counts.
-    pub const fn unit(self) -> &'static str {
-        match self {
-            Self::Month => "day",
-            Self::Quarter => "week",
-            Self::Year => "month",
+            Self::All => "All time",
         }
     }
 
@@ -263,16 +250,7 @@ impl Range {
         match self {
             Self::Month => "month",
             Self::Quarter => "quarter",
-            Self::Year => "year",
-        }
-    }
-
-    /// Axis label for one bar, short enough to sit under it.
-    #[must_use]
-    pub fn bucket_label(self, bucket: &TrendBucket, start: i64) -> String {
-        match self {
-            Self::Month | Self::Quarter => short_date(bucket.first_day, start),
-            Self::Year => month_name(bucket.first_day, start),
+            Self::All => "all",
         }
     }
 }
@@ -325,7 +303,7 @@ pub fn trend(days: &[DayReviews], range: Range, start: i64) -> Trend {
     trend.buckets = match range {
         Range::Month => window.iter().map(|day| daily_bucket(*day)).collect(),
         Range::Quarter => weekly_buckets(window),
-        Range::Year => monthly_buckets(window, start),
+        Range::All => monthly_buckets(window, start),
     };
     trend
 }
@@ -477,15 +455,6 @@ pub fn heatmap_start(first_day: i64, collection_start_secs: i64) -> i64 {
     first_day.saturating_sub(offset)
 }
 
-/// Weekday name for a heatmap day, using the Unix epoch as the anchor.
-#[must_use]
-pub fn weekday(day: i64, collection_start_secs: i64) -> &'static str {
-    WEEKDAYS
-        .get(weekday_index(day, collection_start_secs))
-        .copied()
-        .unwrap_or("Sun")
-}
-
 /// ISO calendar week for an Anki day.
 #[cfg(test)]
 #[must_use]
@@ -500,8 +469,8 @@ pub fn calendar_week(day: i64, collection_start_secs: i64) -> u32 {
         .map_or(1, |date| date.iso_week().week())
 }
 
-/// One bar of the forecast: the cards due over one day, or one week when the
-/// horizon is too long to read day by day.
+/// One bar of the forecast: the cards due over one day, one week, or one
+/// month, whichever keeps the plot readable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DueBar {
     pub first_day: i64,
@@ -520,7 +489,13 @@ impl DueBar {
 /// Days a forecast bar spans for a horizon.
 #[must_use]
 pub const fn forecast_step(horizon: usize) -> usize {
-    if horizon > 30 { DAYS } else { 1 }
+    if horizon > Range::Quarter.days() {
+        30
+    } else if horizon > Range::Month.days() {
+        DAYS
+    } else {
+        1
+    }
 }
 
 /// Buckets the due counts of `horizon` days into forecast bars.
@@ -664,15 +639,6 @@ fn tally(
     let schedulable =
         matches!(log.kind, RevLogKind::Review | RevLogKind::Relearn);
     let passed = log.ease > 1;
-    if schedulable {
-        summary.retention_all.add(passed);
-        if day > today.saturating_sub(days_i64(DAYS)) {
-            summary.retention_week.add(passed);
-        }
-        if day > today.saturating_sub(30) {
-            summary.retention_month.add(passed);
-        }
-    }
     let answer = Answer {
         millis,
         rating,
@@ -720,9 +686,9 @@ mod tests {
     use ranki_model::{Rating, RevLog, RevLogKind};
 
     use super::{
-        DayReviews, HEATMAP_DAYS, HISTORY_DAYS, Range, Statistics, Tally,
+        DAYS, DayReviews, HEATMAP_DAYS, HISTORY_DAYS, Range, Statistics, Tally,
         Trend, build_statistics, build_statistics_impl, calendar_week,
-        due_bars, empty_days, forecast_step, heatmap_start, trend, weekday,
+        due_bars, empty_days, forecast_step, heatmap_start, trend,
         weekday_index,
     };
 
@@ -777,7 +743,6 @@ mod tests {
         let oldest = 6 - i64::try_from(HEATMAP_DAYS - 1).unwrap();
         let start = heatmap_start(oldest, START);
         assert_eq!(weekday_index(start, START), 0);
-        assert_eq!(weekday(0, START), "Tue");
         assert!(start <= oldest);
     }
 
@@ -820,12 +785,12 @@ mod tests {
     }
 
     #[test]
-    fn a_year_of_trends_is_calendar_months() {
-        let year = trend(&history(1), Range::Year, START);
-        assert_eq!(year.days, HISTORY_DAYS);
-        assert_eq!(year.buckets.len(), 13, "a year of study spans 13 months");
+    fn all_time_trends_are_calendar_months() {
+        let all = trend(&history(1), Range::All, START);
+        assert_eq!(all.days, HISTORY_DAYS);
+        assert_eq!(all.buckets.len(), 13, "a year of study spans 13 months");
         assert_eq!(
-            year.buckets.iter().fold(0_usize, |sum, bucket| sum
+            all.buckets.iter().fold(0_usize, |sum, bucket| sum
                 .saturating_add(bucket.reviews)),
             HISTORY_DAYS
         );
@@ -864,8 +829,7 @@ mod tests {
             },
             "a relearning lapse still counts as a review"
         );
-        assert_eq!(summary.retention_all.percent(), Some(50));
-        assert_eq!(summary.retention_week.percent(), Some(50));
+        assert_eq!(slice.retention.percent(), Some(50));
     }
 
     #[test]
@@ -950,33 +914,34 @@ mod tests {
             2,
             "days 150 and 200"
         );
-        assert_eq!(summary.slice(Range::Year).reviews, 4);
-        assert_eq!(summary.retention_all.total, 4);
+        assert_eq!(summary.slice(Range::All).reviews, 4);
+        assert_eq!(summary.slice(Range::All).retention.total, 4);
     }
 
     #[test]
-    fn a_forecast_buckets_days_and_weeks() {
-        let due: Vec<usize> = (1..=90).collect();
-        let week = due_bars(&due, 0, 7);
-        assert_eq!(week.len(), 7);
-        assert_eq!(week.first().map(|bar| bar.due), Some(1));
-        assert_eq!(week.last().map(|bar| bar.last_day), Some(6));
-        let month = due_bars(&due, 0, 30);
+    fn a_forecast_buckets_days_weeks_and_months() {
+        let due: Vec<usize> = (1..=HISTORY_DAYS).collect();
+        let month = due_bars(&due, 0, Range::Month.days());
         assert_eq!(month.len(), 30);
-        let quarter = due_bars(&due, 0, 90);
-        assert_eq!(quarter.len(), 13, "90 days is thirteen weeks");
+        assert_eq!(month.first().map(|bar| bar.due), Some(1));
+        assert_eq!(month.last().map(|bar| bar.last_day), Some(29));
+        let quarter = due_bars(&due, 0, Range::Quarter.days());
+        assert_eq!(quarter.len(), 13, "91 days is thirteen weeks");
         assert_eq!(
             quarter
                 .iter()
                 .fold(0_usize, |sum, bar| sum.saturating_add(bar.due)),
-            due.iter().sum::<usize>(),
+            due.iter().take(Range::Quarter.days()).sum::<usize>(),
             "no card is dropped"
         );
-        assert_eq!(forecast_step(90), 7);
-        assert_eq!(forecast_step(30), 1);
+        let all = due_bars(&due, 0, Range::All.days());
+        assert_eq!(all.len(), 13, "a year is thirteen months of dues");
+        assert_eq!(forecast_step(Range::Month.days()), 1);
+        assert_eq!(forecast_step(Range::Quarter.days()), DAYS);
+        assert_eq!(forecast_step(Range::All.days()), 30);
 
         // A store that returns fewer days than the horizon still draws.
-        for bar in due_bars(&[], 0, 90) {
+        for bar in due_bars(&[], 0, Range::All.days()) {
             assert!(
                 bar.last_day >= bar.first_day,
                 "a short forecast never ends before it starts"
