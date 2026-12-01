@@ -1050,6 +1050,38 @@ fn the_math_toolbar_follows_the_syntax_setting() -> Result<(), String> {
 }
 
 #[test]
+fn the_empty_math_error_lands_where_it_sits() -> Result<(), String> {
+    let mut f = math_fixture(0, MathSyntax::Typst)?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    let rect = math_button_rect(&f.rt)?;
+    click_center(&mut f.rt, rect);
+
+    let prefix = format!("{}/", by_key(&f.rt, "add-field-0").path);
+    let error =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element.role == "text"
+                    && element.path.starts_with(&prefix)
+                    && element
+                        .text
+                        .as_deref()
+                        .is_some_and(|text| text.starts_with("empty math"))
+            })
+            .ok_or("no empty math error in the field")?;
+    let toolbar_bottom = rect[1] + rect[3];
+    assert!(
+        error.rect[1] > toolbar_bottom,
+        "the error starts at y {} instead of under the toolbar at {toolbar_bottom}",
+        error.rect[1]
+    );
+    Ok(())
+}
+
+#[test]
 fn latex_mode_keeps_dollar_delimiters_byte_for_byte() -> Result<(), String> {
     let mut f = math_fixture(0, MathSyntax::Latex)?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
