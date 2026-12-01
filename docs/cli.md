@@ -74,6 +74,28 @@ ranki check
 
 Deck ids come from `ranki decks`. Card ids come from `due` or `search`. `show` prints a note id for `note-edit`. `card-info` is an alias of `show`. `card-suspend` and `card-unsuspend` change its queue. `card-move` accepts a deck id or name. `card-delete` removes one card and deletes its note only when no other cards remain. `note-delete` removes a note and all of its cards. A note with no cards reports `note has no cards` because there is nothing to delete. `add-note` takes fields in the model's field order.
 
+## Search syntax
+
+`ranki search`, the browser query box, AnkiConnect's `findCards`, and MCP's `find_cards` share one parser:
+
+| Operand | Matches |
+| --- | --- |
+| `deck:NAME` | Cards in a deck and its children. `*` is a wildcard. |
+| `tag:TAG` | Cards whose notes carry the tag. |
+| `note:TYPE` | Cards of a note type. |
+| `is:new`, `is:learn`, `is:review`, `is:due`, `is:suspended`, `is:buried` | Card state. |
+| `prop:due<OP>N` | Days away from today. |
+| `prop:ivl<OP>N` | Interval in days. |
+| plain text | Note fields. Quotes group words and `*` is a wildcard. |
+
+`<OP>` is one of `=`, `!=`, `<`, `<=`, `>`, `>=`.
+
+`prop:due` counts days from today, so `0` is today, `1` is tomorrow, and `-1` is yesterday. It only reads cards in a queue, so new, suspended, and buried cards never match. Review and day-learning cards store a day number. Learning and preview cards store a timestamp, and Anki counts whole days from the next rollover, so a card due later today and a card due early tomorrow both report `0`.
+
+```bash
+ranki search 'deck:Languages prop:due<=7 prop:ivl>=21'
+```
+
 ## Filtered decks
 
 A filtered deck is a saved search that borrows cards from their home decks. Cards

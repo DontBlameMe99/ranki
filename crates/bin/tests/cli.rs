@@ -1270,12 +1270,33 @@ fn help_documents_flags_and_search_syntax() {
         "tag:",
         "note:",
         "is:",
+        "prop:due",
+        "prop:ivl",
         "quoted text",
         "*",
         "one card id per line",
     ] {
         assert!(search.contains(token), "missing {token}: {search}");
     }
+}
+
+#[test]
+fn search_prop_due_skips_new_cards() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let answered = add_basic_note(&app, "answered front", "back", &[]);
+    add_basic_note(&app, "fresh front", "back", &[]);
+    app.run(&["answer", &answered.to_string(), "3"]);
+
+    assert_eq!(
+        app.run(&["search", "prop:due>=-1"]).trim(),
+        answered.to_string()
+    );
+    assert_eq!(app.run(&["search", "prop:due<0"]).trim(), "");
+    assert_eq!(
+        app.run(&["search", "prop:ivl>=0"]).trim().lines().count(),
+        2
+    );
 }
 
 #[test]

@@ -6,7 +6,11 @@ use super::{
     counting_seed, near, no_save, press, row_count, runtime_at, seed,
     start_review, style, text, text_in,
 };
-use crate::{ThemeChoice, app::View, decks, theme};
+use crate::{
+    ThemeChoice,
+    app::{UiAction, View, dispatch},
+    decks, theme,
+};
 use ranki_model::{CardQueue, CardType};
 use rune::{ElementInfo, Key, Mods};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -483,6 +487,172 @@ fn a_studied_deck_row_is_not_marked() -> Result<(), String> {
             && contains(row.rect, element.rect)
     });
     assert!(!marked, "no accent line marks the studied row");
+    Ok(())
+}
+
+/// Moves the fixture's cards into future review days.
+fn schedule_ahead(f: &mut Fixture, days: &[i64]) -> Result<(), String> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())
+        .map(|elapsed| i64::try_from(elapsed.as_secs()).unwrap_or_default())?;
+    let ids = f.cards.clone();
+    let store = f.rt.state.store.as_mut();
+    let today = i64::from(
+        store
+            .timing(now)
+            .map_err(|error| error.to_string())?
+            .days_elapsed,
+    );
+    for (id, day) in ids.iter().zip(days) {
+        let mut card = store
+            .card(*id)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("no card {id}"))?;
+        card.card_type = CardType::Review;
+        card.queue = CardQueue::Review;
+        card.due = today.saturating_add(*day);
+        card.interval = 12;
+        store
+            .update_card(&card, now)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_deck_with_nothing_due_offers_study_ahead() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    schedule_ahead(&mut f, &[1, 1, 4])?;
+    decks::refresh(&mut f.rt.state);
+    f.rt.frame(STEP);
+
+    click_key(&mut f.rt, "deck-row-Seeded")?;
+
+    assert!(
+        f.rt.state.study_ahead.is_open(),
+        "a deck with nothing due opens the dialog"
+    );
+    assert_eq!(f.rt.state.view, View::Decks, "the deck screen stays");
+    assert!(
+        !f.rt.state.review.session_open,
+        "no session opens before the mulligan is confirmed"
+    );
+    let tomorrow = by_key(&f.rt, "study-ahead-day-1");
+    text_in(&f.rt, "2", &tomorrow);
+    text_in(&f.rt, "Tomorrow", &tomorrow);
+    let later = by_key(&f.rt, "study-ahead-day-4");
+    text_in(&f.rt, "1", &later);
+    text_in(&f.rt, "+4d", &later);
+    let zero = by_key(&f.rt, "study-ahead-day-2");
+    text_in(&f.rt, "0", &zero);
+    Ok(())
+}
+
+#[test]
+fn study_ahead_only_offers_cards_the_days_cover() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    schedule_ahead(&mut f, &[12, 40])?;
+    decks::refresh(&mut f.rt.state);
+    f.rt.frame(STEP);
+
+    click_key(&mut f.rt, "deck-row-Seeded")?;
+
+    assert!(
+        f.rt.state.study_ahead.is_open(),
+        "the dialog opens on the deck"
+    );
+    assert!(
+        f.rt.elements().into_iter().any(|element| {
+            !element.exiting
+                && element.role == "text"
+                && element.text.as_deref()
+                    == Some("Nothing matches in those days")
+        }),
+        "a week of nothing reads as nothing"
+    );
+    Ok(())
+}
+
+#[test]
+fn study_ahead_gathers_the_cards_and_opens_the_session() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    schedule_ahead(&mut f, &[1, 1, 4])?;
+    decks::refresh(&mut f.rt.state);
+    f.rt.frame(STEP);
+
+    click_key(&mut f.rt, "deck-row-Seeded")?;
+    click_key(&mut f.rt, "study-ahead-start")?;
+
+    assert!(
+        !f.rt.state.study_ahead.is_open(),
+        "confirming closes the dialog"
+    );
+    assert_eq!(f.rt.state.view, View::Review, "the session opens");
+    let ahead =
+        f.rt.state
+            .decks
+            .iter()
+            .find(|deck| deck.name == "Study ahead: Seeded")
+            .map(|deck| deck.id)
+            .ok_or("no study ahead deck")?;
+    assert_eq!(f.rt.state.selected, Some(ahead));
+    let gathered =
+        f.rt.state
+            .store
+            .find_cards("deck:\"Study ahead: Seeded\"")
+            .map_err(|error| error.to_string())?;
+    assert_eq!(gathered.len(), 3, "every matching card moved");
+    let home =
+        f.rt.state
+            .store
+            .find_cards("deck:Seeded")
+            .map_err(|error| error.to_string())?;
+    assert!(home.is_empty(), "the home deck lent them out");
+    assert!(f.rt.state.review.current.is_some(), "a card is on stage");
+    Ok(())
+}
+
+#[test]
+fn a_second_study_ahead_refills_the_deck_it_made() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    schedule_ahead(&mut f, &[1, 2, 3])?;
+    decks::refresh(&mut f.rt.state);
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "deck-row-Seeded")?;
+    click_key(&mut f.rt, "study-ahead-start")?;
+    let ahead =
+        f.rt.state
+            .decks
+            .iter()
+            .find(|deck| deck.name == "Study ahead: Seeded")
+            .map(|deck| deck.id)
+            .ok_or("no study ahead deck")?;
+    f.rt.state
+        .store
+        .empty_filtered_deck(ahead)
+        .map_err(|error| error.to_string())?;
+    f.rt.state.reload_collection();
+    decks::refresh(&mut f.rt.state);
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenDecks, tx));
+    f.rt.frame(STEP);
+
+    click_key(&mut f.rt, "deck-row-Seeded")?;
+    assert!(
+        f.rt.state.study_ahead.is_open(),
+        "the empty collection offers it again"
+    );
+    click_key(&mut f.rt, "study-ahead-start")?;
+
+    assert!(!f.rt.state.study_ahead.is_open(), "no name clash");
+    let named =
+        f.rt.state
+            .decks
+            .iter()
+            .filter(|deck| deck.name == "Study ahead: Seeded")
+            .count();
+    assert_eq!(named, 1, "the same deck is reused");
+    assert_eq!(f.rt.state.view, View::Review);
     Ok(())
 }
 

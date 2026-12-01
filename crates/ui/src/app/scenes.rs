@@ -4,7 +4,9 @@ use ranki_core::CardMemory;
 use ranki_model::{Deck, DeckStats};
 
 use super::{Confirmation, PendingScene, State, ToastKind, View};
-use crate::{add_card, browse, deck_options, decks, filtered_deck, sync};
+use crate::{
+    add_card, browse, deck_options, decks, filtered_deck, study_ahead, sync,
+};
 
 type Scene = (&'static str, fn(&mut State));
 
@@ -24,6 +26,7 @@ pub const SCENES: &[Scene] = &[
     ("help", scene_help),
     ("deck-options", scene_deck_options),
     ("filtered-deck", scene_filtered_deck),
+    ("study-ahead", scene_study_ahead),
     ("toast", scene_toast),
     ("confirm", scene_confirm),
 ];
@@ -181,6 +184,33 @@ fn scene_filtered_deck(state: &mut State) {
     state.filtered_deck.search = rune::TextEdit::new("tag:exam is:due");
     state.filtered_deck.reschedule = false;
     state.filtered_deck.second_search = rune::TextEdit::new("is:new");
+}
+
+fn scene_study_ahead(state: &mut State) {
+    state.view = View::Decks;
+    decks::refresh(state);
+    let deck = state
+        .decks
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| {
+            state
+                .decks_ui
+                .stats
+                .get(*index)
+                .is_some_and(|stats| stats.total_cards > 0)
+        })
+        .max_by_key(|(_, deck)| deck.name.matches("::").count())
+        .map(|(_, deck)| deck.id)
+        .or_else(|| state.decks.first().map(|deck| deck.id));
+    if let Some(deck_id) = deck {
+        study_ahead::seed_scene(
+            state,
+            deck_id,
+            vec![0, 4, 6, 3, 4, 0, 0, 0],
+            17,
+        );
+    }
 }
 
 fn scene_toast(state: &mut State) {

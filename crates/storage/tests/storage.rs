@@ -4581,6 +4581,90 @@ fn browse_is_due_uses_the_same_timing_as_find_cards() {
     assert_eq!(ids, [10, 11]);
 }
 
+/// The expected matches below come from running the same card shapes through
+/// Anki 26.09 and asking it for each query.
+#[test]
+fn prop_due_and_ivl_match_anki() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let store = Collection::open(&path).expect("open");
+    let timing = store.timing(now).expect("timing");
+    let today = i64::from(timing.days_elapsed);
+    let cutoff = timing.next_day_at;
+    let cards = [
+        (10, "R0", 2, 2, today - 3, 10, 0),
+        (11, "R1", 2, 2, today, 1, 0),
+        (12, "R2", 2, 2, today + 2, 4, 0),
+        (13, "R3", 2, 2, today + 7, 7, 0),
+        (14, "L0", 1, 1, cutoff - 60, 1, 0),
+        (15, "L1", 1, 1, cutoff + 60, 1, 0),
+        (16, "L2", 1, 1, cutoff - 86_460, 1, 0),
+        (17, "L3", 1, 1, cutoff + 86_460, 1, 0),
+        (18, "D0", 3, 3, today - 1, 3, 0),
+        (19, "P0", 2, 4, cutoff - 7_200, 5, 0),
+        (20, "N0", 0, 0, 5, 0, 0),
+        (21, "S0", 2, -1, today + 1, 6, 0),
+        (22, "O0", 2, 2, 999, 9, today + 3),
+    ];
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        for (id, _, card_type, queue, due, interval, original_due) in cards {
+            conn.execute(
+                "INSERT INTO notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data) \
+                 VALUES (?1, ?2, 1, 0, 0, '', 'front', 'front', 0, 0, '')",
+                rusqlite::params![id, format!("guid-{id}")],
+            )
+            .expect("note");
+            insert_queue_card(&conn, id, id, 1, card_type, queue, due);
+            conn.execute(
+                "UPDATE cards SET ivl = ?1, odue = ?2 WHERE id = ?3",
+                rusqlite::params![interval, original_due, id],
+            )
+            .expect("scheduling");
+        }
+    }
+    let store = Collection::open(&path).expect("reopen");
+    let labels: BTreeMap<i64, &str> =
+        cards.iter().map(|(id, label, ..)| (*id, *label)).collect();
+    let found = |query: &str| {
+        let mut names: Vec<&str> = store
+            .find_cards(query)
+            .unwrap_or_else(|error| panic!("{query}: {error}"))
+            .into_iter()
+            .map(|id| labels[&id])
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(found("prop:due<-1"), ["R0"]);
+    assert_eq!(found("prop:due<=-1"), ["D0", "L2", "R0"]);
+    assert_eq!(found("prop:due=0"), ["L0", "L1", "P0", "R1"]);
+    assert_eq!(found("prop:due=1"), ["L3"]);
+    assert_eq!(found("prop:due>=1"), ["L3", "O0", "R2", "R3"]);
+    assert_eq!(found("prop:due<=-3"), ["R0"]);
+    assert_eq!(
+        found("prop:due>-1"),
+        ["L0", "L1", "L3", "O0", "P0", "R1", "R2", "R3"]
+    );
+    assert_eq!(
+        found("prop:due!=0"),
+        ["D0", "L2", "L3", "O0", "R0", "R2", "R3"]
+    );
+    assert_eq!(found("prop:due=3"), ["O0"], "a filtered card uses odue");
+    assert_eq!(found("prop:due>=3"), ["O0", "R3"]);
+    assert_eq!(found("prop:ivl=1"), ["L0", "L1", "L2", "L3", "R1"]);
+    assert_eq!(found("prop:ivl>=5"), ["O0", "P0", "R0", "R3", "S0"]);
+    assert_eq!(
+        found("prop:ivl<4"),
+        ["D0", "L0", "L1", "L2", "L3", "N0", "R1"]
+    );
+    assert_eq!(
+        found("deck:Default prop:due<=0"),
+        ["D0", "L0", "L1", "L2", "P0", "R0", "R1"]
+    );
+    assert!(store.find_cards("prop:ease>2").is_err());
+}
+
 fn mark_card_as_review(path: &Path, card_id: i64, lapses: u32) {
     let conn = Connection::open(path).expect("write connection");
     conn.execute(
