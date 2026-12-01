@@ -111,6 +111,9 @@ fn decks_fixture() -> Result<Fixture, String> {
         decks::refresh(state);
     });
     f.rt.frame(0.05);
+    // The table now arrives with the first frame, so the review count's ink
+    // springs from the zero colour it was drawn in; let the spring land.
+    f.rt.frame(STEP);
     Ok(f)
 }
 
@@ -687,5 +690,20 @@ fn virtual_decks_search_and_expansion_still_find_rows() -> Result<(), String> {
     click_key(&mut f.rt, "decks-chevron-000 Parent")?;
     f.rt.frame(STEP);
     assert!(f.rt.find("deck-row-000 Parent::Child 09").is_some());
+    Ok(())
+}
+
+#[test]
+fn the_first_frame_shows_the_deck_rows() -> Result<(), String> {
+    let f = seed(1, no_save())?;
+
+    let row = by_key(&f.rt, "deck-row-Seeded");
+    assert_near(row.rect[3], 68.0, "first-frame row height");
+    let empty_panel = f.rt.elements().into_iter().any(|element| {
+        !element.exiting
+            && element.role == "text"
+            && element.text.as_deref() == Some("No decks match")
+    });
+    assert!(!empty_panel, "the first frame painted the empty deck panel");
     Ok(())
 }

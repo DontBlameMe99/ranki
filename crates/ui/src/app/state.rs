@@ -199,6 +199,9 @@ impl State {
         persist::restore(&mut state, &saved);
         state.options.ui_state = persist::capture(&state);
         state.last_saved = state.options.clone();
+        // The deck screen draws its counts on the first frame, so they are
+        // filled here instead of by the scroll container's layout callback.
+        decks::refresh(&mut state);
         state
     }
 

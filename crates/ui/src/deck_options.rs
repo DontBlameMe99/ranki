@@ -127,7 +127,6 @@ pub const fn close(state: &mut AppState) {
 
 #[cfg(test)]
 mod tests {
-    use crate::decks;
     use std::sync::{Arc, Mutex};
 
     use ranki_model::{NewNote, StockModelKind, Store};
@@ -151,14 +150,13 @@ mod tests {
             tags: Vec::new(),
         };
         store.add_note(&note).expect("note");
-        let mut state = State::launch(Launch {
+        let state = State::launch(Launch {
             store: Box::new(store),
             options: crate::Options::default(),
             save_settings: Arc::new(|_| Ok(())),
             sync_at_startup: false,
             startup_sync_result: Arc::new(Mutex::new(None)),
         });
-        decks::refresh(&mut state);
         (dir, state, deck.id)
     }
 
