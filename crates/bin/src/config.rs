@@ -69,6 +69,16 @@ pub fn apply_scheduler_settings(settings: &mut Settings, config: &Config) {
 }
 
 #[cfg(feature = "desktop")]
+/// Copies the backup settings into the config saved to `config.toml`.
+#[must_use]
+pub fn apply_backup_settings(config: &mut Config, settings: &Settings) -> bool {
+    let backup = settings.backup.clone();
+    let changed = config.backup != backup;
+    config.backup = backup;
+    changed
+}
+
+#[cfg(feature = "desktop")]
 /// Reads the GUI's layout state from `ui-state.json` in the cache directory.
 pub fn load_ui_state() -> UiState {
     cache_dir().map_or_else(UiState::default, |dir| read_ui_state(&dir))
@@ -288,6 +298,8 @@ mod tests {
     use super::UiState;
     use ranki_model::{MathSyntax, ThemeChoice};
 
+    #[cfg(feature = "desktop")]
+    use super::apply_backup_settings;
     #[cfg(feature = "desktop")]
     use super::apply_study_settings;
     #[cfg(feature = "desktop")]
@@ -536,6 +548,19 @@ mod tests {
         assert!(apply_study_settings(&mut config, &settings));
         assert_eq!(config.study, settings.study);
         assert!(!apply_study_settings(&mut config, &settings));
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn backup_settings_are_written_into_config() {
+        let mut config = Config::default();
+        let mut settings = Settings::default();
+        settings.backup.enabled = false;
+        settings.backup.keep = 4;
+
+        assert!(apply_backup_settings(&mut config, &settings));
+        assert_eq!(config.backup, settings.backup);
+        assert!(!apply_backup_settings(&mut config, &settings));
     }
     #[test]
     fn cli_flags_win_over_configured_auto_sync() {

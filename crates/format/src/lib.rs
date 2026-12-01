@@ -4,6 +4,8 @@
 //! changes are applied through SQLite so existing notes, cards and metadata
 //! survive an import.
 
+pub mod backup;
+
 mod error;
 mod media;
 mod media_db;

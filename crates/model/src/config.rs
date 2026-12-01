@@ -3,6 +3,7 @@
 //! One module per `config.toml` section. [`Config`] is the root table, and
 //! [`parse`] reads it while falling back field by field.
 
+mod backup;
 mod scheduler;
 mod settings;
 mod study;
@@ -13,6 +14,9 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+pub use backup::BackupConfig;
+pub use backup::DEFAULT_BACKUP_KEEP;
+pub use backup::MAX_BACKUP_KEEP;
 pub use scheduler::SchedulerConfig;
 pub use settings::DataPaths;
 pub use settings::Settings;
@@ -38,6 +42,7 @@ pub struct Config {
     pub scheduler: SchedulerConfig,
     pub sync: SyncConfig,
     pub study: StudyConfig,
+    pub backup: BackupConfig,
 }
 
 const UI_KEYS: &[&str] = &[
@@ -59,6 +64,8 @@ const SCHEDULER_KEYS: &[&str] = &[
 
 const STUDY_KEYS: &[&str] = &["leech_enabled", "again", "hard", "good", "easy"];
 
+const BACKUP_KEYS: &[&str] = &["enabled", "keep"];
+
 /// Parses a config file, warning and falling back field by field.
 #[must_use]
 pub fn parse(input: &str) -> Config {
@@ -78,6 +85,7 @@ pub fn parse(input: &str) -> Config {
         scheduler: section(root, "scheduler", SCHEDULER_KEYS),
         sync: sync::section(root),
         study: section(root, "study", STUDY_KEYS),
+        backup: section(root, "backup", BACKUP_KEYS),
     }
 }
 

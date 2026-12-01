@@ -42,6 +42,10 @@ self: {
       "good"
       "easy"
     ];
+    backup = [
+      "enabled"
+      "keep"
+    ];
   };
 
   # config.toml is snake_case, so a camelCase or misspelled key stops the build
@@ -83,6 +87,7 @@ self: {
     sync = section "sync";
     syncAuto = sync.auto_sync or null;
     syncKey = sync.key_file or null;
+    backup = section "backup";
   in
     validOrNull (value: builtins.elem value ["dark" "light" "system"]) (
       ui.theme or null
@@ -104,7 +109,12 @@ self: {
     )
     && validOrNull builtins.isBool syncAuto
     && validOrNull (value: builtins.isString value || builtins.isPath value) syncKey
-    && ((settings.sync or null) == null || builtins.isAttrs settings.sync);
+    && ((settings.sync or null) == null || builtins.isAttrs settings.sync)
+    && validOrNull builtins.isBool (backup.enabled or null)
+    && validOrNull (value: builtins.isInt value && value >= 0 && value <= 99) (
+      backup.keep or null
+    )
+    && ((settings.backup or null) == null || builtins.isAttrs settings.backup);
 
   # tomlFormat writes integers as integers; the Rust config reads font_size as an f32.
   normalizeFont = settings: let
@@ -153,11 +163,13 @@ in {
         scheduler.desired_retention = 0.9;
         sync.auto_sync = true;
         sync.key_file = "/run/agenix/anki/sync-key";
+        backup.enabled = true;
+        backup.keep = 10;
       };
       description = ''
         Freeform TOML attribute set written to ~/.config/ranki/config.toml.
         Sections and keys are the ones Ranki reads from that file, in snake_case:
-        ui, scheduler, sync, and study. An unknown key fails the build.
+        ui, scheduler, sync, study, and backup. An unknown key fails the build.
         `ui.math_syntax` is "latex" or "typst" and sets how math is written in
         note fields.
       '';

@@ -10,6 +10,7 @@ use crate::{
 };
 
 use super::State;
+use super::backup::backup_card;
 use super::sections::{
     answer_keys_card, appearance_card, easy_days_card, study_card,
 };
@@ -30,6 +31,7 @@ impl State {
         let study = study_card(state, colors, compact);
         let answer_keys = answer_keys_card(state, colors, compact);
         let easy_days = easy_days_card(state, colors, compact);
+        let backup = backup_card(state, colors, compact);
 
         kit::ScrollBar::scroll_bar_styled(
             col()
@@ -58,6 +60,7 @@ impl State {
                         .child(study)
                         .child(answer_keys)
                         .child(easy_days)
+                        .child(backup)
                         .child(sync::view(state, cx)),
                 ),
             kit::ScrollBarStyle::from_kit(&kit),
@@ -246,7 +249,8 @@ mod tests {
             ("settings-study", 449.0, 486.0),
             ("settings-answer-keys", 959.0, 206.0),
             ("settings-easy-days", 1189.0, 281.0),
-            ("settings-sync", 1494.0, 232.0),
+            ("settings-backup", 1494.0, 357.0),
+            ("settings-sync", 1875.0, 232.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
@@ -302,6 +306,7 @@ mod tests {
             "study-action",
             "study-threshold",
             "study-rollover",
+            "backup-keep",
         ] {
             let control = by_key(&rt, key);
             near(control.rect[3], 52.0, key);
@@ -322,7 +327,7 @@ mod tests {
             );
         }
 
-        for key in ["study-leech", "sync-auto"] {
+        for key in ["study-leech", "backup-enabled", "sync-auto"] {
             let toggle = by_key(&rt, key);
             near(toggle.rect[2], 52.0, key);
             near(toggle.rect[3], 32.0, key);

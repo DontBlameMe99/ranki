@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde::Serialize;
 
+use super::BackupConfig;
 use super::Config;
 use super::MathSyntax;
 use super::ThemeChoice;
@@ -70,6 +71,7 @@ pub struct Settings {
     pub reviews_since: u32,
     pub sync: SyncSettings,
     pub study: StudyConfig,
+    pub backup: BackupConfig,
     pub ui_state: UiState,
 }
 
@@ -93,6 +95,7 @@ impl Default for Settings {
             reviews_since: 0,
             sync: SyncSettings::default(),
             study: StudyConfig::default(),
+            backup: BackupConfig::default(),
             ui_state: UiState::default(),
         }
     }
@@ -126,6 +129,7 @@ impl Settings {
                 backoff_ms: config.sync.backoff_ms,
             },
             study: config.study.clone(),
+            backup: config.backup.clone(),
             ui_state: UiState::default(),
         }
     }
@@ -210,5 +214,14 @@ mod tests {
         config.study.easy = String::from("d");
         let settings = Settings::resolve(&config, DataPaths::default());
         assert_eq!(settings.study, config.study);
+    }
+
+    #[test]
+    fn resolution_copies_backup_settings() {
+        let mut config = Config::default();
+        config.backup.enabled = false;
+        config.backup.keep = 3;
+        let settings = Settings::resolve(&config, DataPaths::default());
+        assert_eq!(settings.backup, config.backup);
     }
 }

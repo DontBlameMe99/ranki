@@ -2,6 +2,7 @@
 
 //! Command line entry point for Ranki.
 
+mod backup;
 mod cli;
 mod commands;
 mod config;

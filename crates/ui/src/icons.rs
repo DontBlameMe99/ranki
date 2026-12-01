@@ -14,6 +14,12 @@ pub static UPLOAD: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m-5 5 5-5 5 5"/><path d="M4 16v3h16v-3"/></g>"#,
 };
 
+pub static ARCHIVE: Icon = Icon {
+    name: "icon-archive",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="M10 13h4"/></g>"#,
+};
+
 pub static GRID: Icon = Icon {
     name: "icon-grid",
     view: 24.0,
