@@ -17,7 +17,7 @@ use super::{
     actions::{open_create, study, toggle_deck},
     screen::toolbar_button,
     style::{contains_lowercase, deck_hue},
-    tree::{DeckRow, build_rows, due_total},
+    tree::{DeckRow, build_rows},
 };
 
 const ROW_HEIGHT_ESTIMATE: f32 = 60.0;
@@ -370,43 +370,12 @@ fn row_actions(
     columns: Columns,
 ) -> El {
     let colors = style.colors;
-    let has_due = due_total(deck_row.stats) > 0;
     let mut actions = row()
         .w(columns.action)
         .items_center()
         .justify_end()
         .gap(theme::SPACE_INLINE);
     if let Some(id) = deck_row.id {
-        if has_due {
-            actions = actions.child(
-                components::interaction(
-                    components::tone_shades(ButtonTone::Primary, style),
-                    row()
-                        .key(format!("decks-study-{}", deck_row.path))
-                        .h(44.0)
-                        .items_center()
-                        .justify_center()
-                        .px(19.0)
-                        .radius(12.0)
-                        .fill(colors.mauve)
-                        .font(theme::text_style(14.0, 600.0))
-                        .color(colors.crust)
-                        .cursor(rune::Cursor::Pointer)
-                        .child(
-                            text("Study")
-                                .font(theme::text_style(14.0, 600.0))
-                                .color(colors.crust),
-                        ),
-                )
-                .border(1.0, colors.mauve)
-                .focus_ring(2.0, 2.0, colors.mauve)
-                .on_press_tx(
-                    move |state: &mut AppState, tx: &mut Tx| {
-                        study(state, Some(id), tx)
-                    },
-                ),
-            );
-        }
         let is_open = menu.is_some_and(|menu| menu.id == id);
         let key = format!("decks-menu-{id}-trigger");
         let shades = components::Shades {
@@ -474,7 +443,7 @@ impl Columns {
                 learning: 88.0,
                 review: theme::COUNT_COLUMN_WIDTH,
                 compact: false,
-                action: theme::ACTION_COLUMN_WIDTH + 48.0,
+                action: theme::ACTION_COLUMN_WIDTH,
             }
         }
     }
