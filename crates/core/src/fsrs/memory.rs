@@ -95,7 +95,10 @@ pub(super) fn next_states(
 }
 
 /// The memory state one rating produces, out of a model pass.
-fn state_for([again, hard, good, easy]: [ItemState; 4], rating: Rating) -> MemoryState {
+const fn state_for(
+    [again, hard, good, easy]: [ItemState; 4],
+    rating: Rating,
+) -> MemoryState {
     match rating {
         Rating::Again => again.memory,
         Rating::Hard => hard.memory,
@@ -105,7 +108,10 @@ fn state_for([again, hard, good, easy]: [ItemState; 4], rating: Rating) -> Memor
 }
 
 /// Memory of a new card answered with `rating` on its first review.
-pub(super) fn initial_memory(params: &FsrsParams, rating: Rating) -> MemoryState {
+pub(super) fn initial_memory(
+    params: &FsrsParams,
+    rating: Rating,
+) -> MemoryState {
     state_for(
         next_states(params, None, DEFAULT_DESIRED_RETENTION, 0),
         rating,
@@ -113,6 +119,10 @@ pub(super) fn initial_memory(params: &FsrsParams, rating: Rating) -> MemoryState
 }
 
 /// Memory after a review `days` after the last one.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the update takes the model, the current state, the days and the rating"
+)]
 pub(super) fn update_memory(
     params: &FsrsParams,
     current: MemoryState,

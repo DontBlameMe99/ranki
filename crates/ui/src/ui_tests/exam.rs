@@ -1,7 +1,8 @@
 //! Exam date: the deck row chip and the dialog at phone width.
 
 use super::{
-    by_key, click_key, contains, create_collection, no_save, runtime_at,
+    by_key, click_key, click_label, contains, create_collection, no_save,
+    runtime_at,
 };
 use crate::app::Launch;
 use crate::app::State;
@@ -116,4 +117,37 @@ fn the_calendar_steps_months_and_picks_a_day() {
     click_key(&mut rt, &key).expect("a day cell");
     assert_eq!(rt.state.exam.date, day);
     assert!(rt.state.exam.preview.as_ref().is_some_and(Result::is_ok));
+}
+
+#[test]
+fn the_deck_menu_crams_by_the_exam_date() {
+    let (_dir, mut state, deck) = phone_state();
+    state
+        .store
+        .write_exam_plan(&plan(deck, 24, 3))
+        .expect("write");
+    state.reload_collection();
+    decks::refresh(&mut state);
+    let mut rt = runtime_at(state, (1280.0, 800.0));
+
+    click_key(&mut rt, &format!("decks-menu-{deck}-trigger")).expect("menu");
+    click_label(&mut rt, "Study by exam date").expect("cram item");
+
+    let cram = rt
+        .state
+        .decks
+        .iter()
+        .find(|item| item.name == "Seeded (exam)")
+        .expect("the cram deck exists");
+    let definition = rt
+        .state
+        .store
+        .filtered_deck(cram.id)
+        .expect("read")
+        .expect("a filtered deck");
+    assert!(!definition.reschedule);
+    assert_eq!(
+        definition.terms.first().map(|term| term.search.as_str()),
+        Some("prop:due<=24")
+    );
 }

@@ -66,6 +66,11 @@ impl State {
         if let Some(menu) = self.menu {
             let filtered =
                 state.store.filtered_deck(menu.id).ok().flatten().is_some();
+            let planned = state
+                .decks_ui
+                .exam
+                .iter()
+                .any(|status| status.plan.deck == menu.id);
             let mut builder = kit::Menu::new(format!("decks-menu-{}", menu.id))
                 .label("Deck actions")
                 .open(true)
@@ -110,6 +115,16 @@ impl State {
                             crate::exam::open(s, menu.id);
                         },
                     ));
+                if planned {
+                    builder = builder.item(
+                        kit::MenuItem::new("Study by exam date").on_select_tx(
+                            move |s: &mut AppState, _tx: &mut Tx| {
+                                s.decks_ui.menu = None;
+                                crate::exam::start_cram(s, menu.id);
+                            },
+                        ),
+                    );
+                }
             }
             builder = builder
                 .separator()

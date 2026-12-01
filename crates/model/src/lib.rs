@@ -7,8 +7,8 @@ mod card;
 pub mod cloze;
 pub mod config;
 mod deck;
-mod filtered;
 pub mod exam;
+mod filtered;
 mod id;
 pub mod image_occlusion;
 pub mod media;
@@ -40,14 +40,14 @@ pub use deck::DeckSteps;
 pub use deck::DeckTotals;
 pub use deck::LoadBalance;
 pub use deck::LoadBalanceDay;
-pub use filtered::FilteredDeck;
-pub use filtered::FilteredOrder;
-pub use filtered::FilteredSearchTerm;
 pub use exam::{
     AFTERMATH_DAYS, AFTERMATH_NEW_LIMIT, EXAM_PLANS_KEY, ExamDeckState,
     ExamPhase, ExamPlan, ExamPlanRejection, ExamStatus, MAX_NEW_PER_DAY,
     Projection, ProjectionRow, Shortfall,
 };
+pub use filtered::FilteredDeck;
+pub use filtered::FilteredOrder;
+pub use filtered::FilteredSearchTerm;
 pub use id::next_id;
 pub use image_occlusion::parse_image_occlusion_field;
 pub use note::CardTemplate;

@@ -15,6 +15,9 @@ use chrono::Datelike as _;
 use ranki_model::ExamPhase;
 use ranki_model::ExamPlan;
 use ranki_model::ExamStatus;
+use ranki_model::FilteredDeck;
+use ranki_model::FilteredOrder;
+use ranki_model::FilteredSearchTerm;
 use ranki_model::Id;
 use rune::Cx;
 use rune::El;
@@ -33,6 +36,10 @@ const BUFFER_CHOICES: [u8; 5] = [0, 1, 3, 7, 14];
 
 /// Days a new plan starts with.
 const DEFAULT_DAYS: i64 = 30;
+
+/// A term limit high enough to take everything due; Anki's own field stops at
+/// 99999.
+const CRAM_LIMIT: u32 = 99_999;
 
 /// Open dialog state. Closed while `deck` is `None`.
 ///
@@ -322,37 +329,81 @@ pub fn chip_label(state: &AppState, path: &str) -> Option<String> {
     })
 }
 
-/// What a filtered deck needs to study everything due by an exam day.
-#[expect(
-    dead_code,
-    reason = "the cram deck waits on the filtered deck API and prop: search"
-)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "a filtered deck stores these two flags independently"
-)]
-pub struct CramRequest {
-    pub search: String,
-    pub reschedule: bool,
-    pub preview_delays: bool,
+/// Everything due by the exam, gathered into a filtered deck.
+///
+/// An ordinary filtered deck, not a tag or a saved search. `prop:due` counts
+/// days from today, so `today` is a local day number.
+#[must_use]
+pub fn cram_definition(plan: &ExamPlan, today: i64) -> FilteredDeck {
+    FilteredDeck {
+        reschedule: false,
+        terms: vec![FilteredSearchTerm {
+            search: format!("prop:due<={}", plan.date.saturating_sub(today)),
+            limit: CRAM_LIMIT,
+            order: FilteredOrder::Due,
+        }],
+        ..FilteredDeck::default()
+    }
 }
 
-/// The cram deck a plan asks for: everything due by the exam.
+/// Builds the cram deck for a saved plan, or refills the one already there.
 ///
-/// This is an ordinary filtered deck, not a tag or a saved search. `today` is
-/// a local day number, because `prop:due` counts days from today. The filtered
-/// deck API is not on this branch yet, so nothing creates it here.
-#[expect(
-    dead_code,
-    reason = "the cram deck waits on the filtered deck API and prop: search"
-)]
-#[must_use]
-pub fn cram_request(plan: &ExamPlan, today: i64) -> CramRequest {
-    CramRequest {
-        search: format!("prop:due<={}", plan.date.saturating_sub(today)),
-        reschedule: false,
-        preview_delays: true,
+/// Answers in it are previews: `reschedule` is off, so the card's real
+/// scheduling is untouched and the plan keeps its pace.
+pub fn start_cram(state: &mut AppState, deck: Id) {
+    let today = local_day(now_secs());
+    let Some(plan) = state
+        .store
+        .exam_plans()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|plan| plan.deck == deck)
+    else {
+        return;
+    };
+    let definition = cram_definition(&plan, today);
+    let name = cram_name(state, deck);
+    let existing = state
+        .decks
+        .iter()
+        .find(|item| item.name == name)
+        .filter(|item| {
+            state.store.filtered_deck(item.id).ok().flatten().is_some()
+        })
+        .map(|item| item.id);
+    let result = match existing {
+        Some(id) => state.store.update_filtered_deck(id, &definition, true),
+        None => state
+            .store
+            .create_filtered_deck(&name, &definition, true)
+            .map(|(_id, count)| count),
+    };
+    match result {
+        Ok(count) => {
+            state.reload_collection();
+            decks::refresh(state);
+            state.toast(
+                ToastKind::Success,
+                format!("{count} cards due by the exam date"),
+            );
+        }
+        Err(error) => state.toast(
+            ToastKind::Error,
+            format!("Could not build the cram deck: {error}"),
+        ),
     }
+}
+
+/// The cram deck's name: the deck's own name plus a suffix, so a second
+/// request refills this deck instead of adding another one.
+fn cram_name(state: &AppState, deck: Id) -> String {
+    let full = state
+        .decks
+        .iter()
+        .find(|item| item.id == deck)
+        .map_or_else(|| String::from("Deck"), |item| item.name.clone());
+    let leaf = full.rsplit("::").next().unwrap_or(&full);
+    format!("{leaf} (exam)")
 }
 
 /// The dialog, mounted above the shell, or `None` while closed.
@@ -434,10 +485,12 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
 #[cfg(test)]
 mod tests {
     use super::chip_label;
+    use super::cram_definition;
     use super::draft;
     use super::local_day;
     use super::now_secs;
     use super::save;
+    use super::start_cram;
     use crate::app::Launch;
     use crate::app::State;
     use crate::decks;
@@ -607,5 +660,52 @@ mod tests {
             chip_label(&state, "Midterms").as_deref(),
             Some("2d - no new cards")
         );
+    }
+
+    #[test]
+    fn the_cram_deck_searches_due_cards_and_previews_them() {
+        let plan = plan(7, 24, 3);
+        let definition = cram_definition(&plan, local_day(now_secs()));
+        assert!(!definition.reschedule, "answers must not reschedule");
+        let term = definition.terms.first().expect("one term");
+        assert_eq!(term.search, "prop:due<=24");
+        assert_eq!(term.limit, 99_999);
+        assert!(term.order.is_supported());
+        assert_eq!(definition.preview_good_secs, 0, "Good sends cards home");
+    }
+
+    #[test]
+    fn cramming_creates_one_deck_and_refills_it() {
+        let (_dir, mut state, deck) = seeded();
+        state
+            .store
+            .write_exam_plan(&plan(deck, 24, 3))
+            .expect("write");
+        decks::refresh(&mut state);
+        start_cram(&mut state, deck);
+        let cram: Vec<_> = state
+            .decks
+            .iter()
+            .filter(|item| item.name.ends_with("(exam)"))
+            .collect();
+        assert_eq!(cram.len(), 1, "one cram deck");
+        let created = cram.first().map(|item| item.id).expect("id");
+        let definition = state
+            .store
+            .filtered_deck(created)
+            .expect("read")
+            .expect("a filtered deck");
+        assert_eq!(
+            definition.terms.first().map(|term| term.search.as_str()),
+            Some("prop:due<=24")
+        );
+
+        start_cram(&mut state, deck);
+        let again = state
+            .decks
+            .iter()
+            .filter(|item| item.name.ends_with("(exam)"))
+            .count();
+        assert_eq!(again, 1, "a second request refills the same deck");
     }
 }
