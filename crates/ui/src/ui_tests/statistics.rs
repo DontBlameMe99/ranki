@@ -537,7 +537,10 @@ fn statistics_trends_follow_the_range_picker() -> Result<(), String> {
 
 #[test]
 fn statistics_trends_stop_at_the_collection_start() -> Result<(), String> {
-    let f = statistics_fixture_at(1, (1280.0, 1800.0))?;
+    let mut f = statistics_fixture_at(1, (1280.0, 1800.0))?;
+    // The read that fills the trend can still be in flight after one frame.
+    settle(&mut f.rt);
+    f.rt.frame(0.0);
     assert_eq!(trend_bars(&f.rt).len(), 1, "one day of history, one bar");
     let texts: Vec<String> =
         stats_descendants(&f.rt, &stats_element(&f.rt, "stats-card-trends"))

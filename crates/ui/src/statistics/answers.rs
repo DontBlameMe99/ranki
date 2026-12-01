@@ -99,7 +99,7 @@ fn mix_bar(
                 .h(height)
                 .fill(theme::rating_fill(code, state.theme()))
                 .label(format!(
-                    "{}, {}%, {} answers",
+                    "{}, {}, {} answers",
                     RATINGS.get(index).copied().unwrap_or("Rating"),
                     share(count, total),
                     grouped(count)
