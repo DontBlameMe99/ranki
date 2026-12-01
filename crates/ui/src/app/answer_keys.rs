@@ -198,20 +198,32 @@ pub(super) fn answer_key_matches(sequence: &str, event: &KeyEvent) -> bool {
     let Some((wanted, key)) = split_sequence(sequence) else {
         return false;
     };
-    if event.mods.shift != wanted.shift || event.mods.alt != wanted.alt {
-        return false;
-    }
     // `cmd` is the platform's primary modifier: ⌘ on macOS, Ctrl elsewhere.
     if (wanted.cmd || wanted.ctrl) != event.mods.cmd {
         return false;
     }
     if key.chars().count() == 1 {
         let wanted_char = key.chars().next().map(|ch| ch.to_ascii_lowercase());
+        // A symbol carries the modifiers that typed it: Shift+2 types "@" on a
+        // US layout, AltGr+Q on a German one. So a symbol the sequence names
+        // without Shift or Alt matches whatever produced that character, while
+        // letters, digits and the primary modifier stay exact.
+        let symbol = wanted_char.is_some_and(|ch| !ch.is_ascii_alphanumeric());
+        let bare = !wanted.shift && !wanted.alt;
+        if !(symbol && bare)
+            && (event.mods.shift != wanted.shift
+                || event.mods.alt != wanted.alt)
+        {
+            return false;
+        }
         return match &event.key {
             Key::Text(text) => single_char(text) == wanted_char,
             Key::Command(ch) => Some(*ch) == wanted_char,
             _ => false,
         };
+    }
+    if event.mods.shift != wanted.shift || event.mods.alt != wanted.alt {
+        return false;
     }
     let named = key.to_ascii_lowercase();
     if let Some(index) = function_key_number(&named) {
@@ -260,7 +272,16 @@ pub(super) fn single_char(text: &str) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_single_key;
+    use rune::{Key, KeyEvent, Mods};
+
+    use super::{answer_key_matches, is_single_key};
+
+    fn key(text: &str, mods: Mods) -> KeyEvent {
+        KeyEvent {
+            key: Key::Text(text.to_owned()),
+            mods,
+        }
+    }
 
     #[test]
     fn function_keys_are_single_key_sequences() {
@@ -269,5 +290,59 @@ mod tests {
         assert!(!is_single_key("fabc"));
         assert!(!is_single_key("f256"));
         assert!(!is_single_key("function"));
+    }
+
+    #[test]
+    fn a_symbol_matches_however_it_was_typed() {
+        let shift = Mods {
+            shift: true,
+            ..Mods::default()
+        };
+        // Shift+2 types "@" on a US layout, and AltGr+Q types it on a German one.
+        assert!(answer_key_matches("@", &key("@", shift)));
+        assert!(answer_key_matches("@", &key("@", Mods::default())));
+        assert!(answer_key_matches(
+            "@",
+            &key(
+                "@",
+                Mods {
+                    alt: true,
+                    ..Mods::default()
+                }
+            )
+        ));
+        assert!(!answer_key_matches("@", &key("2", shift)));
+    }
+
+    #[test]
+    fn letters_and_modified_sequences_keep_their_modifiers() {
+        let shift = Mods {
+            shift: true,
+            ..Mods::default()
+        };
+        // `cmd` is the primary modifier a real Ctrl press reports off macOS.
+        let ctrl = Mods {
+            cmd: true,
+            ..Mods::default()
+        };
+        assert!(answer_key_matches("a", &key("a", Mods::default())));
+        assert!(!answer_key_matches("a", &key("a", shift)));
+        assert!(answer_key_matches("shift+y", &key("y", shift)));
+        assert!(!answer_key_matches("shift+y", &key("y", Mods::default())));
+        // The primary modifier still guards the plain digit ratings.
+        assert!(answer_key_matches("3", &key("3", Mods::default())));
+        assert!(!answer_key_matches("3", &key("3", ctrl)));
+        // A digit is not a symbol: Alt+3 still types "3" on X11, and grading
+        // there would be a surprise.
+        assert!(!answer_key_matches(
+            "3",
+            &key(
+                "3",
+                Mods {
+                    alt: true,
+                    ..Mods::default()
+                }
+            )
+        ));
     }
 }

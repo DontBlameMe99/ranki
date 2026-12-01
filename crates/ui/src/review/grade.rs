@@ -1,9 +1,9 @@
-//! Revealing the answer, grading a card, and undoing the last grade.
+//! Revealing the answer, grading, suspending, burying, and undoing.
 
-use ranki_model::{CardQueue, Rating};
+use ranki_model::{Card, CardQueue, Id, Rating};
 use rune::Tx;
 
-use crate::app::{State as AppState, ToastKind, View};
+use crate::app::{SetAside, State as AppState, ToastKind, View};
 
 use super::{
     DEBOUNCE_SECS, Phase, UndoEntry,
@@ -49,10 +49,6 @@ pub fn toggle_reveal(state: &mut AppState, tx: &mut Tx) {
     state.review.last_tick = Some(state.clock);
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one grade writes one review and advances the queue"
-)]
 pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     if state.view != View::Review {
         return;
@@ -122,7 +118,7 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     state.review.progress_from = before;
     state.review.studied += state.review.focused_elapsed;
     let requeued = queue::waits_in_session(decision.card.queue);
-    state.review.last_grade = Some(UndoEntry {
+    state.review.last_grade = Some(UndoEntry::Grade {
         card,
         revlog_id: log_id,
         rating,
@@ -132,6 +128,56 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
         state.review.seen.remove(&decision.card.id);
         requeue_learning(state, decision.card);
     }
+    advance_stage(state, tx);
+}
+
+/// Takes the staged card out of today's queues, leaving it undoable.
+pub fn set_aside(state: &mut AppState, action: SetAside, tx: &mut Tx) {
+    if state.view != View::Review {
+        return;
+    }
+    let Some(current) = state.review.current.clone() else {
+        return;
+    };
+    if state
+        .review
+        .last_grade_at
+        .is_some_and(|last| state.clock - last < DEBOUNCE_SECS)
+    {
+        return;
+    }
+    let card = state
+        .store
+        .card(current.id)
+        .ok()
+        .flatten()
+        .unwrap_or(current);
+    let before = progress_fraction(state);
+    let written = match action {
+        SetAside::Suspend => state.store.suspend_card(&card),
+        SetAside::Bury => state.store.bury_card(&card),
+    };
+    if let Err(error) = written {
+        state.toast(
+            ToastKind::Error,
+            format!("Could not {} card: {error}", action.verb()),
+        );
+        return;
+    }
+    let id = card.id;
+    state.review.animation_seq = state.review.animation_seq.wrapping_add(1);
+    record_write(state);
+    state.review.progress_from = before;
+    state.review.last_grade = Some(UndoEntry::SetAside {
+        card,
+        spent: state.review.focused_elapsed,
+    });
+    state.review.seen.remove(&id);
+    advance_stage(state, tx);
+}
+
+/// Clears the stage, moves to the next card, and ends an empty session.
+fn advance_stage(state: &mut AppState, tx: &mut Tx) {
     state.review.focused_elapsed = 0.0;
     state.review.current = None;
     clear_stage(state);
@@ -145,23 +191,43 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     }
 }
 
-/// Reverses the last grade and restores the card that was on the stage.
-#[expect(
-    clippy::excessive_nesting,
-    reason = "undo restores the previous stage, queue, and store session in one step"
-)]
-pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
+/// Reverses the last grade or the last suspend or bury.
+pub fn undo(state: &mut AppState, tx: &mut Tx) {
     if state.view != View::Review {
         return;
     }
-    let Some(entry) = state.review.last_grade.clone() else {
-        return;
-    };
+    match state.review.last_grade.clone() {
+        Some(UndoEntry::Grade {
+            card,
+            revlog_id,
+            rating,
+            spent,
+        }) => undo_answer(state, tx, &card, revlog_id, rating, spent),
+        Some(UndoEntry::SetAside { card, spent }) => {
+            undo_set_aside(state, tx, &card, spent);
+        }
+        None => {}
+    }
+}
+
+/// Deletes one review log and puts its card back on the stage.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "undo needs the graded card, its log, its rating, and its time"
+)]
+fn undo_answer(
+    state: &mut AppState,
+    tx: &mut Tx,
+    card: &Card,
+    revlog_id: Id,
+    rating: Rating,
+    spent: f64,
+) {
     let was_summary = session_complete(state);
     if was_summary && !reopen_store_session(state) {
         return;
     }
-    match state.store.undo_review(&entry.card, entry.revlog_id) {
+    match state.store.undo_review(card, revlog_id) {
         Ok(false) => {
             if was_summary {
                 end_store_session(state);
@@ -171,49 +237,13 @@ pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
         }
         Ok(true) => {
             record_write(state);
-            let before = progress_fraction(state);
-            state.review.last_grade = None;
             state.review.answered = state.review.answered.saturating_sub(1);
-            if entry.rating == Rating::Again {
+            if rating == Rating::Again {
                 state.review.again_count =
                     state.review.again_count.saturating_sub(1);
             }
-            state.review.progress_from = before;
-            if let Some(current) = state.review.current.clone() {
-                state.review.seen.remove(&current.id);
-                state.review.pending.retain(|card| card.id != current.id);
-                if current.id != entry.card.id {
-                    if current.queue == CardQueue::Learning {
-                        insert_pending(&mut state.review.pending, current);
-                    } else {
-                        state.review.queue.push_front(current);
-                    }
-                }
-            }
-            state.review.pending.retain(|card| card.id != entry.card.id);
-            state.review.seen.remove(&entry.card.id);
-            let Some(restored) = state.store.card(entry.card.id).ok().flatten()
-            else {
-                state.toast(
-                    ToastKind::Error,
-                    "Could not reload the undone card",
-                );
-                return;
-            };
-            let Some(loaded) = render_state(state, &restored) else {
-                return;
-            };
-            state.review.animation_seq =
-                state.review.animation_seq.wrapping_add(1);
-            apply_loaded(state, &restored, loaded);
-            state.review.last_grade_at = None;
-            state.review.focused_elapsed = entry.spent;
-            state.review.studied =
-                (state.review.studied - entry.spent).max(0.0);
-            if state.review.session_dirty {
-                state.review.session_dirty = false;
-                sync_after_session(state, tx);
-            }
+            state.review.studied = (state.review.studied - spent).max(0.0);
+            restore_stage(state, card, spent, tx);
         }
         Err(error) => {
             if was_summary {
@@ -221,5 +251,84 @@ pub fn undo_grade(state: &mut AppState, tx: &mut Tx) {
             }
             state.toast(ToastKind::Error, format!("Could not undo: {error}"));
         }
+    }
+}
+
+/// Puts a suspended or buried card back in the queue it left.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "undo needs the card as it was and the time it held on stage"
+)]
+fn undo_set_aside(state: &mut AppState, tx: &mut Tx, card: &Card, spent: f64) {
+    let was_summary = session_complete(state);
+    if was_summary && !reopen_store_session(state) {
+        return;
+    }
+    let Some(mut reloaded) = state.store.card(card.id).ok().flatten() else {
+        if was_summary {
+            end_store_session(state);
+        }
+        state.review.last_grade = None;
+        state.toast(ToastKind::Error, "Could not reload the undone card");
+        return;
+    };
+    reloaded.queue = card.queue;
+    if let Err(error) = state.store.update_card(&reloaded, now_secs()) {
+        if was_summary {
+            end_store_session(state);
+        }
+        state.review.last_grade = None;
+        state.toast(ToastKind::Error, format!("Could not undo: {error}"));
+        return;
+    }
+    record_write(state);
+    restore_stage(state, card, spent, tx);
+}
+
+/// Puts an undone card back on the stage and sends its replacement to the queue.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the restore needs the card, its time, the state, and the sender"
+)]
+fn restore_stage(state: &mut AppState, card: &Card, spent: f64, tx: &mut Tx) {
+    let before = progress_fraction(state);
+    state.review.last_grade = None;
+    state.review.progress_from = before;
+    if let Some(current) = state.review.current.clone() {
+        requeue_displaced(state, current, card.id);
+    }
+    state.review.pending.retain(|entry| entry.id != card.id);
+    state.review.seen.remove(&card.id);
+    let Some(restored) = state.store.card(card.id).ok().flatten() else {
+        state.toast(ToastKind::Error, "Could not reload the undone card");
+        return;
+    };
+    let Some(loaded) = render_state(state, &restored) else {
+        return;
+    };
+    state.review.animation_seq = state.review.animation_seq.wrapping_add(1);
+    apply_loaded(state, &restored, loaded);
+    state.review.last_grade_at = None;
+    state.review.focused_elapsed = spent;
+    if state.review.session_dirty {
+        state.review.session_dirty = false;
+        sync_after_session(state, tx);
+    }
+}
+
+/// Returns the card an undo pushed off the stage to the queue it came from.
+fn requeue_displaced(state: &mut AppState, displaced: Card, restored: Id) {
+    state.review.seen.remove(&displaced.id);
+    state
+        .review
+        .pending
+        .retain(|entry| entry.id != displaced.id);
+    if displaced.id == restored {
+        return;
+    }
+    if displaced.queue == CardQueue::Learning {
+        insert_pending(&mut state.review.pending, displaced);
+    } else {
+        state.review.queue.push_front(displaced);
     }
 }

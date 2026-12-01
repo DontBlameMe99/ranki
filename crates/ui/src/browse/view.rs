@@ -20,7 +20,7 @@ use crate::{
 
 use super::{
     MIN_WIDE_TABLE_WIDTH,
-    actions::navigation_keys,
+    actions::{navigation_keys, shortcut_keys},
     collapse::collapse_offsets,
     data::{BrowseEntry, load_visible_rows},
     metrics::{
@@ -152,6 +152,8 @@ impl super::State {
             .pb(pb)
             .gap(PAGE_GAP)
             .items_center()
+            .focusable(true)
+            .on_key(shortcut_keys)
             .on_key_preview(navigation_keys)
             .child(
                 col()

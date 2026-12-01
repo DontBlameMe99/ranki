@@ -17,7 +17,9 @@ use crate::{
 use ranki_model::occlusion::{
     MaskShape, NormalizedRect, OcclusionMask, image_occlusion_fields,
 };
-use ranki_model::{DeckSettings, Id, NewNote, Rating, StockModelKind};
+use ranki_model::{
+    CardQueue, DeckSettings, Id, NewNote, Rating, StockModelKind,
+};
 use rune::{ElementInfo, Key, KeyEvent, Mods};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -974,5 +976,123 @@ fn repeating_again_leaves_the_progress_bar_alone() -> Result<(), String> {
     press(&mut f.rt, Key::Text(" ".into()), Mods::default());
     press(&mut f.rt, Key::Text("4".into()), Mods::default());
     assert_bar(&f.rt, 1.0, "the last card fills the bar");
+    Ok(())
+}
+
+/// Shift held: what a US keyboard sends for `@` with the 2 key.
+fn shift() -> Mods {
+    Mods {
+        shift: true,
+        ..Mods::default()
+    }
+}
+
+/// The queue one card is stored in.
+fn stored_queue(rt: &Rt, id: Id) -> Result<CardQueue, String> {
+    rt.state
+        .store
+        .card(id)
+        .map_err(|error| error.to_string())?
+        .map(|card| card.queue)
+        .ok_or_else(|| format!("missing card {id}"))
+}
+
+#[test]
+fn suspend_and_bury_keys_take_the_card_out_of_the_queue() -> Result<(), String>
+{
+    let mut f = seed(3, no_save())?;
+    still_motion(&mut f);
+    start_review(&mut f);
+    assert_eq!(f.rt.state.review.session_weight, 6);
+
+    press(&mut f.rt, Key::Text("@".into()), shift());
+    assert_eq!(stored_queue(&f.rt, f.cards[0])?, CardQueue::Suspended);
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(f.cards[1]),
+        "the next card comes on stage"
+    );
+    assert_bar(&f.rt, 2.0 / 6.0, "the suspended card left the bar");
+
+    press(&mut f.rt, Key::Text("-".into()), Mods::default());
+    assert_eq!(stored_queue(&f.rt, f.cards[1])?, CardQueue::ManuallyBuried);
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(f.cards[2]),
+        "the third card comes on stage"
+    );
+    assert_bar(&f.rt, 4.0 / 6.0, "the buried card left the bar");
+
+    let history =
+        f.rt.state
+            .store
+            .review_history()
+            .map_err(|error| error.to_string())?;
+    assert_eq!(history, Vec::new(), "neither action writes a review log");
+    assert_eq!(f.rt.state.review.answered, 0);
+    Ok(())
+}
+
+#[test]
+fn ctrl_z_restores_a_suspended_card_and_its_bar() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    still_motion(&mut f);
+    start_review(&mut f);
+    let first = f.cards[0];
+
+    press(&mut f.rt, Key::Text("@".into()), shift());
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(f.cards[1])
+    );
+
+    press(&mut f.rt, Key::Command('z'), Mods::default());
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(first),
+        "the suspended card is back on stage"
+    );
+    assert_eq!(stored_queue(&f.rt, first)?, CardQueue::New);
+    assert_eq!(
+        f.rt.state.review.queue.front().map(|card| card.id),
+        Some(f.cards[1]),
+        "the card it displaced returned to the queue"
+    );
+    assert_bar(&f.rt, 0.0, "the bar is back where it was");
+    Ok(())
+}
+
+#[test]
+fn the_suspend_and_bury_keys_come_from_the_study_config() -> Result<(), String>
+{
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, _| {
+        state.options.study.suspend = String::from("x");
+        state.options.study.bury = String::from("shift+y");
+    });
+    still_motion(&mut f);
+    start_review(&mut f);
+    let first = f.cards[0];
+
+    press(&mut f.rt, Key::Text("@".into()), shift());
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(first),
+        "@ no longer suspends with x configured"
+    );
+
+    press(&mut f.rt, Key::Text("x".into()), Mods::default());
+    assert_eq!(stored_queue(&f.rt, first)?, CardQueue::Suspended);
+
+    let second = f.cards[1];
+    press(
+        &mut f.rt,
+        Key::Text("y".into()),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    assert_eq!(stored_queue(&f.rt, second)?, CardQueue::ManuallyBuried);
     Ok(())
 }

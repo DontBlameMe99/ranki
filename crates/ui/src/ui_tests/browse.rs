@@ -1890,3 +1890,51 @@ fn browse_dropping_the_anchor_loads_the_next_one() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn suspend_and_bury_keys_hit_the_focused_browse_card() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let first = f.rt.state.browse.hits[0].card_id;
+    click_key(&mut f.rt, &format!("browse-row-{first}"))?;
+    assert_eq!(f.rt.state.browse.selected.primary(), Some(first));
+
+    press(
+        &mut f.rt,
+        Key::Text("@".into()),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    let suspended =
+        f.rt.state
+            .store
+            .card(first)
+            .map_err(|error| error.to_string())?
+            .ok_or("missing card")?;
+    assert_eq!(suspended.queue, ranki_model::CardQueue::Suspended);
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| { toast.text == "Card suspended" }),
+        "the toast names the action"
+    );
+
+    press(&mut f.rt, Key::Text("-".into()), Mods::default());
+    let buried =
+        f.rt.state
+            .store
+            .card(first)
+            .map_err(|error| error.to_string())?
+            .ok_or("missing card")?;
+    assert_eq!(
+        buried.queue,
+        ranki_model::CardQueue::ManuallyBuried,
+        "the second shortcut buries the same card"
+    );
+    Ok(())
+}

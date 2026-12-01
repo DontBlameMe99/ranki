@@ -295,6 +295,8 @@ impl Store for ReopeningCollection {
         apply_review_with_effects(decision: &ReviewDecision, options: &ApplyReviewOptions)
             -> Result<AppliedReview, StoreError>;
         update_card(card: &Card, now_secs: i64) -> Result<(), StoreError>;
+        suspend_card(card: &Card) -> Result<(), StoreError>;
+        bury_card(card: &Card) -> Result<(), StoreError>;
         undo_review(before: &Card, revlog_id: Id) -> Result<bool, StoreError>;
         undo_review_with_note(before: &Card, before_note: Option<&Note>, revlog_id: Id)
             -> Result<bool, StoreError>;

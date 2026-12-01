@@ -3,7 +3,10 @@
 use ranki_model::Id;
 use rune::{Key, KeyEvent, PointerPress, Tx};
 
-use crate::app::{State as AppState, ToastKind, UiAction, View};
+use crate::app::{
+    SetAside, State as AppState, ToastKind, UiAction, View, dispatch,
+    note_collection_change, set_aside_for_key,
+};
 
 use super::{
     CardMenu,
@@ -33,6 +36,22 @@ pub(super) fn navigation_keys(
     true
 }
 
+/// Suspends or buries the focused card while the page holds the keyboard.
+pub(super) fn shortcut_keys(
+    state: &mut AppState,
+    event: &KeyEvent,
+    tx: &mut Tx,
+) -> bool {
+    if state.confirmation.is_some() || state.help_open {
+        return false;
+    }
+    let Some(action) = set_aside_for_key(state, event) else {
+        return false;
+    };
+    dispatch(state, action, tx);
+    true
+}
+
 #[expect(
     clippy::needless_pass_by_value,
     clippy::wildcard_enum_match_arm,
@@ -51,8 +70,42 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
             let step = if action == UiAction::BrowseUp { -1 } else { 1 };
             move_selection(state, step, tx);
         }
+        UiAction::SetAside(set_aside_action) if state.view == View::Browse => {
+            set_aside(state, set_aside_action);
+        }
         _ => {}
     }
+}
+
+/// Suspends or buries the focused card and refreshes the table around it.
+fn set_aside(state: &mut AppState, action: SetAside) {
+    let Some(id) = state.browse.selected.primary() else {
+        return;
+    };
+    let Some(card) = state.store.card(id).ok().flatten() else {
+        state.toast(ToastKind::Error, "Could not read the selected card");
+        return;
+    };
+    let written = match action {
+        SetAside::Suspend => state.store.suspend_card(&card),
+        SetAside::Bury => state.store.bury_card(&card),
+    };
+    if let Err(error) = written {
+        state.toast(
+            ToastKind::Error,
+            format!("Could not {} card: {error}", action.verb()),
+        );
+        return;
+    }
+    note_collection_change(state);
+    state.statistics.mark_stale();
+    state.decks_ui.mark_stale();
+    state.browse.mark_stale();
+    let message = match action {
+        SetAside::Suspend => String::from("Card suspended"),
+        SetAside::Bury => String::from("Card buried"),
+    };
+    state.toast(ToastKind::Success, message);
 }
 
 /// Moves the table selection by `step` card rows, skipping group rows.

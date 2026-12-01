@@ -124,6 +124,8 @@ again = "1"
 hard = "2"
 good = "3"
 easy = "4"
+suspend = "@"
+bury = "-"
 
 [sync]
 auto_sync = true
@@ -154,9 +156,10 @@ known weight set. A managed `config.toml` is a read-only link into the Nix store
 so trained parameters cannot be saved back. Set `scheduler.auto_optimize = false`
 to skip the work.
 
-The answer keys in `[study]` are the shortcuts for each rating, one shortcut per
-value and at most 24 characters. Set one to an empty string to turn that shortcut
-off. `key_file` takes a path, so a secret's path works:
+The keys in `[study]` are the shortcuts for each rating, for suspending, and
+for burying the card on screen: one shortcut per value and at most 24 characters.
+`@` and `-` are Anki's defaults for suspend and bury. Set one to an empty string
+to turn that shortcut off. `key_file` takes a path, so a secret's path works:
 
 ```nix
 programs.ranki.settings.sync = {

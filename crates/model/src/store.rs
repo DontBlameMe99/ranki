@@ -586,6 +586,35 @@ pub trait Store {
         ))
     }
 
+    /// Marks one card suspended (`queue = -1`) without writing a review log.
+    ///
+    /// The card's stored modification time and sync revision must still match
+    /// `card`, so a stale suspend is rejected.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the card changed or the write fails.
+    fn suspend_card(&mut self, card: &Card) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(format!(
+            "suspend_card is not supported for card {}",
+            card.id
+        )))
+    }
+
+    /// Marks one card manually buried (`queue = -3`) without a review log, so
+    /// it leaves today's queues and returns after the day rolls over.
+    ///
+    /// The card's stored modification time and sync revision must still match
+    /// `card`, so a stale bury is rejected.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the card changed or the write fails.
+    fn bury_card(&mut self, card: &Card) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(format!(
+            "bury_card is not supported for card {}",
+            card.id
+        )))
+    }
+
     /// Reverses one persisted review: deletes the review log and restores the
     /// card row to the snapshot taken before that review.
     ///

@@ -1,20 +1,60 @@
-//! Study settings: global study values, rollover, and answer keys.
+//! Study settings: global study values, rollover, and review shortcuts.
 
 use std::array;
 
-use ranki_model::{DeckPreset, LeechAction, Rating};
+use ranki_model::{DeckPreset, LeechAction, Rating, StudyConfig};
 use rune::TextEdit;
 
 use crate::app::{
     self, EXTERNAL_CHANGE_MESSAGE, State as AppState, ToastKind, is_single_key,
 };
 
-pub const RATINGS: [(Rating, &str); 4] = [
-    (Rating::Again, "Again"),
-    (Rating::Hard, "Hard"),
-    (Rating::Good, "Good"),
-    (Rating::Easy, "Easy"),
+/// One editable shortcut on the answer keys card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    Rating(Rating),
+    Suspend,
+    Bury,
+}
+
+impl Shortcut {
+    /// Its slot in the key fields, in display order.
+    #[must_use]
+    pub const fn slot(self) -> usize {
+        match self {
+            Self::Rating(Rating::Again) => 0,
+            Self::Rating(Rating::Hard) => 1,
+            Self::Rating(Rating::Good) => 2,
+            Self::Rating(Rating::Easy) => 3,
+            Self::Suspend => 4,
+            Self::Bury => 5,
+        }
+    }
+
+    /// The row label above its field.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Rating(Rating::Again) => "Again",
+            Self::Rating(Rating::Hard) => "Hard",
+            Self::Rating(Rating::Good) => "Good",
+            Self::Rating(Rating::Easy) => "Easy",
+            Self::Suspend => "Suspend",
+            Self::Bury => "Bury",
+        }
+    }
+}
+
+/// Every shortcut the answer keys card edits, in display order.
+pub const SHORTCUTS: [Shortcut; 6] = [
+    Shortcut::Rating(Rating::Again),
+    Shortcut::Rating(Rating::Hard),
+    Shortcut::Rating(Rating::Good),
+    Shortcut::Rating(Rating::Easy),
+    Shortcut::Suspend,
+    Shortcut::Bury,
 ];
+
 pub const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub const EASY_AMOUNTS: [f32; 3] = [0.0, 0.5, 1.0];
 
@@ -28,7 +68,7 @@ pub struct State {
     pub leech_action: LeechAction,
     pub easy_days_percentages: Vec<f32>,
     pub rollover: u8,
-    pub answer_fields: [TextEdit; 4],
+    pub key_fields: [TextEdit; 6],
 }
 
 impl Default for State {
@@ -40,41 +80,47 @@ impl Default for State {
             leech_action: preset.leech_action,
             easy_days_percentages: preset.easy_days_percentages,
             rollover: 0,
-            answer_fields: array::from_fn(|_| TextEdit::new(String::new())),
+            key_fields: array::from_fn(|_| TextEdit::new(String::new())),
         }
     }
 }
 
-/// Rating's slot in the answer key fields.
-const fn index(rating: Rating) -> usize {
-    match rating {
-        Rating::Again => 0,
-        Rating::Hard => 1,
-        Rating::Good => 2,
-        Rating::Easy => 3,
+/// The key saved for one shortcut.
+#[must_use]
+fn saved_key(study: &StudyConfig, shortcut: Shortcut) -> String {
+    match shortcut {
+        Shortcut::Rating(rating) => study.answer_key(rating),
+        Shortcut::Suspend => &study.suspend,
+        Shortcut::Bury => &study.bury,
+    }
+    .to_owned()
+}
+
+fn save_key(study: &mut StudyConfig, shortcut: Shortcut, key: String) {
+    match shortcut {
+        Shortcut::Rating(rating) => study.set_answer_key(rating, key),
+        Shortcut::Suspend => study.suspend = key,
+        Shortcut::Bury => study.bury = key,
     }
 }
 
-/// The answer field for one rating slot.
+/// The key field for one shortcut.
 #[must_use]
 #[expect(
     clippy::indexing_slicing,
-    reason = "rating slots are the four fixed answer fields"
+    reason = "shortcut slots are the six fixed key fields"
 )]
-pub const fn answer_field(state: &AppState, slot: usize) -> &TextEdit {
-    &state.settings.answer_fields[slot]
+pub const fn key_field(state: &AppState, slot: usize) -> &TextEdit {
+    &state.settings.key_fields[slot]
 }
 
-/// Mutable answer field for one rating slot.
+/// Mutable key field for one shortcut.
 #[expect(
     clippy::indexing_slicing,
-    reason = "rating slots are the four fixed answer fields"
+    reason = "shortcut slots are the six fixed key fields"
 )]
-pub const fn answer_field_mut(
-    state: &mut AppState,
-    slot: usize,
-) -> &mut TextEdit {
-    &mut state.settings.answer_fields[slot]
+pub const fn key_field_mut(state: &mut AppState, slot: usize) -> &mut TextEdit {
+    &mut state.settings.key_fields[slot]
 }
 
 fn easy_days(preset: &DeckPreset) -> Vec<f32> {
@@ -115,9 +161,9 @@ pub fn refresh(state: &mut AppState) {
             );
         }
     }
-    for (rating, _) in RATINGS {
-        let key = state.options.study.answer_key(rating).to_owned();
-        *answer_field_mut(state, index(rating)) = TextEdit::new(key);
+    for shortcut in SHORTCUTS {
+        let key = saved_key(&state.options.study, shortcut);
+        *key_field_mut(state, shortcut.slot()) = TextEdit::new(key);
     }
     state.settings.loaded = true;
 }
@@ -263,50 +309,47 @@ fn usable_key(key: &str) -> bool {
         || (key.chars().count() <= MAX_KEY_CHARS && is_single_key(key))
 }
 
-/// Saves one answer key while its field is being edited.
-pub fn set_answer_key(state: &mut AppState, rating: Rating, key: &str) {
+/// Saves one shortcut while its field is being edited.
+pub fn set_shortcut(state: &mut AppState, shortcut: Shortcut, key: &str) {
     let trimmed = key.trim();
     if !usable_key(trimmed) {
         return;
     }
-    let saved_key = trimmed.to_owned();
-    let slot = index(rating);
-    let previous = state.options.study.answer_key(rating).to_owned();
-    let taken = !saved_key.is_empty()
-        && RATINGS.iter().any(|(other, _)| {
-            *other != rating
-                && state
-                    .options
-                    .study
-                    .answer_key(*other)
+    let wanted = trimmed.to_owned();
+    let slot = shortcut.slot();
+    let previous = saved_key(&state.options.study, shortcut);
+    let taken = !wanted.is_empty()
+        && SHORTCUTS.iter().any(|other| {
+            *other != shortcut
+                && saved_key(&state.options.study, *other)
                     .trim()
-                    .eq_ignore_ascii_case(&saved_key)
+                    .eq_ignore_ascii_case(&wanted)
         });
     if taken {
         state.toast(
             ToastKind::Error,
-            "That key is already used by another answer",
+            "That key is already used by another shortcut",
         );
-        *answer_field_mut(state, slot) = TextEdit::new(previous);
+        *key_field_mut(state, slot) = TextEdit::new(previous);
         return;
     }
-    if saved_key == previous {
+    if wanted == previous {
         return;
     }
-    state.options.study.set_answer_key(rating, saved_key);
+    save_key(&mut state.options.study, shortcut, wanted);
     persist_options(state);
 }
 
-/// Rejects a draft answer key when its field is committed.
-pub fn commit_answer_key(state: &mut AppState, rating: Rating, key: &str) {
+/// Rejects a draft shortcut when its field is committed.
+pub fn commit_shortcut(state: &mut AppState, shortcut: Shortcut, key: &str) {
     let trimmed = key.trim();
     if usable_key(trimmed) {
         return;
     }
-    let slot = index(rating);
-    let previous = state.options.study.answer_key(rating).to_owned();
+    let slot = shortcut.slot();
+    let previous = saved_key(&state.options.study, shortcut);
     state.toast(ToastKind::Error, "Use one key, with optional modifiers.");
-    *answer_field_mut(state, slot) = TextEdit::new(previous);
+    *key_field_mut(state, slot) = TextEdit::new(previous);
 }
 
 /// The segment index for a stored easy-day percentage.
@@ -329,8 +372,8 @@ mod tests {
     use rune::TextEdit;
 
     use super::{
-        commit_answer_key, refresh, set_answer_key, set_easy_day,
-        set_leech_action, set_leech_enabled, set_leech_threshold, set_rollover,
+        Shortcut, commit_shortcut, refresh, set_easy_day, set_leech_action,
+        set_leech_enabled, set_leech_threshold, set_rollover, set_shortcut,
     };
     use crate::app::{Launch, State};
 
@@ -352,12 +395,14 @@ mod tests {
     }
 
     #[test]
-    fn opening_the_screen_loads_study_values_and_answer_keys() {
+    fn opening_the_screen_loads_study_values_and_shortcuts() {
         let (_dir, mut state) = seeded();
         refresh(&mut state);
         assert!(state.settings.loaded);
-        assert_eq!(state.settings.answer_fields[0].text, "1");
-        assert_eq!(state.settings.answer_fields[3].text, "4");
+        assert_eq!(state.settings.key_fields[0].text, "1");
+        assert_eq!(state.settings.key_fields[3].text, "4");
+        assert_eq!(state.settings.key_fields[4].text, "@");
+        assert_eq!(state.settings.key_fields[5].text, "-");
     }
 
     #[test]
@@ -422,46 +467,54 @@ mod tests {
         assert_eq!(state.store.anki_config().expect("config").rollover, 6);
         assert_eq!(state.settings.rollover, 6);
 
-        set_answer_key(&mut state, Rating::Again, "q");
+        set_shortcut(&mut state, Shortcut::Rating(Rating::Again), "q");
         assert_eq!(state.options.study.answer_key(Rating::Again), "q");
-        set_answer_key(&mut state, Rating::Hard, "Q");
+        set_shortcut(&mut state, Shortcut::Rating(Rating::Hard), "Q");
         assert_eq!(state.options.study.answer_key(Rating::Hard), "2");
-        assert!(
-            state.toasts.iter().any(|toast| toast.text
-                == "That key is already used by another answer")
-        );
+        assert!(state.toasts.iter().any(|toast| toast.text
+            == "That key is already used by another shortcut"));
+        set_shortcut(&mut state, Shortcut::Suspend, "!");
+        assert_eq!(state.options.study.suspend, "!");
+        set_shortcut(&mut state, Shortcut::Bury, "q");
+        assert_eq!(state.options.study.bury, "-", "an answer key holds q");
+        set_shortcut(&mut state, Shortcut::Bury, "b");
+        assert_eq!(state.options.study.bury, "b");
     }
 
     #[test]
-    fn an_answer_key_must_be_one_key() {
+    fn a_shortcut_must_be_one_key() {
         let (_dir, mut state) = seeded();
         refresh(&mut state);
 
-        state.settings.answer_fields[0] = TextEdit::new("1a");
-        set_answer_key(&mut state, Rating::Again, "1a");
+        state.settings.key_fields[0] = TextEdit::new("1a");
+        set_shortcut(&mut state, Shortcut::Rating(Rating::Again), "1a");
         assert_eq!(state.options.study.answer_key(Rating::Again), "1");
-        assert_eq!(state.settings.answer_fields[0].text, "1a");
+        assert_eq!(state.settings.key_fields[0].text, "1a");
         assert!(state.toasts.is_empty());
 
-        commit_answer_key(&mut state, Rating::Again, "1a");
-        assert_eq!(state.settings.answer_fields[0].text, "1");
+        commit_shortcut(&mut state, Shortcut::Rating(Rating::Again), "1a");
+        assert_eq!(state.settings.key_fields[0].text, "1");
         assert!(state.toasts.iter().any(|toast| {
             toast.text == "Use one key, with optional modifiers."
         }));
 
         let long = "control+shift+option+pageup";
-        state.settings.answer_fields[0] = TextEdit::new(long);
-        set_answer_key(&mut state, Rating::Again, long);
+        state.settings.key_fields[0] = TextEdit::new(long);
+        set_shortcut(&mut state, Shortcut::Rating(Rating::Again), long);
         assert_eq!(state.options.study.answer_key(Rating::Again), "1");
-        commit_answer_key(&mut state, Rating::Again, long);
-        assert_eq!(state.settings.answer_fields[0].text, "1");
+        commit_shortcut(&mut state, Shortcut::Rating(Rating::Again), long);
+        assert_eq!(state.settings.key_fields[0].text, "1");
 
-        set_answer_key(&mut state, Rating::Again, "ctrl+shift+a");
+        set_shortcut(
+            &mut state,
+            Shortcut::Rating(Rating::Again),
+            "ctrl+shift+a",
+        );
         assert_eq!(
             state.options.study.answer_key(Rating::Again),
             "ctrl+shift+a"
         );
-        set_answer_key(&mut state, Rating::Again, "esc");
+        set_shortcut(&mut state, Shortcut::Rating(Rating::Again), "esc");
         assert_eq!(state.options.study.answer_key(Rating::Again), "esc");
     }
 
@@ -483,17 +536,21 @@ mod tests {
             "ctrl+shift+",
             "ctrl+shift+a",
         ] {
-            state.settings.answer_fields[0] = TextEdit::new(key);
-            set_answer_key(&mut state, Rating::Again, key);
-            assert_eq!(state.settings.answer_fields[0].text, key);
+            state.settings.key_fields[0] = TextEdit::new(key);
+            set_shortcut(&mut state, Shortcut::Rating(Rating::Again), key);
+            assert_eq!(state.settings.key_fields[0].text, key);
         }
         assert_eq!(
             state.options.study.answer_key(Rating::Again),
             "ctrl+shift+a"
         );
 
-        commit_answer_key(&mut state, Rating::Again, "ctrl+shift+a");
-        assert_eq!(state.settings.answer_fields[0].text, "ctrl+shift+a");
+        commit_shortcut(
+            &mut state,
+            Shortcut::Rating(Rating::Again),
+            "ctrl+shift+a",
+        );
+        assert_eq!(state.settings.key_fields[0].text, "ctrl+shift+a");
         assert!(state.toasts.is_empty());
     }
 }

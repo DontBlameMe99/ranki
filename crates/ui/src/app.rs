@@ -12,11 +12,11 @@ mod shell;
 mod state;
 mod toast;
 
-pub use action::{Confirmation, UiAction};
+pub use action::{Confirmation, SetAside, UiAction};
 pub use answer_keys::{display_answer_key, is_single_key};
 pub use collection::{note_collection_change, request_reload};
 pub use dispatch::dispatch;
-pub use keys::on_key;
+pub use keys::{on_key, set_aside_for_key};
 pub use poll::poll;
 pub use scenes::SCENES;
 pub use shell::{setup, view};

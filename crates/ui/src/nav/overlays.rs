@@ -204,10 +204,14 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     layer.push(components::modal_layer("help-layer", scrim, panel));
 }
 
-const HELP_ROWS: [(&str, &str); 17] = [
+/// Rows with a computed key leave theirs empty: `help_rows` fills the grade
+/// row and the suspend and bury rows from `[study]`.
+const HELP_ROWS: [(&str, &str); 19] = [
     ("Space", "Reveal / Good"),
-    ("1 - 4", "Grade card"),
-    ("Ctrl Z", "Undo last grade"),
+    ("", "Grade card"),
+    ("", "Suspend card"),
+    ("", "Bury card"),
+    ("Ctrl Z", "Undo last action"),
     ("R", "Flip card"),
     ("S", "Study again"),
     ("Esc", "End session"),
@@ -224,25 +228,26 @@ const HELP_ROWS: [(&str, &str); 17] = [
     ("?", "This sheet"),
 ];
 
-/// The help sheet rows, with the grade row naming the configured answer keys.
+/// The help sheet rows, showing the configured shortcuts and hiding the ones a
+/// reviewer turned off.
 fn help_rows(state: &AppState) -> Vec<(String, &'static str)> {
+    let study = &state.options.study;
     let grade = [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy]
         .into_iter()
-        .map(|rating| {
-            display_answer_key(state.options.study.answer_key(rating))
-        })
+        .map(|rating| display_answer_key(study.answer_key(rating)))
         .filter(|key| !key.is_empty())
         .collect::<Vec<_>>()
         .join(" / ");
     HELP_ROWS
         .iter()
-        .map(|&(key, label)| {
-            let shown = if label == "Grade card" && !grade.is_empty() {
-                grade.clone()
-            } else {
-                key.to_owned()
+        .filter_map(|&(key, label)| {
+            let shown = match label {
+                "Grade card" => grade.clone(),
+                "Suspend card" => display_answer_key(&study.suspend),
+                "Bury card" => display_answer_key(&study.bury),
+                _ => key.to_owned(),
             };
-            (shown, label)
+            (!shown.is_empty()).then_some((shown, label))
         })
         .collect()
 }

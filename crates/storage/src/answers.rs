@@ -92,6 +92,29 @@ pub fn write_card(
     Ok(())
 }
 
+/// Marks one card suspended (`queue = -1`) without a review log.
+pub fn suspend_card(
+    conn: &Connection,
+    card: &Card,
+    now_secs: i64,
+) -> Result<(), StoreError> {
+    let mut suspended = card.clone();
+    suspended.queue = CardQueue::Suspended;
+    write_card(conn, &suspended, now_secs)
+}
+
+/// Marks one card manually buried (`queue = -3`) without a review log, so it
+/// leaves today's queues and comes back after the day rolls over.
+pub fn bury_card(
+    conn: &Connection,
+    card: &Card,
+    now_secs: i64,
+) -> Result<(), StoreError> {
+    let mut buried = card.clone();
+    buried.queue = CardQueue::ManuallyBuried;
+    write_card(conn, &buried, now_secs)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "counter updates need the deck, day and both signed deltas"

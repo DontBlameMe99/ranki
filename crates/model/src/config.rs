@@ -62,7 +62,15 @@ const SCHEDULER_KEYS: &[&str] = &[
     "reviews_since",
 ];
 
-const STUDY_KEYS: &[&str] = &["leech_enabled", "again", "hard", "good", "easy"];
+const STUDY_KEYS: &[&str] = &[
+    "leech_enabled",
+    "again",
+    "hard",
+    "good",
+    "easy",
+    "suspend",
+    "bury",
+];
 
 const BACKUP_KEYS: &[&str] = &["enabled", "keep"];
 

@@ -8,6 +8,8 @@
 use crate::Collection;
 use crate::TagsCache;
 use crate::anki;
+use crate::answers::bury_card;
+use crate::answers::suspend_card;
 use crate::answers::write_card;
 use crate::col::Graves;
 use crate::col::col_mod;
@@ -718,6 +720,20 @@ impl Store for Collection {
     ) -> Result<(), StoreError> {
         let transaction = self.conn.transaction().map_err(backend)?;
         write_card(&transaction, card, now_secs)?;
+        transaction.commit().map_err(backend)
+    }
+
+    fn suspend_card(&mut self, card: &Card) -> Result<(), StoreError> {
+        let now = anki::now_secs()?;
+        let transaction = self.conn.transaction().map_err(backend)?;
+        suspend_card(&transaction, card, now)?;
+        transaction.commit().map_err(backend)
+    }
+
+    fn bury_card(&mut self, card: &Card) -> Result<(), StoreError> {
+        let now = anki::now_secs()?;
+        let transaction = self.conn.transaction().map_err(backend)?;
+        bury_card(&transaction, card, now)?;
         transaction.commit().map_err(backend)
     }
 
