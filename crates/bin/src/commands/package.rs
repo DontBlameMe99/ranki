@@ -13,19 +13,13 @@ use std::env;
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
-use std::fs::OpenOptions;
 use std::io;
 use std::io::Write;
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
 use crate::CliError;
 use crate::CliResult;
@@ -169,11 +163,11 @@ fn restore_package_to(
     package: &Path,
     json: bool,
 ) -> CliResult<()> {
-    let staged_sync = stage_sync_state_invalidation(sync_state)?;
+    let mut staged_sync = stage_sync_state_invalidation(sync_state)?;
     // The invalidation is durable before the collection is replaced. An
     // interruption therefore leaves a state that blocks a sync of the
     // restored collection instead of uploading it over the server copy.
-    if let Some(sync_state_file) = &staged_sync
+    if let Some(sync_state_file) = &mut staged_sync
         && let Err(error) = commit_sync_state_invalidation(sync_state_file)
     {
         return Err(error);
@@ -235,37 +229,41 @@ fn restore_json_status(media: usize, backup: Option<&Path>) -> Value {
 }
 
 struct StagedSyncState {
-    temporary: PathBuf,
+    /// Held until the commit renames it into place. Dropping it deletes the
+    /// staged file, which is what a failed stage or commit leaves behind.
+    file: Option<tempfile::NamedTempFile>,
     path: PathBuf,
     original: Vec<u8>,
     permissions: Option<fs::Permissions>,
 }
 
-impl StagedSyncState {
-    fn discard(&self) {
-        let _ = fs::remove_file(&self.temporary);
-    }
-}
-
+/// Creates the staging file beside the sync state.
+///
+/// The prefix is the one the leftover checks look for. The file is opened with
+/// the source permissions, so the invalidation stamps are never readable by
+/// anyone who could not read the original state.
 #[cfg(unix)]
-fn open_sync_state_temp(
-    path: &Path,
+fn sync_state_temp(
+    parent: &Path,
     permissions: Option<&fs::Permissions>,
-) -> io::Result<fs::File> {
-    let mode = permissions.map_or(0o600, |saved| saved.mode() & 0o7777);
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(path)
+) -> io::Result<tempfile::NamedTempFile> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".ranki-sync-").suffix(".tmp");
+    if let Some(saved) = permissions {
+        builder.permissions(fs::Permissions::from_mode(saved.mode() & 0o7777));
+    }
+    builder.tempfile_in(parent)
 }
 
 #[cfg(not(unix))]
-fn open_sync_state_temp(
-    path: &Path,
+fn sync_state_temp(
+    parent: &Path,
     _permissions: Option<&fs::Permissions>,
-) -> io::Result<fs::File> {
-    OpenOptions::new().write(true).create_new(true).open(path)
+) -> io::Result<tempfile::NamedTempFile> {
+    tempfile::Builder::new()
+        .prefix(".ranki-sync-")
+        .suffix(".tmp")
+        .tempfile_in(parent)
 }
 
 fn sync_state_preflight_error(
@@ -311,65 +309,43 @@ fn stage_sync_state_invalidation(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let mut staged = None;
-    for attempt in 0..100_u32 {
-        let candidate = parent.join(format!(
-            ".ranki-sync-{}-{stamp}-{attempt}.tmp",
-            process::id()
-        ));
-        match open_sync_state_temp(&candidate, permissions.as_ref()) {
-            Ok(file) => {
-                staged = Some((candidate, file));
-                break;
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => {
-                return Err(sync_state_preflight_error(path, error));
-            }
-        }
+    let mut file = sync_state_temp(parent, permissions.as_ref())
+        .map_err(|error| sync_state_preflight_error(path, error))?;
+    let encoded = serde_json::to_vec(&state)
+        .map_err(|error| sync_state_preflight_error(path, error))?;
+    {
+        let staged = file.as_file_mut();
+        staged
+            .write_all(&encoded)
+            .map_err(|error| sync_state_preflight_error(path, error))?;
+        staged
+            .flush()
+            .map_err(|error| sync_state_preflight_error(path, error))?;
+        staged
+            .sync_all()
+            .map_err(|error| sync_state_preflight_error(path, error))?;
     }
-    let Some((temporary, mut file)) = staged else {
-        return Err(CliError::Message(format!(
-            "sync state preflight failed for {}: cannot allocate a temporary file",
-            path.display()
-        )));
-    };
-    let result = (|| -> CliResult<()> {
-        let encoded = serde_json::to_vec(&state)
+    if let Some(saved_permissions) = permissions.clone() {
+        fs::set_permissions(file.path(), saved_permissions)
             .map_err(|error| sync_state_preflight_error(path, error))?;
-        file.write_all(&encoded)
-            .map_err(|error| sync_state_preflight_error(path, error))?;
-        file.flush()
-            .map_err(|error| sync_state_preflight_error(path, error))?;
-        file.sync_all()
-            .map_err(|error| sync_state_preflight_error(path, error))?;
-        drop(file);
-        if let Some(saved_permissions) = permissions.clone() {
-            fs::set_permissions(&temporary, saved_permissions)
-                .map_err(|error| sync_state_preflight_error(path, error))?;
-        }
-        Ok(())
-    })();
-    if let Err(error) = result {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
     }
     Ok(Some(StagedSyncState {
-        temporary,
+        file: Some(file),
         path: path.to_owned(),
         original: bytes,
         permissions,
     }))
 }
 
-fn commit_sync_state_invalidation(staged: &StagedSyncState) -> CliResult<()> {
-    if let Err(error) = fs::rename(&staged.temporary, &staged.path) {
-        staged.discard();
-        return Err(error.into());
+fn commit_sync_state_invalidation(
+    staged: &mut StagedSyncState,
+) -> CliResult<()> {
+    // The staged file is already flushed and synced, so the rename is what
+    // publishes the invalidation. A failed rename drops the staged file.
+    if let Some(file) = staged.file.take()
+        && let Err(error) = file.persist(&staged.path)
+    {
+        return Err(error.error.into());
     }
     // The rename must survive a crash, otherwise the collection can be
     // replaced while the pre-restore stamps are still what a sync reads.
@@ -425,23 +401,18 @@ fn rollback_sync_state_invalidation(staged: &StagedSyncState) {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temporary =
-        parent.join(format!(".ranki-sync-{}-{stamp}-undo.tmp", process::id()));
     let result = (|| -> io::Result<()> {
-        let mut file =
-            open_sync_state_temp(&temporary, staged.permissions.as_ref())?;
-        file.write_all(&staged.original)?;
-        file.flush()?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temporary, &staged.path)
+        let mut file = sync_state_temp(parent, staged.permissions.as_ref())?;
+        {
+            let restored = file.as_file_mut();
+            restored.write_all(&staged.original)?;
+            restored.flush()?;
+            restored.sync_all()?;
+        }
+        file.persist(&staged.path).map_err(|error| error.error)?;
+        Ok(())
     })();
     if result.is_err() {
-        let _ = fs::remove_file(&temporary);
         eprintln!(
             "ranki: sync state could not be restored at {}; the next sync asks you to reconcile the collection",
             staged.path.display()
@@ -626,10 +597,10 @@ mod tests {
         )
         .unwrap();
 
-        let staged = super::stage_sync_state_invalidation(&state_path)
+        let mut staged = super::stage_sync_state_invalidation(&state_path)
             .unwrap()
             .unwrap();
-        super::commit_sync_state_invalidation(&staged).unwrap();
+        super::commit_sync_state_invalidation(&mut staged).unwrap();
 
         let state: serde_json::Value =
             serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
@@ -828,10 +799,10 @@ mod tests {
             let state_path = directory.path().join("ranki-sync.json");
             fs::write(&state_path, saved.to_string()).unwrap();
 
-            let staged = super::stage_sync_state_invalidation(&state_path)
+            let mut staged = super::stage_sync_state_invalidation(&state_path)
                 .unwrap()
                 .expect("staged state");
-            super::commit_sync_state_invalidation(&staged).unwrap();
+            super::commit_sync_state_invalidation(&mut staged).unwrap();
 
             let state: serde_json::Value =
                 serde_json::from_slice(&fs::read(&state_path).unwrap())
@@ -879,9 +850,113 @@ mod tests {
         assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 
+    #[test]
+    fn failed_restore_leaves_the_collection_usable() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        {
+            let mut store = Collection::create(&paths.collection).unwrap();
+            store
+                .add_note(&NewNote {
+                    model_id: ranki_model::DEFAULT_MODEL_ID,
+                    deck_id: ranki_model::DEFAULT_DECK_ID,
+                    fields: vec!["kept front".to_owned(), "back".to_owned()],
+                    tags: Vec::new(),
+                })
+                .unwrap();
+        }
+        let untouched = fs::read(&paths.collection).unwrap();
+        fs::write(
+            &paths.sync_state,
+            serde_json::json!({"last_scm": 42, "kept": true}).to_string(),
+        )
+        .unwrap();
+        let package = directory.path().join("broken.colpkg");
+        // Not a ZIP, so the restore fails after the invalidation is staged
+        // and committed.
+        fs::write(&package, b"not a package").unwrap();
+        let mut output = Vec::new();
+
+        super::restore_package_to(
+            &mut output,
+            &paths.collection,
+            &paths.media_dir,
+            &paths.sync_state,
+            &package,
+            false,
+        )
+        .expect_err("a broken package fails the restore");
+
+        assert_eq!(
+            fs::read(&paths.collection).unwrap(),
+            untouched,
+            "the failed restore leaves the collection bytes alone"
+        );
+        let store = Collection::open(&paths.collection).unwrap();
+        assert_eq!(store.find_cards("kept front").unwrap().len(), 1);
+        let state: serde_json::Value =
+            serde_json::from_slice(&fs::read(&paths.sync_state).unwrap())
+                .unwrap();
+        assert_eq!(state["last_scm"], 42, "the stamps are put back");
+        let leftovers: Vec<_> = fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with(".ranki-sync-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[test]
+    fn failed_invalidation_commit_keeps_the_collection_usable() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ranki_model::DataPaths::new(directory.path());
+        {
+            let mut store = Collection::create(&paths.collection).unwrap();
+            store
+                .add_note(&NewNote {
+                    model_id: ranki_model::DEFAULT_MODEL_ID,
+                    deck_id: ranki_model::DEFAULT_DECK_ID,
+                    fields: vec!["kept front".to_owned(), "back".to_owned()],
+                    tags: Vec::new(),
+                })
+                .unwrap();
+        }
+        let untouched = fs::read(&paths.collection).unwrap();
+        fs::write(
+            &paths.sync_state,
+            serde_json::json!({"last_scm": 42, "kept": true}).to_string(),
+        )
+        .unwrap();
+
+        let mut staged =
+            super::stage_sync_state_invalidation(&paths.sync_state)
+                .unwrap()
+                .expect("staged state");
+        let temporary =
+            staged.file.as_ref().expect("staged file").path().to_owned();
+
+        // A directory cannot be replaced by a rename, so the commit fails the
+        // way a full disk would, between staging and the collection swap.
+        fs::remove_file(&paths.sync_state).unwrap();
+        fs::create_dir(&paths.sync_state).unwrap();
+        super::commit_sync_state_invalidation(&mut staged)
+            .expect_err("the commit cannot replace a directory");
+
+        assert!(!temporary.exists(), "the staged file is removed");
+        assert_eq!(fs::read(&paths.collection).unwrap(), untouched);
+        let store = Collection::open(&paths.collection).unwrap();
+        assert_eq!(store.find_cards("kept front").unwrap().len(), 1);
+        let leftovers: Vec<_> = fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with(".ranki-sync-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
     #[cfg(unix)]
     #[test]
-    fn open_sync_state_temp_uses_source_permissions_before_writing() {
+    fn sync_state_temp_uses_source_permissions_before_writing() {
         let directory = tempfile::tempdir().unwrap();
         let state_path = directory.path().join("ranki-sync.json");
         fs::write(&state_path, "{}").unwrap();
@@ -889,11 +964,27 @@ mod tests {
             .unwrap();
         let permissions = fs::metadata(&state_path).unwrap().permissions();
 
-        let staged_path = directory.path().join(".ranki-sync-test.tmp");
-        super::open_sync_state_temp(&staged_path, Some(&permissions)).unwrap();
+        let temporary =
+            super::sync_state_temp(directory.path(), Some(&permissions))
+                .unwrap();
+        assert_eq!(
+            temporary.path().parent(),
+            Some(directory.path()),
+            "the staging file sits beside the sync state"
+        );
+        assert!(
+            temporary
+                .path()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".ranki-sync-"),
+            "{}",
+            temporary.path().display()
+        );
 
-        let mode =
-            fs::metadata(&staged_path).unwrap().permissions().mode() & 0o777;
+        let mode = fs::metadata(temporary.path()).unwrap().permissions().mode()
+            & 0o777;
         assert_eq!(mode & 0o004, 0, "staged sync state is world readable");
         assert_eq!(mode, 0o400);
     }

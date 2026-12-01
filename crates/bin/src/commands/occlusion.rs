@@ -13,11 +13,10 @@ use ranki_storage::Collection;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process;
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
 
 use crate::CliError;
 use crate::CliResult;
@@ -138,37 +137,21 @@ fn safe_media_name(image: &Path) -> CliResult<&str> {
     Ok(name)
 }
 
-fn stage_image_temp(media_dir: &Path, image: &Path) -> CliResult<PathBuf> {
+fn stage_image_temp(
+    media_dir: &Path,
+    image: &Path,
+) -> CliResult<tempfile::NamedTempFile> {
     let mut source = fs::File::open(image)?;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| CliError::Message(error.to_string()))?
-        .as_nanos();
-    for attempt in 0..100_u32 {
-        let candidate = media_dir.join(format!(
-            ".ranki-media-{}-{stamp}-{attempt}.tmp",
-            process::id()
-        ));
-        let mut staged = match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                continue;
-            }
-            Err(error) => return Err(error.into()),
-        };
-        if let Err(error) = io::copy(&mut source, &mut staged) {
-            let _ = fs::remove_file(&candidate);
-            return Err(error.into());
-        }
-        return Ok(candidate);
-    }
-    Err(CliError::Message(
-        "cannot allocate a temporary media file".into(),
-    ))
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".ranki-media-").suffix(".tmp");
+    // The copy that publishes the image gives it the staged file's mode, so
+    // the staged file is created with the mode a plain create would have, less
+    // the umask.
+    #[cfg(unix)]
+    builder.permissions(fs::Permissions::from_mode(0o666));
+    let mut staged = builder.tempfile_in(media_dir)?;
+    io::copy(&mut source, staged.as_file_mut())?;
+    Ok(staged)
 }
 
 fn reserve_media_name(
@@ -217,7 +200,7 @@ pub fn add_image_occlusion(
     fs::create_dir_all(media_dir)?;
     let reserved = reserve_media_name(media_dir, media_name)?;
     let staged = match stage_image_temp(media_dir, image) {
-        Ok(path) => path,
+        Ok(staged) => staged,
         Err(error) => {
             let _ = fs::remove_file(&reserved);
             return Err(error);
@@ -239,15 +222,15 @@ pub fn add_image_occlusion(
             fields: stored_fields,
             tags: tags.to_vec(),
         };
-        fs::copy(&staged, &reserved)?;
+        fs::copy(staged.path(), &reserved)?;
         let ids = collection.add_note(&note)?;
-        let _ = fs::remove_file(&staged);
         Ok(ids)
     })();
+    // The staged copy is deleted here whether or not the note was added.
+    drop(staged);
     let ids = match result {
         Ok(ids) => ids,
         Err(error) => {
-            let _ = fs::remove_file(&staged);
             let _ = fs::remove_file(&reserved);
             return Err(error);
         }
