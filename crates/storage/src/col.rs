@@ -54,12 +54,12 @@ pub fn ensure_due_indexes(conn: &Connection) -> Result<(), StoreError> {
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' \
              AND name IN ('idx_ranki_cards_queue_due', 'idx_ranki_cards_queue_ord', \
-                          'idx_ranki_cards_new_gather')",
+                          'idx_ranki_cards_new_gather', 'idx_ranki_cards_count')",
             [],
             |row| row.get(0),
         )
         .map_err(backend)?;
-    if existing == 3 {
+    if existing == 4 {
         return Ok(());
     }
     let mut statement = conn
@@ -70,7 +70,7 @@ pub fn ensure_due_indexes(conn: &Connection) -> Result<(), StoreError> {
         .map_err(backend)?
         .collect::<Result<HashSet<_>, _>>()
         .map_err(backend)?;
-    if !["queue", "due", "id", "ord", "did"]
+    if !["queue", "due", "id", "ord", "did", "odid", "odue"]
         .into_iter()
         .all(|name| columns.contains(name))
     {
@@ -79,7 +79,8 @@ pub fn ensure_due_indexes(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_ranki_cards_queue_due ON cards (queue, due, id); \
          CREATE INDEX IF NOT EXISTS idx_ranki_cards_queue_ord ON cards (queue, ord, due); \
-         CREATE INDEX IF NOT EXISTS idx_ranki_cards_new_gather ON cards (queue, did, due, ord)",
+         CREATE INDEX IF NOT EXISTS idx_ranki_cards_new_gather ON cards (queue, did, due, ord); \
+         CREATE INDEX IF NOT EXISTS idx_ranki_cards_count ON cards (queue, odid, due, odue)",
     )
     .map_err(backend)
 }

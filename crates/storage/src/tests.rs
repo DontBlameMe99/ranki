@@ -228,22 +228,135 @@ fn update_note_rejects_cloze_edits_that_change_the_card_set() {
     );
 }
 
+fn has_index(collection: &Collection, name: &str) -> bool {
+    let count: i64 = collection
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+            [name],
+            |row| row.get(0),
+        )
+        .unwrap();
+    count == 1
+}
+
 fn assert_due_indexes(collection: &Collection) {
     for name in [
         "idx_ranki_cards_queue_due",
         "idx_ranki_cards_queue_ord",
         "idx_ranki_cards_new_gather",
+        "idx_ranki_cards_count",
     ] {
-        let count: i64 = collection
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
-                [name],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(count, 1, "missing index {name}");
+        assert!(has_index(collection, name), "missing index {name}");
     }
+}
+
+fn plan_steps(
+    collection: &Collection,
+    sql: &str,
+    parameters: &[i64],
+) -> Vec<String> {
+    let mut statement = collection
+        .conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .unwrap();
+    let rows = statement
+        .query_map(rusqlite::params_from_iter(parameters), |row| {
+            row.get::<_, String>(3)
+        })
+        .unwrap();
+    rows.map(|row| row.unwrap()).collect()
+}
+
+#[test]
+fn open_creates_the_card_count_index() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("collection.anki2");
+    let collection = Collection::create(&path).unwrap();
+    assert!(has_index(&collection, "idx_ranki_cards_count"));
+    drop(collection);
+
+    let collection = Collection::open(&path).unwrap();
+    assert!(has_index(&collection, "idx_ranki_cards_count"));
+}
+
+#[test]
+fn open_adds_the_card_count_index_to_older_collections() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("collection.anki2");
+    let collection = Collection::create(&path).unwrap();
+    collection
+        .conn
+        .execute_batch("DROP INDEX idx_ranki_cards_count")
+        .unwrap();
+    assert!(!has_index(&collection, "idx_ranki_cards_count"));
+    drop(collection);
+
+    let collection = Collection::open(&path).unwrap();
+    assert_due_indexes(&collection);
+}
+
+#[test]
+fn count_queries_read_the_card_count_index() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("collection.anki2");
+    let mut collection = Collection::create(&path).unwrap();
+    let other = collection.create_deck("Other").unwrap();
+    for (fields, deck_id) in [
+        (["first", "one"], 1),
+        (["second", "two"], 1),
+        (["third", "three"], other.id),
+    ] {
+        collection
+            .add_note(&NewNote {
+                model_id: 1,
+                deck_id,
+                fields: fields.iter().map(|value| (*value).into()).collect(),
+                tags: Vec::new(),
+            })
+            .unwrap();
+    }
+    let now = super::anki::now_secs().unwrap();
+    assert_eq!(collection.stats(None, now).unwrap().new_cards, 3);
+    assert_eq!(collection.due_forecast(7, now).unwrap().len(), 7);
+    assert_eq!(collection.deck_stats(now).unwrap().len(), 2);
+
+    let stats = plan_steps(
+        &collection,
+        &super::store::stats_sql("", ""),
+        &[i64::MAX, i64::MAX],
+    );
+    assert!(
+        stats
+            .iter()
+            .any(|step| step.contains("idx_ranki_cards_count")),
+        "{stats:?}"
+    );
+    let filtered = plan_steps(
+        &collection,
+        &super::store::stats_sql(
+            &format!("AND {} IN (?3)", super::HOME_DECK_SQL),
+            &format!("WHERE {} IN (?3)", super::HOME_DECK_SQL),
+        ),
+        &[i64::MAX, i64::MAX, 1],
+    );
+    assert!(
+        filtered
+            .iter()
+            .any(|step| step.contains("idx_ranki_cards_count")),
+        "{filtered:?}"
+    );
+    let forecast = plan_steps(
+        &collection,
+        &super::store::due_forecast_sql(),
+        &[i64::MAX, i64::MAX, i64::MAX],
+    );
+    assert!(
+        forecast
+            .iter()
+            .any(|step| step.contains("idx_ranki_cards_count")),
+        "{forecast:?}"
+    );
 }
 
 #[test]
