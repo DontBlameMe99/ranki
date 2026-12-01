@@ -57,13 +57,6 @@ impl super::State {
             detail = detail.w_full().min_h(MOBILE_PREVIEW_MIN_HEIGHT);
         }
         let Some(id) = self.selected.primary() else {
-            detail.push_child(
-                col().grow(1.0).center().child(
-                    text("Select a card to preview it")
-                        .font(theme::TEXT_CAPTION)
-                        .color(colors.subtext),
-                ),
-            );
             return detail
                 .scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit));
         };

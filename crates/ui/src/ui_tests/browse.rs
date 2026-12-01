@@ -122,24 +122,122 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
 }
 
 #[test]
-fn browse_decks_start_collapsed_and_expand_on_click() -> Result<(), String> {
+fn browse_opens_the_selected_card_deck_and_toggles_it_on_click()
+-> Result<(), String> {
     let mut f = seed(2, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
     assert!(
-        f.rt.state.browse.expanded.is_empty(),
-        "decks start collapsed"
+        f.rt.state.browse.expanded.contains("Seeded"),
+        "the selected card's deck starts open"
     );
     assert_eq!(
         row_count(&f.rt, "browse-row-"),
-        0,
-        "cards are hidden by default"
+        2,
+        "the selected card's rows show"
     );
-    assert!(f.rt.find("browse-group-Seeded").is_some());
+
+    click_key(&mut f.rt, "browse-group-Seeded")?;
+    assert!(!f.rt.state.browse.expanded.contains("Seeded"));
+    assert_eq!(row_count(&f.rt, "browse-row-"), 0);
 
     click_key(&mut f.rt, "browse-group-Seeded")?;
     assert!(f.rt.state.browse.expanded.contains("Seeded"));
     assert_eq!(row_count(&f.rt, "browse-row-"), 2);
+    Ok(())
+}
+
+#[test]
+fn browse_keeps_a_closed_deck_closed_while_the_query_repeats()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "browse-group-Seeded")?;
+    assert!(!f.rt.state.browse.expanded.contains("Seeded"));
+
+    f.rt.update(|state, tx| state.goto(View::Decks, tx));
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    assert!(
+        !f.rt.state.browse.expanded.contains("Seeded"),
+        "a closed deck stays closed when the same query runs again"
+    );
+    assert_eq!(row_count(&f.rt, "browse-row-"), 0);
+    Ok(())
+}
+
+#[test]
+fn browse_opens_the_decks_above_the_selected_card() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    let model =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?;
+    let leaf =
+        f.rt.state
+            .store
+            .create_deck("Seeded::Child::Leaf")
+            .map_err(|error| error.to_string())?;
+    let note = NewNote {
+        model_id: model.id,
+        deck_id: leaf.id,
+        fields: vec![String::from("Deep card?"), String::from("Answer")],
+        tags: Vec::new(),
+    };
+    let _ =
+        f.rt.state
+            .store
+            .add_note(&note)
+            .map_err(|error| error.to_string())?;
+    f.rt.update(|state, tx| {
+        state.reload_collection();
+        state.goto(View::Browse, tx);
+    });
+    f.rt.frame(STEP);
+    for path in ["Seeded", "Seeded::Child", "Seeded::Child::Leaf"] {
+        assert!(
+            f.rt.state.browse.expanded.contains(path),
+            "{path} should be open above the selected card"
+        );
+        assert!(f.rt.find(&format!("browse-group-{path}")).is_some());
+    }
+    assert_eq!(row_count(&f.rt, "browse-row-"), 1);
+    Ok(())
+}
+
+#[test]
+fn browse_preview_is_empty_without_a_selection() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let card =
+        f.rt.state
+            .browse
+            .selected
+            .primary()
+            .ok_or("no selected card")?;
+    assert!(f.rt.find("browse-preview-title").is_some());
+
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{card}"),
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    )?;
+    assert_eq!(
+        f.rt.state.browse.selected.primary(),
+        None,
+        "Ctrl-click clears the selection"
+    );
+    assert!(f.rt.find("browse-detail").is_some(), "the panel stays");
+    assert!(
+        f.rt.find("browse-preview-title").is_none(),
+        "an unselected panel draws no card"
+    );
     Ok(())
 }
 
@@ -243,7 +341,7 @@ fn browse_async_tick_reports_a_worker_query_error() -> Result<(), String> {
     let mut f = seed(3, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
-    assert!(f.rt.state.browse.expanded.is_empty());
+    assert!(!f.rt.state.browse.expanded.is_empty());
     f.rt.update(|state, tx| dispatch(state, UiAction::ClearBrowseSearch, tx));
     f.rt.update(|state, _| {
         state.browse.search = rune::TextEdit::new("Question 1");
