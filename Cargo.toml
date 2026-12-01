@@ -50,6 +50,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Card sound files decode in Rust; Rune owns the output device.
 symphonia = { version = "0.5", features = ["mp3"] }
+# Symphonia demuxes Ogg Opus but ships no Opus decoder.
+opuscule = "0.2"
 tempfile = "3"
 toml = "0.9"
 unicode-normalization = "0.1"

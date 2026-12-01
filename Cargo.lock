@@ -3844,6 +3844,7 @@ dependencies = [
  "chrono",
  "imagesize",
  "latex-rust",
+ "opuscule",
  "ranki-core",
  "ranki-format",
  "ranki-math",
