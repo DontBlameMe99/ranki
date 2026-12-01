@@ -6,7 +6,8 @@ use super::collection::current_stamp;
 use super::{EXTERNAL_CHANGE_MESSAGE, PendingScene, State, ToastKind, View};
 use crate::{browse, decks, review, settings, statistics, sync};
 
-/// Timers: the toast deadline, the study clock, and background sync progress.
+/// Timers: the toast deadline, the study clock, the pending window write, and
+/// background sync progress.
 pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     changed |= poll_startup(state, now, tx);
@@ -15,7 +16,9 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= poll_collection_stamp(state);
     changed |= poll_toast_expiry(state, now, tx);
     changed |= poll_subsystems(state, now, tx);
-    state.persist_if_changed();
+    if let Some(due) = state.persist_if_changed() {
+        tx.wake_at(due);
+    }
     if changed {
         tx.request_poll();
     }

@@ -7,7 +7,7 @@ use std::{
 };
 
 use ranki_core::FsrsScheduler;
-use ranki_model::{Deck, Id, NoteModel, Store, UiView};
+use ranki_model::{Deck, Id, NoteModel, Store, UiState, UiView};
 use ranki_sync::SyncOutcome;
 use rune::Tx;
 use rune_kit as kit;
@@ -123,6 +123,9 @@ pub struct State {
     pub pending_scene: Option<PendingScene>,
     /// Last settings written by the saver, so automatic saves dedupe.
     pub last_saved: ranki_model::Settings,
+    /// A write of window state alone: its frame clock deadline, and the
+    /// snapshot it was armed from so a later change pushes the deadline out.
+    pub pending_ui_write: Option<(f64, UiState)>,
 }
 /// Scene work that needs the frame's `Tx`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +193,7 @@ impl State {
             selected: saved.selected_deck,
             pending_scene: None,
             last_saved,
+            pending_ui_write: None,
         };
         state.reload_collection();
         persist::restore(&mut state, &saved);

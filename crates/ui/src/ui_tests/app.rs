@@ -2,16 +2,41 @@
 //! scrolling.
 
 use super::{
-    Rt, STEP, by_key, click_key, create_collection, expand_browse_decks,
-    no_save, press, runtime_at, seed, start_review,
+    Fixture, Rt, STEP, by_key, click_key, create_collection,
+    expand_browse_decks, no_save, press, runtime_at, seed, start_review,
 };
 use crate::{
-    Options,
+    Options, SettingsSaver, ThemeChoice,
     app::{self, Launch, State, View},
     decks, nav, theme,
 };
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::sync::{Arc, Mutex};
+
+/// Every snapshot the saver was given.
+type Saves = Arc<Mutex<Vec<Options>>>;
+
+fn saving_seed(count: usize) -> Result<(Fixture, Saves), String> {
+    let recorded: Saves = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&recorded);
+    let saver: SettingsSaver = Arc::new(move |settings| {
+        sink.lock()
+            .map_err(|error| error.to_string())?
+            .push(settings.clone());
+        Ok(())
+    });
+    Ok((seed(count, saver)?, recorded))
+}
+
+fn writes(saves: &Saves) -> Result<Vec<Options>, String> {
+    saves
+        .lock()
+        .map(|values| values.clone())
+        .map_err(|error| error.to_string())
+}
+
+/// A frame long enough for a coalesced write to become due.
+const SETTLED: f64 = 0.6;
 
 fn toast_view(state: &State, cx: &mut rune::Cx<State>) -> rune::El {
     nav::toasts(state, cx)
@@ -273,5 +298,82 @@ fn wheel_outside_screen_content_scrolls_the_page() -> Result<(), String> {
         );
     }
 
+    Ok(())
+}
+
+#[test]
+fn typing_a_query_writes_the_window_state_once() -> Result<(), String> {
+    let (mut f, saves) = saving_seed(3)?;
+    click_key(&mut f.rt, "decks-search")?;
+
+    let typed = "abcde";
+    for ch in typed.chars() {
+        press(&mut f.rt, Key::Text(ch.to_string()), Mods::default());
+    }
+    assert_eq!(f.rt.state.decks_ui.search.text, typed);
+
+    let during = writes(&saves)?.len();
+    assert_eq!(during, 0, "each keystroke wrote the window state");
+
+    f.rt.frame(SETTLED);
+    let values = writes(&saves)?;
+    assert_eq!(values.len(), 1, "the typing settled into one write");
+    assert_eq!(
+        values
+            .first()
+            .map(|settings| settings.ui_state.deck_query.as_str()),
+        Some(typed),
+        "the whole query is in the single write"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_settings_change_still_writes_on_the_next_frame() -> Result<(), String> {
+    let (mut f, saves) = saving_seed(1)?;
+    f.rt.update(|state, _| state.options.theme = ThemeChoice::Light);
+    f.rt.frame(STEP);
+
+    let values = writes(&saves)?;
+    assert_eq!(values.len(), 1, "a settings change is not deferred");
+    assert_eq!(
+        values.first().map(|settings| settings.theme),
+        Some(ThemeChoice::Light)
+    );
+    Ok(())
+}
+
+#[test]
+fn dragging_the_rail_divider_writes_the_final_width_once() -> Result<(), String>
+{
+    let (mut f, saves) = saving_seed(0)?;
+    let (x, y) = f.rt.find("nav-divider").ok_or("no nav divider")?;
+    let travel = [10.0_f32, 16.0, 22.0, 28.0, 34.0, 40.0];
+
+    f.rt.pointer_down(x, y);
+    for dx in travel {
+        f.rt.pointer_move(x + dx, y);
+        f.rt.frame(0.05);
+    }
+    let during = writes(&saves)?.len();
+    assert!(
+        during <= 1,
+        "the drag wrote {during} times over {} moves",
+        travel.len()
+    );
+
+    f.rt.pointer_up(x + 40.0, y);
+    f.rt.frame(SETTLED);
+    let values = writes(&saves)?;
+    assert_eq!(values.len(), 1, "the drag settled into one write");
+    let final_width = theme::NAV_WIDTH + 40.0;
+    assert_eq!(f.rt.state.nav.width, Some(final_width));
+    assert_eq!(
+        values
+            .first()
+            .and_then(|settings| settings.ui_state.nav_width),
+        Some(final_width),
+        "the saved width is the one the drag ended on"
+    );
     Ok(())
 }
