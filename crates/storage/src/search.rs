@@ -40,6 +40,7 @@ pub fn build(
     decks: &[Deck],
     models: &[NoteModel],
     today: i64,
+    next_day_at: i64,
     learn_cutoff: i64,
 ) -> Result<SearchQuery, StoreError> {
     let mut conditions = Vec::new();
@@ -58,6 +59,7 @@ pub fn build(
                 model_condition(value, models, &mut params)
             }
             Some(("is", value)) => state_condition(value, today, learn_cutoff)?,
+            Some(("prop", value)) => prop_condition(value, today, next_day_at)?,
             _ => {
                 needs_notes = true;
                 params.push(SqlValue::Text(like_pattern(token, false)));
@@ -108,7 +110,10 @@ pub fn needs_models(tokens: &[String]) -> bool {
 pub fn needs_timing(tokens: &[String]) -> bool {
     tokens.iter().any(|token| {
         token.split_once(':').is_some_and(|(key, value)| {
-            key.eq_ignore_ascii_case("is") && value.eq_ignore_ascii_case("due")
+            (key.eq_ignore_ascii_case("is")
+                && value.eq_ignore_ascii_case("due"))
+                || (key.eq_ignore_ascii_case("prop")
+                    && value.get(..3).is_some_and(|name| name == "due"))
         })
     })
 }
@@ -223,6 +228,49 @@ fn state_condition(
     Ok(condition)
 }
 
+/// Anki's `prop:due` and `prop:ivl` comparisons.
+///
+/// `prop:due` counts days away from today, so 0 is today, 1 is tomorrow, and -1
+/// was yesterday. Suspended, buried, and new cards never match. Review and day learning cards
+/// store a day number. Learning and preview cards store a timestamp that Anki
+/// divides into days against the next day boundary, truncating toward zero.
+fn prop_condition(
+    value: &str,
+    today: i64,
+    next_day_at: i64,
+) -> Result<String, StoreError> {
+    let unsupported = || {
+        StoreError::InvalidData(format!("unsupported prop: filter: {value}"))
+    };
+    let Some(split) = value.find(['<', '>', '=', '!']) else {
+        return Err(unsupported());
+    };
+    let (name, comparison) = value.split_at(split);
+    let operator_len = match comparison.as_bytes() {
+        [b'<' | b'>' | b'!', b'=', ..] => 2,
+        _ => 1,
+    };
+    let (operator, digits) = comparison.split_at(operator_len);
+    let number = digits.parse::<i64>().map_err(|_| {
+        StoreError::InvalidData(format!("invalid prop: value: {value}"))
+    })?;
+    match name {
+        "due" => {
+            let day = number.saturating_add(today);
+            let due = "(CASE WHEN c.odue != 0 THEN c.odue ELSE c.due END)";
+            Ok(format!(
+                "((c.queue IN (2, 3) AND {due} {operator} {day}) OR \
+                 (c.queue IN (1, 4) AND ({due} - {next_day_at}) / 86400 {operator} {number}))"
+            ))
+        }
+        "ivl" if number >= 0 => Ok(format!("c.ivl {operator} {number}")),
+        "ivl" => Err(StoreError::InvalidData(format!(
+            "invalid prop: interval: {value}"
+        ))),
+        _ => Err(unsupported()),
+    }
+}
+
 fn like_pattern(value: &str, wrap: bool) -> String {
     let escaped = value
         .replace('\\', "\\\\")
@@ -284,17 +332,26 @@ impl Collection {
         } else {
             Vec::new()
         };
-        let (today, learn_cutoff) = if search::needs_timing(&tokens) {
-            let now = anki::now_secs()?;
-            let timing = self.timing(now)?;
-            (
-                i64::from(timing.days_elapsed),
-                now.saturating_add(queue::learn_ahead_secs(&self.conn)?),
-            )
-        } else {
-            (0, 0)
-        };
-        search::build(&tokens, &decks, &models, today, learn_cutoff)
+        let (today, next_day_at, learn_cutoff) =
+            if search::needs_timing(&tokens) {
+                let now = anki::now_secs()?;
+                let timing = self.timing(now)?;
+                (
+                    i64::from(timing.days_elapsed),
+                    timing.next_day_at,
+                    now.saturating_add(queue::learn_ahead_secs(&self.conn)?),
+                )
+            } else {
+                (0, 0, 0)
+            };
+        search::build(
+            &tokens,
+            &decks,
+            &models,
+            today,
+            next_day_at,
+            learn_cutoff,
+        )
     }
 
     /// Chooses the smallest source that satisfies a card-id search.
@@ -378,5 +435,48 @@ impl Collection {
             ids.push(row.map_err(backend)?);
         }
         Ok(ids)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prop_condition;
+
+    #[test]
+    fn prop_due_shifts_review_days_and_keeps_learning_timestamps() {
+        let sql = prop_condition("due<=-1", 10, 1_700_000_000).unwrap();
+        assert_eq!(
+            sql,
+            "((c.queue IN (2, 3) AND (CASE WHEN c.odue != 0 THEN c.odue ELSE c.due END) <= 9) OR \
+             (c.queue IN (1, 4) AND ((CASE WHEN c.odue != 0 THEN c.odue ELSE c.due END) - 1700000000) / 86400 <= -1))"
+        );
+        let sql = prop_condition("due>=0", 10, 1_700_000_000).unwrap();
+        assert!(sql.contains(">= 10"), "today is added to review days");
+        assert!(
+            sql.ends_with("/ 86400 >= 0))"),
+            "learning keeps the raw value"
+        );
+    }
+
+    #[test]
+    fn prop_ivl_compares_the_interval_column() {
+        assert_eq!(
+            prop_condition("ivl>7", 10, 1_700_000_000).unwrap(),
+            "c.ivl > 7"
+        );
+        assert_eq!(
+            prop_condition("ivl!=0", 10, 1_700_000_000).unwrap(),
+            "c.ivl != 0"
+        );
+    }
+
+    #[test]
+    fn prop_rejects_unknown_operands_and_values() {
+        let none = 1_700_000_000;
+        assert!(prop_condition("due", 0, none).is_err());
+        assert!(prop_condition("ease>2.5", 0, none).is_err());
+        assert!(prop_condition("due=<1", 0, none).is_err());
+        assert!(prop_condition("ivl<-1", 0, none).is_err());
+        assert!(prop_condition("due>", 0, none).is_err());
     }
 }
