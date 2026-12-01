@@ -3756,7 +3756,7 @@ fn scheduled_siblings_are_buried_and_restored_after_rollover() {
 }
 
 #[test]
-fn filtered_cards_count_in_their_home_deck_on_original_due() {
+fn filtered_cards_count_in_the_filtered_deck() {
     let (_directory, path) = fixture();
     let now = now_secs();
     pin_v1_timing(&path);
@@ -3772,24 +3772,23 @@ fn filtered_cards_count_in_their_home_deck_on_original_due() {
     drop(conn);
 
     let store = Collection::open(&path).expect("open");
-    let stats = store.stats(Some(1), now).expect("home deck stats");
-    assert_eq!(
-        stats.review_cards, 2,
-        "filtered due day and home review count"
-    );
-    assert_eq!(stats.total_cards, 3);
+    // Cards in a filtered deck belong to it, exactly as in Anki. Their home
+    // deck stops counting them until the deck is emptied.
+    let home = store.stats(Some(1), now).expect("home deck stats");
+    assert_eq!(home.review_cards, 1);
+    assert_eq!(home.total_cards, 1);
     let totals = store.deck_stats(now).expect("deck stats");
     assert_eq!(
         totals
             .into_iter()
             .find(|(id, _)| *id == 1)
             .map(|(_, stats)| stats),
-        Some(stats)
+        Some(home)
     );
     assert_eq!(
         store.due_forecast(7, now).expect("forecast")[0],
-        2,
-        "only cards due on the original day are in today's bucket"
+        1,
+        "only the home deck's due card is in today's bucket"
     );
 }
 
@@ -4446,7 +4445,7 @@ fn all_decks_has_no_default_root_cap() {
 }
 
 #[test]
-fn preview_cards_stay_out_of_review_sessions() {
+fn preview_cards_join_review_sessions() {
     let (_directory, path) = fixture();
     let now = now_secs();
     {
@@ -4464,20 +4463,16 @@ fn preview_cards_stay_out_of_review_sessions() {
     }
     let store = Collection::open(&path).expect("open");
     let due = store.due_cards(None, 10, now).expect("due");
-    assert_eq!(
-        due.into_iter().map(|card| card.id).collect::<Vec<_>>(),
-        [11]
-    );
+    let mut ids: Vec<_> = due.into_iter().map(|card| card.id).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [10, 11], "a preview repeat is due again");
     assert_eq!(
         store.find_cards("is:due").expect("is:due"),
         [10],
-        "preview is still visible to Anki-style search"
+        "preview repeats match is:due"
     );
     let stats = store.stats(Some(1), now).expect("stats");
-    assert_eq!(
-        stats.learning_cards, 0,
-        "preview cannot select a study deck"
-    );
+    assert_eq!(stats.learning_cards, 1, "preview repeats count as learning");
 }
 
 #[test]

@@ -7,6 +7,7 @@ use clap_complete::CompleteEnv;
 use clap_complete::aot::Shell;
 use clap_complete::aot::generate;
 use ranki_format::UpdateCondition;
+use ranki_model::FilteredOrder;
 use ranki_model::Id;
 use ranki_model::Rating;
 use std::env;
@@ -176,6 +177,64 @@ pub struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum FilteredCommand {
+    /// Create a filtered deck and fill it from its search.
+    Create {
+        /// Deck name; use `::` for subdecks.
+        #[arg(long)]
+        name: String,
+        /// Anki search that selects the cards. Empty means every card.
+        #[arg(long, default_value = "", allow_hyphen_values = true)]
+        search: String,
+        /// How many matching cards to gather.
+        #[arg(long, default_value = "100", value_parser = parse_gather_limit)]
+        limit: usize,
+        /// The order cards are gathered and reviewed in.
+        #[arg(long, default_value = "due", value_parser = parse_order)]
+        order: FilteredOrder,
+        /// A second search, gathered after the first one.
+        #[arg(long, allow_hyphen_values = true)]
+        second_search: Option<String>,
+        /// How many cards the second search gathers.
+        #[arg(long, default_value = "100", value_parser = parse_gather_limit)]
+        second_limit: usize,
+        /// Order for the second search; defaults to the first order.
+        #[arg(long, value_parser = parse_order)]
+        second_order: Option<FilteredOrder>,
+        /// Show cards without changing their real scheduling.
+        #[arg(long)]
+        no_reschedule: bool,
+        /// Delay before a failed card returns in preview mode, in seconds.
+        #[arg(long, default_value = "60")]
+        preview_again: u32,
+        /// Delay before a hard card returns in preview mode, in seconds.
+        #[arg(long, default_value = "600")]
+        preview_hard: u32,
+        /// Delay before a good card returns in preview mode, in seconds.
+        #[arg(long, default_value = "0")]
+        preview_good: u32,
+        /// Keep the deck even when the search matches no cards.
+        #[arg(long)]
+        allow_empty: bool,
+    },
+    /// Refill a filtered deck from its saved searches.
+    Rebuild {
+        #[arg(value_name = "ID_OR_NAME")]
+        deck: DeckRef,
+    },
+    /// Put every card back in its home deck.
+    Empty {
+        #[arg(value_name = "ID_OR_NAME")]
+        deck: DeckRef,
+    },
+    /// Show a filtered deck's definition.
+    Show {
+        #[arg(value_name = "ID_OR_NAME")]
+        deck: DeckRef,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum Command {
     #[cfg(feature = "desktop")]
     /// Open the review window.
@@ -197,6 +256,11 @@ pub enum Command {
         #[arg(value_name = "ID_OR_NAME")]
         deck: DeckRef,
         name: String,
+    },
+    /// Create, edit, refill or empty a filtered deck.
+    DeckFilter {
+        #[command(subcommand)]
+        command: FilteredCommand,
     },
     /// Remove a deck and its subdecks.
     DeckRemove {
@@ -507,6 +571,17 @@ fn invalid_rating(value: &str) -> String {
     format!(
         "invalid rating '{value}', expected 1, 2, 3, 4, again, hard, good, or easy"
     )
+}
+
+fn parse_gather_limit(value: &str) -> Result<usize, String> {
+    value
+        .parse::<usize>()
+        .map_err(|_| format!("invalid limit '{value}'"))
+}
+
+fn parse_order(value: &str) -> Result<FilteredOrder, String> {
+    FilteredOrder::parse(value)
+        .ok_or_else(|| format!("unknown order '{value}'"))
 }
 
 fn parse_limit(value: &str) -> Result<usize, String> {

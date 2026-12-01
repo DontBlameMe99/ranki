@@ -85,7 +85,11 @@ impl CardQueue {
     pub const fn is_due(self) -> bool {
         matches!(
             self,
-            Self::New | Self::Learning | Self::Review | Self::DayLearning
+            Self::New
+                | Self::Learning
+                | Self::Review
+                | Self::DayLearning
+                | Self::Preview
         )
     }
 }

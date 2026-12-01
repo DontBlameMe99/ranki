@@ -54,12 +54,15 @@ pub fn ensure_due_indexes(conn: &Connection) -> Result<(), StoreError> {
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' \
              AND name IN ('idx_ranki_cards_queue_due', 'idx_ranki_cards_queue_ord', \
-                          'idx_ranki_cards_new_gather', 'idx_ranki_cards_count')",
+                          'idx_ranki_cards_new_gather')",
             [],
             |row| row.get(0),
         )
         .map_err(backend)?;
-    if existing == 4 {
+    // The dedicated count index is gone: counts read the card's own deck now,
+    // which the queue and gather indexes already cover. Older collections keep
+    // their copy harmless until the next vacuum.
+    if existing == 3 {
         return Ok(());
     }
     let mut statement = conn
@@ -79,8 +82,7 @@ pub fn ensure_due_indexes(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_ranki_cards_queue_due ON cards (queue, due, id); \
          CREATE INDEX IF NOT EXISTS idx_ranki_cards_queue_ord ON cards (queue, ord, due); \
-         CREATE INDEX IF NOT EXISTS idx_ranki_cards_new_gather ON cards (queue, did, due, ord); \
-         CREATE INDEX IF NOT EXISTS idx_ranki_cards_count ON cards (queue, odid, due, odue)",
+         CREATE INDEX IF NOT EXISTS idx_ranki_cards_new_gather ON cards (queue, did, due, ord)",
     )
     .map_err(backend)
 }

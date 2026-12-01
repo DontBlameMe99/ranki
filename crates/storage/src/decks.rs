@@ -6,8 +6,6 @@
 //! rename or remove decks.
 
 use crate::Collection;
-use crate::HOME_DECK_SQL;
-use crate::TRUE_DUE_SQL;
 use crate::anki;
 use crate::col::ColStamp;
 use crate::col::col_mod;
@@ -54,12 +52,12 @@ pub fn deck_card_counts(
     learn_cutoff: i64,
 ) -> Result<HashMap<Id, DeckStats>, StoreError> {
     let mut statement = conn
-        .prepare(&format!(
-            "SELECT {HOME_DECK_SQL}, SUM(CASE WHEN c.queue = 0 THEN 1 ELSE 0 END), \
-             SUM(CASE WHEN (c.queue = 1 AND {TRUE_DUE_SQL} <= ?1) OR (c.queue = 3 AND {TRUE_DUE_SQL} <= ?2) THEN 1 ELSE 0 END), \
-             SUM(CASE WHEN c.queue = 2 AND {TRUE_DUE_SQL} <= ?2 THEN 1 ELSE 0 END), COUNT(*) FROM cards c GROUP BY \
-             {HOME_DECK_SQL}",
-        ))
+        .prepare(
+            "SELECT c.did, SUM(CASE WHEN c.queue = 0 THEN 1 ELSE 0 END), \
+             SUM(CASE WHEN (c.queue IN (1, 4) AND c.due <= ?1) OR (c.queue = 3 AND c.due <= ?2) THEN 1 ELSE 0 END), \
+             SUM(CASE WHEN c.queue = 2 AND c.due <= ?2 THEN 1 ELSE 0 END), COUNT(*) FROM cards c GROUP BY \
+             c.did",
+        )
         .map_err(backend)?;
     let rows = statement
         .query_map(params![learn_cutoff, today], |row| {

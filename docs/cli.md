@@ -71,6 +71,30 @@ ranki check
 
 Deck ids come from `ranki decks`. Card ids come from `due` or `search`. `show` prints a note id for `note-edit`. `card-info` is an alias of `show`. `card-suspend` and `card-unsuspend` change its queue. `card-move` accepts a deck id or name. `card-delete` removes one card and deletes its note only when no other cards remain. `note-delete` removes a note and all of its cards. A note with no cards reports `note has no cards` because there is nothing to delete. `add-note` takes fields in the model's field order.
 
+## Filtered decks
+
+A filtered deck is a saved search that borrows cards from their home decks. Cards
+come back when they are studied through, or when the deck is emptied.
+
+```bash
+ranki deck-filter create --name "Exam cram" --search "tag:exam" --limit 100 --order due
+ranki deck-filter create --name "Preview" --search "deck:Spanish" --limit 20 \
+  --order added --no-reschedule --preview-again 60 --preview-hard 600 --preview-good 0
+ranki deck-filter show "Exam cram"
+ranki deck-filter rebuild "Exam cram"
+ranki deck-filter empty "Exam cram"
+```
+
+`--search` takes the same syntax as `search`, and an empty search gathers every
+card. `--order` is one of `oldest-reviewed-first`, `random`,
+`intervals-ascending`, `intervals-descending`, `lapses`, `added`, `due`, or
+`reverse-added`. A second search is available with `--second-search`,
+`--second-limit`, and `--second-order`. With `--no-reschedule` answers do not
+change real scheduling, the three `--preview-*` delays decide when a card comes
+back in the session, and a zero delay returns it home. `create` refuses a search
+that matches nothing unless `--allow-empty` is given. Deleting a filtered deck
+with `deck-remove` returns its cards instead of deleting them.
+
 ## Import, export, and restore
 
 ```bash

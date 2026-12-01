@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 VERSION = 1
-STAGES = ("import", "replay", "export", "reimport")
+STAGES = ("import", "replay", "export", "reimport", "filtered")
 STEPS = 48
 DAYS = 30
 LABEL = "ranki-anki-parity"
@@ -265,16 +265,21 @@ import sys
 import sqlite3
 
 from anki.collection import Collection, ImportAnkiPackageRequest
+from anki.decks_pb2 import FilteredDeckForUpdate
 from anki.import_export_pb2 import ImportAnkiPackageOptions, ExportAnkiPackageOptions
 from anki.scheduler.v3 import CardAnswer
 import anki
 from importlib.metadata import version as package_version
 
 
-def queued(col):
+def queued(col, deck_id=None):
     seen = set()
-    for deck in col.decks.all_names_and_ids():
-        col.decks.select(deck.id)
+    if deck_id is None:
+        ids = [deck.id for deck in col.decks.all_names_and_ids()]
+    else:
+        ids = [deck_id]
+    for selected in ids:
+        col.decks.select(selected)
         for index, item in enumerate(col.sched.get_queued_cards(fetch_limit=100000).cards):
             card_id = int(item.card.id)
             if card_id in seen:
@@ -305,11 +310,12 @@ def main():
             print(json.dumps({"ok": True}))
         elif command == "due":
             cards = []
+            deck_id = int(sys.argv[3]) if len(sys.argv) > 3 else None
             connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             guids = {row[0]: row[1]
                      for row in connection.execute("SELECT id, guid FROM notes")}
             connection.close()
-            for item, top in queued(col):
+            for item, top in queued(col, deck_id):
                 guid = str(guids.get(int(item.card.note_id), item.card.note_id))
                 cards.append({"id": int(item.card.id), "guid": guid,
                               "ord": int(item.card.template_idx), "top": top})
@@ -318,7 +324,8 @@ def main():
             card_id = int(sys.argv[3])
             rating = int(sys.argv[4])
             answered_at = int(sys.argv[5])
-            for item, top in queued(col):
+            deck_id = int(sys.argv[6]) if len(sys.argv) > 6 else None
+            for item, top in queued(col, deck_id):
                 if not top or int(item.card.id) != card_id:
                     continue
                 states = item.states
@@ -332,6 +339,31 @@ def main():
                 break
             else:
                 raise RuntimeError(f"card is not queued: {card_id}")
+        elif command == "filtered_create":
+            spec = json.loads(sys.argv[3])
+            request = FilteredDeckForUpdate(name=spec["name"])
+            config = request.config
+            config.reschedule = bool(spec["reschedule"])
+            for term in spec["search_terms"]:
+                entry = config.search_terms.add()
+                entry.search = term["search"]
+                entry.limit = int(term["limit"])
+                entry.order = int(term["order"])
+            config.preview_again_secs = int(spec["preview_again_secs"])
+            config.preview_hard_secs = int(spec["preview_hard_secs"])
+            config.preview_good_secs = int(spec["preview_good_secs"])
+            request.allow_empty = bool(spec.get("allow_empty", False))
+            created = col.decks.add_or_update_filtered_deck(request)
+            stored = col.decks.get_or_create_filtered_deck(created.id)
+            print(json.dumps({"id": int(created.id), "name": stored.name}))
+        elif command == "filtered_rebuild":
+            deck_id = int(sys.argv[3])
+            col.decks.rebuild_filtered_deck(deck_id)
+            print(json.dumps({"ok": True, "id": deck_id}))
+        elif command == "filtered_empty":
+            deck_id = int(sys.argv[3])
+            col.decks.empty_filtered_deck(deck_id)
+            print(json.dumps({"ok": True, "id": deck_id}))
         elif command == "export":
             col.export_anki_package(
                 out_path=sys.argv[3],
@@ -647,18 +679,60 @@ def norm_note_type(entry, name=None):
     }
 
 
+def norm_search_terms(entries):
+    result = []
+    for entry in entries or []:
+        if isinstance(entry, bytes):
+            values = proto_fields(entry)
+            result.append({
+                "search": ptext(pget(values, 1, "")),
+                "limit": int(pget(values, 2, 0) or 0),
+                "order": int(pget(values, 3, 0) or 0),
+            })
+        elif isinstance(entry, (list, tuple)) and len(entry) >= 3:
+            result.append({
+                "search": ptext(entry[1]),
+                "limit": int(entry[0] or 0),
+                "order": int(entry[2] or 0),
+            })
+    return result
+
+
+def norm_filtered_deck(name, reschedule, terms, again, hard, good):
+    return {
+        "name": name,
+        "kind": "filtered",
+        "reschedule": bool(reschedule),
+        "search_terms": terms,
+        "preview_again_secs": int(again or 0),
+        "preview_hard_secs": int(hard or 0),
+        "preview_good_secs": int(good or 0),
+    }
+
+
 def normalize_deck(entry, name=None):
+    deck_name = ptext(name if name is not None else entry.get("name")).replace("\x1f", "::")
     kind = entry.get("kind")
     if isinstance(kind, bytes):
         kind_fields = proto_fields(kind)
+        filtered = pget(kind_fields, 2)
+        if filtered is not None:
+            values = proto_fields(filtered)
+            return norm_filtered_deck(
+                deck_name, pget(values, 1, False), norm_search_terms(values.get(2)),
+                pget(values, 7, 0), pget(values, 5, 0), pget(values, 6, 0))
         normal = proto_fields(pget(kind_fields, 1, b"")) if 1 in kind_fields else {}
     elif isinstance(kind, dict):
         normal = kind.get("normal", {})
     else:
-        normal = {}
-    if not isinstance(kind, (bytes, dict)):
+        if int(entry.get("dyn", 0) or 0):
+            return norm_filtered_deck(
+                deck_name, entry.get("resched", 0), norm_search_terms(entry.get("terms")),
+                entry.get("previewAgainSecs"), entry.get("previewHardSecs"),
+                entry.get("previewGoodSecs"))
         return {
-            "name": ptext(name if name is not None else entry.get("name")).replace("\x1f", "::"),
+            "name": deck_name,
+            "kind": "normal",
             "description": ptext(entry.get("desc", "")),
             "extend_new": int(entry.get("extendNew", 0) or 0),
             "extend_review": int(entry.get("extendRev", 0) or 0),
@@ -668,7 +742,8 @@ def normalize_deck(entry, name=None):
             "desired_retention": f32(entry.get("desiredRetention")),
         }
     return {
-        "name": ptext(name if name is not None else entry.get("name")).replace("\x1f", "::"),
+        "name": deck_name,
+        "kind": "normal",
         "description": ptext(pget(normal, 4, entry.get("desc", ""))),
         "extend_new": int(pget(normal, 2, entry.get("extendNew", 0)) or 0),
         "extend_review": int(pget(normal, 3, entry.get("extendRev", 0)) or 0),
@@ -1058,6 +1133,161 @@ def ranki_due(binary, data, config, plan, epoch):
     return found
 
 
+FILTERED_ORDERS = {
+    "oldest-reviewed-first": 0,
+    "random": 1,
+    "intervals-ascending": 2,
+    "intervals-descending": 3,
+    "lapses": 4,
+    "added": 5,
+    "due": 6,
+    "reverse-added": 7,
+}
+
+
+def filtered_spec(name, search_terms, reschedule=True,
+                  preview_again_secs=60, preview_hard_secs=600,
+                  preview_good_secs=0):
+    return {
+        "name": name,
+        "search_terms": search_terms,
+        "reschedule": bool(reschedule),
+        "preview_again_secs": int(preview_again_secs),
+        "preview_hard_secs": int(preview_hard_secs),
+        "preview_good_secs": int(preview_good_secs),
+    }
+
+
+def filtered_create_command(spec):
+    terms = spec["search_terms"]
+    first = terms[0]
+    command = ["deck-filter", "create", "--name", spec["name"],
+               "--search", first["search"],
+               "--limit", str(int(first["limit"])),
+               "--order", first["order"]]
+    if len(terms) > 1:
+        second = terms[1]
+        command.extend(["--second-search", second["search"],
+                        "--second-limit", str(int(second["limit"])),
+                        "--second-order", second["order"]])
+    if not spec["reschedule"]:
+        command.append("--no-reschedule")
+    command.extend(["--preview-again", str(spec["preview_again_secs"]),
+                    "--preview-hard", str(spec["preview_hard_secs"]),
+                    "--preview-good", str(spec["preview_good_secs"])])
+    return command
+
+
+def filtered_create_payload(spec):
+    return {
+        "name": spec["name"],
+        "search_terms": [{"search": term["search"], "limit": int(term["limit"]),
+                          "order": FILTERED_ORDERS[term["order"]]}
+                         for term in spec["search_terms"]],
+        "reschedule": spec["reschedule"],
+        "preview_again_secs": spec["preview_again_secs"],
+        "preview_hard_secs": spec["preview_hard_secs"],
+        "preview_good_secs": spec["preview_good_secs"],
+    }
+
+
+def deck_id_by_name(collection, name):
+    connection = sqlite_connection(collection)
+    try:
+        row = connection.execute("SELECT id FROM decks WHERE name=?",
+                                 (name,)).fetchone()
+    finally:
+        connection.close()
+    if not row:
+        fail(f"deck not found: {name}")
+    return int(row[0])
+
+
+def card_id_for(collection, guid, ord_value):
+    connection = sqlite_connection(collection)
+    try:
+        row = connection.execute(
+            "SELECT c.id FROM cards c JOIN notes n ON n.id=c.nid "
+            "WHERE n.guid=? AND c.ord=?", (guid, int(ord_value))).fetchone()
+    finally:
+        connection.close()
+    if not row:
+        fail(f"card not found: {guid}:{ord_value}")
+    return int(row[0])
+
+
+def filtered_scenario(plan, helper, python, anki_collection, ranki_bin,
+                      ranki_data, ranki_config, base_env):
+    epoch = plan["epoch"]
+    ranki_db = ranki_data / "collection.anki2"
+    findings = []
+    notes = {"decks": {}, "answered": []}
+
+    def env_at(offset):
+        return frozen_env(base_env, epoch + offset, ranki_config)
+
+    def checkpoint(label):
+        findings.extend(diff_snapshots(
+            sqlite_snapshot(anki_collection, anki_collection.parent / "collection.media"),
+            sqlite_snapshot(ranki_db, ranki_data / "collection.media"),
+            label))
+
+    def anki_deck(name):
+        return notes["decks"][name]["anki"]
+
+    def create(spec):
+        name = spec["name"]
+        anki_call(helper, python, "filtered_create", env_at(0), anki_collection,
+                  json.dumps(filtered_create_payload(spec)))
+        ranki_call(ranki_bin, ranki_data, env_at(0), *filtered_create_command(spec))
+        notes["decks"][name] = {"anki": deck_id_by_name(anki_collection, name),
+                                "ranki": deck_id_by_name(ranki_db, name)}
+
+    def empty(name):
+        anki_call(helper, python, "filtered_empty", env_at(0), anki_collection,
+                  anki_deck(name))
+        ranki_call(ranki_bin, ranki_data, env_at(0), "deck-filter", "empty", name)
+
+    def rebuild(name):
+        anki_call(helper, python, "filtered_rebuild", env_at(0), anki_collection,
+                  anki_deck(name))
+        ranki_call(ranki_bin, ranki_data, env_at(0), "deck-filter", "rebuild", name)
+
+    def answer(name, rating, offset):
+        env = env_at(offset)
+        cards = anki_call(helper, python, "due", env, anki_collection,
+                          anki_deck(name))["cards"]
+        top = next((item for item in cards if item.get("top")), None)
+        record = {"deck": name, "epoch": epoch + offset, "rating": rating,
+                  "card": None}
+        if top is not None:
+            anki_call(helper, python, "answer", env, anki_collection, top["id"],
+                      rating, (epoch + offset) * 1000, anki_deck(name))
+            ranki_call(ranki_bin, ranki_data, env, "answer",
+                       card_id_for(ranki_db, top["guid"], top["ord"]), rating)
+            record["card"] = f"{top['guid']}:{top['ord']}"
+        notes["answered"].append(record)
+
+    create(filtered_spec("Parity filtered",
+                         [{"search": "", "limit": 20, "order": "due"}]))
+    checkpoint("filtered build")
+    for rating, offset in ((3, 0), (3, 3600), (1, 7200)):
+        answer("Parity filtered", rating, offset)
+    checkpoint("filtered answers")
+    empty("Parity filtered")
+    checkpoint("filtered empty")
+    rebuild("Parity filtered")
+    checkpoint("filtered rebuild")
+    create(filtered_spec("Parity preview",
+                         [{"search": "", "limit": 10, "order": "added"}],
+                         reschedule=False))
+    checkpoint("preview build")
+    for rating, offset in ((1, 3 * 3600), (4, 4 * 3600)):
+        answer("Parity preview", rating, offset)
+    checkpoint("preview answers")
+    return findings, notes
+
+
 def run_stage(plan, stage, deck, ranki_bin, work, base_env):
     fixture_source = Path(deck["path"])
     fixture = work / "fixture.apkg"
@@ -1106,6 +1336,12 @@ def run_stage(plan, stage, deck, ranki_bin, work, base_env):
             sqlite_snapshot(anki_collection, anki_collection.parent / "collection.media"),
             sqlite_snapshot(ranki_data / "collection.anki2", ranki_data / "collection.media"),
             "after import"))
+    elif stage == "filtered":
+        stage_findings, stage_notes = filtered_scenario(
+            plan, helper, python, anki_collection, ranki_bin, ranki_data,
+            ranki_config, base_env)
+        findings.extend(stage_findings)
+        notes.update(stage_notes)
     elif stage in ("export", "reimport"):
         anki_export = work / "anki.apkg"
         ranki_export = work / "ranki.apkg"

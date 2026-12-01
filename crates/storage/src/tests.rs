@@ -245,7 +245,6 @@ fn assert_due_indexes(collection: &Collection) {
         "idx_ranki_cards_queue_due",
         "idx_ranki_cards_queue_ord",
         "idx_ranki_cards_new_gather",
-        "idx_ranki_cards_count",
     ] {
         assert!(has_index(collection, name), "missing index {name}");
     }
@@ -269,27 +268,11 @@ fn plan_steps(
 }
 
 #[test]
-fn open_creates_the_card_count_index() {
+fn open_creates_the_due_indexes() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("collection.anki2");
     let collection = Collection::create(&path).unwrap();
-    assert!(has_index(&collection, "idx_ranki_cards_count"));
-    drop(collection);
-
-    let collection = Collection::open(&path).unwrap();
-    assert!(has_index(&collection, "idx_ranki_cards_count"));
-}
-
-#[test]
-fn open_adds_the_card_count_index_to_older_collections() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("collection.anki2");
-    let collection = Collection::create(&path).unwrap();
-    collection
-        .conn
-        .execute_batch("DROP INDEX idx_ranki_cards_count")
-        .unwrap();
-    assert!(!has_index(&collection, "idx_ranki_cards_count"));
+    assert_due_indexes(&collection);
     drop(collection);
 
     let collection = Collection::open(&path).unwrap();
@@ -297,7 +280,23 @@ fn open_adds_the_card_count_index_to_older_collections() {
 }
 
 #[test]
-fn count_queries_read_the_card_count_index() {
+fn open_adds_the_due_indexes_to_older_collections() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("collection.anki2");
+    let collection = Collection::create(&path).unwrap();
+    collection
+        .conn
+        .execute_batch("DROP INDEX idx_ranki_cards_new_gather")
+        .unwrap();
+    assert!(!has_index(&collection, "idx_ranki_cards_new_gather"));
+    drop(collection);
+
+    let collection = Collection::open(&path).unwrap();
+    assert_due_indexes(&collection);
+}
+
+#[test]
+fn count_queries_read_a_due_index() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("collection.anki2");
     let mut collection = Collection::create(&path).unwrap();
@@ -327,23 +326,18 @@ fn count_queries_read_the_card_count_index() {
         &[i64::MAX, i64::MAX],
     );
     assert!(
-        stats
-            .iter()
-            .any(|step| step.contains("idx_ranki_cards_count")),
+        stats.iter().any(|step| step.contains("idx_ranki_cards_")),
         "{stats:?}"
     );
     let filtered = plan_steps(
         &collection,
-        &super::store::stats_sql(
-            &format!("AND {} IN (?3)", super::HOME_DECK_SQL),
-            &format!("WHERE {} IN (?3)", super::HOME_DECK_SQL),
-        ),
+        &super::store::stats_sql("AND c.did IN (?3)", "WHERE c.did IN (?3)"),
         &[i64::MAX, i64::MAX, 1],
     );
     assert!(
         filtered
             .iter()
-            .any(|step| step.contains("idx_ranki_cards_count")),
+            .any(|step| step.contains("idx_ranki_cards_")),
         "{filtered:?}"
     );
     let forecast = plan_steps(
@@ -354,7 +348,7 @@ fn count_queries_read_the_card_count_index() {
     assert!(
         forecast
             .iter()
-            .any(|step| step.contains("idx_ranki_cards_count")),
+            .any(|step| step.contains("idx_ranki_cards_")),
         "{forecast:?}"
     );
 }

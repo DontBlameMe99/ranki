@@ -437,6 +437,17 @@ pub fn stage_width(viewport_width: f32) -> f32 {
     (viewport_width - 2.0 * PAGE_X).clamp(0.0, STAGE_WIDTH)
 }
 
+/// The label a preview rating shows: a delay, or `(end)` when the card goes
+/// home instead of coming back.
+#[must_use]
+pub fn preview_label(interval: i32) -> String {
+    if interval == 0 {
+        String::from("(end)")
+    } else {
+        interval_label(interval)
+    }
+}
+
 /// Converts an interval in days or negative seconds into an Anki-style label.
 #[must_use]
 #[expect(

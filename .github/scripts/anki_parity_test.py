@@ -69,6 +69,33 @@ def finding(field, left=1, right=2):
             "note": f"{field} differs"}
 
 
+def varint(value):
+    out = b""
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        out += bytes([byte | (0x80 if value else 0)])
+        if not value:
+            return out
+
+
+def proto_varint(number, value):
+    return varint(number << 3) + varint(value)
+
+
+def proto_bytes(number, payload):
+    return varint(number << 3 | 2) + varint(len(payload)) + payload
+
+
+def filtered_kind(reschedule, search_terms, again=0, hard=0, good=0):
+    body = proto_varint(1, 1 if reschedule else 0)
+    for search, limit, order in search_terms:
+        body += proto_bytes(2, proto_bytes(1, search.encode())
+                            + proto_varint(2, limit) + proto_varint(3, order))
+    body += proto_varint(5, hard) + proto_varint(6, good) + proto_varint(7, again)
+    return proto_bytes(2, body)
+
+
 class HarnessTest(unittest.TestCase):
     def write(self, root, name, value):
         path = Path(root) / name
@@ -172,6 +199,100 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(findings[0]["left"], 1)
         self.assertEqual(findings[0]["right"], 2)
 
+    def test_filtered_deck_normalizes_its_definition(self):
+        kind = filtered_kind(True, [("deck:Default", 20, 6), ("", 5, 5)],
+                             again=60, hard=600)
+        self.assertEqual(harness.normalize_deck({"kind": kind}, "Parity filtered"), {
+            "name": "Parity filtered",
+            "kind": "filtered",
+            "reschedule": True,
+            "search_terms": [{"search": "deck:Default", "limit": 20, "order": 6},
+                             {"search": "", "limit": 5, "order": 5}],
+            "preview_again_secs": 60,
+            "preview_hard_secs": 600,
+            "preview_good_secs": 0,
+        })
+
+    def test_a_changed_filtered_definition_shows_up_in_a_diff(self):
+        left = {"decks": {"Parity filtered": harness.normalize_deck(
+            {"kind": filtered_kind(True, [("deck:Default", 20, 6)])},
+            "Parity filtered")}}
+        right = {"decks": {"Parity filtered": harness.normalize_deck(
+            {"kind": filtered_kind(False, [("", 20, 6)])},
+            "Parity filtered")}}
+        fields = [item["field"]
+                  for item in harness.diff_snapshots(left, right, "filtered build")]
+        self.assertIn("decks.Parity filtered.reschedule", fields)
+        self.assertIn("decks.Parity filtered.search_terms.0.search", fields)
+
+    def test_legacy_filtered_deck_normalizes_the_same_definition(self):
+        deck = harness.normalize_deck({
+            "id": 7, "name": "Parity filtered", "dyn": 1, "resched": 1,
+            "terms": [[20, "deck:Default", 6]],
+            "previewAgainSecs": 60, "previewHardSecs": 600,
+        }, "Parity filtered")
+        self.assertEqual(deck, {
+            "name": "Parity filtered",
+            "kind": "filtered",
+            "reschedule": True,
+            "search_terms": [{"search": "deck:Default", "limit": 20, "order": 6}],
+            "preview_again_secs": 60,
+            "preview_hard_secs": 600,
+            "preview_good_secs": 0,
+        })
+
+    def test_normal_deck_keeps_its_fields(self):
+        kind = proto_bytes(1, proto_varint(2, 1) + proto_bytes(4, b"every card")
+                           + proto_varint(6, 30) + proto_varint(7, 25))
+        self.assertEqual(harness.normalize_deck({"kind": kind}, "Default"), {
+            "name": "Default",
+            "kind": "normal",
+            "description": "every card",
+            "extend_new": 1,
+            "extend_review": 0,
+            "markdown_description": False,
+            "new_limit": 25,
+            "review_limit": 30,
+            "desired_retention": None,
+        })
+        self.assertEqual(harness.normalize_deck({
+            "id": 1, "name": "Default", "desc": "every card", "extendNew": 1,
+            "newLimit": 25, "reviewLimit": 30,
+        }, "Default"), harness.normalize_deck({"kind": kind}, "Default"))
+
+    def test_filtered_stage_builds_the_same_deck_on_both_sides(self):
+        self.assertEqual(harness.STAGES[-1], "filtered")
+        spec = harness.filtered_spec(
+            "Parity preview", [{"search": "", "limit": 10, "order": "added"}],
+            reschedule=False)
+        self.assertEqual(harness.filtered_create_command(spec), [
+            "deck-filter", "create", "--name", "Parity preview", "--search", "",
+            "--limit", "10", "--order", "added", "--no-reschedule",
+            "--preview-again", "60", "--preview-hard", "600",
+            "--preview-good", "0"])
+        self.assertEqual(harness.filtered_create_payload(spec), {
+            "name": "Parity preview",
+            "search_terms": [{"search": "", "limit": 10, "order": 5}],
+            "reschedule": False,
+            "preview_again_secs": 60,
+            "preview_hard_secs": 600,
+            "preview_good_secs": 0,
+        })
+        timed = harness.filtered_spec(
+            "Parity filtered", [{"search": "is:due", "limit": 20, "order": "due"}],
+            preview_again_secs=120, preview_good_secs=30)
+        self.assertEqual(harness.filtered_create_command(timed)[-6:], [
+            "--preview-again", "120", "--preview-hard", "600",
+            "--preview-good", "30"])
+        self.assertEqual(harness.filtered_create_payload(timed)["search_terms"],
+                         [{"search": "is:due", "limit": 20, "order": 6}])
+
+    def test_plan_adds_a_filtered_shard_per_deck(self):
+        plan = plan_fixture()
+        self.assertEqual([(shard["stage"], shard["deck"]) for shard in plan["shards"]],
+                         [(stage, "471314658") for stage in harness.STAGES])
+        self.assertIn("filtered", plan["seeds"])
+
     def test_report_reopens_and_closes_one_issue(self):
         plan = plan_fixture()
         with tempfile.TemporaryDirectory() as root:
@@ -203,14 +324,9 @@ class HarnessTest(unittest.TestCase):
             again = json.loads((root / "two/issues" / f"{key}.json").read_text())
             self.assertEqual((again["state"], again["occurrences"]), ("open", 2))
 
-            self.write(root, "three/reports/import-471314658.json",
-                       report_fixture(plan, "import"))
-            self.write(root, "three/reports/replay-471314658.json",
-                       report_fixture(plan, "replay"))
-            self.write(root, "three/reports/export-471314658.json",
-                       report_fixture(plan, "export"))
-            self.write(root, "three/reports/reimport-471314658.json",
-                       report_fixture(plan, "reimport"))
+            for stage in harness.STAGES:
+                self.write(root, f"three/reports/{stage}-471314658.json",
+                           report_fixture(plan, stage))
             clean = self.report(
                 "--plan", root / "plan.json", "--reports", root / "three/reports",
                 "--out", root / "three/summary.json", "--issues-dir",
@@ -262,7 +378,7 @@ class HarnessTest(unittest.TestCase):
             summary = json.loads((root / "summary.json").read_text())
         self.assertEqual(status, 1)
         self.assertEqual(len(summary["invalid"]), 1)
-        self.assertEqual(len(summary["missing"]), 3)
+        self.assertEqual(len(summary["missing"]), len(harness.STAGES) - 1)
         self.assertEqual(summary["reports"], 0)
 
 

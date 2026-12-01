@@ -64,6 +64,8 @@ impl State {
         kit: &kit::Kit,
     ) {
         if let Some(menu) = self.menu {
+            let filtered =
+                state.store.filtered_deck(menu.id).ok().flatten().is_some();
             let mut builder = kit::Menu::new(format!("decks-menu-{}", menu.id))
                 .label("Deck actions")
                 .open(true)
@@ -73,13 +75,37 @@ impl State {
                         s.decks_ui.menu = None;
                         start_rename(s, menu.id);
                     },
-                ))
-                .item(kit::MenuItem::new("Options").on_select_tx(
-                    move |s: &mut AppState, _tx: &mut Tx| {
-                        s.decks_ui.menu = None;
-                        crate::deck_options::open(s, menu.id);
-                    },
-                ))
+                ));
+            if filtered {
+                builder = builder
+                    .item(kit::MenuItem::new("Edit filter").on_select_tx(
+                        move |s: &mut AppState, _tx: &mut Tx| {
+                            s.decks_ui.menu = None;
+                            crate::filtered_deck::open_edit(s, menu.id);
+                        },
+                    ))
+                    .item(kit::MenuItem::new("Rebuild").on_select_tx(
+                        move |s: &mut AppState, _tx: &mut Tx| {
+                            s.decks_ui.menu = None;
+                            crate::filtered_deck::rebuild(s, menu.id);
+                        },
+                    ))
+                    .item(kit::MenuItem::new("Empty").on_select_tx(
+                        move |s: &mut AppState, _tx: &mut Tx| {
+                            s.decks_ui.menu = None;
+                            crate::filtered_deck::empty(s, menu.id);
+                        },
+                    ));
+            } else {
+                builder =
+                    builder.item(kit::MenuItem::new("Options").on_select_tx(
+                        move |s: &mut AppState, _tx: &mut Tx| {
+                            s.decks_ui.menu = None;
+                            crate::deck_options::open(s, menu.id);
+                        },
+                    ));
+            }
+            builder = builder
                 .separator()
                 .item(kit::MenuItem::new("Export .apkg").on_select_tx(
                     move |s: &mut AppState, tx: &mut Tx| {
@@ -183,6 +209,15 @@ impl State {
                 open_create(state);
             },
         );
+        let filtered = toolbar_button(
+            style,
+            &icons::DECK_SEARCH,
+            "Filtered deck",
+            "decks-filtered-button",
+            |state: &mut AppState, _tx: &mut Tx| {
+                crate::filtered_deck::open_create(state);
+            },
+        );
         let actions = row()
             .flex_wrap()
             .items_center()
@@ -200,7 +235,13 @@ impl State {
             .justify_between()
             .gap(theme::SPACE_BLOCK)
             .child(title)
-            .child(actions.child(search).child(import).child(create))
+            .child(
+                actions
+                    .child(search)
+                    .child(import)
+                    .child(create)
+                    .child(filtered),
+            )
     }
 
     fn summary(

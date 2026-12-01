@@ -102,7 +102,7 @@ pub(super) fn rating_row(
                 .fill(shades.fill)
                 .motion(theme::SPRING)
                 .child(
-                    text(theme::interval_label(interval))
+                    text(theme::preview_label(interval))
                         .font(theme::text_style(12.0, 400.0))
                         .color(colors.text),
                 )

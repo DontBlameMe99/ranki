@@ -19,6 +19,7 @@ use crate::commands::cards::unsuspend_card;
 use crate::commands::check::check;
 use crate::commands::decks::list_decks;
 use crate::commands::decks::run_deck_command;
+use crate::commands::decks::run_filter_command;
 #[cfg(feature = "desktop")]
 use crate::commands::gui::open_gui;
 use crate::commands::models::print_models;
@@ -246,6 +247,7 @@ pub fn dispatch_command(
         Command::DeckCreate { .. }
         | Command::DeckRename { .. }
         | Command::DeckRemove { .. }
+        | Command::DeckFilter { .. }
         | Command::AddNote { .. }
         | Command::NoteEdit { .. }
         | Command::AddImageOcclusion { .. } => {
@@ -296,6 +298,9 @@ pub fn run_store_command(
         Command::DeckCreate { .. }
         | Command::DeckRename { .. }
         | Command::DeckRemove { .. } => run_deck_command(collection, command),
+        Command::DeckFilter { .. } => {
+            run_filter_command(collection, command, json)
+        }
         Command::Due { deck, limit, long } => {
             print_due(collection, deck.as_ref(), limit, long, json)
         }

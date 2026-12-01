@@ -205,9 +205,9 @@ fn fsrs_same_day_uses_short_term_scaling() {
 }
 
 #[test]
-fn suspended_buried_and_preview_cards_are_unchanged() {
+fn suspended_and_buried_cards_are_unchanged() {
     let fsrs = FsrsScheduler::default();
-    for queue in [CardQueue::Suspended, CardQueue::Buried, CardQueue::Preview] {
+    for queue in [CardQueue::Suspended, CardQueue::Buried] {
         let card = Card {
             queue,
             ..fsrs_card()
@@ -1105,7 +1105,7 @@ fn answer_time_is_capped_by_the_effective_preset() {
 fn unschedulable_cards_produce_no_decision() {
     let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
     let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
-    for queue in [CardQueue::Suspended, CardQueue::Buried, CardQueue::Preview] {
+    for queue in [CardQueue::Suspended, CardQueue::Buried] {
         let card = Card {
             queue,
             ..base_card()

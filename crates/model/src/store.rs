@@ -145,6 +145,86 @@ pub trait Store {
         )))
     }
 
+    /// Reads a deck's filtered definition, when it is a filtered deck.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection cannot be read.
+    fn filtered_deck(
+        &self,
+        _deck_id: Id,
+    ) -> Result<Option<crate::FilteredDeck>, StoreError> {
+        Ok(None)
+    }
+
+    /// Creates a filtered deck, fills it and returns its id and card count.
+    ///
+    /// Implementations that cannot create filtered decks return
+    /// [`StoreError::Unsupported`].
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the name is invalid, the search matches
+    /// nothing and `allow_empty` is false, or the write fails.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "name, definition and the empty-search override are distinct"
+    )]
+    fn create_filtered_deck(
+        &mut self,
+        _name: &str,
+        _definition: &crate::FilteredDeck,
+        _allow_empty: bool,
+    ) -> Result<(Id, usize), StoreError> {
+        Err(StoreError::Unsupported(String::from(
+            "filtered decks are not supported",
+        )))
+    }
+
+    /// Replaces a filtered deck's definition and refills it.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the deck is not filtered, the search
+    /// matches nothing and `allow_empty` is false, or the write fails.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "deck, definition and the empty-search override are distinct"
+    )]
+    fn update_filtered_deck(
+        &mut self,
+        _deck_id: Id,
+        _definition: &crate::FilteredDeck,
+        _allow_empty: bool,
+    ) -> Result<usize, StoreError> {
+        Err(StoreError::Unsupported(String::from(
+            "filtered decks are not supported",
+        )))
+    }
+
+    /// Puts a filtered deck's cards back and gathers them again.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the deck is not filtered or the write fails.
+    fn rebuild_filtered_deck(
+        &mut self,
+        _deck_id: Id,
+    ) -> Result<usize, StoreError> {
+        Err(StoreError::Unsupported(String::from(
+            "filtered decks are not supported",
+        )))
+    }
+
+    /// Returns every card in a filtered deck to its home deck.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the deck is not filtered or the write fails.
+    fn empty_filtered_deck(
+        &mut self,
+        _deck_id: Id,
+    ) -> Result<usize, StoreError> {
+        Err(StoreError::Unsupported(String::from(
+            "filtered decks are not supported",
+        )))
+    }
+
     /// Lists note models with their templates.
     ///
     /// # Errors
