@@ -59,6 +59,15 @@ pub fn apply_study_settings(config: &mut Config, settings: &Settings) -> bool {
     changed
 }
 
+/// Copies the optimizer's scheduler state into resolved settings.
+///
+/// The scheduler is built from these fields, so a session that runs a pass at
+/// startup schedules with the weights it just fitted.
+pub fn apply_scheduler_settings(settings: &mut Settings, config: &Config) {
+    settings.fsrs_params.clone_from(&config.scheduler.params);
+    settings.fsrs_decay = config.scheduler.decay;
+}
+
 #[cfg(feature = "desktop")]
 /// Reads the GUI's layout state from `ui-state.json` in the cache directory.
 pub fn load_ui_state() -> UiState {
@@ -496,6 +505,21 @@ mod tests {
             super::cli_sync_overrides(),
             super::CliSyncOverrides::default()
         );
+    }
+
+    #[test]
+    fn scheduler_settings_follow_the_optimizer() {
+        let mut config = Config::default();
+        config.scheduler.params = vec![0.5; 21];
+        config.scheduler.decay = 0.3;
+        let mut settings = Settings::resolve(&config, DataPaths::default());
+        settings.fsrs_params.clear();
+        settings.fsrs_decay = 0.5;
+
+        super::apply_scheduler_settings(&mut settings, &config);
+
+        assert_eq!(settings.fsrs_params, config.scheduler.params);
+        assert!((settings.fsrs_decay - 0.3).abs() < 1e-6);
     }
 
     #[cfg(feature = "desktop")]

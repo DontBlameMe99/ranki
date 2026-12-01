@@ -8,7 +8,8 @@ use super::{
 };
 use crate::{
     app::{
-        Confirmation, ToastKind, UiAction, View, dispatch, display_answer_key,
+        Confirmation, State as AppState, ToastKind, UiAction, View, dispatch,
+        display_answer_key,
     },
     review::{self, Phase},
     theme,
@@ -847,6 +848,78 @@ fn seed_one_step_card(count: usize) -> Result<(Fixture, Id), String> {
         .map_err(|error| error.to_string())?;
     f.rt.update(|state, _| state.reload_collection());
     Ok((f, quick.id))
+}
+
+/// A review card's four intervals, computed the way the session should.
+fn previews_for(
+    state: &AppState,
+    card: &ranki_model::Card,
+) -> ([i32; 4], [i32; 4]) {
+    let now: i64 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_secs()
+        .try_into()
+        .expect("time fits");
+    let timing = state.store.timing(now).expect("collection timing");
+    let last = state.store.last_review_secs(card.id).expect("last review");
+    let deck_aware = ranki_core::scheduler_for_card(
+        &state.scheduler,
+        state.store.as_ref(),
+        card,
+    )
+    .preview_all_timed(card, &timing, last);
+    let global = state.scheduler.preview_all_timed(card, &timing, last);
+    (deck_aware, global)
+}
+
+#[test]
+fn review_previews_follow_the_deck_preset() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let deck = f.deck;
+    let settings = DeckSettings {
+        desired_retention: 0.7,
+        ..DeckSettings::default()
+    };
+    f.rt.state
+        .store
+        .write_deck_settings(deck, &settings)
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| state.reload_collection());
+    start_review(&mut f);
+
+    let card =
+        f.rt.state
+            .review
+            .current
+            .clone()
+            .ok_or("no card on stage")?;
+    let (deck_aware, global) = previews_for(&f.rt.state, &card);
+    assert_eq!(
+        f.rt.state.review.previews, deck_aware,
+        "the stage schedules with the deck preset"
+    );
+    assert!(
+        f.rt.state.review.previews[3] > global[3],
+        "0.7 pushes Easy past the 0.9 the preset overrides: {} vs {}",
+        f.rt.state.review.previews[3],
+        global[3]
+    );
+    let easy = f.rt.state.review.previews[3];
+
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    let graded =
+        f.rt.state
+            .store
+            .card(card.id)
+            .map_err(|error| error.to_string())?
+            .ok_or("graded card is gone")?;
+    assert_eq!(
+        graded.interval, easy,
+        "grading keeps the interval the stage previewed"
+    );
+    Ok(())
 }
 
 #[test]

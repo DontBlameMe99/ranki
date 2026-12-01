@@ -77,11 +77,11 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
         .ok()
         .flatten()
         .unwrap_or(current);
-    let max_taken = state.store.max_taken_secs(card.deck_id).unwrap_or(60);
-    let scheduler = state
-        .scheduler
-        .with_steps(&state.review.steps)
-        .with_max_taken_secs(max_taken);
+    let scheduler = ranki_core::scheduler_for_card(
+        &state.scheduler,
+        state.store.as_ref(),
+        &card,
+    );
     let now = now_secs();
     let timing = timing(state, now);
     let last_review = state.store.last_review_secs(card.id).unwrap_or(None);

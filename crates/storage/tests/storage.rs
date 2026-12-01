@@ -5091,7 +5091,7 @@ fn scheduler_uses_anki_preset_fsrs_params_and_maximum_interval() {
 }
 
 #[test]
-fn empty_preset_params_use_anki_defaults() {
+fn empty_preset_params_keep_the_local_weights() {
     let (_directory, path) = fixture();
     let store = Collection::open(&path).expect("open");
     let mut preset = store
@@ -5129,7 +5129,7 @@ fn empty_preset_params_use_anki_defaults() {
         FsrsParams::from_slice(&[100.0; 21]).expect("local params"),
     );
     let scheduler = scheduler_for_card(&local, &store, &card);
-    assert_eq!(scheduler.params(), &FsrsParams::default());
+    assert_eq!(scheduler.params(), local.params());
 }
 
 #[test]

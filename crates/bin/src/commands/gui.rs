@@ -4,7 +4,6 @@ use ranki_storage::ReopeningCollection;
 use ranki_sync::SyncOutcome;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::thread;
 
 use crate::CliError;
 use crate::CliResult;
@@ -19,24 +18,20 @@ use crate::store::open_or_create;
 )]
 pub fn open_gui(
     settings: &config::Settings,
-    config: &config::Config,
+    config: &mut config::Config,
     sync_at_startup: bool,
     startup_sync_result: &Arc<Mutex<Option<SyncOutcome>>>,
 ) -> CliResult<Option<config::Settings>> {
     let collection = open_or_create(&settings.paths.collection)?;
     drop(collection);
+    // Runs before the window opens, so this session schedules with the weights
+    // the pass just fitted instead of waiting for the next launch.
+    maybe_optimize(config, settings);
     let store = ReopeningCollection::new(&settings.paths.collection);
     let mut options = settings.clone();
+    config::apply_scheduler_settings(&mut options, config);
     options.ui_state = config::load_ui_state();
     let saved = Arc::new(Mutex::new(config.clone()));
-    let optimize_config = Arc::clone(&saved);
-    let optimize_settings = settings.clone();
-    thread::spawn(move || {
-        let Ok(mut guard) = optimize_config.lock() else {
-            return;
-        };
-        maybe_optimize(&mut guard, &optimize_settings);
-    });
     let latest = Arc::new(Mutex::new(None::<config::Settings>));
     let latest_for_saver = Arc::clone(&latest);
     let save_settings: ranki_ui::SettingsSaver = Arc::new(move |current| {
