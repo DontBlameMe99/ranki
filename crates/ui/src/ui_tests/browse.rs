@@ -1951,15 +1951,27 @@ fn browse_rows_carry_no_checkbox_and_no_selection_bar() -> Result<(), String> {
             .find(|(_, node)| node.author_id() == Some(key.as_str()))
             .and_then(|(_, node)| node.toggled())
     };
-    let picked =
+    let picked = |f: &Fixture| {
         f.rt.state
             .browse
             .selected
             .ids()
             .iter()
             .filter(|id| ids.contains(id))
-            .count();
-    assert_eq!(picked, 1, "one card starts selected");
+            .count()
+    };
+    assert_eq!(picked(&f), 1, "one card starts selected");
+
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{}", ids[1]),
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    )?;
+    assert_eq!(picked(&f), 2, "Ctrl click picks a second card");
+
     for id in &ids {
         let expected = if f.rt.state.browse.selected.contains(*id) {
             Toggled::True
