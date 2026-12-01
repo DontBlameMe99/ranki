@@ -29,6 +29,7 @@ mod decks;
 mod entities;
 mod filtered;
 mod ids;
+mod load_balance;
 mod notes;
 mod options;
 mod queue;

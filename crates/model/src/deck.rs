@@ -27,6 +27,28 @@ impl Default for DeckSteps {
     }
 }
 
+/// One day of the window Anki's load balancer spreads reviews across.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoadBalanceDay {
+    /// Review cards of the same preset already due on this day.
+    pub cards: u32,
+    /// Day of the week, Monday is 0 and Sunday is 6.
+    pub weekday: u8,
+    /// Another card of the same note is due on this day.
+    pub sibling: bool,
+}
+
+/// The review load a load balancer sees for one preset, starting today.
+///
+/// Anki reads 99 days so that avoiding siblings can weigh days outside the
+/// fuzz window it schedules into.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LoadBalance {
+    pub days: Vec<LoadBalanceDay>,
+    /// Easy days percentages, Monday first, from the card's preset.
+    pub easy_days: Vec<f32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Deck {
     pub id: Id,

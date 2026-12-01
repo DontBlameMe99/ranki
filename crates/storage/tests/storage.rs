@@ -5215,7 +5215,8 @@ fn scheduler_uses_anki_preset_fsrs_params_and_maximum_interval() {
         .clone()
         .with_params(expected_params.clone())
         .with_maximum_interval(42);
-    let tuned = scheduler_for_card(&base, &store, &card);
+    let timing = store.timing(1_700_000_000).expect("timing");
+    let tuned = scheduler_for_card(&base, &store, &card, &timing);
 
     assert_eq!(tuned.params(), &expected_params);
     assert_eq!(tuned.preset().maximum_interval, 42);
@@ -5276,7 +5277,8 @@ fn empty_preset_params_keep_the_local_weights() {
     let local = FsrsScheduler::new(FsrsPreset::default()).with_params(
         FsrsParams::from_slice(&[100.0; 21]).expect("local params"),
     );
-    let scheduler = scheduler_for_card(&local, &store, &card);
+    let timing = store.timing(1_700_000_000).expect("timing");
+    let scheduler = scheduler_for_card(&local, &store, &card, &timing);
     assert_eq!(scheduler.params(), local.params());
 }
 
@@ -5346,8 +5348,9 @@ fn filtered_cards_use_home_deck_fsrs_preset() {
         flags: 0,
         data: String::new(),
     };
+    let timing = store.timing(1_700_000_000).expect("timing");
     let scheduler =
-        scheduler_for_card(&FsrsScheduler::default(), &store, &card);
+        scheduler_for_card(&FsrsScheduler::default(), &store, &card, &timing);
     let home_params = FsrsParams::from_slice(&home_preset.fsrs_params_6)
         .expect("home params");
     let filtered_params =
@@ -5658,5 +5661,203 @@ fn public_canonify_batch_refreshes_the_tag_cache_with_table_registry() {
     assert_eq!(
         store.tags().expect("tags after batch canonify"),
         ["cached", "Fresh::Leaf"]
+    );
+}
+
+#[test]
+fn load_balance_counts_review_cards_in_the_window() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let now = 1_700_000_000;
+    let timing = store.timing(now).expect("timing");
+    let today = timing.days_elapsed;
+    let first = store.add_note(&note(&["one", "a"], &[])).expect("note");
+    let second = store.add_note(&note(&["two", "a"], &[])).expect("note");
+    let learning = store.add_note(&note(&["three", "a"], &[])).expect("note");
+    let conn = Connection::open(&path).expect("write connection");
+    for id in first.iter().chain(second.iter()) {
+        conn.execute(
+            "UPDATE cards SET type = 2, queue = 2, due = ?1 WHERE id = ?2",
+            rusqlite::params![i64::from(today).saturating_add(2), id],
+        )
+        .expect("mark review");
+    }
+    conn.execute(
+        "UPDATE cards SET type = 1, queue = 1, due = ?1 WHERE id = ?2",
+        rusqlite::params![now, learning[0]],
+    )
+    .expect("mark learning");
+    drop(conn);
+
+    let window = store
+        .load_balance(1, first[0], &timing)
+        .expect("load balance")
+        .expect("balancing is on");
+    let cards: u32 = window.days.iter().map(|day| day.cards).sum();
+    assert_eq!(cards, 2);
+    assert_eq!(window.days.get(2).map(|day| day.cards), Some(2));
+    assert_eq!(window.days.first().map(|day| day.cards), Some(0));
+    assert_eq!(window.days.len(), 99);
+}
+
+#[test]
+fn load_balance_carries_the_presets_easy_days() {
+    let (_directory, path) = fixture();
+    let store = Collection::open(&path).expect("open");
+    let mut preset = store.preset(1).expect("preset").expect("default");
+    preset.easy_days_percentages = vec![1.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0];
+    store.write_preset(&preset).expect("write preset");
+    let timing = store.timing(1_700_000_000).expect("timing");
+    let window = store
+        .load_balance(1, 1, &timing)
+        .expect("load balance")
+        .expect("balancing is on");
+    assert_eq!(window.easy_days, [1.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0]);
+    assert_eq!(window.days.len(), 99);
+}
+
+#[test]
+fn a_disabled_load_balancer_reads_no_window() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    assert!(store.load_balancer_enabled().expect("enabled"));
+    store
+        .set_load_balancer_enabled(false)
+        .expect("disable balancing");
+    assert!(!store.load_balancer_enabled().expect("disabled"));
+    let timing = store.timing(1_700_000_000).expect("timing");
+    assert_eq!(store.load_balance(1, 1, &timing).expect("window"), None);
+    drop(store);
+    let conn = Connection::open(&path).expect("read connection");
+    let stored: String = conn
+        .query_row("SELECT conf FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("conf");
+    let value: Value = serde_json::from_str(&stored).expect("conf JSON");
+    assert_eq!(value["loadBalancerEnabled"], json!(false));
+}
+
+#[test]
+fn load_balance_marks_days_with_a_sibling_note() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let mut preset = store.preset(1).expect("preset").expect("default");
+    preset.bury_reviews = true;
+    store.write_preset(&preset).expect("write preset");
+    let now = 1_700_000_000;
+    let timing = store.timing(now).expect("timing");
+    let today = timing.days_elapsed;
+    let first = store.add_note(&note(&["one", "a"], &[])).expect("note");
+    let second = store.add_note(&note(&["two", "a"], &[])).expect("note");
+    let note_id = store
+        .card(first[0])
+        .expect("card")
+        .expect("first card")
+        .note_id;
+    let conn = Connection::open(&path).expect("write connection");
+    conn.execute(
+        "UPDATE cards SET nid = ?1, type = 2, queue = 2, due = ?2 WHERE id = ?3",
+        rusqlite::params![note_id, i64::from(today).saturating_add(3), first[0]],
+    )
+    .expect("mark first card");
+    conn.execute(
+        "UPDATE cards SET nid = ?1, type = 2, queue = 2, due = ?2 WHERE id = ?3",
+        rusqlite::params![note_id, i64::from(today).saturating_add(6), second[0]],
+    )
+    .expect("mark sibling card");
+    drop(conn);
+
+    let window = store
+        .load_balance(1, note_id, &timing)
+        .expect("load balance")
+        .expect("balancing is on");
+    assert_eq!(window.days.get(3).map(|day| day.sibling), Some(true));
+    assert_eq!(window.days.get(4).map(|day| day.sibling), Some(false));
+    assert_eq!(window.days.get(6).map(|day| day.sibling), Some(true));
+}
+
+#[test]
+fn a_busy_day_pushes_a_review_off_it() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let now = 1_700_000_000;
+    let timing = store.timing(now).expect("timing");
+    let today = timing.days_elapsed;
+    let ids = store.add_note(&note(&["one", "a"], &[])).expect("note");
+    let conn = Connection::open(&path).expect("write connection");
+    conn.execute(
+        "UPDATE cards SET type = 2, queue = 2, due = ?1, ivl = 1, reps = 5, \
+         data = '{\"s\":15.0,\"d\":5.0}' WHERE id = ?2",
+        rusqlite::params![i64::from(today), ids[0]],
+    )
+    .expect("mark review");
+    drop(conn);
+    let card = store.card(ids[0]).expect("card").expect("first card");
+
+    store
+        .set_load_balancer_enabled(false)
+        .expect("disable balancing");
+    let plain =
+        scheduler_for_card(&FsrsScheduler::default(), &store, &card, &timing)
+            .preview_timed(&card, Rating::Good, &timing, None);
+    assert!(
+        (3..=90).contains(&plain),
+        "the plain interval needs a fuzz window: {plain}"
+    );
+    store
+        .set_load_balancer_enabled(true)
+        .expect("enable balancing");
+
+    let conn = Connection::open(&path).expect("write connection");
+    for index in 0..40 {
+        conn.execute(
+            "INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, \
+             ivl, factor, reps, lapses, left, odue, odid, flags, data) \
+             VALUES (?1, 1, 1, 0, 0, -1, 2, 2, ?2, 30, 2500, 5, 0, 0, 0, 0, 0, '')",
+            rusqlite::params![
+                1_000 + index,
+                i64::from(today).saturating_add(i64::from(plain))
+            ],
+        )
+        .expect("busy day card");
+    }
+    drop(conn);
+
+    let balanced =
+        scheduler_for_card(&FsrsScheduler::default(), &store, &card, &timing)
+            .preview_timed(&card, Rating::Good, &timing, None);
+    assert_ne!(balanced, plain);
+}
+
+#[test]
+fn a_normalized_collection_reads_the_load_balancer_setting() {
+    let (_directory, path) = fixture();
+    write_schema18_config(&path, &[("loadBalancerEnabled", json!(false))]);
+    let store = Collection::open(&path).expect("open");
+    assert!(!store.load_balancer_enabled().expect("flag"));
+    let timing = store.timing(1_700_000_000).expect("timing");
+    assert_eq!(store.load_balance(1, 1, &timing).expect("window"), None);
+}
+
+#[test]
+fn setting_the_load_balancer_writes_the_normalized_config() {
+    let (_directory, path) = fixture();
+    write_schema18_config(&path, &[("loadBalancerEnabled", json!(true))]);
+    let mut store = Collection::open(&path).expect("open");
+    store
+        .set_load_balancer_enabled(false)
+        .expect("disable balancing");
+    assert!(!store.load_balancer_enabled().expect("flag"));
+    drop(store);
+    let conn = read_only(&path);
+    let stored: Vec<u8> = conn
+        .query_row(
+            "SELECT val FROM config WHERE key = 'loadBalancerEnabled'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("stored config");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stored).expect("json"),
+        json!(false)
     );
 }

@@ -300,7 +300,9 @@ def main():
     try:
         if command == "import":
             col.set_config("fsrs", True)
-            col.set_config("loadBalancerEnabled", False)
+            # Both sides balance reviews, so replay compares the same
+            # scheduling rules.
+            col.set_config("loadBalancerEnabled", True)
             request = ImportAnkiPackageRequest(
                 package_path=sys.argv[3],
                 options=ImportAnkiPackageOptions(
@@ -1099,6 +1101,30 @@ def align_creation_time(collection, created):
         connection.close()
 
 
+def set_load_balancer(collection, enabled):
+    """Turn the load balancer on or off in Ranki's collection.
+
+    Anki keeps the setting in the collection config; Ranki writes it to the
+    `config` table on normalized collections and to `col.conf` before that.
+    """
+    connection = sqlite3.connect(collection)
+    try:
+        if "config" in table_names(connection):
+            connection.execute(
+                "INSERT INTO config (key, usn, mtime_secs, val) "
+                "VALUES ('loadBalancerEnabled', -1, 0, ?) "
+                "ON CONFLICT(key) DO UPDATE SET val = excluded.val",
+                (json.dumps(enabled),))
+        row = connection.execute("SELECT conf FROM col WHERE id = 1").fetchone()
+        conf = (json_blob(row[0]) if row and row[0] else None) or {}
+        conf["loadBalancerEnabled"] = enabled
+        connection.execute("UPDATE col SET conf = ?1 WHERE id = 1",
+                           (json.dumps(conf),))
+        connection.commit()
+    finally:
+        connection.close()
+
+
 def import_pair(work, fixture, helper, python, base_env, plan):
     anki_collection = work / "anki" / "collection.anki2"
     anki_collection.parent.mkdir(parents=True, exist_ok=True)
@@ -1110,6 +1136,7 @@ def import_pair(work, fixture, helper, python, base_env, plan):
     # the package's. One timeline keeps day numbers comparable.
     align_creation_time(ranki_data / "collection.anki2",
                         collection_created(anki_collection))
+    set_load_balancer(ranki_data / "collection.anki2", True)
     return anki_collection, ranki_data, ranki_config
 
 

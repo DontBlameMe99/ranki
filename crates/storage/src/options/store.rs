@@ -10,6 +10,7 @@ use super::preset::preset_from_proto;
 use super::preset::preset_to_json;
 use super::preset::preset_to_proto;
 use crate::conn::invalid;
+use crate::load_balance::enabled;
 use crate::records;
 use ranki_model::DeckPreset;
 use ranki_model::EffectiveDeck;
@@ -18,7 +19,6 @@ use ranki_model::StoreError;
 use rusqlite::Connection;
 use rusqlite::params;
 use rusqlite::types::Value as SqlValue;
-use serde_json::Value as Json;
 
 /// Schema 18 moved decks, presets, and note types into normalized tables.
 pub fn normalized(conn: &Connection) -> Result<bool, StoreError> {
@@ -30,34 +30,9 @@ pub fn normalized(conn: &Connection) -> Result<bool, StoreError> {
         && records::table_exists(conn, "deck_config")?)
 }
 
-fn load_balancer(conn: &Connection) -> bool {
-    let Ok(conf) =
-        conn.query_row("SELECT conf FROM col WHERE id = 1", [], |row| {
-            row.get::<_, SqlValue>(0)
-        })
-    else {
-        return true;
-    };
-    match conf {
-        SqlValue::Text(ref text) => parse_json(text, "conf")
-            .ok()
-            .and_then(|value| {
-                value.get("loadBalancerEnabled").and_then(Json::as_bool)
-            })
-            .unwrap_or(true),
-        SqlValue::Blob(ref bytes) => serde_json::from_slice::<Json>(bytes)
-            .ok()
-            .and_then(|value| {
-                value.get("loadBalancerEnabled").and_then(Json::as_bool)
-            })
-            .unwrap_or(true),
-        _ => true,
-    }
-}
-
 /// Reads all presets from the collection's active storage layout.
 pub fn presets(conn: &Connection) -> Result<Vec<DeckPreset>, StoreError> {
-    let balancer = load_balancer(conn);
+    let balancer = enabled(conn).unwrap_or(true);
     if !normalized(conn)? {
         let json = conn
             .query_row("SELECT dconf FROM col WHERE id = 1", [], |row| {

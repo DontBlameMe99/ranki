@@ -22,7 +22,7 @@ pub use optimizer::{
     should_auto_optimize,
 };
 
-use ranki_model::{Card, Settings, Store};
+use ranki_model::{Card, Settings, Store, Timing};
 
 /// Builds the FSRS scheduler from resolved settings.
 ///
@@ -46,11 +46,18 @@ pub fn from_settings(settings: &Settings) -> FsrsScheduler {
 /// is shared with Anki. A preset without weights keeps the scheduler's own, so
 /// auto-optimized config weights still apply. Filtered cards use their home
 /// deck's preset, and a store without preset metadata keeps the given model.
+/// Collections with the load balancer on also spread the card across the days
+/// near its interval.
 #[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the card's scheduler needs the store and the collection's day"
+)]
 pub fn scheduler_for_card<S: Store + ?Sized>(
     scheduler: &FsrsScheduler,
     store: &S,
     card: &Card,
+    timing: &Timing,
 ) -> FsrsScheduler {
     let home_deck_id = if card.original_deck_id == 0 {
         card.deck_id
@@ -74,6 +81,12 @@ pub fn scheduler_for_card<S: Store + ?Sized>(
         store.desired_retention(home_deck_id).unwrap_or(None)
     {
         deck_scheduler = deck_scheduler.with_desired_retention(retention);
+    }
+    if let Some(load) = store
+        .load_balance(home_deck_id, card.note_id, timing)
+        .unwrap_or(None)
+    {
+        deck_scheduler = deck_scheduler.with_load_balance(load);
     }
     // The card is being studied in a filtered deck, which owns the preview
     // delays and the rescheduling switch.

@@ -7,6 +7,7 @@
 
 mod estimate;
 mod interval;
+mod load_balance;
 mod memory;
 mod params;
 mod scheduler;

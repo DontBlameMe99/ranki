@@ -62,11 +62,16 @@ const MAX_KEY_CHARS: usize = 24;
 const MAX_LEECH_THRESHOLD: u32 = 9999;
 
 /// Cached values for the study panel. Refreshed when the screen opens.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the panel caches independently stored on/off settings"
+)]
 pub struct State {
     pub loaded: bool,
     pub leech_threshold: u32,
     pub leech_action: LeechAction,
     pub easy_days_percentages: Vec<f32>,
+    pub load_balancer_enabled: bool,
     pub rollover: u8,
     pub key_fields: [TextEdit; 6],
 }
@@ -79,6 +84,7 @@ impl Default for State {
             leech_threshold: preset.leech_threshold,
             leech_action: preset.leech_action,
             easy_days_percentages: preset.easy_days_percentages,
+            load_balancer_enabled: preset.load_balancer_enabled,
             rollover: 0,
             key_fields: array::from_fn(|_| TextEdit::new(String::new())),
         }
@@ -149,6 +155,15 @@ pub fn refresh(state: &mut AppState) {
             state.toast(
                 ToastKind::Error,
                 format!("Could not load study options: {error}"),
+            );
+        }
+    }
+    match state.store.load_balancer_enabled() {
+        Ok(enabled) => state.settings.load_balancer_enabled = enabled,
+        Err(error) => {
+            state.toast(
+                ToastKind::Error,
+                format!("Could not load the load balancer: {error}"),
             );
         }
     }
@@ -283,6 +298,25 @@ pub fn set_easy_amount(state: &mut AppState, day: usize, index: usize) {
     set_easy_day(state, day, amount);
 }
 
+/// Turns spreading reviews across nearby days on or off.
+pub fn set_load_balancing(state: &mut AppState, enabled: bool) {
+    if enabled == state.settings.load_balancer_enabled || stale(state) {
+        return;
+    }
+    match state.store.set_load_balancer_enabled(enabled) {
+        Ok(()) => {
+            state.settings.load_balancer_enabled = enabled;
+            app::note_collection_change(state);
+        }
+        Err(error) => {
+            state.toast(
+                ToastKind::Error,
+                format!("Could not save the load balancer: {error}"),
+            );
+        }
+    }
+}
+
 /// Sets the collection-wide hour at which the next Anki day starts.
 pub fn set_rollover(state: &mut AppState, hour: u8) {
     let bounded_hour = hour.min(23);
@@ -373,7 +407,8 @@ mod tests {
 
     use super::{
         Shortcut, commit_shortcut, refresh, set_easy_day, set_leech_action,
-        set_leech_enabled, set_leech_threshold, set_rollover, set_shortcut,
+        set_leech_enabled, set_leech_threshold, set_load_balancing,
+        set_rollover, set_shortcut,
     };
     use crate::app::{Launch, State};
 
@@ -403,6 +438,27 @@ mod tests {
         assert_eq!(state.settings.key_fields[3].text, "4");
         assert_eq!(state.settings.key_fields[4].text, "@");
         assert_eq!(state.settings.key_fields[5].text, "-");
+    }
+
+    #[test]
+    fn the_load_balancer_switch_reaches_the_collection() {
+        let (_dir, mut state) = seeded();
+        refresh(&mut state);
+        assert!(state.settings.load_balancer_enabled);
+
+        set_load_balancing(&mut state, false);
+        assert!(!state.settings.load_balancer_enabled);
+        assert!(!state.store.load_balancer_enabled().expect("flag"));
+
+        state.stale_external = true;
+        set_load_balancing(&mut state, true);
+        assert!(!state.store.load_balancer_enabled().expect("flag"));
+        assert!(!state.settings.load_balancer_enabled);
+
+        state.stale_external = false;
+        refresh(&mut state);
+        set_load_balancing(&mut state, true);
+        assert!(state.store.load_balancer_enabled().expect("flag"));
     }
 
     #[test]
