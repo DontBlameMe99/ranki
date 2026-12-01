@@ -3,11 +3,14 @@
 //! The dialog previews the plan before saving it. Nothing here writes a pace
 //! into a preset: the pace is derived from the plan every time it is read.
 
+mod calendar;
 mod view;
 
 use std::collections::HashMap;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
+
+use chrono::Datelike as _;
 
 use ranki_model::ExamPhase;
 use ranki_model::ExamPlan;
@@ -32,16 +35,29 @@ const BUFFER_CHOICES: [u8; 5] = [0, 1, 3, 7, 14];
 const DEFAULT_DAYS: i64 = 30;
 
 /// Open dialog state. Closed while `deck` is `None`.
+///
+/// `date` is the chosen local day number and `month` the first day of the
+/// month the picker shows.
 #[derive(Default)]
 pub struct State {
     pub deck: Option<Id>,
     pub(super) name: String,
-    pub date: TextEdit,
+    pub date: i64,
+    pub month: i64,
     pub buffer: u8,
     pub review_cap: TextEdit,
     pub(super) stored: bool,
     pub preview: Option<Result<ExamStatus, String>>,
     pub error: Option<String>,
+}
+
+/// One month of the picker: its first day, length and weekday offset.
+pub struct Month {
+    pub first: i64,
+    pub len: i64,
+    /// Days from Monday to the first day.
+    pub lead: i64,
+    pub label: String,
 }
 
 /// Seconds since the epoch.
@@ -74,18 +90,67 @@ pub fn local_day(now_secs: i64) -> i64 {
         })
 }
 
-/// Formats a day number as `YYYY-MM-DD`.
-fn day_text(day: i64) -> String {
-    chrono::DateTime::from_timestamp(day.saturating_mul(86_400), 0)
-        .map_or_else(String::new, |stamp| stamp.format("%Y-%m-%d").to_string())
+/// The calendar date of a day number.
+pub fn date_of(day: i64) -> Option<chrono::NaiveDate> {
+    let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1)?;
+    epoch.checked_add_signed(chrono::Duration::days(day))
 }
 
-fn day_from_text(text: &str) -> Result<i64, String> {
-    let date = chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d")
-        .map_err(|_| String::from("Use a date like 2026-04-12"))?;
-    let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1)
-        .ok_or_else(|| String::from("Invalid date"))?;
-    Ok(date.signed_duration_since(epoch).num_days())
+const fn day_of(date: chrono::NaiveDate) -> i64 {
+    let Some(epoch) = chrono::NaiveDate::from_ymd_opt(1970, 1, 1) else {
+        return 0;
+    };
+    date.signed_duration_since(epoch).num_days()
+}
+
+/// The month that contains `day`.
+pub fn month_of(day: i64) -> Month {
+    let Some(date) = date_of(day) else {
+        return Month {
+            first: day,
+            len: 31,
+            lead: 0,
+            label: String::new(),
+        };
+    };
+    let first = date.with_day(1).unwrap_or(date);
+    let next = first
+        .checked_add_months(chrono::Months::new(1))
+        .unwrap_or(first);
+    Month {
+        first: day_of(first),
+        len: next.signed_duration_since(first).num_days(),
+        lead: i64::from(first.weekday().num_days_from_monday()),
+        label: first.format("%B %Y").to_string(),
+    }
+}
+
+/// A calendar date for display, for example `Fri 25 Dec 2026`.
+pub fn date_label(day: i64) -> String {
+    date_of(day)
+        .map_or_else(String::new, |date| date.format("%a %d %b %Y").to_string())
+}
+
+/// Shows the month `step` months after the picker's month.
+pub fn shift_month(state: &mut AppState, step: i32) {
+    let Some(date) = date_of(state.exam.month) else {
+        return;
+    };
+    let shifted = if step < 0 {
+        date.checked_sub_months(chrono::Months::new(step.unsigned_abs()))
+    } else {
+        date.checked_add_months(chrono::Months::new(step.unsigned_abs()))
+    };
+    if let Some(month) = shifted {
+        state.exam.month = day_of(month);
+    }
+}
+
+/// Chooses a day in the picker and reprojects the plan.
+pub fn pick(state: &mut AppState, day: i64) {
+    state.exam.date = day;
+    state.exam.month = month_of(day).first;
+    refresh_preview(state);
 }
 
 /// Opens the dialog for one deck, seeded from its plan or from defaults.
@@ -119,7 +184,8 @@ pub fn open(state: &mut AppState, deck: Id) {
     let ui = &mut state.exam;
     ui.deck = Some(deck);
     ui.name = name;
-    ui.date = TextEdit::new(day_text(plan.date));
+    ui.date = plan.date;
+    ui.month = month_of(plan.date).first;
     ui.buffer = plan.buffer_days;
     ui.review_cap = TextEdit::new(plan.review_cap.to_string());
     ui.stored = stored.is_some();
@@ -153,7 +219,7 @@ pub fn draft(state: &AppState) -> Result<ExamPlan, String> {
         .map_err(|_| String::from("Review cap must be a whole number"))?;
     let plan = ExamPlan {
         deck,
-        date: day_from_text(&state.exam.date.text)?,
+        date: state.exam.date,
         buffer_days: state.exam.buffer,
         review_cap,
         created_at: now_secs(),
@@ -307,7 +373,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     } else {
         0.0
     };
-    let height = (viewport - 32.0 - reserved).clamp(0.0, 560.0);
+    let height = (viewport - 32.0 - reserved).clamp(0.0, 752.0);
     let title = format!("Exam date: {}", state.exam.name);
     let preview = state.exam.preview.as_ref();
     let error = preview
@@ -421,12 +487,48 @@ mod tests {
         }
     }
 
+    fn day(year: i32, month: u32, day: u32) -> i64 {
+        super::day_of(
+            chrono::NaiveDate::from_ymd_opt(year, month, day).expect("date"),
+        )
+    }
+
     #[test]
-    fn a_day_number_round_trips_a_calendar_date() {
-        let text =
-            super::day_text(super::day_from_text("2026-04-12").expect("day"));
-        assert_eq!(text, "2026-04-12");
-        assert!(super::day_from_text("12.04.2026").is_err());
+    fn a_month_reports_its_first_day_length_and_lead() {
+        let april = super::month_of(day(2026, 4, 12));
+        assert_eq!(april.first, day(2026, 4, 1));
+        assert_eq!(april.len, 30);
+        assert_eq!(april.lead, 2, "April 2026 starts on a Wednesday");
+        assert_eq!(april.label, "April 2026");
+        assert_eq!(super::month_of(day(2024, 2, 29)).len, 29);
+    }
+
+    #[test]
+    fn a_day_number_reads_back_as_a_calendar_date() {
+        assert_eq!(super::date_label(day(2026, 4, 12)), "Sun 12 Apr 2026");
+        assert_eq!(
+            super::date_of(day(2026, 4, 12)).map(|date| date.to_string()),
+            Some(String::from("2026-04-12"))
+        );
+    }
+
+    #[test]
+    fn picking_a_day_sets_the_month_and_the_date() {
+        let (_dir, mut state, deck) = seeded();
+        super::open(&mut state, deck);
+        let chosen = local_day(now_secs()).saturating_add(90);
+        let month = super::month_of(chosen);
+        super::pick(&mut state, chosen);
+        assert_eq!(state.exam.date, chosen);
+        assert_eq!(state.exam.month, month.first);
+        assert!(
+            state.exam.preview.as_ref().is_some_and(Result::is_ok),
+            "a future day reprojects the plan"
+        );
+        super::shift_month(&mut state, -1);
+        assert!(state.exam.month < month.first);
+        super::shift_month(&mut state, 1);
+        assert_eq!(state.exam.month, month.first);
     }
 
     #[test]
@@ -436,10 +538,7 @@ mod tests {
         let today = local_day(now_secs());
         assert_eq!(state.exam.deck, Some(deck));
         assert_eq!(state.exam.buffer, 3);
-        assert_eq!(
-            super::day_from_text(&state.exam.date.text).expect("date"),
-            today + 30
-        );
+        assert_eq!(state.exam.date, today + 30);
         assert!(!state.exam.stored);
 
         state
@@ -450,10 +549,7 @@ mod tests {
         assert_eq!(state.exam.buffer, 7);
         assert_eq!(state.exam.review_cap.text, "200");
         assert!(state.exam.stored);
-        assert_eq!(
-            super::day_from_text(&state.exam.date.text).expect("date"),
-            today + 12
-        );
+        assert_eq!(state.exam.date, today + 12);
         assert!(state.exam.preview.as_ref().is_some_and(Result::is_ok));
     }
 
@@ -461,8 +557,7 @@ mod tests {
     fn saving_stores_the_form_plan() {
         let (_dir, mut state, deck) = seeded();
         super::open(&mut state, deck);
-        state.exam.date =
-            rune::TextEdit::new(super::day_text(local_day(now_secs()) + 40));
+        state.exam.date = local_day(now_secs()) + 40;
         state.exam.buffer = 7;
         state.exam.review_cap = rune::TextEdit::new("25");
         assert_eq!(draft(&state).expect("draft").buffer_days, 7);
@@ -476,8 +571,7 @@ mod tests {
     fn saving_reports_a_past_date() {
         let (_dir, mut state, deck) = seeded();
         super::open(&mut state, deck);
-        state.exam.date =
-            rune::TextEdit::new(super::day_text(local_day(now_secs()) - 1));
+        state.exam.date = local_day(now_secs()) - 1;
         save(&mut state);
         assert_eq!(state.exam.deck, Some(deck), "the dialog stays open");
         assert!(

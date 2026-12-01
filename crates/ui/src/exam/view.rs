@@ -23,7 +23,10 @@ use crate::theme::Style;
 
 use super::BUFFER_CHOICES;
 use super::State;
+use super::calendar::calendar;
 use super::close;
+use super::local_day;
+use super::now_secs;
 use super::refresh_preview;
 use super::remove;
 use super::save;
@@ -38,17 +41,12 @@ pub(super) fn body(
     colors: Palette,
     preview: Option<&ExamStatus>,
 ) -> El {
+    let today = local_day(now_secs());
     let mut fields = col()
         .key("exam-fields")
         .w_full()
         .gap(SPACE_RELATED)
-        .child(text_field(
-            kit,
-            "Exam date",
-            &ui.date,
-            "2026-04-12",
-            |state: &mut AppState| &mut state.exam.date,
-        ))
+        .child(calendar(ui, colors, today))
         .child(buffer_field(kit, ui));
     fields = fields.child(text_field(
         kit,
@@ -174,7 +172,7 @@ fn preview_block(
     );
     block.child(
         text(format!(
-            "Raise the review cap, shrink the buffer, or plan to cover {}% of the cards",
+            "Raise the cap, shrink the buffer, or cover {}%.",
             percent(covered, projection.unseen)
         ))
         .font(TextStyle::new(13.0, 400.0))

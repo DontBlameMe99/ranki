@@ -1,6 +1,8 @@
 //! Exam date: the deck row chip and the dialog at phone width.
 
-use super::{by_key, contains, create_collection, no_save, runtime_at};
+use super::{
+    by_key, click_key, contains, create_collection, no_save, runtime_at,
+};
 use crate::app::Launch;
 use crate::app::State;
 use crate::decks;
@@ -84,4 +86,34 @@ fn the_dialog_fits_a_phone_and_previews_the_plan() {
             .any(|element| element.text.as_deref() == Some("Pace")),
         "the preview lists the pace"
     );
+}
+
+#[test]
+fn the_calendar_steps_months_and_picks_a_day() {
+    let (_dir, state, deck) = phone_state();
+    let mut rt = runtime_at(state, (390.0, 844.0));
+    rt.update(|state, _tx| exam::open(state, deck));
+    rt.frame(0.2);
+
+    let modal = by_key(&rt, "exam-modal").rect;
+    let grid = by_key(&rt, "exam-calendar").rect;
+    assert!(contains(modal, grid), "the calendar sits in the modal");
+    assert!(grid[2] <= modal[2], "the grid fits the modal width");
+
+    let opened = exam::month_of(rt.state.exam.month);
+    click_key(&mut rt, "exam-month-next").expect("next month");
+    let stepped = exam::month_of(rt.state.exam.month);
+    assert!(stepped.first > opened.first, "the header steps forward");
+    click_key(&mut rt, "exam-month-prev").expect("previous month");
+    assert_eq!(rt.state.exam.month, opened.first);
+
+    let day = stepped.first + 9;
+    let key = format!(
+        "exam-day-{}",
+        exam::date_of(day).expect("date").format("%Y-%m-%d")
+    );
+    click_key(&mut rt, "exam-month-next").expect("next month");
+    click_key(&mut rt, &key).expect("a day cell");
+    assert_eq!(rt.state.exam.date, day);
+    assert!(rt.state.exam.preview.as_ref().is_some_and(Result::is_ok));
 }
