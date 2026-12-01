@@ -401,7 +401,8 @@ pub const fn f32_from_f64(value: f64) -> f32 {
     value as f32
 }
 
-fn fuzz_seed(card_id: i64, reps: u32) -> u64 {
+/// Anki's fuzz seed for one card at one number of reps.
+pub fn fuzz_seed(card_id: i64, reps: u32) -> u64 {
     u64::from_be_bytes(card_id.to_be_bytes()).wrapping_add(u64::from(reps))
 }
 
@@ -409,7 +410,7 @@ pub fn as_u32(value: f32) -> u32 {
     u32::try_from(as_i32(value.round())).unwrap_or(0)
 }
 
-fn as_f32_u32(value: u32) -> f32 {
+pub fn as_f32_u32(value: u32) -> f32 {
     as_f32(i32::try_from(value).unwrap_or(i32::MAX))
 }
 
@@ -476,6 +477,18 @@ pub fn fuzz_interval(input: FuzzInput) -> i32 {
     let span = as_f32_u32(upper.saturating_sub(lower).saturating_add(1));
     let picked = (as_f32_u32(lower) + factor * span).floor();
     i32::try_from(as_u32(picked).clamp(minimum, maximum)).unwrap_or(i32::MAX)
+}
+
+/// The day range Anki's fuzz picks from, clamped to `minimum` and `maximum`.
+#[must_use]
+pub fn fuzz_window(interval: f32, minimum: u32, maximum: u32) -> (u32, u32) {
+    let top = maximum.max(1);
+    let bottom = minimum.min(top);
+    fuzz_bounds(
+        interval.clamp(as_f32_u32(bottom), as_f32_u32(top)),
+        bottom,
+        top,
+    )
 }
 
 #[cfg(test)]

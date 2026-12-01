@@ -248,9 +248,9 @@ mod tests {
             ("settings-appearance", 102.0, 323.0),
             ("settings-study", 449.0, 486.0),
             ("settings-answer-keys", 959.0, 298.0),
-            ("settings-easy-days", 1281.0, 281.0),
-            ("settings-backup", 1586.0, 357.0),
-            ("settings-sync", 1967.0, 232.0),
+            ("settings-easy-days", 1281.0, 373.0),
+            ("settings-backup", 1678.0, 357.0),
+            ("settings-sync", 2059.0, 232.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
@@ -327,7 +327,12 @@ mod tests {
             );
         }
 
-        for key in ["study-leech", "backup-enabled", "sync-auto"] {
+        for key in [
+            "study-leech",
+            "study-load-balancing",
+            "backup-enabled",
+            "sync-auto",
+        ] {
             let toggle = by_key(&rt, key);
             near(toggle.rect[2], 52.0, key);
             near(toggle.rect[3], 32.0, key);

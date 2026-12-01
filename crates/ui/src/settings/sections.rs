@@ -367,6 +367,7 @@ pub(super) fn easy_days_card(
     compact: bool,
 ) -> El {
     let stored = &state.settings.easy_days_percentages;
+    let balancing = state.settings.load_balancer_enabled;
 
     let labels = ["Minimum", "Reduced", "Normal"];
     let full_days = [
@@ -482,8 +483,21 @@ pub(super) fn easy_days_card(
                 "Easy days",
                 None,
             ),
+            without_border(setting_row(
+                compact,
+                "Load balancing",
+                Some("Spread reviews across the days near their interval."),
+                switch(
+                    "study-load-balancing",
+                    "Load balancing",
+                    balancing,
+                    move |s, _tx| study::set_load_balancing(s, !balancing),
+                    colors,
+                ),
+                colors,
+            )),
             note(
-                "Choose how many reviews Anki should schedule on each weekday. Used together with load balancing.",
+                "Choose how many reviews Anki should schedule on each weekday. Easy days apply while load balancing is on.",
                 colors,
                 0.0,
             ),

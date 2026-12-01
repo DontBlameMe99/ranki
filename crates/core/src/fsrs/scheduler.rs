@@ -13,6 +13,7 @@ use ranki_model::CardQueue;
 use ranki_model::CardType;
 use ranki_model::DeckSteps;
 use ranki_model::FilteredDeck;
+use ranki_model::LoadBalance;
 use ranki_model::Rating;
 use ranki_model::RevLog;
 use ranki_model::RevLogKind;
@@ -27,6 +28,7 @@ use crate::shared::StepConfig;
 use crate::shared::as_u32;
 use crate::shared::finish;
 use crate::shared::fuzz_interval;
+use crate::shared::fuzz_seed;
 use crate::shared::is_schedulable;
 use crate::shared::learning_placement;
 use crate::shared::minimum_review_fuzz_interval;
@@ -39,6 +41,7 @@ use crate::shared::unchanged;
 
 use super::RATINGS;
 use super::interval::clamp_desired_retention;
+use super::load_balance::balanced_interval;
 use super::memory::CardData;
 use super::memory::MemoryWrite;
 use super::memory::next_states;
@@ -110,6 +113,7 @@ pub struct FsrsScheduler {
     params: FsrsParams,
     /// The filtered deck the card is being studied in, when it has one.
     preview: Option<FilteredDeck>,
+    load_balance: Option<LoadBalance>,
 }
 
 struct Prepared {
@@ -131,6 +135,7 @@ impl FsrsScheduler {
             preset: clamped,
             params: FsrsParams::default(),
             preview: None,
+            load_balance: None,
         }
     }
 
@@ -254,6 +259,7 @@ impl FsrsScheduler {
             preset,
             params: self.params.clone(),
             preview: self.preview.clone(),
+            load_balance: self.load_balance.clone(),
         }
     }
 
@@ -277,6 +283,15 @@ impl FsrsScheduler {
         self.preset.maximum_interval = if days > 1 { days } else { 1 };
         self
     }
+
+    /// Spreads review intervals across the days given by Anki's load
+    /// balancer. Without it, reviews get plain fuzz.
+    #[must_use]
+    pub fn with_load_balance(mut self, load: LoadBalance) -> Self {
+        self.load_balance = Some(load);
+        self
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "Anki's button minimum needs the card state and both bounds"
@@ -342,18 +357,38 @@ impl FsrsScheduler {
                 let rounded = as_u32(raw.round()).clamp(1, cap);
                 *slot = i32::try_from(rounded).unwrap_or(i32::MAX);
             } else {
-                *slot = fuzz_interval(FuzzInput {
-                    interval: raw,
-                    minimum,
-                    maximum,
-                    card_id: ctx.card.id,
-                    reps: ctx.card.reps,
-                    enabled: self.preset.enable_fuzzing,
-                });
+                *slot = self.review_interval(ctx, raw, minimum, maximum);
             }
             previous_interval = *slot;
         }
         intervals
+    }
+
+    /// The day a review interval lands on: load balanced when the preset and
+    /// the collection allow it, otherwise plain fuzz.
+    fn review_interval(
+        &self,
+        ctx: &ReviewContext<'_>,
+        raw: f32,
+        minimum: u32,
+        maximum: u32,
+    ) -> i32 {
+        let seed = fuzz_seed(ctx.card.id, ctx.card.reps);
+        if self.preset.enable_fuzzing
+            && let Some(load) = self.load_balance.as_ref()
+            && let Some(days) =
+                balanced_interval(load, seed, raw, minimum, maximum)
+        {
+            return i32::try_from(days).unwrap_or(i32::MAX);
+        }
+        fuzz_interval(FuzzInput {
+            interval: raw,
+            minimum,
+            maximum,
+            card_id: ctx.card.id,
+            reps: ctx.card.reps,
+            enabled: self.preset.enable_fuzzing,
+        })
     }
 
     fn prepare(

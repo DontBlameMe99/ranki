@@ -37,6 +37,8 @@ pub use deck::DeckFsrsConfig;
 pub use deck::DeckStats;
 pub use deck::DeckSteps;
 pub use deck::DeckTotals;
+pub use deck::LoadBalance;
+pub use deck::LoadBalanceDay;
 pub use filtered::FilteredDeck;
 pub use filtered::FilteredOrder;
 pub use filtered::FilteredSearchTerm;

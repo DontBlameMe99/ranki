@@ -75,13 +75,14 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
         .ok()
         .flatten()
         .unwrap_or(current);
+    let now = now_secs();
+    let timing = timing(state, now);
     let scheduler = ranki_core::scheduler_for_card(
         &state.scheduler,
         state.store.as_ref(),
         &card,
+        &timing,
     );
-    let now = now_secs();
-    let timing = timing(state, now);
     let last_review = state.store.last_review_secs(card.id).unwrap_or(None);
     let answer_ms = answer_millis(state.review.focused_elapsed);
     let Some(decision) = scheduler.schedule_timed(

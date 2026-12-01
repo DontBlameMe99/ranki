@@ -1003,7 +1003,8 @@ fn scheduler_for_card_uses_the_decks_desired_retention() {
         desired_retention: 0.85,
         ..FsrsPreset::default()
     });
-    let effective = scheduler_for_card(&base, &store, &card);
+    let timing = store.timing(1_700_000_000).expect("timing");
+    let effective = scheduler_for_card(&base, &store, &card, &timing);
     assert_eq!(effective.preset().desired_retention, 0.93);
 }
 

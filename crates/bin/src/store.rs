@@ -82,7 +82,7 @@ pub fn answer_card<S: Store>(
     let timing = store.timing(now)?;
     let last_review_secs = store.last_review_secs(card_id)?;
     let deck_scheduler =
-        ranki_core::scheduler_for_card(scheduler, store, &card);
+        ranki_core::scheduler_for_card(scheduler, store, &card, &timing);
     let decision = deck_scheduler
         .schedule_timed(&card, rating, &timing, last_review_secs, answer_ms)
         .ok_or_else(|| {

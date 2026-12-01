@@ -82,6 +82,7 @@ fn refresh_previews(state: &mut AppState) {
         &state.scheduler,
         state.store.as_ref(),
         &card,
+        &timing,
     );
     state.review.previews =
         scheduler.preview_all_timed(&card, &timing, last_review);

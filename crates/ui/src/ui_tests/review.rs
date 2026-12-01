@@ -869,6 +869,7 @@ fn previews_for(
         &state.scheduler,
         state.store.as_ref(),
         card,
+        &timing,
     )
     .preview_all_timed(card, &timing, last);
     let global = state.scheduler.preview_all_timed(card, &timing, last);

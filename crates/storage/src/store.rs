@@ -50,6 +50,7 @@ use crate::ids::insert_model_tables;
 use crate::ids::models_in_tables;
 use crate::ids::models_json_installing;
 use crate::ids::placeholders;
+use crate::load_balance;
 use crate::notes::delete_orphan_notes;
 use crate::notes::duplicate_exists;
 use crate::notes::normalize_note_text;
@@ -79,6 +80,7 @@ use ranki_model::DeckSteps;
 use ranki_model::DeckTotals;
 use ranki_model::FilteredDeck;
 use ranki_model::Id;
+use ranki_model::LoadBalance;
 use ranki_model::NewNote;
 use ranki_model::Note;
 use ranki_model::NoteModel;
@@ -924,6 +926,26 @@ impl Store for Collection {
             .or_else(|| preset.as_ref().map(|item| item.desired_retention))
             .unwrap_or(0.9);
         Ok(Some(clamped_retention(retention)))
+    }
+
+    fn load_balance(
+        &self,
+        deck_id: Id,
+        note_id: Id,
+        timing: &Timing,
+    ) -> Result<Option<LoadBalance>, StoreError> {
+        self.load_balance_window(deck_id, note_id, timing)
+    }
+
+    fn load_balancer_enabled(&self) -> Result<bool, StoreError> {
+        load_balance::enabled(&self.conn)
+    }
+
+    fn set_load_balancer_enabled(
+        &mut self,
+        enabled: bool,
+    ) -> Result<(), StoreError> {
+        self.write_load_balancer(enabled)
     }
 
     fn deck_settings(
