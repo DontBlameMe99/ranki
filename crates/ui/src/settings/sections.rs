@@ -76,7 +76,8 @@ pub(super) fn appearance_card(
                 })
                 .build(&kit)
                 .cursor(Cursor::Pointer)
-                .key("appearance-theme"),
+                .key("appearance-theme")
+                .help("Light, dark, or whatever appearance the system uses."),
                 colors,
             ),
             setting_row(
@@ -383,6 +384,7 @@ fn key_field(
 
     col()
         .gap(8.0)
+        .help(shortcut.help())
         .child(
             row()
                 .items_center()
@@ -495,6 +497,7 @@ pub(super) fn easy_days_card(
                     .items_center()
                     .justify_center()
                     .cursor(Cursor::Pointer)
+                    .help(easy_day_help(full_day, choice))
                     .on_press_tx(move |s: &mut AppState, _tx| {
                         study::set_easy_amount(s, day, choice);
                     })
@@ -599,6 +602,15 @@ fn radio(
         )
     } else {
         ring
+    }
+}
+
+/// What one easy-day level asks of a weekday.
+fn easy_day_help(day: &str, choice: usize) -> String {
+    match choice {
+        0 => format!("{day}: as few reviews as the scheduler can give it."),
+        1 => format!("{day}: some reviews moved to the days around it."),
+        _ => format!("{day}: the usual load of reviews."),
     }
 }
 

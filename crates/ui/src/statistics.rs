@@ -208,6 +208,7 @@ fn range_picker(colors: Palette, selected: Range) -> El {
                 .checked(picked)
                 .focusable(true)
                 .label(range.label())
+                .help(range_help(range))
                 .h(30.0)
                 .px(14.0)
                 .radius(9.0)
@@ -244,6 +245,15 @@ fn range_picker(colors: Palette, selected: Range) -> El {
         .label("Range")
         .focus_group()
         .child(pills)
+}
+
+/// What each window covers.
+const fn range_help(range: Range) -> &'static str {
+    match range {
+        Range::Month => "The last month of study.",
+        Range::Quarter => "The last three months of study.",
+        Range::All => "Everything in the collection's history.",
+    }
 }
 
 #[expect(

@@ -44,6 +44,21 @@ impl Shortcut {
             Self::Bury => "Bury",
         }
     }
+
+    /// What the shortcut's tooltip says it does.
+    #[must_use]
+    pub const fn help(self) -> &'static str {
+        match self {
+            Self::Rating(Rating::Again) => "The key that answers Again.",
+            Self::Rating(Rating::Hard) => "The key that answers Hard.",
+            Self::Rating(Rating::Good) => "The key that answers Good.",
+            Self::Rating(Rating::Easy) => "The key that answers Easy.",
+            Self::Suspend => {
+                "The key that suspends the card: it stays out of reviews until you unsuspend it."
+            }
+            Self::Bury => "The key that buries the card until tomorrow.",
+        }
+    }
 }
 
 /// Every shortcut the answer keys card edits, in display order.

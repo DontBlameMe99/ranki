@@ -29,7 +29,10 @@ pub(super) fn estimate(ui: &State, colors: Palette, width: f32) -> El {
                     .color(colors.subtext)
                     .w(0.0)
                     .grow(1.0)
-                    .min_w(0.0),
+                    .min_w(0.0)
+                    .help(format!(
+                        "The reviews FSRS expects this deck to hand you over the next {DAYS} days at this retention."
+                    )),
             )
             .child(
                 text(total_label(total))
@@ -96,12 +99,27 @@ fn bar(colors: Palette, index: usize, count: usize, peak: usize) -> El {
         .justify_end()
         .radius(BAR_RADIUS)
         .fill(colors.surface0)
+        .help(bar_help(index, count))
         .child(
             el().w_full()
                 .h(height(count, peak))
                 .radius(BAR_RADIUS)
                 .fill(hue(count, colors)),
         )
+}
+
+/// What one day's bar counts: the reviews FSRS expects to hand over that day.
+fn bar_help(index: usize, count: usize) -> String {
+    let day = match index {
+        0 => String::from("Today"),
+        1 => String::from("In 1 day"),
+        _ => format!("In {index} days"),
+    };
+    match count {
+        0 => format!("{day}: nothing predicted."),
+        1 => format!("{day}: 1 review predicted."),
+        _ => format!("{day}: {count} reviews predicted."),
+    }
 }
 
 fn height(count: usize, peak: usize) -> f32 {
