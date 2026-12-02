@@ -2,9 +2,9 @@
 //! virtualized table.
 
 use super::{
-    Fixture, Rt, STEP, assert_near, by_key, click_key, click_label, contains,
-    counting_seed, near, no_save, press, row_count, runtime, runtime_at, seed,
-    start_review, style, text, text_in,
+    EPS, Fixture, Rt, STEP, assert_near, by_key, click_key, click_label,
+    contains, counting_seed, near, no_save, press, row_count, runtime,
+    runtime_at, seed, start_review, style, text, text_in,
 };
 use crate::{
     Options, ThemeChoice,
@@ -277,6 +277,27 @@ fn importing_a_deck_announces_nothing_until_a_package_is_picked()
         f.rt.state.toasts.is_empty(),
         "cancelling the picker stays quiet"
     );
+    Ok(())
+}
+
+#[test]
+fn the_remove_dialog_keeps_its_buttons_off_the_panel_edge() -> Result<(), String>
+{
+    let mut f = seed(1, no_save())?;
+    let deck = f.deck;
+    click_key(&mut f.rt, &format!("decks-menu-{deck}-trigger"))?;
+    click_label(&mut f.rt, "Remove")?;
+    let panel = by_key(&f.rt, "confirm-dialog").rect;
+    let inset = theme::SPACE_SECTION;
+    for key in ["confirm-cancel", "confirm-primary"] {
+        let button = by_key(&f.rt, key).rect;
+        assert!(
+            button[0] >= panel[0] + inset - EPS
+                && button[0] + button[2] <= panel[0] + panel[2] - inset + EPS
+                && button[1] + button[3] <= panel[1] + panel[3] - inset + EPS,
+            "{key} sits on the dialog's edge: {button:?} in {panel:?}"
+        );
+    }
     Ok(())
 }
 

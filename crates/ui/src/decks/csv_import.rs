@@ -13,7 +13,10 @@ use rune_kit as kit;
 use crate::{
     app::{State as AppState, ToastKind},
     components::{self, ButtonTone},
-    theme::{self, SPACE_BLOCK, SPACE_RELATED, TEXT_CAPTION, TEXT_LABEL},
+    theme::{
+        self, SPACE_BLOCK, SPACE_RELATED, SPACE_SECTION, TEXT_CAPTION,
+        TEXT_LABEL,
+    },
 };
 
 use super::{archive::spawn_archive, state::ArchiveJob, style::state_colors};
@@ -301,6 +304,7 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
     let mut content = col()
         .w_full()
         .gap(SPACE_BLOCK)
+        .px(SPACE_SECTION)
         // A scroll viewport sizes its scrollable height to its last child, so
         // the space above the buttons sits on the content it scrolls.
         .pb(SPACE_BLOCK)
@@ -373,6 +377,8 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
         .w_full()
         .justify_end()
         .gap(SPACE_RELATED)
+        .px(SPACE_SECTION)
+        .pb(SPACE_SECTION)
         .child(
             components::button(style, ButtonTone::Neutral, "Cancel")
                 .key("csv-import-cancel")
