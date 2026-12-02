@@ -38,8 +38,8 @@ const RETURN_SYNC_SECONDS: f64 = 10.0;
 /// A phone reports this when the app opens. Desktop reports it on every focus
 /// change, and it is the window coming back from another app.
 pub fn focus(state: &mut AppState, focused: bool, tx: &mut Tx) {
-    if focused && !synced_recently(state) {
-        start(state, tx);
+    if focused {
+        return_to_app(state, 0.0, tx);
     }
 }
 
@@ -49,18 +49,26 @@ pub fn focus(state: &mut AppState, focused: bool, tx: &mut Tx) {
 /// a phone, so the clock jumps by the time it spent away. A phone reports a
 /// return from the background this way alone, with no focus change.
 pub fn resume(state: &mut AppState, away: f64, tx: &mut Tx) {
-    if state.started && away >= AWAY_SECONDS && !synced_recently(state) {
-        start(state, tx);
+    if state.started && away >= AWAY_SECONDS {
+        return_to_app(state, away, tx);
     }
 }
 
-/// Whether the last sync finished too recently for a return to start another,
-/// so switching away and straight back does not ask `AnkiWeb` each time.
-fn synced_recently(state: &AppState) -> bool {
-    state
+/// Starts the sync a return to the app runs, unless the last one is too recent
+/// for another, so switching away and straight back does not ask `AnkiWeb`
+/// each time.
+fn return_to_app(state: &mut AppState, away: f64, tx: &mut Tx) {
+    // The clock still holds the last frame the window drew, which is earlier
+    // than the return by the time it was away.
+    let returned = state.clock + away;
+    if state
         .sync
         .completed_at
-        .is_some_and(|at| state.clock < at + RETURN_SYNC_SECONDS)
+        .is_some_and(|at| returned < at + RETURN_SYNC_SECONDS)
+    {
+        return;
+    }
+    start(state, tx);
 }
 
 /// Starts the automatic sync the window performs when it opens, and the one a
@@ -268,7 +276,7 @@ mod tests {
     use ranki_sync::{SyncError, SyncOutcome, SyncedCollection};
     use rune::Tx;
 
-    use crate::app::State as AppState;
+    use crate::app::{State as AppState, poll as app_poll};
     use crate::sync::fixture::window;
     use crate::sync::job::{JobResult, shared};
     use crate::sync::{MediaRun, SyncRun};
@@ -404,6 +412,22 @@ mod tests {
 
         assert_eq!(media_calls(&calls), 0);
         assert!(state.sync.running.is_none());
+    }
+
+    /// The cooldown counts from the return, not from the last frame the window
+    /// drew, which `app::poll` leaves behind by the time it asks.
+    #[test]
+    fn a_return_after_a_long_trip_syncs_right_after_a_sync() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, calls) = window_with_idle_runs(directory.path());
+        state.started = true;
+        state.clock = 101.0;
+        state.sync.completed_at = Some(100.0);
+        let mut tx = Tx::default();
+
+        app_poll(&mut state, 200.0, &mut tx);
+
+        assert_eq!(await_sync_calls(&calls), 1);
     }
 
     #[test]
