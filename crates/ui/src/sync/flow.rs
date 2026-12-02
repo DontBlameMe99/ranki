@@ -25,7 +25,46 @@ const MEDIA_RETRIES: u8 = 3;
 /// meanwhile runs once the window is back.
 const MEDIA_RETRY_SECONDS: f64 = 30.0;
 
-/// Starts the sync the window performs when it opens.
+/// How long the window must have drawn nothing before its return counts as
+/// coming back to the app. Switching to another app for a moment is not worth
+/// a request to `AnkiWeb`.
+const AWAY_SECONDS: f64 = 5.0;
+
+/// Shortest gap between two syncs a return to the app starts.
+const RETURN_SYNC_SECONDS: f64 = 10.0;
+
+/// Syncs when the window comes to the front.
+///
+/// A phone reports this when the app opens. Desktop reports it on every focus
+/// change, and it is the window coming back from another app.
+pub fn focus(state: &mut AppState, focused: bool, tx: &mut Tx) {
+    if focused && !synced_recently(state) {
+        start(state, tx);
+    }
+}
+
+/// Syncs when the window returns after it drew nothing for [`AWAY_SECONDS`].
+///
+/// Frames stop while the window is hidden, minimised, or in the background on
+/// a phone, so the clock jumps by the time it spent away. A phone reports a
+/// return from the background this way alone, with no focus change.
+pub fn resume(state: &mut AppState, away: f64, tx: &mut Tx) {
+    if state.started && away >= AWAY_SECONDS && !synced_recently(state) {
+        start(state, tx);
+    }
+}
+
+/// Whether the last sync finished too recently for a return to start another,
+/// so switching away and straight back does not ask `AnkiWeb` each time.
+fn synced_recently(state: &AppState) -> bool {
+    state
+        .sync
+        .completed_at
+        .is_some_and(|at| state.clock < at + RETURN_SYNC_SECONDS)
+}
+
+/// Starts the automatic sync the window performs when it opens, and the one a
+/// return to the app runs again.
 pub fn start(state: &mut AppState, tx: &mut Tx) {
     initialize(state);
     if !state.sync.auto_disabled
@@ -226,15 +265,18 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use ranki_sync::{SyncError, SyncOutcome};
+    use ranki_sync::{SyncError, SyncOutcome, SyncedCollection};
     use rune::Tx;
 
     use crate::app::State as AppState;
-    use crate::sync::MediaRun;
     use crate::sync::fixture::window;
     use crate::sync::job::{JobResult, shared};
+    use crate::sync::{MediaRun, SyncRun};
 
-    use super::{MEDIA_RETRIES, MEDIA_RETRY_SECONDS, adopt_startup, poll};
+    use super::{
+        MEDIA_RETRIES, MEDIA_RETRY_SECONDS, RETURN_SYNC_SECONDS, adopt_startup,
+        focus, poll, resume,
+    };
 
     /// A window whose media runner counts calls instead of reaching the
     /// network.
@@ -265,6 +307,116 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         media_calls(calls)
+    }
+
+    /// A window signed in with a stored key, whose collection and media
+    /// runners count calls instead of reaching the network.
+    fn window_with_idle_runs(root: &Path) -> (AppState, Arc<Mutex<u32>>) {
+        let mut state = window(root);
+        ranki_sync::set_host_key(
+            &state.options.paths.sync_state,
+            "stored-hkey",
+        )
+        .expect("stored key");
+        let calls = Arc::new(Mutex::new(0_u32));
+        let counter = Arc::clone(&calls);
+        let idle: Arc<SyncRun> = Arc::new(move |_, _, _, _, _| {
+            let mut guard =
+                counter.lock().unwrap_or_else(PoisonError::into_inner);
+            *guard = guard.saturating_add(1);
+            Ok(SyncedCollection {
+                outcome: SyncOutcome::NoChanges,
+                media_usn: 0,
+            })
+        });
+        state.sync.sync_run = idle;
+        state.sync.media_run = Arc::new(|_, _, _, _, _, _, _| Ok(()));
+        (state, calls)
+    }
+
+    /// Waits up to two seconds for the spawned sync to reach its runner.
+    fn await_sync_calls(calls: &Arc<Mutex<u32>>) -> u32 {
+        let timeout = Duration::from_secs(2);
+        let started = Instant::now();
+        while started.elapsed() < timeout && media_calls(calls) == 0 {
+            thread::sleep(Duration::from_millis(10));
+        }
+        media_calls(calls)
+    }
+
+    #[test]
+    fn opening_the_window_syncs_the_collection() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, calls) = window_with_idle_runs(directory.path());
+        let mut tx = Tx::default();
+
+        focus(&mut state, true, &mut tx);
+
+        assert_eq!(await_sync_calls(&calls), 1);
+    }
+
+    #[test]
+    fn a_window_that_comes_back_after_a_while_syncs() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, calls) = window_with_idle_runs(directory.path());
+        let mut tx = Tx::default();
+        state.started = true;
+
+        resume(&mut state, 60.0, &mut tx);
+
+        assert_eq!(await_sync_calls(&calls), 1);
+    }
+
+    #[test]
+    fn a_moment_away_is_not_a_return() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, calls) = window_with_idle_runs(directory.path());
+        let mut tx = Tx::default();
+        state.started = true;
+
+        resume(&mut state, 1.0, &mut tx);
+
+        assert_eq!(media_calls(&calls), 0);
+        assert!(state.sync.running.is_none());
+    }
+
+    #[test]
+    fn losing_focus_does_not_sync() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, calls) = window_with_idle_runs(directory.path());
+        let mut tx = Tx::default();
+
+        focus(&mut state, false, &mut tx);
+
+        assert_eq!(media_calls(&calls), 0);
+        assert!(state.sync.running.is_none());
+    }
+
+    #[test]
+    fn a_quick_return_inside_the_cooldown_does_not_sync() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, calls) = window_with_idle_runs(directory.path());
+        let mut tx = Tx::default();
+        state.clock = 100.0;
+        state.sync.completed_at = Some(100.0 - RETURN_SYNC_SECONDS / 2.0);
+
+        focus(&mut state, true, &mut tx);
+
+        assert_eq!(media_calls(&calls), 0);
+        assert!(state.sync.running.is_none());
+    }
+
+    #[test]
+    fn a_window_that_is_not_signed_in_does_not_sync_on_a_return() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut state = window(directory.path());
+        state.started = true;
+        let mut tx = Tx::default();
+
+        focus(&mut state, true, &mut tx);
+
+        assert!(!state.sync.signed_in);
+        assert!(state.sync.running.is_none());
     }
 
     fn failed_media(state: &AppState, error: SyncError) {

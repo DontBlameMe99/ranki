@@ -19,7 +19,7 @@ use crate::app::State as AppState;
 use self::job::{MediaRun, Shared, SyncRun, run_media, run_sync};
 
 pub use self::actions::{handle, seed_signed_in_for_scene};
-pub use self::flow::{adopt_startup, poll, start};
+pub use self::flow::{adopt_startup, focus, poll, resume, start};
 pub use self::panel::view;
 
 /// Reads the local sync state without changing it.

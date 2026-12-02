@@ -14,6 +14,10 @@ use crate::{browse, decks, review, settings, statistics, sync};
 /// Timers: the toast deadline, the study clock, the pending window write, and
 /// background sync progress.
 pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    // Frames stop while the window is hidden, minimised, or in the background
+    // on a phone, so the clock jumps by the time it spent away. The sync
+    // subsystem reads that jump before the clock moves on.
+    sync::resume(state, now - state.clock, tx);
     let mut changed = false;
     changed |= poll_startup(state, now, tx);
     changed |= poll_startup_load(state);

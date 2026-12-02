@@ -123,5 +123,8 @@ pub fn run(
                 eprintln!("ranki: cannot save settings on quit: {error}");
             }
         })
+        // A window that comes back to the front syncs, which is how a phone
+        // catches up with what changed while the app was in the background.
+        .on_focus(sync::focus)
         .run();
 }
