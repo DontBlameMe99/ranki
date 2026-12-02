@@ -15,7 +15,7 @@ use crate::{
     app::{Confirmation, State as AppState},
     browse::icons::SEARCH,
     components::{self, ButtonTone},
-    icons::{DECK_BOOK, PENCIL, TAG_THIN, TRASH},
+    icons::{BURY, DECK_BOOK, PAUSE, PENCIL, PLAY, TAG_THIN, TRASH, UNBURY},
     theme::{self, Style},
 };
 
@@ -680,12 +680,12 @@ fn edit_item(id: Id, note_id: Id) -> kit::MenuItem {
 }
 
 fn suspend_item(ids: Vec<Id>, suspend: bool) -> kit::MenuItem {
-    let (label, key) = if suspend {
-        ("Suspend", "browse-suspend")
+    let (label, key, icon) = if suspend {
+        ("Suspend", "browse-suspend", &PAUSE)
     } else {
-        ("Unsuspend", "browse-unsuspend")
+        ("Unsuspend", "browse-unsuspend", &PLAY)
     };
-    kit::MenuItem::new(label).key(key).on_select_tx(
+    kit::MenuItem::new(label).key(key).icon(icon).on_select_tx(
         move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.menu = None;
             suspend_cards(state, &ids, suspend);
@@ -694,12 +694,12 @@ fn suspend_item(ids: Vec<Id>, suspend: bool) -> kit::MenuItem {
 }
 
 fn bury_item(ids: Vec<Id>, bury: bool) -> kit::MenuItem {
-    let (label, key) = if bury {
-        ("Bury", "browse-bury")
+    let (label, key, icon) = if bury {
+        ("Bury", "browse-bury", &BURY)
     } else {
-        ("Unbury", "browse-unbury")
+        ("Unbury", "browse-unbury", &UNBURY)
     };
-    kit::MenuItem::new(label).key(key).on_select_tx(
+    kit::MenuItem::new(label).key(key).icon(icon).on_select_tx(
         move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.menu = None;
             bury_cards(state, &ids, bury);
