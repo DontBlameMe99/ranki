@@ -9,21 +9,25 @@ use super::style as s;
 
 pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
     let colors = state.colors();
-    let name = state
+    let deck = state
         .add
         .deck_id
-        .and_then(|id| state.decks.iter().find(|deck| deck.id == id))
-        .map_or_else(
-            || "Choose a deck".to_owned(),
-            |deck| deck.name.replace("::", " › "),
-        );
+        .and_then(|id| state.decks.iter().find(|item| item.id == id));
+    let hue = deck.map_or(colors.overlay, |chosen| {
+        theme::deck_hue(&chosen.name, colors)
+    });
+    let name = deck.map_or_else(
+        || "Choose a deck".to_owned(),
+        |chosen| chosen.name.replace("::", " › "),
+    );
     let mut name_row = row().gap(4.0).items_center();
     let mut parts = name.split(" › ");
     if let Some(root) = parts.next() {
         name_row = name_row.child(
             text(root.to_owned())
                 .font(s::deck_name())
-                .color(colors.text),
+                .color(colors.text)
+                .truncate(),
         );
     }
     for part in parts {
@@ -32,7 +36,8 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
             .child(
                 text(part.to_owned())
                     .font(s::deck_name())
-                    .color(colors.text),
+                    .color(colors.text)
+                    .truncate(),
             );
     }
     row()
@@ -58,11 +63,22 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
             tx.instant();
         })
         .child(
-            col()
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(s::SECTION_GAP)
+                .items_center()
+                .child(components::icon_tile(hue, &icons::DECK_BOOK))
                 .child(
-                    text("DECK").font(s::deck_eyebrow()).color(colors.subtext),
-                )
-                .child(name_row),
+                    col()
+                        .min_w(0.0)
+                        .child(
+                            text("DECK")
+                                .font(s::deck_eyebrow())
+                                .color(colors.subtext),
+                        )
+                        .child(name_row),
+                ),
         )
         .child(components::icon(&icons::CHEVRON_THIN, 20.0, colors.text))
 }
@@ -106,7 +122,11 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
                         select_deck(s, index);
                         tx.instant();
                     })
-                    .child(components::icon(&icons::BOOK, 16.0, colors.subtext))
+                    .child(components::icon(
+                        &icons::BOOK,
+                        16.0,
+                        theme::deck_hue(&deck.name, colors),
+                    ))
                     .child(text(name).grow(1.0).truncate().color(
                         if selected { colors.mauve } else { colors.text },
                     )),

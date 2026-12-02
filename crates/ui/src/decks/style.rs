@@ -1,11 +1,8 @@
-//! Deck screen colors, name hues, and the local clock helper.
+//! Deck screen colors and the local clock helper.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{
-    app::State as AppState,
-    theme::{self, Style},
-};
+use crate::{app::State as AppState, theme::Style};
 
 pub(super) fn state_colors(state: &AppState) -> Style {
     Style::new(state.colors(), state.theme())
@@ -23,15 +20,4 @@ pub fn unix_now() -> i64 {
             .as_secs(),
     )
     .unwrap_or(i64::MAX)
-}
-
-pub(super) fn deck_hue(path: &str, colors: theme::Palette) -> rune::Color {
-    let fingerprint = path
-        .bytes()
-        .fold(0usize, |sum, byte| sum.wrapping_add(usize::from(byte)));
-    match fingerprint % 3 {
-        0 => colors.mauve,
-        1 => colors.teal,
-        _ => colors.peach,
-    }
 }
