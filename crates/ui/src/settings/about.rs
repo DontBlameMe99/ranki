@@ -7,7 +7,7 @@ use rune::{El, Tx, row, text};
 use crate::{
     app::State as AppState,
     build_info, components, icons,
-    theme::{Palette, SPACE_RELATED, Style, TEXT_LABEL},
+    theme::{Palette, SPACE_RELATED, Style, TEXT_LABEL, muted_ink},
 };
 
 use super::widgets::{card, ghost_button, setting_row};
@@ -24,7 +24,7 @@ pub(super) fn about_card(
         .color(colors.text);
     let commit = text(build_info::COMMIT)
         .font(TextStyle::new(13.0, 500.0).mono())
-        .color(colors.subtext);
+        .color(muted_ink(colors));
     card(
         colors,
         "settings-about",

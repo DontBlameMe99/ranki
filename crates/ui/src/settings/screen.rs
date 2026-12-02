@@ -72,6 +72,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
     use std::sync::{Arc, Mutex};
 
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
@@ -79,7 +80,9 @@ mod tests {
     use crate::{
         Options,
         app::{self, Launch, State, View},
-        build_info, sync, theme,
+        build_info,
+        settings::study::set_load_balancing,
+        sync, theme,
     };
 
     #[expect(
@@ -186,7 +189,10 @@ mod tests {
         );
         Ok(())
     }
-    fn settings_runtime(size: (f32, f32)) -> Result<Runtime<State>, String> {
+    fn settings_runtime(
+        size: (f32, f32),
+        dark: bool,
+    ) -> Result<Runtime<State>, String> {
         let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
         let path = dir.path().join("collection.anki2");
         let store = ranki_storage::Collection::create(&path)
@@ -205,7 +211,7 @@ mod tests {
         });
         let _ = state.store.set_rollover(0);
         state.settings.rollover = 0;
-        let mut rt = Runtime::new(state, app::view, size, Env::new(true, 1.0));
+        let mut rt = Runtime::new(state, app::view, size, Env::new(dark, 1.0));
         rt.poll = Some(app::poll);
         rt.frame(0.0);
         rt.update(|state, tx| {
@@ -237,7 +243,7 @@ mod tests {
         reason = "one test asserts the complete measured desktop and phone artboard"
     )]
     fn settings_layout_matches_the_measured_artboard() -> Result<(), String> {
-        let rt = settings_runtime((1280.0, 800.0))?;
+        let rt = settings_runtime((1280.0, 800.0), true)?;
         let scroll = by_key(&rt, "settings-scroll");
         assert_eq!(scroll.fill.hex(), "#181825ff");
         near(
@@ -369,9 +375,9 @@ mod tests {
 
         let sign_out = by_key(&rt, "sync-sign-out");
         assert_eq!(sign_out.fill.hex(), "#00000000");
-        assert_eq!(sign_out.border_color.unwrap().hex(), "#313244ff");
+        assert_eq!(sign_out.border_color.unwrap().hex(), "#6c7086ff");
 
-        let rt = settings_runtime((390.0, 844.0))?;
+        let rt = settings_runtime((390.0, 844.0), true)?;
         let appearance = by_key(&rt, "settings-appearance");
         near(appearance.rect[0], 16.0, "phone card x");
         near(appearance.rect[2], 358.0, "phone card width");
@@ -422,7 +428,7 @@ mod tests {
 
     #[test]
     fn the_about_links_open_the_repository() -> Result<(), String> {
-        let mut rt = settings_runtime((1280.0, 800.0))?;
+        let mut rt = settings_runtime((1280.0, 800.0), true)?;
         for (key, expected) in [
             ("about-report-issue", build_info::ISSUES),
             ("about-source", build_info::SOURCE),
@@ -441,6 +447,238 @@ mod tests {
         Ok(())
     }
 
+    /// WCAG AA: 4.5:1 for body text, 3:1 for large text and control edges.
+    #[test]
+    fn settings_text_and_edges_clear_wcag_aa() -> Result<(), String> {
+        let cases = [
+            (true, (1280.0, 800.0)),
+            (true, (390.0, 844.0)),
+            (false, (1280.0, 800.0)),
+            (false, (390.0, 844.0)),
+        ];
+        for (dark, size) in cases {
+            let mut rt = settings_runtime(size, dark)?;
+            // The cards' switches start on; measure the off track as well.
+            rt.update(|state, _tx| set_load_balancing(state, false));
+            rt.frame(0.2);
+            assert_cards(&rt, (dark, size));
+        }
+        Ok(())
+    }
+
+    fn assert_cards(rt: &Runtime<State>, context: (bool, (f32, f32))) {
+        const CARDS: [&str; 7] = [
+            "settings-appearance",
+            "settings-study",
+            "settings-answer-keys",
+            "settings-easy-days",
+            "settings-backup",
+            "settings-sync",
+            "settings-about",
+        ];
+        let cards = Cards::new(rt, context);
+        let backdrop = cards.element("settings-scroll");
+        assert_eq!(backdrop.fill.hex(), flavor_fill(context.0), "flavor");
+        for card in CARDS {
+            assert!(
+                cards
+                    .elements
+                    .iter()
+                    .any(|element| element.path.contains(card)),
+                "no elements render under {card}"
+            );
+        }
+        for element in cards.elements.iter().filter(|element| {
+            element.opacity > 0.9
+                && CARDS.iter().any(|card| element.path.contains(card))
+        }) {
+            cards.assert_text(element);
+            cards.assert_edge(element);
+        }
+        for key in ["study-answer-0", "study-answer-1", "study-answer-2"] {
+            cards.assert_rim_at(key, "field");
+        }
+        for key in [
+            "study-threshold",
+            "study-rollover",
+            "backup-keep",
+            "appearance-theme",
+            "appearance-motion",
+            "appearance-math-syntax",
+            "study-action",
+        ] {
+            cards.assert_ring(key);
+        }
+        for key in ["study-leech", "study-load-balancing", "backup-enabled"] {
+            cards.assert_switch(key);
+        }
+    }
+
+    /// One render's elements, the ring each keyed element paints, and the
+    /// appearance being measured.
+    struct Cards {
+        elements: Vec<rune::ElementInfo>,
+        rings: Vec<(String, rune::Color)>,
+        context: (bool, (f32, f32)),
+    }
+
+    impl Cards {
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "one render of elements and poses is one sequence"
+        )]
+        fn new(rt: &Runtime<State>, context: (bool, (f32, f32))) -> Self {
+            let elements = rt.elements();
+            let rings = elements
+                .iter()
+                .filter_map(|element| {
+                    let key = element.key.clone()?;
+                    Some((key.clone(), Self::ring(rt, &key)?))
+                })
+                .collect();
+            Self {
+                elements,
+                rings,
+                context,
+            }
+        }
+
+        /// A zero blur shadow on the element itself: how the kit draws a
+        /// field's or a segmented track's rim.
+        fn ring(rt: &Runtime<State>, key: &str) -> Option<rune::Color> {
+            let pose = rt.presented_pose(key)?;
+            let shadow = pose
+                .shadows()
+                .iter()
+                .find(|shadow| shadow.blur == 0.0 && !shadow.inset)?;
+            Some(shadow.color)
+        }
+
+        fn element(&self, key: &str) -> &rune::ElementInfo {
+            self.elements
+                .iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing element {key}"))
+        }
+
+        /// The nearest ancestor's opaque fill: what a control or its ink sits on.
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "walking up a path reads as one chain"
+        )]
+        fn backdrop(&self, element: &rune::ElementInfo) -> rune::Color {
+            let parents =
+                iter::successors(Some(element.path.clone()), |path| {
+                    path.rfind('/').map(|index| path[..index].to_owned())
+                })
+                .skip(1);
+            parents
+                .filter_map(|path| {
+                    self.elements
+                        .iter()
+                        .find(|other| other.path == path && other.fill.a > 0.5)
+                })
+                .map(|other| other.fill)
+                .next()
+                .unwrap_or_else(|| {
+                    panic!("no painted backdrop for {}", element.path)
+                })
+        }
+
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "one element's ink, size, and ratio read as one block"
+        )]
+        fn assert_text(&self, element: &rune::ElementInfo) {
+            let Some(ink) =
+                element.text_color.filter(|_| element.text.is_some())
+            else {
+                return;
+            };
+            let large = element.text_style.as_ref().is_some_and(|style| {
+                style.size >= 24.0
+                    || (style.size >= 18.5 && style.weight >= 700.0)
+            });
+            let floor = if large { 3.0 } else { 4.5 };
+            let ratio = theme::contrast(ink, self.backdrop(element));
+            assert!(
+                ratio >= floor,
+                "{:?} text is {ratio:.2}:1, under {floor}:1 {:?}",
+                element.text,
+                self.context
+            );
+        }
+
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "a control's border or ring is one either-or"
+        )]
+        fn assert_edge(&self, element: &rune::ElementInfo) {
+            let controls =
+                ["textbox", "spinbutton", "button", "radio", "radiogroup"];
+            let ring = self.ring_of(element);
+            let edge = element.border_color.or(ring);
+            if !controls.contains(&element.role) || edge.is_none() {
+                return;
+            }
+            let label = format!("{:?} {}", element.key, element.role);
+            rim_ratio(edge, self.backdrop(element), &label);
+        }
+
+        /// A field or segmented track must paint its rim, not just clear it.
+        fn assert_ring(&self, key: &str) {
+            let element = self.element(key);
+            let ring = self
+                .ring_of(element)
+                .unwrap_or_else(|| panic!("{key} has no ring"));
+            rim_ratio(Some(ring), self.backdrop(element), key);
+        }
+
+        fn ring_of(&self, element: &rune::ElementInfo) -> Option<rune::Color> {
+            let key = element.key.as_ref()?;
+            self.rings
+                .iter()
+                .find(|(other, _)| other == key)
+                .map(|(_, color)| *color)
+        }
+
+        fn assert_rim_at(&self, key: &str, kind: &str) {
+            let element = self.element(key);
+            let label = format!("{key} {kind}");
+            rim_ratio(element.border_color, self.backdrop(element), &label);
+        }
+
+        /// The off switch keeps its `surface1` fill, so a one point transition
+        /// under the keyed root carries its boundary.
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "finding the track under the keyed root reads as one chain"
+        )]
+        fn assert_switch(&self, key: &str) {
+            let root = self.element(key);
+            let prefix = format!("{}/", root.path);
+            let track = self.elements.iter().find(|element| {
+                element.path.starts_with(&prefix)
+                    && element.key.as_deref() == Some("control")
+            });
+            let edge = track.and_then(|found| found.border_color);
+            let label = format!("{key} switch");
+            rim_ratio(edge, self.backdrop(root), &label);
+        }
+    }
+
+    /// The page behind the cards, per appearance: the flavor under test.
+    fn flavor_fill(dark: bool) -> &'static str {
+        if dark { "#181825ff" } else { "#e6e9efff" }
+    }
+
+    /// Panics unless an edge clears the 3:1 WCAG asks of a control boundary.
+    fn rim_ratio(edge: Option<rune::Color>, painted: rune::Color, label: &str) {
+        let rim = edge.unwrap_or_else(|| panic!("{label} has no rim"));
+        let ratio = theme::contrast(rim, painted);
+        assert!(ratio >= 3.0, "{label} rim is {ratio:.2}:1, under 3:1");
+    }
+
     #[test]
     fn easy_days_fits_without_a_scroll_bar() -> Result<(), String> {
         for width in [320.0, 390.0, 700.0, 794.0, 860.0, 861.0, 1280.0] {
@@ -450,7 +688,7 @@ mod tests {
     }
 
     fn assert_easy_days_fit(width: f32) -> Result<(), String> {
-        let rt = settings_runtime((width, 844.0))?;
+        let rt = settings_runtime((width, 844.0), true)?;
         assert!(
             rt.elements().iter().all(|element| {
                 element.key.as_deref() != Some("scroll-bar")

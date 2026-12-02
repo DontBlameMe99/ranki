@@ -262,6 +262,31 @@ pub fn placeholder_color(theme: Theme) -> Color {
     }
 }
 
+/// Rim of a bounded control: a text field, the number stepper, or a segmented
+/// track. WCAG 1.4.11 asks for 3:1 against the surface the control sits on,
+/// and both Catppuccin flavors stop below 2.5:1 at `surface2`, so the rim uses
+/// the first overlay that clears it.
+#[must_use]
+pub fn control_border(colors: Palette) -> Color {
+    if srgb_encode(colors.base.r) > 0.5 {
+        h("#7c7f93")
+    } else {
+        h("#6c7086")
+    }
+}
+
+/// Body ink for captions, descriptions, and unselected control labels. Latte
+/// `subtext` reaches only 4.37:1 on base, below AA, so light text steps down to
+/// `subtext1` at 5.5:1. Mocha `subtext` already clears 7.3:1.
+#[must_use]
+pub fn muted_ink(colors: Palette) -> Color {
+    if srgb_encode(colors.base.r) > 0.5 {
+        h("#5c5f77")
+    } else {
+        colors.subtext
+    }
+}
+
 /// Rating hue: Again red, Hard peach, Good green, Easy blue.
 #[must_use]
 pub fn rating_fill(code: u8, theme: Theme) -> Color {
@@ -520,10 +545,11 @@ mod tests {
         SPACE_RELATED, SPACE_SECTION, STAGE_HEIGHT, STAGE_PADDING,
         STAGE_RADIUS, STAGE_WIDTH, TEXT_CAPTION, TEXT_HEADING, TEXT_LABEL,
         TEXT_OVERLINE, TEXT_SECTION, Theme, accent_hover, accent_press, alpha,
-        blend, compact_content, contrast, h, interval_label, is_mobile_width,
-        keycap_ink, latte, mocha, nav_width, page_padding, page_width, palette,
-        parse_hex_color, placeholder_color, rating_fill, rating_label,
-        resolve_theme, stage_width, text_style, visible_nav_width,
+        blend, compact_content, contrast, control_border, h, interval_label,
+        is_mobile_width, keycap_ink, latte, mocha, muted_ink, nav_width,
+        page_padding, page_width, palette, parse_hex_color, placeholder_color,
+        rating_fill, rating_label, resolve_theme, stage_width, text_style,
+        visible_nav_width,
     };
     use crate::ThemeChoice;
 
@@ -789,6 +815,29 @@ mod tests {
             blend(mocha().mauve, mocha().crust, 1.0),
             mocha().crust
         ));
+    }
+
+    #[test]
+    fn control_rims_clear_3_to_1_and_muted_ink_clears_4_5_to_1() {
+        let surfaces = [
+            (Theme::Dark, mocha().base),
+            (Theme::Dark, mocha().mantle),
+            (Theme::Light, latte().base),
+            (Theme::Light, latte().mantle),
+        ];
+        for (theme, surface) in surfaces {
+            let colors = palette(theme);
+            let rim = control_border(colors);
+            assert!(contrast(rim, surface) >= 3.0, "{theme:?} rim");
+            assert!(
+                contrast(colors.mauve, surface) >= 3.0,
+                "{theme:?} selected control"
+            );
+            assert!(
+                contrast(muted_ink(colors), surface) >= 4.5,
+                "{theme:?} muted ink"
+            );
+        }
     }
 
     #[test]

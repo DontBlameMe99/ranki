@@ -13,7 +13,7 @@ use rune::{El, FileDialogOptions, Tx};
 use crate::{
     app::{State as AppState, ToastKind},
     components::ButtonTone,
-    theme::{Palette, Style, TEXT_CAPTION},
+    theme::{Palette, Style, TEXT_CAPTION, muted_ink},
 };
 
 use super::widgets::{button, setting_row};
@@ -60,7 +60,7 @@ pub(super) fn export_row(
         rune::text("Exporting...")
             .key("export-progress")
             .font(TEXT_CAPTION)
-            .color(colors.subtext)
+            .color(muted_ink(colors))
     } else {
         button(
             "export-collection",
