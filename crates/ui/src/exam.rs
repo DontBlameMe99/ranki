@@ -22,6 +22,7 @@ use rune::Cx;
 use rune::El;
 use rune::ScrollSpec;
 use rune::TextEdit;
+use rune_kit::NumberFieldState;
 use rune_kit::ScrollBar;
 
 use crate::app::State as AppState;
@@ -30,11 +31,11 @@ use crate::components;
 use crate::decks;
 use crate::theme;
 
-/// Buffer values the segmented control offers, in days.
-const BUFFER_CHOICES: [u8; 5] = [0, 1, 3, 7, 14];
-
 /// Days a new plan starts with.
 const DEFAULT_DAYS: i64 = 30;
+
+/// What the dialog says when the buffer field holds no usable number.
+const BUFFER_MESSAGE: &str = "Buffer days must be a whole number from 0 to 14";
 
 /// A term limit high enough to take everything due; Anki's own field stops at
 /// 99999.
@@ -43,14 +44,14 @@ const CRAM_LIMIT: u32 = 99_999;
 /// Open dialog state. Closed while `deck` is `None`.
 ///
 /// `date` is the chosen local day number and `month` the first day of the
-/// month the picker shows.
+/// month the picker shows. `buffer` is the buffer days field.
 #[derive(Default)]
 pub struct State {
     pub deck: Option<Id>,
     pub(super) name: String,
     pub date: i64,
     pub month: i64,
-    pub buffer: u8,
+    pub buffer: NumberFieldState,
     pub review_cap: TextEdit,
     pub(super) stored: bool,
     pub preview: Option<Result<ExamStatus, String>>,
@@ -192,7 +193,7 @@ pub fn open(state: &mut AppState, deck: Id) {
     ui.name = name;
     ui.date = plan.date;
     ui.month = month_of(plan.date).first;
-    ui.buffer = plan.buffer_days;
+    ui.buffer = NumberFieldState::new(Some(f64::from(plan.buffer_days)));
     ui.review_cap = TextEdit::new(plan.review_cap.to_string());
     ui.stored = stored.is_some();
     ui.error = None;
@@ -224,10 +225,22 @@ pub fn draft(state: &AppState) -> Result<ExamPlan, String> {
         .trim()
         .parse::<u32>()
         .map_err(|_| String::from("Review cap must be a whole number"))?;
+    // Enter saves without leaving the field, so text the stepper would clamp
+    // on blur is refused here instead.
+    let buffer_days = if state.exam.buffer.is_invalid() {
+        None
+    } else {
+        state
+            .exam
+            .buffer
+            .as_i64()
+            .and_then(|days| u8::try_from(days).ok())
+    }
+    .ok_or_else(|| String::from(BUFFER_MESSAGE))?;
     let plan = ExamPlan {
         deck,
         date: state.exam.date,
-        buffer_days: state.exam.buffer,
+        buffer_days,
         review_cap,
         created_at: now_secs(),
     };
@@ -620,7 +633,7 @@ mod tests {
         super::open(&mut state, deck);
         let today = local_day(now_secs());
         assert_eq!(state.exam.deck, Some(deck));
-        assert_eq!(state.exam.buffer, 3);
+        assert_eq!(state.exam.buffer.value(), Some(3.0));
         assert_eq!(state.exam.date, today + 30);
         assert!(!state.exam.stored);
 
@@ -629,7 +642,7 @@ mod tests {
             .write_exam_plan(&plan(deck, 12, 7))
             .expect("write");
         super::open(&mut state, deck);
-        assert_eq!(state.exam.buffer, 7);
+        assert_eq!(state.exam.buffer.value(), Some(7.0));
         assert_eq!(state.exam.review_cap.text, "200");
         assert!(state.exam.stored);
         assert_eq!(state.exam.date, today + 12);
@@ -641,7 +654,7 @@ mod tests {
         let (_dir, mut state, deck) = seeded();
         super::open(&mut state, deck);
         state.exam.date = local_day(now_secs()) + 40;
-        state.exam.buffer = 7;
+        state.exam.buffer.set_value(Some(7.0));
         state.exam.review_cap = rune::TextEdit::new("25");
         assert_eq!(draft(&state).expect("draft").buffer_days, 7);
         save(&mut state);
