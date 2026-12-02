@@ -109,6 +109,8 @@ Deck ids come from `ranki decks`. Card ids come from `due` or `search`. `show` p
 | `prop:ivl<OP>N` | Interval in days. |
 | plain text | Note fields. Quotes group words and `*` is a wildcard. |
 
+The browser's search box matches plain text against tags, deck names, and note types too, so typing a tag or a deck name finds its cards. `ranki search`, AnkiConnect's `findCards`, and MCP's `find_cards` match note fields only.
+
 `<OP>` is one of `=`, `!=`, `<`, `<=`, `>`, `>=`.
 
 `prop:due` counts days from today, so `0` is today, `1` is tomorrow, and `-1` is yesterday. It only reads cards in a queue, so new, suspended, and buried cards never match. Review and day-learning cards store a day number. Learning and preview cards store a timestamp, and Anki counts whole days from the next rollover, so a card due later today and a card due early tomorrow both report `0`.

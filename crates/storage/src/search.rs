@@ -31,6 +31,16 @@ pub struct SearchQuery {
     pub source: SearchSource,
 }
 
+/// What a plain-text token matches.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PlainMatch {
+    /// Note fields only, as `ranki search` and `AnkiConnect` searches do.
+    Fields,
+    /// Note fields, tags, deck names, and note-type names, so the browser's
+    /// search box finds a card by anything it can show about the note.
+    Everywhere,
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "search clauses need tokens, decks, models and current timing"
@@ -42,6 +52,7 @@ pub fn build(
     today: i64,
     next_day_at: i64,
     learn_cutoff: i64,
+    plain: PlainMatch,
 ) -> Result<SearchQuery, StoreError> {
     let mut conditions = Vec::new();
     let mut params = Vec::new();
@@ -62,8 +73,7 @@ pub fn build(
             Some(("prop", value)) => prop_condition(value, today, next_day_at)?,
             _ => {
                 needs_notes = true;
-                params.push(SqlValue::Text(like_pattern(token, false)));
-                "n.flds LIKE ? ESCAPE '\\'".into()
+                plain_condition(token, plain, decks, models, &mut params)
             }
         };
         conditions.push(condition);
@@ -92,18 +102,35 @@ pub fn build(
 /// Whether a token set needs a deck or note-type lookup to build its clause.
 ///
 /// Deck and note-type filters resolve names against the collection, and that
-/// lookup reads and parses the whole collection row. Plain field text and
-/// `is:`/`tag:` filters never need it.
-pub fn needs_decks(tokens: &[String]) -> bool {
-    tokens
-        .iter()
-        .any(|token| matches!(token.split_once(':'), Some(("deck", _))))
+/// lookup reads and parses the whole collection row. Plain text needs it only
+/// when it matches everywhere, and `is:`/`tag:` filters never do.
+pub fn needs_decks(tokens: &[String], plain: PlainMatch) -> bool {
+    plain_needs_names(plain, tokens) || has_operand(tokens, "deck")
 }
 
-pub fn needs_models(tokens: &[String]) -> bool {
-    tokens
-        .iter()
-        .any(|token| matches!(token.split_once(':'), Some(("note", _))))
+pub fn needs_models(tokens: &[String], plain: PlainMatch) -> bool {
+    plain_needs_names(plain, tokens) || has_operand(tokens, "note")
+}
+
+/// A plain token matches deck and note-type names when it matches everywhere,
+/// so the name lookup runs only when one of those tokens is present.
+fn plain_needs_names(plain: PlainMatch, tokens: &[String]) -> bool {
+    plain == PlainMatch::Everywhere
+        && tokens.iter().any(|token| is_plain(token))
+}
+
+fn has_operand(tokens: &[String], name: &str) -> bool {
+    tokens.iter().any(
+        |token| matches!(token.split_once(':'), Some((key, _)) if key == name),
+    )
+}
+
+/// Whether a token carries no operand, so it is matched as text.
+fn is_plain(token: &str) -> bool {
+    !matches!(
+        token.split_once(':'),
+        Some(("deck" | "tag" | "note" | "is" | "prop", _))
+    )
 }
 
 /// Whether a query needs the current day and learn-ahead cutoff.
@@ -154,6 +181,62 @@ fn flush_token(tokens: &mut Vec<String>, current: &mut String) {
         tokens.push(mem::take(current));
     }
 }
+
+/// The condition a token without an operand contributes. Everywhere also
+/// matches tags, deck names, and note-type names.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the condition needs the token, the match mode, the names, and the parameter list"
+)]
+fn plain_condition(
+    token: &str,
+    plain: PlainMatch,
+    decks: &[Deck],
+    models: &[NoteModel],
+    params: &mut Vec<SqlValue>,
+) -> String {
+    params.push(SqlValue::Text(like_pattern(token, false)));
+    let mut condition = String::from("n.flds LIKE ? ESCAPE '\\'");
+    if plain == PlainMatch::Fields {
+        return condition;
+    }
+    params.push(SqlValue::Text(like_pattern(token, false)));
+    condition.push_str(" OR n.tags LIKE ? ESCAPE '\\'");
+    let covered = matching_deck_ids(token, decks);
+    condition.push_str(" OR ");
+    condition.push_str(&id_condition("c.did", &covered, params));
+    let covered = matching_model_ids(token, models);
+    condition.push_str(" OR ");
+    condition.push_str(&id_condition("n.mid", &covered, params));
+    format!("({condition})")
+}
+
+fn matching_deck_ids(token: &str, decks: &[Deck]) -> Vec<Id> {
+    let mut ids = Vec::new();
+    for deck in decks {
+        if name_matches(&deck.name, token) {
+            ids.extend(deck_subtree_ids(decks, &deck.name));
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+fn matching_model_ids(token: &str, models: &[NoteModel]) -> Vec<Id> {
+    models
+        .iter()
+        .filter(|model| name_matches(&model.name, token))
+        .map(|model| model.id)
+        .collect()
+}
+
+/// Whether a deck or note-type name holds the token, ignoring case.
+fn name_matches(name: &str, token: &str) -> bool {
+    wildcard_match(name, token)
+        || name.to_lowercase().contains(&token.to_lowercase())
+}
+
 fn deck_matches(name: &str, pattern: &str) -> bool {
     if wildcard_match(name, pattern) {
         return true;
@@ -321,13 +404,22 @@ impl Collection {
         &self,
         query: &str,
     ) -> Result<search::SearchQuery, StoreError> {
+        self.search_query_timed_with(query, search::PlainMatch::Fields)
+    }
+
+    /// Builds a search query, choosing what a plain token matches.
+    pub(crate) fn search_query_timed_with(
+        &self,
+        query: &str,
+        plain: search::PlainMatch,
+    ) -> Result<search::SearchQuery, StoreError> {
         let tokens = search::tokenize(query)?;
-        let decks = if search::needs_decks(&tokens) {
+        let decks = if search::needs_decks(&tokens, plain) {
             self.deck_list()?
         } else {
             Vec::new()
         };
-        let models = if search::needs_models(&tokens) {
+        let models = if search::needs_models(&tokens, plain) {
             self.model_list()?
         } else {
             Vec::new()
@@ -351,6 +443,7 @@ impl Collection {
             today,
             next_day_at,
             learn_cutoff,
+            plain,
         )
     }
 

@@ -237,7 +237,7 @@ impl super::State {
                 .pr(16.0)
                 .color(colors.text)
                 .placeholder(
-                    "Search name, tag",
+                    "Search fields, tags, decks, note types",
                     theme::placeholder_color(appearance),
                 )
                 .caret(colors.text, theme::alpha(colors.mauve, 0.3))

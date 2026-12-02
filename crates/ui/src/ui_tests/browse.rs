@@ -123,6 +123,77 @@ fn typing_in_browse_search_filters_rows() -> Result<(), String> {
 }
 
 #[test]
+fn browse_search_matches_tags_decks_and_note_types() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    assert_eq!(f.rt.state.browse.hits.len(), 2);
+
+    let note =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?
+            .note_id;
+    f.rt.state
+        .store
+        .edit_note_tags(&[note], &[String::from("vermouth")], &[])
+        .map_err(|error| error.to_string())?;
+
+    click_key(&mut f.rt, "browse-search")?;
+    text(&mut f.rt, "vermouth");
+    assert_eq!(
+        settle_hits(&mut f.rt, "vermouth"),
+        1,
+        "a tag finds its card"
+    );
+
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Seeded");
+    });
+    assert_eq!(
+        settle_hits(&mut f.rt, "Seeded"),
+        2,
+        "a deck name finds its cards"
+    );
+
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("basic");
+    });
+    assert_eq!(
+        settle_hits(&mut f.rt, "basic"),
+        2,
+        "a note type finds its cards"
+    );
+    Ok(())
+}
+
+/// Runs the search debounce and the worker read until the table shows the
+/// results of `text`, and returns how many rows match.
+fn settle_hits(rt: &mut Rt, text: &str) -> usize {
+    for _ in 0..40 {
+        let now = rt.state.clock + 0.05;
+        rt.update(|state, tx| {
+            browse::tick(state, now, tx);
+        });
+        rt.frame(0.05);
+        if rt.state.browse.query.as_deref() == Some(text)
+            && !rt.state.browse.loading
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        rt.state.browse.query.as_deref(),
+        Some(text),
+        "the query commits"
+    );
+    rt.state.browse.hits.len()
+}
+
+#[test]
 fn browse_opens_the_selected_card_deck_and_toggles_it_on_click()
 -> Result<(), String> {
     let mut f = seed(2, no_save())?;
