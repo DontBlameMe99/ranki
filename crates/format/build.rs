@@ -23,7 +23,14 @@ fn main() {
 }
 
 fn build() -> Result<(), Box<dyn Error>> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(PROTO_ROOT);
+    // Read at run time so a build script binary reused from another checkout's
+    // target tree still resolves this checkout's `proto/`.
+    let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?).join(PROTO_ROOT);
+    // `tests/build_script.rs` reruns this binary against other checkouts.
+    println!(
+        "cargo:rustc-env=RANKI_FORMAT_BUILD_SCRIPT={}",
+        env::current_exe()?.display()
+    );
     println!("cargo:rerun-if-changed={}", root.display());
     let descriptors = protox::compile([ENTRY], [&root])?;
     let output = PathBuf::from(env::var("OUT_DIR")?).join("anki.pb");
