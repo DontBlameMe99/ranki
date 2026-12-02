@@ -243,6 +243,12 @@ pub static PLUS_THIN: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></g>"#,
 };
 
+pub static INFO: Icon = Icon {
+    name: "icon-info",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></g>"#,
+};
+
 pub static TOOL_MEDIA: Icon = Icon {
     name: "icon-tool-media",
     view: 24.0,

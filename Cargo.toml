@@ -8,7 +8,7 @@ name = "ranki"
 
 [workspace.package]
 version    = "0.1.2"
-repository = "https://github.com/DontBlameMeDev/ranki"
+repository = "https://github.com/DontBlameMe99/ranki"
 edition    = "2024"
 license    = "GPL-3.0-or-later"
 

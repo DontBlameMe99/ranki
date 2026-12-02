@@ -1,6 +1,7 @@
 //! Settings screen: appearance, study options, answer keys, easy days, export
-//! data, and sync.
+//! data, sync, and the About card.
 
+mod about;
 mod backup;
 pub mod export;
 mod screen;

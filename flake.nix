@@ -167,6 +167,9 @@
           commonArgs
           // {
             inherit cargoArtifacts;
+            # crane builds from a source copy without `.git`, so the About card
+            # reads the commit from the flake instead.
+            RANKI_COMMIT = self.shortRev or self.dirtyShortRev or "unknown";
             nativeBuildInputs = commonArgs.nativeBuildInputs ++ [pkgs.makeWrapper];
             postFixup = ''
               install -Dm644 ${./assets/rai.svg} \
