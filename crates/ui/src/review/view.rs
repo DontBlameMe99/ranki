@@ -82,6 +82,41 @@ fn reading_label(state: &AppState) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+/// The card body on the stage, kept across the commits that only change the
+/// rest of the screen.
+///
+/// A stage commit would otherwise re-split the body into lines and rebuild
+/// every line and image element, on the phone too, for a card that did not
+/// change. The version covers everything the body draws from.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a stage body needs the card, its size, the room, and the frame"
+)]
+fn stage_body(
+    state: &AppState,
+    rendered: &card_view::Rendered,
+    size: f32,
+    stage_height: f32,
+    reveal: bool,
+    cx: &mut Cx<AppState>,
+    id: &'static str,
+) -> El {
+    let version = (
+        rendered.text.as_str(),
+        rendered.media.len(),
+        rendered.masks.len(),
+        size.to_bits(),
+        stage_height.to_bits(),
+        reveal,
+        state.width.to_bits(),
+        state.theme() == theme::Theme::Light,
+    );
+    rune::memo(id, version, || {
+        let sized = rendered.clone().with_size(size);
+        card_view::view(state, &sized, stage_height, reveal, cx)
+    })
+}
+
 pub(super) fn deck_name(state: &AppState) -> String {
     if state.review.scope_all {
         return String::from("All decks");
@@ -170,16 +205,15 @@ impl State {
                 .as_ref()
                 .filter(|_| !(reveal && occlusion))
                 .map(|rendered| {
-                    let sized = rendered.clone().with_size(
+                    let body = stage_body(
+                        state,
+                        rendered,
                         (question_size * CARD_TEXT_SCALE)
                             .max(card_view::MIN_STAGE_TEXT_SIZE),
-                    );
-                    let body = card_view::view(
-                        state,
-                        &sized,
                         stage_height,
                         reveal,
                         cx,
+                        "review-question-body",
                     );
                     col().max_w(text_width).color(colors.text).child(body)
                 });
@@ -222,16 +256,15 @@ impl State {
                     .as_ref()
                     .and_then(|side| side.typing.as_ref());
                 let answer = review.answer.as_ref().map(|rendered| {
-                    let sized = rendered.clone().with_size(
+                    let body = stage_body(
+                        state,
+                        rendered,
                         (answer_size.unwrap_or(32.0) * CARD_TEXT_SCALE)
                             .max(card_view::MIN_STAGE_TEXT_SIZE),
-                    );
-                    let body = card_view::view(
-                        state,
-                        &sized,
                         stage_height,
                         reveal,
                         cx,
+                        "review-answer-body",
                     );
                     col()
                         .max_w(text_width)

@@ -1,7 +1,7 @@
 //! Window state, the visible screen, and the toasts it shows.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::HashSet,
     sync::{Arc, Mutex},
 };
@@ -138,6 +138,8 @@ pub struct State {
     /// A write of window state alone: its frame clock deadline, and the
     /// snapshot it was armed from so a later change pushes the deadline out.
     pub pending_ui_write: Option<(f64, UiState)>,
+    /// The last component theme built, with the appearance it belongs to.
+    pub kit_cache: RefCell<Option<(theme::Theme, kit::Kit)>>,
 }
 /// Scene work that needs the frame's `Tx`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,6 +213,7 @@ impl State {
             pending_scene: None,
             last_saved,
             pending_ui_write: None,
+            kit_cache: RefCell::new(None),
         };
         state.reload_collection();
         persist::restore(&mut state, &saved);
@@ -244,9 +247,21 @@ impl State {
     }
 
     /// The rune-kit theme built from the Catppuccin roles.
+    ///
+    /// Building it solves contrast with an iterative bisection, and every screen
+    /// asks for it while it draws, so the result is kept until the appearance
+    /// changes.
     #[must_use]
     pub fn kit(&self) -> kit::Kit {
-        components::kit(self.colors(), self.theme())
+        let theme = self.theme();
+        if let Some((cached, kit)) = self.kit_cache.borrow().as_ref()
+            && *cached == theme
+        {
+            return kit.clone();
+        }
+        let kit = components::kit(self.colors(), theme);
+        *self.kit_cache.borrow_mut() = Some((theme, kit.clone()));
+        kit
     }
 
     /// Switches screens, persisting the choice.
