@@ -32,6 +32,7 @@ mod ui_tests;
 use ranki_model::{Settings, Store};
 use ranki_sync::SyncOutcome;
 use rune::{App, AppSpec};
+use std::env;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -81,15 +82,26 @@ pub fn run(
         poll: Some(app::poll),
         on_key: Some(app::on_key),
     };
+    // A scene seeds the state it renders after `init`, so it reads the
+    // collection up front rather than having a background read replace its
+    // fixture. Rune reads its own flags from the process argv.
+    let scene_seeded = env::args().any(|argument| {
+        argument == "--scene" || argument.starts_with("--scene=")
+    });
     App::new(spec)
         .init(move || {
-            let mut state = app::State::launch_loading(app::Launch {
+            let launch = app::Launch {
                 store,
                 options,
                 save_settings,
                 sync_at_startup,
                 startup_sync_result,
-            });
+            };
+            let mut state = if scene_seeded {
+                app::State::launch(launch)
+            } else {
+                app::State::launch_loading(launch)
+            };
             state.scheduler_update = scheduler_update;
             state
         })
