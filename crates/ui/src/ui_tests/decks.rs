@@ -1066,6 +1066,56 @@ fn a_deferred_launch_fills_the_deck_table_from_the_background_read()
     Ok(())
 }
 
+/// A read that a collection change overtook is dropped: the window reads its
+/// own store, so a deck written while the read was in flight still shows.
+#[test]
+fn a_read_the_collection_moved_under_keeps_the_newer_decks()
+-> Result<(), String> {
+    let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let path = directory.path().join("collection.anki2");
+    let store = ranki_storage::Collection::create(&path)
+        .map_err(|error| error.to_string())?;
+    let mut options = Options::default();
+    options.paths.collection = path.clone();
+    let mut rt = runtime(State::launch_loading(Launch {
+        store: Box::new(store),
+        options,
+        save_settings: no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+    }));
+
+    let waker: rune::Waker = Arc::new(|| {});
+    rt.update(|state, _tx| start_startup_load(state, waker));
+    // The read finishes into its slot, unpolled, and a write a startup sync
+    // download would make lands before the next frame adopts it.
+    thread::sleep(Duration::from_millis(200));
+    let mut writer = ranki_storage::Collection::open(&path)
+        .map_err(|error| error.to_string())?;
+    writer
+        .create_deck("Downloaded")
+        .map_err(|error| error.to_string())?;
+    drop(writer);
+
+    let mut waited = 0;
+    while rt.state.startup_load.pending() && waited < 500 {
+        thread::sleep(Duration::from_millis(2));
+        rt.frame(0.02);
+        waited += 1;
+    }
+
+    assert!(!rt.state.startup_load.pending(), "the read landed");
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.decks.len(),
+        1,
+        "the deck written under the read is the one shown"
+    );
+    assert_eq!(rt.state.decks[0].name, "Downloaded");
+    assert_eq!(rt.state.decks_ui.totals.total_cards, 0, "no stale counts");
+    Ok(())
+}
+
 fn row_keys(rt: &Rt) -> Vec<String> {
     rt.elements()
         .into_iter()

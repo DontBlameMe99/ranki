@@ -13,6 +13,7 @@ use ranki_model::{Deck, NoteModel, Store};
 use ranki_storage::ReopeningCollection;
 use rune::Waker;
 
+use super::collection::current_stamp;
 use super::{State, ToastKind};
 use crate::decks;
 
@@ -106,10 +107,14 @@ pub fn poll(state: &mut State) -> bool {
 }
 
 fn read(store: &dyn Store, now: i64) -> Result<Load, String> {
+    // The stamp comes first: a collection that moves while the rest is read
+    // leaves a stamp the adoption can compare against.
+    let modified = store
+        .collection_modified()
+        .map_err(|error| error.to_string())?;
     let decks = store.decks().map_err(|error| error.to_string())?;
     let models = store.models().map_err(|error| error.to_string())?;
     let counts = decks::Counts::read(store, &decks, now);
-    let modified = store.collection_modified().unwrap_or_default();
     Ok(Load {
         decks,
         models,
@@ -121,6 +126,13 @@ fn read(store: &dyn Store, now: i64) -> Result<Load, String> {
 fn adopt(state: &mut State, result: Result<Load, String>) {
     state.startup_load.phase = Phase::Loaded;
     match result {
+        // A startup sync can download a collection while the read is in
+        // flight, so a read the collection moved under is dropped and the
+        // window's own store answers instead.
+        Ok(load) if load.modified != current_stamp(state) => {
+            state.reload_collection();
+            decks::refresh(state);
+        }
         Ok(load) => {
             state.decks = load.decks;
             state.models = load.models;

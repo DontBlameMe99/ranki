@@ -20,7 +20,7 @@ use crate::error::db_error;
 use crate::error::io_error;
 use crate::export_colpkg_with_options;
 
-/// The newest backup, written before the collection is used for writing.
+/// The newest backup, kept beside the collection.
 pub const LATEST_BACKUP: &str = "ranki_latest.colpkg";
 /// Prefix of the copies a backup rotates aside.
 pub const ROTATED_BACKUP_PREFIX: &str = "ranki_backup_";
