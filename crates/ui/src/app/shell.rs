@@ -42,42 +42,68 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         };
     // Study draws full width: no rail and no tab bar.
     let body = if state.view == View::Review {
-        col()
-            .w_full()
-            .h_full()
-            .fill(colors.base)
-            .child(screen_shell)
+        col().w_full().fill(colors.base).child(screen_shell)
     } else if theme::is_mobile_width(state.width) {
         col()
             .w_full()
-            .h_full()
             .fill(colors.base)
             .child(screen_shell)
             .child(state.nav.bottom_bar(state, cx))
     } else {
         row()
             .w_full()
-            .h_full()
             .fill(colors.base)
             .child(state.nav.rail(state, cx))
             .child(screen_shell)
     };
+    // The soft keyboard covers the bottom of the window without resizing it,
+    // so the shell keeps to the band above it: every screen reflows there, and
+    // the layouts that read `root` (the study stage, the dialogs) size
+    // themselves against it too.
+    let keyboard = cx.keyboard_inset();
+    let band = (state.height - keyboard).max(0.0);
     let layer: Vec<El> = overlays(state, cx)
         .into_iter()
-        .map(|overlay| at_once(overlay, animations))
+        .map(|overlay| at_once(within_band(overlay, band), animations))
         .collect();
     kit::root(
         at_once(
-            body.key("root").on_layout_tx(
-                |s: &mut State, [_x, _y, width, height], _tx| {
+            col()
+                .w_full()
+                .h_full()
+                .fill(colors.base)
+                .on_layout_tx(|s: &mut State, [_x, _y, width, height], _tx| {
                     s.width = width;
                     s.height = height;
-                },
-            ),
+                })
+                .child(
+                    // The margin takes the covered height out of the free
+                    // space layout hands the shell, so a screen reflows in the
+                    // same frame the inset changes. No spring: the band tracks
+                    // the window and the keyboard exactly.
+                    body.key("root")
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .mb(keyboard)
+                        .motion(rune::Spring::NONE),
+                ),
             animations,
         ),
         layer,
     )
+}
+
+/// Holds one overlay in the band the soft keyboard leaves, so a dialog centers
+/// above the keyboard instead of under it, and a bottom-pinned toast rides on
+/// top of the band.
+fn within_band(overlay: El, band: f32) -> El {
+    col()
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h(band)
+        .motion(rune::Spring::NONE)
+        .child(overlay)
 }
 
 /// Lands every change inside `el` at once when animations are off: layout,
@@ -142,7 +168,7 @@ mod tests {
     use super::view;
     use crate::{
         add_card,
-        app::{Launch, State, UiAction, View, dispatch},
+        app::{Launch, State, ToastKind, UiAction, View, dispatch},
         components::{TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY},
         theme::NAV_WIDTH_MIN,
     };
@@ -429,5 +455,109 @@ mod tests {
             (1280.0, 800.0),
             rune::Env::new(true, 1.0),
         )
+    }
+
+    /// A phone-shaped window: the soft keyboard's own tests need a real
+    /// mobile layout.
+    const PHONE: (f32, f32) = (390.0, 844.0);
+    /// A typical phone keyboard, in points.
+    const KEYBOARD: f32 = 320.0;
+    /// The height a phone keeps clear of the keyboard.
+    fn band() -> f32 {
+        PHONE.1 - KEYBOARD
+    }
+
+    fn phone(state: State) -> rune::Runtime<State> {
+        let mut rt =
+            rune::Runtime::new(state, view, PHONE, rune::Env::new(true, 1.0));
+        // The first frame still reads the width the window launched with, so
+        // the phone shell only appears on the next one.
+        advance(&mut rt, 0.4);
+        rt
+    }
+
+    /// Where the live element keyed `key` sits: `Runtime::find` skips the
+    /// elements a frame left behind, which `elements()` still lists.
+    fn centre(rt: &rune::Runtime<State>, key: &str) -> f32 {
+        rt.find(key).unwrap_or_else(|| panic!("missing {key}")).1
+    }
+
+    /// Brings a keyboard up and lets the frames that follow lay out inside the
+    /// band it leaves.
+    fn raise_keyboard(rt: &mut rune::Runtime<State>) {
+        rt.set_keyboard_inset(KEYBOARD);
+        advance(rt, 0.4);
+    }
+
+    #[test]
+    fn the_tab_bar_clears_the_soft_keyboard() {
+        let (_dir, state) = seeded();
+        let mut rt = phone(state);
+        assert!(centre(&rt, "mobile-nav") > PHONE.1 - 56.0);
+
+        raise_keyboard(&mut rt);
+        assert!(
+            centre(&rt, "mobile-nav") < band(),
+            "the bar rose above the keyboard: {}",
+            centre(&rt, "mobile-nav")
+        );
+        assert!(
+            (rt.state.height - PHONE.1).abs() < 0.5,
+            "the window kept its size: {}",
+            rt.state.height
+        );
+    }
+
+    #[test]
+    fn a_dialog_centers_in_the_band_the_keyboard_leaves() {
+        let (_dir, mut state) = seeded();
+        state.help_open = true;
+        let mut rt = phone(state);
+        let tall = centre(&rt, "help-modal");
+
+        raise_keyboard(&mut rt);
+        let panel = centre(&rt, "help-modal");
+        assert!(panel < tall, "the dialog rose: {panel} from {tall}");
+        assert!(panel < band(), "the dialog centers in the band: {panel}");
+    }
+
+    #[test]
+    fn a_focused_field_scrolls_above_the_soft_keyboard() {
+        let (_dir, mut state) = seeded();
+        state.view = View::AddCard;
+        add_card::refresh(&mut state);
+        let mut rt = phone(state);
+        assert!(centre(&rt, "add-field-1") > band(), "the field starts low");
+        let (x, y) = rt.find("add-field-1").expect("the second field");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.05);
+
+        raise_keyboard(&mut rt);
+        let field = centre(&rt, "add-field-1");
+        assert!(
+            field < band(),
+            "the focused field scrolled above the keyboard: {field}"
+        );
+    }
+
+    #[test]
+    fn a_toast_rides_above_the_soft_keyboard() {
+        let (_dir, mut state) = seeded();
+        state.toast(ToastKind::Success, "Saved");
+        let mut rt = phone(state);
+        let resting = centre(&rt, "toast-stack");
+        assert!(resting > PHONE.1 - 140.0, "the stack sits at the bottom");
+
+        raise_keyboard(&mut rt);
+        let risen = centre(&rt, "toast-stack");
+        assert!(
+            risen < band(),
+            "the stack moved up with the keyboard: {risen}"
+        );
+        assert!(
+            risen > band() - 140.0,
+            "the stack stayed at the bottom of the band: {risen}"
+        );
     }
 }

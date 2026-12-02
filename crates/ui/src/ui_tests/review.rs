@@ -1217,6 +1217,32 @@ fn toggling_back_to_the_question_keeps_the_typed_answer() -> Result<(), String>
 }
 
 #[test]
+fn the_answer_box_stays_above_the_soft_keyboard() -> Result<(), String> {
+    let mut f = typing_seed()?;
+    f.rt.set_viewport((390.0, 844.0), 1.0);
+    still_motion(&mut f);
+    start_review(&mut f);
+
+    f.rt.set_keyboard_inset(320.0);
+    for _ in 0..30 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    let box_ = by_key(&f.rt, "review-typeans-input");
+    let bottom = box_.visible[1] + box_.visible[3];
+    assert!(
+        bottom <= 524.5,
+        "the answer box stays above the keyboard: {:?}",
+        box_.visible
+    );
+    assert!(
+        box_.visible[3] > 20.0,
+        "the box keeps enough of itself to read: {:?}",
+        box_.visible
+    );
+    Ok(())
+}
+
+#[test]
 fn a_card_without_the_filter_has_no_answer_box() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     start_review(&mut f);
