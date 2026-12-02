@@ -22,7 +22,7 @@ use super::now_secs;
 pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
     let colors = state.colors();
     let style = Style::new(colors, state.theme());
-    let kit = state.kit();
+    let kit = widgets::card_kit(state);
     let sync = &state.sync;
     let compact = state.width <= 860.0;
 

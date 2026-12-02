@@ -10,7 +10,8 @@ use crate::{
     app::{self, State as AppState, UiAction},
     components, icons,
     theme::{
-        BUTTON_HEIGHT, CONTROL_RADIUS, Palette, parse_hex_color, text_style,
+        BUTTON_HEIGHT, CONTROL_RADIUS, Palette, control_border, muted_ink,
+        text_style,
     },
 };
 
@@ -19,7 +20,9 @@ use super::study::{
     set_leech_action, set_leech_enabled, set_leech_threshold, set_rollover,
     set_shortcut,
 };
-use super::widgets::{STEPPER_WIDTH, card, note, setting_row, subsection};
+use super::widgets::{
+    STEPPER_WIDTH, card, card_kit, note, setting_row, subsection,
+};
 
 /// The appearance card.
 #[expect(
@@ -31,7 +34,7 @@ pub(super) fn appearance_card(
     colors: Palette,
     compact: bool,
 ) -> El {
-    let kit = state.kit();
+    let kit = card_kit(state);
     let theme_index = match state.options.theme {
         ThemeChoice::Light => 0,
         ThemeChoice::Dark => 1,
@@ -134,7 +137,7 @@ pub(super) fn study_card(
     colors: Palette,
     compact: bool,
 ) -> El {
-    let kit = state.kit();
+    let kit = card_kit(state);
     let leech_enabled = state.options.study.leech_enabled;
     let leech_control = kit::Switch::new(leech_enabled)
         .label("Mark leeches")
@@ -321,7 +324,7 @@ fn key_field(
     shortcut: Shortcut,
     dot_color: Color,
 ) -> El {
-    let kit = state.kit();
+    let kit = card_kit(state);
     let slot = shortcut.slot();
     let label = shortcut.label();
     let input_key = format!("study-answer-{slot}-input");
@@ -372,7 +375,7 @@ fn key_field(
         .h(56.0)
         .fill(colors.mantle)
         .radius(CONTROL_RADIUS)
-        .border_sides([1.0, 1.0, 3.0, 1.0], colors.surface0)
+        .border_sides([1.0, 1.0, 3.0, 1.0], control_border(colors))
         .border_layout()
         .focus_within_ring(2.0, 2.0, colors.mauve)
         .center_y()
@@ -388,7 +391,7 @@ fn key_field(
                 .child(
                     text(label)
                         .font(text_style(13.0, 500.0))
-                        .color(colors.subtext),
+                        .color(muted_ink(colors)),
                 ),
         )
         .child(input)
@@ -404,7 +407,7 @@ pub(super) fn easy_days_card(
     colors: Palette,
     compact: bool,
 ) -> El {
-    let kit = state.kit();
+    let kit = card_kit(state);
     let stored = &state.settings.easy_days_percentages;
     let balancing = state.settings.load_balancer_enabled;
 
@@ -445,7 +448,7 @@ pub(super) fn easy_days_card(
                 .child(
                     text(label)
                         .font(text_style(14.0, 500.0))
-                        .color(colors.subtext),
+                        .color(muted_ink(colors)),
                 ),
         );
     }
@@ -477,7 +480,7 @@ pub(super) fn easy_days_card(
                     .child(
                         text(label)
                             .font(text_style(13.0, 600.0))
-                            .color(colors.subtext),
+                            .color(muted_ink(colors)),
                     ),
             );
 
@@ -560,9 +563,7 @@ fn radio(
     size: usize,
     colors: Palette,
 ) -> El {
-    let rim = parse_hex_color("#7c7c7d").unwrap_or(colors.surface1);
-    let ring_color = parse_hex_color("#3b3b3b").unwrap_or(colors.crust);
-    let white = parse_hex_color("#ffffff").unwrap_or(colors.text);
+    let rim = control_border(colors);
     let ring = el()
         .key(key)
         .role("radio")
@@ -576,7 +577,11 @@ fn radio(
         .on_press_tx(on_press)
         .size(20.0, 20.0)
         .radius(10.0)
-        .fill(if selected { colors.mauve } else { white })
+        .fill(if selected {
+            colors.mauve
+        } else {
+            colors.mantle
+        })
         .border(
             if selected { 0.0 } else { 1.0 },
             if selected { colors.mauve } else { rim },
@@ -587,7 +592,7 @@ fn radio(
         ring.child(
             el().size(16.0, 16.0)
                 .radius(8.0)
-                .fill(ring_color)
+                .fill(colors.crust)
                 .items_center()
                 .justify_center()
                 .child(el().size(10.0, 10.0).radius(5.0).fill(colors.mauve)),

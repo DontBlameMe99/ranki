@@ -1,18 +1,47 @@
 //! Settings widgets: cards, rows, and the controls shared by settings views.
 
 use rune::{Color, Cursor, El, Tx, col, row};
+use rune_kit as kit;
 
 use crate::{
+    app::State as AppState,
     components::ButtonTone,
     theme::{
         BUTTON_HEIGHT, BUTTON_TEXT_SIZE, CONTROL_RADIUS, PANEL_RADIUS, Palette,
         SPACE_GROUP, SPACE_RELATED, SPACE_SECTION, Style, TEXT_CAPTION,
-        TEXT_LABEL, TEXT_OVERLINE, text_style,
+        TEXT_LABEL, TEXT_OVERLINE, control_border, muted_ink, text_style,
     },
 };
 
 /// Room for a number field's value, its unit, and its two step buttons.
 pub const STEPPER_WIDTH: f32 = 170.0;
+
+/// The kit for a control inside a settings card. The shared kit draws its
+/// fields, tracks, and toggles from surface roles that stay under the 3:1 WCAG
+/// asks of a control boundary on a card, so this one rims them with
+/// [`control_border`] and lifts captions and unselected labels to
+/// [`muted_ink`].
+///
+/// One rim serves every role: the field ring, the segmented track, and the
+/// switch track all clear 3:1 against `base`, so they share a value instead of
+/// the three-step ramp the shared kit draws.
+#[must_use]
+pub fn card_kit(state: &AppState) -> kit::Kit {
+    let colors = state.colors();
+    let mut kit = state.kit();
+    kit.c.border_base = control_border(colors);
+    kit.c.border_strong = control_border(colors);
+    kit.c.text_muted = muted_ink(colors);
+    kit.c.text_faint = muted_ink(colors);
+    // An off track keeps its `surface1` fill, which the knob needs to read
+    // against; a rim carries its boundary instead.
+    let switch = kit::SwitchLook {
+        track_border: 1.0,
+        ..kit::SwitchLook::kit(&kit)
+    };
+    kit.metrics.switch_look = Some(switch);
+    kit
+}
 
 /// A card surface and its one point rim.
 #[expect(
@@ -61,7 +90,7 @@ pub fn setting_row(
         .children(description.map(|copy| {
             rune::text(copy)
                 .font(TEXT_CAPTION)
-                .color(colors.subtext)
+                .color(muted_ink(colors))
                 .wrap()
                 .max_w(440.0)
         }));
@@ -100,7 +129,7 @@ pub fn plain_row(compact: bool, label: El, control: El, colors: Palette) -> El {
 pub fn note(text: &'static str, colors: Palette, top: f32) -> El {
     rune::text(text)
         .font(TEXT_CAPTION)
-        .color(colors.subtext)
+        .color(muted_ink(colors))
         .wrap()
         .mt(top)
         .mb(SPACE_RELATED)
@@ -125,7 +154,8 @@ pub fn button<S: 'static>(
     let (fill, border, ink, weight) = match tone {
         ButtonTone::Primary => (colors.mauve, colors.mauve, style.ink(), 600.0),
         ButtonTone::Neutral => {
-            (colors.surface0, colors.surface0, colors.text, 500.0)
+            let border = control_border(colors);
+            (colors.surface0, border, colors.text, 500.0)
         }
         ButtonTone::Danger => (colors.red, colors.red, style.ink(), 600.0),
     };
@@ -162,7 +192,7 @@ pub fn ghost_button<S: 'static>(
         key,
         label,
         Color::TRANSPARENT,
-        colors.surface0,
+        control_border(colors),
         colors.text,
         500.0,
         style,

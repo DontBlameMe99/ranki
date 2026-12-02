@@ -13,7 +13,7 @@ use crate::{
 };
 
 use super::export;
-use super::widgets::{STEPPER_WIDTH, button, card, setting_row};
+use super::widgets::{STEPPER_WIDTH, button, card, card_kit, setting_row};
 
 /// The export data card.
 #[expect(
@@ -26,7 +26,7 @@ pub(super) fn backup_card(
     compact: bool,
 ) -> El {
     let style = Style::new(colors, state.theme());
-    let kit = state.kit();
+    let kit = card_kit(state);
     let enabled = state.options.backup.enabled;
     let enabled_control = kit::Switch::new(enabled)
         .label("Back up on launch")
