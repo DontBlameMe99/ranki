@@ -96,13 +96,13 @@ impl State {
                             crate::filtered_deck::open_edit(s, menu.id);
                         },
                     ))
-                    .item(kit::MenuItem::new("Rebuild").on_select_tx(
+                    .item(kit::MenuItem::new("Rebuild cards").on_select_tx(
                         move |s: &mut AppState, _tx: &mut Tx| {
                             s.decks_ui.menu = None;
                             crate::filtered_deck::rebuild(s, menu.id);
                         },
                     ))
-                    .item(kit::MenuItem::new("Empty").on_select_tx(
+                    .item(kit::MenuItem::new("Return cards").on_select_tx(
                         move |s: &mut AppState, _tx: &mut Tx| {
                             s.decks_ui.menu = None;
                             crate::filtered_deck::empty(s, menu.id);
