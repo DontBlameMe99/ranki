@@ -79,7 +79,7 @@ pub(super) fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
         row_el = row_el.child(el().grow(1.0)).child(cloze_button(
             colors,
             index,
-            !theme::is_mobile_width(state.width),
+            index == 0 && !theme::is_mobile_width(state.width),
         ));
     }
     row_el

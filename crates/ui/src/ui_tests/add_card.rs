@@ -1318,6 +1318,20 @@ fn toolbar_button_rect(
         .ok_or_else(|| format!("no toolbar button labelled {help} in {field}"))
 }
 
+/// The field's text box, found by key so a bar that wraps cannot be hit.
+fn field_editor(rt: &Rt, field: &str) -> Result<ElementInfo, String> {
+    let prefix = format!("{}/", by_key(rt, field).path);
+    rt.elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.path.starts_with(&prefix)
+                && element.role == "textbox"
+                && element.focusable
+        })
+        .ok_or_else(|| format!("no editor inside {field}"))
+}
+
 #[test]
 fn the_color_buttons_wrap_the_selection_in_a_style_span() -> Result<(), String>
 {
@@ -1361,6 +1375,26 @@ fn the_color_buttons_wrap_the_selection_in_a_style_span() -> Result<(), String>
                     .as_str()
             ),
             "{help} wraps the selection"
+        );
+    }
+    Ok(())
+}
+
+/// A field's color button opens the picker under that button, not another field's.
+#[test]
+fn each_field_color_button_opens_its_own_picker() -> Result<(), String> {
+    for field in ["add-field-0", "add-field-1"] {
+        let mut f = seed(1, no_save())?;
+        f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+        f.rt.frame(STEP);
+        let button = toolbar_button_rect(&f.rt, field, "Text color")?;
+        click_center(&mut f.rt, button);
+        let popup = by_key(&f.rt, "add-color-popup");
+        assert!(
+            near(popup.rect[0], button[0])
+                && near(popup.rect[1], button[1] + button[3]),
+            "{field}'s picker opens at its own button: button {button:?}, popup {:?}",
+            popup.rect
         );
     }
     Ok(())
@@ -1410,7 +1444,8 @@ fn occlusion_header_and_back_extra_carry_the_toolbar() -> Result<(), String> {
         }
     }
 
-    click_key(&mut rt, "add-field-2")?;
+    let editor = field_editor(&rt, "add-field-2")?;
+    click_center(&mut rt, editor.rect);
     press(
         &mut rt,
         Key::Command('a'),
