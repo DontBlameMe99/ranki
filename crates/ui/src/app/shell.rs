@@ -61,10 +61,9 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     // the layouts that read `root` (the study stage, the dialogs) size
     // themselves against it too.
     let keyboard = cx.keyboard_inset();
-    let band = (state.height - keyboard).max(0.0);
     let layer: Vec<El> = overlays(state, cx)
         .into_iter()
-        .map(|overlay| at_once(within_band(overlay, band), animations))
+        .map(|overlay| at_once(within_band(overlay, keyboard), animations))
         .collect();
     kit::root(
         at_once(
@@ -97,11 +96,9 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
 /// Holds one overlay in the band the soft keyboard leaves, so a dialog centers
 /// above the keyboard instead of under it, and a bottom-pinned toast rides on
 /// top of the band.
-fn within_band(overlay: El, band: f32) -> El {
+fn within_band(overlay: El, keyboard: f32) -> El {
     col()
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h(band)
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(keyboard))
         .motion(rune::Spring::NONE)
         .child(overlay)
 }
@@ -476,10 +473,25 @@ mod tests {
         rt
     }
 
-    /// Where the live element keyed `key` sits: `Runtime::find` skips the
-    /// elements a frame left behind, which `elements()` still lists.
-    fn centre(rt: &rune::Runtime<State>, key: &str) -> f32 {
-        rt.find(key).unwrap_or_else(|| panic!("missing {key}")).1
+    /// The live element keyed `key`: the frame before still lists the elements
+    /// it left behind, flagged as exiting.
+    fn element(rt: &rune::Runtime<State>, key: &str) -> rune::ElementInfo {
+        rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.key.as_deref() == Some(key) && !element.exiting
+            })
+            .unwrap_or_else(|| panic!("missing {key}"))
+    }
+
+    fn rect(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
+        element(rt, key).rect
+    }
+
+    /// The bottom edge of the live element keyed `key`.
+    fn bottom(rt: &rune::Runtime<State>, key: &str) -> f32 {
+        let rect = rect(rt, key);
+        rect[1] + rect[3]
     }
 
     /// Brings a keyboard up and lets the frames that follow lay out inside the
@@ -493,13 +505,13 @@ mod tests {
     fn the_tab_bar_clears_the_soft_keyboard() {
         let (_dir, state) = seeded();
         let mut rt = phone(state);
-        assert!(centre(&rt, "mobile-nav") > PHONE.1 - 56.0);
+        assert!((bottom(&rt, "mobile-nav") - PHONE.1).abs() < 1.0);
 
         raise_keyboard(&mut rt);
         assert!(
-            centre(&rt, "mobile-nav") < band(),
-            "the bar rose above the keyboard: {}",
-            centre(&rt, "mobile-nav")
+            bottom(&rt, "mobile-nav") <= band() + 0.5,
+            "the bar rose above the keyboard: {:?}",
+            rect(&rt, "mobile-nav")
         );
         assert!(
             (rt.state.height - PHONE.1).abs() < 0.5,
@@ -513,12 +525,17 @@ mod tests {
         let (_dir, mut state) = seeded();
         state.help_open = true;
         let mut rt = phone(state);
-        let tall = centre(&rt, "help-modal");
+        let tall = bottom(&rt, "help-modal");
+        assert!(tall > band(), "the dialog reaches under the keyboard");
 
         raise_keyboard(&mut rt);
-        let panel = centre(&rt, "help-modal");
+        let panel = bottom(&rt, "help-modal");
         assert!(panel < tall, "the dialog rose: {panel} from {tall}");
-        assert!(panel < band(), "the dialog centers in the band: {panel}");
+        assert!(
+            panel <= band() + 0.5,
+            "the dialog clears the keyboard: {:?}",
+            rect(&rt, "help-modal")
+        );
     }
 
     #[test]
@@ -527,17 +544,28 @@ mod tests {
         state.view = View::AddCard;
         add_card::refresh(&mut state);
         let mut rt = phone(state);
-        assert!(centre(&rt, "add-field-1") > band(), "the field starts low");
+        assert!(bottom(&rt, "add-field-1") > band(), "the field starts low");
         let (x, y) = rt.find("add-field-1").expect("the second field");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.05);
 
         raise_keyboard(&mut rt);
-        let field = centre(&rt, "add-field-1");
+        let focused = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.focused && !element.exiting)
+            .expect("the field keeps focus");
+        let caret = focused.caret.expect("the field draws a caret");
         assert!(
-            field < band(),
-            "the focused field scrolled above the keyboard: {field}"
+            caret[1] + caret[3] <= band() + 0.5,
+            "the caret scrolled above the keyboard: {caret:?}"
+        );
+        let field = element(&rt, "add-field-1");
+        assert!(
+            field.visible[1] < band(),
+            "the field shows above the keyboard: {:?}",
+            field.visible
         );
     }
 
@@ -546,13 +574,13 @@ mod tests {
         let (_dir, mut state) = seeded();
         state.toast(ToastKind::Success, "Saved");
         let mut rt = phone(state);
-        let resting = centre(&rt, "toast-stack");
+        let resting = bottom(&rt, "toast-stack");
         assert!(resting > PHONE.1 - 140.0, "the stack sits at the bottom");
 
         raise_keyboard(&mut rt);
-        let risen = centre(&rt, "toast-stack");
+        let risen = bottom(&rt, "toast-stack");
         assert!(
-            risen < band(),
+            risen <= band() + 0.5,
             "the stack moved up with the keyboard: {risen}"
         );
         assert!(
