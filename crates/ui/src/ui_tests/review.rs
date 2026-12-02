@@ -564,18 +564,21 @@ fn the_footer_fits_every_window_width() -> Result<(), String> {
         let state = f.rt.state;
         f.rt = runtime_at(state, viewport);
         start_review(&mut f);
-        assert_footer_fits(&f.rt, viewport);
+        assert_footer_fits(&f.rt);
         press(&mut f.rt, Key::Text(" ".into()), Mods::default());
         press(&mut f.rt, Key::Text("3".into()), Mods::default());
         assert!(f.rt.state.review.last_grade.is_some(), "a grade can undo");
-        assert_footer_fits(&f.rt, viewport);
+        assert_footer_fits(&f.rt);
     }
     Ok(())
 }
 
 /// Every footer action stays inside the page padding, side by side.
-fn assert_footer_fits(rt: &Rt, viewport: (f32, f32)) {
-    let width = viewport.0;
+fn assert_footer_fits(rt: &Rt) {
+    // The width the layout reported, not the one the test asked for: a host
+    // that rounds or scales the window hands back a width of its own, and the
+    // footer is laid out against that one.
+    let width = rt.state.width;
     let actions = rt
         .elements()
         .into_iter()
