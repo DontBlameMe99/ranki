@@ -112,3 +112,39 @@ fn a_filled_second_search_sends_two_filters() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn opening_the_ordering_listbox_keeps_the_dialog_in_place() -> Result<(), String>
+{
+    let mut f = dialog()?;
+    let mounted = |rt: &super::Rt| {
+        rt.elements()
+            .into_iter()
+            .filter(|element| {
+                element.key.as_deref() == Some("filtered-deck-modal")
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = mounted(&f.rt);
+    assert_eq!(before.len(), 1, "the dialog starts mounted once");
+
+    click_key(&mut f.rt, "filtered-deck-order-trigger")?;
+    f.rt.frame(STEP);
+
+    let after = mounted(&f.rt);
+    assert_eq!(
+        after.len(),
+        1,
+        "the listbox reopened the dialog: {:?}",
+        after
+            .iter()
+            .map(|element| &element.path)
+            .collect::<Vec<_>>()
+    );
+    assert!(!after[0].exiting, "the listbox sent the dialog out");
+    assert_eq!(
+        after[0].path, before[0].path,
+        "the dialog moved in the layer, so it remounts and flickers"
+    );
+    Ok(())
+}

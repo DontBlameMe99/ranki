@@ -191,7 +191,12 @@ pub fn empty(state: &mut AppState, deck_id: Id) {
     }
 }
 
-/// The dialog, mounted above the shell, or `None` while closed.
+/// The dialog, mounted above the shell, or nothing while closed.
+///
+/// The ordering field's listbox is a layer overlay of its own, so it is pushed
+/// after the panel: mounted before it, the listbox would take the panel's place
+/// in the layer, and Rune would read the moved panel as a new element and
+/// remount the whole dialog on every open.
 #[expect(
     clippy::too_many_lines,
     reason = "the form is one layout sequence, as in the deck options dialog"
@@ -200,14 +205,11 @@ pub fn empty(state: &mut AppState, deck_id: Id) {
     clippy::needless_pass_by_ref_mut,
     reason = "the module contract receives the view context"
 )]
-pub fn dialog(
-    state: &AppState,
-    cx: &mut Cx<AppState>,
-    layer: &mut Vec<El>,
-) -> Option<El> {
+pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
     if !state.filtered_deck.is_open() {
-        return None;
+        return;
     }
+    let mut popups = Vec::new();
     let form = &state.filtered_deck;
     let colors = state.colors();
     let style = Style::new(colors, state.theme());
@@ -287,7 +289,7 @@ pub fn dialog(
                     },
                 ))),
         )
-        .child(order_select(state, &kit, layer, order_width))
+        .child(order_select(state, &kit, &mut popups, order_width))
         .child(toggle_row(
             &kit,
             style,
@@ -408,11 +410,12 @@ pub fn dialog(
     if mobile {
         panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
     }
-    Some(components::modal_layer(
+    layer.push(components::modal_layer(
         "filtered-deck-layer",
         components::modal_scrim("filtered-deck-backdrop", colors),
         panel,
-    ))
+    ));
+    layer.append(&mut popups);
 }
 
 fn read_form(state: &AppState) -> Result<FilteredDeck, String> {
@@ -520,12 +523,12 @@ fn delay_help(label: &'static str) -> &'static str {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "the listbox needs the form state, kit, layer and its field's width"
+    reason = "the listbox needs the form state, kit, popup layer and field width"
 )]
 fn order_select(
     state: &AppState,
     kit: &kit::Kit,
-    layer: &mut Vec<El>,
+    popups: &mut Vec<El>,
     width: f32,
 ) -> El {
     let options: Vec<&str> = FilteredOrder::SUPPORTED
@@ -558,7 +561,7 @@ fn order_select(
         });
     kit::Field::new()
         .label("Ordering")
-        .control(select.build(kit, layer))
+        .control(select.build(kit, popups))
         .build(kit)
         .help("The order the gathered cards come back in.")
 }
