@@ -21,26 +21,47 @@ Data directory:
 
 1. `--data-dir`
 2. `RANKI_DATA_DIR`
-3. `XDG_DATA_HOME/ranki`
-4. `HOME/.local/share/ranki`
+3. The platform default, in order below.
+
+<!-- end list -->
+
+- Linux: `XDG_DATA_HOME/ranki`, then `HOME/.local/share/ranki`
+- macOS: `XDG_DATA_HOME/ranki`, then `HOME/Library/Application Support/ranki`
+- Windows: `LOCALAPPDATA/ranki`
 
 It holds `collection.anki2`, `collection.media/`, and `ranki-sync.json`.
+
+A collection or `config.toml` written by an earlier release in
+`HOME/.local/share/ranki` or `HOME/.config/ranki` stays there. Move the folders,
+or set `RANKI_DATA_DIR` and `RANKI_CONFIG_DIR`, to keep using them.
 
 Config file:
 
 1. `RANKI_CONFIG_DIR/config.toml`
-2. `XDG_CONFIG_HOME/ranki/config.toml`
-3. `HOME/.config/ranki/config.toml`
+2. The platform default, in order below.
+
+<!-- end list -->
+
+- Linux: `XDG_CONFIG_HOME/ranki/config.toml`, then
+  `HOME/.config/ranki/config.toml`
+- macOS: `XDG_CONFIG_HOME/ranki/config.toml`, then
+  `HOME/Library/Application Support/ranki/config.toml`
+- Windows: `APPDATA/ranki/config.toml`
 
 A missing config file means defaults.
 
 Cache directory:
 
 1. `RANKI_CACHE_DIR`
-2. `XDG_CACHE_HOME/ranki`
-3. `HOME/.cache/ranki`
+2. The platform default, in order below.
 
-The cache directory holds `ui-state.json`, which is window state only: the last screen, the layout, the deck and browse filters, and the Add Card draft. Settings do not live there. The theme, animation and auto sync choice are written to `config.toml`. Deleting `ui-state.json` resets the layout and filters and discards the draft. Set `RANKI_CACHE_DIR` when neither `HOME` nor `XDG_CACHE_HOME` is available, otherwise the GUI runs but keeps no state between launches.
+<!-- end list -->
+
+- Linux: `XDG_CACHE_HOME/ranki`, then `HOME/.cache/ranki`
+- macOS: `XDG_CACHE_HOME/ranki`, then `HOME/Library/Caches/ranki`
+- Windows: `LOCALAPPDATA/ranki`
+
+The cache directory holds `ui-state.json`, which is window state only: the last screen, the layout, the deck and browse filters, and the Add Card draft. Settings do not live there. The theme, animation and auto sync choice are written to `config.toml`. Deleting `ui-state.json` resets the layout and filters and discards the draft. Set `RANKI_CACHE_DIR` when no home directory is available, otherwise the GUI runs but keeps no state between launches.
 
 ```bash
 RANKI_DATA_DIR=./ranki-data RANKI_CONFIG_DIR=./ranki-config ranki check

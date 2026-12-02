@@ -87,11 +87,11 @@ aside, switch with `home-manager switch -b backup`, or set `forceConfig = true`
 to overwrite it. Set `package = null` to use a `ranki` binary that is already on
 `PATH`, and `desktopEntry = false` to skip the launcher.
 
-Ranki reads the config from `$RANKI_CONFIG_DIR`, then `$XDG_CONFIG_HOME/ranki`,
-then `~/.config/ranki`. The module writes under `xdg.configHome`, which is
-`~/.config` unless you change it, so a `$XDG_CONFIG_HOME` exported elsewhere
-hides the managed file. The collection and media live in the XDG data directory,
-which the module leaves alone.
+On Linux, Ranki reads the config from `$RANKI_CONFIG_DIR`, then
+`$XDG_CONFIG_HOME/ranki`, then `~/.config/ranki`. The module writes under
+`xdg.configHome`, which is `~/.config` unless you change it, so a
+`$XDG_CONFIG_HOME` exported elsewhere hides the managed file. The collection and
+media live in the XDG data directory, which the module leaves alone.
 
 `settings` is a freeform Nix attribute set that the module renders as TOML. Key
 names are the ones Ranki reads from `config.toml`, in `snake_case`, and any other
@@ -198,11 +198,12 @@ skips the copy when the collection has not changed since the last one. Media is
 not included, so a copy costs one collection database. A backup that fails only
 prints a `ranki: backup:` warning and startup continues.
 
-The window keeps `ui-state.json` in the cache directory, `$RANKI_CACHE_DIR`,
-`$XDG_CACHE_HOME/ranki`, or `~/.cache/ranki`. It holds window state only:
-sidebar width, expanded decks, filters, and the Add Card draft. That is outside
-the config directory, so Home Manager does not manage it and switching
-generations keeps the layout.
+The window keeps `ui-state.json` in the cache directory: `$RANKI_CACHE_DIR`,
+then the platform default (`$XDG_CACHE_HOME/ranki` or `~/.cache/ranki` on Linux,
+`$LOCALAPPDATA/ranki` on Windows, `~/Library/Caches/ranki` on macOS). It holds
+window state only: sidebar width, expanded decks, filters, and the Add Card
+draft. That is outside the config directory, so Home Manager does not manage it
+and switching generations keeps the layout.
 
 Settings are not part of that file. Choosing a theme, an animation preference or
 auto sync in the window writes `config.toml` instead, so each setting has one
@@ -224,8 +225,9 @@ ranki export backup.apkg
 ```
 
 Add `--json` to read commands for stable machine-readable output. Deck arguments
-accept ids or names. Collection data lives under the XDG data directory; set
-`RANKI_DATA_DIR` or pass the global `--data-dir <DIR>` to use another location.
+accept ids or names. Collection data lives under the platform data directory, the
+XDG data directory on Linux. Set `RANKI_DATA_DIR` or pass the global
+`--data-dir <DIR>` to use another location.
 Importing a `.colpkg` replaces the collection after making a backup.
 
 The window covers the same ground: Settings, Export data writes the whole

@@ -7,7 +7,6 @@ use ranki_storage::Collection;
 use ranki_sync::SyncError;
 use ranki_sync::SyncOutcome;
 use ranki_sync::SyncTransport;
-use std::env;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -27,22 +26,16 @@ use crate::sync;
 pub fn run(cli: Cli) -> CliResult<()> {
     let mut config = config::load();
     let mut transport = sync::lazy_http_transport(&config);
-    let data_dir = cli
-        .data_dir
-        .clone()
-        .or_else(|| {
-            config::data_dir_path(
-                env::var_os("RANKI_DATA_DIR").as_deref(),
-                env::var_os("XDG_DATA_HOME").as_deref(),
-                env::var_os("HOME").as_deref(),
-            )
-        })
-        .ok_or_else(|| {
-            CliError::Message(
-                "cannot resolve Ranki's data directory; set RANKI_DATA_DIR or HOME"
-                    .into(),
-            )
-        })?;
+    let data_dir =
+        cli.data_dir
+            .clone()
+            .or_else(config::data_dir)
+            .ok_or_else(|| {
+                CliError::Message(
+                    "cannot resolve Ranki's data directory; set RANKI_DATA_DIR"
+                        .into(),
+                )
+            })?;
     let paths = ranki_model::DataPaths::new(data_dir);
     if let Some(requested) = cli.bench_collection.as_deref()
         && requested != paths.collection
@@ -366,7 +359,6 @@ mod tests {
     use ranki_sync::MockResponse;
     use ranki_sync::MockTransport;
     use ranki_sync::SyncMethod;
-    use std::ffi::OsStr;
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
@@ -378,7 +370,6 @@ mod tests {
     use super::run_with_sync;
     use super::should_startup_sync;
     use crate::cli::Command;
-    use crate::config::data_dir_path;
     use crate::store::now_secs;
     use crate::store::open_or_create;
     use crate::test_cli::parse;
@@ -654,14 +645,7 @@ mod tests {
 
     #[test]
     fn data_layout_is_separate_from_anki() {
-        let data_dir = data_dir_path(
-            Some(OsStr::new("/app-data")),
-            Some(OsStr::new("/data")),
-            Some(OsStr::new("/home/user")),
-        )
-        .unwrap();
-        assert_eq!(data_dir, Path::new("/app-data"));
-        let paths = ranki_model::DataPaths::new(data_dir);
+        let paths = ranki_model::DataPaths::new("/app-data");
         assert_eq!(paths.collection, Path::new("/app-data/collection.anki2"));
         assert_eq!(paths.media_dir, Path::new("/app-data/collection.media"));
         assert_eq!(paths.sync_state, Path::new("/app-data/ranki-sync.json"));

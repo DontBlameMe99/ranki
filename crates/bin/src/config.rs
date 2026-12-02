@@ -10,6 +10,7 @@ pub use ranki_model::{Config, DataPaths, DefaultsConfig, Settings};
 use std::cell::RefCell;
 use std::env;
 use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::io::ErrorKind;
@@ -164,35 +165,133 @@ fn ui_state_path(dir: &Path) -> PathBuf {
     dir.join("ui-state.json")
 }
 
-/// Resolves the cache directory from an explicit value or desktop defaults.
+/// The desktop platform whose directory conventions Ranki follows.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "each target constructs one variant")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Platform {
+    Linux,
+    MacOs,
+    Windows,
+}
+
+#[cfg(windows)]
+const PLATFORM: Platform = Platform::Windows;
+#[cfg(target_os = "macos")]
+const PLATFORM: Platform = Platform::MacOs;
+#[cfg(not(any(windows, target_os = "macos")))]
+const PLATFORM: Platform = Platform::Linux;
+
+/// The roots Ranki resolves its directories from, one per kind.
+///
+/// Each root is that kind's variable for the running platform: the XDG one on
+/// Linux and macOS, and `APPDATA` or `LOCALAPPDATA` on Windows.
+struct Dirs {
+    platform: Platform,
+    config_root: Option<OsString>,
+    data_root: Option<OsString>,
+    #[cfg(feature = "desktop")]
+    cache_root: Option<OsString>,
+    home: Option<OsString>,
+}
+
+impl Dirs {
+    fn from_env() -> Self {
+        Self {
+            platform: PLATFORM,
+            config_root: platform_var("XDG_CONFIG_HOME", "APPDATA"),
+            data_root: platform_var("XDG_DATA_HOME", "LOCALAPPDATA"),
+            #[cfg(feature = "desktop")]
+            cache_root: platform_var("XDG_CACHE_HOME", "LOCALAPPDATA"),
+            home: env_dir("HOME"),
+        }
+    }
+}
+
+/// Reads a directory variable, treating an empty value as unset.
+fn env_dir(name: &str) -> Option<OsString> {
+    env::var_os(name).filter(|value| !value.is_empty())
+}
+
+/// Reads the XDG variable on Linux and macOS and the Windows one on Windows, so
+/// a variable meant for another platform never redirects a directory.
+fn platform_var(xdg: &str, windows: &str) -> Option<OsString> {
+    env_dir(if cfg!(windows) { windows } else { xdg })
+}
+
+/// Treats an empty variable as unset, as the XDG spec requires.
+fn non_empty(value: Option<&OsStr>) -> Option<&OsStr> {
+    value.filter(|text| !text.is_empty())
+}
+
+fn explicit_dir(value: Option<&OsStr>) -> Option<PathBuf> {
+    non_empty(value).map(PathBuf::from)
+}
+
+/// Joins the platform suffix onto the first root that carries a value.
+fn first_root(roots: &[(Option<&OsStr>, &str)]) -> Option<PathBuf> {
+    roots.iter().find_map(|(root, suffix)| {
+        non_empty(*root).map(|value| PathBuf::from(value).join(suffix))
+    })
+}
+
+fn config_base(dirs: &Dirs) -> Option<PathBuf> {
+    let root = dirs.config_root.as_deref();
+    let home = dirs.home.as_deref();
+    match dirs.platform {
+        Platform::Linux => {
+            first_root(&[(root, "ranki"), (home, ".config/ranki")])
+        }
+        Platform::MacOs => first_root(&[
+            (root, "ranki"),
+            (home, "Library/Application Support/ranki"),
+        ]),
+        Platform::Windows => first_root(&[(root, "ranki")]),
+    }
+}
+
+fn data_base(dirs: &Dirs) -> Option<PathBuf> {
+    let root = dirs.data_root.as_deref();
+    let home = dirs.home.as_deref();
+    match dirs.platform {
+        Platform::Linux => {
+            first_root(&[(root, "ranki"), (home, ".local/share/ranki")])
+        }
+        Platform::MacOs => first_root(&[
+            (root, "ranki"),
+            (home, "Library/Application Support/ranki"),
+        ]),
+        Platform::Windows => first_root(&[(root, "ranki")]),
+    }
+}
+
+#[cfg(feature = "desktop")]
+fn cache_base(dirs: &Dirs) -> Option<PathBuf> {
+    let root = dirs.cache_root.as_deref();
+    let home = dirs.home.as_deref();
+    match dirs.platform {
+        Platform::Linux => {
+            first_root(&[(root, "ranki"), (home, ".cache/ranki")])
+        }
+        Platform::MacOs => {
+            first_root(&[(root, "ranki"), (home, "Library/Caches/ranki")])
+        }
+        Platform::Windows => first_root(&[(root, "ranki")]),
+    }
+}
+
+/// Resolves the cache directory from an explicit value or platform defaults.
 #[cfg(feature = "desktop")]
 #[must_use]
-fn cache_dir_path(
-    cache_dir: Option<&OsStr>,
-    xdg_cache: Option<&OsStr>,
-    home: Option<&OsStr>,
-) -> Option<PathBuf> {
-    cache_dir
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            xdg_cache
-                .filter(|value| !value.is_empty())
-                .map(|dir| PathBuf::from(dir).join("ranki"))
-        })
-        .or_else(|| {
-            home.filter(|value| !value.is_empty())
-                .map(|dir| PathBuf::from(dir).join(".cache/ranki"))
-        })
+fn cache_dir_path(dirs: &Dirs, cache_dir: Option<&OsStr>) -> Option<PathBuf> {
+    explicit_dir(cache_dir).or_else(|| cache_base(dirs))
 }
 
 #[cfg(feature = "desktop")]
 fn cache_dir() -> Option<PathBuf> {
-    cache_dir_path(
-        env::var_os("RANKI_CACHE_DIR").as_deref(),
-        env::var_os("XDG_CACHE_HOME").as_deref(),
-        env::var_os("HOME").as_deref(),
-    )
+    cache_dir_path(&Dirs::from_env(), env::var_os("RANKI_CACHE_DIR").as_deref())
 }
 
 /// Reads a file that may be absent, reporting only real I/O failures.
@@ -219,31 +318,18 @@ fn write_toml<T: serde::Serialize>(path: &Path, value: &T) -> io::Result<()> {
     fs::write(path, text)
 }
 
-/// Resolves the config file from an explicit directory or desktop defaults.
+/// Resolves the config file from an explicit directory or platform defaults.
 #[must_use]
-pub fn config_path(
-    config_dir: Option<&OsStr>,
-    xdg: Option<&OsStr>,
-    home: Option<&OsStr>,
-) -> Option<PathBuf> {
-    config_dir
-        .filter(|value| !value.is_empty())
-        .map(|dir| PathBuf::from(dir).join("config.toml"))
-        .or_else(|| {
-            xdg.filter(|value| !value.is_empty())
-                .map(|dir| PathBuf::from(dir).join("ranki/config.toml"))
-        })
-        .or_else(|| {
-            home.filter(|value| !value.is_empty())
-                .map(|dir| PathBuf::from(dir).join(".config/ranki/config.toml"))
-        })
+fn config_path(dirs: &Dirs, config_dir: Option<&OsStr>) -> Option<PathBuf> {
+    explicit_dir(config_dir)
+        .or_else(|| config_base(dirs))
+        .map(|dir| dir.join("config.toml"))
 }
 
 fn config_file_path() -> Option<PathBuf> {
     config_path(
+        &Dirs::from_env(),
         env::var_os("RANKI_CONFIG_DIR").as_deref(),
-        env::var_os("XDG_CONFIG_HOME").as_deref(),
-        env::var_os("HOME").as_deref(),
     )
 }
 
@@ -251,29 +337,22 @@ fn config_file_path_or_err() -> io::Result<PathBuf> {
     config_file_path().ok_or_else(|| {
         io::Error::new(
             ErrorKind::NotFound,
-            "cannot resolve the config path; set RANKI_CONFIG_DIR or HOME",
+            "cannot resolve the config path; set RANKI_CONFIG_DIR",
         )
     })
 }
 
-/// Resolves Ranki's data directory from an explicit value or desktop defaults.
+/// Resolves Ranki's data directory from an explicit value or platform
+/// defaults.
 #[must_use]
-pub fn data_dir_path(
-    data_dir: Option<&OsStr>,
-    xdg: Option<&OsStr>,
-    home: Option<&OsStr>,
-) -> Option<PathBuf> {
-    data_dir
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            xdg.filter(|value| !value.is_empty())
-                .map(|dir| PathBuf::from(dir).join("ranki"))
-        })
-        .or_else(|| {
-            home.filter(|value| !value.is_empty())
-                .map(|dir| PathBuf::from(dir).join(".local/share/ranki"))
-        })
+fn data_dir_path(dirs: &Dirs, data_dir: Option<&OsStr>) -> Option<PathBuf> {
+    explicit_dir(data_dir).or_else(|| data_base(dirs))
+}
+
+/// Resolves Ranki's data directory from the environment.
+#[must_use]
+pub fn data_dir() -> Option<PathBuf> {
+    data_dir_path(&Dirs::from_env(), env::var_os("RANKI_DATA_DIR").as_deref())
 }
 fn read_config(path: &Path) -> Config {
     read_text(path, "config").map_or_else(Config::default, |text| parse(&text))
@@ -316,6 +395,7 @@ pub fn resolve_settings(
 #[cfg(test)]
 mod tests {
     use std::ffi::OsStr;
+    use std::ffi::OsString;
     #[cfg(feature = "desktop")]
     use std::fs;
     use std::path::Path;
@@ -333,8 +413,8 @@ mod tests {
     #[cfg(feature = "desktop")]
     use super::cache_dir_path;
     use super::{
-        Config, DataPaths, Settings, config_path, data_dir_path,
-        resolve_settings,
+        Config, DataPaths, Dirs, Platform, Settings, config_path,
+        data_dir_path, resolve_settings,
     };
     use crate::cli::Cli;
     use ranki_model::config::apply_ui_settings;
@@ -344,25 +424,35 @@ mod tests {
         Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
     }
 
+    fn dirs(platform: Platform) -> Dirs {
+        Dirs {
+            platform,
+            config_root: None,
+            data_root: None,
+            #[cfg(feature = "desktop")]
+            cache_root: None,
+            home: None,
+        }
+    }
+
     #[test]
     fn config_path_prefers_an_explicit_directory() {
         let path = config_path(
+            &dirs(Platform::Linux),
             Some(OsStr::new("/app-config")),
-            Some(OsStr::new("/tmp/xdg")),
-            Some(OsStr::new("/home/user")),
         );
         assert_eq!(path.as_deref(), Some(Path::new("/app-config/config.toml")));
     }
 
     #[test]
     fn config_path_prefers_xdg_config_home() {
-        let path = config_path(
-            None,
-            Some(OsStr::new("/tmp/xdg")),
-            Some(OsStr::new("/home/user")),
-        );
+        let env = Dirs {
+            config_root: Some(OsString::from("/tmp/xdg")),
+            home: Some(OsString::from("/home/user")),
+            ..dirs(Platform::Linux)
+        };
         assert_eq!(
-            path.as_deref(),
+            config_path(&env, None).as_deref(),
             Some(Path::new("/tmp/xdg/ranki/config.toml"))
         );
     }
@@ -371,9 +461,8 @@ mod tests {
     #[test]
     fn cache_dir_prefers_an_explicit_directory() {
         let path = cache_dir_path(
+            &dirs(Platform::Linux),
             Some(OsStr::new("/app-cache")),
-            Some(OsStr::new("/tmp/xdg-cache")),
-            Some(OsStr::new("/home/user")),
         );
         assert_eq!(path.as_deref(), Some(Path::new("/app-cache")));
     }
@@ -381,20 +470,50 @@ mod tests {
     #[cfg(feature = "desktop")]
     #[test]
     fn cache_dir_prefers_xdg_cache_home() {
-        let path = cache_dir_path(
-            None,
-            Some(OsStr::new("/tmp/xdg-cache")),
-            Some(OsStr::new("/home/user")),
+        let env = Dirs {
+            cache_root: Some(OsString::from("/tmp/xdg-cache")),
+            home: Some(OsString::from("/home/user")),
+            ..dirs(Platform::Linux)
+        };
+        assert_eq!(
+            cache_dir_path(&env, None).as_deref(),
+            Some(Path::new("/tmp/xdg-cache/ranki"))
         );
-        assert_eq!(path.as_deref(), Some(Path::new("/tmp/xdg-cache/ranki")));
     }
 
     #[cfg(feature = "desktop")]
     #[test]
     fn cache_dir_falls_back_to_home() {
-        let path = cache_dir_path(None, None, Some(OsStr::new("/home/user")));
-        assert_eq!(path.as_deref(), Some(Path::new("/home/user/.cache/ranki")));
-        assert_eq!(cache_dir_path(None, None, None), None);
+        let env = Dirs {
+            home: Some(OsString::from("/home/user")),
+            ..dirs(Platform::Linux)
+        };
+        assert_eq!(
+            cache_dir_path(&env, None).as_deref(),
+            Some(Path::new("/home/user/.cache/ranki"))
+        );
+        assert_eq!(cache_dir_path(&dirs(Platform::Linux), None), None);
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn cache_dir_follows_the_platform() {
+        let macos = Dirs {
+            home: Some(OsString::from("/home/user")),
+            ..dirs(Platform::MacOs)
+        };
+        assert_eq!(
+            cache_dir_path(&macos, None).as_deref(),
+            Some(Path::new("/home/user/Library/Caches/ranki"))
+        );
+        let windows = Dirs {
+            cache_root: Some(OsString::from("C:/Users/user/AppData/Local")),
+            ..dirs(Platform::Windows)
+        };
+        assert_eq!(
+            cache_dir_path(&windows, None).as_deref(),
+            Some(Path::new("C:/Users/user/AppData/Local/ranki"))
+        );
     }
 
     #[cfg(feature = "desktop")]
@@ -424,42 +543,110 @@ mod tests {
 
     #[test]
     fn config_path_falls_back_to_home() {
-        let path = config_path(None, None, Some(OsStr::new("/home/user")));
+        let env = Dirs {
+            home: Some(OsString::from("/home/user")),
+            ..dirs(Platform::Linux)
+        };
         assert_eq!(
-            path.as_deref(),
+            config_path(&env, None).as_deref(),
             Some(Path::new("/home/user/.config/ranki/config.toml"))
         );
-        assert_eq!(config_path(None, None, None), None);
+        assert_eq!(config_path(&dirs(Platform::Linux), None), None);
+    }
+
+    #[test]
+    fn config_path_follows_the_platform() {
+        let macos = Dirs {
+            home: Some(OsString::from("/home/user")),
+            ..dirs(Platform::MacOs)
+        };
+        assert_eq!(
+            config_path(&macos, None).as_deref(),
+            Some(Path::new(
+                "/home/user/Library/Application Support/ranki/config.toml"
+            ))
+        );
+        let windows = Dirs {
+            config_root: Some(OsString::from("C:/Users/user/AppData/Roaming")),
+            ..dirs(Platform::Windows)
+        };
+        assert_eq!(
+            config_path(&windows, None).as_deref(),
+            Some(Path::new("C:/Users/user/AppData/Roaming/ranki/config.toml"))
+        );
     }
 
     #[test]
     fn data_path_prefers_an_explicit_directory() {
         let path = data_dir_path(
+            &dirs(Platform::Linux),
             Some(OsStr::new("/app-data")),
-            Some(OsStr::new("/data")),
-            Some(OsStr::new("/home/user")),
         );
         assert_eq!(path.as_deref(), Some(Path::new("/app-data")));
     }
 
     #[test]
-    fn data_path_prefers_xdg_data_home() {
-        let path = data_dir_path(
-            None,
-            Some(OsStr::new("/data")),
-            Some(OsStr::new("/home/user")),
+    fn data_path_takes_xdg_before_the_macos_default() {
+        let macos = Dirs {
+            data_root: Some(OsString::from("/mac-data")),
+            home: Some(OsString::from("/Users/user")),
+            ..dirs(Platform::MacOs)
+        };
+        assert_eq!(
+            data_dir_path(&macos, None).as_deref(),
+            Some(Path::new("/mac-data/ranki"))
         );
-        assert_eq!(path.as_deref(), Some(Path::new("/data/ranki")));
+    }
+
+    #[test]
+    fn data_path_prefers_xdg_data_home() {
+        let env = Dirs {
+            data_root: Some(OsString::from("/data")),
+            home: Some(OsString::from("/home/user")),
+            ..dirs(Platform::Linux)
+        };
+        assert_eq!(
+            data_dir_path(&env, None).as_deref(),
+            Some(Path::new("/data/ranki"))
+        );
     }
 
     #[test]
     fn data_path_falls_back_to_home() {
-        let path = data_dir_path(None, None, Some(OsStr::new("/home/user")));
+        let env = Dirs {
+            home: Some(OsString::from("/home/user")),
+            ..dirs(Platform::Linux)
+        };
         assert_eq!(
-            path.as_deref(),
+            data_dir_path(&env, None).as_deref(),
             Some(Path::new("/home/user/.local/share/ranki"))
         );
-        assert_eq!(data_dir_path(None, None, None), None);
+        assert_eq!(data_dir_path(&dirs(Platform::Linux), None), None);
+    }
+
+    #[test]
+    fn data_path_follows_the_platform() {
+        let macos = Dirs {
+            home: Some(OsString::from("/home/user")),
+            ..dirs(Platform::MacOs)
+        };
+        assert_eq!(
+            data_dir_path(&macos, None).as_deref(),
+            Some(Path::new("/home/user/Library/Application Support/ranki"))
+        );
+        let windows = Dirs {
+            data_root: Some(OsString::from("C:/Users/user/AppData/Local")),
+            ..dirs(Platform::Windows)
+        };
+        assert_eq!(
+            data_dir_path(&windows, None).as_deref(),
+            Some(Path::new("C:/Users/user/AppData/Local/ranki"))
+        );
+        let windows_home = Dirs {
+            home: Some(OsString::from("/home/user")),
+            ..dirs(Platform::Windows)
+        };
+        assert_eq!(data_dir_path(&windows_home, None), None);
     }
 
     #[test]
