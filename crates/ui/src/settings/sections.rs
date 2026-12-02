@@ -83,7 +83,7 @@ pub(super) fn appearance_card(
             setting_row(
                 compact,
                 "Animations",
-                Some("Off turns off all motion."),
+                Some("How the app animates."),
                 kit::SegmentedControl::new(
                     &["Off", "On", "System"],
                     Some(motion_index),
