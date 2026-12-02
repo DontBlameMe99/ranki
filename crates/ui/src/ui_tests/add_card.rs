@@ -942,7 +942,7 @@ fn the_add_card_popups_explain_their_rows() -> Result<(), String> {
             ..Mods::default()
         },
     );
-    let button = toolbar_button_rect(&f.rt, "Text color")?;
+    let button = toolbar_button_rect(&f.rt, "add-field-0", "Text color")?;
     click_center(&mut f.rt, button);
     let swatch = by_key(&f.rt, "add-color-2");
     assert_eq!(
