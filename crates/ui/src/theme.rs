@@ -365,8 +365,12 @@ pub const NAV_COMPACT_WIDTH: f32 = 180.0;
 pub const NAV_AUTO_COMPACT_WIDTH: f32 = 840.0;
 /// Below this width the rail becomes a bottom bar with no side gutter.
 pub const MOBILE_WIDTH: f32 = 640.0;
-/// Height of the bottom navigation bar.
-pub const MOBILE_NAV_HEIGHT: f32 = 56.0;
+/// Height of the bottom navigation bar, including the space it keeps clear of
+/// the phone's system gesture area.
+pub const MOBILE_NAV_HEIGHT: f32 = 64.0;
+/// Bottom padding inside the bottom bar, keeping its tabs off the phone's
+/// system gesture area.
+pub const MOBILE_NAV_INSET: f32 = 8.0;
 /// Smallest tappable side of a mobile navigation item.
 pub const MOBILE_TOUCH_TARGET: f32 = 44.0;
 /// Grab strip on the rail's right edge.
@@ -500,7 +504,7 @@ mod tests {
     use super::{
         BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_RADIUS, BUTTON_TEXT_SIZE,
         COMPACT_BUTTON_HEIGHT, CONTENT_COMPACT_WIDTH, CONTROL_RADIUS,
-        MOBILE_NAV_HEIGHT, MOBILE_TOUCH_TARGET, MOBILE_WIDTH,
+        MOBILE_NAV_HEIGHT, MOBILE_NAV_INSET, MOBILE_TOUCH_TARGET, MOBILE_WIDTH,
         MOTION_PROGRESS_MS, MOTION_QUICK_MS, NAV_AUTO_COMPACT_WIDTH,
         NAV_COMPACT_WIDTH, NAV_WIDTH, NAV_WIDTH_MAX, NAV_WIDTH_MIN, PAGE_X,
         PANEL_PADDING, PANEL_RADIUS, PROGRESS_HEIGHT, PROGRESS_WIDTH,
@@ -670,7 +674,9 @@ mod tests {
     #[test]
     fn bottom_bar_fits_five_finger_sized_tabs() {
         const {
-            assert!(MOBILE_NAV_HEIGHT >= MOBILE_TOUCH_TARGET);
+            assert!(
+                MOBILE_NAV_HEIGHT - MOBILE_NAV_INSET >= MOBILE_TOUCH_TARGET
+            );
             assert!(MOBILE_TOUCH_TARGET >= 44.0);
             assert!(320.0 >= 5.0 * MOBILE_TOUCH_TARGET);
         }
