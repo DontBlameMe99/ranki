@@ -39,7 +39,10 @@ const RETURN_SYNC_SECONDS: f64 = 10.0;
 /// change, and it is the window coming back from another app.
 pub fn focus(state: &mut AppState, focused: bool, tx: &mut Tx) {
     if focused {
-        return_to_app(state, 0.0, tx);
+        // The frame's own time. The window's clock is the last poll's, which a
+        // window that stopped drawing left a frame or more behind.
+        let returned = state.clock.max(tx.clock());
+        return_to_app(state, returned, tx);
     }
 }
 
@@ -50,17 +53,14 @@ pub fn focus(state: &mut AppState, focused: bool, tx: &mut Tx) {
 /// return from the background this way alone, with no focus change.
 pub fn resume(state: &mut AppState, away: f64, tx: &mut Tx) {
     if state.started && away >= AWAY_SECONDS {
-        return_to_app(state, away, tx);
+        return_to_app(state, state.clock + away, tx);
     }
 }
 
-/// Starts the sync a return to the app runs, unless the last one is too recent
-/// for another, so switching away and straight back does not ask `AnkiWeb`
-/// each time.
-fn return_to_app(state: &mut AppState, away: f64, tx: &mut Tx) {
-    // The clock still holds the last frame the window drew, which is earlier
-    // than the return by the time it was away.
-    let returned = state.clock + away;
+/// Starts the sync a return to the app runs at `returned`, unless the last one
+/// is too recent for another, so switching away and straight back does not ask
+/// `AnkiWeb` each time.
+fn return_to_app(state: &mut AppState, returned: f64, tx: &mut Tx) {
     if state
         .sync
         .completed_at
@@ -283,7 +283,7 @@ mod tests {
 
     use super::{
         MEDIA_RETRIES, MEDIA_RETRY_SECONDS, RETURN_SYNC_SECONDS, adopt_startup,
-        focus, poll, resume,
+        focus, poll, resume, return_to_app,
     };
 
     /// A window whose media runner counts calls instead of reaching the
@@ -412,6 +412,22 @@ mod tests {
 
         assert_eq!(media_calls(&calls), 0);
         assert!(state.sync.running.is_none());
+    }
+
+    /// A focus return lands at the frame's own time, so it starts a sync that
+    /// the window's clock, still on the frame before, would have read as too
+    /// recent.
+    #[test]
+    fn a_return_ten_seconds_after_a_sync_starts_one() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, calls) = window_with_idle_runs(directory.path());
+        let mut tx = Tx::default();
+        state.clock = 109.0;
+        state.sync.completed_at = Some(100.0);
+
+        return_to_app(&mut state, 110.5, &mut tx);
+
+        assert_eq!(await_sync_calls(&calls), 1);
     }
 
     /// The cooldown counts from the return, not from the last frame the window
