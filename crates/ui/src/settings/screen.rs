@@ -449,6 +449,27 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn the_about_version_and_commit_open_their_pages() -> Result<(), String> {
+        let mut rt = settings_runtime((1280.0, 800.0), true)?;
+        scrolled(&mut rt, "settings-about");
+        let mut cases = vec![build_info::release()];
+        cases.extend(build_info::commit());
+        for expected in cases {
+            let point = rt
+                .find(&expected)
+                .ok_or_else(|| format!("no link to {expected}"))?;
+            rt.pointer_move(point.0, point.1);
+            rt.frame(0.05);
+            assert_eq!(rt.cursor(), rune::Cursor::Pointer, "{expected}");
+            rt.pointer_down(point.0, point.1);
+            rt.pointer_up(point.0, point.1);
+            rt.frame(0.05);
+            assert_eq!(rt.take_url_requests(), vec![expected.clone()]);
+        }
+        Ok(())
+    }
+
     /// WCAG AA: 4.5:1 for body text, 3:1 for large text and control edges.
     #[test]
     fn settings_text_and_edges_clear_wcag_aa() -> Result<(), String> {
