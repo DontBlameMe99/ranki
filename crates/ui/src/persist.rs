@@ -63,6 +63,7 @@ pub fn capture(state: &State) -> UiState {
         pending_scene: _,
         last_saved: _,
         pending_ui_write: _,
+        save_failed: _,
         filtered_deck: _,
         kit_cache: _,
         startup_load: _,

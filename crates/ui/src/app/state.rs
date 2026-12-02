@@ -148,6 +148,9 @@ pub struct State {
     /// A write of window state alone: its frame clock deadline, and the
     /// snapshot it was armed from so a later change pushes the deadline out.
     pub pending_ui_write: Option<(f64, UiState)>,
+    /// Whether the last settings write failed, so the next attempt waits out
+    /// [`super::UI_WRITE_DELAY`] instead of running once per frame.
+    pub save_failed: bool,
     /// The last component theme built, with the appearance it belongs to.
     pub kit_cache: RefCell<Option<(theme::Theme, kit::Kit)>>,
     /// The deck and model read the first frame waits for.
@@ -266,6 +269,7 @@ impl State {
             pending_scene: None,
             last_saved,
             pending_ui_write: None,
+            save_failed: false,
             kit_cache: RefCell::new(None),
             startup_load: StartupLoad::default(),
             scheduler_update: SchedulerUpdate::default(),
