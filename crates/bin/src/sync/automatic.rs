@@ -43,11 +43,9 @@ pub(crate) fn after_quit(settings: &Settings) {
     if let Some(dir) = settings.paths.collection.parent() {
         command.arg("--data-dir").arg(dir);
     }
-    // The window only owes this sync when syncing was on for its command, and
-    // a flag on that command does not reach the config file.
-    if settings.sync.enabled {
-        command.arg("--sync");
-    }
+    // A flag that turned syncing on for the window command does not reach the
+    // config file, so the child is told the same thing.
+    command.arg("--sync");
     let spawned = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
