@@ -76,9 +76,11 @@ pub(super) fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
             .get(state.add.model_index)
             .is_some_and(NoteModel::is_image_occlusion)
     {
-        row_el = row_el
-            .child(el().grow(1.0))
-            .child(cloze_button(colors, index));
+        row_el = row_el.child(el().grow(1.0)).child(cloze_button(
+            colors,
+            index,
+            !theme::is_mobile_width(state.width),
+        ));
     }
     row_el
 }
@@ -145,7 +147,7 @@ pub(super) fn tool_button(
     )
 }
 
-fn cloze_button(colors: Palette, index: usize) -> El {
+fn cloze_button(colors: Palette, index: usize, hints: bool) -> El {
     components::interaction(
         components::Shades {
             border: colors.mauve,
@@ -172,7 +174,7 @@ fn cloze_button(colors: Palette, index: usize) -> El {
                 wrap_markup(s, index, "{{c1::", "}}");
             })
             .child(text("Cloze").font(s::toolbar_button()).color(colors.crust))
-            .child(accent_keycap(colors, "Ctrl+Shift+C")),
+            .children(hints.then(|| accent_keycap(colors, "Ctrl+Shift+C"))),
     )
 }
 

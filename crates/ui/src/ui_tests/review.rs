@@ -720,6 +720,68 @@ fn desktop_rating_cells_keep_their_keycaps() -> Result<(), String> {
     Ok(())
 }
 
+/// Every shortcut badge the review screen owns, in the order it draws them.
+fn shortcut_hints(rt: &Rt) -> Vec<String> {
+    let mut hints = vec![
+        String::from("Space"),
+        String::from("Esc"),
+        String::from("Ctrl Z"),
+        String::from("?"),
+        String::from("E"),
+        String::from("A"),
+    ];
+    hints.extend(
+        [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy].map(
+            |rating| {
+                display_answer_key(rt.state.options.study.answer_key(rating))
+            },
+        ),
+    );
+    hints
+}
+
+fn drawn_text(rt: &Rt) -> Vec<String> {
+    rt.elements()
+        .into_iter()
+        .filter(|element| !element.exiting)
+        .filter_map(|element| element.text)
+        .collect()
+}
+
+#[test]
+fn mobile_review_draws_no_shortcut_hints() -> Result<(), String> {
+    for viewport in [(412.0, 915.0), (620.0, 900.0)] {
+        let (mut f, _calls, _sessions) = counting_seed(2)?;
+        let state = f.rt.state;
+        f.rt = runtime_at(state, viewport);
+        start_review(&mut f);
+        assert_eq!(f.rt.state.width, viewport.0, "the run uses {viewport:?}");
+        let hints = shortcut_hints(&f.rt);
+        assert_no_hints(&f.rt, &hints, "question");
+
+        press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+        assert_eq!(f.rt.state.review.phase, Phase::Answer);
+        assert_no_hints(&f.rt, &hints, "answer");
+
+        press(&mut f.rt, Key::Text("3".into()), Mods::default());
+        assert_eq!(f.rt.state.review.phase, Phase::Question);
+        assert!(f.rt.state.review.last_grade.is_some(), "Undo is live");
+        assert_no_hints(&f.rt, &hints, "the next question");
+    }
+    Ok(())
+}
+
+fn assert_no_hints(rt: &Rt, hints: &[String], phase: &str) {
+    let drawn = drawn_text(rt);
+    let viewport = (rt.state.width, rt.state.height);
+    for hint in hints {
+        assert!(
+            !drawn.iter().any(|text| text == hint),
+            "{viewport:?} draws the {hint} hint on {phase}"
+        );
+    }
+}
+
 #[test]
 fn long_review_card_keeps_bottom_padding_when_scrolled() -> Result<(), String> {
     let mut f = seed(1, no_save())?;

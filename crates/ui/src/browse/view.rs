@@ -424,8 +424,6 @@ fn deck_prompt(
     layer: &mut Vec<El>,
     kit: &kit::Kit,
 ) {
-    let colors = state.colors();
-    let style = Style::new(colors, state.theme());
     let width = prompt_width(state);
     let names = state
         .decks
@@ -468,7 +466,7 @@ fn deck_prompt(
         .pb(theme::SPACE_SECTION)
         .gap(theme::SPACE_BLOCK)
         .child(field)
-        .child(deck_actions(style, ids.to_vec(), choice));
+        .child(deck_actions(state, ids.to_vec(), choice));
     Dialog::new("browse-deck-prompt", "Move to deck")
         .description("Choose the deck the selected cards move to.")
         .width(width)
@@ -480,13 +478,15 @@ fn deck_prompt(
 }
 
 /// The prompt's footer: Cancel, and Move once a deck is chosen.
-fn deck_actions(style: Style, ids: Vec<Id>, choice: Option<Id>) -> El {
+fn deck_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
+    let style = Style::new(state.colors(), state.theme());
+    let hints = !theme::is_mobile_width(state.width);
     let cancel = components::dialog_button(
         style,
         ButtonTone::Neutral,
         "browse-deck-cancel",
         "Cancel",
-        Some("Esc"),
+        hints.then_some("Esc"),
     )
     .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
         state.browse.prompt = None;
@@ -562,7 +562,7 @@ fn tag_prompt(
         ButtonTone::Neutral,
         "browse-tags-cancel",
         "Cancel",
-        Some("Esc"),
+        (!theme::is_mobile_width(state.width)).then_some("Esc"),
     )
     .on_press_tx(|s: &mut AppState, _tx: &mut Tx| {
         close_tags(s);
@@ -572,7 +572,7 @@ fn tag_prompt(
         ButtonTone::Primary,
         "browse-tags-save",
         "Save",
-        Some("Enter"),
+        (!theme::is_mobile_width(state.width)).then_some("Enter"),
     )
     .on_press_tx(move |s: &mut AppState, _tx: &mut Tx| {
         save_tags(s, remove);

@@ -94,15 +94,15 @@ pub(super) fn occlusion_editor(
         add_font,
     )
     .key("io-add-mask")
-    .child(
+    .children((!theme::is_mobile_width(state.width)).then(|| {
         row()
             .key("io-add-mask-keycap")
             .px(8.0)
             .py(3.0)
             .radius(6.0)
             .fill(theme::alpha(colors.crust, 0.18))
-            .child(text("Ctrl+M").font(s::keycap()).color(colors.crust)),
-    )
+            .child(text("Ctrl+M").font(s::keycap()).color(colors.crust))
+    }))
     .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
         s.add.occlusion.add_mask();
         s.add.errors.remove("masks");
@@ -421,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn image_button_wraps_inside_the_editor_at_320() {
+    fn header_buttons_stay_inside_the_editor_at_320() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("collection.anki2");
         let store = ranki_storage::Collection::create(&path).expect("create");
@@ -442,12 +442,15 @@ mod tests {
         rt.frame(0.0);
 
         let editor = by_key(&rt, "io-editor");
-        let add = by_key(&rt, "io-add-mask");
-        let image = by_key(&rt, "io-image-button");
-        assert!(
-            image.rect[0] + image.rect[2] <= editor.rect[0] + editor.rect[2]
-        );
-        assert!(image.rect[1] >= add.rect[1] + add.rect[3]);
+        for key in ["io-add-mask", "io-image-button"] {
+            let button = by_key(&rt, key);
+            assert!(
+                button.rect[0] >= editor.rect[0]
+                    && button.rect[0] + button.rect[2]
+                        <= editor.rect[0] + editor.rect[2],
+                "{key} stays inside the editor"
+            );
+        }
     }
 
     /// Masks are fractions of the picture, so the editor has to know its shape.

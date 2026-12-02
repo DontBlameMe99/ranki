@@ -21,12 +21,14 @@ fn summary_button(
     style: Style,
     tone: components::ButtonTone,
     label: &'static str,
-    key: &'static str,
+    key: Option<&'static str>,
     action: UiAction,
 ) -> El {
     components::button(style, tone, label)
         .key(format!("summary-{label}"))
-        .child(components::button_keycap(style.colors, tone, key))
+        .children(
+            key.map(|cap| components::button_keycap(style.colors, tone, cap)),
+        )
         .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
             dispatch(state, action.clone(), tx);
         })
@@ -115,6 +117,7 @@ pub(super) fn summary_view(
     card_width: f32,
 ) -> El {
     let colors = style.colors;
+    let hints = !theme::is_mobile_width(state.width);
     let review = &state.review;
     let mut children = vec![
         overline("SESSION COMPLETE", colors.subtext),
@@ -141,7 +144,7 @@ pub(super) fn summary_view(
         style,
         components::ButtonTone::Neutral,
         "Back to decks",
-        "Esc",
+        hints.then_some("Esc"),
         UiAction::EndSession,
     )];
     if review.more_due {
@@ -149,7 +152,7 @@ pub(super) fn summary_view(
             style,
             components::ButtonTone::Primary,
             "Study again",
-            "S",
+            hints.then_some("S"),
             UiAction::StudyAgain,
         ));
     }
@@ -164,6 +167,7 @@ pub(super) fn caught_up_view(
     style: Style,
     card_width: f32,
 ) -> El {
+    let hints = !theme::is_mobile_width(state.width);
     let mut buttons = col().items_center().gap(theme::SPACE_RELATED);
     if state.review.study_ahead.is_some() {
         buttons = buttons.child(
@@ -183,7 +187,7 @@ pub(super) fn caught_up_view(
         style,
         components::ButtonTone::Primary,
         "Back to decks",
-        "Esc",
+        hints.then_some("Esc"),
         UiAction::EndSession,
     ));
     centered_state(
@@ -199,11 +203,10 @@ pub(super) fn caught_up_view(
     )
 }
 
-pub(super) fn load_failure_view(
-    style: Style,
-    card_width: f32,
-    message: &str,
-) -> El {
+pub(super) fn load_failure_view(state: &AppState, message: &str) -> El {
+    let style = Style::new(state.colors(), state.theme());
+    let card_width = theme::stage_width(state.width);
+    let hints = !theme::is_mobile_width(state.width);
     centered_state(
         style,
         card_width,
@@ -219,14 +222,14 @@ pub(super) fn load_failure_view(
                     style,
                     components::ButtonTone::Neutral,
                     "Back to decks",
-                    "Esc",
+                    hints.then_some("Esc"),
                     UiAction::EndSession,
                 ),
                 summary_button(
                     style,
                     components::ButtonTone::Primary,
                     "Try again",
-                    "S",
+                    hints.then_some("S"),
                     UiAction::StudyAgain,
                 ),
             ]),
