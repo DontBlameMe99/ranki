@@ -24,6 +24,9 @@ pub(super) const PREVIEW_WIDTH: f32 = 340.0;
 pub(super) const PANEL_RADIUS: f32 = 20.0;
 pub(super) const TABLE_MIN_HEIGHT: f32 = 140.0;
 pub(super) const MOBILE_PREVIEW_MIN_HEIGHT: f32 = 160.0;
+/// Share of the window height the preview may take on a narrow screen, so the
+/// table under it keeps the room to scroll.
+pub(super) const MOBILE_PREVIEW_MAX_RATIO: f32 = 0.30;
 
 pub(super) const HEADER_ROW_HEIGHT: f32 = 44.0;
 pub(super) const ROW_MIN_HEIGHT: f32 = 60.0;
