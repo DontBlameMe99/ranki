@@ -3,6 +3,8 @@
 
 use ranki_format::PackageKind;
 use ranki_format::detect_package_kind;
+use ranki_format::shared::PackageState;
+use ranki_format::shared::package_state;
 use ranki_storage::Collection;
 use ranki_sync::SyncError;
 use ranki_sync::SyncOutcome;
@@ -91,6 +93,9 @@ pub struct SyncRun {
     #[cfg(feature = "desktop")]
     pub defer_startup_sync: bool,
     pub restore_command: bool,
+    /// The state of the package this command imports, before the import read
+    /// it, so the link it records describes the bytes the collection holds.
+    pub import_state: Option<PackageState>,
     /// What the linked packages did, as the window's first toast says it.
     #[cfg(feature = "desktop")]
     pub shared_update: Option<String>,
@@ -102,11 +107,16 @@ pub struct SyncRun {
 
 /// Applies newer copies of linked packages for commands that can change the
 /// collection, and returns the line the window shows when it opens.
+///
+/// `import` is left alone: it merges a package itself, and its own flags decide
+/// whether note text moves, so an automatic pass before it would overrule them.
 fn linked_update(
     command: &Command,
     settings: &config::Settings,
 ) -> Option<String> {
-    if automatic_sync_allowed(command) {
+    if automatic_sync_allowed(command)
+        && !matches!(command, Command::Import { .. })
+    {
         update_once(settings)
     } else {
         None
@@ -162,41 +172,40 @@ fn setup_sync_run(
     });
     #[cfg(not(feature = "desktop"))]
     let command = cli.command.unwrap_or(Command::Decks);
-    let (import_snapshot, import_kind) = if let Command::Import {
-        package,
-        yes,
-        ..
-    } = &command
-    {
-        // The staged copy is what dispatch reads, so classifying and
-        // extracting cannot act on two different archives.
-        let snapshot = ImportSnapshot::stage(package)?;
-        let detected = detect_package_kind(snapshot.path())?;
-        let kind = match detected {
-            PackageKind::Colpkg if !yes => {
-                return Err(CliError::Message(format!(
-                    "import: replacing {} requires --yes; a backup of the previous collection is created automatically",
-                    collection_path.display()
-                )));
-            }
-            PackageKind::Unknown if has_colpkg_extension(package) => {
-                if *yes {
-                    PackageKind::Colpkg
-                } else {
+    let (import_snapshot, import_kind, import_state) =
+        if let Command::Import { package, yes, .. } = &command {
+            // The link records the file the import read, so the state is taken
+            // before the copy rather than from whatever is there afterwards.
+            let state = package_state(package);
+            // The staged copy is what dispatch reads, so classifying and
+            // extracting cannot act on two different archives.
+            let snapshot = ImportSnapshot::stage(package)?;
+            let detected = detect_package_kind(snapshot.path())?;
+            let kind = match detected {
+                PackageKind::Colpkg if !yes => {
                     return Err(CliError::Message(format!(
-                        "import: cannot determine the kind of {}; use --yes to restore it as a colpkg backup",
-                        package.display()
+                        "import: replacing {} requires --yes; a backup of the previous collection is created automatically",
+                        collection_path.display()
                     )));
                 }
-            }
-            PackageKind::Apkg | PackageKind::Colpkg | PackageKind::Unknown => {
-                detected
-            }
+                PackageKind::Unknown if has_colpkg_extension(package) => {
+                    if *yes {
+                        PackageKind::Colpkg
+                    } else {
+                        return Err(CliError::Message(format!(
+                            "import: cannot determine the kind of {}; use --yes to restore it as a colpkg backup",
+                            package.display()
+                        )));
+                    }
+                }
+                PackageKind::Apkg
+                | PackageKind::Colpkg
+                | PackageKind::Unknown => detected,
+            };
+            (Some(snapshot), kind, state)
+        } else {
+            (None, PackageKind::Unknown, None)
         };
-        (Some(snapshot), kind)
-    } else {
-        (None, PackageKind::Unknown)
-    };
     // Newer copies of linked packages merge before the startup sync, so one
     // sync carries them to every other machine.
     #[cfg(feature = "desktop")]
@@ -249,6 +258,7 @@ fn setup_sync_run(
             #[cfg(feature = "desktop")]
             defer_startup_sync,
             restore_command,
+            import_state,
             #[cfg(feature = "desktop")]
             shared_update,
             import_snapshot,

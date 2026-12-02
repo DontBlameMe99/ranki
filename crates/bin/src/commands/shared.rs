@@ -83,7 +83,7 @@ pub fn run_shared(
             for line in summary_lines(&summary) {
                 write_line(format_args!("{line}"))?;
             }
-            if summary.notes() == 0 && summary.skipped.is_empty() {
+            if summary.updated.is_empty() && summary.skipped.is_empty() {
                 write_line(format_args!("no linked package changed"))?;
             }
             Ok(())

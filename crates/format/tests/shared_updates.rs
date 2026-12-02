@@ -220,7 +220,12 @@ fn a_changed_package_updates_notes_and_keeps_review_state() {
     let package = fixture.package(&source, "shared");
     let collection = fixture.import(&package, "target");
     study(&collection);
-    shared::record_link(&collection, &package).expect("record the import");
+    shared::record_link(
+        &collection,
+        &package,
+        shared::package_state(&package).unwrap(),
+    )
+    .expect("record the import");
 
     let recorded = shared::load_links(&collection).unwrap();
     assert_eq!(recorded.len(), 1);
@@ -266,7 +271,12 @@ fn local_edits_newer_than_the_package_survive_an_update() {
     let source = fixture.source("source", "old", 100);
     let package = fixture.package(&source, "shared");
     let collection = fixture.import(&package, "target");
-    shared::record_link(&collection, &package).expect("record the import");
+    shared::record_link(
+        &collection,
+        &package,
+        shared::package_state(&package).unwrap(),
+    )
+    .expect("record the import");
 
     // The user edited the note after the import, so the local copy is newer.
     let connection = Connection::open(&collection).unwrap();
@@ -293,7 +303,12 @@ fn a_package_that_disappeared_is_dropped() {
     let source = fixture.source("source", "old", 100);
     let package = fixture.package(&source, "shared");
     let collection = fixture.import(&package, "target");
-    shared::record_link(&collection, &package).expect("record the import");
+    shared::record_link(
+        &collection,
+        &package,
+        shared::package_state(&package).unwrap(),
+    )
+    .expect("record the import");
 
     fs::remove_file(&package).unwrap();
     let summary = shared::update_linked(&collection, &fixture.media).unwrap();
@@ -310,7 +325,12 @@ fn a_collection_package_is_never_applied_as_an_update() {
     let source = fixture.source("source", "old", 100);
     let package = fixture.package(&source, "restore");
     let collection = fixture.import(&package, "target");
-    shared::record_link(&collection, &package).expect("record the import");
+    shared::record_link(
+        &collection,
+        &package,
+        shared::package_state(&package).unwrap(),
+    )
+    .expect("record the import");
 
     let newer = fixture.source("source", "a longer new text", 900);
     let restore = fixture.wrap(&newer, "restore", &[".ranki-colpkg"]);
@@ -325,12 +345,70 @@ fn a_collection_package_is_never_applied_as_an_update() {
 }
 
 #[test]
+fn a_package_that_cannot_be_applied_stays_pending() {
+    let fixture = Fixture::new();
+    let source = fixture.source("source", "old", 100);
+    let package = fixture.package(&source, "shared");
+    let collection = fixture.import(&package, "target");
+    shared::record_link(
+        &collection,
+        &package,
+        shared::package_state(&package).unwrap(),
+    )
+    .expect("record the import");
+
+    // A half-finished download is not a package, so the merge fails.
+    fs::write(&package, b"not a package yet").unwrap();
+    let broken = shared::update_linked(&collection, &fixture.media).unwrap();
+    assert!(broken.updated.is_empty());
+    assert_eq!(broken.skipped.len(), 1);
+    let recorded = shared::load_links(&collection).unwrap();
+    assert!(
+        shared::is_pending(&recorded[0]),
+        "a failed package must stay pending"
+    );
+
+    // Once the download completes, the same link applies.
+    let newer = fixture.source("source", "a longer new text", 900);
+    let _package = fixture.package(&newer, "shared");
+    let summary = shared::update_linked(&collection, &fixture.media).unwrap();
+    assert_eq!(summary.updated.len(), 1);
+    assert_eq!(note_text(&collection), "a longer new text");
+}
+
+#[test]
+fn a_skipped_collection_package_is_reported_once() {
+    let fixture = Fixture::new();
+    let source = fixture.source("source", "old", 100);
+    let package = fixture.package(&source, "restore");
+    let collection = fixture.import(&package, "target");
+    shared::record_link(
+        &collection,
+        &package,
+        shared::package_state(&package).unwrap(),
+    )
+    .expect("record the import");
+
+    let newer = fixture.source("source", "a longer new text", 900);
+    let _restore = fixture.wrap(&newer, "restore", &[".ranki-colpkg"]);
+    let first = shared::update_linked(&collection, &fixture.media).unwrap();
+    assert_eq!(first.skipped.len(), 1);
+    let again = shared::update_linked(&collection, &fixture.media).unwrap();
+    assert_eq!(again, UpdateSummary::default());
+}
+
+#[test]
 fn forgetting_links_stops_the_updates() {
     let fixture = Fixture::new();
     let source = fixture.source("source", "old", 100);
     let package = fixture.package(&source, "shared");
     let collection = fixture.import(&package, "target");
-    shared::record_link(&collection, &package).expect("record the import");
+    shared::record_link(
+        &collection,
+        &package,
+        shared::package_state(&package).unwrap(),
+    )
+    .expect("record the import");
     shared::forget_links(&collection).expect("forget the links");
 
     assert!(shared::load_links(&collection).unwrap().is_empty());

@@ -153,7 +153,9 @@ pub fn dispatch_command(
             };
             if result.is_ok() {
                 if !run.restore_command
-                    && let Err(error) = record_link(collection_path, &package)
+                    && let Some(state) = run.import_state
+                    && let Err(error) =
+                        record_link(collection_path, &package, state)
                 {
                     eprintln!("ranki: shared: {error}");
                 }

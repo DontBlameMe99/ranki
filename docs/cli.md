@@ -185,7 +185,7 @@ ranki shared --update
 ranki shared --forget
 ```
 
-`ranki shared` lists the linked packages, and marks one whose file changed since the last apply as `newer file waiting`. Every command that can change the collection applies those newer copies before it runs, and so does opening the window, which shows the result as a toast. `--update` applies them now, and `--forget` stops watching them. A package that disappears drops its link, and a `.colpkg` is never applied as an update because it would replace the collection.
+`ranki shared` lists the linked packages, and marks one whose file changed since the last apply as `newer file waiting`. Every command that can change the collection applies those newer copies before it runs, and so does opening the window, which shows the result as a toast. `ranki import` is the exception: its own flags decide what happens to note text, so nothing merges behind them. `--update` applies them now, and `--forget` stops watching them. A package that disappears drops its link, a package that fails to apply stays pending for the next run, and a `.colpkg` is never applied as an update because it would replace the collection.
 
 Export writes a checkpoint and refuses to overwrite an existing file unless you pass `--force`. `--no-scheduling`, `--no-deck-configs`, `--no-media`, and `--legacy` control package contents.
 

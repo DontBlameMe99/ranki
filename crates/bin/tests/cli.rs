@@ -2615,3 +2615,57 @@ fn shared_reports_an_update_and_forgets_the_link() {
     destination.run(&["shared", "--forget"]);
     assert!(destination.run(&["shared"]).contains("no linked packages"));
 }
+
+#[test]
+fn an_import_with_never_keeps_the_note_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Isolated::new(&dir, "never-source");
+    let destination = Isolated::new(&dir, "never-destination");
+    let package = dir.path().join("never.apkg");
+    let package_arg = package.to_str().unwrap();
+
+    run_at(&source, 1_700_000_000, &["check"]);
+    run_at(
+        &source,
+        1_700_000_000,
+        &[
+            "add-note",
+            "--model",
+            "1",
+            "--deck",
+            "1",
+            "--field",
+            "first version",
+            "--field",
+            "back",
+        ],
+    );
+    run_at(&source, 1_700_000_000, &["export", package_arg]);
+    destination.run(&["import", package_arg]);
+
+    // The author republishes the deck at the same path.
+    let revision = Isolated::new(&dir, "never-revision");
+    revision.run(&["import", package_arg]);
+    {
+        let mut store = Collection::open(&revision.collection()).unwrap();
+        let card = store.find_cards("first version").unwrap()[0];
+        let note_id = store.card(card).unwrap().unwrap().note_id;
+        let mut note = store.note(note_id).unwrap().unwrap();
+        note.fields[0] = String::from("second version");
+        store.update_note(&note, 1).unwrap();
+    }
+    revision.run(&["export", package_arg, "--force"]);
+
+    // An explicit import that refuses note updates must not have its text
+    // replaced by the automatic pass either.
+    let report =
+        destination.run(&["import", package_arg, "--update-notes", "never"]);
+    assert!(report.contains("updated=0"), "{report}");
+    let stored = {
+        let store = Collection::open(&destination.collection()).unwrap();
+        let card = store.find_cards("first version").unwrap()[0];
+        let note_id = store.card(card).unwrap().unwrap().note_id;
+        store.note(note_id).unwrap().unwrap()
+    };
+    assert_eq!(stored.fields[0], "first version");
+}

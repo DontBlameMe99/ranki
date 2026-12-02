@@ -30,12 +30,39 @@ use crate::package::detect_package_kind;
 /// File next to the collection that lists the packages an import read.
 pub const LINKS_FILE: &str = "ranki-shared.json";
 
+/// The file state an import read, taken from the file it was about to read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PackageState {
+    pub size: u64,
+    pub modified_ms: i64,
+}
+
+/// Reads a package's file state, or `None` when it cannot be inspected.
+#[must_use]
+pub fn package_state(package: &Path) -> Option<PackageState> {
+    let metadata = fs::metadata(package).ok()?;
+    Some(PackageState {
+        size: metadata.len(),
+        modified_ms: modified_ms(&metadata),
+    })
+}
+
 /// One package an import read, and the file state it applied.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkedSource {
     pub path: PathBuf,
     pub size: u64,
     pub modified_ms: i64,
+}
+
+impl LinkedSource {
+    const fn at(path: PathBuf, state: PackageState) -> Self {
+        Self {
+            path,
+            size: state.size,
+            modified_ms: state.modified_ms,
+        }
+    }
 }
 
 /// The packages one collection links, in the order they were imported.
@@ -130,22 +157,17 @@ pub fn load_links(collection: &Path) -> Result<Vec<LinkedSource>, FormatError> {
 
 /// Records the package an import read, replacing any earlier entry for it.
 ///
+/// `state` is the file state the import read, so the link never describes a
+/// newer file than the collection holds.
+///
 /// # Errors
-/// Returns an error when the package cannot be inspected or the links cannot be
-/// written.
+/// Returns an error when the links cannot be read or written.
 pub fn record_link(
     collection: &Path,
     package: &Path,
+    state: PackageState,
 ) -> Result<(), FormatError> {
-    let Ok(metadata) = fs::metadata(package) else {
-        // A package that cannot be inspected is not a source ranki can watch.
-        return Ok(());
-    };
-    let source = LinkedSource {
-        path: absolute(package),
-        size: metadata.len(),
-        modified_ms: modified_ms(&metadata),
-    };
+    let source = LinkedSource::at(absolute(package), state);
     let mut sources = load_links(collection)?;
     let position = sources
         .iter()
@@ -178,8 +200,8 @@ pub fn is_pending(source: &LinkedSource) -> bool {
 /// Merges the newer copies of every linked package.
 ///
 /// Each package applies once per file state, so a link costs one `stat` per
-/// run. A package that cannot be applied is reported and retried only when the
-/// file changes again.
+/// run. A package whose merge failed keeps its previous state, so the next run
+/// retries it.
 ///
 /// # Errors
 /// Returns an error when the links cannot be read or written.
@@ -192,42 +214,59 @@ pub fn update_linked(
     if sources.is_empty() {
         return Ok(summary);
     }
-    let mut kept = Vec::with_capacity(sources.len());
-    let mut changed = false;
-    for mut source in sources {
-        let Ok(metadata) = fs::metadata(&source.path) else {
-            summary.dropped = summary.dropped.saturating_add(1);
-            changed = true;
-            continue;
+    let mut applied: Vec<LinkedSource> = Vec::new();
+    let mut dropped: Vec<PathBuf> = Vec::new();
+    for source in sources {
+        let metadata = match fs::metadata(&source.path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                summary.dropped = summary.dropped.saturating_add(1);
+                dropped.push(source.path);
+                continue;
+            }
+            Err(error) => {
+                // The file is still there as far as the link knows: a
+                // permission or device error must not unlink it.
+                summary.skipped.push(SkippedSource {
+                    path: source.path,
+                    reason: format!("cannot read it: {error}"),
+                });
+                continue;
+            }
         };
-        let size = metadata.len();
-        let modified = modified_ms(&metadata);
-        if size == source.size && modified == source.modified_ms {
-            kept.push(source);
+        let state = PackageState {
+            size: metadata.len(),
+            modified_ms: modified_ms(&metadata),
+        };
+        if state.size == source.size && state.modified_ms == source.modified_ms
+        {
             continue;
         }
-        source.size = size;
-        source.modified_ms = modified;
-        changed = true;
-        let outcome = apply(&source.path, collection, media_dir);
-        match outcome {
-            Ok(Some(report)) => summary.updated.push(UpdatedSource {
-                path: source.path.clone(),
-                report,
-            }),
-            Ok(None) => summary.skipped.push(SkippedSource {
-                path: source.path.clone(),
-                reason: String::from("it replaces a whole collection"),
-            }),
+        match apply(&source.path, collection, media_dir) {
+            Ok(Some(report)) => {
+                summary.updated.push(UpdatedSource {
+                    path: source.path.clone(),
+                    report,
+                });
+                applied.push(LinkedSource::at(source.path, state));
+            }
+            // A whole-collection backup is a decision, not a failure: note the
+            // state so it is not reported on every run.
+            Ok(None) => {
+                summary.skipped.push(SkippedSource {
+                    path: source.path.clone(),
+                    reason: String::from("it replaces a whole collection"),
+                });
+                applied.push(LinkedSource::at(source.path, state));
+            }
             Err(error) => summary.skipped.push(SkippedSource {
                 path: source.path.clone(),
                 reason: error.to_string(),
             }),
         }
-        kept.push(source);
     }
-    if changed {
-        save_links(collection, &kept)?;
+    if !applied.is_empty() || !dropped.is_empty() {
+        apply_changes(collection, &applied, &dropped)?;
     }
     Ok(summary)
 }
@@ -257,6 +296,26 @@ fn apply(
         },
     )
     .map(Some)
+}
+
+/// Writes the outcomes onto the links as they are now.
+///
+/// The write reloads the registry first, so a link another process recorded or
+/// forgot while the packages merged survives.
+fn apply_changes(
+    collection: &Path,
+    applied: &[LinkedSource],
+    dropped: &[PathBuf],
+) -> Result<(), FormatError> {
+    let mut sources = load_links(collection)?;
+    sources.retain(|source| !dropped.contains(&source.path));
+    for source in applied {
+        match sources.iter_mut().find(|known| known.path == source.path) {
+            Some(known) => *known = source.clone(),
+            None => sources.push(source.clone()),
+        }
+    }
+    save_links(collection, &sources)
 }
 
 fn save_links(

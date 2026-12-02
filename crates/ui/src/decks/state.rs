@@ -35,6 +35,8 @@ pub(super) enum ArchiveJob {
         collection: PathBuf,
         media_dir: PathBuf,
         name: String,
+        /// The package's state before the import reads it.
+        state: Option<ranki_format::shared::PackageState>,
     },
     /// Notes already mapped from a CSV file, written through the store.
     ImportCsv {
