@@ -29,6 +29,11 @@ fn run_archive(job: ArchiveJob) -> ArchiveResult {
                 ranki_format::ImportOptions::default(),
             )
             .map(|report| {
+                if let Err(error) =
+                    ranki_format::shared::record_link(&collection, &path)
+                {
+                    eprintln!("ranki: shared: {error}");
+                }
                 format!(
                     "Imported {} notes, {} cards, {} media from {name}",
                     report.notes, report.cards, report.media

@@ -29,7 +29,7 @@ Data directory:
 - macOS: `XDG_DATA_HOME/ranki`, then `HOME/Library/Application Support/ranki`
 - Windows: `LOCALAPPDATA/ranki`
 
-It holds `collection.anki2`, `collection.media/`, and `ranki-sync.json`.
+It holds `collection.anki2`, `collection.media/`, `ranki-sync.json`, and `ranki-shared.json`, which lists the packages imports came from.
 
 A collection or `config.toml` written by an earlier release in
 `HOME/.local/share/ranki` or `HOME/.config/ranki` stays there. Move the folders,
@@ -177,6 +177,16 @@ An `.apkg` import merges notes, cards, and media into the active collection. `--
 
 Ranki identifies its own packages from package contents, so renaming a file does not turn a merge into a restore. It stages a private copy of the package before reading it, so the archive it classifies is the archive it imports. A detected colpkg requires `--yes` because it replaces the active collection. Restore validates the package, adds media without replacing existing files, and saves the previous collection as `collection.pre-restore.anki2` or a numbered variant next to it. The sync-state invalidation is flushed to disk before the collection is replaced, so an interruption cannot leave a state that uploads the restored collection; when the restore itself fails, the previous sync state is put back, and if putting it back also fails the CLI says so and the next sync asks you to reconcile the collection. Unreadable or unwritable sync state, bad arguments, and package validation failures change nothing and can be corrected and retried. After a restore has committed, do not run it again: check the printed backup path, and expect the next sync to report a conflict until you reconcile it instead of transferring the restored collection.
 
+Every `.apkg` import records the file it read in `ranki-shared.json`, next to the collection, so the deck updates itself when the author publishes a newer copy at that path. The newer package merges the way an import does, except that note text follows `--update-notes if-newer`, and cards you have studied keep their scheduling. Ranki never downloads a deck: you save the package, and the file is the source.
+
+```bash
+ranki shared
+ranki shared --update
+ranki shared --forget
+```
+
+`ranki shared` lists the linked packages, and marks one whose file changed since the last apply as `newer file waiting`. Every command that can change the collection applies those newer copies before it runs, and so does opening the window, which shows the result as a toast. `--update` applies them now, and `--forget` stops watching them. A package that disappears drops its link, and a `.colpkg` is never applied as an update because it would replace the collection.
+
 Export writes a checkpoint and refuses to overwrite an existing file unless you pass `--force`. `--no-scheduling`, `--no-deck-configs`, `--no-media`, and `--legacy` control package contents.
 
 ## AnkiWeb sync
@@ -245,6 +255,6 @@ ranki completions fish > ~/.config/fish/completions/ranki.fish
 
 `decks`, `due`, and `show` print tab-separated fields. `search` and `add-note` print ids one per line. Import, export, and sync print short status lines. Text is the default.
 
-The global `--json` flag works before or after the subcommand. `decks`, `due`, `search`, `show`, `card-info`, `models`, `stats`, `deck-limits`, `rollover`, and `answer` print one JSON object. List commands put rows in `decks`, `cards`, or `models`. `card-suspend`, `card-unsuspend`, `card-move`, `card-delete`, and `note-delete` print one JSON status object per line with `--json`. `ranki import --json` emits one JSON status object either way: an `.apkg` merge reports `notes`, `new`, `updated`, `duplicate`, `conflicting`, `cards`, and `media`, and a colpkg restore reports the media count with the backup path. When that backup path is not valid UTF-8, the status adds `backup_unix_bytes` with the exact path bytes. Other commands keep their text output by default. Errors stay on stderr with a nonzero exit code.
+The global `--json` flag works before or after the subcommand. `decks`, `due`, `search`, `show`, `card-info`, `models`, `stats`, `deck-limits`, `rollover`, and `answer` print one JSON object. List commands put rows in `decks`, `cards`, or `models`. `card-suspend`, `card-unsuspend`, `card-move`, `card-delete`, and `note-delete` print one JSON status object per line with `--json`. `ranki shared --json` puts links in `sources`, and `--update` reports `updated`, `skipped`, and `dropped`. `ranki import --json` emits one JSON status object either way: an `.apkg` merge reports `notes`, `new`, `updated`, `duplicate`, `conflicting`, `cards`, and `media`, and a colpkg restore reports the media count with the backup path. When that backup path is not valid UTF-8, the status adds `backup_unix_bytes` with the exact path bytes. Other commands keep their text output by default. Errors stay on stderr with a nonzero exit code.
 
-Read commands do not create a collection. On a fresh data directory, run `ranki check` before `decks`, `due`, `search`, `show`, `card-info`, `models`, `stats`, `deck-limits`, or `rollover`. `answer` also needs an existing collection. `--help`, `--version`, `completions`, and explicit subcommands work in non-interactive use.
+Read commands do not create a collection. On a fresh data directory, run `ranki check` before `decks`, `due`, `search`, `show`, `card-info`, `models`, `stats`, `deck-limits`, or `rollover`. `ranki shared` reads no collection. `answer` also needs an existing collection. `--help`, `--version`, `completions`, and explicit subcommands work in non-interactive use.

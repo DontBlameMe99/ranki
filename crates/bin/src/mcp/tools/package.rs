@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use ranki_format::shared::record_link;
 use rmcp::Json;
 
 use crate::mcp::RankiMcp;
@@ -33,6 +34,9 @@ pub(super) fn import_apkg(
         &server.paths.collection,
         &server.media_dir(),
     )?;
+    if let Err(error) = record_link(&server.paths.collection, &path) {
+        eprintln!("ranki: shared: {error}");
+    }
     Ok(Json(ImportResult {
         path: input.path,
         notes_added: report.notes,

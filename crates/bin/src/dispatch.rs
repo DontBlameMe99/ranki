@@ -2,6 +2,7 @@
 
 use ranki_core::FsrsScheduler;
 use ranki_format::ExportOptions;
+use ranki_format::shared::record_link;
 use ranki_model::MathSyntax;
 use ranki_storage::Collection;
 use ranki_sync::SyncTransport;
@@ -35,6 +36,8 @@ use crate::commands::package::import_package;
 use crate::commands::package::restore_package;
 use crate::commands::review::print_answer;
 use crate::commands::search::print_search;
+use crate::commands::shared::SharedAction;
+use crate::commands::shared::run_shared;
 use crate::commands::stats::print_stats;
 use crate::config;
 use crate::connect;
@@ -100,6 +103,7 @@ pub fn dispatch_command(
                 config,
                 run.defer_startup_sync,
                 &run.startup_sync_result,
+                run.shared_update.as_deref(),
             ) {
                 Ok(ui_settings) => {
                     if let Some(settings_from_ui) = ui_settings {
@@ -148,6 +152,11 @@ pub fn dispatch_command(
                 )
             };
             if result.is_ok() {
+                if !run.restore_command
+                    && let Err(error) = record_link(collection_path, &package)
+                {
+                    eprintln!("ranki: shared: {error}");
+                }
                 maybe_optimize(config, &run.settings);
             }
             result
@@ -202,6 +211,16 @@ pub fn dispatch_command(
                 &scheduler,
                 run.settings.math_syntax,
             )
+        }
+        Command::Shared { update, forget } => {
+            let action = if forget {
+                SharedAction::Forget
+            } else if update {
+                SharedAction::Update
+            } else {
+                SharedAction::List
+            };
+            run_shared(&run.settings, action, json)
         }
         Command::Sync {
             status,
@@ -415,6 +434,7 @@ pub fn run_store_command(
         | Command::Check
         | Command::Connect { .. }
         | Command::Sync { .. }
+        | Command::Shared { .. }
         | Command::Mcp
         | Command::Completions { .. } => Ok(()),
     }

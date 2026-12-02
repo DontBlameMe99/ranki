@@ -12,4 +12,5 @@ pub mod occlusion;
 pub mod package;
 pub mod review;
 pub mod search;
+pub mod shared;
 pub mod stats;

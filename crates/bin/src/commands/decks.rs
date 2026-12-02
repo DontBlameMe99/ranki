@@ -83,6 +83,7 @@ pub fn run_deck_command(
         | Command::Check
         | Command::Connect { .. }
         | Command::Sync { .. }
+        | Command::Shared { .. }
         | Command::Mcp
         | Command::Completions { .. } => {}
     }

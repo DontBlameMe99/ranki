@@ -59,6 +59,7 @@ fn toast_runtime(
         save_settings: no_save(),
         sync_at_startup: false,
         startup_sync_result: Arc::new(Mutex::new(None)),
+        shared_update: None,
     });
     let mut rt =
         Runtime::new(state, toast_view, (1280.0, 800.0), Env::new(true, 1.0));
@@ -728,6 +729,7 @@ fn launch_fills_one_stats_entry_per_deck() -> Result<(), String> {
         save_settings: no_save(),
         sync_at_startup: false,
         startup_sync_result: Arc::new(Mutex::new(None)),
+        shared_update: None,
     });
 
     assert!(!state.decks_ui.stale, "the deck screen starts up to date");

@@ -2486,3 +2486,132 @@ fn image_occlusion_keeps_a_dollar_in_the_image_name() {
     assert!(shown.contains("cost$5.png"), "{shown}");
     assert!(shown.contains("Header \\(x^2\\)"), "{shown}");
 }
+
+/// Runs a command with a pinned clock, so package note stamps are deterministic.
+fn run_at(isolated: &Isolated, seconds: i64, args: &[&str]) -> String {
+    let output = isolated
+        .command()
+        .env("RANKI_DEV_NOW_SECS", seconds.to_string())
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "command failed: {args:?}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn a_linked_package_updates_itself_when_the_file_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Isolated::new(&dir, "shared-source");
+    let destination = Isolated::new(&dir, "shared-destination");
+    let revision = Isolated::new(&dir, "shared-revision");
+    let package = dir.path().join("shared.apkg");
+    let package_arg = package.to_str().unwrap();
+
+    // The author publishes the deck.
+    run_at(&source, 1_700_000_000, &["check"]);
+    run_at(
+        &source,
+        1_700_000_000,
+        &[
+            "add-note",
+            "--model",
+            "1",
+            "--deck",
+            "1",
+            "--field",
+            "first version",
+            "--field",
+            "back",
+        ],
+    );
+    run_at(&source, 1_700_000_000, &["export", package_arg]);
+
+    // The user imports it and studies the card.
+    destination.run(&["import", package_arg]);
+    let listed = destination.run(&["shared"]);
+    assert!(listed.contains("shared.apkg"), "{listed}");
+    assert!(listed.contains("up to date"), "{listed}");
+    let card_id = destination
+        .run(&["search", "first version"])
+        .trim()
+        .to_owned();
+    destination.run(&["answer", &card_id, "3"]);
+    let studied = {
+        let store = Collection::open(&destination.collection()).unwrap();
+        store.card(card_id.parse().unwrap()).unwrap().unwrap()
+    };
+
+    // The author publishes a newer copy at the same path.
+    revision.run(&["import", package_arg]);
+    {
+        let mut store = Collection::open(&revision.collection()).unwrap();
+        let card = store.find_cards("first version").unwrap()[0];
+        let note_id = store.card(card).unwrap().unwrap().note_id;
+        let mut note = store.note(note_id).unwrap().unwrap();
+        note.fields[0] = String::from("second version");
+        store.update_note(&note, 1).unwrap();
+    }
+    revision.run(&["export", package_arg, "--force"]);
+    let pending = destination.run(&["shared"]);
+    assert!(pending.contains("newer file waiting"), "{pending}");
+
+    // Any command that can change the collection applies the newer copy first.
+    destination.run(&["rollover", "--set", "5"]);
+
+    let (fields, after) = {
+        let store = Collection::open(&destination.collection()).unwrap();
+        let card = store.card(card_id.parse().unwrap()).unwrap().unwrap();
+        let note = store.note(card.note_id).unwrap().unwrap();
+        (note.fields, card)
+    };
+    assert_eq!(fields[0], "second version");
+    assert_eq!(after.reps, studied.reps);
+    assert_eq!(after.interval, studied.interval);
+    assert_eq!(after.due, studied.due);
+    assert!(
+        destination.run(&["shared"]).contains("up to date"),
+        "{}",
+        destination.run(&["shared"])
+    );
+}
+
+#[test]
+fn shared_reports_an_update_and_forgets_the_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Isolated::new(&dir, "forget-source");
+    let destination = Isolated::new(&dir, "forget-destination");
+    let package = dir.path().join("forget.apkg");
+    let package_arg = package.to_str().unwrap();
+
+    run_at(&source, 1_700_000_000, &["check"]);
+    run_at(
+        &source,
+        1_700_000_000,
+        &[
+            "add-note",
+            "--model",
+            "1",
+            "--deck",
+            "1",
+            "--field",
+            "first version",
+            "--field",
+            "back",
+        ],
+    );
+    run_at(&source, 1_700_000_000, &["export", package_arg]);
+    destination.run(&["import", package_arg]);
+    assert!(
+        destination
+            .run(&["shared", "--update"])
+            .contains("no linked package changed")
+    );
+
+    destination.run(&["shared", "--forget"]);
+    assert!(destination.run(&["shared"]).contains("no linked packages"));
+}

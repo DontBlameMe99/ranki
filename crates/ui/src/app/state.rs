@@ -70,6 +70,8 @@ pub struct Launch {
     pub save_settings: SettingsSaver,
     pub sync_at_startup: bool,
     pub startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
+    /// What linked packages did before the window opened, or `None`.
+    pub shared_update: Option<String>,
 }
 /// Root state. One store handle, one cached collection view, and one state
 /// owner per screen.
@@ -84,6 +86,9 @@ pub struct State {
     pub scheduler: FsrsScheduler,
     pub sync_at_startup: bool,
     pub startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
+    /// What linked packages did before the window opened, held until the toast
+    /// stack exists.
+    pub shared_update: Option<String>,
     /// Set once the first frame has run, so startup work begins after it.
     pub started: bool,
     /// Whether the desktop is in dark mode, refreshed by every frame.
@@ -174,6 +179,7 @@ impl State {
         // The deck screen draws its counts on the first frame, so they are
         // filled here instead of by the scroll container's layout callback.
         decks::refresh(&mut state);
+        state.greet_shared_update();
         state
     }
 
@@ -187,7 +193,15 @@ impl State {
         state.options.ui_state = persist::capture(&state);
         state.last_saved = state.options.clone();
         state.startup_load = StartupLoad::deferred();
+        state.greet_shared_update();
         state
+    }
+
+    /// Shows what linked packages did before the window opened.
+    fn greet_shared_update(&mut self) {
+        if let Some(text) = self.shared_update.take() {
+            self.toast(ToastKind::Success, text);
+        }
     }
 
     /// The field values both launches share.
@@ -198,6 +212,7 @@ impl State {
             save_settings,
             sync_at_startup,
             startup_sync_result,
+            shared_update,
         } = launch;
         let scheduler = ranki_core::from_settings(&options);
         let saved = options.ui_state.clone();
@@ -209,6 +224,7 @@ impl State {
             scheduler,
             sync_at_startup,
             startup_sync_result,
+            shared_update,
             started: false,
             system_dark: Cell::new(true),
             system_reduced_motion: Cell::new(false),

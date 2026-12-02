@@ -17,6 +17,7 @@ use crate::cli::Cli;
 use crate::cli::Command;
 use crate::commands::package::ImportSnapshot;
 use crate::commands::package::has_colpkg_extension;
+use crate::commands::shared::update_once;
 use crate::config;
 use crate::dispatch::dispatch_command;
 use crate::optimize;
@@ -90,10 +91,26 @@ pub struct SyncRun {
     #[cfg(feature = "desktop")]
     pub defer_startup_sync: bool,
     pub restore_command: bool,
+    /// What the linked packages did, as the window's first toast says it.
+    #[cfg(feature = "desktop")]
+    pub shared_update: Option<String>,
     pub import_snapshot: Option<ImportSnapshot>,
     pub json: bool,
     /// The window uploads the session from its own process after it closes.
     after_quit: bool,
+}
+
+/// Applies newer copies of linked packages for commands that can change the
+/// collection, and returns the line the window shows when it opens.
+fn linked_update(
+    command: &Command,
+    settings: &config::Settings,
+) -> Option<String> {
+    if automatic_sync_allowed(command) {
+        update_once(settings)
+    } else {
+        None
+    }
 }
 
 #[expect(
@@ -180,6 +197,12 @@ fn setup_sync_run(
     } else {
         (None, PackageKind::Unknown)
     };
+    // Newer copies of linked packages merge before the startup sync, so one
+    // sync carries them to every other machine.
+    #[cfg(feature = "desktop")]
+    let shared_update = linked_update(&command, &settings);
+    #[cfg(not(feature = "desktop"))]
+    linked_update(&command, &settings);
     let manual_sync = matches!(&command, Command::Sync { .. });
     let (auth, auto_sync_enabled) =
         sync::startup_credentials(&settings, manual_sync);
@@ -226,6 +249,8 @@ fn setup_sync_run(
             #[cfg(feature = "desktop")]
             defer_startup_sync,
             restore_command,
+            #[cfg(feature = "desktop")]
+            shared_update,
             import_snapshot,
             json,
             after_quit,
@@ -276,6 +301,7 @@ pub const fn automatic_sync_allowed(command: &Command) -> bool {
         Command::SyncAfterQuit
             | Command::Mcp
             | Command::Check
+            | Command::Shared { .. }
             | Command::Sync { status: true, .. }
             | Command::Decks
             | Command::Due { .. }

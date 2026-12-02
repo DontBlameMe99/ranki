@@ -23,6 +23,7 @@ pub fn open_gui(
     config: &config::Config,
     sync_at_startup: bool,
     startup_sync_result: &Arc<Mutex<Option<SyncOutcome>>>,
+    shared_update: Option<&str>,
 ) -> CliResult<Option<config::Settings>> {
     let collection = open_or_create(&settings.paths.collection)?;
     drop(collection);
@@ -72,6 +73,7 @@ pub fn open_gui(
         save_settings,
         sync_at_startup,
         Arc::clone(startup_sync_result),
+        shared_update.map(str::to_owned),
         scheduler_update,
     );
     let latest_guard = latest.lock().map_err(|_| {
