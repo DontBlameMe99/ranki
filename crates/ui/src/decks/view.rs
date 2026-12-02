@@ -343,6 +343,10 @@ fn name_cell(
             .grow(1.0)
             .child(label.clone().min_w(0.0))
             .child(meta())
+    } else if depth == 0 {
+        // A grown line takes no height in the name column, which would leave
+        // the column measured by the meta line alone and centered on it.
+        row().items_center().min_w(0.0).child(label)
     } else {
         row().items_center().min_w(0.0).grow(1.0).child(label)
     };
@@ -639,6 +643,61 @@ mod tests {
             .expect("actions");
         assert!(meta.truncate);
         assert!(meta.rect[0] + meta.rect[2] <= actions.rect[0]);
+    }
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "Rune view functions take the state by reference"
+    )]
+    fn root_row_view(_: &(), _cx: &mut Cx<()>) -> El {
+        let style = theme::Style::new(theme::mocha(), theme::Theme::Dark);
+        let deck = DeckRow {
+            id: None,
+            path: "rbbk".to_owned(),
+            name: "rbbk".to_owned(),
+            depth: 0,
+            stats: DeckStats {
+                new_cards: 0,
+                learning_cards: 0,
+                review_cards: 1,
+                total_cards: 166,
+            },
+            has_children: true,
+            expanded: true,
+            meta: "7 subdecks, 166 cards".to_owned(),
+        };
+        row().w(600.0).h(68.0).items_center().child(name_cell(
+            style,
+            &deck,
+            Columns::for_width(false),
+            None,
+        ))
+    }
+
+    #[test]
+    fn parent_name_and_card_count_center_in_the_row() {
+        let mut rt =
+            Runtime::new((), root_row_view, (600.0, 68.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let texts = rt.elements();
+        let name = texts
+            .iter()
+            .find(|element| element.text.as_deref() == Some("rbbk"))
+            .expect("name text")
+            .rect;
+        let meta = texts
+            .iter()
+            .find(|element| {
+                element.text.as_deref() == Some("7 subdecks, 166 cards")
+            })
+            .expect("meta text")
+            .rect;
+        let above = name[1];
+        let below = 68.0 - (meta[1] + meta[3]);
+        assert!(
+            (above - below).abs() < 0.5,
+            "name starts {above}pt down and its card count ends {below}pt up"
+        );
     }
 
     #[test]
