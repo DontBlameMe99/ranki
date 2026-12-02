@@ -123,7 +123,6 @@ impl State {
         let parent_width = state.width;
         let card_width = theme::stage_width(parent_width);
         let text_width = (card_width - 2.0 * theme::STAGE_PADDING).max(0.0);
-        let compact = compact_review(parent_width);
         let viewport_height = cx
             .layout("root")
             .and_then(|rect| rect.get(3).copied())
@@ -147,8 +146,7 @@ impl State {
             && review.load_error.is_some()
         {
             summary::load_failure_view(
-                style,
-                card_width,
+                state,
                 review.load_error.as_deref().unwrap_or(""),
             )
         } else if session_complete(state) {
@@ -320,9 +318,9 @@ impl State {
                 .gap(theme::SPACE_SECTION)
                 .child(panel)
                 .child(if review.phase == Phase::Question {
-                    controls::reveal_button(style, spring, card_width)
+                    controls::reveal_button(state, card_width)
                 } else {
-                    controls::rating_row(state, style, card_width, compact)
+                    controls::rating_row(state, style, card_width)
                 })
         };
 

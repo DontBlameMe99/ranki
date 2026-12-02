@@ -16,11 +16,9 @@ use super::COMPACT_RATING_CELL_HEIGHT;
 /// including Undo's Ctrl Z keycap once a grade can be undone.
 const FULL_FOOTER_WIDTH: f32 = 600.0;
 
-pub(super) fn reveal_button(
-    style: Style,
-    spring: rune::Spring,
-    card_width: f32,
-) -> El {
+pub(super) fn reveal_button(state: &AppState, card_width: f32) -> El {
+    let style = Style::new(state.colors(), state.theme());
+    let spring = theme::spring(state.animations());
     components::pressable(
         components::tone_shades(components::ButtonTone::Primary, style),
         row()
@@ -41,28 +39,27 @@ pub(super) fn reveal_button(
                     .font(theme::text_style(17.0, 600.0))
                     .color(style.ink()),
             )
-            .child(components::button_keycap(
-                style.colors,
-                components::ButtonTone::Primary,
-                "Space",
-            ))
-            .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-                dispatch(state, UiAction::Reveal, tx);
+            .children((!theme::is_mobile_width(state.width)).then(|| {
+                components::button_keycap(
+                    style.colors,
+                    components::ButtonTone::Primary,
+                    "Space",
+                )
+            }))
+            .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
+                dispatch(app, UiAction::Reveal, tx);
             }),
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the rating row is one layout sequence"
-)]
 pub(super) fn rating_row(
     state: &AppState,
     style: Style,
     card_width: f32,
-    compact: bool,
 ) -> El {
     let colors = style.colors;
+    let compact = super::compact_review(state.width);
+    let hints = !theme::is_mobile_width(state.width);
     let cell_height = if compact {
         COMPACT_RATING_CELL_HEIGHT
     } else {
@@ -119,7 +116,7 @@ pub(super) fn rating_row(
                                 .font(theme::text_style(16.0, 600.0))
                                 .color(label),
                         )
-                        .children((!compact).then(|| {
+                        .children(hints.then(|| {
                             components::keycap_tinted(
                                 hue,
                                 display_answer_key(
@@ -208,6 +205,7 @@ pub(super) fn footer(state: &AppState) -> El {
     let style = Style::new(state.colors(), state.theme());
     let spring = theme::spring(state.animations());
     let full = state.width >= FULL_FOOTER_WIDTH;
+    let keys = full && !theme::is_mobile_width(state.width);
     let (edit, add) = if full {
         ("Edit card", "Add card")
     } else {
@@ -225,7 +223,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 spring,
                 "Undo",
                 "Undo",
-                full.then_some("Ctrl Z"),
+                keys.then_some("Ctrl Z"),
                 Some(&icons::UNDO),
                 state.review.last_grade.is_some(),
                 |app: &mut AppState, tx: &mut Tx| {
@@ -237,7 +235,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 spring,
                 "Shortcuts",
                 "Shortcuts",
-                full.then_some("?"),
+                keys.then_some("?"),
                 None,
                 true,
                 |app: &mut AppState, _tx: &mut Tx| {
@@ -251,7 +249,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 spring,
                 "Edit",
                 edit,
-                full.then_some("E"),
+                keys.then_some("E"),
                 Some(&icons::PENCIL),
                 state.review.current.is_some(),
                 |app: &mut AppState, tx: &mut Tx| {
@@ -263,7 +261,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 spring,
                 "Add",
                 add,
-                full.then_some("A"),
+                keys.then_some("A"),
                 Some(&icons::PLUS),
                 true,
                 |app: &mut AppState, tx: &mut Tx| {

@@ -6,8 +6,7 @@ use rune_kit::{self as kit, ScrollBar, ScrollBarStyle};
 
 use crate::{
     app::{State as AppState, UiAction, View},
-    components, icons,
-    theme::{self, Palette},
+    components, icons, theme,
 };
 
 use super::State;
@@ -228,7 +227,7 @@ impl State {
                     add_shortcuts(s, event, tx)
                 },
             )
-            .child(page.child(footer(style, colors, add.edit.is_some())))
+            .child(page.child(footer(style, add.edit.is_some(), state.width)))
             .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
     }
 
@@ -274,11 +273,9 @@ impl State {
     }
 }
 
-pub(super) fn footer(
-    style: theme::Style,
-    colors: Palette,
-    editing: bool,
-) -> El {
+pub(super) fn footer(style: theme::Style, editing: bool, width: f32) -> El {
+    let colors = style.colors;
+    let hints = !theme::is_mobile_width(width);
     row()
         .key("add-footer")
         .pt(s::FOOTER_PAD_TOP)
@@ -311,6 +308,6 @@ pub(super) fn footer(
                         .font(s::type_title())
                         .color(style.ink()),
                 )
-                .child(accent_keycap(colors, "Ctrl+Enter")),
+                .children(hints.then(|| accent_keycap(colors, "Ctrl+Enter"))),
         ))
 }

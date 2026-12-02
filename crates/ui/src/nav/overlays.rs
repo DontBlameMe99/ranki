@@ -76,12 +76,13 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
     let colors = state.colors();
     let kit = state.kit();
     let style = theme::Style::new(colors, state.theme());
+    let hints = !theme::is_mobile_width(state.width);
     let cancel = components::dialog_button(
         style,
         ButtonTone::Neutral,
         "confirm-cancel",
         "Cancel",
-        Some("Esc"),
+        hints.then_some("Esc"),
     )
     .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
         dispatch(state, UiAction::CancelDialog, tx);
@@ -91,7 +92,7 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
         tone,
         "confirm-primary",
         accept,
-        Some("Enter"),
+        hints.then_some("Enter"),
     )
     .autofocus()
     .on_press_tx(|state: &mut AppState, tx: &mut Tx| {

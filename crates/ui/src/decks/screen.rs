@@ -219,7 +219,9 @@ impl State {
                         s.decks_ui.invalidate()
                     }),
             )
-            .child(components::keycap(colors, false, "/"));
+            .children(
+                (!mobile).then(|| components::keycap(colors, false, "/")),
+            );
         let search = if mobile {
             search.w_full().max_w(content)
         } else if compact {
