@@ -782,6 +782,39 @@ fn browse_cards_read_the_sort_field_of_numeric_questions() {
 }
 
 #[test]
+fn browse_plain_text_matches_tags_decks_and_note_types() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let deck = store.create_deck("Languages::French").expect("deck");
+    let mut new_note = note(&["bonjour", "hello"], &["greeting"]);
+    new_note.deck_id = deck.id;
+    let ids = store.add_note(&new_note).expect("add");
+
+    let browse = |query: &str| -> Vec<i64> {
+        store
+            .browse_cards(query)
+            .expect("browse")
+            .into_iter()
+            .map(|card| card.card_id)
+            .collect()
+    };
+    assert_eq!(browse("bonjour"), ids, "note fields still match");
+    assert_eq!(browse("greeting"), ids, "a tag matches");
+    assert_eq!(browse("french"), ids, "a deck name matches");
+    assert_eq!(browse("basic"), ids, "a note type matches");
+    assert_eq!(browse("zzq"), [] as [i64; 0]);
+    assert!(
+        store.find_cards("greeting").expect("find").is_empty(),
+        "the Anki search keeps matching note fields only"
+    );
+    assert_eq!(
+        store.find_cards_page("greeting", 10, 0).expect("page"),
+        [] as [i64; 0],
+        "the CLI and MCP search keep matching note fields only"
+    );
+}
+
+#[test]
 fn find_cards_matches_text_wildcards_and_state() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");

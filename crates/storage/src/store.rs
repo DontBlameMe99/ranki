@@ -67,6 +67,7 @@ use crate::scheduling::read_deck_steps;
 use crate::scheduling::set_next_position;
 use crate::scheduling::timing_config;
 use crate::schema;
+use crate::search::PlainMatch;
 use crate::tags;
 use ranki_model::AddNoteOptions;
 use ranki_model::AnkiConfig;
@@ -465,7 +466,8 @@ impl Store for Collection {
         &self,
         query: &str,
     ) -> Result<Vec<ranki_model::BrowseCard>, StoreError> {
-        let search = self.search_query_timed(query)?;
+        let search =
+            self.search_query_timed_with(query, PlainMatch::Everywhere)?;
         let sql = format!(
             "SELECT c.id, c.did, n.sfld FROM cards c JOIN notes n ON n.id = c.nid \
              WHERE {} ORDER BY c.id",
