@@ -184,7 +184,6 @@ pub(super) fn import_deck(state: &mut AppState, tx: &mut Tx) {
         );
         return;
     }
-    let seq = state.set_toast(ToastKind::Success, "Importing package...");
     let options = FileDialogOptions {
         title: String::from("Import deck"),
         ..FileDialogOptions::default()
@@ -193,12 +192,7 @@ pub(super) fn import_deck(state: &mut AppState, tx: &mut Tx) {
     tx.pick_file(options, move |state: &mut AppState, result, _tx| {
         let handle = match result {
             Ok(Some(handle)) => handle,
-            Ok(None) => {
-                if state.toast_seq == seq {
-                    state.clear_toast_if(None);
-                }
-                return;
-            }
+            Ok(None) => return,
             Err(error) => {
                 state.toast(
                     ToastKind::Error,
@@ -215,9 +209,6 @@ pub(super) fn import_deck(state: &mut AppState, tx: &mut Tx) {
             return;
         };
         if is_csv(&path) {
-            if state.toast_seq == seq {
-                state.clear_toast_if(Some(seq));
-            }
             csv_import::open(state, &path);
             return;
         }

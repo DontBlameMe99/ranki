@@ -256,6 +256,31 @@ fn creating_renaming_and_removing_a_deck_through_dialogs() -> Result<(), String>
 }
 
 #[test]
+fn importing_a_deck_announces_nothing_until_a_package_is_picked()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    click_key(&mut f.rt, "decks-import")?;
+    assert!(f.rt.file_dialog().is_some(), "the press opens the picker");
+    assert!(
+        f.rt.state.toasts.is_empty(),
+        "no toast while the picker is open: {:?}",
+        f.rt.state
+            .toasts
+            .iter()
+            .map(|toast| &toast.text)
+            .collect::<Vec<_>>()
+    );
+    f.rt.resolve_file_dialog_handle(None)
+        .map_err(|error| error.to_string())?;
+    f.rt.frame(0.05);
+    assert!(
+        f.rt.state.toasts.is_empty(),
+        "cancelling the picker stays quiet"
+    );
+    Ok(())
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "one test walks the header and summary in layout order"
