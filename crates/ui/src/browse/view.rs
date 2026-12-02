@@ -56,9 +56,10 @@ fn content_width(state: &AppState, pad_x: f32) -> f32 {
 impl super::State {
     #[expect(
         clippy::too_many_lines,
-        reason = "the shell builds header, table, preview, and responsive body"
+        clippy::needless_pass_by_ref_mut,
+        reason = "the shell builds header, table, preview, and responsive body, and the module contract passes the view context"
     )]
-    pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
+    pub fn view(&self, state: &AppState, cx: &mut Cx<AppState>) -> El {
         let colors = state.colors();
         let appearance = state.theme();
         let kit = state.kit();
@@ -75,14 +76,17 @@ impl super::State {
             35.0 + HEADER_GAP + SEARCH_HEIGHT
         };
         let table_columns = columns(wide);
+        // The keyboard's band, not the window: the table and the preview sit
+        // above it.
+        let height = (state.height - cx.keyboard_inset()).max(0.0);
         let available_height = if wide {
-            state.height
+            height
                 - PAGE_PAD_TOP_DESKTOP
                 - PAGE_PAD_BOTTOM_DESKTOP
                 - header_height
                 - PAGE_GAP
         } else {
-            state.height
+            height
                 - PAGE_PAD_TOP_MOBILE
                 - PAGE_PAD_BOTTOM_MOBILE
                 - theme::MOBILE_NAV_HEIGHT
