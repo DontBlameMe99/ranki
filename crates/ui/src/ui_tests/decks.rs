@@ -349,7 +349,7 @@ fn decks_header_and_summary_match_the_redesign() -> Result<(), String> {
         "Study label",
     );
 
-    assert_type(&text_element(&f.rt, "De today"), 15.0, 400.0, "due label");
+    assert_type(&text_element(&f.rt, "Due today"), 15.0, 400.0, "due label");
     let totals = f.rt.state.decks_ui.totals;
     let due = totals.new_cards + totals.learning_cards + totals.review_cards;
     let due_text = due.to_string();

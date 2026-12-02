@@ -295,7 +295,7 @@ impl State {
                 .font(theme::text_style(big_size, 700.0).lh(big_size))
                 .color(colors.mauve),
         );
-        let due_label = text("De today")
+        let due_label = text("Due today")
             .font(theme::text_style(15.0, 400.0))
             .color(colors.subtext);
         let due_label = if compact {
