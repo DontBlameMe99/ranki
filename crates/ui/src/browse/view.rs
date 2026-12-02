@@ -29,12 +29,12 @@ use super::{
     data::{BrowseEntry, load_visible_rows},
     metrics::{
         FIELD_BORDER, FIELD_PAD_X, GRID_GAP, HEADER_GAP,
-        MOBILE_PREVIEW_MIN_HEIGHT, PAGE_GAP, PAGE_MAX_WIDTH,
-        PAGE_PAD_BOTTOM_DESKTOP, PAGE_PAD_BOTTOM_MOBILE, PAGE_PAD_TOP_DESKTOP,
-        PAGE_PAD_TOP_MOBILE, PAGE_PAD_X_DESKTOP, PAGE_PAD_X_MOBILE,
-        PREVIEW_WIDTH, ROW_MIN_HEIGHT, SEARCH_HEIGHT, SEARCH_ICON_X,
-        SEARCH_RADIUS, SEARCH_TEXT_X, SEARCH_WIDTH, TABLE_MIN_HEIGHT,
-        TITLE_SIZE, TITLE_TRACKING, columns, is_wide,
+        MOBILE_PREVIEW_MAX_RATIO, MOBILE_PREVIEW_MIN_HEIGHT, PAGE_GAP,
+        PAGE_MAX_WIDTH, PAGE_PAD_BOTTOM_DESKTOP, PAGE_PAD_BOTTOM_MOBILE,
+        PAGE_PAD_TOP_DESKTOP, PAGE_PAD_TOP_MOBILE, PAGE_PAD_X_DESKTOP,
+        PAGE_PAD_X_MOBILE, PREVIEW_WIDTH, ROW_MIN_HEIGHT, SEARCH_HEIGHT,
+        SEARCH_ICON_X, SEARCH_RADIUS, SEARCH_TEXT_X, SEARCH_WIDTH,
+        TABLE_MIN_HEIGHT, TITLE_SIZE, TITLE_TRACKING, columns, is_wide,
     },
     query::schedule_refresh,
     table::{card_row, empty_state, group_row, header_row},
@@ -79,7 +79,14 @@ impl super::State {
         // The keyboard's band, not the window: the table and the preview sit
         // above it.
         let height = (state.height - cx.keyboard_inset()).max(0.0);
-        let available_height = if wide {
+        // Height the table and the preview share. Only phone widths carry the
+        // bottom bar, so other windows keep that height.
+        let nav_height = if mobile {
+            theme::MOBILE_NAV_HEIGHT
+        } else {
+            0.0
+        };
+        let body_height = if wide {
             height
                 - PAGE_PAD_TOP_DESKTOP
                 - PAGE_PAD_BOTTOM_DESKTOP
@@ -89,15 +96,21 @@ impl super::State {
             height
                 - PAGE_PAD_TOP_MOBILE
                 - PAGE_PAD_BOTTOM_MOBILE
-                - theme::MOBILE_NAV_HEIGHT
+                - nav_height
                 - header_height
                 - PAGE_GAP
-                - GRID_GAP
-                - TABLE_MIN_HEIGHT
         };
-        let page_scroll = !wide
-            && available_height + PAGE_PAD_BOTTOM_MOBILE
-                < MOBILE_PREVIEW_MIN_HEIGHT;
+        // The preview takes at most a share of a narrow window, so the table
+        // under it keeps most of the height and the list stays the focus.
+        let preview_max = if wide {
+            body_height
+        } else {
+            (height * MOBILE_PREVIEW_MAX_RATIO).max(MOBILE_PREVIEW_MIN_HEIGHT)
+        };
+        // A window too short to leave the table its minimum under that preview
+        // scrolls as one page instead of squeezing both panels.
+        let table_room = body_height - GRID_GAP - preview_max;
+        let page_scroll = !wide && table_room < TABLE_MIN_HEIGHT;
         let title = Self::title(colors);
         let search = self.search_field(state, appearance, content_width);
         let header = if header_inline {
@@ -131,7 +144,13 @@ impl super::State {
             - 2.0 * FIELD_PAD_X
             - 2.0 * FIELD_BORDER)
             .max(0.0);
-        let detail = self.detail(state, wide, available_height, field_width);
+        let detail = self.detail(state, wide, preview_max, field_width);
+        // The stacked body fills the window and scrolls only when it cannot.
+        let mut stack =
+            col().w_full().grow(1.0).min_h(0.0).min_w(0.0).gap(GRID_GAP);
+        if page_scroll {
+            stack = stack.scroll(ScrollSpec::default());
+        }
         let body = if wide {
             row()
                 .w_full()
@@ -140,18 +159,10 @@ impl super::State {
                 .min_w(0.0)
                 .gap(GRID_GAP)
                 .items_start()
-                .child(table)
+                .child(table.h_full())
                 .child(detail)
         } else {
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .min_w(0.0)
-                .scroll(ScrollSpec::default())
-                .gap(GRID_GAP)
-                .child(table)
-                .child(detail)
+            stack.child(table).child(detail)
         };
         let page = col()
             .w_full()
@@ -262,7 +273,7 @@ impl super::State {
             .border(1.0, colors.surface0)
             .clip_rounded(theme::PANEL_RADIUS);
         if !page_scroll {
-            table = table.grow(1.0).h_full().scroll(ScrollSpec::default());
+            table = table.grow(1.0).scroll(ScrollSpec::default());
         }
         if !self.hits.is_empty() {
             table = table.child(header_row(columns, colors, !page_scroll));

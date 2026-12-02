@@ -8,8 +8,8 @@ use crate::{app::State as AppState, card_view, theme};
 use super::data::plain_text;
 use super::metrics::{
     FIELD_BORDER, FIELD_PAD_X, FIELD_PAD_Y, MOBILE_PREVIEW_MIN_HEIGHT,
-    PAGE_PAD_BOTTOM_MOBILE, PANEL_RADIUS, PREVIEW_GAP, PREVIEW_KV_GAP,
-    PREVIEW_STICKY_TOP, PREVIEW_WIDTH,
+    PANEL_RADIUS, PREVIEW_GAP, PREVIEW_KV_GAP, PREVIEW_STICKY_TOP,
+    PREVIEW_WIDTH,
 };
 
 /// The text style every key-value in the preview uses.
@@ -28,11 +28,10 @@ impl super::State {
         &self,
         state: &AppState,
         wide: bool,
-        available_height: f32,
+        max_height: f32,
         field_width: f32,
     ) -> El {
         let colors = state.colors();
-        let min_height = if wide { 0.0 } else { MOBILE_PREVIEW_MIN_HEIGHT };
         let kit = state.kit();
         let detail_key = self
             .selected
@@ -45,19 +44,12 @@ impl super::State {
             .radius(PANEL_RADIUS)
             .fill(colors.base)
             .border(1.0, colors.surface0);
-        let page_scroll = !wide
-            && available_height + PAGE_PAD_BOTTOM_MOBILE
-                < MOBILE_PREVIEW_MIN_HEIGHT;
-        if !page_scroll {
-            detail = detail
-                .max_h(available_height.max(min_height))
-                .scroll(ScrollSpec::default());
-        }
         if wide {
             detail = detail.sticky_top(PREVIEW_STICKY_TOP);
         } else {
             detail = detail.w_full().min_h(MOBILE_PREVIEW_MIN_HEIGHT);
         }
+        detail = detail.max_h(max_height).scroll(ScrollSpec::default());
         // The inset sits on the content, not the viewport: a scroll viewport
         // sizes its scrollable height to its last child, so its own bottom
         // padding would never show at the end of the scroll.

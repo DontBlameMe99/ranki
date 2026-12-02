@@ -1298,14 +1298,56 @@ fn browse_header_stacks_and_table_fills_mobile_width() -> Result<(), String> {
         .ok_or("no selected card")?;
     let preview = by_key(&rt, &format!("browse-detail-{selected}"));
     assert!(
-        preview.rect[3] > 220.0,
-        "stacked preview sizes to its content: {}",
+        preview.rect[3] <= 0.3 * 844.0 + EPS,
+        "the preview takes more than 30% of the phone height: {}",
         preview.rect[3]
     );
     assert!(
-        preview.rect[3] <= 716.0 + EPS,
-        "stacked preview stays within the viewport: {}",
+        preview.rect[1] + preview.rect[3] <= 844.0 + EPS,
+        "the preview runs past the bottom of the phone: {}",
+        preview.rect[1] + preview.rect[3]
+    );
+    assert!(
+        table.rect[3] > preview.rect[3],
+        "the table gets less height than the preview: table {}, preview {}",
+        table.rect[3],
         preview.rect[3]
+    );
+    assert!(
+        rt.find("browse-table-scroll-area").is_some(),
+        "the phone table does not scroll on its own"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_small_window_keeps_the_table_scrollable() -> Result<(), String> {
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (900.0, 500.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+
+    let table = by_key(&rt, "browse-table");
+    assert!(
+        rt.find("browse-table-scroll-area").is_some(),
+        "the table scrolls with the page instead of inside itself"
+    );
+    assert!(
+        table.rect[3] >= 140.0 - EPS,
+        "the table drops under its minimum: {}",
+        table.rect[3]
+    );
+    let selected = rt
+        .state
+        .browse
+        .selected
+        .primary()
+        .ok_or("no selected card")?;
+    let preview = by_key(&rt, &format!("browse-detail-{selected}"));
+    assert!(
+        preview.rect[1] + preview.rect[3] <= 500.0 + EPS,
+        "the preview runs past the window: {}",
+        preview.rect[1] + preview.rect[3]
     );
     Ok(())
 }
