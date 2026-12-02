@@ -8,6 +8,23 @@ and drives the Rust side over JNI. There is no `GameActivity`, no `winit` event
 loop and no custom entry point beyond `rune::android_main!` in
 `crates/bin/src/android.rs`.
 
+## Launch screen
+
+Android splashes and then draws the window while Rune is still making its GPU
+device. The theme paints the app's own base color instead of the platform
+black: `res/values/colors.xml` holds the light base color, `values-night` the
+dark one, and `values-v31/themes.xml` uses it for the system splash too.
+`res/drawable/launch_background.xml` is the window background, the app icon
+centered on that color. A `SurfaceView` shows an empty, black surface from
+`surfaceCreated` until a frame reaches it, and the window clears its own
+background where the surface sits, so `RuneActivity` covers it with a dialog
+window of the same color and icon and closes that window from
+`RuneView.onFirstFrame`. The colors mirror `theme::latte` and `theme::mocha` in
+`crates/ui/src/theme.rs`, so changing a base color means changing it in both
+places. They follow the system dark mode, not the app's Theme setting: a phone
+set to dark with Ranki forced to Light shows the dark cover until the first
+frame.
+
 The build has two steps:
 
 1. `cargo-ndk` compiles `-p ranki --no-default-features --lib` for

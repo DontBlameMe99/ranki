@@ -1,18 +1,25 @@
 package dev.rune
 
 import android.app.Activity
+import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import dev.ranki.android.R
 
 /**
  * Default [Activity] hosting a full-screen edge-to-edge [RuneView].
@@ -33,6 +40,7 @@ open class RuneActivity : Activity() {
     private var lastDark: Boolean = false
     private var backCallback: Any? = null
     private var pendingPickRequestId: Long? = null
+    private var launchOverlay: Dialog? = null
 
     /** Override to supply the Rust cdylib name without manifest meta-data. */
     protected open fun nativeLibraryName(): String {
@@ -61,6 +69,66 @@ open class RuneActivity : Activity() {
         window.navigationBarColor = Color.TRANSPARENT
     }
 
+    /**
+     * Covers the surface until Rune's first frame. The surface is empty and black from
+     * `surfaceCreated` until then, and the window clears its own background where the surface
+     * sits, so the cover has to be a window of its own above the activity.
+     */
+    private fun showLaunchOverlay() {
+        val overlay = Dialog(this)
+        overlay.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val icon = ImageView(this)
+        icon.setImageResource(R.mipmap.ic_launcher)
+        icon.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        val size = resources.getDimensionPixelSize(R.dimen.launch_icon_size)
+        overlay.setContentView(icon, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+        overlay.window?.apply {
+            setBackgroundDrawable(ColorDrawable(getColor(R.color.ranki_launch_background)))
+            statusBarColor = Color.TRANSPARENT
+            navigationBarColor = Color.TRANSPARENT
+            setDimAmount(0f)
+            setWindowAnimations(0)
+            addFlags(
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            )
+            coverWindow()
+        }
+        overlay.show()
+        launchOverlay = overlay
+    }
+
+    /**
+     * Fills the whole window, bars included. The window is inset for the system bars by default,
+     * which leaves the black surface visible above and below the cover during the launch.
+     */
+    private fun Window.coverWindow() {
+        if (Build.VERSION.SDK_INT < 30) {
+            setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setGravity(Gravity.FILL)
+            return
+        }
+        val screen = windowManager.currentWindowMetrics.bounds
+        val params: WindowManager.LayoutParams = attributes
+        params.fitInsetsTypes = 0
+        params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        params.width = screen.width()
+        params.height = screen.height()
+        params.gravity = Gravity.TOP or Gravity.START
+        attributes = params
+    }
+
+    /** Drops the cover the moment Rune has something to show. */
+    private fun closeLaunchOverlay() {
+        launchOverlay?.dismiss()
+        launchOverlay = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -71,6 +139,10 @@ open class RuneActivity : Activity() {
             launchDocumentPicker(requestId, intent)
         }
         setContentView(runeView)
+        showLaunchOverlay()
+        runeView.onFirstFrame = {
+            closeLaunchOverlay()
+        }
         actionBar?.hide()
 
         if (Build.VERSION.SDK_INT >= 33) {
@@ -99,6 +171,7 @@ open class RuneActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        launchOverlay?.window?.coverWindow()
         val dark = isDark(newConfig)
         if (dark != lastDark) {
             lastDark = dark
@@ -170,6 +243,7 @@ open class RuneActivity : Activity() {
             }
             backCallback = null
         }
+        closeLaunchOverlay()
         runeView.onDestroy()
         super.onDestroy()
     }

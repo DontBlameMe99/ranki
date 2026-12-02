@@ -30,6 +30,14 @@ assert_not_contains() {
 assert_contains "$REPO_ROOT/android/app/src/main/AndroidManifest.xml" \
   "dev.rune.RuneActivity"
 assert_contains "$REPO_ROOT/android/app/src/main/AndroidManifest.xml" \
+  'android:theme="@style/Theme.Ranki"'
+[[ -f "$REPO_ROOT/android/app/src/main/res/values/themes.xml" ]] \
+  || fail "the launch theme is missing"
+assert_contains "$REPO_ROOT/android/app/src/main/res/values/themes.xml" \
+  "android:windowBackground"
+assert_contains "$REPO_ROOT/android/app/src/main/res/drawable/launch_background.xml" \
+  "ranki_launch_background"
+assert_contains "$REPO_ROOT/android/app/src/main/AndroidManifest.xml" \
   "dev.rune.lib_name"
 assert_contains "$REPO_ROOT/android/app/src/main/AndroidManifest.xml" \
   "dev.rune.RuneClipboardProvider"

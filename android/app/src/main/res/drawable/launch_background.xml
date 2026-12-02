@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The window's background, visible until Rune's first frame fills the surface. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/ranki_launch_background" />
+    <item
+        android:width="@dimen/launch_icon_size"
+        android:height="@dimen/launch_icon_size"
+        android:drawable="@mipmap/ic_launcher"
+        android:gravity="center" />
+</layer-list>

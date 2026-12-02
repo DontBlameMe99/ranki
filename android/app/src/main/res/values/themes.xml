@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        The window is up before Rune has a frame to show. A `SurfaceView` punches its surface
+        through this background once it exists, so `RuneActivity` also covers the surface with a
+        dialog window of the same color until the first frame lands.
+    -->
+    <style name="Theme.Ranki.Base" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="android:colorBackground">@color/ranki_launch_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Theme.Ranki" parent="@style/Theme.Ranki.Base" />
+</resources>

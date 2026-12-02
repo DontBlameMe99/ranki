@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launch icon: the window background and the cover over the surface must match. -->
+    <dimen name="launch_icon_size">160dp</dimen>
+</resources>

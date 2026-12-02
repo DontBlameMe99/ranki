@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Catppuccin Latte base: the app's background while it starts. -->
+    <color name="ranki_launch_background">#eff1f5</color>
+</resources>
