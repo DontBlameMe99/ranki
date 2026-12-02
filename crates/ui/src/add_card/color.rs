@@ -180,7 +180,18 @@ pub(super) fn color_popup(
         .unwrap_or_default();
     let width = 300.0;
     let x = anchor_x.min(state.width - width).max(0.0);
-    components::popup(colors, "add-color-popup", x, y + h, width)
+    // The bar sits low on a phone, so the picker opens above its button when
+    // the space below cannot hold it.
+    let below = y + h;
+    let top = if below + state.add.color_popup_h <= state.height {
+        below
+    } else {
+        (y - state.add.color_popup_h).max(0.0)
+    };
+    components::popup(colors, "add-color-popup", x, top, width)
+        .on_layout_tx(|s: &mut AppState, rect, _| {
+            s.add.color_popup_h = rect[3];
+        })
         .padding(theme::SPACE_RELATED)
         .gap(theme::SPACE_GROUP)
         .radius(16.0)

@@ -190,6 +190,7 @@ mod tests {
         app::{Launch, State, ToastKind, UiAction, View, dispatch},
         components::{TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY},
         theme::NAV_WIDTH_MIN,
+        ui_tests::field_editor,
     };
     use ranki_model::{NewNote, StockModelKind, Store};
     use std::sync::{Arc, Mutex};
@@ -569,17 +570,8 @@ mod tests {
         let mut rt = phone(state);
         assert!(bottom(&rt, "add-field-0") > band(), "the field starts low");
         // The box opens with its toolbar, so the tap goes to the text under it.
-        let prefix = format!("{}/", element(&rt, "add-field-0").path);
-        let editor = rt
-            .elements()
-            .into_iter()
-            .find(|element| {
-                !element.exiting
-                    && element.path.starts_with(&prefix)
-                    && element.role == "textbox"
-                    && element.focusable
-            })
-            .expect("the field's editor");
+        let editor =
+            field_editor(&rt, "add-field-0").expect("the field's editor");
         let (x, y) =
             (editor.rect[0] + editor.rect[2] * 0.5, editor.rect[1] + 10.0);
         rt.pointer_down(x, y);

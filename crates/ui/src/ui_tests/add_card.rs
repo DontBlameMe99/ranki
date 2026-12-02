@@ -3,8 +3,8 @@
 
 use super::{
     Fixture, Rt, STEP, assert_border, assert_fill, by_key, click_center,
-    click_key, click_label, counting_seed, counting_seed_with, near, no_save,
-    press, runtime_at, seed, text,
+    click_key, click_label, counting_seed, counting_seed_with, field_editor,
+    near, no_save, press, runtime_at, seed, text,
 };
 use crate::{
     SettingsSaver, add_card,
@@ -1318,20 +1318,6 @@ fn toolbar_button_rect(
         .ok_or_else(|| format!("no toolbar button labelled {help} in {field}"))
 }
 
-/// The field's text box, found by key so a bar that wraps cannot be hit.
-fn field_editor(rt: &Rt, field: &str) -> Result<ElementInfo, String> {
-    let prefix = format!("{}/", by_key(rt, field).path);
-    rt.elements()
-        .into_iter()
-        .find(|element| {
-            !element.exiting
-                && element.path.starts_with(&prefix)
-                && element.role == "textbox"
-                && element.focusable
-        })
-        .ok_or_else(|| format!("no editor inside {field}"))
-}
-
 #[test]
 fn the_color_buttons_wrap_the_selection_in_a_style_span() -> Result<(), String>
 {
@@ -1380,13 +1366,28 @@ fn the_color_buttons_wrap_the_selection_in_a_style_span() -> Result<(), String>
     Ok(())
 }
 
-/// A field's color button opens the picker under that button, not another field's.
+/// A field's color button opens the picker under that button and writes the
+/// span into that field.
 #[test]
 fn each_field_color_button_opens_its_own_picker() -> Result<(), String> {
-    for field in ["add-field-0", "add-field-1"] {
+    for (field, label, other) in [
+        ("add-field-0", "Front", "Back"),
+        ("add-field-1", "Back", "Front"),
+    ] {
         let mut f = seed(1, no_save())?;
         f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
         f.rt.frame(STEP);
+        let editor = field_editor(&f.rt, field)?;
+        click_center(&mut f.rt, editor.rect);
+        text(&mut f.rt, "Color me");
+        press(
+            &mut f.rt,
+            Key::Home,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
         let button = toolbar_button_rect(&f.rt, field, "Text color")?;
         click_center(&mut f.rt, button);
         let popup = by_key(&f.rt, "add-color-popup");
@@ -1396,7 +1397,52 @@ fn each_field_color_button_opens_its_own_picker() -> Result<(), String> {
             "{field}'s picker opens at its own button: button {button:?}, popup {:?}",
             popup.rect
         );
+        click_label(&mut f.rt, "Mauve")?;
+
+        let hex = theme::card_colors(f.rt.state.theme())
+            .iter()
+            .find(|swatch| swatch.name == "Mauve")
+            .ok_or("no Mauve swatch")?
+            .hex;
+        assert_eq!(
+            field_text(&f.rt, label).as_deref(),
+            Some(
+                format!("<span style=\"color: {hex}\">Color me</span>")
+                    .as_str()
+            ),
+            "{field}'s picker wraps that field"
+        );
+        assert_eq!(
+            field_text(&f.rt, other).as_deref(),
+            Some(""),
+            "{field}'s picker leaves the other field alone"
+        );
     }
+    Ok(())
+}
+
+/// The picker opens above a bar that sits too low to hold it.
+#[test]
+fn a_low_bar_opens_its_picker_above_itself() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    app::setup(&mut f.rt.state, Arc::new(|| {}));
+    let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
+    rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    rt.frame(STEP);
+    let button = toolbar_button_rect(&rt, "add-field-1", "Text color")?;
+    click_center(&mut rt, button);
+    rt.frame(STEP);
+    let popup = by_key(&rt, "add-color-popup");
+    assert!(
+        popup.rect[1] + popup.rect[3] <= 844.0 + 0.5,
+        "the picker stays inside a phone window: {:?}",
+        popup.rect
+    );
+    assert!(
+        popup.rect[1] + popup.rect[3] <= button[1] + 0.5,
+        "the picker opens above the bar: popup {:?}, button {button:?}",
+        popup.rect
+    );
     Ok(())
 }
 
@@ -1406,7 +1452,8 @@ fn each_field_toolbar_edits_its_own_field() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
     f.rt.frame(STEP);
-    click_key(&mut f.rt, "add-field-1")?;
+    let editor = field_editor(&f.rt, "add-field-1")?;
+    click_center(&mut f.rt, editor.rect);
     text(&mut f.rt, "An answer");
     press(
         &mut f.rt,

@@ -61,6 +61,8 @@ pub struct State {
     color_hex: TextEdit,
     color_picker: Option<(ColorTarget, usize)>,
     color_anchors: Vec<[f32; 4]>,
+    /// Height the color picker laid out to, so it can open above its button.
+    color_popup_h: f32,
     occlusion: Occlusion,
     preview: Option<Preview>,
     edit: Option<(Id, Id)>,
@@ -110,6 +112,7 @@ impl State {
             color_hex: TextEdit::default(),
             color_picker: None,
             color_anchors: Vec::new(),
+            color_popup_h: 0.0,
             occlusion: Occlusion::default(),
             preview: None,
             edit: None,
