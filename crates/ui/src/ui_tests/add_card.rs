@@ -886,6 +886,74 @@ fn tag_suggestions_open_as_wide_as_the_tag_field() -> Result<(), String> {
 }
 
 #[test]
+fn the_add_card_popups_explain_their_rows() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let model =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: f.deck,
+            fields: vec![String::from("Q"), String::from("A")],
+            tags: vec![String::from("spanish")],
+        })
+        .map_err(|error| error.to_string())?;
+    f.rt.state.reload_collection();
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+
+    click_key(&mut f.rt, "add-tags-input")?;
+    text(&mut f.rt, "sp");
+    let suggestion =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting && element.label.as_deref() == Some("spanish")
+            })
+            .ok_or("no spanish suggestion")?;
+    assert_eq!(
+        suggestion.help.as_deref(),
+        Some("Adds the tag spanish to this note."),
+        "the suggestion says what pressing it does"
+    );
+
+    click_key(&mut f.rt, "add-deck-picker")?;
+    let deck_row = by_key(&f.rt, "add-deck-0");
+    assert!(
+        deck_row
+            .help
+            .as_deref()
+            .is_some_and(|tip| tip.starts_with("Adds the card to ")),
+        "the deck row says where the card goes: {:?}",
+        deck_row.help
+    );
+
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "Color me");
+    press(
+        &mut f.rt,
+        Key::Home,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    let button = toolbar_button_rect(&f.rt, "Text color")?;
+    click_center(&mut f.rt, button);
+    let swatch = by_key(&f.rt, "add-color-2");
+    assert_eq!(
+        swatch.help.as_deref(),
+        Some("Mauve (#cba6f7) as the text color on the selection."),
+        "the swatch says which color it paints"
+    );
+    Ok(())
+}
+
+#[test]
 fn tag_box_border_follows_the_tag_input_focus() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));

@@ -18,6 +18,7 @@ use crate::review::progress::{progress_fraction, queue_counts};
 fn queue_counter(
     colors: theme::Palette,
     name: &'static str,
+    help: &'static str,
     value: usize,
     ink: rune::Color,
     hue: rune::Color,
@@ -27,6 +28,7 @@ fn queue_counter(
         .items_center()
         .gap(theme::SPACE_INLINE)
         .pb(theme::SPACE_INLINE)
+        .help(help)
         .border_sides(
             [0.0, 0.0, 2.0, 0.0],
             if active { hue } else { theme::alpha(hue, 0.0) },
@@ -62,6 +64,7 @@ fn queue_counters(state: &AppState) -> El {
         .child(queue_counter(
             colors,
             "New",
+            "Cards you have not answered yet.",
             counts.new_cards,
             theme::queue_text(0, theme_kind),
             theme::queue_color(0, theme_kind),
@@ -70,6 +73,7 @@ fn queue_counters(state: &AppState) -> El {
         .child(queue_counter(
             colors,
             "Learning",
+            "Cards still in their learning steps, back within minutes.",
             counts.learning_cards,
             theme::queue_text(1, theme_kind),
             theme::queue_color(1, theme_kind),
@@ -78,6 +82,7 @@ fn queue_counters(state: &AppState) -> El {
         .child(queue_counter(
             colors,
             "Review",
+            "Cards that graduated, back in days or months.",
             counts.review_cards,
             theme::queue_text(2, theme_kind),
             theme::queue_color(2, theme_kind),

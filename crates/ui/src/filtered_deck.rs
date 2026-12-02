@@ -236,6 +236,7 @@ pub fn dialog(
         .child(field(
             &kit,
             "Name",
+            "What this filtered deck is called in the deck list.",
             &form.name,
             "Filtered deck name",
             |state: &mut AppState| &mut state.filtered_deck.name,
@@ -247,6 +248,7 @@ pub fn dialog(
                 .child(col().grow(1.0).min_w(0.0).child(field(
                     &kit,
                     "Search",
+                    "Search terms that pick the cards, as in tag:exam is:due.",
                     &form.search,
                     "tag:exam is:due",
                     |state: &mut AppState| &mut state.filtered_deck.search,
@@ -254,6 +256,7 @@ pub fn dialog(
                 .child(col().w(96.0).child(field(
                     &kit,
                     "Limit",
+                    "The most cards this search gathers.",
                     &form.limit,
                     "100",
                     |state: &mut AppState| &mut state.filtered_deck.limit,
@@ -266,6 +269,7 @@ pub fn dialog(
                 .child(col().grow(1.0).min_w(0.0).child(field(
                     &kit,
                     "Second search",
+                    "A second set of terms for cards the first search leaves out.",
                     &form.second_search,
                     "Leave empty for one filter",
                     |state: &mut AppState| {
@@ -275,6 +279,7 @@ pub fn dialog(
                 .child(col().w(96.0).child(field(
                     &kit,
                     "Second limit",
+                    "The most cards the second search gathers.",
                     &form.second_limit,
                     "20",
                     |state: &mut AppState| {
@@ -287,6 +292,7 @@ pub fn dialog(
             &kit,
             style,
             "Reschedule cards based on my answers",
+            "Whether your answers change the cards' real intervals. Off leaves their schedule alone.",
             form.reschedule,
             |state: &mut AppState| {
                 state.filtered_deck.reschedule =
@@ -445,11 +451,12 @@ fn parse_count(text: &str) -> Result<u32, String> {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "a labelled text field is its kit, label, edit, hint and accessor"
+    reason = "a labelled text field is its kit, label, help, edit, hint and accessor"
 )]
 fn field<'a, F>(
     kit: &kit::Kit,
     label: &'static str,
+    help: &'static str,
     edit: &TextEdit,
     placeholder: &'static str,
     access: F,
@@ -468,11 +475,12 @@ where
                 .build(kit),
         )
         .build(kit)
+        .help(help)
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "a preview delay field is its kit, label, edit and accessor"
+    reason = "a preview delay field is its kit, label, help, edit and accessor"
 )]
 fn preview_field<'a, F>(
     kit: &kit::Kit,
@@ -483,10 +491,27 @@ fn preview_field<'a, F>(
 where
     F: for<'s> Fn(&'s mut AppState) -> &'s mut TextEdit + 'static,
 {
-    col()
-        .grow(1.0)
-        .min_w(0.0)
-        .child(field(kit, label, edit, "0", access))
+    col().grow(1.0).min_w(0.0).child(field(
+        kit,
+        label,
+        delay_help(label),
+        edit,
+        "0",
+        access,
+    ))
+}
+
+/// What one preview delay does to a card answered at that rating.
+fn delay_help(label: &'static str) -> &'static str {
+    match label {
+        "Again" => {
+            "Seconds until a card you failed comes back. Zero sends it home."
+        }
+        "Hard" => {
+            "Seconds until a card you found hard comes back. Zero sends it home."
+        }
+        _ => "Seconds until a card you knew comes back. Zero sends it home.",
+    }
 }
 
 #[expect(
@@ -531,16 +556,18 @@ fn order_select(
         .label("Ordering")
         .control(select.build(kit, layer))
         .build(kit)
+        .help("The order the gathered cards come back in.")
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "a toggle row is its kit, style, label, state and action"
+    reason = "a toggle row is its kit, style, label, help, state and action"
 )]
 fn toggle_row<F>(
     kit: &kit::Kit,
     style: Style,
     label: &'static str,
+    help: &'static str,
     on: bool,
     toggle: F,
 ) -> El
@@ -554,6 +581,7 @@ where
         .items_center()
         .justify_between()
         .gap(theme::SPACE_BLOCK)
+        .help(help)
         .child(
             col().grow(1.0).min_w(0.0).child(
                 text(label)

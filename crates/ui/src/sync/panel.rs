@@ -108,8 +108,20 @@ fn sync_body(
                 colors,
                 0.0,
             ))
-            .child(input_field("Username", &sync.username, false, kit))
-            .child(input_field("Password", &sync.password, true, kit))
+            .child(input_field(
+                "Username",
+                "Your AnkiWeb email address, which the sync signs in with.",
+                &sync.username,
+                false,
+                kit,
+            ))
+            .child(input_field(
+                "Password",
+                "Your AnkiWeb password. It signs you in and is not saved.",
+                &sync.password,
+                true,
+                kit,
+            ))
             .child(widgets::button(
                 "sync-sign-in",
                 "Sign in",
@@ -169,10 +181,11 @@ fn status_line(message: impl Into<String>, color: Color) -> El {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "a text field is defined by its label, edit buffer, secrecy, and kit"
+    reason = "a text field is defined by its label, help, edit buffer, secrecy, and kit"
 )]
 fn input_field(
     label: &'static str,
+    help: &'static str,
     edit: &TextEdit,
     secure: bool,
     kit: &kit::Kit,
@@ -199,6 +212,7 @@ fn input_field(
         .label(label)
         .control(input.build(kit))
         .build(kit)
+        .help(help)
 }
 
 fn activity_text(

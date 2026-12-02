@@ -51,6 +51,7 @@ pub(super) fn body(
     fields = fields.child(text_field(
         kit,
         "Review cap",
+        "The most reviews a day may hold while the plan paces this deck.",
         &ui.review_cap,
         "200",
         |state: &mut AppState| &mut state.exam.review_cap,
@@ -61,11 +62,12 @@ pub(super) fn body(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "a field is its label, value, placeholder and state accessor"
+    reason = "a field is its label, help, value, placeholder and state accessor"
 )]
 fn text_field(
     kit: &kit::Kit,
     label: &'static str,
+    help: &'static str,
     edit: &TextEdit,
     placeholder: &'static str,
     access: fn(&mut AppState) -> &mut TextEdit,
@@ -84,6 +86,7 @@ fn text_field(
                 .build(kit),
         )
         .build(kit)
+        .help(help)
 }
 
 fn buffer_field(kit: &kit::Kit, ui: &State) -> El {
@@ -104,6 +107,9 @@ fn buffer_field(kit: &kit::Kit, ui: &State) -> El {
                 .build(kit),
         )
         .build(kit)
+        .help(
+            "Days before the exam that stop new cards and keep reviews, so what you learned settles.",
+        )
 }
 
 fn preview_block(

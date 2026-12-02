@@ -1125,3 +1125,102 @@ fn row_keys(rt: &Rt) -> Vec<String> {
         .filter_map(|element| element.key)
         .collect()
 }
+
+/// The tooltip a field with this label carries.
+fn field_help(rt: &Rt, label: &str) -> Result<String, String> {
+    rt.elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.role == "group"
+                && element.label.as_deref() == Some(label)
+        })
+        .and_then(|element| element.help)
+        .ok_or_else(|| format!("the {label:?} field has no tooltip"))
+}
+
+#[test]
+fn the_deck_options_dialog_explains_its_numbers() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    click_key(&mut f.rt, &format!("decks-menu-{}-trigger", f.deck))?;
+    click_label(&mut f.rt, "Options")?;
+    f.rt.frame(STEP);
+    assert_eq!(
+        f.rt.state.deck_options.deck,
+        Some(f.deck),
+        "the options dialog did not open"
+    );
+
+    for (label, wanted) in [
+        (
+            "New cards/day",
+            "Cards this deck introduces each day. A new card turns into a review card once you learn it.",
+        ),
+        (
+            "Reviews/day",
+            "The most review cards this deck shows in a day. The rest wait for tomorrow.",
+        ),
+        (
+            "Learning steps",
+            "Waits for a new card, as in 1m 10m: a minute, then ten. The last step graduates the card.",
+        ),
+        (
+            "Relearning steps",
+            "Waits for a card you forgot after it graduated. 10m brings it back ten minutes later.",
+        ),
+        (
+            "Desired retention",
+            "The share of due cards you want to remember, as in 0.9 for nine in ten. Higher means shorter intervals and more reviews.",
+        ),
+    ] {
+        assert_eq!(
+            field_help(&f.rt, label)?,
+            wanted,
+            "the {label:?} field explains itself"
+        );
+    }
+
+    let retention =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element.role == "group"
+                    && element.label.as_deref() == Some("Desired retention")
+            })
+            .ok_or("no desired retention field")?;
+    f.rt.pointer_move(
+        retention.rect[0] + retention.rect[2] * 0.5,
+        retention.rect[1] + retention.rect[3] * 0.5,
+    );
+    for _ in 0..24 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    let (tip, _) =
+        f.rt.help_tooltip()
+            .ok_or("the resting field showed no tooltip")?;
+    assert!(
+        tip.contains("0.9 for nine in ten"),
+        "the tooltip says what retention means: {tip:?}"
+    );
+
+    let caption =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element
+                        .text
+                        .as_deref()
+                        .is_some_and(|text| text.starts_with("Next 30 days at"))
+            })
+            .ok_or("no estimate caption")?;
+    assert_eq!(
+        caption.help.as_deref(),
+        Some(
+            "The reviews FSRS expects this deck to hand you over the next 30 days at this retention."
+        ),
+        "the estimate explains what its bars count"
+    );
+    Ok(())
+}

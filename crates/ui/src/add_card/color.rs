@@ -79,6 +79,18 @@ fn set_color_anchor(state: &mut AppState, slot: usize, rect: [f32; 4]) {
     }
 }
 
+/// What one swatch paints the selection with.
+fn swatch_help(name: &str, hex: &str, target: ColorTarget) -> String {
+    let what = match target {
+        ColorTarget::Text => "the text color",
+        ColorTarget::Background => "the background color",
+    };
+    if hex == "inherit" {
+        return format!("Default: clears {what} on the selection.");
+    }
+    format!("{name} ({hex}) as {what} on the selection.")
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "color, field, and value belong together"
@@ -120,6 +132,7 @@ pub(super) fn color_popup(
     let mut grid = row().flex_wrap().gap(theme::SPACE_INLINE);
     for (number, swatch) in theme::card_colors(theme).iter().enumerate() {
         let value = swatch.hex.to_owned();
+        let tip = swatch_help(swatch.name, swatch.hex, target);
         let preview = row()
             .size(30.0, 30.0)
             .radius(8.0)
@@ -133,6 +146,7 @@ pub(super) fn color_popup(
                 .items_center()
                 .role("button")
                 .label(swatch.name)
+                .help(tip)
                 .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
                     apply_color(s, index, target, &value);
                     tx.instant();

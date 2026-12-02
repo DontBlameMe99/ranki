@@ -415,7 +415,8 @@ fn fields(app: &AppState, kit: &kit::Kit) -> El {
                             })
                             .build(kit),
                     )
-                    .build(kit),
+                    .build(kit)
+                    .help("How many days ahead to gather cards from."),
             ),
         )
         .child(
@@ -435,7 +436,8 @@ fn fields(app: &AppState, kit: &kit::Kit) -> El {
                             })
                             .build(kit),
                     )
-                    .build(kit),
+                    .build(kit)
+                    .help("The most cards to pull into the session."),
             ),
         )
 }
