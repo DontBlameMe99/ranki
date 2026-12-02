@@ -101,6 +101,8 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
     let actions = row()
         .gap(theme::SPACE_GROUP)
         .justify_end()
+        .px(theme::SPACE_SECTION)
+        .pb(theme::SPACE_SECTION)
         .child(cancel)
         .child(accept_button);
     Dialog::new("confirm", title)
