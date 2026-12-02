@@ -79,7 +79,9 @@ pub enum SyncError {
 }
 
 impl SyncError {
-    pub(crate) const fn is_retryable(&self) -> bool {
+    /// Whether the same request may succeed later without changing anything.
+    #[must_use]
+    pub const fn is_retryable(&self) -> bool {
         matches!(
             self,
             Self::Network(_)

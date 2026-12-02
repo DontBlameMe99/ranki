@@ -78,6 +78,10 @@ pub struct State {
     pub auto_disabled: bool,
     pub running: Option<SyncActivity>,
     pub media: Option<MediaProgress>,
+    /// When the next media attempt falls due after a failure.
+    pub media_retry: Option<f64>,
+    /// Media attempts made since the last success.
+    pub media_attempts: u8,
     pub conflict: Option<String>,
     /// Failure from the last attempt, kept after the toast fades.
     pub error: Option<String>,
@@ -106,6 +110,8 @@ impl State {
             auto_disabled: false,
             running: None,
             media: None,
+            media_retry: None,
+            media_attempts: 0,
             conflict: None,
             error: None,
             last_success: None,

@@ -13,6 +13,18 @@ use super::keyfile::{initialize, reject_key};
 use super::outcome::{apply_outcome, media_sync_error, sync_error};
 use super::{read_state, should_auto_sync};
 
+/// Media retries after a failed refresh before it is reported.
+///
+/// A refresh resumes from its checkpoint, so a retry costs one manifest
+/// request rather than the whole library.
+const MEDIA_RETRIES: u8 = 3;
+
+/// Delay before the next media attempt.
+///
+/// Frames stop while the window is in the background, so a retry that falls due
+/// meanwhile runs once the window is back.
+const MEDIA_RETRY_SECONDS: f64 = 30.0;
+
 /// Starts the sync the window performs when it opens.
 pub fn start(state: &mut AppState, tx: &mut Tx) {
     initialize(state);
@@ -78,11 +90,11 @@ pub fn adopt_startup(state: &mut AppState) {
 
 /// Reports background progress and wakes the frame that ends it.
 pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
+    let mut changed = retry_media(state, tx);
     let (activity, media, result) = {
         let mut guard = shared(&state.sync.shared);
         (guard.activity, guard.media, guard.result.take())
     };
-    let mut changed = false;
     if activity != state.sync.running {
         state.sync.running = activity;
         changed = true;
@@ -104,6 +116,24 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         tx.wake_at(due);
     }
     changed
+}
+
+/// Runs the media retry that fell due while the window was idle or in the
+/// background.
+fn retry_media(state: &mut AppState, tx: &mut Tx) -> bool {
+    let Some(due) = state.sync.media_retry else {
+        return false;
+    };
+    if !state.sync.signed_in {
+        clear_media_retry(state);
+        return false;
+    }
+    if state.clock < due || state.sync.busy() {
+        return false;
+    }
+    state.sync.media_retry = None;
+    spawn_job(state, Job::Media { media_usn: None }, tx);
+    true
 }
 
 fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
@@ -150,15 +180,8 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
             tx,
         ),
         JobResult::Media { result } => match result {
-            Ok(()) => {}
-            Err(error) => {
-                let message = media_sync_error(&error);
-                state.sync.error = Some(message.clone());
-                if error == SyncError::Auth.to_string() {
-                    reject_key(state);
-                }
-                state.toast(ToastKind::Error, message);
-            }
+            Ok(()) => clear_media_retry(state),
+            Err(error) => retry_or_report_media(state, &error, tx),
         },
         JobResult::Failure { error } => {
             state.sync.error = Some(error.clone());
@@ -167,14 +190,94 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
     }
 }
 
+/// Queues another media attempt, or reports the failure once the attempts are
+/// spent.
+///
+/// Mobile loses network access while the window is in the background. The
+/// refresh resumes from its checkpoint, so retrying is cheap and the failure
+/// only needs reporting when it keeps failing in the foreground.
+fn retry_or_report_media(state: &mut AppState, error: &SyncError, tx: &mut Tx) {
+    if error.is_retryable() && state.sync.media_attempts < MEDIA_RETRIES {
+        state.sync.media_attempts = state.sync.media_attempts.saturating_add(1);
+        let due = state.clock + MEDIA_RETRY_SECONDS;
+        state.sync.media_retry = Some(due);
+        tx.wake_at(due);
+        return;
+    }
+    clear_media_retry(state);
+    let message = media_sync_error(error);
+    state.sync.error = Some(message.clone());
+    if *error == SyncError::Auth {
+        reject_key(state);
+    }
+    state.toast(ToastKind::Error, message);
+}
+
+const fn clear_media_retry(state: &mut AppState) {
+    state.sync.media_retry = None;
+    state.sync.media_attempts = 0;
+}
+
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
+    use std::path::Path;
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
     use ranki_sync::{SyncError, SyncOutcome};
+    use rune::Tx;
 
+    use crate::app::State as AppState;
+    use crate::sync::MediaRun;
     use crate::sync::fixture::window;
+    use crate::sync::job::{JobResult, shared};
 
-    use super::adopt_startup;
+    use super::{MEDIA_RETRIES, MEDIA_RETRY_SECONDS, adopt_startup, poll};
+
+    /// A window whose media runner counts calls instead of reaching the
+    /// network.
+    fn window_with_idle_media(root: &Path) -> (AppState, Arc<Mutex<u32>>) {
+        let mut state = window(root);
+        let calls = Arc::new(Mutex::new(0_u32));
+        let counter = Arc::clone(&calls);
+        let idle: Arc<MediaRun> = Arc::new(move |_, _, _, _, _, _, _| {
+            let mut guard =
+                counter.lock().unwrap_or_else(PoisonError::into_inner);
+            *guard = guard.saturating_add(1);
+            Ok(())
+        });
+        state.sync.media_run = idle;
+        state.sync.signed_in = true;
+        (state, calls)
+    }
+
+    fn media_calls(calls: &Arc<Mutex<u32>>) -> u32 {
+        *calls.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits up to two seconds for the spawned job to reach the runner.
+    fn await_media_calls(calls: &Arc<Mutex<u32>>) -> u32 {
+        let timeout = Duration::from_secs(2);
+        let started = Instant::now();
+        while started.elapsed() < timeout && media_calls(calls) == 0 {
+            thread::sleep(Duration::from_millis(10));
+        }
+        media_calls(calls)
+    }
+
+    fn failed_media(state: &AppState, error: SyncError) {
+        shared(&state.sync.shared).result =
+            Some(JobResult::Media { result: Err(error) });
+    }
+
+    /// One frame of the sync subsystem, as `app::poll` runs it after setting
+    /// the clock.
+    fn frame(state: &mut AppState, now: f64, tx: &mut Tx) {
+        state.clock = now;
+        poll(state, now, tx);
+    }
 
     #[test]
     fn adopted_auth_failure_disables_auto_sync() {
@@ -195,5 +298,71 @@ mod tests {
                 .as_deref()
                 .is_some_and(|error| error.contains("Auto sync is off"))
         );
+    }
+
+    #[test]
+    fn a_failed_media_refresh_is_retried_when_the_window_runs_again() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, calls) = window_with_idle_media(directory.path());
+        let mut tx = Tx::default();
+        failed_media(
+            &state,
+            SyncError::Network(
+                "failed to lookup address information: no address associated \
+                 with hostname"
+                    .to_owned(),
+            ),
+        );
+
+        frame(&mut state, 100.0, &mut tx);
+
+        assert!(state.sync.error.is_none());
+        assert!(state.toasts.is_empty());
+        assert_eq!(state.sync.media_attempts, 1);
+        let due = state.sync.media_retry.expect("retry scheduled");
+        assert!(due == 100.0 + MEDIA_RETRY_SECONDS, "{due}");
+
+        frame(&mut state, due, &mut tx);
+
+        assert!(state.sync.media_retry.is_none());
+        assert_eq!(await_media_calls(&calls), 1);
+    }
+
+    #[test]
+    fn the_last_media_attempt_reports_the_failure() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, calls) = window_with_idle_media(directory.path());
+        state.sync.media_attempts = MEDIA_RETRIES;
+        let mut tx = Tx::default();
+        failed_media(&state, SyncError::Timeout);
+
+        frame(&mut state, 100.0, &mut tx);
+
+        assert!(state.sync.media_retry.is_none());
+        assert_eq!(state.sync.media_attempts, 0);
+        assert!(
+            state
+                .sync
+                .error
+                .as_deref()
+                .is_some_and(|error| error.starts_with("Media sync failed"))
+        );
+        assert_eq!(state.toasts.len(), 1);
+        assert_eq!(media_calls(&calls), 0);
+    }
+
+    #[test]
+    fn a_rejected_key_reports_the_media_error_at_once() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, calls) = window_with_idle_media(directory.path());
+        let mut tx = Tx::default();
+        failed_media(&state, SyncError::Auth);
+
+        frame(&mut state, 100.0, &mut tx);
+
+        assert!(state.sync.media_retry.is_none());
+        assert!(state.sync.auto_disabled);
+        assert_eq!(state.toasts.len(), 1);
+        assert_eq!(media_calls(&calls), 0);
     }
 }

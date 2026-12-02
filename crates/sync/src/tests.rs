@@ -1281,6 +1281,56 @@ fn failed_media_refill_keeps_retrying() -> TestResult {
 }
 
 #[test]
+fn a_media_refill_resumes_from_its_checkpoint() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
+    fs::write(fixture.media.join("old.png"), b"old bytes")?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_scm: Some(100),
+            last_media_usn: 2,
+            media_scan_usn: 2,
+            media_refill_needed: true,
+            ..SyncState::default()
+        },
+    )?;
+    let transport = MockTransport::new()
+        .with_response(SyncMethod::MediaBegin, media_begin(3)?)
+        .with_response(
+            SyncMethod::MediaChanges,
+            media_changes_response(&[(
+                "late.png",
+                3,
+                "8ca7fb2f88e412618b0dc9caa9cabac52d27b0bf",
+            )])?,
+        )
+        .with_response(
+            SyncMethod::MediaDownload,
+            media_download_response("late.png", b"late bytes")?,
+        );
+    let mut client = fixture.client(transport)?;
+
+    client.sync_media()?;
+
+    assert_eq!(fs::read(fixture.media.join("late.png"))?, b"late bytes");
+    assert_eq!(client.state().media_scan_usn, 3);
+    assert!(!client.state().media_refill_needed);
+    let cursors = client
+        .transport()
+        .requests()
+        .iter()
+        .filter(|request| request.method == SyncMethod::MediaChanges)
+        .map(changes_last_usn)
+        .collect::<TestResult<Vec<_>>>()?;
+    assert_eq!(cursors, [2]);
+    Ok(())
+}
+
+#[test]
 fn incremental_media_sync_starts_at_the_checkpoint() -> TestResult {
     let fixture = Fixture::new()?;
     fixture.make_collection((100, 100, 1))?;
