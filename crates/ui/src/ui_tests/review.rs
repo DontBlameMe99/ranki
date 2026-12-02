@@ -547,6 +547,7 @@ fn an_occlusion_card_cannot_be_edited_and_keeps_the_session()
 
 #[test]
 fn the_footer_fits_every_window_width() -> Result<(), String> {
+    let mut diag = String::new();
     for viewport in [
         (320.0, 480.0),
         (320.0, 568.0),
@@ -564,13 +565,42 @@ fn the_footer_fits_every_window_width() -> Result<(), String> {
         let state = f.rt.state;
         f.rt = runtime_at(state, viewport);
         start_review(&mut f);
+        diag.push_str(&footer_diag(&f.rt, viewport, "start"));
         assert_footer_fits(&f.rt, viewport);
         press(&mut f.rt, Key::Text(" ".into()), Mods::default());
         press(&mut f.rt, Key::Text("3".into()), Mods::default());
         assert!(f.rt.state.review.last_grade.is_some(), "a grade can undo");
+        diag.push_str(&footer_diag(&f.rt, viewport, "graded"));
         assert_footer_fits(&f.rt, viewport);
     }
-    Ok(())
+    Err(diag)
+}
+
+/// Temporary: the footer's rects and the width the layout saw, for CI.
+fn footer_diag(rt: &Rt, viewport: (f32, f32), when: &str) -> String {
+    let actions = rt
+        .elements()
+        .into_iter()
+        .filter(|element| !element.exiting)
+        .filter(|element| {
+            element
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("footer-"))
+        })
+        .map(|action| {
+            format!(
+                "{}={:?}",
+                action.key.unwrap_or_default(),
+                action.rect.to_vec()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "DIAG {when} viewport={viewport:?} state=({}, {}) {actions}\n",
+        rt.state.width, rt.state.height
+    )
 }
 
 /// Every footer action stays inside the page padding, side by side.
