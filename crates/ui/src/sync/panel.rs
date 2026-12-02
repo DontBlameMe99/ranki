@@ -98,11 +98,14 @@ fn sync_body(
     let sync = &state.sync;
 
     if let Some(activity) = sync.running {
-        return activity_pill(activity, sync.media, colors);
+        return col()
+            .pb(widgets::ROW_PADDING_Y)
+            .child(activity_pill(activity, sync.media, colors));
     }
     if !sync.signed_in {
         return col()
             .gap(SPACE_BLOCK)
+            .pb(widgets::ROW_PADDING_Y)
             .child(widgets::note(
                 "Sign in to keep this collection in step with AnkiWeb.",
                 colors,
@@ -279,6 +282,7 @@ fn conflict_body(reason: &str, style: Style) -> El {
 
     col()
         .gap(SPACE_RELATED)
+        .pb(widgets::ROW_PADDING_Y)
         .child(heading)
         .child(status_line(capitalized(reason), colors.text))
         .child(widgets::note(

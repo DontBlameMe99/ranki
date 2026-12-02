@@ -73,6 +73,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use std::iter;
+    use std::ops::RangeInclusive;
     use std::sync::{Arc, Mutex};
 
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
@@ -82,7 +83,8 @@ mod tests {
         app::{self, Launch, State, View},
         build_info,
         settings::study::set_load_balancing,
-        sync, theme,
+        sync::{self, SyncActivity},
+        theme,
     };
 
     #[expect(
@@ -717,5 +719,49 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    /// Every sync card state ends like a settings row: its last control keeps
+    /// the row's 14 point padding above the card's 9 point floor. A body that
+    /// ends in a bare control used to sit 9 points from the edge.
+    #[test]
+    fn every_sync_card_state_keeps_its_bottom_room() -> Result<(), String> {
+        for size in [(1280.0, 800.0), (390.0, 844.0)] {
+            let mut rt = settings_runtime(size, true)?;
+            bottom_room(&rt, "sync-auto", size);
+
+            rt.update(|state, _tx| state.sync.signed_in = false);
+            rt.frame(0.2);
+            bottom_room(&rt, "sync-sign-in", size);
+
+            rt.update(|state, _tx| state.sync.signed_in = true);
+            rt.state.sync.conflict =
+                Some(String::from("the collections differ"));
+            rt.frame(0.2);
+            bottom_room(&rt, "sync-keep-local", size);
+
+            // Polling clears a running step it did not start, so the activity
+            // body renders from the state alone.
+            rt.poll = None;
+            rt.update(|state, _tx| state.sync.conflict = None);
+            rt.state.sync.running = Some(SyncActivity::Syncing);
+            rt.frame(0.2);
+            bottom_room(&rt, "sync-panel-activity", size);
+        }
+        Ok(())
+    }
+
+    /// Room between a sync card control and the card's bottom edge.
+    fn bottom_room(rt: &Runtime<State>, key: &str, size: (f32, f32)) {
+        // The idle row centers its switch in a 76pt row, so it lands at 31.
+        const ROOM: RangeInclusive<f32> = 23.0..=31.0;
+        let card = by_key(rt, "settings-sync");
+        let control = by_key(rt, key);
+        let room =
+            card.rect[1] + card.rect[3] - (control.rect[1] + control.rect[3]);
+        assert!(
+            ROOM.contains(&room),
+            "{key} sits {room} from the card at {size:?}"
+        );
     }
 }

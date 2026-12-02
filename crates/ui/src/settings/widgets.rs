@@ -16,6 +16,10 @@ use crate::{
 /// Room for a number field's value, its unit, and its two step buttons.
 pub const STEPPER_WIDTH: f32 = 170.0;
 
+/// Vertical room a row keeps above and below its control. A body that ends in
+/// a bare control pads its bottom by this too, so it ends like a row.
+pub const ROW_PADDING_Y: f32 = 14.0;
+
 /// The kit for a control inside a settings card. The shared kit draws its
 /// fields, tracks, and toggles from surface roles that stay under the 3:1 WCAG
 /// asks of a control boundary on a card, so this one rims them with
@@ -260,7 +264,7 @@ fn row_shell(compact: bool, label: El, control: El, colors: Palette) -> El {
         .items_center()
         .justify_between()
         .gaps(SPACE_SECTION, SPACE_SECTION)
-        .py(14.0)
+        .py(ROW_PADDING_Y)
         .min_h(76.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
         .border_layout();
