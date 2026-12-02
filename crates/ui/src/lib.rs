@@ -105,8 +105,9 @@ pub fn run(
             state.scheduler_update = scheduler_update;
             state
         })
-        // A headless capture waits for the collection read, so a snapshot of
-        // the real collection shows the decks instead of an empty table.
+        // A settled headless capture waits for the collection read, so a
+        // snapshot of the real collection shows the decks instead of the
+        // loading panel.
         .settle_ready(Duration::from_secs(5), |state| {
             !state.startup_load.pending()
         })

@@ -61,9 +61,12 @@ pub fn run_with_sync(
 ) -> CliResult<()> {
     // The window copies the collection on its own thread, so opening it never
     // waits for the copy. Every other command had its write after this point.
-    if !window_command(cli.command.as_ref())
-        && let Err(error) = backup::at_launch(config, &paths)
-    {
+    #[cfg(feature = "desktop")]
+    let window =
+        matches!(cli.command.as_ref(), None | Some(Command::Gui { .. }));
+    #[cfg(not(feature = "desktop"))]
+    let window = false;
+    if !window && let Err(error) = backup::at_launch(config, &paths) {
         eprintln!("ranki: backup: {error}");
     }
     let json = cli.json;
@@ -89,7 +92,6 @@ pub struct SyncRun {
     pub restore_command: bool,
     pub import_snapshot: Option<ImportSnapshot>,
     pub json: bool,
-    warn_shutdown_sync: bool,
     /// The window uploads the session from its own process after it closes.
     after_quit: bool,
 }
@@ -208,9 +210,8 @@ fn setup_sync_run(
     let final_settings = settings.clone();
     #[cfg(feature = "desktop")]
     let after_quit = matches!(&command, Command::Gui { .. });
-    let warn_shutdown_sync = !after_quit;
     #[cfg(not(feature = "desktop"))]
-    let (after_quit, warn_shutdown_sync) = (false, true);
+    let after_quit = false;
     let restore_command = import_kind == PackageKind::Colpkg;
 
     Ok((
@@ -227,7 +228,6 @@ fn setup_sync_run(
             restore_command,
             import_snapshot,
             json,
-            warn_shutdown_sync,
             after_quit,
         },
     ))
@@ -263,7 +263,7 @@ fn finish_sync_run(
                 transport,
                 &run.final_settings,
                 shutdown_auth.as_ref(),
-                run.warn_shutdown_sync,
+                true,
             );
         }
     }
@@ -273,7 +273,8 @@ fn finish_sync_run(
 pub const fn automatic_sync_allowed(command: &Command) -> bool {
     !matches!(
         command,
-        Command::Mcp
+        Command::SyncAfterQuit
+            | Command::Mcp
             | Command::Check
             | Command::Sync { status: true, .. }
             | Command::Decks
@@ -317,15 +318,6 @@ fn sync_once_and_warn(
             (None, auth_failed)
         }
     }
-}
-
-/// Whether this command is the window, which opens before its launch work runs.
-const fn window_command(command: Option<&Command>) -> bool {
-    #[cfg(feature = "desktop")]
-    if matches!(command, None | Some(Command::Gui { .. })) {
-        return true;
-    }
-    false
 }
 
 /// The window runs its own background sync when its credentials are in the state file.

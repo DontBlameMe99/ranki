@@ -59,6 +59,8 @@ pub fn start() {
         save_settings,
         false,
         Arc::new(Mutex::new(None::<SyncOutcome>)),
+        // Android runs no optimizer pass, so the slot stays empty.
+        ranki_ui::SchedulerUpdate::default(),
     );
 }
 

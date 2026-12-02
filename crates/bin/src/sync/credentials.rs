@@ -59,12 +59,6 @@ fn read_state(path: &Path) -> Option<SyncState> {
         .and_then(|text| serde_json::from_str::<SyncState>(&text).ok())
 }
 
-/// The host key these credentials carry, if they carry one.
-#[must_use]
-pub(crate) fn host_key(auth: Option<&SyncAuth>) -> Option<&str> {
-    auth.and_then(|credentials| credentials.host_key.as_deref())
-}
-
 /// Whether a previous login left a host key in the local sync state.
 #[must_use]
 pub(crate) fn has_stored_key(settings: &Settings) -> bool {
@@ -83,7 +77,8 @@ pub(crate) fn hand_key_to_window(
     settings: &Settings,
     auth: Option<&SyncAuth>,
 ) -> bool {
-    if let Some(key) = host_key(auth)
+    if let Some(key) =
+        auth.and_then(|credentials| credentials.host_key.as_deref())
         && let Err(error) = set_host_key(&settings.paths.sync_state, key)
     {
         eprintln!("ranki: sync: cannot store the host key: {error}");
@@ -251,6 +246,7 @@ mod tests {
     use super::SyncAuth;
     use super::SyncEnv;
     use super::credentials_for;
+    #[cfg(feature = "desktop")]
     use super::hand_key_to_window;
     use super::load_auth;
     use crate::config::CliSyncOverrides;
@@ -259,6 +255,7 @@ mod tests {
     use crate::sync::fixtures::settings;
     use crate::sync::sync_once;
 
+    #[cfg(feature = "desktop")]
     #[test]
     fn a_configured_host_key_is_handed_to_the_window() {
         let directory = tempfile::tempdir().unwrap();
@@ -271,8 +268,9 @@ mod tests {
         assert_eq!(state.host_key, "file-key");
     }
 
+    #[cfg(feature = "desktop")]
     #[test]
-    fn a_login_without_a_key_still_syncs_before_the_window() {
+    fn a_login_without_a_key_does_not_defer_the_window() {
         let directory = tempfile::tempdir().unwrap();
         let settings = settings(directory.path());
         let auth = SyncAuth {
