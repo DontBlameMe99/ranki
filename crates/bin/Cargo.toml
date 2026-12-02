@@ -50,5 +50,8 @@ tempfile.workspace      = true
 [target.'cfg(target_os = "android")'.dependencies]
 ranki-ui = { path = "../ui" }
 
+[build-dependencies]
+winresource = "0.1"
+
 [lints]
 workspace = true
