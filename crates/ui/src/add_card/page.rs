@@ -270,7 +270,9 @@ impl State {
         if let Some((target, index)) = state.add.color_picker {
             // The layer sits in the band the soft keyboard leaves, so the
             // picker must fit that band rather than the whole window.
-            let bottom = cx.layout("root").map_or(state.height, |rect| rect[3]);
+            let bottom = cx
+                .layout("root")
+                .map_or(state.height, |rect| rect[1] + rect[3]);
             layer.push(color_popup(state, kit, target, index, bottom));
         }
     }
