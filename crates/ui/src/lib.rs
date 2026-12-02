@@ -44,6 +44,10 @@ pub type SettingsSaver =
 /// Settings for the window, shared with the command line.
 pub type Options = Settings;
 
+/// The window, Dock and taskbar icon: the wordmark the Android launcher and
+/// the Windows executable use, rendered by `scripts/make-icons.sh`.
+static ICON: &[u8] = include_bytes!("../../../assets/icons/ranki.png");
+
 static FONTS: &[&[u8]] = &[
     include_bytes!("../assets/Inter-Regular.ttf"),
     include_bytes!("../assets/Inter-Medium.ttf"),
@@ -65,6 +69,9 @@ pub fn run(
     startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
 ) {
     rune::set_app_id("ranki");
+    if let Err(error) = rune::set_app_icon(ICON) {
+        eprintln!("ranki: cannot set the app icon: {error}");
+    }
     let spec = AppSpec {
         title: "Ranki",
         size: (1280.0, 800.0),

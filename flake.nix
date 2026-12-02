@@ -62,6 +62,12 @@
               pkgs.lib.hasInfix "/tests/fixtures/" (toString path)
               && type == "regular"
             )
+            # The window icon and the Windows executable icon, embedded with
+            # `include_bytes!` and the build script.
+            || (
+              pkgs.lib.hasInfix "/assets/icons/" (toString path)
+              && type == "regular"
+            )
             || (pkgs.lib.hasSuffix ".proto" path && type == "regular");
         };
 
@@ -104,7 +110,7 @@
           nativeBuildInputs = [rustToolchain pkgs.git pkgs.cacert];
           outputHashMode = "recursive";
           outputHashAlgo = "sha256";
-          outputHash = "sha256-sj4RT108UDKKbUMiKKnpyS6FmsrPLalbq9Gu+/o9bOg=";
+          outputHash = "sha256-J4PG5X3GzEv1e2XWYnoeLID/+WdfnmSEC/DobvsWCC8=";
           SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
           impureEnvVars = pkgs.lib.fetchers.proxyImpureEnvVars;
           buildPhase = ''
@@ -309,10 +315,18 @@
               cargo-deny
               cargo-tarpaulin
               bacon
+              imagemagick
             ]
             ++ hooks.enabledPackages;
 
           RUST_BACKTRACE = "1";
+
+          # scripts/make-icons.sh draws the wordmark, whose only glyphs are
+          # Comfortaa's; fontconfig would otherwise substitute another face and
+          # write a wrong icon with no signal.
+          FONTCONFIG_FILE = pkgs.makeFontsConf {
+            fontDirectories = [pkgs.comfortaa pkgs.dejavu_fonts];
+          };
 
           shellHook = ''
             ${hooks.shellHook}
