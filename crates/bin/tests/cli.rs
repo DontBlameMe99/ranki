@@ -455,6 +455,31 @@ fn answer_fails_without_creating_a_collection() {
 }
 
 #[test]
+fn empty_xdg_and_a_stray_appdata_do_not_move_the_data_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    let home = dir.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let stray = dir.path().join("stray");
+    let output = app
+        .command()
+        .env("HOME", &home)
+        .env("XDG_DATA_HOME", "")
+        .env("APPDATA", &stray)
+        .env("LOCALAPPDATA", &stray)
+        .args(["check"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(home.join(".local/share/ranki/collection.anki2").is_file());
+    assert!(!stray.exists());
+}
+
+#[test]
 fn collection_works_without_home_when_data_home_is_isolated() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
