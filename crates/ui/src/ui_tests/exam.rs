@@ -1,19 +1,27 @@
 //! Exam date: the deck row chip and the dialog at phone width.
 
 use super::{
-    by_key, click_key, click_label, contains, create_collection, no_save,
-    runtime_at,
+    assert_near, by_key, click_center, click_key, click_label, contains,
+    create_collection, descendants, no_save, press, runtime_at, text,
 };
 use crate::app::Launch;
 use crate::app::State;
+use crate::components::TOOLTIP_DELAY;
 use crate::decks;
 use crate::exam;
+use crate::settings::widgets::STEPPER_WIDTH;
 use ranki_model::ExamPlan;
+use rune::Key;
+use rune::Mods;
 use std::sync::Arc;
 use std::sync::Mutex;
 
 fn phone_state() -> (tempfile::TempDir, State, i64) {
-    let (dir, store, deck, _cards) = create_collection(3).expect("seed");
+    phone_state_with(3)
+}
+
+fn phone_state_with(count: usize) -> (tempfile::TempDir, State, i64) {
+    let (dir, store, deck, _cards) = create_collection(count).expect("seed");
     let mut options = crate::Options::default();
     options.paths.collection = dir.path().join("collection.anki2");
     let state = State::launch(Launch {
@@ -88,6 +96,92 @@ fn the_dialog_fits_a_phone_and_previews_the_plan() {
             .any(|element| element.text.as_deref() == Some("Pace")),
         "the preview lists the pace"
     );
+}
+
+#[test]
+fn the_buffer_field_steps_and_explains_itself() {
+    let (_dir, state, deck) = phone_state_with(27);
+    let mut rt = runtime_at(state, (390.0, 844.0));
+    rt.update(|state, _tx| exam::open(state, deck));
+    rt.frame(0.2);
+
+    let field = by_key(&rt, "exam-buffer");
+    assert_eq!(rt.state.exam.buffer.value(), Some(3.0));
+    let boxed = descendants(&rt, "exam-buffer")
+        .into_iter()
+        .find(|element| element.role == "textbox")
+        .expect("the number field's box");
+    assert_near(boxed.rect[2], STEPPER_WIDTH, "the field width");
+    let step_up = descendants(&rt, "exam-buffer")
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some("increment"))
+        .expect("a step up button");
+    assert!(
+        contains(boxed.rect, step_up.rect),
+        "the step button sits in the field: {:?} in {:?}",
+        step_up.rect,
+        boxed.rect
+    );
+    let before = paced(&rt);
+    click_center(&mut rt, step_up.rect);
+    assert_eq!(
+        rt.state.exam.buffer.value(),
+        Some(4.0),
+        "the step button adds a day"
+    );
+    assert!(
+        paced(&rt) > before,
+        "one fewer day before the exam lifts the pace above {before}"
+    );
+
+    let help = field.help.as_deref().unwrap_or_default();
+    assert!(
+        help.contains("new cards"),
+        "the field should explain the buffer, got {help:?}"
+    );
+    rt.pointer_move(field.rect[0] + 40.0, field.rect[1] + field.rect[3] * 0.5);
+    rt.frame(TOOLTIP_DELAY + 0.05);
+    let (tip, _) = rt.help_tooltip().expect("a tooltip on the buffer field");
+    assert_eq!(tip, help);
+}
+
+/// The new cards a day the dialog previews.
+fn paced(rt: &super::Rt) -> u32 {
+    rt.state
+        .exam
+        .preview
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .map_or(0, |status| status.projection.applied)
+}
+
+#[test]
+fn an_out_of_range_buffer_stops_the_save() {
+    let (_dir, state, deck) = phone_state();
+    let mut rt = runtime_at(state, (390.0, 844.0));
+    rt.update(|state, _tx| exam::open(state, deck));
+    rt.frame(0.2);
+
+    let input = descendants(&rt, "exam-buffer")
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some("input"))
+        .expect("the buffer input");
+    click_center(&mut rt, input.rect);
+    text(&mut rt, "0");
+    assert_eq!(
+        rt.state.exam.buffer.text(),
+        "30",
+        "the typed text outruns the range"
+    );
+    assert_eq!(rt.state.exam.buffer.value(), Some(3.0));
+
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.exam.deck, Some(deck), "the dialog stays open");
+    assert_eq!(
+        rt.state.exam.error.as_deref(),
+        Some("Buffer days must be a whole number from 0 to 14")
+    );
+    assert_eq!(rt.state.store.exam_plans().expect("plans").len(), 0);
 }
 
 #[test]

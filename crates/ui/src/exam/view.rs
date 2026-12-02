@@ -1,5 +1,6 @@
 //! Exam date dialog layout: fields, the preview block, and the footer.
 
+use ranki_model::ExamPlan;
 use ranki_model::ExamStatus;
 use ranki_model::Projection;
 use rune::El;
@@ -16,12 +17,13 @@ use rune_kit as kit;
 use crate::app::State as AppState;
 use crate::components::ButtonTone;
 use crate::components::dialog_button;
+use crate::settings::widgets::STEPPER_WIDTH;
+use crate::theme::BUTTON_HEIGHT;
 use crate::theme::Palette;
 use crate::theme::SPACE_GROUP;
 use crate::theme::SPACE_RELATED;
 use crate::theme::Style;
 
-use super::BUFFER_CHOICES;
 use super::State;
 use super::calendar::calendar;
 use super::close;
@@ -90,23 +92,26 @@ fn text_field(
 }
 
 fn buffer_field(kit: &kit::Kit, ui: &State) -> El {
-    let labels = BUFFER_CHOICES.map(|days| days.to_string());
-    let selected = BUFFER_CHOICES.iter().position(|days| *days == ui.buffer);
     kit::Field::new()
         .label("Buffer days")
         .control(
-            kit::SegmentedControl::new(&labels, selected)
+            kit::NumberField::new(&ui.buffer)
                 .label("Buffer days")
-                .width(None)
-                .on_pick(|state: &mut AppState, index: usize, _tx: &mut Tx| {
-                    if let Some(days) = BUFFER_CHOICES.get(index) {
-                        state.exam.buffer = *days;
-                        refresh_preview(state);
-                    }
+                .range(0.0..=f64::from(ExamPlan::MAX_BUFFER_DAYS))
+                .integer()
+                .allow_empty(false)
+                .stepper(true)
+                .suffix("days")
+                .height(BUTTON_HEIGHT)
+                .width(Some(STEPPER_WIDTH))
+                .on_edit(|state: &mut AppState| &mut state.exam.buffer)
+                .on_change(|state: &mut AppState, _days: Option<f64>| {
+                    refresh_preview(state);
                 })
                 .build(kit),
         )
         .build(kit)
+        .key("exam-buffer")
         .help(
             "Days before the exam that stop new cards and keep reviews, so what you learned settles.",
         )
