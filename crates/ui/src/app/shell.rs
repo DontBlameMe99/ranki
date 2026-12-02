@@ -44,19 +44,19 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         } else {
             wheel_scrolls_page(el_grow(screen), state.view)
         };
-    // Study draws full width: no rail and no tab bar.
+    // Study draws full width: no rail and no tab bar. The screens fill the
+    // window behind themselves, so the body leaves its own surface to the root
+    // rather than painting a second full-window rectangle every frame.
     let body = if state.view == View::Review {
-        col().w_full().fill(colors.base).child(screen_shell)
+        col().w_full().child(screen_shell)
     } else if theme::is_mobile_width(state.width) {
         col()
             .w_full()
-            .fill(colors.base)
             .child(screen_shell)
             .child(state.nav.bottom_bar(state, cx))
     } else {
         row()
             .w_full()
-            .fill(colors.base)
             .child(state.nav.rail(state, cx))
             .child(screen_shell)
     };

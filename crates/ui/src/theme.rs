@@ -258,7 +258,12 @@ impl Style {
 pub fn placeholder_color(theme: Theme) -> Color {
     match theme {
         Theme::Dark => mocha().subtext,
-        Theme::Light => h("#545869"),
+        Theme::Light => {
+            // A screen asks for this many times per pass, so the literal is
+            // parsed once instead of on every call.
+            static LIGHT: OnceLock<Color> = OnceLock::new();
+            *LIGHT.get_or_init(|| h("#545869"))
+        }
     }
 }
 
@@ -268,10 +273,12 @@ pub fn placeholder_color(theme: Theme) -> Color {
 /// the first overlay that clears it.
 #[must_use]
 pub fn control_border(colors: Palette) -> Color {
+    static DARK_RIM: OnceLock<Color> = OnceLock::new();
+    static LIGHT_RIM: OnceLock<Color> = OnceLock::new();
     if srgb_encode(colors.base.r) > 0.5 {
-        h("#7c7f93")
+        *LIGHT_RIM.get_or_init(|| h("#7c7f93"))
     } else {
-        h("#6c7086")
+        *DARK_RIM.get_or_init(|| h("#6c7086"))
     }
 }
 
@@ -280,8 +287,9 @@ pub fn control_border(colors: Palette) -> Color {
 /// `subtext1` at 5.5:1. Mocha `subtext` already clears 7.3:1.
 #[must_use]
 pub fn muted_ink(colors: Palette) -> Color {
+    static LIGHT_INK: OnceLock<Color> = OnceLock::new();
     if srgb_encode(colors.base.r) > 0.5 {
-        h("#5c5f77")
+        *LIGHT_INK.get_or_init(|| h("#5c5f77"))
     } else {
         colors.subtext
     }
