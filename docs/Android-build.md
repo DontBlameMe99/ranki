@@ -113,6 +113,10 @@ folder appears when the window first saves its state, and it is a private
 subdirectory of `files`, not the platform `cacheDir`. Losing it costs the
 window layout and the Add Card draft. Settings are not kept there.
 
+Export collection writes `/data/user/0/<package>/files/ranki/collection.colpkg`
+beside the collection, replacing that file each time. Android refuses the
+path-based save dialog, so the phone exports without a picker.
+
 An upgraded install keeps any old `files/config/ranki/ui-state.toml` where it
 is, and it is not read. A cache path that cannot be resolved is not fatal: the
 window then starts from defaults and skips saving state. A missing cache folder

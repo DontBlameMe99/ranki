@@ -7,6 +7,7 @@ use std::{
     thread,
 };
 
+use ranki_format::backup::data_dir;
 use rune::{El, FileDialogOptions, Tx};
 
 use crate::{
@@ -44,6 +45,9 @@ struct Request {
     collection: PathBuf,
     media_dir: PathBuf,
     destination: PathBuf,
+    /// What the toasts call the destination. A toast does not break a long
+    /// path, so a phone names the file instead.
+    label: String,
 }
 
 /// The manual full export row, inside the shared Export data card.
@@ -88,6 +92,21 @@ pub(super) fn export_collection(state: &mut AppState, tx: &mut Tx) {
     }
     let collection = state.options.paths.collection.clone();
     let media_dir = state.options.paths.media_dir.clone();
+    // Android refuses the path-based dialog, so the phone writes the package
+    // into the one folder it can reach without asking.
+    if cfg!(target_os = "android") {
+        let destination = default_destination(&collection);
+        start(
+            state,
+            Request {
+                collection,
+                media_dir,
+                destination,
+                label: String::from(FILE_NAME),
+            },
+        );
+        return;
+    }
     let directory = collection
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -121,15 +140,23 @@ pub(super) fn export_collection(state: &mut AppState, tx: &mut Tx) {
             );
             return;
         }
+        let label = destination.display().to_string();
         start(
             app,
             Request {
                 collection,
                 media_dir,
                 destination,
+                label,
             },
         );
     });
+}
+
+/// The backup path a phone uses: the app's data directory, beside the
+/// collection it copies.
+fn default_destination(collection: &Path) -> PathBuf {
+    data_dir(collection).join(FILE_NAME)
 }
 
 /// Starts the export and shows the in-flight message.
@@ -137,10 +164,7 @@ fn start(state: &mut AppState, request: Request) {
     state.settings.export.running = true;
     state.toast(
         ToastKind::Success,
-        format!(
-            "Exporting the collection to {}...",
-            request.destination.display()
-        ),
+        format!("Exporting the collection to {}...", request.label),
     );
     let slot = Arc::clone(&state.settings.export.result);
     let spawned = thread::Builder::new()
@@ -165,12 +189,7 @@ fn write(request: &Request) -> Report {
         &request.media_dir,
         &request.destination,
     )
-    .map(|()| {
-        format!(
-            "Exported the collection to {}",
-            request.destination.display()
-        )
-    })
+    .map(|()| format!("Exported the collection to {}", request.label))
     .map_err(|error| format!("Could not export the collection: {error}"))
 }
 
@@ -226,7 +245,8 @@ mod tests {
     use rune::{Env, Runtime};
 
     use super::{
-        Request, is_active_collection, poll, with_package_extension, write,
+        Request, default_destination, is_active_collection, poll,
+        with_package_extension, write,
     };
     use crate::app::{Launch, State, ToastKind, View, view as app_view};
 
@@ -261,6 +281,7 @@ mod tests {
             collection: state.options.paths.collection.clone(),
             media_dir: state.options.paths.media_dir.clone(),
             destination: destination.to_path_buf(),
+            label: destination.display().to_string(),
         }
     }
 
@@ -274,6 +295,18 @@ mod tests {
         let bytes = fs::read(&destination).unwrap();
         assert_eq!(bytes.get(..2), Some(&b"PK"[..]), "not a zip archive");
         assert!(bytes.len() > 512, "package is suspiciously small");
+    }
+
+    #[test]
+    fn a_phone_export_lands_in_the_app_data_directory() {
+        let (dir, state) = launched();
+        let destination = default_destination(&state.options.paths.collection);
+
+        assert_eq!(destination, dir.path().join("collection.colpkg"));
+        let message = write(&request(&state, &destination)).unwrap();
+        assert!(message.contains("collection.colpkg"), "{message}");
+        let bytes = fs::read(&destination).unwrap();
+        assert_eq!(bytes.get(..2), Some(&b"PK"[..]), "not a zip archive");
     }
 
     #[test]
