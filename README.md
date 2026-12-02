@@ -236,6 +236,37 @@ screen reads `.apkg` files or `.csv` note lists. A CSV import previews its first
 rows, maps each column onto a note type field, and adds the notes to the deck you
 pick.
 
+## AI
+
+`ranki mcp` serves the collection over the Model Context Protocol on stdio, so
+an AI client can list decks, find and add notes, and answer cards. It uses the
+collection Ranki already opens, creates one when there is none, and needs no
+port or extra service.
+
+Claude Code:
+
+```bash
+claude mcp add --scope user ranki -- ranki mcp
+```
+
+pi:
+
+```bash
+pi mcp add ranki -- ranki mcp
+```
+
+Any other client that reads an `mcpServers` block:
+
+```json
+{"mcpServers":{"ranki":{"command":"ranki","args":["mcp"]}}}
+```
+
+Writes need `confirm: true`, so the client asks before it changes the
+collection. Global flags work after `mcp`, so a client can pass
+`--data-dir <DIR>` in `args` to open another collection, and a launcher that
+does not see your shell `PATH` can use the path from `which ranki`. See
+[docs/cli.md](docs/cli.md#mcp-server) for the tool list.
+
 ## Review
 
 ![Reviewing a card in Ranki](assets/readme-review.gif)
