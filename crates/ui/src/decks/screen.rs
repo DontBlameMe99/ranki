@@ -82,78 +82,108 @@ impl State {
                 .label("Deck actions")
                 .open(true)
                 .on_close(|s: &mut AppState| s.decks_ui.menu = None)
-                .item(kit::MenuItem::new("Rename").on_select_tx(
-                    move |s: &mut AppState, _tx: &mut Tx| {
-                        s.decks_ui.menu = None;
-                        start_rename(s, menu.id);
-                    },
-                ));
+                .item(
+                    kit::MenuItem::new("Rename")
+                        .icon(&icons::PENCIL)
+                        .on_select_tx(move |s: &mut AppState, _tx: &mut Tx| {
+                            s.decks_ui.menu = None;
+                            start_rename(s, menu.id);
+                        }),
+                );
             if filtered {
                 builder = builder
-                    .item(kit::MenuItem::new("Edit filter").on_select_tx(
-                        move |s: &mut AppState, _tx: &mut Tx| {
-                            s.decks_ui.menu = None;
-                            crate::filtered_deck::open_edit(s, menu.id);
-                        },
-                    ))
-                    .item(kit::MenuItem::new("Rebuild cards").on_select_tx(
-                        move |s: &mut AppState, _tx: &mut Tx| {
-                            s.decks_ui.menu = None;
-                            crate::filtered_deck::rebuild(s, menu.id);
-                        },
-                    ))
-                    .item(kit::MenuItem::new("Return cards").on_select_tx(
-                        move |s: &mut AppState, _tx: &mut Tx| {
-                            s.decks_ui.menu = None;
-                            crate::filtered_deck::empty(s, menu.id);
-                        },
-                    ));
+                    .item(
+                        kit::MenuItem::new("Edit filter")
+                            .icon(&icons::FILTER)
+                            .on_select_tx(
+                                move |s: &mut AppState, _tx: &mut Tx| {
+                                    s.decks_ui.menu = None;
+                                    crate::filtered_deck::open_edit(s, menu.id);
+                                },
+                            ),
+                    )
+                    .item(
+                        kit::MenuItem::new("Rebuild cards")
+                            .icon(&icons::REFRESH_CW)
+                            .on_select_tx(
+                                move |s: &mut AppState, _tx: &mut Tx| {
+                                    s.decks_ui.menu = None;
+                                    crate::filtered_deck::rebuild(s, menu.id);
+                                },
+                            ),
+                    )
+                    .item(
+                        kit::MenuItem::new("Return cards")
+                            .icon(&icons::ERASER)
+                            .on_select_tx(
+                                move |s: &mut AppState, _tx: &mut Tx| {
+                                    s.decks_ui.menu = None;
+                                    crate::filtered_deck::empty(s, menu.id);
+                                },
+                            ),
+                    );
             } else {
                 builder = builder
-                    .item(kit::MenuItem::new("Options").on_select_tx(
-                        move |s: &mut AppState, _tx: &mut Tx| {
-                            s.decks_ui.menu = None;
-                            crate::deck_options::open(s, menu.id);
-                        },
-                    ))
-                    .item(kit::MenuItem::new("Exam date...").on_select_tx(
-                        move |s: &mut AppState, _tx: &mut Tx| {
-                            s.decks_ui.menu = None;
-                            crate::exam::open(s, menu.id);
-                        },
-                    ));
+                    .item(
+                        kit::MenuItem::new("Options")
+                            .icon(&icons::SETTINGS)
+                            .on_select_tx(
+                                move |s: &mut AppState, _tx: &mut Tx| {
+                                    s.decks_ui.menu = None;
+                                    crate::deck_options::open(s, menu.id);
+                                },
+                            ),
+                    )
+                    .item(
+                        kit::MenuItem::new("Exam date...")
+                            .icon(&icons::CALENDAR_DAYS)
+                            .on_select_tx(
+                                move |s: &mut AppState, _tx: &mut Tx| {
+                                    s.decks_ui.menu = None;
+                                    crate::exam::open(s, menu.id);
+                                },
+                            ),
+                    );
                 if planned {
                     builder = builder.item(
-                        kit::MenuItem::new("Study by exam date").on_select_tx(
-                            move |s: &mut AppState, _tx: &mut Tx| {
-                                s.decks_ui.menu = None;
-                                crate::exam::start_cram(s, menu.id);
-                            },
-                        ),
+                        kit::MenuItem::new("Study by exam date")
+                            .icon(&icons::PLAY)
+                            .on_select_tx(
+                                move |s: &mut AppState, _tx: &mut Tx| {
+                                    s.decks_ui.menu = None;
+                                    crate::exam::start_cram(s, menu.id);
+                                },
+                            ),
                     );
                 }
             }
             builder = builder
                 .separator()
-                .item(kit::MenuItem::new("Export .apkg").on_select_tx(
-                    move |s: &mut AppState, tx: &mut Tx| {
-                        s.decks_ui.menu = None;
-                        export_deck(s, menu.id, tx);
-                    },
-                ))
-                .item(kit::MenuItem::new("Remove").danger(true).on_select_tx(
-                    move |s: &mut AppState, _tx: &mut Tx| {
-                        s.decks_ui.menu = None;
-                        if let Some(deck) =
-                            s.decks.iter().find(|deck| deck.id == menu.id)
-                        {
-                            s.confirmation = Some(Confirmation::RemoveDeck {
-                                id: menu.id,
-                                name: deck.name.clone(),
-                            });
-                        }
-                    },
-                ));
+                .item(
+                    kit::MenuItem::new("Export .apkg")
+                        .icon(&icons::ARCHIVE)
+                        .on_select_tx(move |s: &mut AppState, tx: &mut Tx| {
+                            s.decks_ui.menu = None;
+                            export_deck(s, menu.id, tx);
+                        }),
+                )
+                .item(
+                    kit::MenuItem::new("Remove")
+                        .icon(&icons::TRASH)
+                        .danger(true)
+                        .on_select_tx(move |s: &mut AppState, _tx: &mut Tx| {
+                            s.decks_ui.menu = None;
+                            if let Some(deck) =
+                                s.decks.iter().find(|deck| deck.id == menu.id)
+                            {
+                                s.confirmation =
+                                    Some(Confirmation::RemoveDeck {
+                                        id: menu.id,
+                                        name: deck.name.clone(),
+                                    });
+                            }
+                        }),
+                );
             if let Some(point) = menu.at {
                 builder = builder.at(point.x, point.y);
             }
