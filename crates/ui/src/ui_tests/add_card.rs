@@ -1299,15 +1299,23 @@ fn saved_note(f: &Fixture, index: usize) -> Result<Note, String> {
 }
 
 fn math_button_rect(rt: &Rt) -> Result<[f32; 4], String> {
-    toolbar_button_rect(rt, "Inline math")
+    toolbar_button_rect(rt, "add-field-0", "Inline math")
 }
 
-fn toolbar_button_rect(rt: &Rt, help: &str) -> Result<[f32; 4], String> {
+fn toolbar_button_rect(
+    rt: &Rt,
+    field: &str,
+    help: &str,
+) -> Result<[f32; 4], String> {
+    let prefix = format!("{}/", by_key(rt, field).path);
     rt.elements()
         .into_iter()
-        .find(|element| element.help.as_deref() == Some(help))
+        .find(|element| {
+            element.path.starts_with(&prefix)
+                && element.help.as_deref() == Some(help)
+        })
         .map(|element| element.rect)
-        .ok_or_else(|| format!("no toolbar button labelled {help}"))
+        .ok_or_else(|| format!("no toolbar button labelled {help} in {field}"))
 }
 
 #[test]
@@ -1330,7 +1338,7 @@ fn the_color_buttons_wrap_the_selection_in_a_style_span() -> Result<(), String>
                 ..Mods::default()
             },
         );
-        let button = toolbar_button_rect(&f.rt, help)?;
+        let button = toolbar_button_rect(&f.rt, "add-field-0", help)?;
         click_center(&mut f.rt, button);
         let popup = by_key(&f.rt, "add-color-popup");
         assert!(
@@ -1355,6 +1363,75 @@ fn the_color_buttons_wrap_the_selection_in_a_style_span() -> Result<(), String>
             "{help} wraps the selection"
         );
     }
+    Ok(())
+}
+
+/// Every field carries the formatting bar, and each bar edits its own field.
+#[test]
+fn each_field_toolbar_edits_its_own_field() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-1")?;
+    text(&mut f.rt, "An answer");
+    press(
+        &mut f.rt,
+        Key::Home,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    let button = toolbar_button_rect(&f.rt, "add-field-1", "Bold")?;
+    click_center(&mut f.rt, button);
+    assert_eq!(
+        field_text(&f.rt, "Back").as_deref(),
+        Some("<b>An answer</b>"),
+        "the back field's bold button wraps the back field"
+    );
+    Ok(())
+}
+
+/// The occlusion form edits its header and back extra with the same bar.
+#[test]
+fn occlusion_header_and_back_extra_carry_the_toolbar() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    app::setup(&mut f.rt.state, Arc::new(|| {}));
+    let mut rt = runtime_at(f.rt.state, (1280.0, 1400.0));
+    rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    rt.frame(STEP);
+    rt.update(|state, _| add_card::seed_occlusion_scene(state));
+    rt.frame(STEP);
+
+    for field in ["add-field-2", "add-field-3"] {
+        for help in ["Bold", "Italic", "Underline", "Inline math", "Add media"]
+        {
+            toolbar_button_rect(&rt, field, help)?;
+        }
+    }
+
+    click_key(&mut rt, "add-field-2")?;
+    press(
+        &mut rt,
+        Key::Command('a'),
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    let button = toolbar_button_rect(&rt, "add-field-2", "Bold")?;
+    click_center(&mut rt, button);
+    assert_eq!(
+        field_text(&rt, "Header").as_deref(),
+        Some("<b>Shown above the image on every card</b>"),
+        "the header's bold button wraps the header"
+    );
+    assert_eq!(
+        field_text(&rt, "Back extra").as_deref(),
+        Some("Notes shown after the answer"),
+        "the header's bar leaves the back extra alone"
+    );
     Ok(())
 }
 

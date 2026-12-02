@@ -100,10 +100,8 @@ pub(super) fn field_box(
         .min_h(min_height)
         .radius(s::EDITOR_RADIUS)
         .clip_rounded(s::EDITOR_RADIUS)
-        .fill(colors.base);
-    if index == 0 {
-        body = body.child(toolbar(state, colors, index));
-    }
+        .fill(colors.base)
+        .child(toolbar(state, colors, index));
     body = body.child(editor_el);
     let field_error = add
         .errors
