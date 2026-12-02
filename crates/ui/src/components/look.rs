@@ -4,9 +4,9 @@ use rune::{Color, El, HelpLook, TextStyle};
 use rune_kit as kit;
 
 use crate::theme::{
-    CONTROL_RADIUS, Palette, SPACE_GROUP, SPACE_INLINE, SPACE_RELATED,
-    SPACE_SECTION, Style, Theme, accent_hover, accent_press, alpha, blend,
-    danger_hover, danger_press,
+    Palette, SPACE_GROUP, SPACE_INLINE, SPACE_RELATED, SPACE_SECTION, Style,
+    Theme, accent_hover, accent_press, alpha, blend, danger_hover,
+    danger_press,
 };
 
 /// The Rune component theme for one appearance.
@@ -46,15 +46,7 @@ pub fn kit(colors: Palette, _theme: Theme) -> kit::Kit {
         padding: SPACE_SECTION,
         title: Some(TextStyle::new(20.0, 700.0)),
     });
-    // Segments stand on the settings rows' 44 point line, and switches keep the
-    // 52 by 32 track the app draws everywhere.
-    kit.metrics.segmented = Some(kit::SegmentedMetrics {
-        height: 50.0,
-        padding_x: 18.0,
-        radius: CONTROL_RADIUS,
-        inset: 3.0,
-        gap: 2.0,
-    });
+    // Switches keep the 52 by 32 track the app draws everywhere.
     kit.metrics.switch = Some(kit::BySize {
         mini: kit::SwitchMetrics {
             track_width: 52.0,
