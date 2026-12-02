@@ -23,6 +23,7 @@ pub fn capture(state: &State) -> UiState {
         scheduler: _,
         sync_at_startup: _,
         startup_sync_result: _,
+        shared_update: _,
         started: _,
         system_dark: _,
         system_reduced_motion: _,

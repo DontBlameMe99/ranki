@@ -70,6 +70,7 @@ pub fn run(
     save_settings: SettingsSaver,
     sync_at_startup: bool,
     startup_sync_result: Arc<Mutex<Option<SyncOutcome>>>,
+    shared_update: Option<String>,
     scheduler_update: app::SchedulerUpdate,
 ) {
     rune::set_app_id("ranki");
@@ -103,6 +104,7 @@ pub fn run(
                 save_settings,
                 sync_at_startup,
                 startup_sync_result,
+                shared_update,
             };
             let mut state = if scene_seeded {
                 app::State::launch(launch)

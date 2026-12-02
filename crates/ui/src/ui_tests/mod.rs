@@ -278,6 +278,7 @@ fn seed(count: usize, save_settings: SettingsSaver) -> Result<Fixture, String> {
         save_settings,
         sync_at_startup: false,
         startup_sync_result: Arc::new(Mutex::new(None)),
+        shared_update: None,
     });
     let rt = runtime(state);
     Ok(Fixture {
@@ -316,6 +317,7 @@ fn typing_seed() -> Result<Fixture, String> {
         save_settings: no_save(),
         sync_at_startup: false,
         startup_sync_result: Arc::new(Mutex::new(None)),
+        shared_update: None,
     });
     let rt = runtime(state);
     Ok(Fixture {
@@ -520,6 +522,7 @@ fn counting_seed_with(
         save_settings: no_save(),
         sync_at_startup: false,
         startup_sync_result: Arc::new(Mutex::new(None)),
+        shared_update: None,
     });
     let rt = runtime(state);
     Ok((

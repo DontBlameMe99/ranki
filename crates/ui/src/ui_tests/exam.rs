@@ -22,6 +22,7 @@ fn phone_state() -> (tempfile::TempDir, State, i64) {
         save_settings: no_save(),
         sync_at_startup: false,
         startup_sync_result: Arc::new(Mutex::new(None)),
+        shared_update: None,
     });
     (dir, state, deck)
 }

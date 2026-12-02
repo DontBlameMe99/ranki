@@ -560,6 +560,19 @@ pub enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// List the packages imports recorded, apply their newer copies, or forget them.
+    ///
+    /// A package records itself when `ranki import` reads it. A newer copy of
+    /// that file applies its note text at the start of any command that can
+    /// change the collection, and when the window opens.
+    Shared {
+        /// Merge the newer copies now instead of waiting for the next run.
+        #[arg(long, conflicts_with = "forget")]
+        update: bool,
+        /// Stop watching the linked packages; they no longer update themselves.
+        #[arg(long)]
+        forget: bool,
+    },
     /// Sync once after the window closes, so quitting never waits for it.
     #[command(hide = true)]
     SyncAfterQuit,

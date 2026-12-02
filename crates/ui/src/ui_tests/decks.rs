@@ -1033,6 +1033,7 @@ fn a_deferred_launch_fills_the_deck_table_from_the_background_read()
         save_settings: no_save(),
         sync_at_startup: false,
         startup_sync_result: Arc::new(Mutex::new(None)),
+        shared_update: None,
     }));
 
     assert!(rt.state.startup_load.pending(), "the read is still owed");
@@ -1083,6 +1084,7 @@ fn a_read_the_collection_moved_under_keeps_the_newer_decks()
         save_settings: no_save(),
         sync_at_startup: false,
         startup_sync_result: Arc::new(Mutex::new(None)),
+        shared_update: None,
     }));
 
     let waker: rune::Waker = Arc::new(|| {});

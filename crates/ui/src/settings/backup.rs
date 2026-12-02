@@ -195,6 +195,7 @@ mod tests {
             save_settings: Arc::new(|_| Ok(())),
             sync_at_startup: false,
             startup_sync_result: Arc::new(Mutex::new(None)),
+            shared_update: None,
         });
         (dir, state)
     }
@@ -220,6 +221,7 @@ mod tests {
             }),
             sync_at_startup: false,
             startup_sync_result: Arc::new(Mutex::new(None)),
+            shared_update: None,
         });
         (dir, state, saved)
     }

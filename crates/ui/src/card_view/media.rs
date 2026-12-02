@@ -370,6 +370,7 @@ mod tests {
             save_settings: save,
             sync_at_startup: false,
             startup_sync_result: Arc::new(Mutex::new(None)),
+            shared_update: None,
         });
         state.sound = sound::Player::with_sink(sink);
         state

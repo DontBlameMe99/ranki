@@ -14,6 +14,7 @@ mod merge;
 mod package;
 mod proto;
 mod schema;
+pub mod shared;
 mod text;
 
 pub use error::FormatError;

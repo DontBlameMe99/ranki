@@ -88,6 +88,7 @@ fn sound_fixture() -> Result<(Fixture, Arc<Recorder>), String> {
         save_settings: no_save(),
         sync_at_startup: false,
         startup_sync_result: Arc::new(Mutex::new(None)),
+        shared_update: None,
     });
     let recorder = Arc::new(Recorder::default());
     let sink: Arc<dyn sound::Sink> =

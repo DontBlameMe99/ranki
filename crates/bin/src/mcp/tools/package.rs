@@ -2,6 +2,8 @@
 
 use std::fs;
 
+use ranki_format::shared::package_state;
+use ranki_format::shared::record_link;
 use rmcp::Json;
 
 use crate::mcp::RankiMcp;
@@ -28,11 +30,18 @@ pub(super) fn import_apkg(
         )));
     }
     server.store()?.checkpoint()?;
+    // The link records the file this import reads, so its state is taken first.
+    let read = package_state(&path);
     let report = ranki_format::import_apkg(
         &path,
         &server.paths.collection,
         &server.media_dir(),
     )?;
+    if let Some(state) = read
+        && let Err(error) = record_link(&server.paths.collection, &path, state)
+    {
+        eprintln!("ranki: shared: {error}");
+    }
     Ok(Json(ImportResult {
         path: input.path,
         notes_added: report.notes,

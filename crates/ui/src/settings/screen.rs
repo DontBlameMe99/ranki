@@ -108,6 +108,7 @@ mod tests {
             }),
             sync_at_startup: false,
             startup_sync_result: Arc::new(Mutex::new(None)),
+            shared_update: None,
         });
         let mut rt = Runtime::new(
             state,
@@ -208,6 +209,7 @@ mod tests {
             save_settings: Arc::new(|_| Ok(())),
             sync_at_startup: false,
             startup_sync_result: Arc::new(Mutex::new(None)),
+            shared_update: None,
         });
         let _ = state.store.set_rollover(0);
         state.settings.rollover = 0;

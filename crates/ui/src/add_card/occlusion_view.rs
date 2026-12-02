@@ -431,6 +431,7 @@ mod tests {
             save_settings: Arc::new(|_| Ok(())),
             sync_at_startup: false,
             startup_sync_result: Arc::new(Mutex::new(None)),
+            shared_update: None,
         });
         state.width = 320.0;
         let mut rt = Runtime::new(
@@ -470,6 +471,7 @@ mod tests {
             save_settings: Arc::new(|_| Ok(())),
             sync_at_startup: false,
             startup_sync_result: Arc::new(Mutex::new(None)),
+            shared_update: None,
         });
         seed_occlusion_scene(&mut state);
         // No decoder: only the picture file itself can answer.

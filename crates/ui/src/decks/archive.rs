@@ -21,6 +21,7 @@ fn run_archive(job: ArchiveJob) -> ArchiveResult {
             collection,
             media_dir,
             name,
+            state,
         } => {
             let result = ranki_format::import_apkg_with_options(
                 &path,
@@ -29,6 +30,15 @@ fn run_archive(job: ArchiveJob) -> ArchiveResult {
                 ranki_format::ImportOptions::default(),
             )
             .map(|report| {
+                if let Some(read) = state
+                    && let Err(error) = ranki_format::shared::record_link(
+                        &collection,
+                        &path,
+                        read,
+                    )
+                {
+                    eprintln!("ranki: shared: {error}");
+                }
                 format!(
                     "Imported {} notes, {} cards, {} media from {name}",
                     report.notes, report.cards, report.media
@@ -233,6 +243,7 @@ pub(super) fn import_deck(state: &mut AppState, tx: &mut Tx) {
         spawn_archive(
             state,
             ArchiveJob::Import {
+                state: ranki_format::shared::package_state(&path),
                 path,
                 collection,
                 media_dir,

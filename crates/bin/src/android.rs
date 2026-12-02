@@ -53,15 +53,32 @@ pub fn start() {
         save_settings(&config_dir, cache_dir.as_deref(), current)
     });
     let store = ReopeningCollection::new(&settings.paths.collection);
+    let shared_update = linked_update(&settings.paths);
     ranki_ui::run(
         Box::new(store),
         settings,
         save_settings,
         false,
         Arc::new(Mutex::new(None::<SyncOutcome>)),
+        shared_update,
         // Android runs no optimizer pass, so the slot stays empty.
         ranki_ui::SchedulerUpdate::default(),
     );
+}
+
+/// Merges newer copies of the packages imports recorded, before the window
+/// opens, and returns the line it shows when it does.
+fn linked_update(paths: &DataPaths) -> Option<String> {
+    match ranki_format::shared::update_linked(
+        &paths.collection,
+        &paths.media_dir,
+    ) {
+        Ok(summary) => summary.message(),
+        Err(error) => {
+            eprintln!("ranki: shared: {error}");
+            None
+        }
+    }
 }
 
 // Rune's Kotlin host does not pass Context files to Rust, so Android resolves
