@@ -95,6 +95,36 @@ fn a_live_plan_draws_a_chip_on_the_deck_row() {
 }
 
 #[test]
+fn a_phone_chip_drops_the_pace_and_keeps_the_days() {
+    let (_dir, mut state, deck) = phone_state();
+    state
+        .store
+        .write_exam_plan(&plan(deck, 24, 3))
+        .expect("write");
+    decks::refresh(&mut state);
+    let mut rt = runtime_at(state, (390.0, 844.0));
+    // The deck table starts below the fold at phone width.
+    rt.update(|_, tx| tx.scroll_to_bottom_instant("decks-scroll"));
+    rt.frame(0.2);
+
+    let chip = by_key(&rt, "exam-chip-Seeded");
+    assert!(contains(by_key(&rt, "deck-row-Seeded").rect, chip.rect));
+    let name = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.text.as_deref() == Some("Seeded"))
+        .expect("deck name");
+    assert!(name.rect[2] > 0.0, "the name keeps its room");
+    let text: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|element| contains(chip.rect, element.rect))
+        .filter_map(|element| element.text)
+        .collect();
+    assert_eq!(text, ["24d"], "the phone chip drops the pace");
+}
+
+#[test]
 fn the_dialog_fits_a_phone_and_previews_the_plan() {
     let (_dir, state, deck) = phone_state();
     let mut rt = runtime_at(state, (390.0, 844.0));

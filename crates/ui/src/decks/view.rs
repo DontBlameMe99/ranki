@@ -226,7 +226,7 @@ fn deck_row(
     }
     let chip = exam::chip_label(state, &deck_row.path);
     let chip = chip.map(|label| {
-        if columns.compact {
+        if theme::is_mobile_width(state.width) {
             chip_days(&label)
         } else {
             label
@@ -328,7 +328,6 @@ fn name_cell(
     } else if depth == 0 {
         name = name.child(el().w(44.0));
     }
-    let key = format!("exam-chip-{}", deck_row.path);
     // The exam chip rides with the name so the date reads as part of the
     // title.
     let label = row()
@@ -345,7 +344,9 @@ fn name_cell(
                 .truncate()
                 .min_w(0.0),
         )
-        .children(chip.map(|label| chip_pill(key, label, colors)));
+        .children(chip.map(|label| {
+            chip_pill(format!("exam-chip-{}", deck_row.path), label, colors)
+        }));
     // A grown line takes no height in the name column, which would leave the
     // column measured by the meta line alone and centered on it.
     let label = if depth == 0 { label } else { label.grow(1.0) };
