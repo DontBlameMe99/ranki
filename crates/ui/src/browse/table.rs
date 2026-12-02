@@ -93,11 +93,7 @@ fn marker(x: f32, colors: theme::Palette) -> El {
         .a11y_hidden()
 }
 
-fn deck_tile(
-    glyph: &'static rune::Icon,
-    small: bool,
-    colors: theme::Palette,
-) -> El {
+fn deck_tile(glyph: &'static rune::Icon, small: bool, hue: Color) -> El {
     let (size, radius, icon_size) = if small {
         (TILE_SMALL_SIZE, TILE_SMALL_RADIUS, TILE_SMALL_ICON_SIZE)
     } else {
@@ -106,10 +102,10 @@ fn deck_tile(
     row()
         .size(size, size)
         .radius(radius)
-        .fill(theme::alpha(colors.mauve, 0.16))
+        .fill(theme::alpha(hue, 0.16))
         .items_center()
         .justify_center()
-        .child(components::icon(glyph, icon_size, colors.mauve))
+        .child(components::icon(glyph, icon_size, hue))
 }
 
 fn group_fill(group: &BrowseGroup, sub: bool, colors: theme::Palette) -> Color {
@@ -211,7 +207,11 @@ pub(super) fn group_row(
                     colors.subtext,
                 )),
         ))
-        .child(deck_tile(glyph, sub || !wide, colors))
+        .child(deck_tile(
+            glyph,
+            sub || !wide,
+            theme::deck_hue(&group.path, colors),
+        ))
         .child(name);
     if sub {
         first = first.pl(sub_indent);

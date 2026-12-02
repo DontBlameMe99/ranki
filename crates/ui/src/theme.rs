@@ -329,6 +329,35 @@ pub fn queue_text(code: u8, theme: Theme) -> Color {
     }
 }
 
+/// How many accents a deck can take.
+const DECK_HUES: u32 = 6;
+
+/// The hue a deck carries on every screen. The first letter of the deck's own
+/// name picks it, so the deck table, the browser, and the add-card deck picker
+/// agree, and a reader can guess a deck's color from its name. Another
+/// character takes its hue from its own code point, so an accented name keeps
+/// one hue in either case.
+#[must_use]
+pub fn deck_hue(path: &str, colors: Palette) -> Color {
+    let name = path.rsplit("::").next().unwrap_or(path);
+    let letter = name.chars().next().map_or(0, |first| {
+        let lowered = first.to_lowercase().next().unwrap_or(first);
+        if lowered.is_ascii_lowercase() {
+            u32::from(lowered).saturating_sub(u32::from(b'a'))
+        } else {
+            u32::from(lowered)
+        }
+    });
+    match letter % DECK_HUES {
+        0 => colors.mauve,
+        1 => colors.blue,
+        2 => colors.teal,
+        3 => colors.green,
+        4 => colors.peach,
+        _ => colors.red,
+    }
+}
+
 pub const FONT_FAMILY: &str = "Inter";
 pub const MONO_FAMILY: &str = "JetBrains Mono";
 
@@ -545,11 +574,11 @@ mod tests {
         SPACE_RELATED, SPACE_SECTION, STAGE_HEIGHT, STAGE_PADDING,
         STAGE_RADIUS, STAGE_WIDTH, TEXT_CAPTION, TEXT_HEADING, TEXT_LABEL,
         TEXT_OVERLINE, TEXT_SECTION, Theme, accent_hover, accent_press, alpha,
-        blend, compact_content, contrast, control_border, h, interval_label,
-        is_mobile_width, keycap_ink, latte, mocha, muted_ink, nav_width,
-        page_padding, page_width, palette, parse_hex_color, placeholder_color,
-        rating_fill, rating_label, resolve_theme, stage_width, text_style,
-        visible_nav_width,
+        blend, compact_content, contrast, control_border, deck_hue, h,
+        interval_label, is_mobile_width, keycap_ink, latte, mocha, muted_ink,
+        nav_width, page_padding, page_width, palette, parse_hex_color,
+        placeholder_color, rating_fill, rating_label, resolve_theme,
+        stage_width, text_style, visible_nav_width,
     };
     use crate::ThemeChoice;
 
@@ -582,6 +611,19 @@ mod tests {
         assert_eq!(rating_fill(2, Theme::Dark), mocha().peach);
         assert_eq!(rating_fill(3, Theme::Light), latte().green);
         assert_eq!(rating_fill(4, Theme::Light), latte().blue);
+    }
+
+    #[test]
+    fn a_deck_hue_follows_the_deck_name() {
+        let colors = mocha();
+        assert_eq!(deck_hue("Anatomy", colors), deck_hue("anatomy", colors));
+        assert_eq!(deck_hue("Über", colors), deck_hue("über", colors));
+        assert_eq!(
+            deck_hue("rbbk::german", colors),
+            deck_hue("german", colors)
+        );
+        assert_ne!(deck_hue("german", colors), deck_hue("rbbk", colors));
+        assert_eq!(deck_hue("", colors), colors.mauve);
     }
 
     #[test]

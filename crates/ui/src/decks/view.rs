@@ -16,7 +16,7 @@ use super::{
     MenuState, State,
     actions::{open_create, study, toggle_deck},
     screen::toolbar_button,
-    style::{contains_lowercase, deck_hue},
+    style::contains_lowercase,
     tree::{DeckRow, build_rows},
 };
 
@@ -364,7 +364,7 @@ fn name_cell(
             .min_w(0.0)
             .child(meta());
         name.child(components::icon_tile(
-            deck_hue(&deck_row.path, colors),
+            theme::deck_hue(&deck_row.path, colors),
             if deck_row.has_children {
                 &icons::DECK_LAYERS
             } else {

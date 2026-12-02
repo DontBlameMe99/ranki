@@ -12,7 +12,7 @@ use crate::{
     decks, review, theme,
 };
 use ranki_model::{CardQueue, CardType, NewNote, StockModelKind, Store};
-use rune::{ElementInfo, Key, Mods};
+use rune::{Color, ElementInfo, Key, Mods};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -540,6 +540,100 @@ fn a_studied_deck_row_is_not_marked() -> Result<(), String> {
             && contains(row.rect, element.rect)
     });
     assert!(!marked, "no accent line marks the studied row");
+    Ok(())
+}
+
+/// Whether the container paints a deck's color tile: a tinted square in `hue`.
+fn paints_deck_tile(rt: &Rt, container: &ElementInfo, hue: Color) -> bool {
+    rt.elements().into_iter().any(|element| {
+        !element.exiting
+            && near(element.rect[2], element.rect[3])
+            && element.rect[2] >= 24.0
+            && element.fill == theme::alpha(hue, 0.16)
+            && contains(container.rect, element.rect)
+    })
+}
+
+#[test]
+fn a_deck_keeps_one_color_on_every_screen() -> Result<(), String> {
+    let mut f = decks_fixture()?;
+    let colors = f.rt.state.colors();
+    let parent_hue = theme::deck_hue("Parent", colors);
+    let child_hue = theme::deck_hue("Parent::Child", colors);
+    assert_ne!(parent_hue, child_hue, "a subdeck takes its own hue");
+
+    let model =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?;
+    let child =
+        f.rt.state
+            .decks
+            .iter()
+            .find(|deck| deck.name == "Parent::Child")
+            .map(|deck| deck.id)
+            .ok_or("no child deck")?;
+    let note = NewNote {
+        model_id: model.id,
+        deck_id: child,
+        fields: vec![String::from("Where?"), String::from("Here")],
+        tags: Vec::new(),
+    };
+    let _ =
+        f.rt.state
+            .store
+            .add_note(&note)
+            .map_err(|error| error.to_string())?;
+
+    f.rt.update(|state, _| state.reload_collection());
+    let parent = by_key(&f.rt, "deck-row-Parent");
+    assert!(
+        paints_deck_tile(&f.rt, &parent, parent_hue),
+        "the deck table paints the row's tile in the deck's hue"
+    );
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    let group = by_key(&f.rt, "browse-group-Parent");
+    assert!(
+        paints_deck_tile(&f.rt, &group, parent_hue),
+        "the browser paints the deck in the hue the table gave it"
+    );
+    click_key(&mut f.rt, "browse-group-Parent")?;
+    f.rt.frame(STEP);
+    let subdeck = by_key(&f.rt, "browse-group-Parent::Child");
+    assert!(
+        paints_deck_tile(&f.rt, &subdeck, child_hue),
+        "the browser gives the subdeck its own hue"
+    );
+
+    f.rt.update(|state, tx| state.goto(View::AddCard, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| state.add.deck_id = Some(child));
+    f.rt.frame(STEP);
+    let button = by_key(&f.rt, "add-deck-picker");
+    assert!(
+        paints_deck_tile(&f.rt, &button, child_hue),
+        "the add form paints the chosen deck in its hue"
+    );
+
+    click_key(&mut f.rt, "add-deck-picker")?;
+    f.rt.frame(STEP);
+    let index =
+        f.rt.state
+            .decks
+            .iter()
+            .position(|deck| deck.id == child)
+            .ok_or("the child deck left the list")?;
+    let row = by_key(&f.rt, &format!("add-deck-{index}"));
+    let tinted = f.rt.elements().into_iter().any(|element| {
+        !element.exiting
+            && element.role == "icon"
+            && element.text_color == Some(child_hue)
+            && contains(row.rect, element.rect)
+    });
+    assert!(tinted, "the picker paints the deck's row in its hue");
     Ok(())
 }
 
