@@ -208,10 +208,27 @@ pub(super) const fn due_total(stats: DeckStats) -> usize {
         .saturating_add(stats.review_cards)
 }
 
+/// Shortest a forecast bar gets, so a day with nothing due keeps its stub.
+/// Tracks `statistics::chart::MIN_BAR`, the stub the statistics charts use.
+const FORECAST_STUB: f32 = 5.0;
+
 #[expect(
     clippy::cast_precision_loss,
     reason = "forecast bar heights fit in f32"
 )]
 pub(super) fn forecast_height(count: usize) -> f32 {
-    count.saturating_mul(6).min(126) as f32
+    (count.saturating_mul(6).min(126) as f32).max(FORECAST_STUB)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::forecast_height;
+
+    #[test]
+    fn forecast_heights_keep_a_stub_for_empty_days() {
+        assert_eq!(forecast_height(0), 5.0);
+        assert_eq!(forecast_height(1), 6.0);
+        assert_eq!(forecast_height(21), 126.0);
+        assert_eq!(forecast_height(400), 126.0);
+    }
 }

@@ -427,7 +427,11 @@ impl State {
                         el().w_full()
                             .h(forecast_height(*count))
                             .radius(6.0)
-                            .fill(colors.mauve),
+                            .fill(if *count == 0 {
+                                colors.surface0
+                            } else {
+                                colors.mauve
+                            }),
                     )
                     .child(
                         text(weekday)
