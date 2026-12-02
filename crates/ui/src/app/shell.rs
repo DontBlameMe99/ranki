@@ -190,6 +190,7 @@ mod tests {
         app::{Launch, State, ToastKind, UiAction, View, dispatch},
         components::{TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY},
         theme::NAV_WIDTH_MIN,
+        ui_tests::field_editor,
     };
     use ranki_model::{NewNote, StockModelKind, Store};
     use std::sync::{Arc, Mutex};
@@ -567,8 +568,12 @@ mod tests {
         state.view = View::AddCard;
         add_card::refresh(&mut state);
         let mut rt = phone(state);
-        assert!(bottom(&rt, "add-field-1") > band(), "the field starts low");
-        let (x, y) = rt.find("add-field-1").expect("the second field");
+        assert!(bottom(&rt, "add-field-0") > band(), "the field starts low");
+        // The box opens with its toolbar, so the tap goes to the text under it.
+        let editor =
+            field_editor(&rt, "add-field-0").expect("the field's editor");
+        let (x, y) =
+            (editor.rect[0] + editor.rect[2] * 0.5, editor.rect[1] + 10.0);
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.05);
@@ -584,7 +589,7 @@ mod tests {
             caret[1] + caret[3] <= band() + 0.5,
             "the caret scrolled above the keyboard: {caret:?}"
         );
-        let field = element(&rt, "add-field-1");
+        let field = element(&rt, "add-field-0");
         assert!(
             field.visible[1] < band(),
             "the field shows above the keyboard: {:?}",

@@ -32,6 +32,19 @@ impl ColorTarget {
             Self::Background => "Background color",
         }
     }
+
+    /// Where this target's button sits in one field's pair of anchors.
+    const fn slot(self) -> usize {
+        match self {
+            Self::Text => 0,
+            Self::Background => 1,
+        }
+    }
+
+    /// The anchor for this target's button in `field`.
+    const fn anchor(self, field: usize) -> usize {
+        field.saturating_mul(2).saturating_add(self.slot())
+    }
 }
 
 pub(super) fn color_buttons(colors: Palette, index: usize) -> Vec<El> {
@@ -63,18 +76,18 @@ pub(super) fn color_buttons(colors: Palette, index: usize) -> Vec<El> {
             },
         )
         .on_layout_tx(move |s: &mut AppState, rect, _| {
-            let slot = match target {
-                ColorTarget::Text => 0,
-                ColorTarget::Background => 1,
-            };
-            set_color_anchor(s, slot, rect);
+            set_color_anchor(s, target.anchor(index), rect);
         })
     })
     .collect()
 }
 
-fn set_color_anchor(state: &mut AppState, slot: usize, rect: [f32; 4]) {
-    if let Some(anchor) = state.add.color_anchors.get_mut(slot) {
+fn set_color_anchor(state: &mut AppState, key: usize, rect: [f32; 4]) {
+    let anchors = &mut state.add.color_anchors;
+    if anchors.len() <= key {
+        anchors.resize(key.saturating_add(1), [0.0; 4]);
+    }
+    if let Some(anchor) = anchors.get_mut(key) {
         *anchor = rect;
     }
 }
@@ -126,6 +139,7 @@ pub(super) fn color_popup(
     kit: &kit::Kit,
     target: ColorTarget,
     index: usize,
+    bottom: f32,
 ) -> El {
     let colors = state.colors();
     let theme = state.theme();
@@ -159,19 +173,26 @@ pub(super) fn color_popup(
                 ),
         );
     }
-    let slot = match target {
-        ColorTarget::Text => 0,
-        ColorTarget::Background => 1,
-    };
     let [anchor_x, y, _w, h] = state
         .add
         .color_anchors
-        .get(slot)
+        .get(target.anchor(index))
         .copied()
         .unwrap_or_default();
     let width = 300.0;
     let x = anchor_x.min(state.width - width).max(0.0);
-    components::popup(colors, "add-color-popup", x, y + h, width)
+    // The bar sits low on a phone, so the picker opens above its button when
+    // the space below cannot hold it.
+    let below = y + h;
+    let top = if below + state.add.color_popup_h <= bottom {
+        below
+    } else {
+        (y - state.add.color_popup_h).max(0.0)
+    };
+    components::popup(colors, "add-color-popup", x, top, width)
+        .on_layout_tx(|s: &mut AppState, rect, _| {
+            s.add.color_popup_h = rect[3];
+        })
         .padding(theme::SPACE_RELATED)
         .gap(theme::SPACE_GROUP)
         .radius(16.0)

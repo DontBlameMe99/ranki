@@ -451,6 +451,21 @@ fn by_key(rt: &Rt, key: &str) -> ElementInfo {
         .unwrap_or_else(|| panic!("no element with key {key}"))
 }
 
+/// The focusable text box inside a field box, found through the field's key so
+/// a formatting bar that wraps under it cannot be hit instead.
+pub fn field_editor(rt: &Rt, field: &str) -> Result<ElementInfo, String> {
+    let prefix = format!("{}/", by_key(rt, field).path);
+    rt.elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.path.starts_with(&prefix)
+                && element.role == "textbox"
+                && element.focusable
+        })
+        .ok_or_else(|| format!("no editor inside {field}"))
+}
+
 /// Elements drawn inside the element with `key`.
 fn descendants(rt: &Rt, key: &str) -> Vec<ElementInfo> {
     let root = by_key(rt, key);
