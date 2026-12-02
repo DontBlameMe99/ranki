@@ -21,7 +21,6 @@ use super::{
 };
 
 const ROW_HEIGHT_ESTIMATE: f32 = 60.0;
-const EAGER_DECK_ROWS: usize = 128;
 
 impl State {
     fn sync_rows(&self, state: &AppState) {
@@ -78,7 +77,12 @@ impl State {
             .fill(colors.base)
             .clip_rounded(theme::PANEL_RADIUS - frame)
             .child(header);
-        if count <= EAGER_DECK_ROWS {
+        // Every row is built again on each commit, so a table taller than the
+        // window draws only the rows it shows.
+        let eager_rows = f32::from(u16::try_from(count).unwrap_or(u16::MAX))
+            * ROW_HEIGHT_ESTIMATE
+            <= state.height;
+        if eager_rows {
             let rows = self.rows.borrow();
             for row in rows.iter() {
                 table.push_child(deck_row(state, style, row, columns));

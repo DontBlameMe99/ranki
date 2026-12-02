@@ -6,7 +6,6 @@
 mod calendar;
 mod view;
 
-use std::collections::HashMap;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
@@ -285,26 +284,24 @@ pub fn remove(state: &mut AppState) {
 }
 
 /// The plan that governs a deck path: its own, or the closest parent's.
+///
+/// Live plans are rare and deck rows are not, so this walks the plans outward
+/// from the row's own path instead of mapping every deck for every row.
 fn status_for<'a>(state: &'a AppState, path: &str) -> Option<&'a ExamStatus> {
-    let ids: HashMap<&str, Id> = state
-        .decks
-        .iter()
-        .map(|deck| (deck.name.as_str(), deck.id))
-        .collect();
-    let mut names = vec![path];
-    let mut prefix = path;
-    while let Some((parent, _)) = prefix.rsplit_once("::") {
-        names.push(parent);
-        prefix = parent;
+    let mut name = path;
+    loop {
+        let status = state.decks_ui.exam.iter().find(|status| {
+            state
+                .decks
+                .iter()
+                .any(|deck| deck.id == status.plan.deck && deck.name == name)
+        });
+        if status.is_some() {
+            return status;
+        }
+        let (parent, _) = name.rsplit_once("::")?;
+        name = parent;
     }
-    names.into_iter().find_map(|name| {
-        let id = ids.get(name)?;
-        state
-            .decks_ui
-            .exam
-            .iter()
-            .find(|status| status.plan.deck == *id)
-    })
 }
 
 /// The chip a deck row shows, or `None` when no plan is live.

@@ -8,6 +8,7 @@ use ranki_model::ThemeChoice;
 use rune::Color;
 use rune::color::{hex, srgb_decode, srgb_encode};
 use rune::tok::{TextStyle, motion};
+use std::sync::OnceLock;
 
 pub use swatches::card_colors;
 
@@ -57,8 +58,12 @@ fn h(value: &str) -> Color {
     hex(value).unwrap_or(Color::TRANSPARENT)
 }
 
+/// Dark Catppuccin Mocha. Views ask for a palette many times per frame, so the
+/// fourteen colours are parsed once.
+#[must_use]
 pub fn mocha() -> Palette {
-    Palette {
+    static PARSED: OnceLock<Palette> = OnceLock::new();
+    *PARSED.get_or_init(|| Palette {
         base: h("#1e1e2e"),
         mantle: h("#181825"),
         crust: h("#11111b"),
@@ -73,11 +78,14 @@ pub fn mocha() -> Palette {
         green: h("#a6e3a1"),
         blue: h("#89b4fa"),
         teal: h("#94e2d5"),
-    }
+    })
 }
 
+/// Light Catppuccin Latte, parsed once like [`mocha`].
+#[must_use]
 pub fn latte() -> Palette {
-    Palette {
+    static PARSED: OnceLock<Palette> = OnceLock::new();
+    *PARSED.get_or_init(|| Palette {
         base: h("#eff1f5"),
         mantle: h("#e6e9ef"),
         crust: h("#dce0e8"),
@@ -92,7 +100,7 @@ pub fn latte() -> Palette {
         green: h("#40a02b"),
         blue: h("#1e66f5"),
         teal: h("#179299"),
-    }
+    })
 }
 
 #[must_use]

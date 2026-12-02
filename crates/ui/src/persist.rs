@@ -63,6 +63,7 @@ pub fn capture(state: &State) -> UiState {
         last_saved: _,
         pending_ui_write: _,
         filtered_deck: _,
+        kit_cache: _,
     } = state;
 
     UiState {
