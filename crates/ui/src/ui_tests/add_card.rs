@@ -1393,7 +1393,8 @@ fn each_field_color_button_opens_its_own_picker() -> Result<(), String> {
         let popup = by_key(&f.rt, "add-color-popup");
         assert!(
             near(popup.rect[0], button[0])
-                && near(popup.rect[1], button[1] + button[3]),
+                && (near(popup.rect[1], button[1] + button[3])
+                    || near(popup.rect[1], button[1] - popup.rect[3])),
             "{field}'s picker opens at its own button: button {button:?}, popup {:?}",
             popup.rect
         );
@@ -1421,7 +1422,8 @@ fn each_field_color_button_opens_its_own_picker() -> Result<(), String> {
     Ok(())
 }
 
-/// The picker opens above a bar that sits too low to hold it.
+/// The picker opens above a bar that sits too low to hold it, in the band the
+/// keyboard leaves for it.
 #[test]
 fn a_low_bar_opens_its_picker_above_itself() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
@@ -1441,6 +1443,24 @@ fn a_low_bar_opens_its_picker_above_itself() -> Result<(), String> {
     assert!(
         popup.rect[1] + popup.rect[3] <= button[1] + 0.5,
         "the picker opens above the bar: popup {:?}, button {button:?}",
+        popup.rect
+    );
+
+    let mut f = seed(1, no_save())?;
+    app::setup(&mut f.rt.state, Arc::new(|| {}));
+    let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
+    rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    rt.frame(STEP);
+    rt.set_keyboard_inset(320.0);
+    rt.frame(STEP);
+    let band = 524.0;
+    let button = toolbar_button_rect(&rt, "add-field-0", "Text color")?;
+    click_center(&mut rt, button);
+    rt.frame(STEP);
+    let popup = by_key(&rt, "add-color-popup");
+    assert!(
+        popup.rect[1] + popup.rect[3] <= band + 0.5,
+        "the picker clears the keyboard: {:?}",
         popup.rect
     );
     Ok(())

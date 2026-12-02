@@ -241,7 +241,7 @@ impl State {
     pub fn overlays(
         &self,
         state: &AppState,
-        _cx: &mut Cx<AppState>,
+        cx: &Cx<AppState>,
         layer: &mut Vec<El>,
         kit: &kit::Kit,
     ) {
@@ -268,7 +268,10 @@ impl State {
             layer.push(deck_popup(state, kit));
         }
         if let Some((target, index)) = state.add.color_picker {
-            layer.push(color_popup(state, kit, target, index));
+            // The layer sits in the band the soft keyboard leaves, so the
+            // picker must fit that band rather than the whole window.
+            let bottom = cx.layout("root").map_or(state.height, |rect| rect[3]);
+            layer.push(color_popup(state, kit, target, index, bottom));
         }
     }
 }

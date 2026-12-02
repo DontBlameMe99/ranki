@@ -139,6 +139,7 @@ pub(super) fn color_popup(
     kit: &kit::Kit,
     target: ColorTarget,
     index: usize,
+    bottom: f32,
 ) -> El {
     let colors = state.colors();
     let theme = state.theme();
@@ -183,7 +184,7 @@ pub(super) fn color_popup(
     // The bar sits low on a phone, so the picker opens above its button when
     // the space below cannot hold it.
     let below = y + h;
-    let top = if below + state.add.color_popup_h <= state.height {
+    let top = if below + state.add.color_popup_h <= bottom {
         below
     } else {
         (y - state.add.color_popup_h).max(0.0)
