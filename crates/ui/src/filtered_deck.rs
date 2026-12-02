@@ -302,10 +302,14 @@ pub fn dialog(
     if !form.reschedule {
         body = body
             .child(
-                text("Preview delays in seconds. Zero returns the card home.")
-                    .font(theme::text_style(12.0, 400.0))
-                    .color(colors.subtext)
-                    .wrap(),
+                text(
+                    "Answers do not change the real due dates. Each number is \
+                     a delay in seconds before the card is due again. Zero \
+                     sends it back to its home deck.",
+                )
+                .font(theme::text_style(12.0, 400.0))
+                .color(colors.subtext)
+                .wrap(),
             )
             .child(
                 row()
