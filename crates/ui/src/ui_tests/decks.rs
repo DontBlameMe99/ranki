@@ -759,6 +759,40 @@ fn decks_fixture_with_long_nested_deck() -> Result<Fixture, String> {
 }
 
 #[test]
+fn decks_search_width_follows_the_breakpoint() -> Result<(), String> {
+    for (viewport, expected) in [
+        ((390.0, 844.0), 390.0 - 2.0 * theme::SPACE_BLOCK),
+        ((600.0, 800.0), 600.0 - 2.0 * theme::SPACE_BLOCK),
+        ((639.0, 800.0), 639.0 - 2.0 * theme::SPACE_BLOCK),
+        ((640.0, 800.0), 320.0),
+        ((834.0, 1112.0), 320.0),
+        ((1280.0, 800.0), 320.0),
+    ] {
+        let f = decks_fixture()?;
+        let mut rt = runtime_at(f.rt.state, viewport);
+        rt.frame(0.05);
+
+        let search = by_key(&rt, "decks-search");
+        let shell_path = search
+            .path
+            .rsplit_once('/')
+            .map(|(path, _)| path.to_owned())
+            .ok_or("no search shell path")?;
+        let shell = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.path == shell_path)
+            .ok_or("no search shell")?;
+        assert_near(
+            shell.rect[2],
+            expected,
+            &format!("search width at {viewport:?}"),
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn decks_phone_table_hides_queue_columns() -> Result<(), String> {
     let mut f = decks_fixture_with_long_nested_deck()?;
     let state = f.rt.state;

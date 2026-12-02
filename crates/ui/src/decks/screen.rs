@@ -54,7 +54,7 @@ impl State {
                         .px(px)
                         .pt(pt)
                         .pb(pb)
-                        .child(self.header(style, compact))
+                        .child(self.header(style, state.width))
                         .child(self.summary(state, style, compact, width))
                         .child(self.table(state, style, compact)),
                 ),
@@ -192,8 +192,11 @@ impl State {
         }
     }
 
-    fn header(&self, style: Style, compact: bool) -> El {
+    fn header(&self, style: Style, viewport: f32) -> El {
         let colors = style.colors;
+        let compact = theme::compact_content(viewport);
+        let mobile = theme::is_mobile_width(viewport);
+        let content = viewport - 2.0 * theme::page_padding(compact).0;
         let title = components::page_title("Decks", colors.text);
         let search = components::search_shell(colors, 0.0)
             .focus_within_ring(1.0, -1.0, colors.mauve)
@@ -217,7 +220,9 @@ impl State {
                     }),
             )
             .child(components::keycap(colors, false, "/"));
-        let search = if compact {
+        let search = if mobile {
+            search.w_full().max_w(content)
+        } else if compact {
             search.w_full().max_w(320.0)
         } else {
             search.w(320.0)
