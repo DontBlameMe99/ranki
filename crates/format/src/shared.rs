@@ -73,6 +73,31 @@ impl UpdateSummary {
     pub fn notes(&self) -> usize {
         self.updated.iter().map(|source| source.report.notes).sum()
     }
+
+    /// One sentence the window shows after an update lands, or `None` when
+    /// nothing applied.
+    #[must_use]
+    pub fn message(&self) -> Option<String> {
+        let first = self.updated.first()?;
+        if self.updated.len() > 1 {
+            return Some(format!(
+                "Updated {} linked packages.",
+                self.updated.len()
+            ));
+        }
+        let name = first.path.file_name().map_or_else(
+            || first.path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let notes = self.notes();
+        Some(if notes == 0 {
+            format!("Updated the deck from {name}.")
+        } else if notes == 1 {
+            format!("Updated 1 note from {name}.")
+        } else {
+            format!("Updated {notes} notes from {name}.")
+        })
+    }
 }
 
 /// Where one collection's links live.

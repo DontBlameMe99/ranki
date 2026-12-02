@@ -33,7 +33,7 @@ pub fn update_once(settings: &Settings) -> Option<String> {
             for line in summary_lines(&summary) {
                 eprintln!("ranki: shared: {line}");
             }
-            window_message(&summary)
+            summary.message()
         }
         Err(error) => {
             eprintln!("ranki: shared: {error}");
@@ -184,23 +184,6 @@ fn summary_lines(summary: &UpdateSummary) -> Vec<String> {
         ));
     }
     lines
-}
-
-fn window_message(summary: &UpdateSummary) -> Option<String> {
-    let first = summary.updated.first()?;
-    if summary.updated.len() > 1 {
-        return Some(format!(
-            "Updated {} linked packages.",
-            summary.updated.len()
-        ));
-    }
-    let notes = summary.notes();
-    let name = file_name(&first.path);
-    Some(if notes == 0 {
-        format!("Updated the deck from {name}.")
-    } else {
-        format!("Updated {} from {name}.", notes_text(notes))
-    })
 }
 
 fn notes_text(notes: usize) -> String {
