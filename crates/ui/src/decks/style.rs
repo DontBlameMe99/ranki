@@ -15,7 +15,7 @@ pub(super) fn contains_lowercase(haystack: &str, needle_lower: &str) -> bool {
     haystack.to_lowercase().contains(needle_lower)
 }
 
-pub(super) fn unix_now() -> i64 {
+pub fn unix_now() -> i64 {
     i64::try_from(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

@@ -1,5 +1,9 @@
 //! One automatic collection sync per command, and its warnings.
 
+use std::env;
+use std::process::Command;
+use std::process::Stdio;
+
 use ranki_model::Settings;
 use ranki_sync::SyncError;
 use ranki_sync::SyncOutcome;
@@ -23,6 +27,33 @@ pub(crate) fn sync_once<T: SyncTransport>(
 ) -> Result<SyncOutcome, SyncError> {
     let mut client = build_client(transport, settings, auth)?;
     client.sync(auth.and_then(|credentials| credentials.login.clone()))
+}
+
+/// Starts the sync the window would otherwise run after it closes.
+///
+/// Quitting must not wait for the network, so the upload runs in its own
+/// process, which reads the same config and inherits the same credentials.
+pub(crate) fn after_quit(settings: &Settings) {
+    let Ok(binary) = env::current_exe() else {
+        eprintln!("ranki: sync: cannot find the binary to sync after quitting");
+        return;
+    };
+    let mut command = Command::new(binary);
+    command.arg("sync-after-quit");
+    if let Some(dir) = settings.paths.collection.parent() {
+        command.arg("--data-dir").arg(dir);
+    }
+    // A flag that turned syncing on for the window command does not reach the
+    // config file, so the child is told the same thing.
+    command.arg("--sync");
+    let spawned = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    if spawned.is_err() {
+        eprintln!("ranki: sync: cannot start the sync after quitting");
+    }
 }
 
 /// Prints a warning only for outcomes that need user attention.

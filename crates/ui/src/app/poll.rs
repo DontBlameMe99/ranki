@@ -1,9 +1,14 @@
 //! Timers: startup work, screen ticks, the collection stamp, and toasts.
 
+use std::sync::PoisonError;
+
 use rune::Tx;
 
 use super::collection::current_stamp;
-use super::{EXTERNAL_CHANGE_MESSAGE, PendingScene, State, ToastKind, View};
+use super::{
+    EXTERNAL_CHANGE_MESSAGE, PendingScene, State, ToastKind, View,
+    poll_startup_load,
+};
 use crate::{browse, decks, review, settings, statistics, sync};
 
 /// Timers: the toast deadline, the study clock, the pending window write, and
@@ -11,6 +16,8 @@ use crate::{browse, decks, review, settings, statistics, sync};
 pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     changed |= poll_startup(state, now, tx);
+    changed |= poll_startup_load(state);
+    changed |= poll_scheduler(state);
     changed |= poll_pending_scene(state, tx);
     changed |= poll_settings(state);
     changed |= poll_collection_stamp(state);
@@ -23,6 +30,31 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.request_poll();
     }
     changed
+}
+
+/// Adopts the weights the optimizer fitted while the window was open, so this
+/// session schedules with them instead of waiting for the next launch.
+fn poll_scheduler(state: &mut State) -> bool {
+    let fitted = state
+        .scheduler_update
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let Some(params) = fitted else {
+        return false;
+    };
+    state
+        .options
+        .fsrs_params
+        .clone_from(&params.weights().to_vec());
+    state.options.fsrs_decay = params.decay();
+    state
+        .last_saved
+        .fsrs_params
+        .clone_from(&state.options.fsrs_params);
+    state.last_saved.fsrs_decay = state.options.fsrs_decay;
+    state.scheduler = ranki_core::from_settings(&state.options);
+    true
 }
 
 /// Advances the clock and starts the work owed on the first frame.
@@ -66,7 +98,9 @@ fn poll_settings(state: &mut State) -> bool {
 }
 
 fn poll_collection_stamp(state: &mut State) -> bool {
-    if state.clock < state.collection_checked_at {
+    // The startup read owns the stamp until it lands.
+    if state.startup_load.pending() || state.clock < state.collection_checked_at
+    {
         return false;
     }
     state.collection_checked_at = state.clock + 1.0;

@@ -78,6 +78,15 @@ pub fn dispatch_command(
     let collection_path = run.settings.paths.collection.as_path();
     let media_dir = run.settings.paths.media_dir.as_path();
     match command {
+        Command::SyncAfterQuit => {
+            // Nothing reads this result: the window it belongs to is gone.
+            let _ = sync::sync_once(
+                sync::TransportRef(transport),
+                &run.settings,
+                run.auth.as_ref(),
+            );
+            Ok(())
+        }
         Command::Mcp => {
             mcp::serve(&run.settings.paths, scheduler, run.settings.math_syntax)
         }
@@ -399,7 +408,8 @@ pub fn run_store_command(
         Command::Stats { deck } => print_stats(collection, deck.as_ref(), json),
         #[cfg(feature = "desktop")]
         Command::Gui { .. } => Ok(()),
-        Command::Import { .. }
+        Command::SyncAfterQuit
+        | Command::Import { .. }
         | Command::Export { .. }
         | Command::ExportColpkg { .. }
         | Command::Check

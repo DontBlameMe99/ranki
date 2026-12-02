@@ -560,6 +560,9 @@ pub enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// Sync once after the window closes, so quitting never waits for it.
+    #[command(hide = true)]
+    SyncAfterQuit,
     /// Serve the Model Context Protocol over stdio.
     Mcp,
     /// Print a shell completion script to stdout.

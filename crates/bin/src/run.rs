@@ -59,7 +59,14 @@ pub fn run_with_sync(
     transport: &mut dyn SyncTransport,
     paths: ranki_model::DataPaths,
 ) -> CliResult<()> {
-    if let Err(error) = backup::at_launch(config, &paths) {
+    // The window copies the collection on its own thread, so opening it never
+    // waits for the copy. Every other command had its write after this point.
+    #[cfg(feature = "desktop")]
+    let window =
+        matches!(cli.command.as_ref(), None | Some(Command::Gui { .. }));
+    #[cfg(not(feature = "desktop"))]
+    let window = false;
+    if !window && let Err(error) = backup::at_launch(config, &paths) {
         eprintln!("ranki: backup: {error}");
     }
     let json = cli.json;
@@ -85,7 +92,8 @@ pub struct SyncRun {
     pub restore_command: bool,
     pub import_snapshot: Option<ImportSnapshot>,
     pub json: bool,
-    warn_shutdown_sync: bool,
+    /// The window uploads the session from its own process after it closes.
+    after_quit: bool,
 }
 
 #[expect(
@@ -178,8 +186,7 @@ fn setup_sync_run(
     let auto_sync = auto_sync_enabled && automatic_sync_allowed(&command);
     #[cfg(feature = "desktop")]
     let defer_startup_sync = matches!(&command, Command::Gui { .. })
-        && auth.is_none()
-        && sync::has_stored_key(&settings);
+        && sync::hand_key_to_window(&settings, auth.as_ref());
     #[cfg(not(feature = "desktop"))]
     let defer_startup_sync = false;
 
@@ -202,9 +209,9 @@ fn setup_sync_run(
     }
     let final_settings = settings.clone();
     #[cfg(feature = "desktop")]
-    let warn_shutdown_sync = !matches!(&command, Command::Gui { .. });
+    let after_quit = matches!(&command, Command::Gui { .. });
     #[cfg(not(feature = "desktop"))]
-    let warn_shutdown_sync = true;
+    let after_quit = false;
     let restore_command = import_kind == PackageKind::Colpkg;
 
     Ok((
@@ -221,7 +228,7 @@ fn setup_sync_run(
             restore_command,
             import_snapshot,
             json,
-            warn_shutdown_sync,
+            after_quit,
         },
     ))
 }
@@ -249,12 +256,16 @@ fn finish_sync_run(
         !matches!(outcome, SyncOutcome::RetryLater { .. })
     });
     if shutdown_sync && startup_settled {
-        let _ = sync_once_and_warn(
-            transport,
-            &run.final_settings,
-            shutdown_auth.as_ref(),
-            run.warn_shutdown_sync,
-        );
+        if run.after_quit {
+            sync::after_quit(&run.final_settings);
+        } else {
+            let _ = sync_once_and_warn(
+                transport,
+                &run.final_settings,
+                shutdown_auth.as_ref(),
+                true,
+            );
+        }
     }
     result
 }
@@ -262,7 +273,8 @@ fn finish_sync_run(
 pub const fn automatic_sync_allowed(command: &Command) -> bool {
     !matches!(
         command,
-        Command::Mcp
+        Command::SyncAfterQuit
+            | Command::Mcp
             | Command::Check
             | Command::Sync { status: true, .. }
             | Command::Decks
@@ -317,34 +329,46 @@ pub const fn should_startup_sync(auto_sync: bool, deferred: bool) -> bool {
     auto_sync && !deferred
 }
 
+/// Runs the auto-optimize pass and writes the config when it fitted weights.
 pub fn maybe_optimize(
     config: &mut config::Config,
     settings: &config::Settings,
 ) {
-    if !config.scheduler.auto_optimize {
-        return;
-    }
-    let Ok(now) = now_secs() else {
-        return;
-    };
-    if !settings.paths.collection.exists() {
-        return;
-    }
-    let Ok(collection) = Collection::open(&settings.paths.collection) else {
-        eprintln!("ranki: auto-optimize: cannot open the collection");
-        return;
-    };
-    let before = config.clone();
-    let Ok(timing) = collection.timing(now) else {
-        eprintln!("ranki: auto-optimize: cannot read collection timing");
-        return;
-    };
-    optimize::maybe_auto_optimize(&collection, config, &timing);
-    if *config != before
+    if optimize_pass(config, settings)
         && let Err(error) = config::save(config)
     {
         eprintln!("ranki: config: cannot save: {error}");
     }
+}
+
+/// Runs the auto-optimize pass, reporting whether it fitted new weights.
+///
+/// The caller decides when the fitted config reaches the disk, so a window can
+/// commit it under its own lock.
+pub fn optimize_pass(
+    config: &mut config::Config,
+    settings: &config::Settings,
+) -> bool {
+    if !config.scheduler.auto_optimize {
+        return false;
+    }
+    let Ok(now) = now_secs() else {
+        return false;
+    };
+    if !settings.paths.collection.exists() {
+        return false;
+    }
+    let Ok(collection) = Collection::open(&settings.paths.collection) else {
+        eprintln!("ranki: auto-optimize: cannot open the collection");
+        return false;
+    };
+    let before = config.scheduler.clone();
+    let Ok(timing) = collection.timing(now) else {
+        eprintln!("ranki: auto-optimize: cannot read collection timing");
+        return false;
+    };
+    optimize::maybe_auto_optimize(&collection, config, &timing);
+    config.scheduler != before
 }
 
 #[cfg(test)]

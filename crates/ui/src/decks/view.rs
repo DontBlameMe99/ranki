@@ -44,7 +44,13 @@ impl State {
         self.sync_rows(state);
         let count = self.rows.borrow().len();
         if count == 0 {
-            return empty(state, style);
+            // A read that is still in flight holds the panel open instead of
+            // offering to create the first deck.
+            return if state.startup_load.pending() {
+                pending(style)
+            } else {
+                empty(state, style)
+            };
         }
         let columns = Columns::for_width(compact);
         let mut header = row()
@@ -510,6 +516,17 @@ fn count_cell(
             .font(theme::text_style(15.0, weight))
             .color(if value == 0 { colors.overlay } else { color }),
     )
+}
+
+fn pending(style: Style) -> El {
+    let colors = style.colors;
+    col()
+        .key("decks-pending")
+        .w_full()
+        .min_h(260.0)
+        .radius(theme::PANEL_RADIUS)
+        .fill(colors.base)
+        .border(1.0, colors.surface0)
 }
 
 fn empty(state: &AppState, style: Style) -> El {

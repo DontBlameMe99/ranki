@@ -11,7 +11,6 @@
     clippy::redundant_clone,
     clippy::semicolon_if_nothing_returned,
     clippy::shadow_reuse,
-    clippy::similar_names,
     clippy::struct_excessive_bools,
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -31,5 +30,7 @@ mod view;
 pub use self::{
     actions::{handle, remove_deck},
     csv_import::seed_scene as seed_csv_import,
-    state::{MenuState, State, needs_refresh, poll, refresh},
+    state::{Counts, MenuState, State, apply, needs_refresh, poll, refresh},
 };
+
+pub use self::style::unix_now;
