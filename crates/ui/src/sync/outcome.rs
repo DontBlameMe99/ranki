@@ -151,7 +151,7 @@ pub(super) fn sync_error(error: &str) -> String {
     format!("Sync failed: {error}")
 }
 
-pub(super) fn media_sync_error(error: &str) -> String {
+pub(super) fn media_sync_error(error: &SyncError) -> String {
     format!("Media sync failed: {error}")
 }
 

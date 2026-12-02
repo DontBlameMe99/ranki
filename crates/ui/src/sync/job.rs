@@ -9,7 +9,7 @@ use std::time::Duration;
 use ranki_model::DataPaths;
 use ranki_sync::{
     Credentials, HttpTransport, MediaProgress, MediaProgressFn, SyncClient,
-    SyncOutcome, SyncedCollection, TransportConfig,
+    SyncError, SyncOutcome, SyncedCollection, TransportConfig,
 };
 use rune::Tx;
 
@@ -31,7 +31,7 @@ pub type MediaRun = dyn Fn(
         u64,
         Option<i32>,
         MediaProgressFn,
-    ) -> Result<(), String>
+    ) -> Result<(), SyncError>
     + Send
     + Sync;
 
@@ -82,7 +82,7 @@ pub(super) enum JobResult {
         fallback_conflict: Option<String>,
     },
     Media {
-        result: Result<(), String>,
+        result: Result<(), SyncError>,
     },
     Failure {
         error: String,
@@ -178,15 +178,15 @@ pub(super) fn run_media(
     backoff_ms: u64,
     media_usn: Option<i32>,
     progress: MediaProgressFn,
-) -> Result<(), String> {
+) -> ranki_sync::Result<()> {
     let mut client =
-        build_client(collection, media_dir, state_path, retries, backoff_ms)?;
+        build_client(collection, media_dir, state_path, retries, backoff_ms)
+            .map_err(SyncError::State)?;
     client.set_media_progress(progress);
-    let result = match media_usn {
+    match media_usn {
         Some(usn) => client.sync_media_with_usn(usn),
         None => client.sync_media(),
-    };
-    result.map_err(|error| error.to_string())
+    }
 }
 
 #[expect(

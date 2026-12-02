@@ -416,11 +416,14 @@ impl<T: SyncTransport> SyncClient<T> {
         self.finish_media_refresh(server_usn)
     }
 
+    /// Manifest cursor the refresh starts from.
+    ///
+    /// A refill that already reached a checkpoint resumes there, so a download
+    /// that lost the network does not walk the whole manifest again. Only an
+    /// empty media folder, or a server that moved behind the checkpoint,
+    /// restarts the walk.
     const fn media_start_usn(&self, server_usn: i32, empty: bool) -> i32 {
-        if empty
-            || self.state.media_refill_needed
-            || self.state.media_scan_usn > server_usn
-        {
+        if empty || self.state.media_scan_usn > server_usn {
             0
         } else {
             self.state.media_scan_usn
