@@ -392,6 +392,11 @@ fn decks_header_and_summary_match_the_redesign() -> Result<(), String> {
         "big due count line height: expected 72, got {}",
         style(&big).line_height
     );
+    assert_near(
+        study_all.rect[1] + study_all.rect[3] / 2.0,
+        big.rect[1] + big.rect[3] / 2.0,
+        "study all center against the big due count",
+    );
 
     assert_type(
         &text_element(&f.rt, "Next 7 days"),

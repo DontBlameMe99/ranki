@@ -290,7 +290,7 @@ impl State {
         let colors = style.colors;
         let due = due_total(self.totals);
         let big_size = if compact { 56.0 } else { 72.0 };
-        let big = col().mt(8.0).child(
+        let big = col().child(
             text(due.to_string())
                 .font(theme::text_style(big_size, 700.0).lh(big_size))
                 .color(colors.mauve),
@@ -366,13 +366,16 @@ impl State {
             .fill(colors.surface0)
             .border(1.0, colors.surface0)
             .child(
-                row()
-                    .w_full()
-                    .items_end()
-                    .justify_between()
-                    .gap(theme::SPACE_BLOCK)
-                    .child(col().child(due_label).child(big))
-                    .child(study_all),
+                col().child(due_label).child(
+                    row()
+                        .w_full()
+                        .mt(8.0)
+                        .items_center()
+                        .justify_between()
+                        .gap(theme::SPACE_BLOCK)
+                        .child(big)
+                        .child(study_all),
+                ),
             )
             .child(queues);
         let forecast_panel = self.forecast_panel(state);
