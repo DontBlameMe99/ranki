@@ -69,6 +69,29 @@ fn a_live_plan_draws_a_chip_on_the_deck_row() {
         .find(|element| element.text.as_deref() == Some("24d - 1 new/day"))
         .expect("chip label");
     assert!(contains(chip.rect, label.rect));
+
+    let name = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.text.as_deref() == Some("Seeded"))
+        .expect("deck name");
+    let meta = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.text.as_deref() == Some("3 cards"))
+        .expect("deck meta");
+    let name_center = name.rect[1] + name.rect[3] / 2.0;
+    let chip_center = chip.rect[1] + chip.rect[3] / 2.0;
+    assert!(
+        (name_center - chip_center).abs() < 4.0,
+        "the chip sits on the deck name line: {chip_center} against {name_center}"
+    );
+    assert!(
+        chip.rect[1] + chip.rect[3] <= meta.rect[1],
+        "the chip is not on the cards line: {:?} over {:?}",
+        chip.rect,
+        meta.rect
+    );
 }
 
 #[test]
