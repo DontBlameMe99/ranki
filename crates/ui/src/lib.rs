@@ -9,6 +9,7 @@ mod app;
 mod bench;
 mod brand;
 mod browse;
+mod build_info;
 mod card_view;
 mod components;
 mod deck_options;

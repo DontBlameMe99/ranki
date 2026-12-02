@@ -10,6 +10,7 @@ use crate::{
 };
 
 use super::State;
+use super::about::about_card;
 use super::backup::backup_card;
 use super::sections::{
     answer_keys_card, appearance_card, easy_days_card, study_card,
@@ -61,7 +62,8 @@ impl State {
                         .child(answer_keys)
                         .child(easy_days)
                         .child(backup)
-                        .child(sync::view(state, cx)),
+                        .child(sync::view(state, cx))
+                        .child(about_card(state, colors, compact)),
                 ),
             kit::ScrollBarStyle::from_kit(&kit),
         )
@@ -77,7 +79,7 @@ mod tests {
     use crate::{
         Options,
         app::{self, Launch, State, View},
-        sync, theme,
+        build_info, sync, theme,
     };
 
     #[expect(
@@ -251,6 +253,7 @@ mod tests {
             ("settings-easy-days", 1268.0, 373.0),
             ("settings-backup", 1665.0, 384.0),
             ("settings-sync", 2073.0, 232.0),
+            ("settings-about", 2329.0, 305.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
@@ -270,6 +273,24 @@ mod tests {
                 near(card.rect[1] - bottom, 24.0, "card gap");
             }
             previous_bottom = Some(card.rect[1] + card.rect[3]);
+        }
+
+        let about = by_key(&rt, "settings-about");
+        let prefix = format!("{}/", about.path);
+        let version = format!("v{}", build_info::VERSION);
+        for copy in [version.as_str(), build_info::COMMIT] {
+            assert!(
+                rt.elements().iter().any(|element| {
+                    element.path.starts_with(&prefix)
+                        && element.text.as_deref() == Some(copy)
+                }),
+                "missing {copy} in the About card"
+            );
+        }
+        for key in ["about-report-issue", "about-source"] {
+            let button = by_key(&rt, key);
+            assert_eq!(button.role, "button", "{key} role");
+            near(button.rect[3], 44.0, key);
         }
 
         let title = rt
@@ -372,6 +393,51 @@ mod tests {
             "all seven easy-day columns must fit on phone"
         );
 
+        let about = by_key(&rt, "settings-about");
+        near(about.rect[0], 16.0, "phone about x");
+        near(about.rect[2], 358.0, "phone about width");
+        let report = by_key(&rt, "about-report-issue");
+        let source = by_key(&rt, "about-source");
+        assert!(
+            source.rect[0] + source.rect[2] <= about.rect[0] + about.rect[2],
+            "both About links must fit on phone"
+        );
+        assert!(report.rect[0] >= about.rect[0], "report link starts inside");
+
+        Ok(())
+    }
+
+    /// Scrolls the page until `key` sits in the window, then its rect.
+    fn scrolled(rt: &mut Runtime<State>, key: &str) -> [f32; 4] {
+        let mut rect = by_key(rt, key).rect;
+        let mut steps: usize = 0;
+        while (rect[1] < 120.0 || rect[1] + rect[3] > 700.0) && steps < 20 {
+            rt.wheel(640.0, 400.0, -120.0);
+            rt.frame(0.05);
+            rect = by_key(rt, key).rect;
+            steps = steps.saturating_add(1);
+        }
+        rect
+    }
+
+    #[test]
+    fn the_about_links_open_the_repository() -> Result<(), String> {
+        let mut rt = settings_runtime((1280.0, 800.0))?;
+        for (key, expected) in [
+            ("about-report-issue", build_info::ISSUES),
+            ("about-source", build_info::SOURCE),
+        ] {
+            let rect = scrolled(&mut rt, key);
+            let point = (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+            rt.pointer_down(point.0, point.1);
+            rt.pointer_up(point.0, point.1);
+            rt.frame(0.05);
+            assert_eq!(
+                rt.take_url_requests(),
+                vec![expected.to_owned()],
+                "{key}"
+            );
+        }
         Ok(())
     }
 
