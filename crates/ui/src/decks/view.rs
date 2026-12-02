@@ -225,6 +225,13 @@ fn deck_row(
         );
     }
     let chip = exam::chip_label(state, &deck_row.path);
+    let chip = chip.map(|label| {
+        if theme::is_mobile_width(state.width) {
+            chip_days(&label)
+        } else {
+            label
+        }
+    });
     line = line.child(name_cell(style, deck_row, columns, chip.as_deref()));
     if !columns.compact {
         line = line
@@ -321,13 +328,28 @@ fn name_cell(
     } else if depth == 0 {
         name = name.child(el().w(44.0));
     }
-    let label = text(&deck_row.name)
-        .font(theme::text_style(
-            15.0,
-            if depth == 0 { 600.0 } else { 500.0 },
-        ))
-        .color(colors.text)
-        .truncate();
+    // The exam chip rides with the name so the date reads as part of the
+    // title.
+    let label = row()
+        .items_center()
+        .gap(theme::SPACE_GROUP)
+        .min_w(0.0)
+        .child(
+            text(&deck_row.name)
+                .font(theme::text_style(
+                    15.0,
+                    if depth == 0 { 600.0 } else { 500.0 },
+                ))
+                .color(colors.text)
+                .truncate()
+                .min_w(0.0),
+        )
+        .children(chip.map(|label| {
+            chip_pill(format!("exam-chip-{}", deck_row.path), label, colors)
+        }));
+    // A grown line takes no height in the name column, which would leave the
+    // column measured by the meta line alone and centered on it.
+    let label = if depth == 0 { label } else { label.grow(1.0) };
     let meta = || {
         text(&deck_row.meta)
             .font(theme::text_style(13.0, 400.0))
@@ -335,29 +357,12 @@ fn name_cell(
             .truncate()
             .min_w(0.0)
     };
-    let label = if depth > 0 && deck_row.has_children {
-        row()
-            .items_center()
-            .gap(theme::SPACE_GROUP)
-            .min_w(0.0)
-            .grow(1.0)
-            .child(label.clone().min_w(0.0))
-            .child(meta())
-    } else if depth == 0 {
-        // A grown line takes no height in the name column, which would leave
-        // the column measured by the meta line alone and centered on it.
-        row().items_center().min_w(0.0).child(label)
-    } else {
-        row().items_center().min_w(0.0).grow(1.0).child(label)
-    };
     if depth == 0 {
-        let key = format!("exam-chip-{}", deck_row.path);
         let meta_line = row()
             .items_center()
             .gap(theme::SPACE_GROUP)
             .min_w(0.0)
-            .child(meta())
-            .children(chip.map(|label| chip_pill(key, label, colors)));
+            .child(meta());
         name.child(components::icon_tile(
             deck_hue(&deck_row.path, colors),
             if deck_row.has_children {
@@ -374,11 +379,25 @@ fn name_cell(
                 .child(label)
                 .child(meta_line),
         )
+    } else if deck_row.has_children {
+        name.child(
+            row()
+                .items_center()
+                .gap(theme::SPACE_GROUP)
+                .min_w(0.0)
+                .grow(1.0)
+                .child(label.min_w(0.0))
+                .child(meta()),
+        )
     } else {
-        let key = format!("exam-chip-{}", deck_row.path);
         name.child(label)
-            .children(chip.map(|label| chip_pill(key, label, colors)))
     }
+}
+
+/// The chip at phone width: the days left, without the pace detail, so the
+/// deck name keeps room on its line.
+fn chip_days(label: &str) -> String {
+    label.split(" - ").next().unwrap_or(label).to_owned()
 }
 
 /// The exam chip a deck row shows.
@@ -591,7 +610,7 @@ mod tests {
 
     use crate::theme;
 
-    use super::{Columns, name_cell};
+    use super::{Columns, chip_days, name_cell};
     use crate::decks::tree::{DeckRow, deck_meta};
 
     #[expect(
@@ -705,5 +724,12 @@ mod tests {
         assert_eq!(deck_meta(7, 166), "7 subdecks, 166 cards");
         assert_eq!(deck_meta(1, 1), "1 subdeck, 1 card");
         assert_eq!(deck_meta(0, 2), "2 cards");
+    }
+
+    #[test]
+    fn the_chip_keeps_the_days_left_on_a_phone() {
+        assert_eq!(chip_days("24d - 3 new/day"), "24d");
+        assert_eq!(chip_days("24d - behind plan"), "24d");
+        assert_eq!(chip_days("Exam today"), "Exam today");
     }
 }

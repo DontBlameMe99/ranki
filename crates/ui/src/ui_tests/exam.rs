@@ -69,6 +69,59 @@ fn a_live_plan_draws_a_chip_on_the_deck_row() {
         .find(|element| element.text.as_deref() == Some("24d - 1 new/day"))
         .expect("chip label");
     assert!(contains(chip.rect, label.rect));
+
+    let name = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.text.as_deref() == Some("Seeded"))
+        .expect("deck name");
+    let meta = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.text.as_deref() == Some("3 cards"))
+        .expect("deck meta");
+    let name_center = name.rect[1] + name.rect[3] / 2.0;
+    let chip_center = chip.rect[1] + chip.rect[3] / 2.0;
+    assert!(
+        (name_center - chip_center).abs() < 4.0,
+        "the chip sits on the deck name line: {chip_center} against {name_center}"
+    );
+    assert!(
+        chip.rect[1] + chip.rect[3] <= meta.rect[1],
+        "the chip is not on the cards line: {:?} over {:?}",
+        chip.rect,
+        meta.rect
+    );
+}
+
+#[test]
+fn a_phone_chip_drops_the_pace_and_keeps_the_days() {
+    let (_dir, mut state, deck) = phone_state();
+    state
+        .store
+        .write_exam_plan(&plan(deck, 24, 3))
+        .expect("write");
+    decks::refresh(&mut state);
+    let mut rt = runtime_at(state, (390.0, 844.0));
+    // The deck table starts below the fold at phone width.
+    rt.update(|_, tx| tx.scroll_to_bottom_instant("decks-scroll"));
+    rt.frame(0.2);
+
+    let chip = by_key(&rt, "exam-chip-Seeded");
+    assert!(contains(by_key(&rt, "deck-row-Seeded").rect, chip.rect));
+    let name = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.text.as_deref() == Some("Seeded"))
+        .expect("deck name");
+    assert!(name.rect[2] > 0.0, "the name keeps its room");
+    let text: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|element| contains(chip.rect, element.rect))
+        .filter_map(|element| element.text)
+        .collect();
+    assert_eq!(text, ["24d"], "the phone chip drops the pace");
 }
 
 #[test]
