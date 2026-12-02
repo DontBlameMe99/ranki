@@ -11,7 +11,7 @@ use crate::{
     decks, nav, theme,
 };
 use ranki_model::{DeckStats, Store};
-use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 use std::sync::{Arc, Mutex};
 
 /// Every snapshot the saver was given.
@@ -514,6 +514,127 @@ fn wheel_outside_screen_content_scrolls_the_page() -> Result<(), String> {
             "{view:?} did not scroll from outside its content: {before} -> {after}"
         );
     }
+
+    Ok(())
+}
+
+/// The status bar inset a 360x800 phone reports.
+const STATUS_INSET: f32 = 24.0;
+/// Layout snaps to a 1/64 pt grid, so an edge can land just under.
+const EDGE_SLOP: f32 = 0.1;
+
+/// The element with `prefix` in its key, skipping the ones named by `skip`.
+fn first_keyed(rt: &Rt, prefix: &str, skip: &[&str]) -> Option<ElementInfo> {
+    rt.elements().into_iter().find(|element| {
+        !element.exiting
+            && element.key.as_deref().is_some_and(|key| {
+                key.starts_with(prefix)
+                    && !skip.iter().any(|part| key.contains(part))
+            })
+    })
+}
+
+#[test]
+fn a_phone_keeps_every_screen_below_the_status_bar() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    let state = f.rt.state;
+    f.rt = runtime_at(state, (390.0, 844.0));
+    f.rt.set_safe_area([STATUS_INSET, 0.0, 0.0, 0.0]);
+    f.rt.frame(STEP);
+
+    let cover = by_key(&f.rt, "system-bar-cover");
+    assert_eq!(
+        cover.rect,
+        [0.0, 0.0, 390.0, STATUS_INSET],
+        "the cover spans the status bar"
+    );
+    assert!(cover.inert, "the cover swallows no input");
+
+    for (view, scroller) in [
+        (View::Decks, "decks-scroll"),
+        (View::Browse, "browse-table"),
+        (View::AddCard, "add-scroll"),
+        (View::Settings, "settings-scroll"),
+        (View::Statistics, "statistics-scroll"),
+    ] {
+        f.rt.update(|state, tx| state.goto(view, tx));
+        f.rt.frame(STEP);
+        let page = by_key(&f.rt, scroller);
+        assert!(
+            page.rect[1] >= STATUS_INSET - EDGE_SLOP,
+            "{view:?} starts under the status bar: {:?}",
+            page.rect
+        );
+    }
+
+    let before = by_key(&f.rt, "stats-card-activity").rect;
+    f.rt.wheel(195.0, 400.0, -120.0);
+    f.rt.frame(STEP);
+    let after = by_key(&f.rt, "stats-card-activity").rect;
+    assert!(
+        after[1] < before[1],
+        "the statistics page scrolls: {before:?} -> {after:?}"
+    );
+    assert_eq!(
+        by_key(&f.rt, "system-bar-cover").rect,
+        [0.0, 0.0, 390.0, STATUS_INSET],
+        "the cover stays put while the page scrolls"
+    );
+
+    f.rt.set_safe_area([0.0; 4]);
+    f.rt.frame(STEP);
+    assert!(
+        !f.rt.elements().iter().any(|element| {
+            !element.exiting
+                && element.key.as_deref() == Some("system-bar-cover")
+        }),
+        "a screen with no system bars has no cover"
+    );
+
+    Ok(())
+}
+
+#[test]
+fn a_phone_keeps_the_study_screen_inside_its_bars() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    let state = f.rt.state;
+    // The shortest phone the app opens at, where the stage has no slack to
+    // spare: a height that counts the status bar pushes the controls down.
+    f.rt = runtime_at(state, (360.0, 640.0));
+    f.rt.set_safe_area([STATUS_INSET, 0.0, 0.0, 0.0]);
+    f.rt.frame(STEP);
+    start_review(&mut f);
+    f.rt.frame(STEP);
+
+    let top = by_key(&f.rt, "review-end").rect;
+    assert!(
+        top[1] >= STATUS_INSET - EDGE_SLOP,
+        "the study top bar starts below the status bar: {top:?}"
+    );
+    let panel = first_keyed(&f.rt, "review-stage-", &["scroll", "content"])
+        .map(|element| element.rect)
+        .ok_or("the study stage is mounted")?;
+    let footer =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| {
+                !element.exiting
+                    && element
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("footer-"))
+            })
+            .map(|action| action.rect[1])
+            .fold(640.0_f32, f32::min);
+    let reveal = by_key(&f.rt, "review-reveal").rect;
+    assert!(
+        panel[1] >= STATUS_INSET - EDGE_SLOP,
+        "study starts below the status bar: {panel:?}"
+    );
+    assert!(
+        reveal[1] + reveal[3] <= footer + EDGE_SLOP,
+        "the answer controls stay above the footer: {reveal:?} ends past {footer}"
+    );
 
     Ok(())
 }

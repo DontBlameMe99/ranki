@@ -69,6 +69,9 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .into_iter()
         .map(|overlay| at_once(within_band(overlay, keyboard), animations))
         .collect();
+    // The status bar is not the app's to draw on: the shell gives up that strip
+    // to the system and keeps the screens and their height math below it.
+    let [system_top, _, _, _] = cx.safe_area();
     kit::root(
         at_once(
             col()
@@ -79,6 +82,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                     s.width = width;
                     s.height = height;
                 })
+                .pt(system_top)
                 .child(
                     // The margin takes the covered height out of the free
                     // space layout hands the shell, so a screen reflows in the
@@ -161,7 +165,23 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
     if !state.toasts.is_empty() {
         layer.push(nav::toasts(state, cx));
     }
+    if let Some(cover) = system_bar_cover(state, cx.safe_area()[0]) {
+        layer.push(cover);
+    }
     layer
+}
+
+/// An opaque band across the status bar, above every layer, so a dialog scrim
+/// or a sheet never tints the strip the clock and battery sit in.
+fn system_bar_cover(state: &State, top: f32) -> Option<El> {
+    (top > 0.0).then(|| {
+        col()
+            .key("system-bar-cover")
+            .pin(Some(0.0), Some(0.0), Some(0.0), None)
+            .h(top)
+            .fill(state.colors().base)
+            .inert()
+    })
 }
 
 #[cfg(test)]

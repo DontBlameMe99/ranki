@@ -76,9 +76,11 @@ impl super::State {
             35.0 + HEADER_GAP + SEARCH_HEIGHT
         };
         let table_columns = columns(wide);
-        // The keyboard's band, not the window: the table and the preview sit
-        // above it.
-        let height = (state.height - cx.keyboard_inset()).max(0.0);
+        // The band the shell keeps visible, not the window: the status bar and
+        // the keyboard take their height out of it, and the table and the
+        // preview sit inside what is left.
+        let height =
+            (state.height - cx.keyboard_inset() - cx.safe_area()[0]).max(0.0);
         // Height the table and the preview share. Only phone widths carry the
         // bottom bar, so other windows keep that height.
         let nav_height = if mobile {
