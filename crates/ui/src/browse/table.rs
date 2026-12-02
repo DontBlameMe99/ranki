@@ -112,11 +112,6 @@ fn deck_tile(
         .child(components::icon(glyph, icon_size, colors.mauve))
 }
 
-fn subdeck_label(count: usize) -> String {
-    let noun = if count == 1 { "subdeck" } else { "subdecks" };
-    format!("{count} {noun}")
-}
-
 fn group_fill(group: &BrowseGroup, sub: bool, colors: theme::Palette) -> Color {
     if sub && !group.expanded {
         return colors.mantle;
@@ -171,7 +166,7 @@ pub(super) fn group_row(
         press: Color::TRANSPARENT,
         focus: colors.mauve,
     };
-    let mut name = text(
+    let name = text(
         group
             .path
             .rsplit("::")
@@ -185,14 +180,6 @@ pub(super) fn group_row(
     .truncate()
     .w_full()
     .min_w(24.0);
-    if group.subdecks > 0 {
-        name = col().grow(1.0).min_w(0.0).child(name).child(
-            text(subdeck_label(group.subdecks))
-                .font(theme::TEXT_CAPTION)
-                .color(colors.subtext)
-                .mt(1.0),
-        );
-    }
     let mut first = row()
         .grow(1.0)
         .min_w(0.0)
