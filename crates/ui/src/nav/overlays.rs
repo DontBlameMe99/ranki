@@ -59,7 +59,7 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
         ),
         Confirmation::RemoveDeck { name, .. } => (
             String::from("Remove deck?"),
-            format!("{name} and every card below it will be deleted."),
+            format!("{name} and every card in it will be deleted."),
             String::from("Remove deck"),
             ButtonTone::Danger,
         ),
