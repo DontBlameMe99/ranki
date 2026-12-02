@@ -6,7 +6,7 @@
     <application
         android:icon="@mipmap/ic_launcher"
         android:label="Ranki"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+        android:theme="@style/Theme.Ranki"
         android:hasCode="true">
         <activity
             android:name="dev.rune.RuneActivity"

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12 and later draw the system splash on the theme background, not the window's. -->
+    <style name="Theme.Ranki" parent="@style/Theme.Ranki.Base">
+        <item name="android:windowSplashScreenBackground">@color/ranki_launch_background</item>
+    </style>
+</resources>

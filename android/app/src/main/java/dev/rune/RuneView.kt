@@ -102,6 +102,15 @@ open class RuneView(
      */
     var onDocumentPick: ((requestId: Long, intent: Intent) -> Unit)? = null
 
+    /**
+     * Runs once, on the UI thread, after Rune has drawn its first frame into the surface.
+     *
+     * A `SurfaceView` shows an empty, black surface from `surfaceCreated` until a frame reaches
+     * it, so a host can cover it with a window of its own and close that window here.
+     */
+    var onFirstFrame: (() -> Unit)? = null
+    private var firstFrameDrawn = false
+
     init {
         System.loadLibrary(libName)
         clipboard = RuneClipboard.getOrCreate(context)
@@ -563,6 +572,12 @@ open class RuneView(
     override fun doFrame(frameTimeNanos: Long) {
         frameScheduled = false
         nativeFrame()
+        if (!firstFrameDrawn) {
+            firstFrameDrawn = true
+            // The frame reaches the surface on the next vsync. Close the cover then, not while
+            // the surface still holds its empty buffer.
+            Choreographer.getInstance().postFrameCallback { onFirstFrame?.invoke() }
+        }
     }
 
     /** Called by Rust (UI thread) when a redraw is needed on the next vsync. */
