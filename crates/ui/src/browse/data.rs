@@ -45,7 +45,6 @@ pub struct BrowseGroup {
     pub path: String,
     pub count: usize,
     pub has_children: bool,
-    pub subdecks: usize,
     pub expanded: bool,
 }
 
@@ -229,7 +228,6 @@ pub(super) fn build_browse_entries(
             path: path.clone(),
             count: counts.get(path.as_str()).copied().unwrap_or(0),
             has_children,
-            subdecks: children.get(&path).map_or(0, Vec::len),
             expanded: open,
         }));
         if !open {
@@ -555,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn groups_count_immediate_subdecks() {
+    fn groups_nest_expanded_decks() {
         let hits = vec![
             BrowseHit {
                 card_id: 1,
@@ -585,19 +583,17 @@ mod tests {
                 BrowseEntry::Group(_) | BrowseEntry::Card { .. } => None,
             })
             .expect("rbbk group");
-        assert_eq!(rbbk.subdecks, 2);
         assert_eq!(rbbk.count, 2);
         assert!(rbbk.expanded);
-        let leaf = entries
-            .iter()
-            .find_map(|entry| match entry {
-                BrowseEntry::Group(group) if group.path == "rbbk::spanish" => {
-                    Some(group)
-                }
-                BrowseEntry::Group(_) | BrowseEntry::Card { .. } => None,
-            })
-            .expect("spanish group");
-        assert_eq!(leaf.subdecks, 0);
+        assert!(rbbk.has_children);
+        assert!(
+            entries.iter().any(|entry| matches!(
+                entry,
+                BrowseEntry::Group(group)
+                    if group.path == "rbbk::spanish" && !group.has_children
+            )),
+            "spanish group"
+        );
         assert_eq!(
             entries
                 .iter()
