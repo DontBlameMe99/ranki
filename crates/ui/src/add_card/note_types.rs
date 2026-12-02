@@ -4,18 +4,14 @@ use ranki_model::{NoteModel, StockModelKind};
 use rune::{Color, El, Icon, Tx, col, row, text};
 use rune_kit as kit;
 
-use crate::{app::State as AppState, components, icons, theme};
+use crate::{
+    app::State as AppState, components, icons, note_types as names, theme,
+};
 
 use super::fields::reset_fields;
 use super::open::refresh_with;
 use super::preview::update_preview;
 use super::style as s;
-
-/// The type the form shows for a model: the stock kind it was written with,
-/// its name's base when Anki renamed a duplicate, or nothing for a custom one.
-fn shown_kind(model: &NoteModel) -> Option<StockModelKind> {
-    duplicate_base(&model.name).or_else(|| StockModelKind::of(model))
-}
 
 /// Distinct note-type tabs, preferring installed genanki models.
 ///
@@ -28,7 +24,7 @@ pub(super) fn note_tabs(
     if let Some(index) = editing {
         return models
             .get(index)
-            .map(|model| vec![(tab_title(model), index)])
+            .map(|model| vec![(names::label(model), index)])
             .unwrap_or_default();
     }
     let mut tabs: Vec<(String, usize)> = StockModelKind::ALL
@@ -39,12 +35,12 @@ pub(super) fn note_tabs(
                 .enumerate()
                 .filter(|(_, model)| StockModelKind::of(model) == Some(*kind))
                 .min_by_key(|(_, model)| tab_rank(model))?;
-            Some((note_title(*kind).to_owned(), index))
+            Some((names::short_name(*kind).to_owned(), index))
         })
         .collect();
     for (index, model) in models.iter().enumerate() {
         if StockModelKind::from_name(&model.name).is_none()
-            && duplicate_base(&model.name).is_none()
+            && names::duplicate_base(&model.name).is_none()
             && !tabs.iter().any(|(_, chosen)| *chosen == index)
         {
             tabs.push((model.name.clone(), index));
@@ -53,33 +49,11 @@ pub(super) fn note_tabs(
     tabs
 }
 
-/// Stock type an imported duplicate stands for. Anki renames a stock note type
-/// with a trailing underscore when another note type already uses that name.
-fn duplicate_base(name: &str) -> Option<StockModelKind> {
-    let trimmed = name.trim();
-    let base = trimmed.trim_end_matches('_');
-    if base == trimmed {
-        return None;
-    }
-    StockModelKind::from_name(base)
-}
-
 fn tab_rank(model: &NoteModel) -> (bool, bool) {
     (
         model.id == 0,
         !model.name.to_ascii_lowercase().contains("genanki"),
     )
-}
-
-const fn note_title(kind: StockModelKind) -> &'static str {
-    match kind {
-        StockModelKind::Basic => "Basic",
-        StockModelKind::BasicAndReversed => "Basic + reversed",
-        StockModelKind::BasicOptionalReversed => "Optional reversed",
-        StockModelKind::BasicTyping => "Type the answer",
-        StockModelKind::Cloze => "Cloze",
-        StockModelKind::ImageOcclusion => "Image occlusion",
-    }
 }
 
 /// What each stock type asks, for the tab's tooltip.
@@ -109,7 +83,7 @@ fn tab_help(state: &AppState, index: usize) -> String {
     let Some(model) = state.models.get(index) else {
         return String::new();
     };
-    shown_kind(model)
+    names::shown_kind(model)
         .map_or_else(|| custom_help(model), |kind| note_help(kind).to_owned())
 }
 
@@ -129,12 +103,6 @@ fn counted(count: usize, noun: &str) -> String {
     } else {
         format!("{count} {noun}s")
     }
-}
-
-/// The tab label for a note type: the stock name, or an imported model's own.
-fn tab_title(model: &NoteModel) -> String {
-    shown_kind(model)
-        .map_or_else(|| model.name.clone(), |kind| note_title(kind).to_owned())
 }
 
 fn note_name(label: &str, ink: Color, wide: bool) -> El {
@@ -205,7 +173,7 @@ pub(super) fn note_cards(
     for (label, index) in tabs {
         let index = *index;
         let selected = index == state.add.model_index;
-        let kind = state.models.get(index).and_then(shown_kind);
+        let kind = state.models.get(index).and_then(names::shown_kind);
         let icon = kind.map_or(&icons::CARD_BASIC, note_icon);
         let ink = if selected { colors.mauve } else { colors.text };
         let mut card = if wide {
@@ -306,7 +274,7 @@ pub(super) fn select_model(state: &mut AppState, index: usize, tx: &mut Tx) {
 
 #[cfg(test)]
 mod tests {
-    use super::{custom_help, shown_kind};
+    use super::custom_help;
     use ranki_model::StockModelKind;
 
     #[test]
@@ -316,18 +284,5 @@ mod tests {
             custom_help(&model),
             "Custom note type with 2 fields and 1 card template."
         );
-    }
-
-    #[test]
-    fn a_renamed_stock_type_reads_as_its_stock_name() {
-        let typing = StockModelKind::BasicTyping.definition();
-        assert_eq!(shown_kind(&typing), Some(StockModelKind::BasicTyping));
-        let mut duplicate = StockModelKind::Basic.definition();
-        duplicate.name = String::from("Basic_");
-        duplicate.original_stock_kind = None;
-        assert_eq!(shown_kind(&duplicate), Some(StockModelKind::Basic));
-        let mut renamed = StockModelKind::Cloze.definition();
-        renamed.name = String::from("Meine Karten");
-        assert_eq!(shown_kind(&renamed), Some(StockModelKind::Cloze));
     }
 }
