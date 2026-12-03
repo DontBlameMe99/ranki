@@ -163,6 +163,10 @@ fn a_press_beside_the_deck_picker_closes_it() -> Result<(), String> {
         !has_key(&f.rt, "add-deck-0"),
         "the press beside the picker closes it"
     );
+    assert!(
+        has_key(&f.rt, "add-deck-picker"),
+        "the form stays on screen behind it"
+    );
     Ok(())
 }
 

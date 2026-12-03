@@ -137,6 +137,10 @@ pub fn modal_header<S: 'static>(
 
 /// A transparent, window-sized press target that closes an anchored popup
 /// when the press lands beside it. Mount it under the popup.
+///
+/// It swallows the press, so the popup's own trigger cannot reopen what the
+/// press just closed. A popup that wants the press to reach what it hit, as a
+/// text field's suggestions do, uses [`close_on_outside_press`].
 #[must_use]
 pub fn popup_backdrop<S: 'static>(
     key: impl Into<String>,

@@ -243,10 +243,11 @@ fn stat_row(colors: Palette, label: &'static str, value: String) -> El {
 }
 
 pub(super) fn footer(style: Style, stored: bool) -> El {
-    let save =
-        dialog_button(style, ButtonTone::Primary, "exam-save", "Save", None)
-            .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state));
-    let mut actions = row().items_center().gap(SPACE_RELATED);
+    let mut actions = row()
+        .w_full()
+        .items_center()
+        .justify_end()
+        .gap(SPACE_RELATED);
     if stored {
         actions = actions.child(
             dialog_button(
@@ -259,7 +260,10 @@ pub(super) fn footer(style: Style, stored: bool) -> El {
             .on_press_tx(|state: &mut AppState, _tx: &mut Tx| remove(state)),
         );
     }
-    row().w_full().justify_end().child(actions.child(save))
+    actions.child(
+        dialog_button(style, ButtonTone::Primary, "exam-save", "Save", None)
+            .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state)),
+    )
 }
 
 #[expect(
