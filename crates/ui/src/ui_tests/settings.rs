@@ -11,6 +11,7 @@ use crate::{
 use ranki_model::Settings;
 use ranki_model::config::apply_ui_settings;
 use rune::{Key, Mods};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 #[test]
@@ -39,6 +40,115 @@ fn picking_a_theme_segment_saves_the_setting() -> Result<(), String> {
         Some(ThemeChoice::Light)
     );
     Ok(())
+}
+
+/// An element's presented fill, border and ink.
+type Colors = (rune::Color, Option<rune::Color>, Option<rune::Color>);
+
+/// Every element's colours in one frame, keyed by path so a later frame
+/// compares like with like.
+type Frame = BTreeMap<String, Colors>;
+
+/// The colours one frame paints.
+fn colors(rt: &super::Rt) -> Frame {
+    rt.elements()
+        .into_iter()
+        .filter(|element| !element.exiting)
+        .map(|element| {
+            (
+                element.path,
+                (element.fill, element.border_color, element.text_color),
+            )
+        })
+        .collect()
+}
+
+/// Says when a frame paints part of the switch: one theme or the other, never
+/// some elements in each.
+fn switched_together(
+    frames: &[Frame],
+    before: &Frame,
+    settled: &Frame,
+) -> Result<(), String> {
+    for (index, frame) in frames.iter().enumerate() {
+        if frame != before && frame != settled {
+            let done = frame
+                .iter()
+                .filter(|(path, colors)| settled.get(*path) == Some(*colors))
+                .count();
+            return Err(format!(
+                "frame {index} painted {done} of {} elements in the new theme",
+                frame.len()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Half a second of frames, and the colours the screen settles on.
+fn painted(rt: &mut super::Rt) -> (Vec<Frame>, Frame) {
+    let frames = (0..40)
+        .map(|_| {
+            rt.frame(1.0 / 60.0);
+            colors(rt)
+        })
+        .collect();
+    let settled = colors(rt);
+    (frames, settled)
+}
+
+#[test]
+fn a_picked_theme_paints_every_element_on_one_frame() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
+    f.rt.frame(STEP);
+    let dark = colors(&f.rt);
+
+    f.rt.update(|state, tx| {
+        dispatch(state, UiAction::SetTheme(ThemeChoice::Light), tx);
+    });
+    let (frames, settled) = painted(&mut f.rt);
+
+    assert_ne!(settled, dark, "the picked theme reaches the screen");
+    switched_together(&frames, &dark, &settled)
+}
+
+#[test]
+fn a_desktop_appearance_switch_paints_every_element_on_one_frame()
+-> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, tx| {
+        state.options.theme = ThemeChoice::System;
+        dispatch(state, UiAction::OpenSettings, tx);
+    });
+    f.rt.frame(STEP);
+    let dark = colors(&f.rt);
+
+    f.rt.set_system_dark(false);
+    let (frames, settled) = painted(&mut f.rt);
+
+    assert_ne!(settled, dark, "the desktop's look reaches the screen");
+    switched_together(&frames, &dark, &settled)
+}
+
+#[test]
+fn a_theme_picked_after_a_light_launch_paints_every_element_on_one_frame()
+-> Result<(), String> {
+    let mut f = super::seed_on_light(0)?;
+    f.rt.update(|state, tx| {
+        state.options.theme = ThemeChoice::System;
+        dispatch(state, UiAction::OpenSettings, tx);
+    });
+    f.rt.frame(STEP);
+    let light = colors(&f.rt);
+
+    f.rt.update(|state, tx| {
+        dispatch(state, UiAction::SetTheme(ThemeChoice::Dark), tx);
+    });
+    let (frames, settled) = painted(&mut f.rt);
+
+    assert_ne!(settled, light, "the picked theme reaches the screen");
+    switched_together(&frames, &light, &settled)
 }
 
 #[test]

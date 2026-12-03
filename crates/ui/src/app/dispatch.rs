@@ -75,6 +75,7 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         }
         UiAction::SetTheme(choice) => {
             state.options.theme = choice;
+            state.land_theme_change(tx);
             if let Err(error) = state.save_now() {
                 state.toast(ToastKind::Error, error);
             }

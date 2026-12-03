@@ -97,8 +97,15 @@ pub struct State {
     pub shared_update: Option<String>,
     /// Set once the first frame has run, so startup work begins after it.
     pub started: bool,
-    /// Whether the desktop is in dark mode, refreshed by every frame.
+    /// Whether the desktop is in dark mode, as the window shows it.
     pub system_dark: Cell<bool>,
+    /// Whether the window last reported the desktop in dark mode, or `None`
+    /// before the first frame. [`poll`] takes a report that differs, so a
+    /// switch in the desktop's own appearance lands every colour on one frame.
+    pub reported_dark: Cell<Option<bool>>,
+    /// The appearance the last commit drew, so a theme change lands its
+    /// colours on one frame instead of fading element by element.
+    pub drawn_theme: theme::Theme,
     /// Whether the desktop asks apps to reduce motion, refreshed by every
     /// frame.
     pub system_reduced_motion: Cell<bool>,
@@ -143,6 +150,8 @@ pub struct State {
     pub nav: nav::State,
     /// Decoded images for cards, previews, and media.
     pub images: Option<rune::ImageCache>,
+    /// The app's wake handle, for a change that has to wait a frame.
+    pub wake: Option<rune::Waker>,
     /// Sound playback for card media.
     pub sound: sound::Player,
     /// Parsed and rasterized card bodies, keyed by note and side.
@@ -228,6 +237,9 @@ impl State {
         let scheduler = ranki_core::from_settings(&options);
         let saved = options.ui_state.clone();
         let last_saved = options.clone();
+        // What the first frame draws: the default appearance until the window
+        // reports its own.
+        let drawn_theme = theme::resolve_theme(true, options.theme);
         Self {
             store,
             options,
@@ -238,6 +250,8 @@ impl State {
             shared_update,
             started: false,
             system_dark: Cell::new(true),
+            reported_dark: Cell::new(None),
+            drawn_theme,
             system_reduced_motion: Cell::new(false),
             width: 1280.0,
             height: 800.0,
@@ -272,6 +286,7 @@ impl State {
             sync: sync::State::new(),
             nav: nav::State::default(),
             images: None,
+            wake: None,
             sound: sound::Player::silent(),
             cards: card_view::Cache::new(),
             expanded: saved.expanded_decks.iter().cloned().collect(),
@@ -290,6 +305,27 @@ impl State {
     #[must_use]
     pub const fn theme(&self) -> theme::Theme {
         theme::resolve_theme(self.system_dark.get(), self.options.theme)
+    }
+
+    /// Asks for another frame, for a change this one cannot finish: a switch in
+    /// the desktop's appearance waits for [`poll`].
+    pub fn request_frame(&self) {
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+    }
+
+    /// Lands every colour of a theme change in this commit. The widgets that
+    /// carry their own spring would otherwise fade their fill while the rest of
+    /// the window switches, so a theme change paints in one frame from top to
+    /// bottom.
+    pub fn land_theme_change(&mut self, tx: &mut Tx) {
+        let theme = self.theme();
+        if theme == self.drawn_theme {
+            return;
+        }
+        self.drawn_theme = theme;
+        tx.color_motion(rune::Spring::NONE);
     }
 
     /// Whether animations play: the window's choice, else the desktop's.

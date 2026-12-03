@@ -20,12 +20,22 @@ pub fn setup(state: &mut State, waker: rune::Waker) {
     state.sound = sound::Player::open();
     // The window is up: now the collection can answer.
     start_startup_load(state, Arc::clone(&waker));
-    state.images = Some(rune::ImageCache::new(waker));
+    state.images = Some(rune::ImageCache::new(Arc::clone(&waker)));
+    state.wake = Some(waker);
 }
 
 /// The app's view: the shell around the visible screen.
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
-    state.system_dark.set(cx.system_dark());
+    // The first frame draws the desktop's appearance as it is. After that, poll
+    // takes a switch so every colour lands on one frame, and this frame asks
+    // for the one that draws it.
+    let reported = cx.system_dark();
+    if state.reported_dark.get().is_none() {
+        state.system_dark.set(reported);
+    } else if reported != state.system_dark.get() {
+        state.request_frame();
+    }
+    state.reported_dark.set(Some(reported));
     state.system_reduced_motion.set(cx.system_reduced_motion());
     let animations = state.animations();
     cx.reduced_motion(!animations);

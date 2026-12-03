@@ -19,6 +19,7 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     // subsystem reads that jump before the clock moves on.
     sync::resume(state, now - state.clock, tx);
     let mut changed = false;
+    changed |= poll_desktop_theme(state, tx);
     changed |= poll_startup(state, now, tx);
     changed |= poll_startup_load(state);
     changed |= poll_scheduler(state);
@@ -33,6 +34,21 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     if changed {
         tx.request_poll();
     }
+    changed
+}
+
+/// Takes a switch in the desktop's own appearance, so its colours land on one
+/// frame like a picked theme's do. Says whether the appearance changed.
+fn poll_desktop_theme(state: &mut State, tx: &mut Tx) -> bool {
+    let Some(reported) = state.reported_dark.get() else {
+        return false;
+    };
+    let changed = reported != state.system_dark.get();
+    state.system_dark.set(reported);
+    // Every frame, not only a switch: the first frame takes the desktop's own
+    // look without asking here, and a scene can pick a theme, so the appearance
+    // the last commit drew can differ without this noticing.
+    state.land_theme_change(tx);
     changed
 }
 
