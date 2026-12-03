@@ -161,7 +161,14 @@ pub fn learning_delay_with_fuzz(card_id: i64, reps: u32, seconds: u32) -> u32 {
     if cfg!(test) {
         return seconds;
     }
-    let seed = fuzz_seed(card_id, reps);
+    fuzzed_learning_delay(fuzz_seed(card_id, reps), seconds)
+}
+
+/// Anki's intraday learning fuzz for one seed.
+///
+/// Adds up to 25% to the delay, but no more than five minutes.
+#[must_use]
+pub fn fuzzed_learning_delay(seed: u64, seconds: u32) -> u32 {
     let extra = as_u32(
         (as_f32(i32::try_from(seconds).unwrap_or(i32::MAX)) * 0.25)
             .min(300.0)
