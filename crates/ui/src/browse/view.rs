@@ -11,7 +11,7 @@ use rune::{
 use rune_kit::{self as kit, Dialog, ScrollBar};
 
 use crate::{
-    app::{Confirmation, State as AppState},
+    app::{Confirmation, State as AppState, on_row},
     browse::icons::SEARCH,
     components::{self, ButtonTone},
     icons::{BURY, DECK_BOOK, PAUSE, PENCIL, PLAY, TAG_THIN, TRASH, UNBURY},
@@ -22,7 +22,7 @@ use super::{
     MIN_WIDE_TABLE_WIDTH, Prompt,
     actions::{
         bury_cards, edit_card, edit_tags, move_cards, navigation_keys,
-        shortcut_keys, suspend_cards,
+        open_card_menu, shortcut_keys, suspend_cards,
     },
     collapse::collapse_offsets,
     data::{BrowseEntry, load_visible_rows},
@@ -272,7 +272,10 @@ impl super::State {
             .radius(theme::PANEL_RADIUS)
             .fill(colors.base)
             .border(1.0, colors.surface0)
-            .clip_rounded(theme::PANEL_RADIUS);
+            .clip_rounded(theme::PANEL_RADIUS)
+            .on_any_press(move |_state: &mut AppState, button, press, tx| {
+                on_row(tx, "browse-table", button, press, open_card_menu);
+            });
         if !page_scroll {
             table = table.grow(1.0).scroll(ScrollSpec::default());
         }

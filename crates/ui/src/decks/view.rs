@@ -3,10 +3,13 @@
 use std::{borrow::Cow, collections::HashSet};
 
 use ranki_model::{Deck, DeckStats};
-use rune::{El, GrowthSpec, PointerPress, TextEdit, Tx, col, el, row, text};
+use rune::{
+    El, GrowthSpec, PointerButton, PointerEvent, PointerPress, TextEdit, Tx,
+    col, el, row, text,
+};
 
 use crate::{
-    app::State as AppState,
+    app::{RowHit, State as AppState, on_row},
     components::{self, ButtonTone},
     exam, icons,
     theme::{self, Style},
@@ -82,7 +85,27 @@ impl State {
             .radius(theme::PANEL_RADIUS - frame)
             .fill(colors.base)
             .clip_rounded(theme::PANEL_RADIUS - frame)
-            .child(header);
+            .child(header)
+            .on_any_press(
+                move |_state: &mut AppState,
+                      button: PointerButton,
+                      press: PointerEvent,
+                      tx: &mut Tx| {
+                    on_row(
+                        tx,
+                        "decks-table",
+                        button,
+                        press,
+                        move |state, id, at| {
+                            state.decks_ui.menu = Some(MenuState {
+                                id,
+                                at: Some(at),
+                                lit: false,
+                            });
+                        },
+                    );
+                },
+            );
         // Every row is built again on each commit, so a table taller than the
         // window draws only the rows it shows.
         let eager_rows = f32::from(u16::try_from(count).unwrap_or(u16::MAX))
@@ -218,6 +241,9 @@ fn deck_row(
             ),
     )
     .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0);
+    if let Some(id) = row_id {
+        line = line.data(RowHit(id));
+    }
     if depth > 0 {
         line = line.child(
             el().pin(Some(34.0), Some(0.0), None, Some(0.0))
