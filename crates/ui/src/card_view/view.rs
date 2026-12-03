@@ -396,6 +396,8 @@ pub fn field_view(
     body
 }
 
+/// One run of a field's text. A word with no break of its own, such as a deck
+/// path, is split so the line stays inside the box that holds the field.
 fn field_text(
     content: &str,
     ranges: &[Span],
@@ -407,7 +409,7 @@ fn field_text(
     let mut el = rich(content.to_owned(), ranges.to_vec())
         .font(style)
         .color(base)
-        .wrap();
+        .wrap_anywhere();
     el = if inline_math {
         el.shrink()
     } else {
