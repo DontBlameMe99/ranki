@@ -41,6 +41,10 @@ fn divider_tooltip(state: &AppState, layer: &mut Vec<El>) {
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the dialog wording reads best as one match over every confirmation"
+)]
 fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
     let Some(confirmation) = &state.confirmation else {
         return;
