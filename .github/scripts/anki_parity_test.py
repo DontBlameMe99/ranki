@@ -414,6 +414,43 @@ def ranki_shaped_collection(path):
     return path
 
 
+def schema18_collection(path):
+    """A collection with the normalized notetypes, fields and templates."""
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "CREATE TABLE col (id integer primary key, crt integer, mod integer, "
+        "scm integer, ver integer, dty integer, usn integer, ls integer, "
+        "conf text, models text, decks text, dconf text, tags text)")
+    connection.execute(
+        "INSERT INTO col (id, conf, models, decks, dconf, tags) "
+        "VALUES (1, '{}', '{}', '{}', '{}', '{}')")
+    connection.execute(
+        "CREATE TABLE notetypes (id integer primary key, name text, config blob)")
+    connection.execute(
+        "INSERT INTO notetypes VALUES (1, 'Basic', x'')")
+    connection.execute(
+        "INSERT INTO notetypes VALUES (1437702140123, 'Basic+', x'')")
+    connection.execute(
+        "CREATE TABLE fields (ntid integer, ord integer, name text, config blob)")
+    connection.execute("INSERT INTO fields VALUES (1, 0, 'Front', x'')")
+    connection.execute("INSERT INTO fields VALUES (1, 1, 'Back', x'')")
+    connection.execute(
+        "CREATE TABLE templates (ntid integer, ord integer, name text, config blob)")
+    connection.execute("INSERT INTO templates VALUES (1, 0, 'Card 1', x'')")
+    connection.execute(
+        "CREATE TABLE notes (id integer primary key, guid text, mid integer, "
+        "mod integer, usn integer, tags text, flds text, sfld text, "
+        "csum integer, flags integer, data text)")
+    connection.execute(
+        "CREATE TABLE cards (id integer primary key, nid integer, did integer, "
+        "ord integer, mod integer, usn integer, type integer, queue integer, "
+        "due integer, ivl integer, factor integer, reps integer, lapses integer, "
+        "left integer, odue integer, odid integer, flags integer, data text)")
+    connection.commit()
+    connection.close()
+    return path
+
+
 class CollectionShapeTest(unittest.TestCase):
     def test_deck_lookup_reads_the_collection_json(self):
         with tempfile.TemporaryDirectory() as root:
@@ -427,6 +464,12 @@ class CollectionShapeTest(unittest.TestCase):
         card = snapshot["cards"]["guid-one:0"]
         self.assertEqual(card["deck"], "Home")
         self.assertEqual(card["odid"], "Home")
+
+    def test_note_types_differing_by_a_plus_stay_separate(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = schema18_collection(Path(root) / "collection.anki2")
+            snapshot = harness.sqlite_snapshot(path)
+        self.assertEqual(sorted(snapshot["note_types"]), ["Basic", "Basic+"])
 
 
 if __name__ == "__main__":

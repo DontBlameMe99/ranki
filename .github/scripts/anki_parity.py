@@ -870,7 +870,7 @@ def sqlite_snapshot(path, media_dir=None):
         type_names = {}
         if "notetypes" in tables:
             for row in connection.execute("SELECT id, name, config FROM notetypes"):
-                name = ptext(row["name"]).rstrip("+")
+                name = ptext(row["name"])
                 type_names[str(row["id"])] = name
                 note_types[name] = norm_note_type({"config": row["config"]}, name)
             field_rows = {}
@@ -891,7 +891,7 @@ def sqlite_snapshot(path, media_dir=None):
                     key=lambda item: item["ord"])
         else:
             for key, entry in models_json.items():
-                name = ptext(entry.get("name", "")).rstrip("+")
+                name = ptext(entry.get("name", ""))
                 type_names[str(key)] = name
                 note_types[name] = norm_note_type(entry, name)
 

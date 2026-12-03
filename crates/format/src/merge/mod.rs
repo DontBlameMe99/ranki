@@ -100,7 +100,6 @@ struct MergeState {
     source_today: i64,
     target_today: i64,
     options: ImportOptions,
-    unique_names: bool,
     model_map: BTreeMap<i64, i64>,
     field_maps: BTreeMap<i64, FieldMap>,
     sort_fields: BTreeMap<i64, usize>,
@@ -193,7 +192,6 @@ pub fn merge_collection(
         .checked_add(1)
         .ok_or_else(|| FormatError::new("collection update number overflow"))?;
     let incoming_layout = incoming.layout;
-    let destination_layout = destination.layout;
     let mut target_metadata = read_metadata(&transaction, "main", destination)?;
     let source_metadata = read_metadata(&transaction, "incoming", incoming)?;
     let source_blobs = read_source_blobs(&transaction, incoming_layout)?;
@@ -206,7 +204,6 @@ pub fn merge_collection(
         source_today,
         target_today,
         options,
-        destination_layout,
     )?;
     state.report.media = media_count;
     state.preset_map = merge_presets(
@@ -272,7 +269,6 @@ impl MergeState {
         source_today: i64,
         target_today: i64,
         options: ImportOptions,
-        layout: Layout,
     ) -> Result<Self, FormatError> {
         let mut maximum = 0_i64;
         for table in [
@@ -305,7 +301,6 @@ impl MergeState {
             source_today,
             target_today,
             options,
-            unique_names: layout == Layout::Normalized,
             used_revlog_ids: if options.with_scheduling {
                 all_ids(connection, "main", "revlog")?.into_iter().collect()
             } else {

@@ -284,9 +284,7 @@ fn insert_new_model(
     let mut added = source.clone();
     added.id = id;
     set_original_id(&mut added, original);
-    if state.unique_names {
-        added.name = unique_model_name(index, &added.name);
-    }
+    added.name = unique_model_name(index, &added.name);
     let accepted = source_identity.mtime;
     let _ = effective_mtimes.insert(id, accepted);
     let _ = state.accepted_mtimes.insert(id, accepted);
@@ -567,17 +565,11 @@ fn remap_model_decks(model: &mut NoteModel, deck_map: &BTreeMap<i64, i64>) {
 }
 
 fn unique_model_name(index: &ModelIndex, name: &str) -> String {
-    let key = ascii_lower(name);
-    if !index.names.contains_key(&key) {
-        return name.to_owned();
+    let mut candidate = name.to_owned();
+    while index.names.contains_key(&ascii_lower(&candidate)) {
+        candidate.push('+');
     }
-    for suffix in 2_u32..u32::MAX {
-        let candidate = format!("{name} {suffix}");
-        if !index.names.contains_key(&ascii_lower(&candidate)) {
-            return candidate;
-        }
-    }
-    name.to_owned()
+    candidate
 }
 
 fn set_original_id(model: &mut NoteModel, id: i64) {
