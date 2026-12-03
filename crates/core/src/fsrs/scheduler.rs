@@ -50,10 +50,13 @@ use super::params::D_MIN;
 use super::params::FsrsParams;
 use super::params::S_MIN;
 
-/// Anki's ease-factor change for an answer to a review card.
-fn review_factor(ctx: &ReviewContext<'_>, memory_factor: u32) -> u32 {
-    if ctx.card.card_type != ranki_model::CardType::Review {
-        return memory_factor;
+/// Anki's card ease after an answer.
+///
+/// A review card moves by Anki's deltas, while every other card keeps the ease
+/// it had. Graduation into review sets the initial ease instead.
+fn review_factor(ctx: &ReviewContext<'_>) -> u32 {
+    if ctx.card.card_type != CardType::Review {
+        return ctx.card.factor;
     }
     let delta = match ctx.rating {
         Rating::Again => -200_i32,
@@ -118,7 +121,8 @@ pub struct FsrsScheduler {
 
 struct Prepared {
     data: String,
-    factor: u32,
+    card_factor: u32,
+    revlog_factor: u32,
     graduation: i32,
 }
 
@@ -292,6 +296,33 @@ impl FsrsScheduler {
         self
     }
 
+    /// True for the cards Anki rounds before it fuzzes the new interval.
+    const fn rounds_before_fuzz(ctx: &ReviewContext<'_>) -> bool {
+        matches!(ctx.card.card_type, CardType::New | CardType::Learning)
+    }
+
+    /// Anki's floor for a learning button.
+    ///
+    /// Hard and Good have none. Easy needs the fuzzed raw Good interval plus
+    /// one, which is not the Good button itself.
+    fn learning_minimum(
+        &self,
+        ctx: &ReviewContext<'_>,
+        states: &[ItemState; 4],
+        index: usize,
+        maximum: u32,
+    ) -> u32 {
+        if index < 3 {
+            return 1;
+        }
+        let good = states.get(2).map_or(0.0, |state| state.interval);
+        let fuzzed = self.review_interval(ctx, good, 1, maximum, false);
+        u32::try_from(fuzzed)
+            .unwrap_or(0)
+            .saturating_add(1)
+            .min(maximum)
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "Anki's button minimum needs the card state and both bounds"
@@ -340,6 +371,7 @@ impl FsrsScheduler {
             .unwrap_or(u32::MAX);
         let previous =
             u32::try_from(ctx.card.interval.max(0)).unwrap_or(u32::MAX);
+        let learning = Self::rounds_before_fuzz(ctx);
         let mut intervals = [0_i32; 4];
         let mut previous_interval = 0_i32;
         for (index, slot) in intervals.iter_mut().take(needed).enumerate() {
@@ -348,8 +380,11 @@ impl FsrsScheduler {
                 .unwrap_or(maximum)
                 .saturating_add(1)
                 .min(maximum);
-            let minimum =
-                Self::interval_minimum(index, raw, previous, maximum, earlier);
+            let minimum = if learning {
+                self.learning_minimum(ctx, states, index, maximum)
+            } else {
+                Self::interval_minimum(index, raw, previous, maximum, earlier)
+            };
             if index == 0 {
                 // Anki takes Again from the raw interval with no fuzz or
                 // previous-interval floor, then caps it below the maximum.
@@ -357,7 +392,8 @@ impl FsrsScheduler {
                 let rounded = as_u32(raw.round()).clamp(1, cap);
                 *slot = i32::try_from(rounded).unwrap_or(i32::MAX);
             } else {
-                *slot = self.review_interval(ctx, raw, minimum, maximum);
+                *slot =
+                    self.review_interval(ctx, raw, minimum, maximum, learning);
             }
             previous_interval = *slot;
         }
@@ -372,17 +408,25 @@ impl FsrsScheduler {
         raw: f32,
         minimum: u32,
         maximum: u32,
+        round_first: bool,
     ) -> i32 {
+        // Anki rounds a learning interval before it fuzzes it, and fuzzes a
+        // review interval as the raw model value.
+        let interval = if round_first {
+            raw.round().max(1.0)
+        } else {
+            raw
+        };
         let seed = fuzz_seed(ctx.card.id, ctx.card.reps);
         if self.preset.enable_fuzzing
             && let Some(load) = self.load_balance.as_ref()
             && let Some(days) =
-                balanced_interval(load, seed, raw, minimum, maximum)
+                balanced_interval(load, seed, interval, minimum, maximum)
         {
             return i32::try_from(days).unwrap_or(i32::MAX);
         }
         fuzz_interval(FuzzInput {
-            interval: raw,
+            interval,
             minimum,
             maximum,
             card_id: ctx.card.id,
@@ -420,7 +464,8 @@ impl FsrsScheduler {
                     now_secs: ctx.timing.now,
                 },
             ),
-            factor: review_factor(ctx, difficulty_factor(answered.difficulty)),
+            card_factor: review_factor(ctx),
+            revlog_factor: difficulty_factor(answered.difficulty),
             graduation: intervals
                 .get(needed.saturating_sub(1))
                 .copied()
@@ -431,7 +476,8 @@ impl FsrsScheduler {
 
     fn plan(&self, ctx: &ReviewContext<'_>) -> ReviewOutcome {
         // Unschedulable cards are rejected by the public API before planning.
-        let card_data = CardData::parse(&ctx.card.data);
+        let card_data =
+            CardData::parse(&ctx.card.data).with_original_position(ctx.card);
         let prepared = self.prepare(ctx, card_data);
         match ctx.card.card_type {
             CardType::New | CardType::Learning | CardType::Relearning => {
@@ -462,11 +508,8 @@ impl FsrsScheduler {
                 } else {
                     prepared.graduation
                 },
-                factor: if relearning && ctx.card.factor > 0 {
-                    ctx.card.factor
-                } else {
-                    prepared.factor
-                },
+                card_factor: prepared.card_factor,
+                revlog_factor: prepared.revlog_factor,
                 data: prepared.data,
             },
         )
@@ -485,7 +528,8 @@ impl FsrsScheduler {
                     steps,
                     relearning: true,
                     graduation_interval: prepared.graduation,
-                    factor: prepared.factor,
+                    card_factor: prepared.card_factor,
+                    revlog_factor: prepared.revlog_factor,
                     data: prepared.data,
                 },
             );
@@ -501,7 +545,8 @@ impl FsrsScheduler {
             interval: prepared.graduation,
             lapses: u32::from(ctx.rating == Rating::Again),
             left: 0,
-            factor: prepared.factor,
+            card_factor: prepared.card_factor,
+            revlog_factor: prepared.revlog_factor,
             data: prepared.data,
             kind: review_kind(ctx),
             last_interval,
