@@ -35,6 +35,9 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         {
             browse::handle(state, action, tx);
         }
+        UiAction::Space if state.view == View::Decks => {
+            decks::handle(state, action, tx);
+        }
         UiAction::Reveal
         | UiAction::Space
         | UiAction::Grade(_)

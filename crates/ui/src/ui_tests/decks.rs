@@ -1040,6 +1040,32 @@ fn pressing_a_deck_row_starts_its_review() -> Result<(), String> {
 }
 
 #[test]
+fn space_starts_studying_every_deck() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.view, View::Decks, "the decks screen is open");
+
+    press(&mut f.rt, Key::Text(String::from(" ")), Mods::default());
+
+    assert_eq!(f.rt.state.view, View::Review, "space opens the session");
+    assert!(f.rt.state.review.scope_all, "space studies every deck");
+    Ok(())
+}
+
+#[test]
+fn space_in_the_search_field_stays_in_the_query() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "decks-search")?;
+
+    press(&mut f.rt, Key::Text(String::from(" ")), Mods::default());
+
+    assert_eq!(f.rt.state.view, View::Decks, "the search keeps the space");
+    assert_eq!(f.rt.state.decks_ui.search.text, " ");
+    Ok(())
+}
+
+#[test]
 fn deck_count_cells_track_due_state() -> Result<(), String> {
     let f = decks_fixture()?;
     let colors = f.rt.state.colors();
