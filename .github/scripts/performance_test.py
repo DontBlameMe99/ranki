@@ -215,6 +215,48 @@ class GateTest(unittest.TestCase):
         result = compare(head, ceiling=ceiling, floor=floor_for(ceiling))
         self.assertFalse(result["failed"], markdown(result))
 
+    def test_noisy_pairs_do_not_set_the_round_shift(self):
+        names = [
+            ("storage/stats", 20.0),
+            ("storage/search/common", 50.0),
+            ("process/cli/decks", 500.0),
+            ("mcp/startup", 1000.0),
+            ("format/import-apkg", 1000.0),
+            ("format/export-apkg", 500.0),
+        ]
+        ceiling = report([(name, budget, 10.0) for name, budget in names])
+        head = copy.deepcopy(ceiling)
+        # Four pairs are timer-noise dominated: a gap larger than any margin.
+        for result in head["results"][:4]:
+            result.update({
+                "median_ms": 12.0,
+                "p95_ms": 12.1,
+                "worst_median_ms": 12.1,
+                "worst_p95_ms": 12.2,
+                "max_gap_ms": 5.0,
+                "worst_gap_ms": 5.0,
+            })
+        # The clean pair carries the only real regression.
+        head["results"][-1].update({
+            "median_ms": 11.5,
+            "p95_ms": 11.6,
+            "worst_median_ms": 11.5,
+            "worst_p95_ms": 11.6,
+            "max_gap_ms": 0.2,
+            "worst_gap_ms": 0.2,
+        })
+        head["results"][-2].update({
+            "median_ms": 10.0,
+            "p95_ms": 10.1,
+            "worst_median_ms": 10.0,
+            "worst_p95_ms": 10.1,
+            "max_gap_ms": 0.2,
+            "worst_gap_ms": 0.2,
+        })
+        result = compare(head, ceiling=ceiling, floor=floor_for(ceiling))
+        row = next(row for row in result["rows"] if row["name"] == "format/export-apkg")
+        self.assertEqual(row["status"], "fail", markdown(result))
+
     def test_one_workload_standing_out_of_a_slow_round_fails(self):
         names = [
             ("storage/stats", 20.0),

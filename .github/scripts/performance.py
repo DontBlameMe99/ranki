@@ -271,9 +271,12 @@ def result_map(report):
     return {item["name"]: item for item in report["results"]} if report else {}
 
 
-def regression(label, value, best, worst, own_best, own_worst, slack=0.0):
+def regression(
+    label, value, best, worst, own_best, own_worst, slack=0.0, scale=None
+):
     bound = worst if worst > 0 else best
-    margin = max(bound * FAIL_MARGIN, worst - best, own_worst - own_best) + slack
+    base = bound if scale is None else scale
+    margin = max(base * FAIL_MARGIN, worst - best, own_worst - own_best) + slack
     if value > bound + margin:
         return {
             "kind": "ceiling",
@@ -318,6 +321,9 @@ def round_shift(after, reference, method):
         if current is None or reference_method != method:
             continue
         if result["median_ms"] < RESOLUTION_MS or current["median_ms"] < RESOLUTION_MS:
+            continue
+        # A pair the timer cannot resolve says nothing about the round's shift.
+        if timer_noise_dominates(current, result):
             continue
         changes.append(current["median_ms"] / result["median_ms"] - 1.0)
     if len(changes) < MIN_SHIFT_WORKLOADS:
@@ -451,11 +457,12 @@ def compare(head, base=None, ceiling=None, floor=None, ceiling_dir=None):
                         "note": "under ten microseconds, so only the budget can judge it",
                     })
                 else:
-                    slack = shift * max(ceiling_result["median_ms"], ceiling_result["worst_median_ms"])
+                    runtime = max(ceiling_result["median_ms"], ceiling_result["worst_median_ms"])
+                    gap = max(ceiling_result["max_gap_ms"], ceiling_result["worst_gap_ms"])
                     for finding in [
-                        regression("median", current["median_ms"], ceiling_result["median_ms"], ceiling_result["worst_median_ms"], current["median_ms"], current["worst_median_ms"], slack),
-                        regression("p95", current["p95_ms"], ceiling_result["p95_ms"], ceiling_result["worst_p95_ms"], current["p95_ms"], current["worst_p95_ms"], slack),
-                        regression("worst gap", current["max_gap_ms"], ceiling_result["max_gap_ms"], ceiling_result["worst_gap_ms"], current["max_gap_ms"], current["worst_gap_ms"], slack),
+                        regression("median", current["median_ms"], ceiling_result["median_ms"], ceiling_result["worst_median_ms"], current["median_ms"], current["worst_median_ms"], shift * runtime),
+                        regression("p95", current["p95_ms"], ceiling_result["p95_ms"], ceiling_result["worst_p95_ms"], current["p95_ms"], current["worst_p95_ms"], shift * runtime),
+                        regression("worst gap", current["max_gap_ms"], ceiling_result["max_gap_ms"], ceiling_result["worst_gap_ms"], current["max_gap_ms"], current["worst_gap_ms"], shift * gap, gap),
                     ]:
                         if finding:
                             findings.append(finding)
