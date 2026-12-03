@@ -47,6 +47,7 @@ pub const SCENES: &[Scene] = &[
     ("exam-consolidate", scene_exam_consolidate),
     ("note-types", scene_note_types),
     ("tags", scene_tags),
+    ("tags-many", scene_tags_many),
     ("toast", scene_toast),
     ("confirm", scene_confirm),
 ];
@@ -424,6 +425,18 @@ fn scene_tags(state: &mut State) {
         notes,
     })
     .collect();
+}
+
+/// The tag list a collection of thousands fills: the screen draws the rows in
+/// its window and no more, so this renders and scrolls like the five-tag one.
+fn scene_tags_many(state: &mut State) {
+    state.view = View::Tags;
+    state.tags.tags = (0..5_000)
+        .map(|index| TagUsage {
+            name: format!("topic_{:02}::tag_{index:04}", index % 37),
+            notes: index % 13,
+        })
+        .collect();
 }
 
 fn scene_toast(state: &mut State) {

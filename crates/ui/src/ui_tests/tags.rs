@@ -1,13 +1,14 @@
 //! Tags screen: the entry points, the list, the search, and the dialogs.
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use ranki_model::{Id, Note, Store, TagUsage};
 use rune::{Color, ElementInfo, Key, Mods};
 
 use super::{
     EPS, Fixture, Rt, STEP, by_key, click_key, create_collection, no_save,
-    press, runtime_at, seed, text,
+    press, row_count, runtime_at, seed, text,
 };
 use crate::{
     Options,
@@ -413,6 +414,60 @@ fn a_long_tag_name_truncates_inside_its_row() -> Result<(), String> {
         Some(name.as_str()),
         "the tooltip carries the whole name"
     );
+    Ok(())
+}
+
+#[test]
+fn a_tag_row_opens_browse_on_the_cards_that_carry_it() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    tag_card(&mut f, 0, &["language::verbs"])?;
+    tag_card(&mut f, 1, &["exam"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    click_key(&mut f.rt, "tags-open-language::verbs")?;
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.view, View::Browse, "the row opens Browse");
+    assert_eq!(
+        f.rt.state.browse.search.text, "tag:language::verbs",
+        "Browse searches the tag the row names"
+    );
+    assert_eq!(
+        f.rt.state.browse.hits.len(),
+        1,
+        "only the card that carries the tag shows: {:?}",
+        f.rt.state.browse.hits
+    );
+    Ok(())
+}
+
+#[test]
+fn thousands_of_tags_build_only_the_rows_on_screen() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    open_screen(&mut f.rt);
+    let start = Instant::now();
+    f.rt.update(|state, _tx| {
+        state.tags.tags = (0..5_000)
+            .map(|index| TagUsage {
+                name: format!("topic_{:02}::tag_{index:04}", index % 37),
+                notes: index % 13,
+            })
+            .collect();
+        state.tags.changed();
+    });
+    f.rt.frame(STEP);
+    let elapsed = start.elapsed();
+    let mounted = row_count(&f.rt, "tags-row-");
+    println!("5k tags: {elapsed:?}, mounted {mounted}");
+    assert!(mounted < 40, "mounted tag rows: {mounted}");
+    by_key(&f.rt, "tags-row-topic_00::tag_0000");
+
+    f.rt.update(|_, tx| tx.scroll_to_bottom_instant("tags-scroll"));
+    f.rt.frame(STEP);
+    by_key(&f.rt, "tags-row-topic_04::tag_4999");
+    let mounted = row_count(&f.rt, "tags-row-");
+    assert!(mounted < 40, "mounted tag rows at the end: {mounted}");
     Ok(())
 }
 

@@ -1,5 +1,7 @@
 //! Tags screen state: the tag list, the search, and the one dialog.
 
+use std::cell::{Cell, Ref, RefCell};
+
 use ranki_model::TagUsage;
 use rune::TextEdit;
 
@@ -49,8 +51,16 @@ pub struct Dialog {
     pub error: Option<String>,
 }
 
-/// Everything the tags screen draws.
+/// The tags a search lets through, as indices into [`State::tags`], with the
+/// query and the revision they were filtered from.
 #[derive(Default)]
+struct Filtered {
+    query: String,
+    revision: u64,
+    indices: Vec<usize>,
+}
+
+/// Everything the tags screen draws.
 pub struct State {
     pub search: TextEdit,
     /// Every tag with the notes that carry it, in the store's order.
@@ -61,28 +71,95 @@ pub struct State {
     /// A scratch editor the view's accessor returns when a stale frame still
     /// asks for one after the dialog closed.
     pub fallback: TextEdit,
+    /// Bumped when the list or the visible part of it changes, so a virtual
+    /// list rekeys only then.
+    revision: Cell<u64>,
+    filtered: RefCell<Filtered>,
 }
 
-impl State {
-    /// The tags the search lets through, keeping the store's order.
-    #[must_use]
-    pub fn visible(&self) -> Vec<&TagUsage> {
-        let query = self.search.text.trim();
-        self.tags
-            .iter()
-            .filter(|tag| matches(query, &tag.name))
-            .collect()
+impl Default for State {
+    /// Starts one revision past the empty filter, so the first frame reads the
+    /// tags the screen was launched with.
+    fn default() -> Self {
+        Self {
+            search: TextEdit::default(),
+            tags: Vec::new(),
+            error: None,
+            dialog: None,
+            fallback: TextEdit::default(),
+            revision: Cell::new(1),
+            filtered: RefCell::new(Filtered::default()),
+        }
     }
 }
 
-/// Whether a tag answers a search, ignoring case.
+impl State {
+    /// The tags the search lets through, as indices into [`Self::tags`].
+    ///
+    /// Filtering runs once per query and list revision, so a frame that changed
+    /// neither walks the list once rather than once per row.
+    #[must_use]
+    pub fn visible(&self) -> Ref<'_, [usize]> {
+        let query = self.search.text.trim();
+        let stale = {
+            let filtered = self.filtered.borrow();
+            filtered.revision != self.revision.get() || filtered.query != query
+        };
+        if stale {
+            self.refilter(query);
+        }
+        Ref::map(self.filtered.borrow(), |filtered| {
+            filtered.indices.as_slice()
+        })
+    }
+
+    /// The visible tag the list counts at `index`.
+    #[must_use]
+    pub fn tag(&self, index: usize) -> Option<&TagUsage> {
+        let at = *self.visible().get(index)?;
+        self.tags.get(at)
+    }
+
+    /// The version a virtual list keys its rows against: it changes whenever the
+    /// visible tags or their order do.
+    #[must_use]
+    pub const fn revision(&self) -> u64 {
+        self.revision.get()
+    }
+
+    /// Marks the list as changed, so the next frame filters again and the
+    /// virtual rows rekey.
+    pub fn changed(&self) {
+        let revision = self.revision.get().wrapping_add(1);
+        self.revision.set(revision);
+    }
+
+    fn refilter(&self, query: &str) {
+        let needle = query.to_lowercase();
+        let indices = self
+            .tags
+            .iter()
+            .enumerate()
+            .filter(|(_, tag)| matches(&needle, &tag.name))
+            .map(|(index, _)| index)
+            .collect();
+        let revision = self.revision.get().wrapping_add(1);
+        self.revision.set(revision);
+        *self.filtered.borrow_mut() = Filtered {
+            query: query.to_owned(),
+            revision,
+            indices,
+        };
+    }
+}
+
+/// Whether a tag answers a search whose needle is already lowercased.
 ///
 /// A part of a nested name counts on its own, so `verb` finds
 /// `language::verbs`: the whole name holds every part it is made of.
 #[must_use]
-pub fn matches(query: &str, tag: &str) -> bool {
-    let needle = query.to_lowercase();
-    needle.is_empty() || tag.to_lowercase().contains(&needle)
+pub fn matches(needle: &str, tag: &str) -> bool {
+    needle.is_empty() || tag.to_lowercase().contains(needle)
 }
 
 /// Whether `tag` sits under `root`, the root itself excluded.
