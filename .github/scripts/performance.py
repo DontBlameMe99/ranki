@@ -565,7 +565,7 @@ def markdown(comparison):
     return "\n".join(output)
 
 
-def record_floor(previous, head, sha, now):
+def record_floor(previous, head, sha, now, rebaseline=False):
     validate_aggregate(head)
     previous = previous or empty_floor()
     if not SHA.match(sha):
@@ -579,6 +579,7 @@ def record_floor(previous, head, sha, now):
         budgets[name] = budget
         keep_old = bool(
             old
+            and not rebaseline
             and old.get("method") == head["method"]
             and all(old.get(key) == result[key] for key in ("samples", "repeat", "warmup"))
             and result["worst_median_ms"] >= old["median_ms"]
@@ -635,6 +636,7 @@ def parse_args(argv):
     record.add_argument("--head", required=True)
     record.add_argument("--sha", required=True)
     record.add_argument("--out", required=True)
+    record.add_argument("--rebaseline", action="store_true")
     stitch_command = commands.add_parser("stitch")
     stitch_command.add_argument("--dir", required=True)
     stitch_command.add_argument("--floor", required=True)
@@ -703,7 +705,7 @@ def main(argv=None):
         previous = read_floor(args.floor)
         head = validate_aggregate(read_json(args.head), "head")
         now = datetime.now(timezone.utc).isoformat()
-        write_json(args.out, record_floor(previous, head, args.sha, now))
+        write_json(args.out, record_floor(previous, head, args.sha, now, args.rebaseline))
         return 0
     return 2
 
