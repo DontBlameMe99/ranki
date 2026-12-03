@@ -260,10 +260,10 @@ mod tests {
             ("settings-appearance", 102.0, 317.0),
             ("settings-study", 443.0, 479.0),
             ("settings-answer-keys", 946.0, 298.0),
-            ("settings-easy-days", 1268.0, 373.0),
-            ("settings-backup", 1665.0, 384.0),
-            ("settings-sync", 2073.0, 232.0),
-            ("settings-about", 2329.0, 305.0),
+            ("settings-easy-days", 1268.0, 357.0),
+            ("settings-backup", 1649.0, 384.0),
+            ("settings-sync", 2057.0, 232.0),
+            ("settings-about", 2313.0, 305.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {

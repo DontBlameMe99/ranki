@@ -535,7 +535,7 @@ pub(super) fn easy_days_card(
                 colors,
             )),
             note(
-                "Choose how many reviews Anki should schedule on each weekday. Easy days apply while load balancing is on.",
+                "Choose how many reviews Anki schedules on each day.",
                 colors,
                 0.0,
             ),
