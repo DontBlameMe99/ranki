@@ -211,8 +211,7 @@ fn a_press_beside_the_tag_suggestions_closes_them() -> Result<(), String> {
     Ok(())
 }
 
-/// A press back in the tag field leaves the suggestions up, and one on the
-/// note type row beside them closes them.
+/// A press back in the tag field leaves the suggestions up.
 #[test]
 fn a_press_in_the_tag_field_keeps_the_suggestions() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
