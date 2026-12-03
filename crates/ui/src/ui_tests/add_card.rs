@@ -111,7 +111,8 @@ fn editing_a_note_starts_a_session() -> Result<(), String> {
 }
 
 #[test]
-fn editing_a_card_offers_only_its_own_type() -> Result<(), String> {
+fn the_edit_form_offers_every_type_and_keeps_the_note_type_selected()
+-> Result<(), String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
     f.rt.frame(STEP);
@@ -133,18 +134,106 @@ fn editing_a_card_offers_only_its_own_type() -> Result<(), String> {
             .into_iter()
             .filter(|element| !element.exiting && element.role == "radio")
             .collect();
+    let labels: Vec<_> = types
+        .iter()
+        .filter_map(|element| element.label.as_deref())
+        .collect();
     assert_eq!(
-        types.len(),
-        1,
-        "the edit form offers the card's own type only"
+        labels,
+        [
+            "Basic",
+            "Basic + reversed",
+            "Optional reversed",
+            "Type the answer",
+            "Cloze",
+        ],
+        "the edit form offers every type it can switch the note to"
     );
-    assert_eq!(types[0].label.as_deref(), Some("Basic"));
-    let page = element_by_key(&f.rt, "add-page")?;
-    let slot = (page.rect[2] - 5.0 * 12.0) / 6.0;
+    let selected: Vec<_> = types
+        .iter()
+        .filter(|element| element.item_selected)
+        .filter_map(|element| element.label.as_deref())
+        .collect();
+    assert_eq!(
+        selected,
+        ["Basic"],
+        "the card opens on the type it was written with"
+    );
+    Ok(())
+}
+
+#[test]
+fn changing_the_type_of_an_edited_card_keeps_its_text_and_adds_the_new_one()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    let card_id = card.id;
+    let note_id = card.note_id;
+    f.rt.update(|state, tx| {
+        add_card::edit_note(state, card_id, note_id, tx);
+    });
+    f.rt.frame(STEP);
+
+    let reversed = f
+        .rt
+        .state
+        .models
+        .iter()
+        .position(|model| {
+            StockModelKind::of(model) == Some(StockModelKind::BasicAndReversed)
+        })
+        .ok_or("the form lists no reversed type")?;
+    click_key(&mut f.rt, &format!("add-model-tab-{reversed}"))?;
+
+    assert_eq!(
+        field_text(&f.rt, "Front").as_deref(),
+        Some("Question 0?"),
+        "the front keeps the text it had"
+    );
+    assert_eq!(
+        field_text(&f.rt, "Back").as_deref(),
+        Some("Answer 0!"),
+        "the back keeps the text it had"
+    );
+
+    press(
+        &mut f.rt,
+        Key::Enter,
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    assert_eq!(f.rt.state.view, View::Browse, "the save leaves the form");
+    let saved =
+        f.rt.state
+            .store
+            .note(note_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("the edited note is gone")?;
+    assert_eq!(
+        saved.model_id, f.rt.state.models[reversed].id,
+        "the note takes the new type"
+    );
+    let cards =
+        f.rt.state
+            .store
+            .find_cards("")
+            .map_err(|error| error.to_string())?;
+    assert_eq!(
+        cards.len(),
+        2,
+        "the reversed type adds the card it asks for"
+    );
     assert!(
-        near(types[0].rect[2], slot),
-        "the card keeps one slot of the six-column grid: {} vs {slot}",
-        types[0].rect[2]
+        cards.contains(&card_id),
+        "the card the note had keeps its id"
     );
     Ok(())
 }
@@ -198,14 +287,16 @@ fn editing_a_typing_card_names_its_type() -> Result<(), String> {
             .into_iter()
             .filter(|element| !element.exiting && element.role == "radio")
             .collect();
-    assert_eq!(types.len(), 1, "the edit form offers one type");
-    assert_eq!(
-        types[0].label.as_deref(),
-        Some("Type the answer"),
-        "the edit form names the type the note was written with"
+    let typing = types
+        .iter()
+        .find(|element| element.label.as_deref() == Some("Type the answer"))
+        .ok_or("the edit form does not name the typing type")?;
+    assert!(
+        typing.item_selected,
+        "the edit form selects the type the note was written with"
     );
     assert_eq!(
-        types[0].help.as_deref(),
+        typing.help.as_deref(),
         Some("You type the answer and see what you got right."),
         "the type explains itself"
     );

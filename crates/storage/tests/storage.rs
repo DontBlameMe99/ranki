@@ -2966,6 +2966,82 @@ fn update_note_preserves_identity_flags_data_and_card_state() {
 }
 
 #[test]
+fn changing_the_note_type_reshapes_the_note_cards() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let ids = store
+        .add_note(&note(&["front", "back"], &[]))
+        .expect("add note");
+    let first = store.card(ids[0]).expect("card").expect("exists");
+    let connection = Connection::open(&path).expect("open sqlite");
+    connection
+        .execute(
+            "UPDATE cards SET ivl = 42, reps = 9, queue = 2, type = 2 WHERE id = ?1",
+            [first.id],
+        )
+        .expect("seed scheduling");
+    connection
+        .execute(
+            "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, \
+             type) VALUES (17, ?1, -1, 3, 42, 0, 2500, 1000, 1)",
+            [first.id],
+        )
+        .expect("seed review log");
+    drop(connection);
+
+    let reversed = store
+        .ensure_model(StockModelKind::BasicAndReversed)
+        .expect("reversed model");
+    let mut edited = store.note(first.note_id).expect("note").expect("exists");
+    edited.model_id = reversed.id;
+    store.update_note(&edited, 1).expect("change type");
+
+    let cards = store.card_ids_for_note(first.note_id).expect("cards");
+    assert_eq!(cards.len(), 2, "the reversed type adds its second card");
+    let kept = store.card(cards[0]).expect("card").expect("exists");
+    assert_eq!(kept.id, first.id, "the front card keeps its identity");
+    assert_eq!(kept.ordinal, 0);
+    assert_eq!(kept.interval, 42, "the front card keeps its scheduling");
+    let added = store.card(cards[1]).expect("card").expect("exists");
+    assert_eq!(added.ordinal, 1);
+    assert_eq!(added.queue, CardQueue::New, "the reverse card is new");
+    assert_eq!(added.deck_id, 1, "the new card lands in the note's deck");
+
+    let basic = store
+        .models()
+        .expect("models")
+        .into_iter()
+        .find(|model| StockModelKind::of(model) == Some(StockModelKind::Basic))
+        .expect("basic model");
+    let mut back = store.note(first.note_id).expect("note").expect("exists");
+    back.model_id = basic.id;
+    store.update_note(&back, 1).expect("change type back");
+
+    assert_eq!(
+        store.card_ids_for_note(first.note_id).expect("cards"),
+        [first.id],
+        "the reverse card goes with the type that made it"
+    );
+    let connection = Connection::open(&path).expect("open sqlite");
+    let logs: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM revlog WHERE cid = ?1",
+            [added.id],
+            |row| row.get(0),
+        )
+        .expect("count logs");
+    assert_eq!(logs, 0, "the removed card takes its review log");
+    let graves: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM graves WHERE oid = ?1 AND type = 0",
+            [added.id],
+            |row| row.get(0),
+        )
+        .expect("count graves");
+    assert_eq!(graves, 1, "the removed card is logged for syncing");
+}
+
+#[test]
 fn normalize_note_text_can_be_disabled() {
     let (_directory, path) = fixture();
     Connection::open(&path)

@@ -52,13 +52,8 @@ fn focus_first_field(state: &mut AppState) {
         field.focused = true;
     }
 }
-/// Refreshes the cached options for the form and seeds its fields.
-pub fn refresh(state: &mut AppState) {
-    begin_session(state);
-    refresh_with(state, true);
-}
-
-pub(super) fn refresh_with(state: &mut AppState, select_first: bool) {
+/// Lists every stock type, so the form offers each one before it is installed.
+pub(super) fn list_stock_models(state: &mut AppState) {
     for kind in StockModelKind::ALL {
         if !state
             .models
@@ -68,8 +63,18 @@ pub(super) fn refresh_with(state: &mut AppState, select_first: bool) {
             state.models.push(kind.definition());
         }
     }
+}
+
+/// Refreshes the cached options for the form and seeds its fields.
+pub fn refresh(state: &mut AppState) {
+    begin_session(state);
+    refresh_with(state, true);
+}
+
+pub(super) fn refresh_with(state: &mut AppState, select_first: bool) {
+    list_stock_models(state);
     // Keep a restored model tab; otherwise open on the first tab.
-    let tabs = note_tabs(&state.models, None);
+    let tabs = note_tabs(&state.models, false);
     if select_first
         && state.add.edit.is_none()
         && !tabs
@@ -107,6 +112,7 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
         state.toast(ToastKind::Error, "Could not load note");
         return;
     };
+    list_stock_models(state);
     let Some(index) = state
         .models
         .iter()

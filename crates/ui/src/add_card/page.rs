@@ -58,7 +58,7 @@ impl State {
         } else {
             content_width
         };
-        let tabs = note_tabs(&state.models, add.edit.map(|_| add.model_index));
+        let tabs = note_tabs(&state.models, add.edit.is_some());
         let title = add
             .edit
             .and_then(|_| {

@@ -15,7 +15,11 @@ use crate::conn::invalid;
 use crate::decks::deck_list_from;
 use crate::decks::deck_subtree_ids;
 use crate::decks::delete_cards;
+use crate::ids::fresh_id;
+use crate::queue;
 use crate::records;
+use crate::scheduling::next_position;
+use crate::scheduling::set_next_position;
 use crate::tags;
 use ranki_model::Card;
 use ranki_model::DuplicateScope;
@@ -24,6 +28,7 @@ use ranki_model::Note;
 use ranki_model::StoreError;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
+use rusqlite::Transaction;
 use rusqlite::TransactionBehavior;
 use rusqlite::params;
 use rusqlite::params_from_iter;
@@ -157,6 +162,98 @@ fn select_card_ids(
     rows.collect::<Result<Vec<_>, _>>().map_err(backend)
 }
 
+/// Deck of a note's first card, used when a write does not name one.
+pub fn first_card_deck(
+    conn: &Connection,
+    note_id: Id,
+) -> Result<Option<Id>, StoreError> {
+    conn.query_row(
+        "SELECT did FROM cards WHERE nid = ?1 LIMIT 1",
+        [note_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(backend)
+}
+
+/// Gives a note the cards its new note type asks for.
+///
+/// Cards keep their scheduling while their ordinal survives. Ordinals the new
+/// type drops take their card and review log with them, and ordinals it adds
+/// arrive at the end of the new-card queue.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one call rewrites a note's cards under its new type"
+)]
+fn reshape_cards(
+    transaction: &Transaction<'_>,
+    note_id: Id,
+    stored: &[(Id, u16)],
+    expected: &[u16],
+    deck_id: Id,
+    modified: i64,
+    usn: i32,
+) -> Result<(), StoreError> {
+    let removed = stored
+        .iter()
+        .filter(|(_, ordinal)| !expected.contains(ordinal))
+        .map(|(id, _)| *id)
+        .collect::<Vec<_>>();
+    if !removed.is_empty() {
+        delete_cards(transaction, &removed)?;
+        let col = records::read_col(transaction)?;
+        let stamp = col_stamp(&col)?;
+        write_graves(
+            transaction,
+            &stamp,
+            &Graves {
+                cards: removed,
+                notes: Vec::new(),
+                decks: Vec::new(),
+            },
+        )?;
+    }
+    let added = expected
+        .iter()
+        .filter(|ordinal| !stored.iter().any(|(_, kept)| kept == *ordinal))
+        .collect::<Vec<_>>();
+    if added.is_empty() {
+        return Ok(());
+    }
+    let next_position = next_position(transaction)?;
+    for (offset, ordinal) in added.iter().enumerate() {
+        let card_id = fresh_id(transaction, "cards")?;
+        let due = queue::new_card_position(
+            next_position,
+            i64::try_from(offset).unwrap_or_default(),
+            false,
+        );
+        transaction
+            .execute(
+                "INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, \
+                 due, ivl, factor, reps, lapses, left, odue, odid, flags, \
+                 data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, 0, 0, 0, 0, \
+                 0, 0, 0, 0, ?8)",
+                params![
+                    card_id,
+                    note_id,
+                    deck_id,
+                    **ordinal,
+                    modified,
+                    usn,
+                    due,
+                    format!("{{\"pos\":{due}}}"),
+                ],
+            )
+            .map_err(backend)?;
+    }
+    set_next_position(
+        transaction,
+        next_position
+            .saturating_add(i64::try_from(added.len()).unwrap_or_default()),
+    )
+}
+
 /// Anki's `normalize_note_text` preference, enabled by default.
 pub fn normalize_note_text(conn: &Connection) -> Result<bool, StoreError> {
     if records::table_exists(conn, "config")? {
@@ -186,14 +283,7 @@ impl Collection {
     /// # Errors
     /// Returns an error when the database cannot be read.
     pub fn note_deck_id(&self, note_id: Id) -> Result<Option<Id>, StoreError> {
-        self.conn
-            .query_row(
-                "SELECT did FROM cards WHERE nid = ?1 LIMIT 1",
-                [note_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(backend)
+        first_card_deck(&self.conn, note_id)
     }
 
     /// Removes a note, every card that belongs to it, and their review logs.
@@ -248,8 +338,8 @@ impl Collection {
     ///
     /// # Errors
     /// Returns an error when the note or model is missing, the field count does
-    /// not match the model, the edit would change the card set, a supplied
-    /// revision is stale, or the write fails.
+    /// not match the model, an edit under the same note type would change the
+    /// card set, a supplied revision is stale, or the write fails.
     #[expect(
         clippy::too_many_arguments,
         reason = "the revision and deck move are independent write guards"
@@ -299,15 +389,15 @@ impl Collection {
         }
         let first = fields.first().map_or("", String::as_str);
         let transaction = self.conn.transaction().map_err(backend)?;
-        let stored_modified: Option<i64> = transaction
+        let stored: Option<(i64, Id)> = transaction
             .query_row(
-                "SELECT mod FROM notes WHERE id = ?1",
+                "SELECT mod, mid FROM notes WHERE id = ?1",
                 [note.id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(backend)?;
-        let Some(current_modified) = stored_modified else {
+        let Some((current_modified, stored_model)) = stored else {
             return Err(StoreError::NotFound(format!("note {}", note.id)));
         };
         if expected_modified
@@ -318,26 +408,35 @@ impl Collection {
         let mut expected = model.card_ordinals(&fields);
         expected.sort_unstable();
         let mut statement = transaction
-            .prepare("SELECT ord FROM cards WHERE nid = ?1 ORDER BY ord")
+            .prepare("SELECT id, ord FROM cards WHERE nid = ?1 ORDER BY ord")
             .map_err(backend)?;
         let rows = statement
-            .query_map([note.id], |row| row.get::<_, i64>(0))
+            .query_map([note.id], |row| {
+                Ok((row.get::<_, Id>(0)?, row.get::<_, i64>(1)?))
+            })
             .map_err(backend)?;
         let mut stored = Vec::new();
         for row in rows {
-            stored.push(
-                u16::try_from(row.map_err(backend)?)
+            let (id, ordinal) = row.map_err(backend)?;
+            stored.push((
+                id,
+                u16::try_from(ordinal)
                     .map_err(|_| invalid("card ordinal out of range"))?,
-            );
-        }
-        if !model.is_cloze()
-            && expected.iter().all(|ordinal| stored.contains(ordinal))
-        {
-            // Legacy rows for guarded templates stay valid during edits.
-        } else if expected != stored {
-            return Err(invalid("editing would change the card set"));
+            ));
         }
         drop(statement);
+        let model_changed = stored_model != note.model_id;
+        let stored_ordinals: Vec<u16> =
+            stored.iter().map(|(_, ordinal)| *ordinal).collect();
+        // Legacy rows for guarded templates stay valid during edits.
+        let keeps_stored_cards = !model.is_cloze()
+            && expected
+                .iter()
+                .all(|ordinal| stored_ordinals.contains(ordinal));
+        if !model_changed && !keeps_stored_cards && expected != stored_ordinals
+        {
+            return Err(invalid("editing would change the card set"));
+        }
         let usn = update_col(&transaction, false)?;
         let tags = tags::canonify(&note.tags, &transaction, usn)?;
         let modified =
@@ -371,6 +470,22 @@ impl Collection {
                     params![target, modified, usn, note.id],
                 )
                 .map_err(backend)?;
+        }
+        if model_changed && expected != stored_ordinals {
+            let Some(deck) =
+                deck_id.or(first_card_deck(&transaction, note.id)?)
+            else {
+                return Err(invalid("no deck to add the new cards to"));
+            };
+            reshape_cards(
+                &transaction,
+                note.id,
+                &stored,
+                &expected,
+                deck,
+                modified,
+                usn,
+            )?;
         }
         transaction.commit().map_err(backend)
     }
