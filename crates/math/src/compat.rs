@@ -308,22 +308,42 @@ fn environment(latex: &str, cursor: usize, open: &str) -> (String, usize) {
 
 /// The next space command as `\hspace`, with `mu` folded into `em`.
 ///
-/// A measure the renderer cannot express is left as written, so it keeps
-/// whatever the renderer made of it before.
+/// A measure the renderer cannot express is dropped, and so is a rubber
+/// length's `plus`/`minus` tail: the space is lost, the formula still draws.
 fn spacing(latex: &str, cursor: usize) -> (String, usize) {
     let start = skip_spaces(latex, skip_star(latex, cursor));
     let Some((measure, next)) = measure(latex, start) else {
         return (String::new(), start);
     };
+    let end = skip_stretch(latex, next);
     let Some((value, unit)) = split_measure(&measure) else {
-        return (String::new(), next);
+        return (String::new(), end);
     };
     let space = if unit == "mu" {
         format!("\\hspace{{{:.3}em}}", value / 18.0)
     } else {
         format!("\\hspace{{{value}{unit}}}")
     };
-    (space, next)
+    (space, end)
+}
+
+/// Index after a rubber length's `plus`/`minus` stretch, if it has one.
+fn skip_stretch(latex: &str, cursor: usize) -> usize {
+    let start = skip_spaces(latex, cursor);
+    let Some(rest) = latex.get(start..) else {
+        return cursor;
+    };
+    let stretch = ["plus", "minus"]
+        .into_iter()
+        .find(|name| rest.starts_with(name));
+    let Some(name) = stretch else {
+        return cursor;
+    };
+    let after = start.saturating_add(name.len());
+    let Some((_, end)) = measure(latex, skip_spaces(latex, after)) else {
+        return cursor;
+    };
+    end
 }
 
 /// The raw measure after `start`, braced or bare.
@@ -364,7 +384,7 @@ fn split_measure(measure: &str) -> Option<(f64, &str)> {
 fn modulo(latex: &str, cursor: usize, named: bool) -> (String, usize) {
     let (argument, next) = argument(latex, cursor);
     let operator = if named { "\\operatorname{mod}\\ " } else { "" };
-    (format!("\\ ({operator}{argument})"), next)
+    (format!("\\ ({operator}{})", for_renderer(&argument)), next)
 }
 
 /// The braced group or the single token at `cursor`, as TeX reads one argument.
@@ -583,6 +603,9 @@ mod tests {
         (r"a\pod{\frac{p}{q}}", r"a\ (\frac{p}{q})"),
         (r"a\kern 2pt b", r"a\hspace{2pt} b"),
         (r"a\hskip 1em b", r"a\hspace{1em} b"),
+        (r"a\hskip 2em plus 1fil b", r"a\hspace{2em} b"),
+        (r"a\pmod{x \And y}", r"a\ (\operatorname{mod}\ x \& y)"),
+        (r"a\pod{\lneq}", "a\\ (\u{2A87})"),
         (r"a\hspace{-1em}b", r"a\hspace{-1em}b"),
         (r"a\hspace{0.5\textwidth}b", "ab"),
         (r"a\xRightarrow[b]{}c", r"a\Rightarrow c"),
@@ -749,6 +772,9 @@ mod tests {
         r"a\hspace{-1em}b",
         r"a\hspace{0.5\textwidth}b",
         r"a\hskip 1em b",
+        r"a\hskip 2em plus 1fil b",
+        r"a\pmod{x \And y}",
+        r"a\pod{\lneq}",
         r"\mathop{\rm lcm}(a, b)",
         r"a\xleftrightarrow[b]{}c",
         r"a\xLeftarrow[b]{}c",
