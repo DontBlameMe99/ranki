@@ -490,6 +490,15 @@ pub trait Store {
         Ok(60)
     }
 
+    /// Returns the starting ease of the preset used by a deck, in
+    /// thousandths, or `None` when the store has no preset for it.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection metadata cannot be read.
+    fn initial_ease(&self, _deck_id: Id) -> Result<Option<u32>, StoreError> {
+        Ok(None)
+    }
+
     /// Returns the effective desired retention of a deck, including its
     /// deck-specific override.
     ///
