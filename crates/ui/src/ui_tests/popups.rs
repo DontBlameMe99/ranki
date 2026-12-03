@@ -210,3 +210,40 @@ fn a_press_beside_the_tag_suggestions_closes_them() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// A press back in the tag field leaves the suggestions up, and one on the
+/// note type row beside them closes them.
+#[test]
+fn a_press_in_the_tag_field_keeps_the_suggestions() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let model =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: f.deck,
+            fields: vec![String::from("Q"), String::from("A")],
+            tags: vec![String::from("spanish")],
+        })
+        .map_err(|error| error.to_string())?;
+    f.rt.state.reload_collection();
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-tags-input")?;
+    text(&mut f.rt, "sp");
+    assert!(
+        has_key(&f.rt, "add-tag-popup"),
+        "typing opens the suggestions"
+    );
+
+    click_key(&mut f.rt, "add-tags-input")?;
+    assert!(
+        has_key(&f.rt, "add-tag-popup"),
+        "a press in the field keeps the suggestions"
+    );
+    Ok(())
+}

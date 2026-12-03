@@ -202,6 +202,7 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
         .padding(theme::SPACE_INLINE)
         .radius(12.0)
         .child(list),
+        state.add.tag_anchor,
         |s: &mut AppState| {
             s.add.tag_suggestions_dismissed = true;
         },

@@ -90,7 +90,8 @@ pub fn page_title(label: impl Into<String>, ink: Color) -> El {
     text(label).font(TEXT_HEADING).color(ink)
 }
 
-/// The dim scrim behind a modal. Callers add their own dismiss handler.
+/// The dim scrim behind a modal. Dismissal is the panel's: `El::modal` closes
+/// it on Escape and on a press outside, so the scrim carries no handler.
 #[must_use]
 pub fn modal_scrim(key: impl Into<String>, colors: Palette) -> El {
     el().key(key)
@@ -153,11 +154,13 @@ pub fn popup_backdrop<S: 'static>(
         .on_background_press(close)
 }
 
-/// Closes an anchored popup when a press lands beside it, and lets that press
-/// reach what it hit, as a text field's suggestions do.
+/// Closes an anchored popup when a press lands beside it and its anchor
+/// `anchor` (window points), and lets that press reach what it hit, as a text
+/// field's suggestions do. Pressing the field itself leaves the popup up.
 #[must_use]
 pub fn close_on_outside_press<S: 'static>(
     popup: El,
+    anchor: [f32; 4],
     close: impl Fn(&mut S) + 'static,
 ) -> El {
     popup.on_any_press(
@@ -169,7 +172,11 @@ pub fn close_on_outside_press<S: 'static>(
                 && press.y >= 0.0
                 && press.x <= press.w
                 && press.y <= press.h;
-            if !inside {
+            let on_anchor = press.window_x >= anchor[0]
+                && press.window_y >= anchor[1]
+                && press.window_x <= anchor[0] + anchor[2]
+                && press.window_y <= anchor[1] + anchor[3];
+            if !inside && !on_anchor {
                 close(state);
             }
         },
