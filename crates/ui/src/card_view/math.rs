@@ -208,7 +208,7 @@ pub(super) fn fitted_element(
         .and_then(|cached| {
             image_element(images, &cached, color, style, max_width)
         })
-        .unwrap_or_else(|| fallback_text(source, color, style.size))
+        .unwrap_or_else(|| fallback_text(source, color, style, max_width))
 }
 
 #[cfg(test)]
@@ -286,10 +286,24 @@ fn image_element(
     )
 }
 
-fn fallback_text(source: &str, color: RuneColor, size_px: f32) -> El {
-    text(source.to_owned())
-        .font(TextStyle::new(size_px, 400.0).italic())
+/// The expression as written, for math this renderer cannot typeset. It wraps
+/// inside `max_width` so the card keeps the source readable instead of cutting
+/// it off at the sides.
+fn fallback_text(
+    source: &str,
+    color: RuneColor,
+    style: TextStyle,
+    max_width: f32,
+) -> El {
+    let written = text(source.to_owned())
+        .font(style.italic())
         .color(color)
+        .wrap_anywhere();
+    if max_width.is_finite() && max_width > 0.0 {
+        written.max_w(max_width)
+    } else {
+        written
+    }
 }
 
 #[cfg(test)]

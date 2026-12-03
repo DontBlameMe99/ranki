@@ -1022,6 +1022,70 @@ fn long_review_card_keeps_bottom_padding_when_scrolled() -> Result<(), String> {
     Ok(())
 }
 
+/// An equation wider than the stage shrinks into the card body instead of
+/// spilling past its sides.
+#[test]
+fn a_wide_equation_stays_inside_the_card_body() -> Result<(), String> {
+    for field in [
+        "Die Menge aller Teilmengen<br>\\[P (M) = \\{A \\mid A \\subseteq M \\}\\]",
+        // No break opportunity of its own, so wrapping has to split a token.
+        "\\[\\displaystyle\\sum_{i=1}^{n}\\frac{1}{i^2}=\\frac{\\pi^2}{6}\\]",
+    ] {
+        assert_card_body_fits(field)?;
+    }
+    Ok(())
+}
+
+/// Puts `field` on the studied card and checks that nothing it draws leaves the
+/// body.
+fn assert_card_body_fits(field: &str) -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let state = f.rt.state;
+    f.rt = runtime_at(state, (390.0, 844.0));
+    let card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("seeded card is missing")?;
+    let mut note =
+        f.rt.state
+            .store
+            .note(card.note_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("seeded note is missing")?;
+    note.fields[0] = String::from(field);
+    f.rt.state
+        .store
+        .update_note(&note, f.deck)
+        .map_err(|error| error.to_string())?;
+    start_review(&mut f);
+
+    let body = by_key(&f.rt, "review-question-body").rect;
+    let drawn = descendants(&f.rt, "review-question-body");
+    assert!(!drawn.is_empty(), "the card body draws {field}");
+    for element in drawn {
+        let right = element.rect[0] + element.rect[2];
+        assert!(
+            element.rect[0] >= body[0] - EPS
+                && right <= body[0] + body[2] + EPS,
+            "{field} spills past the body {:?}: {:?} key {:?}",
+            body,
+            element.rect,
+            element.key
+        );
+        // A box that is capped without wrapping still lays its line out at the
+        // natural width, and the glyphs run past the box.
+        let line = element.text_size.map_or(0.0, |size| size[0]);
+        assert!(
+            line <= body[2] + EPS,
+            "{field} lays out {line} points of text in a {} point body",
+            body[2]
+        );
+    }
+    Ok(())
+}
+
 /// Turns motion off so the progress bar lands on its target width in a frame.
 fn still_motion(f: &mut Fixture) {
     f.rt.update(|state, _| state.options.reduce_motion = Some(true));
