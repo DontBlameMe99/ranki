@@ -2,7 +2,7 @@
 //! scrolling.
 
 use super::{
-    Fixture, Rt, STEP, by_key, click_key, click_label, create_collection,
+    EPS, Fixture, Rt, STEP, by_key, click_key, click_label, create_collection,
     expand_browse_decks, no_save, press, runtime_at, seed, start_review,
 };
 use crate::{
@@ -96,6 +96,25 @@ fn the_rail_shortcuts_row_opens_the_help_sheet() -> Result<(), String> {
         f.rt.state.help_open,
         "the rail opens the sheet off the study screen"
     );
+    Ok(())
+}
+
+#[test]
+fn a_short_window_keeps_the_bottom_rows_inside_the_rail() -> Result<(), String>
+{
+    let mut f = seed(1, no_save())?;
+    let state = f.rt.state;
+    f.rt = runtime_at(state, (1280.0, 480.0));
+    f.rt.frame(STEP);
+    let bottom = by_key(&f.rt, "nav-rail").rect[3];
+    for key in ["nav-Shortcuts", "nav-Settings"] {
+        let row = by_key(&f.rt, key);
+        assert!(
+            row.rect[1] + row.rect[3] <= bottom + EPS,
+            "{key} is clipped by the rail: {:?}",
+            row.rect
+        );
+    }
     Ok(())
 }
 

@@ -5,9 +5,10 @@ use crate::theme::Space;
 use std::{cell::RefCell, collections::HashMap};
 
 use rune::{
-    Cx, Drag, El, Icon, Live, Phase, Spring, TextStyle, Tween, Tx, col, el,
-    row, text,
+    Cx, Drag, El, Icon, Live, Phase, ScrollSpec, Spring, TextStyle, Tween, Tx,
+    col, el, row, text,
 };
+use rune_kit::{ScrollBar, ScrollBarStyle};
 
 use crate::{
     app::{State as AppState, UiAction, View, dispatch},
@@ -220,7 +221,21 @@ impl State {
         let spring = theme::spring(state.animations());
         let width = self.publish_motion(state);
         let auto_compact = state.width < theme::NAV_AUTO_COMPACT_WIDTH;
-        let mut rail = col()
+        let mut rows = col()
+            .key("nav-rows")
+            .w_full()
+            .gap_by(Space::GROUP)
+            .child(rail_header(state, self, spring))
+            .child(add_entry(state, self, spring))
+            .child(el().h(Space::RELATED.px()));
+
+        for item in NAV_ITEMS {
+            rows = rows.child(rail_item(state, item, self, spring));
+        }
+
+        // A short window scrolls the destinations instead of clipping the two
+        // rows pinned under them.
+        let rail = col()
             .key("nav-rail")
             .w(width)
             .h_full()
@@ -229,16 +244,12 @@ impl State {
             .pad_t(Space::SECTION)
             .pad_x(Space::RELATED)
             .pad_b(Space::SECTION)
-            .child(rail_header(state, self, spring))
-            .child(add_entry(state, self, spring))
-            .child(el().h(Space::RELATED.px()));
-
-        for item in NAV_ITEMS {
-            rail = rail.child(rail_item(state, item, self, spring));
-        }
-
-        rail = rail
-            .child(el().grow(1.0).min_h(0.0))
+            .child(
+                rows.grow(1.0)
+                    .min_h(0.0)
+                    .scroll(ScrollSpec::default())
+                    .scroll_bar_styled(ScrollBarStyle::from_kit(&state.kit())),
+            )
             .child(rail_item(state, SHORTCUTS, self, spring))
             .child(rail_item(state, SETTINGS, self, spring));
         if auto_compact {
