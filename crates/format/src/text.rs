@@ -166,7 +166,12 @@ pub fn decode_entities(input: &str) -> Cow<'_, str> {
             "nbsp" | "#160" => Some('\u{a0}'),
             _ => entity
                 .strip_prefix('#')
-                .and_then(|number| number.parse::<u32>().ok())
+                .and_then(|number| {
+                    number.strip_prefix(['x', 'X']).map_or_else(
+                        || number.parse::<u32>().ok(),
+                        |hex| u32::from_str_radix(hex, 16).ok(),
+                    )
+                })
                 .and_then(char::from_u32),
         };
         if let Some(character) = decoded {
@@ -547,6 +552,19 @@ mod tests {
             [format!("latex-{hash}.png"), format!("latex-{hash}.svg")]
         );
         assert_eq!(latex_media_names("plain field"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn hexadecimal_entities_decode_like_anki() {
+        let folded = sha1_hex(b"a b");
+        assert_eq!(
+            latex_media_names("[latex]a&#x20;b[/latex]"),
+            [format!("latex-{folded}.png"), format!("latex-{folded}.svg")]
+        );
+        assert_eq!(
+            latex_media_names("[latex]a&#32;b[/latex]"),
+            [format!("latex-{folded}.png"), format!("latex-{folded}.svg")]
+        );
     }
 
     #[test]
