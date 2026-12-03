@@ -80,17 +80,11 @@ impl BenchApp {
         });
     }
 
-    /// Runs the work of one frame. A key is applied first.
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "a key press is applied inside the frame's update callback"
-    )]
-    pub fn frame(&mut self, key: Option<BenchKey>) {
-        if key.is_some() {
-            self.runtime.update(|state, tx| {
-                app::dispatch(state, app::UiAction::Space, tx);
-            });
-        }
+    /// Runs the work of one frame.
+    ///
+    /// The key is not routed: on this scene it opens a study session, and the
+    /// frame times the deck tree.
+    pub fn frame(&mut self, _key: Option<BenchKey>) {
         self.runtime.frame(1.0 / 60.0);
     }
 }

@@ -15,7 +15,7 @@ use crate::{
     decks, review, theme,
 };
 use ranki_model::{CardQueue, CardType, NewNote, StockModelKind, Store};
-use rune::{Color, ElementInfo, Key, Mods};
+use rune::{Color, ElementInfo, Key, KeyEvent, Mods};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -1036,6 +1036,65 @@ fn pressing_a_deck_row_starts_its_review() -> Result<(), String> {
     click_key(&mut f.rt, "deck-row-Seeded")?;
     assert_eq!(f.rt.state.view, View::Review, "row press opens the review");
     assert_eq!(f.rt.state.selected, Some(f.deck));
+    Ok(())
+}
+
+#[test]
+fn space_starts_studying_every_deck() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.view, View::Decks, "the decks screen is open");
+
+    press(&mut f.rt, Key::Text(String::from(" ")), Mods::default());
+
+    assert_eq!(f.rt.state.view, View::Review, "space opens the session");
+    assert!(f.rt.state.review.scope_all, "space studies every deck");
+    Ok(())
+}
+
+#[test]
+fn space_in_the_search_field_stays_in_the_query() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "decks-search")?;
+
+    press(&mut f.rt, Key::Text(String::from(" ")), Mods::default());
+
+    assert_eq!(f.rt.state.view, View::Decks, "the search keeps the space");
+    assert_eq!(f.rt.state.decks_ui.search.text, " ");
+    Ok(())
+}
+
+#[test]
+fn space_just_after_the_summary_does_not_reopen_a_session() -> Result<(), String>
+{
+    let mut f = seed(1, no_save())?;
+    f.rt.frame(STEP);
+    press(&mut f.rt, Key::Text(String::from(" ")), Mods::default());
+    press(&mut f.rt, Key::Text(String::from(" ")), Mods::default());
+    press(&mut f.rt, Key::Text(String::from("4")), Mods::default());
+    press(&mut f.rt, Key::Text(String::from(" ")), Mods::default());
+    assert_eq!(f.rt.state.view, View::Decks, "the summary closes on decks");
+
+    f.rt.key(KeyEvent {
+        key: Key::Text(String::from(" ")),
+        mods: Mods::default(),
+    });
+    f.rt.frame(0.05);
+
+    assert_eq!(
+        f.rt.state.view,
+        View::Decks,
+        "the press that ended the session does not reopen it"
+    );
+
+    f.rt.frame(STEP);
+    press(&mut f.rt, Key::Text(String::from(" ")), Mods::default());
+    assert_eq!(
+        f.rt.state.view,
+        View::Review,
+        "a later press opens the study screen again"
+    );
     Ok(())
 }
 

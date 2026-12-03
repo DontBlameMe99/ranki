@@ -39,6 +39,17 @@ const LEARN_AHEAD_SECS: i64 = 20 * 60;
 const DEBOUNCE_SECS: f64 = 0.12;
 const MAX_REVIEW_TIME: f64 = 60.0;
 
+/// Whether space may start a session again after the summary closed one.
+///
+/// This covers the quick second press of the key that left the summary. A
+/// held key repeats later than this window and starts the session it asks for.
+pub fn space_settled(state: &AppState) -> bool {
+    state
+        .review
+        .ended_at
+        .is_none_or(|at| state.clock - at >= DEBOUNCE_SECS)
+}
+
 /// Whether the card on the stage is an image-occlusion card.
 fn occlusion_card(state: &AppState) -> bool {
     state
@@ -96,6 +107,8 @@ pub struct State {
     pub focused_elapsed: f64,
     pub last_tick: Option<f64>,
     pub last_grade_at: Option<f64>,
+    /// When the summary closed the session, so the space key can settle.
+    pub ended_at: Option<f64>,
     pub answered: usize,
     /// Grades each queued card needs before it leaves today.
     pub weights: HashMap<Id, usize>,

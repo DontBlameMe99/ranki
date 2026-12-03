@@ -148,6 +148,11 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
         UiAction::FocusDeckSearch => {
             tx.focus("decks-search", true);
         }
+        UiAction::Space => {
+            if crate::review::space_settled(state) {
+                study(state, None, tx);
+            }
+        }
         UiAction::NextDeck => {
             let current = state.selected;
             let next =
