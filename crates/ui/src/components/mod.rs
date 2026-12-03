@@ -2,6 +2,7 @@
 
 mod action;
 mod badge;
+mod deck;
 mod look;
 mod segmented;
 mod surface;
@@ -11,6 +12,7 @@ pub use action::{button, button_keycap, dialog_button};
 pub use badge::{
     icon, icon_button, icon_tile, keycap, keycap_tinted, status_dot,
 };
+pub use deck::{label as deck_label, path as deck_path};
 pub use look::{
     ButtonTone, Shades, interaction, kit, pressable, tone_shades, tooltip_look,
 };

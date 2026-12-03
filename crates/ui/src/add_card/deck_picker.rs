@@ -16,30 +16,7 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
     let hue = deck.map_or(colors.overlay, |chosen| {
         theme::deck_hue(&chosen.name, colors)
     });
-    let name = deck.map_or_else(
-        || "Choose a deck".to_owned(),
-        |chosen| chosen.name.replace("::", " › "),
-    );
-    let mut name_row = row().gap(4.0).items_center();
-    let mut parts = name.split(" › ");
-    if let Some(root) = parts.next() {
-        name_row = name_row.child(
-            text(root.to_owned())
-                .font(s::deck_name())
-                .color(colors.text)
-                .truncate(),
-        );
-    }
-    for part in parts {
-        name_row = name_row
-            .child(text("›").font(s::font(15.0, 400.0)).color(colors.subtext))
-            .child(
-                text(part.to_owned())
-                    .font(s::deck_name())
-                    .color(colors.text)
-                    .truncate(),
-            );
-    }
+    let name = deck.map_or("Choose a deck", |chosen| chosen.name.as_str());
     row()
         .key("add-deck-picker")
         .role("button")
@@ -77,7 +54,14 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
                                 .font(s::deck_eyebrow())
                                 .color(colors.subtext),
                         )
-                        .child(name_row),
+                        .child(
+                            components::deck_path(name)
+                                .font(s::deck_name())
+                                .color(colors.text)
+                                .w_full()
+                                .min_w(0.0)
+                                .truncate(),
+                        ),
                 ),
         )
         .child(components::icon(&icons::CHEVRON_THIN, 20.0, colors.text))
@@ -98,39 +82,41 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
         }
         visible = visible.saturating_add(1);
         let selected = state.add.deck_id == Some(deck.id);
-        let name = deck.name.replace("::", "  ›  ");
-        list =
-            list.child(
-                row()
-                    .key(format!("add-deck-{index}"))
-                    .role("button")
-                    .label(name.clone())
-                    .help(format!("Adds the card to {}.", deck.name))
-                    .h(theme::COMPACT_BUTTON_HEIGHT)
-                    .px(theme::SPACE_RELATED)
-                    .gap(theme::SPACE_GROUP)
-                    .items_center()
-                    .radius(10.0)
-                    .fill(if selected {
-                        theme::alpha(colors.mauve, 0.18)
-                    } else {
-                        colors.base
-                    })
-                    .color(if selected { colors.mauve } else { colors.text })
-                    .cursor(rune::Cursor::Pointer)
-                    .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
-                        select_deck(s, index);
-                        tx.instant();
-                    })
-                    .child(components::icon(
-                        &icons::BOOK,
-                        16.0,
-                        theme::deck_hue(&deck.name, colors),
-                    ))
-                    .child(text(name).grow(1.0).truncate().color(
-                        if selected { colors.mauve } else { colors.text },
-                    )),
-            );
+        let ink = if selected { colors.mauve } else { colors.text };
+        list = list.child(
+            row()
+                .key(format!("add-deck-{index}"))
+                .role("button")
+                .label(components::deck_label(&deck.name))
+                .help(format!("Adds the card to {}.", deck.name))
+                .h(theme::COMPACT_BUTTON_HEIGHT)
+                .px(theme::SPACE_RELATED)
+                .gap(theme::SPACE_GROUP)
+                .items_center()
+                .radius(10.0)
+                .fill(if selected {
+                    theme::alpha(colors.mauve, 0.18)
+                } else {
+                    colors.base
+                })
+                .color(ink)
+                .cursor(rune::Cursor::Pointer)
+                .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                    select_deck(s, index);
+                    tx.instant();
+                })
+                .child(components::icon(
+                    &icons::BOOK,
+                    16.0,
+                    theme::deck_hue(&deck.name, colors),
+                ))
+                .child(
+                    components::deck_path(&deck.name)
+                        .grow(1.0)
+                        .truncate()
+                        .color(ink),
+                ),
+        );
     }
     if visible == 0 {
         list = list.child(
