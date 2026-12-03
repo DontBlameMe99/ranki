@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use ranki_model::{Id, Note, NoteKind, StockModelKind};
+use ranki_model::{Id, NewNote, Note, NoteKind, StockModelKind};
 use rune::{Color, ElementInfo, Key, Mods};
 
 use super::{
@@ -384,7 +384,7 @@ fn adding_a_card_fills_in_the_cards_of_existing_notes() -> Result<(), String> {
     click_scrolled(&mut f.rt, "note-card-add")?;
     f.rt.frame(STEP);
     assert!(by_key(&f.rt, "note-card-front-1").rect[2] > 0.0);
-    click_key(&mut f.rt, "note-type-save")?;
+    click_scrolled(&mut f.rt, "note-type-save")?;
     f.rt.frame(STEP);
 
     assert_eq!(stored(&f)[0].templates.len(), 2);
@@ -693,6 +693,122 @@ fn a_required_field_cannot_be_removed() -> Result<(), String> {
     assert!(
         rt.find("note-field-remove-1").is_none(),
         "the back extra offers no remove button"
+    );
+    Ok(())
+}
+
+#[test]
+fn one_click_browses_the_cards_of_the_note_type() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let vocab = add_stored_type(&mut f, "Vocab words")?;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id: vocab,
+            deck_id: f.deck,
+            fields: vec![String::from("Front side"), String::from("Back side")],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+    click_key(&mut f.rt, &format!("note-types-row-{vocab}"))?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "note-type-browse")?;
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.view, View::Browse, "the button opens browse");
+    assert_eq!(
+        f.rt.state.browse.search.text, "note:\"Vocab words\"",
+        "the search names the type, quoted, so it matches the whole name"
+    );
+    assert_eq!(
+        f.rt.state.browse.hits.len(),
+        1,
+        "the search finds the type's cards: {:?}",
+        f.rt.state.browse.hits
+    );
+    Ok(())
+}
+
+#[test]
+fn the_delete_control_sits_at_the_top_right_of_the_editor() -> Result<(), String>
+{
+    let mut f = seed(1, no_save())?;
+    let _ = add_stored_type(&mut f, "Spare")?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    let editor = by_key(&f.rt, "note-type-editor");
+    let name = by_key(&f.rt, "note-type-name");
+    let delete = by_key(&f.rt, "note-type-delete");
+    assert!(
+        delete.rect[1] + delete.rect[3] <= name.rect[1] + EPS,
+        "delete sits above the name field: {:?} then {:?}",
+        delete.rect,
+        name.rect
+    );
+    assert!(
+        delete.rect[0] > editor.rect[0] + editor.rect[2] * 0.5,
+        "delete sits on the right half: {:?} in {:?}",
+        delete.rect,
+        editor.rect
+    );
+    Ok(())
+}
+
+#[test]
+fn every_action_explains_itself_on_hover() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let _ = add_stored_type(&mut f, "Spare")?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+    for key in [
+        "note-types-new",
+        "note-type-save",
+        "note-type-revert",
+        "note-type-browse",
+        "note-type-delete",
+        "note-field-add",
+        "note-field-remove-0",
+        "note-card-add",
+    ] {
+        let tip = by_key(&f.rt, key).help;
+        assert!(
+            tip.as_ref().is_some_and(|text| !text.is_empty()),
+            "{key} shows a tooltip"
+        );
+    }
+    Ok(())
+}
+
+/// The rows the list builds are the ones its window shows, so a collection
+/// with hundreds of types keeps the frame light.
+#[test]
+fn a_long_type_list_builds_only_the_rows_it_shows() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    for index in 0..200 {
+        let _ = add_stored_type(&mut f, &format!("Type {index:03}"))?;
+    }
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    assert_eq!(f.rt.state.models.len(), 206, "the list holds every type");
+    let drawn =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| {
+                !element.exiting
+                    && element
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("note-types-row-"))
+            })
+            .count();
+    assert!(drawn > 0, "the rows in the window draw");
+    assert!(
+        drawn < 80,
+        "only the rows in the window draw: {drawn} of 206"
     );
     Ok(())
 }
