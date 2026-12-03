@@ -5,9 +5,7 @@ use rune::{El, Tx, col, row, text};
 use crate::{
     app::{State as AppState, UiAction, dispatch},
     components,
-    review::progress::{
-        duration_label, session_elapsed, skipped_copy, summary_title,
-    },
+    review::progress::{duration_label, session_elapsed, skipped_copy},
     theme::{self, Style},
 };
 
@@ -120,8 +118,7 @@ pub(super) fn summary_view(
     let hints = !theme::is_mobile_width(state.width);
     let review = &state.review;
     let mut children = vec![
-        overline("SESSION COMPLETE", colors.subtext),
-        text(summary_title(review.answered))
+        text("Studying complete")
             .font(theme::text_style(32.0, 700.0))
             .color(colors.text),
         summary_tiles(state, colors),
