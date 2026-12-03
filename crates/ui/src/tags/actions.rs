@@ -2,7 +2,7 @@
 
 use rune::{TextEdit, Tx};
 
-use crate::app::{State as AppState, ToastKind};
+use crate::app::{State as AppState, ToastKind, View};
 
 use super::state::{Dialog, DialogKind};
 
@@ -16,6 +16,18 @@ pub fn refresh(state: &mut AppState) {
             state.tags.error = Some(format!("Could not read tags: {error}"));
         }
     }
+    state.tags.changed();
+}
+
+/// Opens Browse on every card that carries `tag`.
+pub fn browse_tag(state: &mut AppState, tag: &str, tx: &mut Tx) {
+    state.browse.search = TextEdit::new(tag_query(tag));
+    state.goto(View::Browse, tx);
+}
+
+/// The Browse search that finds the cards carrying exactly one tag.
+fn tag_query(tag: &str) -> String {
+    format!("tag:{}", tag.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// Opens the tag dialog on an empty name, with the name ready to type.

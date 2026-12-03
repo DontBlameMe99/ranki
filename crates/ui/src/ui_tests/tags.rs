@@ -1,18 +1,20 @@
 //! Tags screen: the entry points, the list, the search, and the dialogs.
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use ranki_model::{Id, Note, Store, TagUsage};
 use rune::{Color, ElementInfo, Key, Mods};
 
 use super::{
     EPS, Fixture, Rt, STEP, by_key, click_key, create_collection, no_save,
-    press, runtime_at, seed, text,
+    press, row_count, runtime_at, seed, text,
 };
 use crate::{
     Options,
     app::{Confirmation, Launch, State, UiAction, View, dispatch},
     theme,
+    theme::Space,
 };
 
 /// Opens the screen the way the rail does, and lets the frame settle.
@@ -417,6 +419,71 @@ fn a_long_tag_name_truncates_inside_its_row() -> Result<(), String> {
 }
 
 #[test]
+fn a_tag_row_opens_browse_on_the_cards_that_carry_it() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    tag_card(&mut f, 0, &["language::verbs"])?;
+    tag_card(&mut f, 1, &["exam"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    click_key(&mut f.rt, "tags-open-language::verbs")?;
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.view, View::Browse, "the row opens Browse");
+    assert_eq!(
+        f.rt.state.browse.search.text, "tag:language::verbs",
+        "Browse searches the tag the row names"
+    );
+    assert_eq!(
+        f.rt.state.browse.hits.len(),
+        1,
+        "only the card that carries the tag shows: {:?}",
+        f.rt.state.browse.hits
+    );
+    Ok(())
+}
+
+#[test]
+fn thousands_of_tags_build_only_the_rows_on_screen() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    open_screen(&mut f.rt);
+    let start = Instant::now();
+    f.rt.update(|state, _tx| {
+        state.tags.tags = (0..5_000)
+            .map(|index| TagUsage {
+                name: format!("topic_{:02}::tag_{index:04}", index % 37),
+                notes: index % 13,
+            })
+            .collect();
+        state.tags.changed();
+    });
+    f.rt.frame(STEP);
+    let elapsed = start.elapsed();
+    // A 64 point row fills the window about twelve times over at this height,
+    // and the list keeps up to two viewports either side of what it shows.
+    let window = (f.rt.state.height / 64.0).ceil() * 5.0;
+    let mounted = row_count(&f.rt, "tags-row-");
+    let rows = f32::from(u16::try_from(mounted).unwrap_or(u16::MAX));
+    println!("5k tags: {elapsed:?}, mounted {mounted}, window {window}");
+    assert!(
+        rows <= window,
+        "mounted {mounted} of 5000 tag rows against a window of {window}"
+    );
+    by_key(&f.rt, "tags-row-topic_00::tag_0000");
+
+    f.rt.update(|_, tx| tx.scroll_to_bottom_instant("tags-scroll"));
+    f.rt.frame(STEP);
+    by_key(&f.rt, "tags-row-topic_04::tag_4999");
+    let mounted = row_count(&f.rt, "tags-row-");
+    let rows = f32::from(u16::try_from(mounted).unwrap_or(u16::MAX));
+    assert!(
+        rows <= window,
+        "mounted {mounted} tag rows at the end against a window of {window}"
+    );
+    Ok(())
+}
+
+#[test]
 fn the_phone_rows_keep_their_touch_target_and_actions() -> Result<(), String> {
     let (_dir, rt) = phone_screen(&["language::verbs", "exam"])?;
     let width = rt.state.width;
@@ -430,6 +497,18 @@ fn the_phone_rows_keep_their_touch_target_and_actions() -> Result<(), String> {
         assert!(
             row.rect[3] >= theme::MOBILE_TOUCH_TARGET - EPS,
             "the row is a touch target: {:?}",
+            row.rect
+        );
+        let open = by_key(&rt, &format!("tags-open-{name}"));
+        assert!(
+            open.rect[3] >= theme::MOBILE_TOUCH_TARGET - EPS,
+            "the tag itself opens Browse as a touch target: {:?}",
+            open.rect
+        );
+        assert!(
+            open.rect[0] <= row.rect[0] + Space::RELATED.px() + EPS,
+            "the tag's tile is part of the press target: {:?} in {:?}",
+            open.rect,
             row.rect
         );
         let rename = by_key(&rt, &format!("tags-rename-{name}"));
