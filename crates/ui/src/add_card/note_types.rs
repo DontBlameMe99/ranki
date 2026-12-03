@@ -15,20 +15,16 @@ use super::style as s;
 
 /// Distinct note-type tabs, preferring installed genanki models.
 ///
-/// A note being edited keeps the type it was written with, so `editing`
-/// narrows the tabs to that one type.
+/// The form cannot open an image-occlusion note for editing, so while editing
+/// it leaves that type out instead of turning a card into one it cannot open
+/// again.
 pub(super) fn note_tabs(
     models: &[NoteModel],
-    editing: Option<usize>,
+    editing: bool,
 ) -> Vec<(String, usize)> {
-    if let Some(index) = editing {
-        return models
-            .get(index)
-            .map(|model| vec![(names::label(model), index)])
-            .unwrap_or_default();
-    }
     let mut tabs: Vec<(String, usize)> = StockModelKind::ALL
         .iter()
+        .filter(|kind| !(editing && **kind == StockModelKind::ImageOcclusion))
         .filter_map(|kind| {
             let (index, _) = models
                 .iter()
@@ -41,6 +37,7 @@ pub(super) fn note_tabs(
     for (index, model) in models.iter().enumerate() {
         if StockModelKind::from_name(&model.name).is_none()
             && names::duplicate_base(&model.name).is_none()
+            && !(editing && model.is_image_occlusion())
             && !tabs.iter().any(|(_, chosen)| *chosen == index)
         {
             tabs.push((model.name.clone(), index));
@@ -125,16 +122,13 @@ fn note_icon(kind: StockModelKind) -> &'static Icon {
     }
 }
 
-/// Columns in the wide type row: one per type, six at most. The edit form
-/// offers a single type and keeps one slot of the six rather than filling the
-/// row.
+/// Columns in the wide type row: one per type, six at most.
 #[expect(
     clippy::cast_precision_loss,
     reason = "the column count divides the row width"
 )]
 fn wide_columns(tabs: usize) -> f32 {
-    let columns = if tabs > 1 { tabs.min(6) } else { 6 };
-    columns as f32
+    tabs.clamp(1, 6) as f32
 }
 
 #[expect(
@@ -204,12 +198,12 @@ pub(super) fn note_cards(
         })
         .role("radio")
         .label(label.clone())
-        .help(tab_help(state, index));
-        if state.add.edit.is_none() {
-            card = card.cursor(rune::Cursor::Pointer).on_press_tx(
-                move |s: &mut AppState, tx: &mut Tx| select_model(s, index, tx),
-            );
-        }
+        .focus_selected(selected)
+        .help(tab_help(state, index))
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+            select_model(s, index, tx);
+        });
         if !selected {
             card = card.hover_border(colors.surface1);
         }
@@ -230,11 +224,11 @@ pub(super) fn note_cards(
 }
 
 /// Switches note type, installing a stock model when it is not yet in the collection.
+///
+/// Fields carry over by position, so a note that moves to a type with fewer
+/// fields loses the text past the last one.
 pub(super) fn select_model(state: &mut AppState, index: usize, tx: &mut Tx) {
     tx.instant();
-    if state.add.edit.is_some() {
-        return;
-    }
     let Some(model) = state.models.get(index).cloned() else {
         return;
     };

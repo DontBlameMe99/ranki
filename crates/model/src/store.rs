@@ -612,7 +612,9 @@ pub trait Store {
     /// Replaces fields, tags, note type, and deck of an existing note.
     ///
     /// Card ids and review history are preserved. Every card of the note
-    /// moves to `deck_id`. Implementations that cannot edit notes return
+    /// moves to `deck_id`. A new note type keeps the cards whose ordinal it
+    /// still produces, drops the rest, and adds the ordinals it asks for.
+    /// Implementations that cannot edit notes return
     /// [`StoreError::Unsupported`].
     ///
     /// # Errors
