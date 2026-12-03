@@ -5,7 +5,7 @@ use rune::{Cursor, El, Tx, col, el, row, text};
 
 use crate::{
     app::{State as AppState, UiAction, dispatch},
-    components, icons,
+    components, icons, pointer,
     theme::{self, Bordered, Edge, Rounding},
 };
 
@@ -127,7 +127,7 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
     let spring = theme::spring(state.animations());
     let topbar_compact = width < theme::NAV_AUTO_COMPACT_WIDTH;
     let progress_width = balanced_progress_width(width);
-    let end_button = row()
+    let end_button = pointer::watch::<AppState>(row())
         .key("review-end")
         .role("button")
         .label("End session")
@@ -139,7 +139,10 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
         .fill(colors.surface0)
         .rim(theme::alpha(colors.text, 0.0))
         .hover_fill(colors.surface1)
-        .press_fill(theme::alpha(colors.text, 0.08))
+        .press_fill(pointer::press_fill(
+            colors.surface1,
+            theme::alpha(colors.text, 0.08),
+        ))
         .focus_ring(2.0, 2.0, colors.mauve)
         .cursor(Cursor::Pointer)
         .motion(spring)

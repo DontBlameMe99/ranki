@@ -20,6 +20,7 @@ mod icons;
 mod nav;
 mod note_types;
 mod persist;
+mod pointer;
 mod review;
 mod settings;
 mod sound;
