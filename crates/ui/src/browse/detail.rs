@@ -3,7 +3,7 @@
 use rune::{El, ScrollSpec, TextStyle, col, row, text};
 use rune_kit::{self as kit, ScrollBar};
 
-use crate::{app::State as AppState, card_view, theme};
+use crate::{app::State as AppState, card_view, components, theme};
 
 use super::data::plain_text;
 use super::metrics::{
@@ -82,7 +82,7 @@ impl super::State {
             .map_or(card.deck.as_str(), |hit| hit.deck_path.as_str());
         content.push_child(fact(
             "Deck",
-            text(path.replace("::", " › "))
+            components::deck_path(path)
                 .key("browse-preview-deck")
                 .font(VALUE_STYLE)
                 .color(colors.text)

@@ -6,7 +6,7 @@ use rune::{
 
 use crate::{
     app::State as AppState,
-    card_view,
+    card_view, components,
     theme::{self, Style},
 };
 
@@ -126,7 +126,7 @@ pub(super) fn deck_name(state: &AppState) -> String {
         .and_then(|id| state.decks.iter().find(|deck| deck.id == id))
         .map_or_else(
             || String::from("All decks"),
-            |deck| deck.name.replace("::", " \u{203a} "),
+            |deck| components::deck_label(&deck.name),
         )
 }
 

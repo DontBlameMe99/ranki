@@ -440,17 +440,17 @@ fn deck_prompt(
     let names = state
         .decks
         .iter()
-        .map(|deck| deck.name.as_str())
+        .map(|deck| components::deck_label(&deck.name))
         .collect::<Vec<_>>();
     let current = choice
         .and_then(|id| state.decks.iter().find(|deck| deck.id == id))
-        .map(|deck| deck.name.as_str());
+        .map(|deck| components::deck_label(&deck.name));
     // The listbox opens as wide as the field it hangs under.
     let select = kit::Select::new("browse-deck-select", &names)
         .label("Deck")
         .appearance(kit::SelectAppearance::Field)
         .fill()
-        .current(current)
+        .current(current.as_deref())
         .placeholder("Choose a deck")
         .open(open)
         .menu_width(width - 2.0 * theme::SPACE_SECTION)
@@ -460,7 +460,7 @@ fn deck_prompt(
             let chosen = state
                 .decks
                 .iter()
-                .find(|deck| deck.name == name)
+                .find(|deck| components::deck_label(&deck.name) == name)
                 .map(|deck| deck.id);
             if let Some(Prompt::Deck { choice, .. }) = &mut state.browse.prompt
             {

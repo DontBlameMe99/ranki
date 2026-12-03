@@ -4,7 +4,7 @@
 use super::{
     Fixture, Rt, STEP, assert_border, assert_fill, by_key, click_center,
     click_key, click_label, counting_seed, counting_seed_with, field_editor,
-    near, no_save, press, runtime_at, seed, text,
+    near, no_save, press, runtime_at, seed, text, text_in,
 };
 use crate::{
     SettingsSaver, add_card,
@@ -2111,5 +2111,42 @@ fn occlusion_lower_columns_split_the_editor_in_half() -> Result<(), String> {
             extra.rect[0] - (header.rect[0] + header.rect[2])
         );
     }
+    Ok(())
+}
+
+#[test]
+fn the_deck_picker_names_a_subdeck_the_way_the_card_preview_does()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let child =
+        f.rt.state
+            .store
+            .create_deck("Parent::Child")
+            .map_err(|error| error.to_string())?
+            .id;
+    f.rt.state.reload_collection();
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| state.add.deck_id = Some(child));
+    f.rt.frame(STEP);
+
+    let button = by_key(&f.rt, "add-deck-picker");
+    text_in(&f.rt, "Parent › Child", &button);
+
+    click_key(&mut f.rt, "add-deck-picker")?;
+    f.rt.frame(STEP);
+    let index =
+        f.rt.state
+            .decks
+            .iter()
+            .position(|deck| deck.id == child)
+            .ok_or("the child deck left the list")?;
+    let row = by_key(&f.rt, &format!("add-deck-{index}"));
+    text_in(&f.rt, "Parent › Child", &row);
+    assert_eq!(
+        row.help.as_deref(),
+        Some("Adds the card to Parent › Child."),
+        "the row's help spells the path the way the row does"
+    );
     Ok(())
 }
