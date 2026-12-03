@@ -18,8 +18,8 @@ const I32_MAX_F32: f32 = 2_147_483_647.0;
 const I32_MIN_F32: f32 = -2_147_483_648.0;
 /// Anki's initial ease, in thousandths, for a card that graduates into review.
 ///
-/// The deck preset's `initial_ease` defaults to this, but the scheduler has no
-/// access to the preset yet.
+/// A deck preset's `initial_ease` defaults to this, and a store without a
+/// preset keeps it.
 pub const INITIAL_CARD_FACTOR: u32 = 2_500;
 
 pub struct ReviewContext<'card> {
@@ -53,6 +53,8 @@ pub struct StepConfig<'steps> {
     pub steps: &'steps [u32],
     pub relearning: bool,
     pub graduation_interval: i32,
+    /// Ease a graduating card takes, in thousandths.
+    pub initial_ease: u32,
     pub card_factor: u32,
     pub revlog_factor: u32,
     pub data: String,
@@ -305,12 +307,12 @@ pub fn step_outcome(
             interval: config.graduation_interval,
             lapses: 0,
             left: 0,
-            // A card that graduates into review starts at Anki's initial
+            // A card that graduates into review takes the preset's starting
             // ease, while a relearning card keeps the ease it already had.
             card_factor: if config.relearning {
                 config.card_factor
             } else {
-                INITIAL_CARD_FACTOR
+                config.initial_ease
             },
             revlog_factor: config.revlog_factor,
             data: config.data,

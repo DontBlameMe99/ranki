@@ -22,6 +22,7 @@ use ranki_model::Timing;
 use ranki_model::next_id;
 
 use crate::shared::FuzzInput;
+use crate::shared::INITIAL_CARD_FACTOR;
 use crate::shared::ReviewContext;
 use crate::shared::ReviewOutcome;
 use crate::shared::StepConfig;
@@ -94,6 +95,8 @@ pub struct FsrsPreset {
     pub relearning_steps_seconds: Vec<u32>,
     pub enable_fuzzing: bool,
     pub max_taken_secs: u32,
+    /// Ease a card graduates into review with, in thousandths.
+    pub initial_ease: u32,
 }
 
 impl Default for FsrsPreset {
@@ -105,6 +108,7 @@ impl Default for FsrsPreset {
             relearning_steps_seconds: vec![600],
             enable_fuzzing: true,
             max_taken_secs: 60,
+            initial_ease: INITIAL_CARD_FACTOR,
         }
     }
 }
@@ -278,6 +282,13 @@ impl FsrsScheduler {
     #[must_use]
     pub const fn with_max_taken_secs(mut self, secs: u32) -> Self {
         self.preset.max_taken_secs = secs;
+        self
+    }
+
+    /// Applies the deck preset's starting ease, in thousandths.
+    #[must_use]
+    pub const fn with_initial_ease(mut self, ease: u32) -> Self {
+        self.preset.initial_ease = ease;
         self
     }
 
@@ -476,8 +487,8 @@ impl FsrsScheduler {
 
     fn plan(&self, ctx: &ReviewContext<'_>) -> ReviewOutcome {
         // Unschedulable cards are rejected by the public API before planning.
-        let card_data =
-            CardData::parse(&ctx.card.data).with_original_position(ctx.card);
+        let card_data = CardData::parse(&ctx.card.data)
+            .with_original_position(ctx.card, self.preview.is_some());
         let prepared = self.prepare(ctx, card_data);
         match ctx.card.card_type {
             CardType::New | CardType::Learning | CardType::Relearning => {
@@ -508,6 +519,7 @@ impl FsrsScheduler {
                 } else {
                     prepared.graduation
                 },
+                initial_ease: self.preset.initial_ease,
                 card_factor: prepared.card_factor,
                 revlog_factor: prepared.revlog_factor,
                 data: prepared.data,
@@ -528,6 +540,7 @@ impl FsrsScheduler {
                     steps,
                     relearning: true,
                     graduation_interval: prepared.graduation,
+                    initial_ease: self.preset.initial_ease,
                     card_factor: prepared.card_factor,
                     revlog_factor: prepared.revlog_factor,
                     data: prepared.data,

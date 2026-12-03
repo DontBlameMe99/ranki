@@ -61,6 +61,7 @@ fn fsrs_preset(fuzz: bool, retention: f32) -> FsrsPreset {
         relearning_steps_seconds: vec![600],
         enable_fuzzing: fuzz,
         max_taken_secs: 60,
+        initial_ease: INITIAL_CARD_FACTOR,
     }
 }
 
@@ -1227,6 +1228,20 @@ fn a_new_card_keeps_its_empty_ease_until_it_graduates() {
 }
 
 #[test]
+fn a_graduating_card_takes_the_preset_starting_ease() {
+    let scheduler = FsrsScheduler::new(FsrsPreset {
+        initial_ease: 2_650,
+        ..fsrs_preset(false, 0.9)
+    });
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let easy = scheduler
+        .schedule_timed(&new_card(), Rating::Easy, &timing, None, 0)
+        .unwrap();
+    assert_eq!(easy.card.card_type, CardType::Review);
+    assert_eq!(easy.card.factor, 2_650);
+}
+
+#[test]
 fn a_new_card_records_its_queue_position() {
     let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
     let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
@@ -1240,6 +1255,25 @@ fn a_new_card_records_its_queue_position() {
     let data: serde_json::Value =
         serde_json::from_str(&decision.card.data).unwrap();
     assert_eq!(data["pos"], 7);
+}
+
+#[test]
+fn a_new_card_in_a_filtered_deck_records_its_original_position() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9))
+        .with_preview(Some(ranki_model::FilteredDeck::default()));
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let card = Card {
+        due: -99_999,
+        original_due: 27_891,
+        original_deck_id: 4,
+        ..new_card()
+    };
+    let decision = scheduler
+        .schedule_timed(&card, Rating::Again, &timing, None, 0)
+        .unwrap();
+    let data: serde_json::Value =
+        serde_json::from_str(&decision.card.data).unwrap();
+    assert_eq!(data["pos"], 27_891);
 }
 
 #[test]

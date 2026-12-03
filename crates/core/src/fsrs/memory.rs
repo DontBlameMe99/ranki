@@ -42,13 +42,27 @@ impl CardData {
 
     /// Records the new-queue position the first time a new card leaves it.
     ///
-    /// Anki stores the card's `due` position as `pos` and keeps it afterwards.
-    pub(super) fn with_original_position(mut self, card: &Card) -> Self {
-        if card.card_type == CardType::New && !self.object.contains_key("pos") {
-            let _ = self
-                .object
-                .insert(String::from("pos"), Value::from(card.due));
+    /// The position is the card's due, unless the card sits in a filtered
+    /// deck: there Anki gathered it with a negative due and kept its real
+    /// position in `original_due`. Both are clamped at zero, and the
+    /// position is kept afterwards.
+    pub(super) fn with_original_position(
+        mut self,
+        card: &Card,
+        filtered: bool,
+    ) -> Self {
+        if card.card_type != CardType::New || self.object.contains_key("pos") {
+            return self;
         }
+        let gathered = filtered && card.original_due != 0;
+        let due = if gathered {
+            card.original_due
+        } else {
+            card.due
+        };
+        let _ = self
+            .object
+            .insert(String::from("pos"), Value::from(due.max(0)));
         self
     }
 
