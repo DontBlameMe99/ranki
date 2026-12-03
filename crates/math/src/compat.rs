@@ -1,0 +1,799 @@
+//! Stored `MathJax` LaTeX rewritten for the in-app renderer.
+//!
+//! Anki's `MathJax` understands more TeX than the renderer Ranki typesets with.
+//! A command the renderer does not parse is replaced here with an equivalent it
+//! does, so a note that Anki draws also draws in Ranki instead of falling back
+//! to its source text.
+
+/// How one LaTeX command is rewritten.
+enum Rule {
+    /// Copy this TeX in place of the command.
+    Text(&'static str),
+    /// Drop the command and keep its arguments.
+    Unwrap,
+    /// Drop the command and the next `n` brace groups.
+    DropGroups(usize),
+    /// Drop the command and an optional `[...]` label.
+    DropLabel,
+    /// Emit a positive `\hspace` from the next measure, dropping it otherwise.
+    Space,
+    /// Wrap one argument in parentheses, with `mod` when the command has it.
+    Modulo(bool),
+    /// Keep an arrow and drop its optional label and its group.
+    Arrow(&'static str),
+    /// A `\begin` or `\end` whose environment has another name.
+    Environment(&'static str),
+}
+
+/// Every command the renderer needs spelled differently.
+const RULES: &[(&str, Rule)] = &[
+    // Spacing. The renderer draws `\ `, `\,`, `\:` and `\;`, and cannot draw
+    // the negative spaces at all.
+    ("space", Rule::Text("\\ ")),
+    ("nobreakspace", Rule::Text("\\ ")),
+    ("thinspace", Rule::Text("\\,")),
+    ("enspace", Rule::Text("\\hspace{0.500em}")),
+    ("enskip", Rule::Text("\\hspace{0.500em}")),
+    ("medspace", Rule::Text("\\:")),
+    ("thickspace", Rule::Text("\\;")),
+    ("negthinspace", Rule::Text("")),
+    ("negmedspace", Rule::Text("")),
+    ("negthickspace", Rule::Text("")),
+    ("hfill", Rule::Text("")),
+    ("hspace", Rule::Space),
+    ("hskip", Rule::Space),
+    ("kern", Rule::Space),
+    ("mkern", Rule::Space),
+    ("mspace", Rule::Space),
+    // Modular arithmetic.
+    ("bmod", Rule::Text("\\operatorname{mod}")),
+    ("mod", Rule::Text("\\operatorname{mod}")),
+    ("pmod", Rule::Modulo(true)),
+    ("pod", Rule::Modulo(false)),
+    // Relations and operators spelled differently.
+    ("And", Rule::Text("\\&")),
+    ("smallsetminus", Rule::Text("\\setminus")),
+    ("nin", Rule::Text("\\notin")),
+    ("nequiv", Rule::Text("\\not\\equiv")),
+    ("nleqq", Rule::Text("\\not\\leq")),
+    ("ngeqq", Rule::Text("\\not\\geq")),
+    ("nsubseteqq", Rule::Text("\\not\\subseteq")),
+    ("nsupseteqq", Rule::Text("\\not\\supseteq")),
+    ("npreceq", Rule::Text("\\not\\preceq")),
+    ("nsucceq", Rule::Text("\\not\\succeq")),
+    ("napprox", Rule::Text("\\not\\approx")),
+    ("thicksim", Rule::Text("\\sim")),
+    ("thickapprox", Rule::Text("\\approx")),
+    ("varpropto", Rule::Text("\\propto")),
+    ("supsetneq", Rule::Text("\u{228B}")),
+    // The stricter relations have no command in the renderer, and its font
+    // carries every one of their glyphs.
+    ("lneq", Rule::Text("\u{2A87}")),
+    ("gneq", Rule::Text("\u{2A88}")),
+    ("lneqq", Rule::Text("\u{2268}")),
+    ("gneqq", Rule::Text("\u{2269}")),
+    ("lnsim", Rule::Text("\u{22E6}")),
+    ("gnsim", Rule::Text("\u{22E7}")),
+    ("lnapprox", Rule::Text("\u{2A89}")),
+    ("gnapprox", Rule::Text("\u{2A8A}")),
+    ("precneqq", Rule::Text("\u{2AB5}")),
+    ("succneqq", Rule::Text("\u{2AB6}")),
+    ("precnsim", Rule::Text("\u{22E8}")),
+    ("succnsim", Rule::Text("\u{22E9}")),
+    ("precnapprox", Rule::Text("\u{2AB9}")),
+    ("succnapprox", Rule::Text("\u{2ABA}")),
+    // Delimiters.
+    ("lbrace", Rule::Text("\\{")),
+    ("textbraceleft", Rule::Text("\\{")),
+    ("rbrace", Rule::Text("\\}")),
+    ("textbraceright", Rule::Text("\\}")),
+    ("lbrack", Rule::Text("[")),
+    ("rbrack", Rule::Text("]")),
+    ("lparen", Rule::Text("(")),
+    ("rparen", Rule::Text(")")),
+    ("lang", Rule::Text("\\langle")),
+    ("rang", Rule::Text("\\rangle")),
+    ("ulcorner", Rule::Text("\u{231C}")),
+    ("urcorner", Rule::Text("\u{231D}")),
+    ("llcorner", Rule::Text("\u{231E}")),
+    ("lrcorner", Rule::Text("\u{231F}")),
+    // Symbols and text-mode characters.
+    ("copyright", Rule::Text("\u{00A9}")),
+    ("circledR", Rule::Text("\u{00AE}")),
+    ("yen", Rule::Text("\u{00A5}")),
+    ("pounds", Rule::Text("\u{00A3}")),
+    ("cent", Rule::Text("\u{00A2}")),
+    ("dollar", Rule::Text("\\text{\\$}")),
+    ("degree", Rule::Text("\u{00B0}")),
+    ("textdegree", Rule::Text("\u{00B0}")),
+    ("textpm", Rule::Text("\\pm")),
+    ("textbar", Rule::Text("|")),
+    ("textbackslash", Rule::Text("\\backslash")),
+    ("textasciitilde", Rule::Text("\\sim")),
+    ("mathellipsis", Rule::Text("\\ldots")),
+    ("vcentcolon", Rule::Text(":")),
+    ("smallint", Rule::Text("\\int")),
+    ("intop", Rule::Text("\\int")),
+    ("TeX", Rule::Text("\\text{TeX}")),
+    ("LaTeX", Rule::Text("\\text{LaTeX}")),
+    // Font styles with a near neighbor in the renderer.
+    ("textnormal", Rule::Text("\\text")),
+    ("textup", Rule::Text("\\text")),
+    ("textsl", Rule::Text("\\text")),
+    ("textsc", Rule::Text("\\text")),
+    ("bm", Rule::Text("\\boldsymbol")),
+    ("mathbfit", Rule::Text("\\boldsymbol")),
+    ("mathbbm", Rule::Text("\\mathbb")),
+    ("mathbold", Rule::Text("\\mathbf")),
+    ("mathnormal", Rule::Text("")),
+    ("operatornamewithlimits", Rule::Text("\\operatorname")),
+    // Accents.
+    ("widecheck", Rule::Text("\\check")),
+    ("utilde", Rule::Text("\\tilde")),
+    ("overparen", Rule::Text("\\overbrace")),
+    ("underparen", Rule::Text("\\underbrace")),
+    // Fractions and binomials.
+    ("nicefrac", Rule::Text("\\frac")),
+    ("sfrac", Rule::Text("\\frac")),
+    ("brack", Rule::Text("\\binom")),
+    ("brace", Rule::Text("\\binom")),
+    // Class and box wrappers around content the renderer draws itself.
+    ("mathop", Rule::Unwrap),
+    ("mathbin", Rule::Unwrap),
+    ("mathrel", Rule::Unwrap),
+    ("mathord", Rule::Unwrap),
+    ("mathopen", Rule::Unwrap),
+    ("mathclose", Rule::Unwrap),
+    ("mathpunct", Rule::Unwrap),
+    ("mathinner", Rule::Unwrap),
+    ("mathstrut", Rule::Unwrap),
+    ("mathllap", Rule::Unwrap),
+    ("mathrlap", Rule::Unwrap),
+    ("mathclap", Rule::Unwrap),
+    ("llap", Rule::Unwrap),
+    ("rlap", Rule::Unwrap),
+    ("clap", Rule::Unwrap),
+    ("smash", Rule::DropLabel),
+    ("swap", Rule::DropGroups(1)),
+    ("raisebox", Rule::DropGroups(1)),
+    ("sideset", Rule::DropGroups(2)),
+    ("prescript", Rule::DropGroups(2)),
+    // Extended arrows keep the arrow and lose their label.
+    ("xleftrightarrow", Rule::Arrow("\\leftrightarrow")),
+    ("xLeftarrow", Rule::Arrow("\\Leftarrow")),
+    ("xLeftrightarrow", Rule::Arrow("\\Leftrightarrow")),
+    ("xRightarrow", Rule::Arrow("\\Rightarrow")),
+    ("xmapsto", Rule::Arrow("\\mapsto")),
+    ("xhookleftarrow", Rule::Arrow("\\hookleftarrow")),
+    ("xrightharpoonup", Rule::Arrow("\\rightharpoonup")),
+    ("xrightharpoondown", Rule::Arrow("\\rightharpoondown")),
+    ("xleftharpoonup", Rule::Arrow("\\leftharpoonup")),
+    ("xleftharpoondown", Rule::Arrow("\\leftharpoondown")),
+    // Environments the renderer draws under another name.
+    ("begin", Rule::Environment("begin")),
+    ("end", Rule::Environment("end")),
+];
+
+/// Rewrites stored LaTeX into the subset the in-app renderer parses.
+#[must_use]
+pub fn for_renderer(latex: &str) -> String {
+    let mut output = String::with_capacity(latex.len());
+    let mut cursor = 0usize;
+    while let Some(start) = next_command(latex, cursor) {
+        output.push_str(latex.get(cursor..start).unwrap_or_default());
+        cursor = command(latex, start, &mut output);
+    }
+    output.push_str(latex.get(cursor..).unwrap_or_default());
+    output
+}
+
+/// Index of the next backslash at or after `cursor`.
+fn next_command(latex: &str, cursor: usize) -> Option<usize> {
+    let offset = latex.get(cursor..)?.find('\\')?;
+    Some(cursor.saturating_add(offset))
+}
+
+/// Rewrites the command starting at `start`, returning the index after it.
+fn command(latex: &str, start: usize, output: &mut String) -> usize {
+    let Some(after) = latex.get(start.saturating_add(1)..) else {
+        output.push('\\');
+        return latex.len();
+    };
+    let letters = after.chars().take_while(char::is_ascii_alphabetic).count();
+    if letters == 0 {
+        return symbol(after, start, output);
+    }
+    let name = after.get(..letters).unwrap_or_default();
+    let cursor = start.saturating_add(1).saturating_add(letters);
+    let Some(rule) = rule(name) else {
+        output.push('\\');
+        output.push_str(name);
+        // `\operatorname*` draws upright like the plain form.
+        return if name == "operatorname" {
+            skip_star(latex, cursor)
+        } else {
+            cursor
+        };
+    };
+    let (text, next) = apply(rule, latex, cursor);
+    output.push_str(&text);
+    next
+}
+
+/// Copies one control symbol, dropping the negative thin space.
+fn symbol(after: &str, start: usize, output: &mut String) -> usize {
+    let Some(symbol) = after.chars().next() else {
+        output.push('\\');
+        return start.saturating_add(1);
+    };
+    let next = start.saturating_add(1).saturating_add(symbol.len_utf8());
+    if symbol == '!' {
+        return next;
+    }
+    output.push('\\');
+    output.push(symbol);
+    next
+}
+
+/// The rule for one control word.
+fn rule(name: &str) -> Option<&'static Rule> {
+    RULES
+        .iter()
+        .find(|(command, _)| *command == name)
+        .map(|(_, rule)| rule)
+}
+
+/// The text one rule stands for, and the index after its arguments.
+fn apply(rule: &Rule, latex: &str, cursor: usize) -> (String, usize) {
+    match rule {
+        Rule::Text(text) => {
+            // A control space already separates the next token, and the space
+            // that ended the command would add a second gap.
+            let next = if text.ends_with(' ') {
+                skip_one_space(latex, cursor)
+            } else {
+                cursor
+            };
+            ((*text).to_owned(), next)
+        }
+        Rule::Unwrap => (String::new(), skip_star(latex, cursor)),
+        Rule::DropGroups(count) => {
+            let mut next = cursor;
+            for _ in 0..*count {
+                next = skip_group(latex, next);
+            }
+            (String::new(), next)
+        }
+        Rule::DropLabel => {
+            (String::new(), skip_star(latex, skip_bracket(latex, cursor)))
+        }
+        Rule::Space => spacing(latex, cursor),
+        Rule::Modulo(named) => modulo(latex, cursor, *named),
+        Rule::Arrow(arrow) => {
+            // The label also separated the arrow from the next token, and a
+            // control word would otherwise run into it.
+            (
+                format!("{arrow} "),
+                skip_group(latex, skip_bracket(latex, cursor)),
+            )
+        }
+        Rule::Environment(open) => environment(latex, cursor, open),
+    }
+}
+
+/// The renderer name for one environment.
+fn environment_name(name: &str) -> &str {
+    match name {
+        "rcases" | "drcases" => "cases",
+        "smallmatrix" => "matrix",
+        "eqnarray" => "align",
+        other => other,
+    }
+}
+
+/// `\begin{...}` or `\end{...}` with the environment the renderer knows.
+fn environment(latex: &str, cursor: usize, open: &str) -> (String, usize) {
+    let start = skip_spaces(latex, cursor);
+    let Some(source) = latex.get(start..) else {
+        return (String::new(), cursor);
+    };
+    let Some(rest) = source.strip_prefix('{') else {
+        return (String::new(), cursor);
+    };
+    let Some(end) = rest.find('}') else {
+        return (String::new(), cursor);
+    };
+    let name = rest.get(..end).unwrap_or_default();
+    let text = format!("\\{open}{{{}}}", environment_name(name));
+    let next = start.saturating_add(end).saturating_add(2);
+    (text, next)
+}
+
+/// The next space command as `\hspace`, with `mu` folded into `em`.
+///
+/// A negative measure cannot be drawn, so it becomes nothing.
+fn spacing(latex: &str, cursor: usize) -> (String, usize) {
+    let start = skip_star(latex, cursor);
+    let Some((measure, next)) = measure(latex, start) else {
+        return (String::new(), start);
+    };
+    let Some((value, unit)) = split_measure(&measure) else {
+        return (String::new(), next);
+    };
+    if value <= 0.0 {
+        return (String::new(), next);
+    }
+    let space = if unit == "mu" {
+        format!("\\hspace{{{:.3}em}}", value / 18.0)
+    } else {
+        format!("\\hspace{{{value}{unit}}}")
+    };
+    (space, next)
+}
+
+/// The raw measure after `start`, braced or bare.
+fn measure(latex: &str, start: usize) -> Option<(String, usize)> {
+    let rest = latex.get(start..)?;
+    if let Some(braced) = rest.strip_prefix('{') {
+        let end = braced.find('}')?;
+        return Some((
+            braced.get(..end)?.to_owned(),
+            start.saturating_add(end).saturating_add(2),
+        ));
+    }
+    let length = rest
+        .chars()
+        .take_while(|character| {
+            character.is_ascii_digit()
+                || matches!(character, '.' | '-' | '+')
+                || character.is_ascii_alphabetic()
+        })
+        .count();
+    let measure = rest.get(..length)?;
+    if measure.is_empty() {
+        return None;
+    }
+    Some((measure.to_owned(), start.saturating_add(length)))
+}
+
+/// One measure split into its number and its unit.
+fn split_measure(measure: &str) -> Option<(f64, &str)> {
+    let trimmed = measure.trim();
+    let unit_at =
+        trimmed.find(|character: char| character.is_ascii_alphabetic())?;
+    let value = trimmed.get(..unit_at)?.trim().parse::<f64>().ok()?;
+    Some((value, trimmed.get(unit_at..)?.trim()))
+}
+
+/// `\pmod{...}` and `\pod{...}` as a parenthesized argument.
+fn modulo(latex: &str, cursor: usize, named: bool) -> (String, usize) {
+    let (argument, next) = argument(latex, cursor);
+    let operator = if named { "\\operatorname{mod}\\ " } else { "" };
+    (format!("\\ ({operator}{argument})"), next)
+}
+
+/// The braced group or the single token at `cursor`, as TeX reads one argument.
+fn argument(latex: &str, cursor: usize) -> (String, usize) {
+    let start = skip_spaces(latex, cursor);
+    let Some(rest) = latex.get(start..) else {
+        return (String::new(), cursor);
+    };
+    if let Some(braced) = rest.strip_prefix('{') {
+        let Some(end) = braced.find('}') else {
+            return (String::new(), cursor);
+        };
+        return (
+            braced.get(..end).unwrap_or_default().to_owned(),
+            start.saturating_add(end).saturating_add(2),
+        );
+    }
+    let length = token_length(rest);
+    if length == 0 {
+        return (String::new(), start);
+    }
+    (
+        rest.get(..length).unwrap_or_default().to_owned(),
+        start.saturating_add(length),
+    )
+}
+
+/// Byte length of the control word or single character at the start of `rest`.
+fn token_length(rest: &str) -> usize {
+    let Some(after) = rest.strip_prefix('\\') else {
+        return rest.chars().next().map_or(0, char::len_utf8);
+    };
+    let letters: usize = after
+        .chars()
+        .take_while(char::is_ascii_alphabetic)
+        .map(char::len_utf8)
+        .sum();
+    match after.chars().next() {
+        Some(_) if letters == 0 => 2,
+        Some(_) => letters.saturating_add(1),
+        None => 1,
+    }
+}
+
+/// Index after an optional `*`, which some commands carry.
+fn skip_star(latex: &str, cursor: usize) -> usize {
+    if latex
+        .get(cursor..)
+        .is_some_and(|rest| rest.starts_with('*'))
+    {
+        return cursor.saturating_add(1);
+    }
+    cursor
+}
+
+/// Index after one optional `[...]` argument.
+fn skip_bracket(latex: &str, cursor: usize) -> usize {
+    let start = skip_spaces(latex, cursor);
+    let Some(source) = latex.get(start..) else {
+        return cursor;
+    };
+    let Some(rest) = source.strip_prefix('[') else {
+        return start;
+    };
+    let Some(end) = rest.find(']') else {
+        return cursor;
+    };
+    start.saturating_add(end).saturating_add(2)
+}
+
+/// Index after one braced group, or `cursor` when no group starts there.
+#[expect(
+    clippy::excessive_nesting,
+    reason = "a brace scanner reads by nesting"
+)]
+fn skip_group(latex: &str, cursor: usize) -> usize {
+    let start = skip_spaces(latex, cursor);
+    let Some(source) = latex.get(start..) else {
+        return cursor;
+    };
+    if !source.starts_with('{') {
+        return start;
+    }
+    let mut depth = 0usize;
+    let mut index = start;
+    while let Some(rest) = latex.get(index..) {
+        let Some(character) = rest.chars().next() else {
+            break;
+        };
+        if character == '\\' {
+            let escaped = rest.chars().nth(1).map_or(0, char::len_utf8);
+            index = index
+                .saturating_add(character.len_utf8())
+                .saturating_add(escaped);
+            continue;
+        }
+        if character == '{' {
+            depth = depth.saturating_add(1);
+        } else if character == '}' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return index.saturating_add(1);
+            }
+        }
+        index = index.saturating_add(character.len_utf8());
+    }
+    latex.len()
+}
+
+/// Index after one space, when the input has one at `cursor`.
+fn skip_one_space(latex: &str, cursor: usize) -> usize {
+    match latex.get(cursor..).and_then(|rest| rest.chars().next()) {
+        Some(' ') => cursor.saturating_add(1),
+        _ => cursor,
+    }
+}
+
+/// Index of the first character that is not whitespace.
+fn skip_spaces(latex: &str, cursor: usize) -> usize {
+    let Some(rest) = latex.get(cursor..) else {
+        return cursor;
+    };
+    let spaces = rest
+        .chars()
+        .take_while(|character| character.is_whitespace())
+        .map(char::len_utf8)
+        .sum::<usize>();
+    cursor.saturating_add(spaces)
+}
+
+#[cfg(test)]
+mod tests {
+    use latex_rust::{
+        Color, Dim, MathFont, MathStyle, PngBackground, PngOptions,
+        layout_with_em_size_pt, parse, render_png,
+    };
+
+    use super::for_renderer;
+
+    /// Anki `MathJax` source and the TeX the renderer is given for it.
+    const REWRITTEN: &[(&str, &str)] = &[
+        (r"a\space b", r"a\ b"),
+        (r"a\nobreakspace b", r"a\ b"),
+        (r"a\thinspace b", r"a\, b"),
+        (r"a\medspace b", r"a\: b"),
+        (r"a\thickspace b", r"a\; b"),
+        (r"a\enspace b", r"a\hspace{0.500em} b"),
+        (r"a\negthinspace b", "a b"),
+        (r"a\hfill b", "a b"),
+        (r"a\kern{18mu}b", r"a\hspace{1.000em}b"),
+        (r"a\mkern-3mu b", "a b"),
+        (r"a\hspace*{2pt}b", r"a\hspace{2pt}b"),
+        (r"a\mspace{18mu}b", r"a\hspace{1.000em}b"),
+        (r"x\!y", "xy"),
+        (r"3\bmod 4", r"3\operatorname{mod} 4"),
+        (r"3\mod 4", r"3\operatorname{mod} 4"),
+        (r"3\pmod{4}", r"3\ (\operatorname{mod}\ 4)"),
+        (r"3\pod{4}", r"3\ (4)"),
+        (r"x\pmod 5", r"x\ (\operatorname{mod}\ 5)"),
+        (r"a\And b", r"a\& b"),
+        (r"a\smallsetminus b", r"a\setminus b"),
+        (r"a\nin b", r"a\notin b"),
+        (r"a\nequiv b", r"a\not\equiv b"),
+        (r"a\nleqq b", r"a\not\leq b"),
+        (r"a\npreceq b", r"a\not\preceq b"),
+        (r"a\lneq b", "a\u{2A87} b"),
+        (r"a\lnsim b", "a\u{22E6} b"),
+        (r"a\supsetneq b", "a\u{228B} b"),
+        (r"a\lbrace b\rbrace", r"a\{ b\}"),
+        (r"\left\lbrace x\right\rbrace", r"\left\{ x\right\}"),
+        (r"a\lang b\rang", r"a\langle b\rangle"),
+        (r"a\ulcorner b", "a\u{231C} b"),
+        (r"a\textdegree b", "a\u{00B0} b"),
+        (r"a\degree b", "a\u{00B0} b"),
+        (r"a\dollar b", r"a\text{\$} b"),
+        (r"a\textbackslash b", r"a\backslash b"),
+        (r"a\mathellipsis b", r"a\ldots b"),
+        (r"a\smallint b", r"a\int b"),
+        (r"\TeX", r"\text{TeX}"),
+        (r"a\textnormal{b}", r"a\text{b}"),
+        (r"a\textsc{b}", r"a\text{b}"),
+        (r"a\bm{b}", r"a\boldsymbol{b}"),
+        (r"a\mathbbm{1}", r"a\mathbb{1}"),
+        (r"a\mathnormal{b}", "a{b}"),
+        (r"a\widecheck{b}", r"a\check{b}"),
+        (r"a\overparen{b}", r"a\overbrace{b}"),
+        (r"a\nicefrac{b}{c}", r"a\frac{b}{c}"),
+        (r"a\brack{b}{c}", r"a\binom{b}{c}"),
+        (r"a\mathop{b}", "a{b}"),
+        (r"a\mathbin{b}", "a{b}"),
+        (r"\operatorname*{argmax}", r"\operatorname{argmax}"),
+        (r"\operatornamewithlimits{argmax}", r"\operatorname{argmax}"),
+        (r"a\mathstrut b", "a b"),
+        (r"a\smash[b]{x}b", "a{x}b"),
+        (r"a\raisebox{1em}{x}b", "a{x}b"),
+        (r"a\swap{b}b", "ab"),
+        (r"a\sideset{_1^2}{_3^4}x", "ax"),
+        (r"a\xRightarrow[b]{}c", r"a\Rightarrow c"),
+        (r"a\xleftrightarrow{}c", r"a\leftrightarrow c"),
+        (r"a\xmapsto{}c", r"a\mapsto c"),
+        (r"\begin{rcases}a\end{rcases}", r"\begin{cases}a\end{cases}"),
+        (
+            r"\begin{smallmatrix}a\end{smallmatrix}",
+            r"\begin{matrix}a\end{matrix}",
+        ),
+        (
+            r"\begin{eqnarray}a\end{eqnarray}",
+            r"\begin{align}a\end{align}",
+        ),
+    ];
+
+    /// TeX the renderer already draws, which must pass through untouched.
+    const UNCHANGED: &[&str] = &[
+        r"x^2",
+        r"\frac{a}{b}",
+        r"\sqrt[n]{x}",
+        r"\sum_{i=1}^n i",
+        r"\mathbb{R}",
+        r"\text{if } x > 0",
+        r"\left(\frac{a}{b}\right)",
+        r"\begin{pmatrix}a&b\\c&d\end{pmatrix}",
+        r"\lvert x\rvert",
+        r"a\cdot b",
+        r"a\odot b",
+        r"\begin{aligned}a&=b\\c&=d\end{aligned}",
+    ];
+
+    /// Every command Anki renders that the renderer used to reject.
+    const ANKI_CORPUS: &[&str] = &[
+        r"a\space b",
+        r"a\nobreakspace b",
+        r"a\thinspace b",
+        r"a\medspace b",
+        r"a\thickspace b",
+        r"a\enspace b",
+        r"a\enskip b",
+        r"a\negthinspace b",
+        r"a\negmedspace b",
+        r"a\negthickspace b",
+        r"a\hspace{1em}b",
+        r"a\hspace*{1em}b",
+        r"a\hskip{1em}b",
+        r"a\kern{1em}b",
+        r"a\kern 2pt b",
+        r"a\mkern{18mu}b",
+        r"a\mspace{18mu}b",
+        r"a\hfill b",
+        r"x\!y",
+        r"3\bmod 4",
+        r"3\mod 4",
+        r"3\pmod{4}",
+        r"3\pod{4}",
+        r"x\pmod 5",
+        r"a\And b",
+        r"a\smallsetminus b",
+        r"a\nin b",
+        r"a\nequiv b",
+        r"a\nleqq b",
+        r"a\ngeqq b",
+        r"a\nsubseteqq b",
+        r"a\nsupseteqq b",
+        r"a\npreceq b",
+        r"a\nsucceq b",
+        r"a\napprox b",
+        r"a\thicksim b",
+        r"a\thickapprox b",
+        r"a\varpropto b",
+        r"a\supsetneq b",
+        r"a\lneq b",
+        r"a\gneq b",
+        r"a\lneqq b",
+        r"a\gneqq b",
+        r"a\lnsim b",
+        r"a\gnsim b",
+        r"a\lnapprox b",
+        r"a\gnapprox b",
+        r"a\precneqq b",
+        r"a\succneqq b",
+        r"a\precnsim b",
+        r"a\succnsim b",
+        r"a\precnapprox b",
+        r"a\succnapprox b",
+        r"a\lbrace b\rbrace c",
+        r"a\lbrack b\rbrack c",
+        r"a\lparen b\rparen c",
+        r"a\lang b\rang c",
+        r"\left\lbrace x\right\rbrace",
+        r"a\ulcorner b\urcorner c",
+        r"a\llcorner b\lrcorner c",
+        r"a\copyright b",
+        r"a\circledR b",
+        r"a\yen b",
+        r"a\pounds b",
+        r"a\cent b",
+        r"a\dollar b",
+        r"a\degree b",
+        r"a\textdegree b",
+        r"a\textpm b",
+        r"a\textbar b",
+        r"a\textbraceleft b",
+        r"a\textbackslash b",
+        r"a\textasciitilde b",
+        r"a\mathellipsis b",
+        r"a\vcentcolon b",
+        r"a\smallint b",
+        r"a\intop_0^1 b",
+        r"\TeX",
+        r"\LaTeX",
+        r"a\textnormal{b}",
+        r"a\textup{b}",
+        r"a\textsl{b}",
+        r"a\textsc{b}",
+        r"a\bm{b}",
+        r"a\mathbfit{b}",
+        r"a\mathbbm{1}",
+        r"a\mathbold{b}",
+        r"a\mathnormal{b}",
+        r"\operatornamewithlimits{argmax}",
+        r"\operatorname*{argmax}_x",
+        r"a\widecheck{b}",
+        r"a\utilde{b}",
+        r"a\overparen{b}",
+        r"a\underparen{b}",
+        r"a\nicefrac{b}{c}",
+        r"a\sfrac{b}{c}",
+        r"a\brack{b}{c}",
+        r"a\brace{b}{c}",
+        r"a\mathop{b}",
+        r"a\mathbin{+}b",
+        r"a\mathrel{=}b",
+        r"a\mathord{b}",
+        r"a\mathopen{(}b",
+        r"a\mathclose{)}b",
+        r"a\mathpunct{,}b",
+        r"a\mathinner{b}",
+        r"a\mathstrut b",
+        r"a\mathllap{b}",
+        r"a\mathrlap{b}",
+        r"a\mathclap{b}",
+        r"a\llap{b}",
+        r"a\rlap{b}",
+        r"a\clap{b}",
+        r"a\smash{x}b",
+        r"a\smash[b]{x}b",
+        r"a\swap{b}b",
+        r"a\raisebox{1em}{x}b",
+        r"a\sideset{_1^2}{_3^4}x",
+        r"a\prescript{1}{2}{x}",
+        r"\mathop{\rm lcm}(a, b)",
+        r"a\xleftrightarrow[b]{}c",
+        r"a\xLeftarrow[b]{}c",
+        r"a\xLeftrightarrow[b]{}c",
+        r"a\xRightarrow[b]{}c",
+        r"a\xmapsto[b]{}c",
+        r"a\xhookleftarrow[b]{}c",
+        r"a\xrightharpoonup[b]{}c",
+        r"a\xrightharpoondown[b]{}c",
+        r"a\xleftharpoonup[b]{}c",
+        r"a\xleftharpoondown[b]{}c",
+        r"\begin{rcases}a&x>0\end{rcases}",
+        r"\begin{drcases}a&x>0\end{drcases}",
+        r"\begin{smallmatrix}a&b\end{smallmatrix}",
+        r"\begin{eqnarray}a&=&b\end{eqnarray}",
+    ];
+
+    #[test]
+    fn anki_commands_are_rewritten_for_the_renderer() {
+        for (source, expected) in REWRITTEN {
+            assert_eq!(&for_renderer(source), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn renderable_math_is_left_alone() {
+        for source in UNCHANGED {
+            assert_eq!(&for_renderer(source), source, "{source}");
+        }
+    }
+
+    #[test]
+    fn every_anki_command_now_renders() {
+        let renderer = Renderer {
+            font: MathFont::stix_two_math().expect("math font"),
+            em: Dim::parse("12.0"),
+        };
+        for source in ANKI_CORPUS {
+            renderer.check(source);
+        }
+    }
+
+    /// The card view's typesetter, held to one size.
+    struct Renderer {
+        font: MathFont,
+        em: Dim,
+    }
+
+    impl Renderer {
+        fn check(&self, source: &str) {
+            let latex = for_renderer(source);
+            let failure = self.try_render(&latex).err();
+            assert!(failure.is_none(), "{source}: {latex}: {failure:?}");
+        }
+
+        fn try_render(&self, latex: &str) -> Result<(), String> {
+            let ast = parse(latex).map_err(|error| error.to_string())?;
+            let boxed = layout_with_em_size_pt(
+                &ast,
+                &self.font,
+                MathStyle::Text,
+                &self.em,
+            )
+            .map_err(|error| error.to_string())?;
+            assert!(boxed.width > Dim::zero(), "{latex}: no width");
+            let options = PngOptions {
+                font_size_pt: self.em.clone(),
+                dpi: Dim::from_i64(288),
+                color: Color::rgb(u8::MAX, u8::MAX, u8::MAX),
+                background: PngBackground::Transparent,
+                display: false,
+            };
+            let png = render_png(&boxed, &self.font, &options)
+                .map_err(|error| error.to_string())?;
+            assert!(!png.is_empty(), "{latex}: no pixels");
+            Ok(())
+        }
+    }
+}

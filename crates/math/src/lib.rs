@@ -7,6 +7,7 @@
 //! Only math spans are converted. HTML, cloze markers, media references, and
 //! prose pass through byte for byte.
 
+mod compat;
 mod gate;
 mod latex;
 mod typst;
@@ -14,6 +15,8 @@ mod typst;
 use std::fmt;
 
 use ranki_model::MathSyntax;
+
+pub use compat::for_renderer;
 
 /// A field that could not be converted.
 #[derive(Clone, Debug, PartialEq, Eq)]

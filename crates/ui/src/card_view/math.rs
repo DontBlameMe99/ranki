@@ -141,7 +141,7 @@ fn render(source: &str, kind: MathKind, size_px: f32) -> Option<CachedMath> {
     }
 
     let font = font()?;
-    let ast = parse(source).ok()?;
+    let ast = parse(&ranki_math::for_renderer(source)).ok()?;
     let em_size = Dim::parse(&format!("{:.3}", f64::from(size) * PT_PER_PX));
     let style = if kind == MathKind::Block {
         MathStyle::Display
@@ -293,6 +293,13 @@ mod tests {
             r"\sum_{i=1}^n i",
             r"\begin{pmatrix}a&b\\c&d\end{pmatrix}",
             r"\text{bold}",
+            r"a \space b",
+            r"a \cdot b",
+            r"a \odot b",
+            r"3 \bmod 4",
+            r"3 \pmod{4}",
+            r"\lbrace x \rbrace",
+            r"\operatorname*{argmax}_x",
         ] {
             let rendered = render(source, MathKind::Inline, 32.0);
             assert!(rendered.is_some(), "{source} must render");
