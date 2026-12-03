@@ -11,6 +11,7 @@ use std::time::UNIX_EPOCH;
 use ranki_format::ExportOptions;
 use ranki_format::PackageKind;
 use ranki_format::detect_package_kind;
+use ranki_format::export_apkg;
 use ranki_format::export_apkg_with_options;
 use ranki_format::export_colpkg;
 use ranki_format::export_colpkg_with_options;
@@ -1338,6 +1339,67 @@ fn schema18_template_config_media_is_rewritten_on_restore() {
         protobuf_string(&question, 1).as_deref(),
         Some(expected_question.as_str())
     );
+}
+
+#[test]
+fn import_reads_a_package_with_unicase_notetype_indexes() {
+    let fixture = Fixture::new("front");
+    fs::write(fixture.media.join("logo.png"), b"image").unwrap();
+    {
+        let connection = Connection::open(&fixture.collection).unwrap();
+        register_collations(&connection).unwrap();
+        connection
+            .execute("UPDATE col SET ver = 18, models = '{}' WHERE id = 1", [])
+            .unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE notetypes (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE unicase, mtime_secs INTEGER, usn INTEGER NOT NULL DEFAULT 0, config BLOB);
+                 CREATE TABLE fields (ntid INTEGER, ord INTEGER, name TEXT COLLATE unicase, config BLOB, usn INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE templates (ntid INTEGER, ord INTEGER, name TEXT COLLATE unicase, config BLOB, usn INTEGER NOT NULL DEFAULT 0);
+                 CREATE UNIQUE INDEX idx_notetypes_name ON notetypes (name);
+                 CREATE UNIQUE INDEX idx_fields_name ON fields (name);
+                 CREATE UNIQUE INDEX idx_templates_name ON templates (name);",
+            )
+            .unwrap();
+        let css = protobuf_string_field(3, "background: url(logo.png);");
+        let qfmt = protobuf_string_field(1, "<img src=logo.png>{{Front}}");
+        connection
+            .execute(
+                "INSERT INTO notetypes (id, name, mtime_secs, usn, config) VALUES (1, 'Basic', 0, 0, ?1)",
+                [css],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO fields (ntid, ord, name, config) VALUES (1, 0, 'Front', x'')",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO templates (ntid, ord, name, config) VALUES (1, 0, 'Card 1', ?1)",
+                [qfmt],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE notes SET flds = '<img src=\"logo.png\">' || char(31) || 'back'",
+                [],
+            )
+            .unwrap();
+    }
+    let package = fixture.dir.path().join("unicase.apkg");
+    export_apkg(&fixture.collection, &fixture.media, &package).unwrap();
+
+    let collection = fixture.dir.path().join("unicase.anki2");
+    let media = fixture.dir.path().join("unicase.media");
+    fs::create_dir_all(&media).unwrap();
+    fs::write(media.join("logo.png"), b"old").unwrap();
+    let report = import_apkg(&package, &collection, &media).unwrap();
+
+    assert_eq!(report.notes, 1);
+    assert_eq!(report.media, 1);
+    assert!(media.join(hashed_name("logo.png", b"image")).is_file());
 }
 
 #[test]

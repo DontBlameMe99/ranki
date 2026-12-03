@@ -29,14 +29,7 @@ const FUTURE_ID_SLACK_MILLIS: i64 = DAY_MILLIS * 30;
 pub fn collection_schema_version(
     collection: &Path,
 ) -> Result<i64, FormatError> {
-    let connection = Connection::open_with_flags(
-        collection,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .map_err(db_error(format!(
-        "cannot open collection {}",
-        collection.display()
-    )))?;
+    let connection = schema::open_collection_read_only(collection)?;
     let version: Option<i64> = connection
         .query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))
         .optional()
@@ -88,10 +81,7 @@ pub fn backup_collection(
     collection: &Path,
     backup: &Path,
 ) -> Result<(), FormatError> {
-    let source = Connection::open(collection).map_err(db_error(format!(
-        "cannot open collection {}",
-        collection.display()
-    )))?;
+    let source = schema::open_collection(collection)?;
     source
         .backup(MAIN_DB, backup, None::<fn(Progress)>)
         .map_err(db_error("cannot back up collection"))
@@ -106,10 +96,7 @@ pub fn snapshot_collection(
             collection.display()
         )));
     }
-    let source = Connection::open(collection).map_err(db_error(format!(
-        "cannot open collection {}",
-        collection.display()
-    )))?;
+    let source = schema::open_collection(collection)?;
     let parent = collection
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -119,8 +106,7 @@ pub fn snapshot_collection(
         .suffix(".anki2")
         .tempfile_in(parent)
         .map_err(io_error("cannot create collection snapshot"))?;
-    let mut snapshot_db = Connection::open(snapshot.path())
-        .map_err(db_error("cannot open collection snapshot"))?;
+    let mut snapshot_db = schema::open_collection(snapshot.path())?;
     snapshot_db
         .pragma_update(None, "journal_mode", "MEMORY")
         .map_err(db_error("cannot configure collection snapshot"))?;
@@ -143,9 +129,6 @@ pub fn snapshot_collection(
         }
     }
     drop(source);
-    ranki_storage::register_collations(&snapshot_db).map_err(|error| {
-        FormatError::with_source("cannot register collection collations", error)
-    })?;
     {
         let transaction = snapshot_db
             .transaction()

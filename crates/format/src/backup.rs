@@ -11,14 +11,12 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-use rusqlite::Connection;
-use rusqlite::OpenFlags;
-
 use crate::ExportOptions;
 use crate::FormatError;
 use crate::error::db_error;
 use crate::error::io_error;
 use crate::export_colpkg_with_options;
+use crate::schema;
 
 /// The newest backup, kept beside the collection.
 pub const LATEST_BACKUP: &str = "ranki_latest.colpkg";
@@ -105,14 +103,7 @@ pub fn backup(
 
 /// Reads a collection's `col.mod` stamp without opening the collection.
 fn collection_stamp(collection: &Path) -> Result<i64, FormatError> {
-    let connection = Connection::open_with_flags(
-        collection,
-        OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .map_err(db_error(format!(
-        "cannot read collection {}",
-        collection.display()
-    )))?;
+    let connection = schema::open_collection_read_only(collection)?;
     connection
         .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
         .map_err(db_error(format!(

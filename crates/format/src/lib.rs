@@ -211,8 +211,7 @@ pub fn import_apkg_with_options(
     }
     let source_crt = package_creation_time(contents.path())?;
     let reference_index = {
-        let connection = Connection::open(contents.path())
-            .map_err(error::db_error("cannot open package collection"))?;
+        let connection = schema::open_collection(contents.path())?;
         collection_reference_index(&connection)?
     };
     contents
@@ -225,8 +224,7 @@ pub fn import_apkg_with_options(
     )?;
     let media_count = contents.media.len();
     {
-        let connection = Connection::open(contents.path())
-            .map_err(error::db_error("cannot open package collection"))?;
+        let connection = schema::open_collection(contents.path())?;
         rewrite_note_media(&connection, copied.renames())?;
     }
 
@@ -251,8 +249,7 @@ pub fn import_apkg_with_options(
 }
 
 fn package_creation_time(path: &Path) -> Result<i64, FormatError> {
-    let connection = rusqlite::Connection::open(path)
-        .map_err(error::db_error("cannot open package collection"))?;
+    let connection = schema::open_collection(path)?;
     connection
         .query_row("SELECT crt FROM col WHERE id = 1", [], |row| row.get(0))
         .map_err(error::db_error("cannot read package creation time"))
@@ -357,20 +354,12 @@ fn export_package(
         if subtree.is_empty() {
             return Err(FormatError::new(format!("deck does not exist: {id}")));
         }
-        let connection = Connection::open(snapshot.path())
-            .map_err(error::db_error("cannot open export snapshot"))?;
-        ranki_storage::register_collations(&connection).map_err(|error| {
-            FormatError::with_source("cannot register export collations", error)
-        })?;
+        let connection = schema::open_collection(snapshot.path())?;
         filter_records(&connection, &subtree)?;
         filter_deck_metadata(&connection, &subtree)?;
         drop(connection);
     }
-    let connection = Connection::open(snapshot.path())
-        .map_err(error::db_error("cannot open export snapshot"))?;
-    ranki_storage::register_collations(&connection).map_err(|error| {
-        FormatError::with_source("cannot register export collations", error)
-    })?;
+    let connection = schema::open_collection(snapshot.path())?;
     validate_collection_ids(&connection)?;
     package::normalize_export_collection(
         &connection,
@@ -529,13 +518,9 @@ pub fn export_colpkg_with_options(
         package::collection_schema_version(snapshot.path())?,
         options.legacy,
     )?;
-    let connection = Connection::open(snapshot.path())
-        .map_err(error::db_error("cannot open backup snapshot"))?;
+    let connection = schema::open_collection(snapshot.path())?;
     validate_collection_ids(&connection)?;
     if !options.with_scheduling || !options.with_deck_configs {
-        ranki_storage::register_collations(&connection).map_err(|error| {
-            FormatError::with_source("cannot register backup collations", error)
-        })?;
         package::normalize_export_collection(
             &connection,
             options.with_scheduling,
@@ -607,8 +592,7 @@ pub fn restore_colpkg(
         &contents.media,
     )?;
     {
-        let connection = Connection::open(contents.path())
-            .map_err(error::db_error("cannot open restored collection"))?;
+        let connection = schema::open_collection(contents.path())?;
         rewrite_note_media(&connection, copied.renames())?;
     }
 
@@ -648,14 +632,7 @@ fn backup_path(collection: &Path) -> PathBuf {
 fn validate_restored_collection(path: &Path) -> Result<(), FormatError> {
     let version = package::collection_schema_version(path)?;
     choose_version(version, false)?;
-    let connection = Connection::open_with_flags(
-        path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .map_err(error::db_error("cannot open restored collection"))?;
-    ranki_storage::register_collations(&connection).map_err(|error| {
-        FormatError::with_source("cannot register restore collations", error)
-    })?;
+    let connection = schema::open_collection_read_only(path)?;
     require_columns(
         &connection,
         "col",
