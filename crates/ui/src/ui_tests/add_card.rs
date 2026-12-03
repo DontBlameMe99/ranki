@@ -2143,5 +2143,10 @@ fn the_deck_picker_names_a_subdeck_the_way_the_card_preview_does()
             .ok_or("the child deck left the list")?;
     let row = by_key(&f.rt, &format!("add-deck-{index}"));
     text_in(&f.rt, "Parent › Child", &row);
+    assert_eq!(
+        row.help.as_deref(),
+        Some("Adds the card to Parent › Child."),
+        "the row's help spells the path the way the row does"
+    );
     Ok(())
 }
