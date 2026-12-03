@@ -302,9 +302,21 @@ impl Collection {
 }
 
 /// Applies a definition to a deck's effective values.
+///
+/// Anki trims a search and saves a blank one as `deck:*`, which gathers every
+/// card.
 fn apply_definition(deck: &mut EffectiveDeck, definition: &FilteredDeck) {
+    let mut saved = definition.clone();
+    for term in &mut saved.terms {
+        let trimmed = term.search.trim();
+        term.search = if trimmed.is_empty() {
+            String::from("deck:*")
+        } else {
+            trimmed.to_owned()
+        };
+    }
     deck.kind = DeckKind::Filtered;
-    deck.filtered = Some(definition.clone());
+    deck.filtered = Some(saved);
     deck.raw_kind = None;
     deck.common.study_collapsed = true;
     deck.common.browser_collapsed = true;

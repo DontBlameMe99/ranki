@@ -346,3 +346,45 @@ fn the_gui_store_forwards_the_load_balancer_setting() {
         .expect("the app's store refused the load balancer setting");
     assert!(!store.load_balancer_enabled().expect("read"));
 }
+
+#[test]
+fn a_blank_search_is_saved_as_deck_star_and_gathers_the_same_cards() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let home = store.create_deck("Home").expect("home");
+    let card_id = note(&mut store, home.id, "one")[0];
+
+    let (deck_id, count) = store
+        .create_filtered_deck(
+            "Cram",
+            &definition(vec![term("  ", 10, FilteredOrder::Added)]),
+            false,
+        )
+        .expect("create");
+    assert_eq!(count, 1, "deck:* gathers the cards a blank search did");
+    assert_eq!(card_state(&path, card_id).deck, deck_id);
+    let stored = store.filtered_deck(deck_id).expect("read").expect("found");
+    assert_eq!(stored.terms[0].search, "deck:*");
+
+    let count = store
+        .update_filtered_deck(
+            deck_id,
+            &definition(vec![term("", 10, FilteredOrder::Added)]),
+            false,
+        )
+        .expect("update");
+    assert_eq!(count, 1);
+    let stored = store.filtered_deck(deck_id).expect("read").expect("found");
+    assert_eq!(stored.terms[0].search, "deck:*");
+
+    let count = store
+        .update_filtered_deck(
+            deck_id,
+            &definition(vec![term("  one  ", 10, FilteredOrder::Added)]),
+            false,
+        )
+        .expect("update");
+    assert_eq!(count, 1, "a padded search still finds its card");
+    let stored = store.filtered_deck(deck_id).expect("read").expect("found");
+    assert_eq!(stored.terms[0].search, "one", "Anki trims the search");
+}
