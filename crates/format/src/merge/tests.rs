@@ -221,6 +221,28 @@ fn model_merge_falls_back_to_original_id_and_former_id() {
 }
 
 #[test]
+fn new_model_with_a_taken_name_gets_a_plus_suffix() {
+    let mut destination = note_models(&[model_json(50, "basic", None)]);
+    let mut colliding = model_json(1, "Basic", None);
+    if let Some(object) = colliding.as_object_mut() {
+        let _ = object.insert(
+            "flds".to_owned(),
+            json!([{"name": "French"}, {"name": "English"}]),
+        );
+    }
+    let incoming = note_models(&[model_json(2, "Basic", None), colliding]);
+    let mapping =
+        run_merge(&mut destination, &incoming, ImportOptions::default());
+
+    assert_eq!(mapping.get(&2), Some(&50));
+    assert_eq!(destination[0].name, "basic");
+    let mut names: Vec<&str> =
+        destination.iter().map(|model| &*model.name).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Basic+", "basic"]);
+}
+
+#[test]
 fn model_merge_does_not_fallback_for_cloze_models() {
     let mut destination =
         note_models(&[with_css(model_json(42, "Other", None), "a")]);

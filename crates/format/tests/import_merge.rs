@@ -1231,7 +1231,7 @@ fn update_never_keeps_target_fields_when_merging() {
 }
 
 #[test]
-fn normalized_model_names_skip_existing_suffixes() {
+fn normalized_model_names_get_an_anki_plus_suffix() {
     let fixture = Fixture::new();
     let destination = fixture.empty_schema18("names-normalized");
     {
@@ -1277,7 +1277,7 @@ fn normalized_model_names_skip_existing_suffixes() {
         [
             "Basic".to_owned(),
             "Basic 2".to_owned(),
-            "Basic 3".to_owned()
+            "Basic+".to_owned()
         ]
     );
 }
@@ -2781,7 +2781,7 @@ fn new_deck_keeps_source_common_unknown_fields() {
 #[test]
 fn added_note_types_initialize_accepted_mtime() {
     let fixture = Fixture::new();
-    let target = model(1, "Basic", &["Front"]);
+    let target = model(1, "Stock", &["Front"]);
     let decks = entries(&[deck(1, "Default", 1)]);
     let presets = entries(&[preset(1, "Default", &[1.0])]);
     let mut target = target;

@@ -1531,7 +1531,7 @@ fn reimport_keeps_deck_and_model_counts() {
 }
 
 #[test]
-fn incompatible_same_named_model_is_kept_separate() {
+fn incompatible_same_named_model_gets_a_plus_suffix() {
     let dir = tempfile::tempdir().unwrap();
     let meta = package_meta(&["Front", "Back", "Extra"], &[]);
     let package = merge_package(
@@ -1544,7 +1544,8 @@ fn incompatible_same_named_model_is_kept_separate() {
     let connection = import_into(dir.path(), &package, &collection);
 
     let models = col_column(&connection, "models");
-    assert_eq!(entry_ids(&models, "Basic"), [1, PACKAGE_MODEL_ID]);
+    assert_eq!(entry_ids(&models, "Basic"), [1]);
+    assert_eq!(entry_ids(&models, "Basic+"), [PACKAGE_MODEL_ID]);
     assert_eq!(
         model_fields(&models, 1),
         ["Front".to_owned(), "Back".to_owned()]
