@@ -58,6 +58,7 @@ use crate::notes::delete_orphan_notes;
 use crate::notes::duplicate_exists;
 use crate::notes::normalize_note_text;
 use crate::options;
+use crate::options::f32_to_ease;
 use crate::queue;
 use crate::records;
 use crate::restore;
@@ -1072,6 +1073,20 @@ impl Store for Collection {
             .or_else(|| preset.as_ref().map(|item| item.desired_retention))
             .unwrap_or(0.9);
         Ok(Some(clamped_retention(retention)))
+    }
+
+    fn initial_ease(&self, deck_id: Id) -> Result<Option<u32>, StoreError> {
+        let decks = self.effective_decks()?;
+        let Some(preset_id) = decks
+            .iter()
+            .find(|deck| deck.id == deck_id)
+            .map(|deck| deck.preset_id)
+        else {
+            return Ok(None);
+        };
+        Ok(self
+            .preset(preset_id)?
+            .map(|preset| u32::from(f32_to_ease(preset.initial_ease))))
     }
 
     fn load_balance(

@@ -6,6 +6,7 @@ use fsrs::MemoryState;
 use fsrs::NextStates;
 use fsrs::current_retrievability;
 use ranki_model::Card;
+use ranki_model::CardType;
 use ranki_model::Rating;
 use ranki_model::Timing;
 use serde_json::Map;
@@ -37,6 +38,32 @@ impl CardData {
             serde_json::from_str(data).ok().unwrap_or_default();
         let memory = read_memory(&object);
         Self { object, memory }
+    }
+
+    /// Records the new-queue position the first time a new card leaves it.
+    ///
+    /// The position is the card's due, unless the card sits in a filtered
+    /// deck: there Anki gathered it with a negative due and kept its real
+    /// position in `original_due`. Both are clamped at zero, and the
+    /// position is kept afterwards.
+    pub(super) fn with_original_position(
+        mut self,
+        card: &Card,
+        filtered: bool,
+    ) -> Self {
+        if card.card_type != CardType::New || self.object.contains_key("pos") {
+            return self;
+        }
+        let gathered = filtered && card.original_due != 0;
+        let due = if gathered {
+            card.original_due
+        } else {
+            card.due
+        };
+        let _ = self
+            .object
+            .insert(String::from("pos"), Value::from(due.max(0)));
+        self
     }
 
     pub(super) fn elapsed_days(
@@ -203,5 +230,15 @@ pub(super) fn write_memory(
     let _ = object.insert(String::from("dr"), json_number(retention, 2));
     let _ = object.insert(String::from("decay"), json_number(rounded_decay, 3));
     let _ = object.insert(String::from("lrt"), Value::from(write.now_secs));
+    serde_json::to_string(&object).unwrap_or_default()
+}
+
+/// Card data after a preview answer: the memory state stays untouched, and
+/// Anki still records the decay it would schedule with.
+pub(super) fn write_decay(data: &str, decay: f32) -> String {
+    let mut object: Map<String, Value> =
+        serde_json::from_str(data).ok().unwrap_or_default();
+    let rounded_decay = rounded(positive_factor(decay, DEFAULT_DECAY), 1_000.0);
+    let _ = object.insert(String::from("decay"), json_number(rounded_decay, 3));
     serde_json::to_string(&object).unwrap_or_default()
 }

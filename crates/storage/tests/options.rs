@@ -1009,6 +1009,43 @@ fn scheduler_for_card_uses_the_decks_desired_retention() {
 }
 
 #[test]
+fn scheduler_for_card_uses_the_decks_initial_ease() {
+    use ranki_core::{FsrsPreset, FsrsScheduler, scheduler_for_card};
+    use ranki_model::{Card, CardQueue, CardType};
+
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let deck = store.create_deck("Study").expect("deck");
+    let mut preset = store.preset(1).expect("preset").expect("found");
+    preset.initial_ease = 2.15;
+    store.write_preset(&preset).expect("write ease");
+    let card = Card {
+        id: 1,
+        note_id: 1,
+        deck_id: deck.id,
+        ordinal: 0,
+        modified: 0,
+        usn: -1,
+        card_type: CardType::New,
+        queue: CardQueue::New,
+        due: 1,
+        interval: 0,
+        factor: 2_500,
+        reps: 0,
+        lapses: 0,
+        left: 0,
+        original_due: 0,
+        original_deck_id: 0,
+        flags: 0,
+        data: String::new(),
+    };
+    let base = FsrsScheduler::new(FsrsPreset::default());
+    let timing = store.timing(1_700_000_000).expect("timing");
+    let effective = scheduler_for_card(&base, &store, &card, &timing);
+    assert_eq!(effective.preset().initial_ease, 2_150);
+}
+
+#[test]
 fn schema18_cloning_a_preset_creates_a_new_config_row() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("collection.anki2");

@@ -429,7 +429,8 @@ pub(super) fn retention_percent(retention: f32) -> i64 {
     (f64::from(retention) * 100.0).round() as i64
 }
 
-fn f32_to_ease(ease: f32) -> u16 {
+/// Converts an Anki ease factor to the thousandths a card stores.
+pub fn f32_to_ease(ease: f32) -> u16 {
     let scaled = f64::from(ease) * 1000.0;
     #[expect(
         clippy::cast_possible_truncation,

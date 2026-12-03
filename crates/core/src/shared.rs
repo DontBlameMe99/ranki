@@ -16,6 +16,11 @@ thread_local! {
 }
 const I32_MAX_F32: f32 = 2_147_483_647.0;
 const I32_MIN_F32: f32 = -2_147_483_648.0;
+/// Anki's initial ease, in thousandths, for a card that graduates into review.
+///
+/// A deck preset's `initial_ease` defaults to this, and a store without a
+/// preset keeps it.
+pub const INITIAL_CARD_FACTOR: u32 = 2_500;
 
 pub struct ReviewContext<'card> {
     pub card: &'card Card,
@@ -35,7 +40,10 @@ pub struct ReviewOutcome {
     pub interval: i32,
     pub lapses: u32,
     pub left: u32,
-    pub factor: u32,
+    /// Ease factor written to the card, in thousandths.
+    pub card_factor: u32,
+    /// Difficulty factor written to the review log, in thousandths.
+    pub revlog_factor: u32,
     pub data: String,
     pub kind: RevLogKind,
     pub last_interval: i32,
@@ -45,7 +53,10 @@ pub struct StepConfig<'steps> {
     pub steps: &'steps [u32],
     pub relearning: bool,
     pub graduation_interval: i32,
-    pub factor: u32,
+    /// Ease a graduating card takes, in thousandths.
+    pub initial_ease: u32,
+    pub card_factor: u32,
+    pub revlog_factor: u32,
     pub data: String,
 }
 
@@ -174,20 +185,15 @@ pub fn review_kind(ctx: &ReviewContext<'_>) -> RevLogKind {
     match ctx.card.card_type {
         CardType::New | CardType::Learning => RevLogKind::Learn,
         CardType::Relearning => RevLogKind::Relearn,
-        CardType::Review => {
-            let stored_last = stored_last_review_secs(ctx.card);
-            let last = stored_last
-                .or(ctx.last_review_secs)
-                .unwrap_or(ctx.card.modified);
-            let elapsed = ctx.timing.elapsed_days_since(last);
-            if elapsed
-                < u32::try_from(ctx.card.interval.max(0)).unwrap_or(u32::MAX)
-            {
-                RevLogKind::Filtered
-            } else {
-                RevLogKind::Review
-            }
+        // Anki measures lateness against the due the card carries, and a
+        // gathered card carries its home due in `original_due`. Answering it
+        // ahead of that due is a cram answer, not a review.
+        CardType::Review
+            if ctx.card.original_due > i64::from(ctx.timing.days_elapsed) =>
+        {
+            RevLogKind::Filtered
         }
+        CardType::Review => RevLogKind::Review,
     }
 }
 
@@ -281,7 +287,8 @@ pub fn step_outcome(
                 interval,
                 lapses: 0,
                 left,
-                factor: config.factor,
+                card_factor: config.card_factor,
+                revlog_factor: config.revlog_factor,
                 data: config.data,
                 kind,
                 last_interval,
@@ -295,7 +302,14 @@ pub fn step_outcome(
             interval: config.graduation_interval,
             lapses: 0,
             left: 0,
-            factor: config.factor,
+            // A card that graduates into review takes the preset's starting
+            // ease, while a relearning card keeps the ease it already had.
+            card_factor: if config.relearning {
+                config.card_factor
+            } else {
+                config.initial_ease
+            },
+            revlog_factor: config.revlog_factor,
             data: config.data,
             kind,
             last_interval,
@@ -344,7 +358,7 @@ pub fn finish(
     card.queue = outcome.queue;
     card.due = outcome.due;
     card.interval = outcome.card_interval;
-    card.factor = outcome.factor;
+    card.factor = outcome.card_factor;
     card.reps = card.reps.saturating_add(1);
     card.lapses = card.lapses.saturating_add(outcome.lapses);
     card.left = outcome.left;
@@ -357,7 +371,7 @@ pub fn finish(
         ease: ctx.rating.code(),
         interval: outcome.interval,
         last_interval: outcome.last_interval,
-        factor: outcome.factor,
+        factor: outcome.revlog_factor,
         time_ms: ctx.answer_ms,
         kind: outcome.kind,
     };

@@ -200,6 +200,7 @@ impl Store for ReopeningCollection {
         timing(now_secs: i64) -> Result<Timing, StoreError>;
         max_taken_secs(deck_id: Id) -> Result<u32, StoreError>;
         desired_retention(deck_id: Id) -> Result<Option<f32>, StoreError>;
+        initial_ease(deck_id: Id) -> Result<Option<u32>, StoreError>;
         deck_settings(deck_id: Id) -> Result<Option<DeckSettings>, StoreError>;
         filtered_deck(deck_id: Id) -> Result<Option<FilteredDeck>, StoreError>;
         load_balance(deck_id: Id, note_id: Id, timing: &Timing)

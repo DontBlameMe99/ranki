@@ -8,6 +8,10 @@ use super::{
 };
 
 use crate::fsrs::RATINGS;
+use crate::shared::FuzzInput;
+use crate::shared::INITIAL_CARD_FACTOR;
+use crate::shared::as_f32;
+use crate::shared::fuzz_interval;
 
 const NOW: i64 = 1_700_000_000;
 
@@ -57,6 +61,7 @@ fn fsrs_preset(fuzz: bool, retention: f32) -> FsrsPreset {
         relearning_steps_seconds: vec![600],
         enable_fuzzing: fuzz,
         max_taken_secs: 60,
+        initial_ease: INITIAL_CARD_FACTOR,
     }
 }
 
@@ -1008,8 +1013,8 @@ fn schedule_keeps_persisted_card_data_bytes() {
             new_card(),
             Rating::Easy,
             expected_persisted_data(
-                r#"{"d":1.0,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":8.2956}"#,
-                r#"{"s":8.2956,"d":1.0,"dr":0.9,"decay":0.154,"lrt":1700000000}"#,
+                r#"{"d":1.0,"decay":0.154,"dr":0.9,"lrt":1700000000,"pos":0,"s":8.2956}"#,
+                r#"{"pos":0,"s":8.2956,"d":1.0,"dr":0.9,"decay":0.154,"lrt":1700000000}"#,
             ),
         ),
         (
@@ -1186,6 +1191,284 @@ fn lapse_preserves_the_pending_interval_and_ease() {
     assert_eq!(graduation.card.interval, lapse.card.interval);
     assert_eq!(graduation.card.factor, lapse.card.factor);
     assert_eq!(graduation.revlog.kind, RevLogKind::Relearn);
+}
+
+#[test]
+fn answer_writes_the_ease_to_the_card_and_the_difficulty_to_the_log() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let decision = scheduler
+        .schedule_timed(&fsrs_card(), Rating::Good, &timing, None, 0)
+        .unwrap();
+    assert_eq!(decision.card.factor, 2_500);
+    assert_eq!(decision.revlog.factor, 543);
+}
+
+#[test]
+fn a_new_card_keeps_its_empty_ease_until_it_graduates() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let card = Card {
+        factor: 0,
+        ..new_card()
+    };
+    let learning = scheduler
+        .schedule_timed(&card, Rating::Again, &timing, None, 0)
+        .unwrap();
+    assert_eq!(learning.card.card_type, CardType::Learning);
+    assert_eq!(learning.card.factor, 0);
+    assert!(learning.revlog.factor > 0);
+
+    let easy = scheduler
+        .schedule_timed(&new_card(), Rating::Easy, &timing, None, 0)
+        .unwrap();
+    assert_eq!(easy.card.card_type, CardType::Review);
+    assert_eq!(easy.card.factor, INITIAL_CARD_FACTOR);
+    assert_ne!(easy.revlog.factor, easy.card.factor);
+}
+
+#[test]
+fn a_graduating_card_takes_the_preset_starting_ease() {
+    let scheduler = FsrsScheduler::new(FsrsPreset {
+        initial_ease: 2_650,
+        ..fsrs_preset(false, 0.9)
+    });
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let easy = scheduler
+        .schedule_timed(&new_card(), Rating::Easy, &timing, None, 0)
+        .unwrap();
+    assert_eq!(easy.card.card_type, CardType::Review);
+    assert_eq!(easy.card.factor, 2_650);
+}
+
+#[test]
+fn a_new_card_records_its_queue_position() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let card = Card {
+        due: 7,
+        ..new_card()
+    };
+    let decision = scheduler
+        .schedule_timed(&card, Rating::Again, &timing, None, 0)
+        .unwrap();
+    let data: serde_json::Value =
+        serde_json::from_str(&decision.card.data).unwrap();
+    assert_eq!(data["pos"], 7);
+}
+
+#[test]
+fn a_new_card_in_a_filtered_deck_records_its_original_position() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9))
+        .with_preview(Some(ranki_model::FilteredDeck::default()));
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let card = Card {
+        due: -99_999,
+        original_due: 27_891,
+        original_deck_id: 4,
+        ..new_card()
+    };
+    let decision = scheduler
+        .schedule_timed(&card, Rating::Again, &timing, None, 0)
+        .unwrap();
+    let data: serde_json::Value =
+        serde_json::from_str(&decision.card.data).unwrap();
+    assert_eq!(data["pos"], 27_891);
+}
+
+fn filtered_deck(reschedule: bool) -> ranki_model::FilteredDeck {
+    ranki_model::FilteredDeck {
+        reschedule,
+        ..ranki_model::FilteredDeck::default()
+    }
+}
+
+#[test]
+fn a_learning_answer_in_a_filtered_deck_logs_learning() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9))
+        .with_preview(Some(filtered_deck(true)));
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let card = Card {
+        card_type: CardType::Learning,
+        queue: CardQueue::Learning,
+        due: NOW.saturating_add(300),
+        left: 1,
+        original_due: NOW.saturating_add(300),
+        original_deck_id: 4,
+        ..new_card()
+    };
+    let decision = scheduler
+        .schedule_timed(&card, Rating::Good, &timing, None, 0)
+        .unwrap();
+    assert_eq!(decision.card.card_type, CardType::Review);
+    assert_eq!(decision.revlog.kind, RevLogKind::Learn);
+}
+
+#[test]
+fn an_early_review_in_a_filtered_deck_logs_filtered() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9))
+        .with_preview(Some(filtered_deck(true)));
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let home_due = i64::from(timing.days_elapsed).saturating_add(5);
+    let card = Card {
+        due: 3,
+        interval: 10,
+        original_due: home_due,
+        original_deck_id: 4,
+        ..fsrs_card()
+    };
+    let early = scheduler
+        .schedule_timed(&card, Rating::Good, &timing, None, 0)
+        .unwrap();
+    assert_eq!(early.revlog.kind, RevLogKind::Filtered);
+
+    let overdue = Card {
+        original_due: i64::from(timing.days_elapsed).saturating_sub(1),
+        ..card
+    };
+    let late = scheduler
+        .schedule_timed(&overdue, Rating::Good, &timing, None, 0)
+        .unwrap();
+    assert_eq!(late.revlog.kind, RevLogKind::Review);
+}
+
+#[test]
+fn a_preview_answer_keeps_the_memory_state_and_writes_decay() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9))
+        .with_preview(Some(filtered_deck(false)));
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let new = Card {
+        queue: CardQueue::Review,
+        original_due: 5,
+        original_deck_id: 4,
+        data: String::new(),
+        ..new_card()
+    };
+    let decision = scheduler
+        .schedule_timed(&new, Rating::Good, &timing, None, 0)
+        .unwrap();
+    let data: serde_json::Value =
+        serde_json::from_str(&decision.card.data).unwrap();
+    assert_eq!(data["decay"], serde_json::json!(0.154));
+    assert!(data.get("s").is_none());
+    assert!(data.get("d").is_none());
+
+    let reviewed = Card {
+        data: String::from(r#"{"s":10.0,"d":5.0}"#),
+        ..new
+    };
+    let kept = scheduler
+        .schedule_timed(&reviewed, Rating::Good, &timing, None, 0)
+        .unwrap();
+    let data: serde_json::Value =
+        serde_json::from_str(&kept.card.data).unwrap();
+    assert_eq!(data["s"], serde_json::json!(10.0));
+    assert_eq!(data["d"], serde_json::json!(5.0));
+    assert_eq!(data["decay"], serde_json::json!(0.154));
+}
+
+#[test]
+fn a_preview_answer_logs_the_interval_the_card_carried() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9))
+        .with_preview(Some(filtered_deck(false)));
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let card = Card {
+        queue: CardQueue::Review,
+        original_due: 5,
+        original_deck_id: 4,
+        ..new_card()
+    };
+    let again = scheduler
+        .schedule_timed(&card, Rating::Again, &timing, None, 0)
+        .unwrap();
+    assert_eq!(again.revlog.last_interval, -60);
+    assert_eq!(again.revlog.interval, -60);
+
+    let good = scheduler
+        .schedule_timed(&again.card, Rating::Good, &timing, None, 0)
+        .unwrap();
+    assert_eq!(good.revlog.last_interval, -60);
+    assert_eq!(good.revlog.interval, 0);
+}
+
+#[test]
+fn a_preview_answer_logs_no_ease_factor() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9))
+        .with_preview(Some(filtered_deck(false)));
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let card = Card {
+        queue: CardQueue::Review,
+        factor: 2_300,
+        original_due: 5,
+        original_deck_id: 4,
+        ..new_card()
+    };
+    let again = scheduler
+        .schedule_timed(&card, Rating::Again, &timing, None, 0)
+        .unwrap();
+    assert_eq!(again.revlog.factor, 0);
+    assert_eq!(again.card.factor, 2_300);
+}
+
+#[test]
+fn an_existing_queue_position_survives_an_answer() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let card = Card {
+        data: String::from(r#"{"d":5.0,"pos":3,"s":10.0}"#),
+        ..new_card()
+    };
+    let decision = scheduler
+        .schedule_timed(&card, Rating::Easy, &timing, None, 0)
+        .unwrap();
+    let data: serde_json::Value =
+        serde_json::from_str(&decision.card.data).unwrap();
+    assert_eq!(data["pos"], 3);
+}
+
+#[test]
+fn a_card_that_left_the_new_queue_gains_no_position() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let decision = scheduler
+        .schedule_timed(&fsrs_card(), Rating::Good, &timing, None, 0)
+        .unwrap();
+    let data: serde_json::Value =
+        serde_json::from_str(&decision.card.data).unwrap();
+    assert!(data.get("pos").is_none());
+}
+
+#[test]
+fn learning_graduation_fuzzes_the_rounded_interval() {
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    for retention in [0.8_f32, 0.85, 0.9] {
+        let fuzzed = FsrsScheduler::new(fsrs_preset(true, retention));
+        let plain = FsrsScheduler::new(fsrs_preset(false, retention));
+        for id in 1..=4 {
+            let card = Card { id, ..new_card() };
+            let rounded = plain
+                .schedule_timed(&card, Rating::Easy, &timing, None, 0)
+                .unwrap()
+                .card
+                .interval;
+            let answer = fuzzed
+                .schedule_timed(&card, Rating::Easy, &timing, None, 0)
+                .unwrap()
+                .card
+                .interval;
+            let good = fuzzed.preview_all(&card, NOW, COLLECTION_START)[2];
+            let minimum = u32::try_from(good).unwrap_or(1).saturating_add(1);
+            let expected = fuzz_interval(FuzzInput {
+                interval: as_f32(rounded),
+                minimum,
+                maximum: 36_500,
+                card_id: id,
+                reps: 0,
+                enabled: true,
+            });
+            assert_eq!(answer, expected, "dr {retention}, card {id}");
+        }
+    }
 }
 
 #[test]

@@ -337,6 +337,27 @@ fn the_gui_store_forwards_every_filtered_deck_call() {
 }
 
 #[test]
+fn the_gui_store_forwards_the_deck_starting_ease() {
+    let (_directory, path) = fixture();
+    let deck_id;
+    {
+        let mut store = Collection::open(&path).expect("open");
+        deck_id = store.create_deck("Home").expect("home").id;
+        let mut preset = store
+            .deck_presets()
+            .expect("presets")
+            .into_iter()
+            .next()
+            .expect("a preset");
+        preset.initial_ease = 2.15;
+        store.write_preset(&preset).expect("write preset");
+    }
+
+    let store = ReopeningCollection::new(&path);
+    assert_eq!(store.initial_ease(deck_id).expect("read"), Some(2_150));
+}
+
+#[test]
 fn the_gui_store_forwards_the_load_balancer_setting() {
     let (_directory, path) = fixture();
     let mut store = ReopeningCollection::new(&path);
