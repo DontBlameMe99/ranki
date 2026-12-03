@@ -24,8 +24,10 @@ mod review;
 mod settings;
 mod sound;
 mod statistics;
+mod stock_types;
 mod study_ahead;
 mod sync;
+mod tags;
 mod theme;
 #[cfg(test)]
 mod ui_tests;

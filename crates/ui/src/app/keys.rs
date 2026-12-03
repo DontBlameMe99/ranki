@@ -31,6 +31,12 @@ fn modal_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> Option<bool> {
         }
         return Some(true);
     }
+    if state.nav.more_open {
+        if matches!(event.key, Key::Escape) {
+            state.nav.more_open = false;
+        }
+        return Some(true);
+    }
     if state.help_open {
         let closes = match &event.key {
             Key::Escape | Key::Enter => true,
@@ -43,6 +49,14 @@ fn modal_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> Option<bool> {
         return Some(true);
     }
     if state.deck_options.deck.is_some() {
+        return Some(false);
+    }
+    // The new-note-type dialog and its fields own every key while it is open.
+    if state.note_types.create.is_some() {
+        return Some(false);
+    }
+    // The tag dialog and its field own every key while it is open.
+    if state.tags.dialog.is_some() {
         return Some(false);
     }
     None
@@ -95,6 +109,16 @@ fn action_for_key(state: &State, event: &KeyEvent) -> Option<UiAction> {
                 ('n', _) if state.view == View::Review => UiAction::NextDeck,
                 ('e', _) if state.view == View::Review => UiAction::EditCard,
                 ('d', _) if state.view != View::AddCard => UiAction::OpenDecks,
+                ('n', _)
+                    if !matches!(state.view, View::AddCard | View::Review) =>
+                {
+                    UiAction::OpenNoteTypes
+                }
+                ('g', _)
+                    if !matches!(state.view, View::AddCard | View::Review) =>
+                {
+                    UiAction::OpenTags
+                }
                 ('b', _) if state.view != View::AddCard => UiAction::OpenBrowse,
                 ('a', _) if state.view != View::AddCard => UiAction::OpenAdd,
                 (',', _) => UiAction::OpenSettings,

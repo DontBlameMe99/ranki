@@ -2,7 +2,7 @@
 
 use ranki_core::CardMemory;
 use ranki_model::{
-    Card, CardQueue, CardType, Deck, DeckStats, Note, StockModelKind,
+    Card, CardQueue, CardType, Deck, DeckStats, Note, StockModelKind, TagUsage,
 };
 use rune::TextEdit;
 
@@ -12,7 +12,7 @@ use super::{
 use crate::{
     ThemeChoice, add_card, browse,
     card_view::{self, Side},
-    deck_options, decks, exam, filtered_deck,
+    deck_options, decks, exam, filtered_deck, note_types,
     review::Phase,
     statistics, study_ahead, sync,
 };
@@ -45,6 +45,8 @@ pub const SCENES: &[Scene] = &[
     ("exam-dialog", scene_exam_dialog),
     ("exam-dialog-infeasible", scene_exam_dialog_infeasible),
     ("exam-consolidate", scene_exam_consolidate),
+    ("note-types", scene_note_types),
+    ("tags", scene_tags),
     ("toast", scene_toast),
     ("confirm", scene_confirm),
 ];
@@ -398,6 +400,30 @@ fn scene_exam_consolidate(state: &mut State) {
     let _ = plan_exam(state, 2, 3, 200);
     expand_all(state);
     decks::refresh(state);
+}
+
+fn scene_note_types(state: &mut State) {
+    state.view = View::NoteTypes;
+    note_types::refresh(state);
+}
+
+/// The tag list with real counts, including one name long enough to truncate
+/// inside its row on a phone.
+fn scene_tags(state: &mut State) {
+    state.view = View::Tags;
+    state.tags.tags = [
+        ("biology::cells", 12_usize),
+        ("exam", 3),
+        ("language::verbs", 1),
+        ("leech", 0),
+        ("medical_terminology_of_the_second_year_programme", 0),
+    ]
+    .into_iter()
+    .map(|(name, notes)| TagUsage {
+        name: name.to_owned(),
+        notes,
+    })
+    .collect();
 }
 
 fn scene_toast(state: &mut State) {

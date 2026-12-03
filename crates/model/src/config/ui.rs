@@ -53,6 +53,8 @@ pub enum UiView {
     AddCard,
     Settings,
     Statistics,
+    NoteTypes,
+    Tags,
 }
 
 /// Durable window state stored by the GUI in `ui-state.json` under the cache

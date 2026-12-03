@@ -179,6 +179,7 @@ impl Store for ReopeningCollection {
         decks() -> Result<Vec<Deck>, StoreError>;
         models() -> Result<Vec<NoteModel>, StoreError>;
         tags() -> Result<Vec<String>, StoreError>;
+        tag_counts() -> Result<Vec<ranki_model::TagUsage>, StoreError>;
         find_cards(query: &str) -> Result<Vec<Id>, StoreError>;
         due_cards(deck_id: Option<Id>, limit: usize, now_secs: i64)
             -> Result<Vec<Card>, StoreError>;
@@ -296,6 +297,12 @@ impl Store for ReopeningCollection {
         write_deck_settings(id: Id, settings: &DeckSettings)
             -> Result<(), StoreError>;
         ensure_model(kind: StockModelKind) -> Result<NoteModel, StoreError>;
+        create_model(model: &NoteModel) -> Result<NoteModel, StoreError>;
+        rename_tag(from: &str, to: &str) -> Result<usize, StoreError>;
+        remove_tag(tag: &str) -> Result<usize, StoreError>;
+        register_tag(tag: &str) -> Result<String, StoreError>;
+        update_model(model: &NoteModel) -> Result<(), StoreError>;
+        remove_model(id: Id) -> Result<(), StoreError>;
         set_rollover(hour: u8) -> Result<(), StoreError>;
         write_preset(preset: &DeckPreset) -> Result<(), StoreError>;
         write_exam_plan(plan: &ExamPlan) -> Result<(), StoreError>;

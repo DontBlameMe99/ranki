@@ -279,6 +279,12 @@ pub static FILTER: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4H3l7 8.5V20l4-2v-5.5z"/></g>"#,
 };
 
+pub static MORE: Icon = Icon {
+    name: "icon-more",
+    view: 24.0,
+    body: r#"<g fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g>"#,
+};
+
 pub static ERASER: Icon = Icon {
     name: "icon-eraser",
     view: 24.0,

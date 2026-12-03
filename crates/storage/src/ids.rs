@@ -107,6 +107,58 @@ pub fn insert_model_tables(
         ],
     )
     .map_err(backend)?;
+    insert_model_children(conn, model, stamp)
+}
+
+/// Replaces a note type's row and every field and template row of it.
+///
+/// Field and template ordinals are the row positions, so the rows are removed
+/// and written again rather than matched.
+pub fn update_model_tables(
+    conn: &Connection,
+    model: &NoteModel,
+    stamp: &ColStamp,
+) -> Result<(), StoreError> {
+    conn.execute(
+        "UPDATE notetypes SET name = ?2, mtime_secs = ?3, usn = ?4, config = ?5 \
+         WHERE id = ?1",
+        params![
+            model.id,
+            model.name,
+            stamp.now_secs,
+            stamp.usn,
+            records::notetype_config_for(model),
+        ],
+    )
+    .map_err(backend)?;
+    delete_model_children(conn, model.id)?;
+    insert_model_children(conn, model, stamp)
+}
+
+/// Deletes a note type with its field and template rows.
+pub fn delete_model_tables(
+    conn: &Connection,
+    id: Id,
+) -> Result<(), StoreError> {
+    delete_model_children(conn, id)?;
+    conn.execute("DELETE FROM notetypes WHERE id = ?1", params![id])
+        .map_err(backend)?;
+    Ok(())
+}
+
+fn delete_model_children(conn: &Connection, id: Id) -> Result<(), StoreError> {
+    conn.execute("DELETE FROM fields WHERE ntid = ?1", params![id])
+        .map_err(backend)?;
+    conn.execute("DELETE FROM templates WHERE ntid = ?1", params![id])
+        .map_err(backend)?;
+    Ok(())
+}
+
+fn insert_model_children(
+    conn: &Connection,
+    model: &NoteModel,
+    stamp: &ColStamp,
+) -> Result<(), StoreError> {
     for (index, name) in model.fields.iter().enumerate() {
         let ord = i64::try_from(index).unwrap_or_default();
         let tag = model.field_tags.get(index).copied().flatten();
@@ -148,6 +200,15 @@ pub fn insert_model_tables(
         }
     }
     Ok(())
+}
+
+/// Removes one model from `col.models` JSON and returns the new document.
+pub fn models_json_without(json: &str, id: Id) -> Result<String, StoreError> {
+    let mut object: Map<String, Json> =
+        serde_json::from_str(json).unwrap_or_default();
+    let _ = object.remove(&id.to_string());
+    serde_json::to_string(&Json::Object(object))
+        .map_err(|error| invalid(error.to_string()))
 }
 
 /// Writes a note type into normalized tables with explicit import stamps.

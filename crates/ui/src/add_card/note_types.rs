@@ -5,7 +5,7 @@ use rune::{Color, El, Icon, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::{
-    app::State as AppState, components, icons, note_types as names, theme,
+    app::State as AppState, components, icons, stock_types as names, theme,
 };
 
 use super::fields::reset_fields;
@@ -13,7 +13,11 @@ use super::open::refresh_with;
 use super::preview::update_preview;
 use super::style as s;
 
-/// Distinct note-type tabs, preferring installed genanki models.
+/// Distinct note-type tabs, one per stored note type.
+///
+/// A stock type the collection has not installed yet keeps its short name, so
+/// picking it installs the stock definition. Every stored type shows the name
+/// it is stored under.
 ///
 /// The form cannot open an image-occlusion note for editing, so while editing
 /// it leaves that type out instead of turning a card into one it cannot open
@@ -26,30 +30,37 @@ pub(super) fn note_tabs(
         .iter()
         .filter(|kind| !(editing && **kind == StockModelKind::ImageOcclusion))
         .filter_map(|kind| {
-            let (index, _) = models
+            let (index, model) = models
                 .iter()
                 .enumerate()
                 .filter(|(_, model)| StockModelKind::of(model) == Some(*kind))
-                .min_by_key(|(_, model)| tab_rank(model))?;
-            Some((names::short_name(*kind).to_owned(), index))
+                .min_by_key(|(_, model)| tab_rank(model, *kind))?;
+            let label = if model.id == 0 {
+                names::short_name(*kind).to_owned()
+            } else {
+                model.name.clone()
+            };
+            Some((label, index))
         })
         .collect();
     for (index, model) in models.iter().enumerate() {
-        if StockModelKind::from_name(&model.name).is_none()
-            && names::duplicate_base(&model.name).is_none()
-            && !(editing && model.is_image_occlusion())
-            && !tabs.iter().any(|(_, chosen)| *chosen == index)
-        {
+        if editing && model.is_image_occlusion() {
+            continue;
+        }
+        if !tabs.iter().any(|(_, chosen)| *chosen == index) {
             tabs.push((model.name.clone(), index));
         }
     }
     tabs
 }
 
-fn tab_rank(model: &NoteModel) -> (bool, bool) {
+/// Ranks the models that read as one stock kind: an installed type before the
+/// placeholder, and one whose own name is the stock name before a type that
+/// only inherited the stock kind, so a clone never takes the stock tab.
+fn tab_rank(model: &NoteModel, kind: StockModelKind) -> (bool, bool) {
     (
         model.id == 0,
-        !model.name.to_ascii_lowercase().contains("genanki"),
+        StockModelKind::from_name(&model.name) != Some(kind),
     )
 }
 
@@ -102,13 +113,16 @@ fn counted(count: usize, noun: &str) -> String {
     }
 }
 
-fn note_name(label: &str, ink: Color, wide: bool) -> El {
-    let name = text(label).font(s::type_title()).color(ink);
-    if wide {
-        name
-    } else {
-        name.wrap_anywhere().grow(1.0).min_w(0.0)
-    }
+/// The type's name on its card: one line, cut with an ellipsis, with the whole
+/// name in a tooltip once it no longer fits.
+fn note_name(label: &str, ink: Color) -> El {
+    text(label)
+        .font(s::type_title())
+        .color(ink)
+        .truncate()
+        .grow(1.0)
+        .min_w(0.0)
+        .help_when_truncated(label)
 }
 
 fn note_icon(kind: StockModelKind) -> &'static Icon {
@@ -134,6 +148,10 @@ fn wide_columns(tabs: usize) -> f32 {
 #[expect(
     clippy::too_many_arguments,
     reason = "the card grid view contract includes content width"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one card's layout and its press handler stay together"
 )]
 pub(super) fn note_cards(
     state: &AppState,
@@ -181,7 +199,8 @@ pub(super) fn note_cards(
         .min_h(card_height)
         .h(card_height)
         .gap(6.0)
-        .padding(s::TYPE_PAD)
+        .py(s::TYPE_PAD)
+        .px(s::TYPE_SIDE_PAD)
         .radius(s::TYPE_RADIUS)
         .border(
             1.0,
@@ -217,7 +236,7 @@ pub(super) fn note_cards(
                     colors.subtext
                 },
             ))
-            .child(note_name(label, ink, wide)),
+            .child(note_name(label, ink)),
         );
     }
     bar

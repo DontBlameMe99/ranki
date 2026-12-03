@@ -32,6 +32,7 @@ mod filtered;
 mod ids;
 mod load_balance;
 mod notes;
+mod notetypes;
 mod options;
 mod queue;
 mod records;

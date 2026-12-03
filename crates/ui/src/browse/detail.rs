@@ -104,7 +104,11 @@ impl super::State {
                             text(card.model.clone())
                                 .key("browse-preview-note-type")
                                 .font(VALUE_STYLE)
-                                .color(colors.text),
+                                .color(colors.text)
+                                .truncate()
+                                .w_full()
+                                .min_w(0.0)
+                                .help_when_truncated(card.model.clone()),
                         ),
                 )
                 .child(

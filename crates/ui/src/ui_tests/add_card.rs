@@ -289,7 +289,9 @@ fn editing_a_typing_card_names_its_type() -> Result<(), String> {
             .collect();
     let typing = types
         .iter()
-        .find(|element| element.label.as_deref() == Some("Type the answer"))
+        .find(|element| {
+            element.label.as_deref() == Some("Basic (type in the answer)")
+        })
         .ok_or("the edit form does not name the typing type")?;
     assert!(
         typing.item_selected,
@@ -725,6 +727,52 @@ fn note_type_cards_fill_one_row_to_the_page_edge() -> Result<(), String> {
         "the last card ends with the page: {} vs {page_end}",
         last.rect[0] + last.rect[2]
     );
+    Ok(())
+}
+
+/// A stored name longer than its card is cut with an ellipsis and keeps the
+/// whole name on hover, at desktop and at phone widths.
+#[test]
+fn a_long_note_type_name_is_cut_inside_its_card() -> Result<(), String> {
+    const LONG: &str = "A note type with a name far too long for one card";
+    for viewport in [(1280.0, 800.0), (390.0, 844.0)] {
+        let mut f = seed(1, no_save())?;
+        f.rt.update(|state, _| {
+            let mut model = StockModelKind::Basic.definition();
+            model.id = 999;
+            model.name = LONG.to_owned();
+            model.original_stock_kind = None;
+            state.models.push(model);
+        });
+        let mut rt = runtime_at(f.rt.state, viewport);
+        rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+        rt.frame(STEP);
+
+        let card = rt
+            .elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element.role == "radio"
+                    && element.label.as_deref() == Some(LONG)
+            })
+            .ok_or_else(|| {
+                format!("{viewport:?}: no card for the long name")
+            })?;
+        let name = text_in(&rt, LONG, &card);
+        assert!(name.truncate, "{viewport:?}: the name is cut, not wrapped");
+        assert!(
+            name.rect[0] + name.rect[2] <= card.rect[0] + card.rect[2] + 0.5,
+            "{viewport:?}: the name stays inside its card: {} vs {}",
+            name.rect[0] + name.rect[2],
+            card.rect[0] + card.rect[2]
+        );
+        assert_eq!(
+            name.help.as_deref(),
+            Some(LONG),
+            "{viewport:?}: the whole name is on hover"
+        );
+    }
     Ok(())
 }
 
@@ -1243,7 +1291,8 @@ fn duplicate_stock_kind_models_stay_selectable() -> Result<(), String> {
 }
 
 #[test]
-fn genanki_note_types_do_not_add_extra_tabs() -> Result<(), String> {
+fn genanki_note_types_take_one_tab_under_their_own_name() -> Result<(), String>
+{
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| {
         let mut model = StockModelKind::BasicAndReversed.definition();
@@ -1253,6 +1302,7 @@ fn genanki_note_types_do_not_add_extra_tabs() -> Result<(), String> {
         state.models.push(model);
         let mut stale = StockModelKind::BasicAndReversed.definition();
         stale.id = 1000;
+        stale.name = "Basic (and reversed card) imported".to_owned();
         stale.original_stock_kind = Some(1);
         state.models.push(stale);
         dispatch(state, UiAction::OpenAdd, tx);
@@ -1266,27 +1316,22 @@ fn genanki_note_types_do_not_add_extra_tabs() -> Result<(), String> {
             .collect();
     let labels = [
         "Basic",
-        "Basic + reversed",
+        "Basic (and reversed card) (genanki)",
         "Optional reversed",
         "Type the answer",
         "Cloze",
         "Image occlusion",
+        "Basic (and reversed card) imported",
     ];
-    assert_eq!(radios.len(), labels.len(), "no raw genanki tab");
+    assert_eq!(radios.len(), labels.len(), "one tab per stored type");
     for (card, label) in radios.iter().zip(labels) {
-        assert_eq!(card.label.as_deref(), Some(label));
+        assert_eq!(card.label.as_deref(), Some(label), "the stored name shows");
     }
-    assert!(
-        radios
-            .iter()
-            .all(|card| !card.label.as_deref().is_some_and(|label| label
-                .to_ascii_lowercase()
-                .contains("genanki"))),
-        "note type labels stay generic"
-    );
     let reversed = radios
         .iter()
-        .find(|card| card.label.as_deref() == Some("Basic + reversed"))
+        .find(|card| {
+            card.label.as_deref() == Some("Basic (and reversed card) (genanki)")
+        })
         .ok_or("no reversed card tab")?;
     click_center(&mut f.rt, reversed.rect);
     f.rt.frame(STEP);
@@ -1299,7 +1344,7 @@ fn genanki_note_types_do_not_add_extra_tabs() -> Result<(), String> {
 }
 
 #[test]
-fn imported_basic_duplicate_does_not_add_a_card_type() -> Result<(), String> {
+fn an_imported_duplicate_keeps_the_name_anki_stored() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| {
         let mut duplicate = StockModelKind::Basic.definition();
@@ -1326,12 +1371,9 @@ fn imported_basic_duplicate_does_not_add_a_card_type() -> Result<(), String> {
             "Type the answer",
             "Cloze",
             "Image occlusion",
+            "Basic_",
         ],
-        "the imported duplicate stays out of the card types"
-    );
-    assert!(
-        f.rt.state.models.iter().any(|model| model.name == "Basic_"),
-        "the model stays in the collection"
+        "the imported duplicate is offered under its own name"
     );
     Ok(())
 }

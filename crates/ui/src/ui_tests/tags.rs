@@ -1,0 +1,498 @@
+//! Tags screen: the entry points, the list, the search, and the dialogs.
+
+use std::sync::{Arc, Mutex};
+
+use ranki_model::{Id, Note, Store, TagUsage};
+use rune::{Color, ElementInfo, Key, Mods};
+
+use super::{
+    EPS, Fixture, Rt, STEP, by_key, click_key, create_collection, no_save,
+    press, runtime_at, seed, text,
+};
+use crate::{
+    Options,
+    app::{Confirmation, Launch, State, UiAction, View, dispatch},
+    theme,
+};
+
+/// Opens the screen the way the rail does, and lets the frame settle.
+fn open_screen(rt: &mut Rt) {
+    rt.update(|state, tx| dispatch(state, UiAction::OpenTags, tx));
+    rt.frame(STEP);
+    rt.frame(STEP);
+}
+
+/// One seeded card's deck and note, so a test can read or write its tags.
+fn seeded_note(f: &Fixture, index: usize) -> Result<(Id, Note), String> {
+    let card_id = *f.cards.get(index).ok_or("the seeded card")?;
+    let card =
+        f.rt.state
+            .store
+            .card(card_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("the seeded card")?;
+    let note =
+        f.rt.state
+            .store
+            .note(card.note_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("the seeded note")?;
+    Ok((card.deck_id, note))
+}
+
+/// Writes `tags` over the seeded card's note, so the rows have counts.
+fn tag_card(
+    f: &mut Fixture,
+    index: usize,
+    tags: &[&str],
+) -> Result<(), String> {
+    let (deck, mut note) = seeded_note(f, index)?;
+    note.tags = tags.iter().map(|tag| (*tag).to_owned()).collect();
+    f.rt.state
+        .store
+        .update_note(&note, deck)
+        .map_err(|error| error.to_string())
+}
+
+/// The tags the store holds, with their note counts.
+fn stored_tags(f: &Fixture) -> Vec<TagUsage> {
+    f.rt.state.store.tag_counts().expect("tag counts")
+}
+
+/// The tags one seeded card's note carries.
+fn note_tags(f: &Fixture, index: usize) -> Result<Vec<String>, String> {
+    Ok(seeded_note(f, index)?.1.tags)
+}
+
+/// Selects everything in the focused field, so the next text replaces it.
+fn select_all(rt: &mut Rt) {
+    press(
+        rt,
+        Key::Command('a'),
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+}
+
+fn element_with_text(rt: &Rt, value: &str) -> Option<ElementInfo> {
+    rt.elements().into_iter().find(|element| {
+        !element.exiting
+            && element.role == "text"
+            && element.text.as_deref() == Some(value)
+    })
+}
+
+/// The text a row draws inside itself, so a count or name reads from that row.
+fn row_text(rt: &Rt, key: &str, value: &str) -> Option<ElementInfo> {
+    let prefix = format!("{}/", by_key(rt, key).path);
+    rt.elements().into_iter().find(|element| {
+        !element.exiting
+            && element.path.starts_with(&prefix)
+            && element.text.as_deref() == Some(value)
+    })
+}
+
+/// A phone window at the tags screen, with one note carrying `tags`.
+fn phone_screen(tags: &[&str]) -> Result<(tempfile::TempDir, Rt), String> {
+    let (dir, mut store, _deck, cards) = create_collection(1)?;
+    let card = store
+        .card(cards[0])
+        .map_err(|error| error.to_string())?
+        .ok_or("the seeded card")?;
+    let mut note = store
+        .note(card.note_id)
+        .map_err(|error| error.to_string())?
+        .ok_or("the seeded note")?;
+    note.tags = tags.iter().map(|tag| (*tag).to_owned()).collect();
+    store
+        .update_note(&note, card.deck_id)
+        .map_err(|error| error.to_string())?;
+    let mut options = Options::default();
+    options.paths.collection = dir.path().join("collection.anki2");
+    let state = State::launch(Launch {
+        store: Box::new(store),
+        options,
+        save_settings: no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+        shared_update: None,
+    });
+    let mut rt = runtime_at(state, (390.0, 844.0));
+    // The first frame still reads the width the window launched with, so the
+    // phone shell only appears on the next ones.
+    for _ in 0..4 {
+        rt.frame(STEP);
+    }
+    open_screen(&mut rt);
+    Ok((dir, rt))
+}
+
+#[test]
+fn the_tags_screen_opens_from_the_rail() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    tag_card(&mut f, 0, &["exam"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    click_key(&mut f.rt, "nav-Tags")?;
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.view, View::Tags);
+    assert!(by_key(&f.rt, "tags-list").rect[2] > 0.0, "the list draws");
+    assert!(
+        by_key(&f.rt, "tags-row-exam").rect[3] > 0.0,
+        "the seeded tag has its row"
+    );
+    assert!(
+        by_key(&f.rt, "tags-search").focused,
+        "the search takes focus"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_search_filters_the_list_as_it_is_typed() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    tag_card(&mut f, 0, &["language::verbs"])?;
+    tag_card(&mut f, 1, &["language::nouns", "exam"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    click_key(&mut f.rt, "tags-search")?;
+    text(&mut f.rt, "verb");
+    f.rt.frame(STEP);
+    by_key(&f.rt, "tags-row-language::verbs");
+    assert!(
+        f.rt.find("tags-row-language::nouns").is_none(),
+        "a part of another tag does not match"
+    );
+    assert!(f.rt.find("tags-row-exam").is_none());
+
+    select_all(&mut f.rt);
+    text(&mut f.rt, "LANGUAGE");
+    f.rt.frame(STEP);
+    by_key(&f.rt, "tags-row-language::verbs");
+    by_key(&f.rt, "tags-row-language::nouns");
+    assert!(
+        f.rt.find("tags-row-exam").is_none(),
+        "the match ignores case"
+    );
+
+    select_all(&mut f.rt);
+    text(&mut f.rt, "nothing");
+    f.rt.frame(STEP);
+    by_key(&f.rt, "tags-no-matches");
+    assert!(f.rt.find("tags-list").is_none(), "the list steps aside");
+    Ok(())
+}
+
+#[test]
+fn adding_a_tag_lists_it_with_no_notes() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    open_screen(&mut f.rt);
+    click_key(&mut f.rt, "tags-add")?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "tags-add-name")?;
+    text(&mut f.rt, "grammar");
+    click_key(&mut f.rt, "tags-add-submit")?;
+    f.rt.frame(STEP);
+
+    assert!(f.rt.state.tags.dialog.is_none(), "the dialog closes");
+    assert!(
+        stored_tags(&f)
+            .iter()
+            .any(|tag| tag.name == "grammar" && tag.notes == 0),
+        "the tag is stored with no notes: {:?}",
+        stored_tags(&f)
+    );
+    by_key(&f.rt, "tags-row-grammar");
+    assert!(
+        row_text(&f.rt, "tags-row-grammar", "No notes").is_some(),
+        "the row says the tag carries no notes"
+    );
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.text == "Tag added")
+    );
+    Ok(())
+}
+
+#[test]
+fn an_empty_name_stays_in_the_dialog_as_an_error() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    open_screen(&mut f.rt);
+    click_key(&mut f.rt, "tags-add")?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "tags-add-submit")?;
+    f.rt.frame(STEP);
+
+    let dialog = f.rt.state.tags.dialog.as_ref().ok_or("still open")?;
+    assert_eq!(
+        dialog.error.as_deref(),
+        Some("A tag needs a name"),
+        "the error shows inside the dialog"
+    );
+    assert!(stored_tags(&f).is_empty(), "nothing was stored");
+    Ok(())
+}
+
+#[test]
+fn renaming_a_tag_moves_every_note_and_merges_the_two() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    tag_card(&mut f, 0, &["exam"])?;
+    tag_card(&mut f, 1, &["school"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    click_key(&mut f.rt, "tags-rename-exam")?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "tags-rename-name")?;
+    select_all(&mut f.rt);
+    text(&mut f.rt, "School");
+    click_key(&mut f.rt, "tags-rename-submit")?;
+    f.rt.frame(STEP);
+
+    let tags = stored_tags(&f);
+    assert!(
+        tags.iter()
+            .any(|tag| tag.name == "school" && tag.notes == 2),
+        "both notes carry the merged tag: {tags:?}"
+    );
+    assert!(
+        tags.iter().all(|tag| tag.name != "exam"),
+        "the old name is gone: {tags:?}"
+    );
+    by_key(&f.rt, "tags-row-school");
+    assert!(f.rt.find("tags-row-exam").is_none(), "the old row is gone");
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.text == "Tag renamed on 1 note")
+    );
+    assert_eq!(
+        note_tags(&f, 0)?,
+        ["school"],
+        "the note carries the renamed tag"
+    );
+    Ok(())
+}
+
+#[test]
+fn deleting_a_tag_asks_first_and_then_removes_it() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    tag_card(&mut f, 0, &["exam"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    click_key(&mut f.rt, "tags-delete-exam")?;
+    f.rt.frame(STEP);
+    assert!(
+        matches!(
+            f.rt.state.confirmation,
+            Some(Confirmation::RemoveTag { ref name, notes, children })
+                if name == "exam" && notes == 1 && children == 0
+        ),
+        "{:?}",
+        f.rt.state.confirmation
+    );
+    click_key(&mut f.rt, "confirm-primary")?;
+    f.rt.frame(STEP);
+
+    assert!(f.rt.state.confirmation.is_none());
+    assert!(
+        stored_tags(&f).iter().all(|tag| tag.name != "exam"),
+        "{:?}",
+        stored_tags(&f)
+    );
+    assert!(f.rt.find("tags-row-exam").is_none(), "the row is gone");
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.text == "Tag removed from 1 note")
+    );
+    assert!(
+        note_tags(&f, 0)?.is_empty(),
+        "the note lost the tag: {:?}",
+        note_tags(&f, 0)?
+    );
+    Ok(())
+}
+
+#[test]
+fn deleting_a_parent_tag_takes_the_tags_under_it() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    tag_card(&mut f, 0, &["language", "language::verbs", "exam"])?;
+    tag_card(&mut f, 1, &["language::nouns"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    click_key(&mut f.rt, "tags-delete-language")?;
+    f.rt.frame(STEP);
+    assert!(
+        matches!(
+            f.rt.state.confirmation,
+            Some(Confirmation::RemoveTag { ref name, children, .. })
+                if name == "language" && children == 2
+        ),
+        "{:?}",
+        f.rt.state.confirmation
+    );
+    assert!(
+        element_with_text(
+            &f.rt,
+            "language and the tags under it will be removed from your notes."
+        )
+        .is_some(),
+        "the dialog says the children go too"
+    );
+    click_key(&mut f.rt, "confirm-primary")?;
+    f.rt.frame(STEP);
+
+    let left: Vec<String> =
+        stored_tags(&f).into_iter().map(|tag| tag.name).collect();
+    assert_eq!(left, [String::from("exam")], "{left:?}");
+    assert!(note_tags(&f, 0)?.contains(&String::from("exam")));
+    assert!(
+        !note_tags(&f, 1)?
+            .iter()
+            .any(|tag| tag.starts_with("language")),
+        "the second note lost its nested tag"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_empty_state_stands_in_for_a_collection_without_tags()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    open_screen(&mut f.rt);
+
+    assert_eq!(stored_tags(&f).len(), 0, "{:?}", stored_tags(&f));
+    assert!(
+        by_key(&f.rt, "tags-empty").rect[3] > 0.0,
+        "the empty state draws"
+    );
+    assert!(f.rt.find("tags-list").is_none(), "there is no list");
+    Ok(())
+}
+
+#[test]
+fn a_long_tag_name_truncates_inside_its_row() -> Result<(), String> {
+    let name = String::from(
+        "medical_terminology_of_the_second_year_programme_and_the_first_year_programme_and_the_optional_summer_programme_and_the_graduation_programme",
+    );
+    let mut f = seed(1, no_save())?;
+    tag_card(&mut f, 0, &[name.as_str()])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    let row = by_key(&f.rt, &format!("tags-row-{name}"));
+    let list = by_key(&f.rt, "tags-list");
+    let label =
+        element_with_text(&f.rt, &name).ok_or("the row shows the name")?;
+    assert!(label.truncate, "the name truncates: {label:?}");
+    assert!(
+        label.rect[0] + label.rect[2] <= row.rect[0] + row.rect[2] + EPS,
+        "the name stays inside its row: {:?} in {:?}",
+        label.rect,
+        row.rect
+    );
+    assert!(
+        label.rect[0] + label.rect[2] <= list.rect[0] + list.rect[2] + EPS,
+        "the name stays inside the list panel: {:?} in {:?}",
+        label.rect,
+        list.rect
+    );
+    assert_eq!(
+        label.help.as_deref(),
+        Some(name.as_str()),
+        "the tooltip carries the whole name"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_phone_rows_keep_their_touch_target_and_actions() -> Result<(), String> {
+    let (_dir, rt) = phone_screen(&["language::verbs", "exam"])?;
+    let width = rt.state.width;
+    for name in ["language::verbs", "exam"] {
+        let row = by_key(&rt, &format!("tags-row-{name}"));
+        assert!(
+            row.rect[2] > width * 0.7,
+            "the row takes the page width: {:?} in {width}",
+            row.rect
+        );
+        assert!(
+            row.rect[3] >= theme::MOBILE_TOUCH_TARGET - EPS,
+            "the row is a touch target: {:?}",
+            row.rect
+        );
+        let rename = by_key(&rt, &format!("tags-rename-{name}"));
+        let delete = by_key(&rt, &format!("tags-delete-{name}"));
+        for (label, action) in
+            [("rename", rename.rect), ("delete", delete.rect)]
+        {
+            assert!(
+                action[3] >= theme::MOBILE_TOUCH_TARGET - EPS,
+                "the {label} action is a touch target: {action:?}"
+            );
+            assert!(
+                action[0] + action[2] <= row.rect[0] + row.rect[2] + EPS,
+                "the {label} action stays inside its row: {action:?} in {:?}",
+                row.rect
+            );
+            assert!(
+                action[0] + action[2] <= width + EPS,
+                "the {label} action stays on screen: {action:?} in {width}"
+            );
+        }
+        assert!(
+            rename.rect[0] > row.rect[0] + row.rect[2] * 0.5,
+            "the actions sit at the right edge: {:?} in {:?}",
+            rename.rect,
+            row.rect
+        );
+    }
+    Ok(())
+}
+
+/// The ink a bottom tab draws its label in: the accent when it is selected.
+fn tab_ink(rt: &Rt, label: &str) -> Color {
+    let tab = by_key(rt, &format!("bottom-nav-{label}"));
+    let prefix = format!("{}/", tab.path);
+    rt.elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.path.starts_with(&prefix)
+                && element.text.as_deref() == Some(label)
+        })
+        .and_then(|element| element.text_color)
+        .unwrap_or_else(|| panic!("the {label} tab draws its label"))
+}
+
+#[test]
+fn the_more_sheet_reaches_tags_on_a_phone() -> Result<(), String> {
+    let (_dir, mut rt) = phone_screen(&[])?;
+    rt.update(|state, tx| dispatch(state, UiAction::OpenDecks, tx));
+    rt.frame(STEP);
+    click_key(&mut rt, "bottom-nav-More")?;
+    rt.frame(STEP);
+    click_key(&mut rt, "more-tags")?;
+    rt.frame(STEP);
+
+    assert_eq!(rt.state.view, View::Tags);
+    assert!(!rt.state.nav.more_open, "a pick closes the sheet");
+    assert_eq!(
+        tab_ink(&rt, "More"),
+        rt.state.colors().mauve,
+        "More reads as the current destination"
+    );
+    by_key(&rt, "tags-scroll");
+    Ok(())
+}

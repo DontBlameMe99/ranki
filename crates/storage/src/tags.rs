@@ -6,6 +6,7 @@ use std::collections::hash_map::Entry;
 
 use ranki_model::Id;
 use ranki_model::StoreError;
+use ranki_model::TagUsage;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 use rusqlite::params;
@@ -214,6 +215,270 @@ pub fn all_from_registry(
     let mut sorted: Vec<UniCase<String>> = tags.into_iter().collect();
     sorted.sort_unstable();
     Ok(sorted.into_iter().map(UniCase::into_inner).collect())
+}
+
+/// Every tag with the number of notes carrying it.
+///
+/// # Errors
+/// Returns an error when the notes or the tag registry cannot be read.
+pub fn counts(conn: &Connection) -> Result<Vec<TagUsage>, StoreError> {
+    let mut counts: HashMap<UniCase<String>, TagUsage> = HashMap::new();
+    for name in registry_names(conn)? {
+        let _ = counts
+            .insert(UniCase::new(name.clone()), TagUsage { name, notes: 0 });
+    }
+    let mut statement =
+        conn.prepare("SELECT tags FROM notes").map_err(backend)?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(backend)?;
+    for row in rows {
+        let encoded = row.map_err(backend)?;
+        for tag in split_tags(&encoded) {
+            let usage = counts
+                .entry(UniCase::new(tag.to_owned()))
+                .or_insert_with(|| TagUsage {
+                    name: tag.to_owned(),
+                    notes: 0,
+                });
+            usage.notes = usage.notes.saturating_add(1);
+        }
+    }
+    drop(statement);
+    let mut list: Vec<TagUsage> = counts.into_values().collect();
+    list.sort_unstable_by(|left, right| {
+        left.name
+            .to_ascii_lowercase()
+            .cmp(&right.name.to_ascii_lowercase())
+    });
+    Ok(list)
+}
+
+/// Renames a tag and its children on every note and merges them into an
+/// existing tag.
+///
+/// Returns how many notes changed.
+///
+/// # Errors
+/// Returns an error when either name is empty or a write fails.
+pub fn rename(
+    conn: &Connection,
+    from: &str,
+    to: &str,
+) -> Result<usize, StoreError> {
+    if from.trim().is_empty() || to.trim().is_empty() {
+        return Err(invalid("a tag needs a name"));
+    }
+    let usn = update_col(conn, false)?;
+    let target = canonify(&[to.to_owned()], conn, usn)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| invalid("a tag needs a name"))?;
+    let changed = rewrite(conn, usn, |tag| {
+        under(tag, from).map(|rest| {
+            if rest.is_empty() {
+                target.clone()
+            } else {
+                format!("{target}::{rest}")
+            }
+        })
+    })?;
+    retag_registry(conn, usn, from, Some(&target))?;
+    Ok(changed)
+}
+
+/// Removes a tag and its children from every note.
+///
+/// Returns how many notes changed.
+///
+/// # Errors
+/// Returns an error when the tag registry or a note cannot be written.
+pub fn remove(conn: &Connection, tag: &str) -> Result<usize, StoreError> {
+    if tag.trim().is_empty() {
+        return Err(invalid("a tag needs a name"));
+    }
+    let usn = update_col(conn, false)?;
+    let changed = rewrite(conn, usn, |existing| {
+        under(existing, tag).map(|_| String::new())
+    })?;
+    retag_registry(conn, usn, tag, None)?;
+    Ok(changed)
+}
+
+/// Registers a tag name and returns it as stored.
+///
+/// # Errors
+/// Returns an error when the name is empty or the registry cannot be written.
+pub fn register(conn: &Connection, tag: &str) -> Result<String, StoreError> {
+    if tag.trim().is_empty() {
+        return Err(invalid("a tag needs a name"));
+    }
+    let usn = update_col(conn, false)?;
+    canonify(&[tag.to_owned()], conn, usn)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| invalid("a tag needs a name"))
+}
+
+/// Rewrites the tag list of every note through `map`, where a `Some` name
+/// replaces the tag and `None` keeps it. An empty name drops the tag.
+fn rewrite(
+    conn: &Connection,
+    usn: i32,
+    map: impl Fn(&str) -> Option<String>,
+) -> Result<usize, StoreError> {
+    let mut statement = conn
+        .prepare("SELECT id, tags, mod FROM notes")
+        .map_err(backend)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, Id>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })
+        .map_err(backend)?;
+    let mut edits = Vec::new();
+    for row in rows {
+        let (id, encoded, modified) = row.map_err(backend)?;
+        let mut replaced = Vec::new();
+        let mut edited = false;
+        for tag in anki::decode_tags(&encoded) {
+            match map(&tag) {
+                Some(name) => {
+                    edited = true;
+                    if !name.is_empty()
+                        && !replaced.iter().any(|kept: &String| {
+                            kept.eq_ignore_ascii_case(&name)
+                        })
+                    {
+                        replaced.push(name);
+                    }
+                }
+                None => {
+                    if !replaced
+                        .iter()
+                        .any(|kept| kept.eq_ignore_ascii_case(&tag))
+                    {
+                        replaced.push(tag);
+                    }
+                }
+            }
+        }
+        if !edited {
+            continue;
+        }
+        replaced.sort_by_key(|tag| UniCase::new(tag.clone()));
+        edits.push((id, anki::encode_tags(&replaced), modified));
+    }
+    drop(statement);
+    let changed = edits.len();
+    for (id, tags, modified) in edits {
+        conn.execute(
+            "UPDATE notes SET tags = ?1, mod = ?2, usn = ?3 WHERE id = ?4",
+            params![tags, next_stamp(modified, anki::now_ms()?), usn, id],
+        )
+        .map_err(backend)?;
+    }
+    Ok(changed)
+}
+
+/// Drops or moves every registry entry under `root`, in either collection
+/// layout. `to` names the new root, or `None` drops the entries.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the collection, the stamp, the root and its new name belong together"
+)]
+fn retag_registry(
+    conn: &Connection,
+    usn: i32,
+    root: &str,
+    to: Option<&str>,
+) -> Result<(), StoreError> {
+    let moved = |name: &str| -> Option<Option<String>> {
+        under(name, root).map(|rest| {
+            to.map(|target| {
+                if rest.is_empty() {
+                    target.to_owned()
+                } else {
+                    format!("{target}::{rest}")
+                }
+            })
+        })
+    };
+    if records::table_exists(conn, "tags")? {
+        let mut statement =
+            conn.prepare("SELECT tag FROM tags").map_err(backend)?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(backend)?;
+        let mut edits = Vec::new();
+        for row in rows {
+            let name = row.map_err(backend)?;
+            if let Some(new) = moved(&name) {
+                edits.push((name, new));
+            }
+        }
+        drop(statement);
+        for (old, new) in edits {
+            conn.execute("DELETE FROM tags WHERE tag = ?1", [&old])
+                .map_err(backend)?;
+            if let Some(name) = new {
+                conn.execute(
+                    "INSERT OR IGNORE INTO tags (tag, usn, collapsed) VALUES (?1, ?2, 0)",
+                    params![name, usn],
+                )
+                .map_err(backend)?;
+            }
+        }
+        return Ok(());
+    }
+    let raw = conn
+        .query_row("SELECT tags FROM col WHERE id = 1", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .map_err(backend)?;
+    let parsed: Json = serde_json::from_str(&raw)
+        .map_err(|error| invalid(error.to_string()))?;
+    let Some(mut col_tags) = parsed.as_object().cloned() else {
+        return Err(invalid("collection tags must be an object"));
+    };
+    let mut edits = Vec::new();
+    for name in col_tags.keys() {
+        if let Some(new) = moved(name) {
+            edits.push((name.clone(), new));
+        }
+    }
+    if edits.is_empty() {
+        return Ok(());
+    }
+    for (old, new) in edits {
+        let _ = col_tags.remove(&old);
+        if let Some(name) = new {
+            let _ = col_tags.insert(name, json!(usn));
+        }
+    }
+    let encoded = serde_json::to_string(&col_tags)
+        .map_err(|error| invalid(error.to_string()))?;
+    conn.execute("UPDATE col SET tags = ?1 WHERE id = 1", [encoded])
+        .map_err(backend)?;
+    Ok(())
+}
+
+/// The part of `tag` below `root`, which is the empty string for the root
+/// itself, or `None` when the tag is not the root and not under it.
+///
+/// `ab` is not under `a`, only `a` and `a::…` are.
+fn under<'a>(tag: &'a str, root: &str) -> Option<&'a str> {
+    if tag.eq_ignore_ascii_case(root) {
+        return Some("");
+    }
+    let head = tag.get(..root.len())?;
+    if !head.eq_ignore_ascii_case(root) {
+        return None;
+    }
+    tag[root.len()..].strip_prefix("::")
 }
 
 fn split_tags(tags: &str) -> impl Iterator<Item = &str> {
