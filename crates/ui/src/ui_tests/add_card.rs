@@ -3,8 +3,9 @@
 
 use super::{
     Fixture, Rt, STEP, assert_border, assert_fill, by_key, click_center,
-    click_key, click_label, counting_seed, counting_seed_with, field_editor,
-    hand_over, near, no_save, press, runtime_at, seed, text, text_in,
+    click_key, click_label, counting_seed, counting_seed_with, descendants,
+    field_editor, hand_over, near, no_save, press, runtime_at, seed, text,
+    text_in,
 };
 use crate::{
     SettingsSaver, add_card,
@@ -1225,6 +1226,61 @@ fn ctrl_shift_c_inserts_a_cloze_marker_into_the_focused_field()
         "the shortcut inserts a cloze marker: {value}"
     );
     Ok(())
+}
+
+/// The preview header only names a count once the draft makes more than one
+/// card, so a single card leaves the title alone.
+#[test]
+fn the_preview_header_hides_a_single_card_count() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_label(&mut f.rt, "Cloze")?;
+    f.rt.frame(STEP);
+    assert_eq!(
+        preview_header_texts(&f.rt),
+        ["Preview", "0 cards"],
+        "an empty cloze draft still names the count"
+    );
+
+    click_label(&mut f.rt, "Text")?;
+    text(&mut f.rt, "{{c1::One}} and {{c2::two}}");
+    f.rt.frame(STEP);
+    assert_eq!(
+        preview_header_texts(&f.rt),
+        ["Preview", "2 cards"],
+        "two cards name the count"
+    );
+
+    click_label(&mut f.rt, "Basic")?;
+    f.rt.frame(STEP);
+    click_label(&mut f.rt, "Front")?;
+    text(&mut f.rt, "Only one card");
+    f.rt.frame(STEP);
+    assert_eq!(
+        preview_header_texts(&f.rt),
+        ["Preview"],
+        "one card leaves the title alone"
+    );
+    Ok(())
+}
+
+/// The texts drawn in the add preview's header row.
+fn preview_header_texts(rt: &Rt) -> Vec<String> {
+    let heading = descendants(rt, "add-preview")
+        .into_iter()
+        .find(|element| element.text.as_deref() == Some("Preview"))
+        .expect("the preview panel draws no heading");
+    let (row, _) = heading
+        .path
+        .rsplit_once('/')
+        .expect("the heading has no row");
+    let prefix = format!("{row}/");
+    rt.elements()
+        .into_iter()
+        .filter(|element| !element.exiting && element.path.starts_with(&prefix))
+        .filter_map(|element| element.text)
+        .collect()
 }
 
 #[test]
