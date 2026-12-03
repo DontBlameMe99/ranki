@@ -322,7 +322,7 @@ pub fn field_view(
                         .spans
                         .iter()
                         .any(|span| span.math && !span.source.is_empty());
-                    let mut line_el = row().w_full().flex_wrap();
+                    let mut line_el = row().w_full().flex_wrap().items_start();
                     let mut content = String::new();
                     let mut ranges = Vec::new();
                     for span in line.spans {
@@ -355,7 +355,7 @@ pub fn field_view(
                                     styled.source,
                                     styled.kind,
                                     styled.color,
-                                    style.size,
+                                    style,
                                     max_width,
                                 )
                                 .key(format!("{key}-math-{math_index}")),
@@ -451,7 +451,12 @@ fn styled_line(
             .w_full()
             .align(rune::Align::Center);
     }
-    let mut line = row().w_full().flex_wrap().center().gap(0.0);
+    let mut line = row()
+        .w_full()
+        .flex_wrap()
+        .justify_center()
+        .items_start()
+        .gap(0.0);
     let mut content = String::new();
     let mut ranges: Vec<Span> = Vec::new();
     for span in spans {
@@ -467,7 +472,7 @@ fn styled_line(
                 span.source,
                 span.kind,
                 span.color,
-                style.size,
+                style,
                 max_width,
             ));
             continue;
