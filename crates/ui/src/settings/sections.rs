@@ -10,8 +10,8 @@ use crate::{
     app::{self, State as AppState, UiAction},
     components, icons,
     theme::{
-        BUTTON_HEIGHT, CONTROL_RADIUS, Palette, control_border, muted_ink,
-        text_style,
+        self, BUTTON_HEIGHT, CONTROL_RADIUS, Palette, control_border,
+        muted_ink, text_style,
     },
 };
 
@@ -34,7 +34,6 @@ pub(super) fn appearance_card(
     colors: Palette,
     compact: bool,
 ) -> El {
-    let kit = card_kit(state);
     let theme_index = match state.options.theme {
         ThemeChoice::Light => 0,
         ThemeChoice::Dark => 1,
@@ -60,12 +59,12 @@ pub(super) fn appearance_card(
                 compact,
                 "Theme",
                 None,
-                kit::SegmentedControl::new(
+                components::Segmented::new(
+                    "appearance-theme",
+                    "Theme",
                     &["Light", "Dark", "System"],
                     Some(theme_index),
                 )
-                .label("Theme")
-                .fit()
                 .on_pick(|s: &mut AppState, index, tx| {
                     let choice = match index {
                         0 => ThemeChoice::Light,
@@ -74,9 +73,7 @@ pub(super) fn appearance_card(
                     };
                     app::dispatch(s, UiAction::SetTheme(choice), tx);
                 })
-                .build(&kit)
-                .cursor(Cursor::Pointer)
-                .key("appearance-theme")
+                .build(colors, theme::spring(state.animations()))
                 .help("Light, dark, or whatever appearance the system uses."),
                 colors,
             ),
@@ -84,12 +81,12 @@ pub(super) fn appearance_card(
                 compact,
                 "Animations",
                 Some("How the app animates."),
-                kit::SegmentedControl::new(
+                components::Segmented::new(
+                    "appearance-motion",
+                    "Animations",
                     &["Off", "On", "System"],
                     Some(motion_index),
                 )
-                .label("Animations")
-                .fit()
                 .on_pick(|s: &mut AppState, index, tx| {
                     let choice = match index {
                         0 => Some(true),
@@ -98,21 +95,19 @@ pub(super) fn appearance_card(
                     };
                     app::dispatch(s, UiAction::SetReduceMotion(choice), tx);
                 })
-                .build(&kit)
-                .cursor(Cursor::Pointer)
-                .key("appearance-motion"),
+                .build(colors, theme::spring(state.animations())),
                 colors,
             ),
             setting_row(
                 compact,
                 "Math syntax",
                 Some("How math is written in note fields."),
-                kit::SegmentedControl::new(
+                components::Segmented::new(
+                    "appearance-math-syntax",
+                    "Math syntax",
                     &["LaTeX", "Typst"],
                     Some(math_index),
                 )
-                .label("Math syntax")
-                .fit()
                 .on_pick(|s: &mut AppState, index, tx| {
                     let choice = match index {
                         0 => ranki_model::MathSyntax::Latex,
@@ -120,9 +115,7 @@ pub(super) fn appearance_card(
                     };
                     app::dispatch(s, UiAction::SetMathSyntax(choice), tx);
                 })
-                .build(&kit)
-                .cursor(Cursor::Pointer)
-                .key("appearance-math-syntax"),
+                .build(colors, theme::spring(state.animations())),
                 colors,
             ),
         ],
@@ -174,15 +167,15 @@ pub(super) fn study_card(
         .key("study-threshold");
 
     let configured_action = state.settings.leech_action;
-    let action_control = kit::SegmentedControl::new(
+    let action_control = components::Segmented::new(
+        "study-action",
+        "Leech action",
         &["Tag only", "Suspend"],
         Some(match configured_action {
             LeechAction::TagOnly => 0,
             LeechAction::Suspend => 1,
         }),
     )
-    .label("Leech action")
-    .fit()
     .on_pick(|s: &mut AppState, index, _tx| {
         let action = if index == 0 {
             LeechAction::TagOnly
@@ -191,9 +184,7 @@ pub(super) fn study_card(
         };
         set_leech_action(s, action);
     })
-    .build(&kit)
-    .cursor(Cursor::Pointer)
-    .key("study-action");
+    .build(colors, theme::spring(state.animations()));
 
     let rollover_control = kit::NumberField::new(&state.settings.rollover_hour)
         .label("Next day starts at")

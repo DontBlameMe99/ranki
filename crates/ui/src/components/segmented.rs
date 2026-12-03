@@ -1,0 +1,151 @@
+//! A row of mutually exclusive options whose selected pill slides to the pick.
+//!
+//! The kit's segmented control sets its pill inside a groove and rims the pill
+//! itself, so a selected segment reads as a second border inside the track's.
+//! Here the pill fills the box inside the track's one rim, so the selected
+//! segment and the track share an edge.
+
+use std::sync::Arc;
+
+use rune::{Cursor, El, Spring, Tx, el, row, text};
+
+use crate::theme::{
+    CONTROL_RADIUS, Palette, TEXT_CAPTION, blend, control_border, muted_ink,
+};
+
+/// The track's height, on the same 50 point line as the kit's controls.
+const HEIGHT: f32 = 50.0;
+/// The track's rim, which the pill sits flush against.
+const RIM: f32 = 1.0;
+/// Room left and right of a segment's label.
+const PADDING_X: f32 = 18.0;
+
+type Pick<S> = dyn Fn(&mut S, usize, &mut Tx) + 'static;
+
+/// A radio group with one focusable segment per label.
+pub struct Segmented<S: 'static> {
+    key: &'static str,
+    name: &'static str,
+    labels: Vec<String>,
+    selected: Option<usize>,
+    pick: Option<Arc<Pick<S>>>,
+}
+
+impl<S: 'static> Segmented<S> {
+    /// A group keyed `key` and named `name` for assistive technology, with the
+    /// label at `selected` picked.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a group is its key, name, labels, and pick"
+    )]
+    #[must_use]
+    pub fn new<N: AsRef<str>>(
+        key: &'static str,
+        name: &'static str,
+        labels: &[N],
+        selected: Option<usize>,
+    ) -> Self {
+        Self {
+            key,
+            name,
+            labels: labels
+                .iter()
+                .map(|label| label.as_ref().to_owned())
+                .collect(),
+            selected,
+            pick: None,
+        }
+    }
+
+    /// Runs when a segment is picked, with the label's index.
+    #[must_use]
+    pub fn on_pick(
+        mut self,
+        pick: impl Fn(&mut S, usize, &mut Tx) + 'static,
+    ) -> Self {
+        self.pick = Some(Arc::new(pick));
+        self
+    }
+
+    /// The track, its pill, and its segments. `spring` carries the pill from
+    /// one segment to the next and lands it at once when it is
+    /// [`Spring::NONE`].
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "a segment is its row, its ink, and its states in one chain"
+    )]
+    #[must_use]
+    pub fn build(self, colors: Palette, spring: Spring) -> El {
+        let count = self.labels.len().max(1);
+        let radius = CONTROL_RADIUS - RIM;
+        let mut track = row()
+            .key(self.key)
+            .role("radiogroup")
+            .label(self.name)
+            .focus_group()
+            .h(HEIGHT)
+            .radius(CONTROL_RADIUS)
+            .center_y()
+            .fill(colors.mantle)
+            .border(RIM, control_border(colors))
+            .border_layout()
+            .gap(0.0)
+            .equal_columns(count);
+        if let Some(selected) = self.selected {
+            track = track.child(
+                el().key("indicator")
+                    .grid_cell(selected)
+                    .h_full()
+                    .radius(radius)
+                    .fill(colors.surface0)
+                    .motion(spring)
+                    .a11y_hidden(),
+            );
+        }
+        for (index, label) in self.labels.iter().enumerate() {
+            let picked = self.selected == Some(index);
+            let ink = if picked {
+                colors.text
+            } else {
+                muted_ink(colors)
+            };
+            let mut segment = row()
+                .key(format!("segment{index}"))
+                .role("radio")
+                .label(label.clone())
+                .focusable(true)
+                .focus_selected(picked)
+                .position_in_set(index.saturating_add(1), count)
+                .grid_cell(index)
+                .shrink()
+                .h_full()
+                .px(PADDING_X)
+                .center()
+                .radius(radius)
+                .cursor(Cursor::Pointer)
+                .focus_ring(2.0, -2.0, colors.mauve)
+                .child(
+                    text(label)
+                        .font(TEXT_CAPTION)
+                        .color(ink)
+                        .truncate()
+                        .a11y_hidden(),
+                );
+            // A pointer light stays under the pill's surface0, so a hovered
+            // label never reads as the picked one.
+            if !picked {
+                segment = segment
+                    .hover_fill(blend(colors.mantle, colors.surface0, 0.5))
+                    .press_fill(blend(colors.mantle, colors.surface1, 0.5));
+            }
+            if let Some(callback) = self.pick.clone() {
+                segment =
+                    segment.on_press_tx(move |state: &mut S, tx: &mut Tx| {
+                        callback(state, index, tx);
+                    });
+            }
+            track = track.child(segment);
+        }
+        track
+    }
+}

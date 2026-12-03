@@ -523,17 +523,24 @@ mod tests {
         for key in ["study-answer-0", "study-answer-1", "study-answer-2"] {
             cards.assert_rim_at(key, "field");
         }
+        for key in ["study-threshold", "study-rollover", "backup-keep"] {
+            cards.assert_ring(key);
+        }
         for key in [
-            "study-threshold",
-            "study-rollover",
-            "backup-keep",
             "appearance-theme",
             "appearance-motion",
             "appearance-math-syntax",
             "study-action",
         ] {
-            cards.assert_ring(key);
+            cards.assert_rim_at(key, "segmented track");
+            cards.assert_pill(key);
         }
+        // One builder draws every track's pill, so a rim on the first one is
+        // a rim on all of them. It is the one rim the track already paints.
+        let pill = rt
+            .presented_pose("indicator")
+            .expect("the picked segment draws a pill");
+        assert!(pill.shadows().is_empty(), "the pill paints no shadow rim");
         for key in ["study-leech", "study-load-balancing", "backup-enabled"] {
             cards.assert_switch(key);
         }
@@ -671,6 +678,36 @@ mod tests {
             let element = self.element(key);
             let label = format!("{key} {kind}");
             rim_ratio(element.border_color, self.backdrop(element), &label);
+        }
+
+        /// The picked segment's pill must fill that segment's slot and paint
+        /// no rim of its own, so the track's one rim is the only border.
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "finding the pill and the slot it fills reads as one chain"
+        )]
+        #[expect(
+            clippy::float_cmp,
+            reason = "a pill inside its slot shares the slot's laid-out rect exactly"
+        )]
+        fn assert_pill(&self, key: &str) {
+            let track = self.element(key);
+            let prefix = format!("{}/", track.path);
+            let pill = self
+                .elements
+                .iter()
+                .find(|element| element.path == format!("{prefix}indicator"))
+                .unwrap_or_else(|| panic!("{key} has no pill"));
+            assert_eq!(pill.border_color, None, "{key} pill paints no rim");
+            let filled = self.elements.iter().any(|element| {
+                element.path.starts_with(&prefix)
+                    && element
+                        .key
+                        .as_deref()
+                        .is_some_and(|other| other.starts_with("segment"))
+                    && element.rect == pill.rect
+            });
+            assert!(filled, "{key} pill fills its picked segment");
         }
 
         /// The off switch keeps its `surface1` fill, so a one point transition

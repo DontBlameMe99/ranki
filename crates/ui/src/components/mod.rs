@@ -3,6 +3,7 @@
 mod action;
 mod badge;
 mod look;
+mod segmented;
 mod surface;
 pub mod tags;
 
@@ -15,6 +16,7 @@ pub use look::{
 };
 #[cfg(test)]
 pub use look::{TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY};
+pub use segmented::Segmented;
 pub use surface::{
     card_header, divider, modal_layer, modal_scrim, page_title, popup,
     search_shell,
