@@ -16,8 +16,6 @@ use crate::{
 
 type ProgressCache = RefCell<HashMap<u64, Tween<[f32; 4]>>>;
 
-/// How far a rail word travels toward its icon as the rail compacts.
-const RAIL_WORD_TRAVEL: f32 = theme::SPACE_GUTTER;
 const RAIL_ICON_SIZE: f32 = 18.0;
 
 /// Offset that centres a box in a rail whose children stay left aligned.
@@ -25,34 +23,31 @@ const RAIL_ICON_SIZE: f32 = 18.0;
     clippy::too_many_arguments,
     reason = "the rail and the two paddings set the centre together"
 )]
-fn center_shift(width: f32, outer: f32, inner: f32, box_size: f32) -> f32 {
+const fn center_shift(
+    width: f32,
+    outer: f32,
+    inner: f32,
+    box_size: f32,
+) -> f32 {
     (width - 2.0 * (outer + inner) - box_size) * 0.5
 }
 
-/// Where an icon or the wordmark sits at this rail width.
-fn icon_offset(width: f32) -> [f32; 2] {
-    [
-        center_shift(
-            width,
-            theme::SPACE_RELATED,
-            theme::SPACE_RELATED,
-            RAIL_ICON_SIZE,
-        ),
-        0.0,
-    ]
-}
+/// How far the icon column tightens into the collapsed rail. The rail narrows
+/// around the column, so this is a nudge, not a slide across the words.
+const RAIL_ICON_OFFSET: f32 = center_shift(
+    theme::NAV_WIDTH_MIN,
+    theme::SPACE_RELATED,
+    theme::SPACE_RELATED,
+    RAIL_ICON_SIZE,
+);
 
-fn mark_offset(width: f32) -> [f32; 2] {
-    [
-        center_shift(
-            width,
-            theme::SPACE_RELATED,
-            theme::SPACE_GROUP,
-            theme::BUTTON_HEIGHT + theme::SPACE_INLINE,
-        ),
-        0.0,
-    ]
-}
+/// The same nudge for the wordmark, whose header carries less padding.
+const RAIL_MARK_OFFSET: f32 = center_shift(
+    theme::NAV_WIDTH_MIN,
+    theme::SPACE_RELATED,
+    theme::SPACE_GROUP,
+    theme::BUTTON_HEIGHT + theme::SPACE_INLINE,
+);
 
 /// Interaction colors for a rail destination.
 pub(super) fn nav_shades(
@@ -110,10 +105,11 @@ fn add_shades(
 }
 #[expect(
     clippy::too_many_arguments,
-    reason = "the binding needs its element, key, live sources, spring, and visibility"
+    reason = "the binding needs its element, key, live source, spring, and visibility"
 )]
-/// Words slide toward the icon and fade with it. Live bindings retarget on
-/// every width change, so a drag stays fluid even after it crosses the edge.
+/// Words fade out where they sit as the rail narrows, so they never cross the
+/// icons. Live bindings retarget on every width change, so a drag stays fluid
+/// even after it crosses the edge.
 fn rail_word(
     mut word: El,
     key: impl Into<String>,
@@ -121,10 +117,7 @@ fn rail_word(
     spring: Spring,
     compact: bool,
 ) -> El {
-    word = word
-        .key(key)
-        .live_opacity(nav.word_alpha.smooth(spring))
-        .live_offset(nav.word_offset.smooth(spring));
+    word = word.key(key).live_opacity(nav.word_alpha.smooth(spring));
     if compact {
         word.a11y_hidden().inert()
     } else {
@@ -157,7 +150,6 @@ pub struct State {
     pub(super) progress: ProgressCache,
     icon_offset: Live<[f32; 2]>,
     mark_offset: Live<[f32; 2]>,
-    word_offset: Live<[f32; 2]>,
     word_alpha: Live<f32>,
 }
 
@@ -171,7 +163,6 @@ impl Default for State {
             progress: RefCell::new(HashMap::new()),
             icon_offset: Live::new([0.0; 2]),
             mark_offset: Live::new([0.0; 2]),
-            word_offset: Live::new([0.0; 2]),
             word_alpha: Live::new(1.0),
         }
     }
@@ -198,24 +189,19 @@ impl State {
     #[must_use]
     pub(super) fn compact(&self, state: &AppState) -> bool {
         state.width < theme::NAV_AUTO_COMPACT_WIDTH
-            || self.width(state) < theme::NAV_COMPACT_WIDTH
+            || self.width(state) <= theme::NAV_COMPACT_WIDTH
     }
 
     /// Publishes the rail's motion targets. Live bindings spring to them on
     /// the render thread, so a drag can retarget them without a new commit.
+    /// The words and the glyph column share one driver, so they stay in step.
     fn publish_motion(&self, state: &AppState) -> f32 {
         let width = theme::visible_nav_width(state.width, self.width(state));
-        let compact = self.compact(state);
-        if compact {
-            self.icon_offset.set(icon_offset(width));
-            self.mark_offset.set(mark_offset(width));
-        } else {
-            self.icon_offset.set([0.0; 2]);
-            self.mark_offset.set([0.0; 2]);
-        }
-        let drift = if compact { -RAIL_WORD_TRAVEL } else { 0.0 };
-        self.word_offset.set([drift, 0.0]);
-        self.word_alpha.set(if compact { 0.0 } else { 1.0 });
+        let words = theme::nav_word_alpha(width);
+        let collapsed = 1.0 - words;
+        self.word_alpha.set(words);
+        self.icon_offset.set([RAIL_ICON_OFFSET * collapsed, 0.0]);
+        self.mark_offset.set([RAIL_MARK_OFFSET * collapsed, 0.0]);
         width
     }
 
