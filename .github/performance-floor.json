@@ -25,69 +25,69 @@
   "metrics": {
     "connect/roundtrip/find-cards": {
       "budget_ms": 100.0,
-      "median_ms": 0.647467,
+      "median_ms": 0.568324,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 3,
-      "worst_median_ms": 1.412348
+      "worst_median_ms": 0.625459
     },
     "connect/roundtrip/version": {
       "budget_ms": 100.0,
-      "median_ms": 0.116368,
+      "median_ms": 0.084199,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.239544
+      "worst_median_ms": 0.10065600000000001
     },
     "connect/startup": {
       "budget_ms": 1000.0,
-      "median_ms": 11.258000000000001,
+      "median_ms": 10.884972999999999,
       "method": 1,
       "repeat": 1,
       "samples": 5,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 1,
-      "worst_median_ms": 12.278421
+      "worst_median_ms": 10.994464
     },
     "core/fsrs/schedule": {
       "budget_ms": 10.0,
-      "median_ms": 0.002113,
+      "median_ms": 0.0020080000000000002,
       "method": 1,
       "repeat": 20,
       "samples": 10,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.004701
+      "worst_median_ms": 0.002026
     },
     "format/export-apkg": {
       "budget_ms": 500.0,
-      "median_ms": 21.449586999999998,
+      "median_ms": 17.920080000000002,
       "method": 1,
       "repeat": 1,
       "samples": 5,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 2,
-      "worst_median_ms": 29.644631
+      "worst_median_ms": 18.166343
     },
     "format/import-apkg": {
       "budget_ms": 1000.0,
-      "median_ms": 19.288741,
+      "median_ms": 15.143898,
       "method": 1,
       "repeat": 1,
       "samples": 5,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 2,
-      "worst_median_ms": 28.343583
+      "worst_median_ms": 15.485966
     },
     "gui/frame/idle": {
       "budget_ms": 100.0,
@@ -113,91 +113,91 @@
     },
     "mcp/roundtrip/list-decks": {
       "budget_ms": 100.0,
-      "median_ms": 0.742513,
+      "median_ms": 0.719655,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 3,
-      "worst_median_ms": 1.425569
+      "worst_median_ms": 0.733664
     },
     "mcp/roundtrip/tools-list": {
       "budget_ms": 100.0,
-      "median_ms": 0.551182,
+      "median_ms": 0.511182,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.955205
+      "worst_median_ms": 0.550848
     },
     "mcp/startup": {
       "budget_ms": 1000.0,
-      "median_ms": 4.528034,
+      "median_ms": 3.401902,
       "method": 1,
       "repeat": 1,
       "samples": 5,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 1,
-      "worst_median_ms": 7.659356
+      "worst_median_ms": 3.480539
     },
     "process/cli/decks": {
       "budget_ms": 500.0,
-      "median_ms": 4.399896,
+      "median_ms": 3.13748,
       "method": 1,
       "repeat": 1,
       "samples": 7,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 2,
-      "worst_median_ms": 7.004507
+      "worst_median_ms": 3.294136
     },
     "process/cli/search": {
       "budget_ms": 500.0,
-      "median_ms": 4.339496,
+      "median_ms": 3.195074,
       "method": 1,
       "repeat": 1,
       "samples": 7,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 2,
-      "worst_median_ms": 7.061905
+      "worst_median_ms": 3.297934
     },
     "storage/collection/open": {
       "budget_ms": 50.0,
-      "median_ms": 0.25166499999999997,
+      "median_ms": 0.165959,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 2,
-      "worst_median_ms": 0.5472940000000001
+      "worst_median_ms": 0.170615
     },
     "storage/due/50": {
       "budget_ms": 50.0,
-      "median_ms": 0.307368,
+      "median_ms": 0.291218,
       "method": 1,
       "repeat": 2,
       "samples": 10,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.645056
+      "worst_median_ms": 0.29895900000000003
     },
     "storage/review/write": {
       "budget_ms": 100.0,
-      "median_ms": 0.14341700000000002,
+      "median_ms": 0.11928599999999999,
       "method": 1,
       "repeat": 20,
       "samples": 10,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.272264
+      "worst_median_ms": 0.120604
     },
     "storage/search/common": {
       "budget_ms": 50.0,
@@ -212,28 +212,28 @@
     },
     "storage/search/missing": {
       "budget_ms": 20.0,
-      "median_ms": 0.27914100000000003,
+      "median_ms": 0.267154,
       "method": 1,
       "repeat": 5,
       "samples": 10,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.427471
+      "worst_median_ms": 0.268187
     },
     "storage/stats": {
       "budget_ms": 20.0,
-      "median_ms": 0.04657,
+      "median_ms": 0.04009,
       "method": 1,
       "repeat": 5,
       "samples": 10,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+      "updated_at": "2026-12-03T23:41:14.419209+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.10806099999999999
+      "worst_median_ms": 0.04154
     }
   },
-  "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
+  "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
