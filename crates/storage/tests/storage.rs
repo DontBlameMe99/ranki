@@ -271,7 +271,7 @@ fn model_list_ignores_huge_or_malformed_decks_column() {
     }
     let store = Collection::open(&path).expect("open");
     let models = store.models().expect("models");
-    assert_eq!(models.len(), 1);
+    assert_eq!(models.len(), 6);
     assert_eq!(models[0].name, "Basic");
 }
 

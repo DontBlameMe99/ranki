@@ -143,9 +143,9 @@ fn the_edit_form_offers_every_type_and_keeps_the_note_type_selected()
         labels,
         [
             "Basic",
-            "Basic + reversed",
-            "Optional reversed",
-            "Type the answer",
+            "Basic (and reversed card)",
+            "Basic (optional reversed card)",
+            "Basic (type in the answer)",
             "Cloze",
         ],
         "the edit form offers every type it can switch the note to"
@@ -360,7 +360,7 @@ fn the_picker_offers_the_typing_type_and_creates_one() -> Result<(), String> {
     let tab = by_key(&f.rt, &key);
     assert_eq!(
         tab.label.as_deref(),
-        Some("Type the answer"),
+        Some("Basic (type in the answer)"),
         "the picker offers the typing type"
     );
 
@@ -663,11 +663,11 @@ fn add_card_shows_six_supported_note_type_cards_in_reference_order()
             .collect();
     let labels = [
         "Basic",
-        "Basic + reversed",
-        "Optional reversed",
-        "Type the answer",
+        "Basic (and reversed card)",
+        "Basic (optional reversed card)",
+        "Basic (type in the answer)",
         "Cloze",
-        "Image occlusion",
+        "Image Occlusion",
     ];
     assert_eq!(radios.len(), labels.len(), "one card per note type");
     for (card, label) in radios.iter().zip(labels) {
@@ -1395,11 +1395,12 @@ fn genanki_note_types_take_one_tab_under_their_own_name() -> Result<(), String>
             .collect();
     let labels = [
         "Basic",
-        "Basic (and reversed card) (genanki)",
-        "Optional reversed",
-        "Type the answer",
+        "Basic (and reversed card)",
+        "Basic (optional reversed card)",
+        "Basic (type in the answer)",
         "Cloze",
-        "Image occlusion",
+        "Image Occlusion",
+        "Basic (and reversed card) (genanki)",
         "Basic (and reversed card) imported",
     ];
     assert_eq!(radios.len(), labels.len(), "one tab per stored type");
@@ -1445,11 +1446,11 @@ fn an_imported_duplicate_keeps_the_name_anki_stored() -> Result<(), String> {
         labels,
         [
             "Basic",
-            "Basic + reversed",
-            "Optional reversed",
-            "Type the answer",
+            "Basic (and reversed card)",
+            "Basic (optional reversed card)",
+            "Basic (type in the answer)",
             "Cloze",
-            "Image occlusion",
+            "Image Occlusion",
             "Basic_",
         ],
         "the imported duplicate is offered under its own name"

@@ -1210,7 +1210,7 @@ impl Collection {
     /// # Errors
     ///
     /// Returns an error when the file already exists or SQLite cannot create
-    /// the schema and the default collection row.
+    /// the schema, the default collection row, or the stock note types.
     pub fn create(path: &Path) -> Result<Self, StoreError> {
         if path.exists() {
             return Err(StoreError::InvalidData(format!(
@@ -1262,7 +1262,13 @@ impl Collection {
             )
             .map_err(backend)?;
         transaction.commit().map_err(backend)?;
-        Self::open(path)
+        // A fresh Anki collection carries every stock type, so an imported
+        // type never takes a stock name.
+        let mut collection = Self::open(path)?;
+        for kind in StockModelKind::ALL {
+            let _ = collection.install_model(kind)?;
+        }
+        Ok(collection)
     }
 
     /// Opens an existing collection for reading and writing.

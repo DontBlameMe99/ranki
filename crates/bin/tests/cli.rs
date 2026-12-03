@@ -1510,9 +1510,22 @@ fn models_include_ordered_field_and_template_names_without_duplicates() {
     assert_eq!(columns[4], "Front");
     assert_eq!(columns[5], "Back");
     assert_eq!(columns[6], "Card 1");
-    assert!(!models.contains("stock\tBasic\t"), "{models}");
-    assert!(models.contains("stock\tCloze\t"), "{models}");
-    assert!(models.contains("stock\tImage Occlusion\t"), "{models}");
+    assert!(!models.contains("stock\t"), "{models}");
+    assert_eq!(models.lines().count(), 6, "{models}");
+    for name in [
+        "Basic (and reversed card)",
+        "Basic (optional reversed card)",
+        "Basic (type in the answer)",
+        "Cloze",
+        "Image Occlusion",
+    ] {
+        assert!(
+            models
+                .lines()
+                .any(|line| line.split('\t').nth(1) == Some(name)),
+            "{name} is installed in a new collection: {models}"
+        );
+    }
 }
 
 #[test]

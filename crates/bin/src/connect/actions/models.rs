@@ -40,7 +40,17 @@ mod tests {
     #[test]
     fn model_names_are_returned() {
         let (_dir, mut store) = fixture();
-        assert_eq!(call(&mut store, "modelNames", json!({})), json!(["Basic"]));
+        assert_eq!(
+            call(&mut store, "modelNames", json!({})),
+            json!([
+                "Basic",
+                "Basic (and reversed card)",
+                "Basic (optional reversed card)",
+                "Basic (type in the answer)",
+                "Cloze",
+                "Image Occlusion",
+            ])
+        );
     }
 
     #[test]
