@@ -114,6 +114,26 @@ fn a_filled_second_search_sends_two_filters() -> Result<(), String> {
 }
 
 #[test]
+fn creating_a_filtered_deck_shows_its_row_at_once() -> Result<(), String> {
+    let mut f = dialog()?;
+    f.rt.update(|state, _| {
+        state.filtered_deck.name = TextEdit::new("Filtered: new");
+    });
+    f.rt.frame(STEP);
+
+    click_key(&mut f.rt, "filtered-deck-create")?;
+    assert!(
+        f.rt.find("deck-row-Filtered: new").is_some(),
+        "the new filtered deck is missing from the deck list"
+    );
+    assert!(
+        f.rt.find("deck-row-Seeded").is_some(),
+        "the deck that was already listed lost its row"
+    );
+    Ok(())
+}
+
+#[test]
 fn opening_the_ordering_listbox_keeps_the_dialog_in_place() -> Result<(), String>
 {
     let mut f = dialog()?;
