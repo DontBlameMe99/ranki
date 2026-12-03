@@ -108,8 +108,8 @@ const RULES: &[(&str, Rule)] = &[
     ("textdegree", Rule::Text("\u{00B0}")),
     ("textpm", Rule::Text("\\pm")),
     ("textbar", Rule::Text("|")),
-    ("textbackslash", Rule::Text("\\backslash")),
-    ("textasciitilde", Rule::Text("\\sim")),
+    ("textbackslash", Rule::Text("\\text{\\textbackslash}")),
+    ("textasciitilde", Rule::Text("\\text{\\textasciitilde}")),
     ("mathellipsis", Rule::Text("\\ldots")),
     ("vcentcolon", Rule::Text(":")),
     ("smallint", Rule::Text("\\int")),
@@ -154,10 +154,7 @@ const RULES: &[(&str, Rule)] = &[
     ("rlap", Rule::Unwrap),
     ("clap", Rule::Unwrap),
     ("smash", Rule::DropLabel),
-    ("swap", Rule::DropGroups(1)),
     ("raisebox", Rule::DropGroups(1)),
-    ("sideset", Rule::DropGroups(2)),
-    ("prescript", Rule::DropGroups(2)),
     // Extended arrows keep the arrow and lose their label.
     ("xleftrightarrow", Rule::Arrow("\\leftrightarrow")),
     ("xLeftarrow", Rule::Arrow("\\Leftarrow")),
@@ -260,7 +257,7 @@ fn apply(rule: &Rule, latex: &str, cursor: usize) -> (String, usize) {
         Rule::DropGroups(count) => {
             let mut next = cursor;
             for _ in 0..*count {
-                next = skip_group(latex, next);
+                next = skip_measures(latex, skip_group(latex, next));
             }
             (String::new(), next)
         }
@@ -311,18 +308,16 @@ fn environment(latex: &str, cursor: usize, open: &str) -> (String, usize) {
 
 /// The next space command as `\hspace`, with `mu` folded into `em`.
 ///
-/// A negative measure cannot be drawn, so it becomes nothing.
+/// A measure the renderer cannot express is left as written, so it keeps
+/// whatever the renderer made of it before.
 fn spacing(latex: &str, cursor: usize) -> (String, usize) {
-    let start = skip_star(latex, cursor);
+    let start = skip_spaces(latex, skip_star(latex, cursor));
     let Some((measure, next)) = measure(latex, start) else {
         return (String::new(), start);
     };
     let Some((value, unit)) = split_measure(&measure) else {
         return (String::new(), next);
     };
-    if value <= 0.0 {
-        return (String::new(), next);
-    }
     let space = if unit == "mu" {
         format!("\\hspace{{{:.3}em}}", value / 18.0)
     } else {
@@ -378,14 +373,14 @@ fn argument(latex: &str, cursor: usize) -> (String, usize) {
     let Some(rest) = latex.get(start..) else {
         return (String::new(), cursor);
     };
-    if let Some(braced) = rest.strip_prefix('{') {
-        let Some(end) = braced.find('}') else {
+    if rest.starts_with('{') {
+        let end = skip_group(latex, start);
+        let close = end.saturating_sub(1);
+        if latex.get(close..end) != Some("}") {
             return (String::new(), cursor);
-        };
-        return (
-            braced.get(..end).unwrap_or_default().to_owned(),
-            start.saturating_add(end).saturating_add(2),
-        );
+        }
+        let inner = latex.get(start.saturating_add(1)..close);
+        return (inner.unwrap_or_default().to_owned(), end);
     }
     let length = token_length(rest);
     if length == 0 {
@@ -408,9 +403,23 @@ fn token_length(rest: &str) -> usize {
         .map(char::len_utf8)
         .sum();
     match after.chars().next() {
-        Some(_) if letters == 0 => 2,
+        Some(symbol) if letters == 0 => {
+            1_usize.saturating_add(symbol.len_utf8())
+        }
         Some(_) => letters.saturating_add(1),
         None => 1,
+    }
+}
+
+/// Index after any optional `[...]` measures that follow a dropped group.
+fn skip_measures(latex: &str, cursor: usize) -> usize {
+    let mut next = cursor;
+    loop {
+        let after = skip_bracket(latex, next);
+        if after == next {
+            return next;
+        }
+        next = after;
     }
 }
 
@@ -520,7 +529,7 @@ mod tests {
         (r"a\negthinspace b", "a b"),
         (r"a\hfill b", "a b"),
         (r"a\kern{18mu}b", r"a\hspace{1.000em}b"),
-        (r"a\mkern-3mu b", "a b"),
+        (r"a\mkern-3mu b", r"a\hspace{-0.167em} b"),
         (r"a\hspace*{2pt}b", r"a\hspace{2pt}b"),
         (r"a\mspace{18mu}b", r"a\hspace{1.000em}b"),
         (r"x\!y", "xy"),
@@ -545,7 +554,11 @@ mod tests {
         (r"a\textdegree b", "a\u{00B0} b"),
         (r"a\degree b", "a\u{00B0} b"),
         (r"a\dollar b", r"a\text{\$} b"),
-        (r"a\textbackslash b", r"a\backslash b"),
+        (r"a\textbackslash b", r"a\text{\textbackslash} b"),
+        (
+            r"\text{a\textbackslash b}",
+            r"\text{a\text{\textbackslash} b}",
+        ),
         (r"a\mathellipsis b", r"a\ldots b"),
         (r"a\smallint b", r"a\int b"),
         (r"\TeX", r"\text{TeX}"),
@@ -565,8 +578,13 @@ mod tests {
         (r"a\mathstrut b", "a b"),
         (r"a\smash[b]{x}b", "a{x}b"),
         (r"a\raisebox{1em}{x}b", "a{x}b"),
-        (r"a\swap{b}b", "ab"),
-        (r"a\sideset{_1^2}{_3^4}x", "ax"),
+        (r"a\raisebox{1em}[0pt][0pt]{x}b", "a{x}b"),
+        (r"a\pmod{m^{2}}", r"a\ (\operatorname{mod}\ m^{2})"),
+        (r"a\pod{\frac{p}{q}}", r"a\ (\frac{p}{q})"),
+        (r"a\kern 2pt b", r"a\hspace{2pt} b"),
+        (r"a\hskip 1em b", r"a\hspace{1em} b"),
+        (r"a\hspace{-1em}b", r"a\hspace{-1em}b"),
+        (r"a\hspace{0.5\textwidth}b", "ab"),
         (r"a\xRightarrow[b]{}c", r"a\Rightarrow c"),
         (r"a\xleftrightarrow{}c", r"a\leftrightarrow c"),
         (r"a\xmapsto{}c", r"a\mapsto c"),
@@ -614,7 +632,10 @@ mod tests {
         r"a\hskip{1em}b",
         r"a\kern{1em}b",
         r"a\kern 2pt b",
+        r"a\hspace{-1em}b",
+        r"a\hspace{0.5\textwidth}b",
         r"a\mkern{18mu}b",
+        r"a\mkern-3mu b",
         r"a\mspace{18mu}b",
         r"a\hfill b",
         r"x\!y",
@@ -672,6 +693,8 @@ mod tests {
         r"a\textbraceleft b",
         r"a\textbackslash b",
         r"a\textasciitilde b",
+        r"\text{a\textbackslash b}",
+        r"\text{a\textasciitilde b}",
         r"a\mathellipsis b",
         r"a\vcentcolon b",
         r"a\smallint b",
@@ -714,10 +737,18 @@ mod tests {
         r"a\clap{b}",
         r"a\smash{x}b",
         r"a\smash[b]{x}b",
-        r"a\swap{b}b",
         r"a\raisebox{1em}{x}b",
-        r"a\sideset{_1^2}{_3^4}x",
-        r"a\prescript{1}{2}{x}",
+        r"a\raisebox{1em}[0pt][0pt]{x}b",
+        r"a\pmod{m^{2}}",
+        r"a\pod{\frac{p}{q}}",
+        r"a\pmod m",
+        r"a\textasciitilde b",
+        r"\text{a\textbackslash b}",
+        r"\text{a\textasciitilde b}",
+        r"a\kern 2pt b",
+        r"a\hspace{-1em}b",
+        r"a\hspace{0.5\textwidth}b",
+        r"a\hskip 1em b",
         r"\mathop{\rm lcm}(a, b)",
         r"a\xleftrightarrow[b]{}c",
         r"a\xLeftarrow[b]{}c",
