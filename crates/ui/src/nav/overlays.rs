@@ -10,7 +10,7 @@ use crate::{
     },
     browse,
     components::{self, ButtonTone},
-    decks, icons, note_types, tags, theme,
+    decks, note_types, tags, theme,
 };
 
 /// Dialogs and sheets owned by the shell.
@@ -41,10 +41,6 @@ fn divider_tooltip(state: &AppState, layer: &mut Vec<El>) {
     );
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one tuple per confirmed action lists the whole dialog"
-)]
 fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
     let Some(confirmation) = &state.confirmation else {
         return;
