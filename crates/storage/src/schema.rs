@@ -2,6 +2,7 @@
 
 use ranki_model::DEFAULT_DECK_ID;
 use ranki_model::DEFAULT_MODEL_ID;
+use ranki_model::stock::ORIGINAL_STOCK_KIND_BASIC;
 use serde_json::Value;
 use serde_json::json;
 
@@ -205,7 +206,8 @@ pub fn default_col(
             {"name": "Back", "ord": 1, "sticky": false, "rtl": false, "font": "Arial", "size": 20}
         ],
         "css": ".card {\n font-family: arial;\n font-size: 20px;\n text-align: center;\n color: black;\n background-color: white;\n}\n",
-        "req": [[0, "any", [0]]]
+        "req": [[0, "any", [0]]],
+        "originalStockKind": ORIGINAL_STOCK_KIND_BASIC
     });
 
     let deck = json!({
