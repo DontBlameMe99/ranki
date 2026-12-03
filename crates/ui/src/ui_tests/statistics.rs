@@ -1,7 +1,9 @@
 //! Statistics screen: totals, heatmap, forecast and the responsive
 //! layout.
 
-use super::{Fixture, Rt, click_key, no_save, press, runtime_at, seed};
+use super::{
+    Fixture, Rt, click_key, no_save, press, runtime_at, seed, start_review,
+};
 use crate::app::{UiAction, View, dispatch};
 use crate::statistics::{Range, Slice, StateAnswers, Tally};
 use rune::{Key, Mods};
@@ -20,6 +22,16 @@ fn opening_statistics_fills_the_collection_totals() -> Result<(), String> {
             .collect();
     assert!(texts.iter().any(|value| value == "Total"));
     assert!(texts.iter().any(|value| value == "3"));
+    Ok(())
+}
+
+#[test]
+fn statistics_opens_from_review_too() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    start_review(&mut f);
+    assert_eq!(f.rt.state.view, View::Review);
+    press(&mut f.rt, Key::Text("t".into()), Mods::default());
+    assert_eq!(f.rt.state.view, View::Statistics, "t opens statistics");
     Ok(())
 }
 
