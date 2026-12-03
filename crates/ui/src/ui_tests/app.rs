@@ -106,7 +106,8 @@ fn a_short_window_keeps_the_bottom_rows_inside_the_rail() -> Result<(), String>
     let state = f.rt.state;
     f.rt = runtime_at(state, (1280.0, 480.0));
     f.rt.frame(STEP);
-    let bottom = by_key(&f.rt, "nav-rail").rect[3];
+    let rail = by_key(&f.rt, "nav-rail");
+    let bottom = rail.rect[1] + rail.rect[3];
     for key in ["nav-Shortcuts", "nav-Settings"] {
         let row = by_key(&f.rt, key);
         assert!(
