@@ -10,7 +10,7 @@ use crate::{
     },
     browse,
     components::{self, ButtonTone},
-    decks, theme,
+    decks, icons, note_types, tags, theme,
 };
 
 /// Dialogs and sheets owned by the shell.
@@ -18,6 +18,7 @@ pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     divider_tooltip(state, layer);
     confirmation_dialog(state, layer);
     help_dialog(state, cx, layer);
+    super::tabs::more_sheet(state, layer);
 }
 fn divider_tooltip(state: &AppState, layer: &mut Vec<El>) {
     let Some([x, y]) = state.nav.divider_tip else {
@@ -40,6 +41,10 @@ fn divider_tooltip(state: &AppState, layer: &mut Vec<El>) {
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one tuple per confirmed action lists the whole dialog"
+)]
 fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
     let Some(confirmation) = &state.confirmation else {
         return;
@@ -61,6 +66,18 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
             String::from("Remove deck?"),
             format!("{name} and every card in it will be deleted."),
             String::from("Remove deck"),
+            ButtonTone::Danger,
+        ),
+        Confirmation::RemoveNoteType { name, .. } => (
+            String::from("Remove note type?"),
+            format!("{name} and every note and card of it will be deleted."),
+            String::from("Remove note type"),
+            ButtonTone::Danger,
+        ),
+        Confirmation::RemoveTag { name, notes } => (
+            String::from("Remove tag?"),
+            removed_detail(name, *notes),
+            String::from("Remove tag"),
             ButtonTone::Danger,
         ),
         Confirmation::Reload => (
@@ -156,7 +173,7 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
 
 /// Rows with a computed key leave theirs empty: `help_rows` fills the grade
 /// row and the suspend and bury rows from `[study]`.
-const HELP_ROWS: [(&str, &str); 19] = [
+const HELP_ROWS: [(&str, &str); 20] = [
     ("Space", "Reveal / Good"),
     ("", "Grade card"),
     ("", "Suspend card"),
@@ -172,6 +189,7 @@ const HELP_ROWS: [(&str, &str); 19] = [
     ("A / D", "Add card / Decks"),
     ("E", "Edit card"),
     ("T", "Statistics"),
+    ("G", "Tags"),
     ("Ctrl/Cmd Enter", "Save note"),
     ("Tab", "Next control"),
     ("Shift Tab", "Previous control"),
@@ -249,6 +267,15 @@ fn help_row(
         )
 }
 
+/// What a tag removal does, spelled out for the confirmation.
+fn removed_detail(name: &str, notes: usize) -> String {
+    match notes {
+        0 => format!("{name} carries no notes and will be deleted."),
+        1 => format!("{name} will be removed from 1 note."),
+        notes => format!("{name} will be removed from {notes} notes."),
+    }
+}
+
 /// Runs the action a confirmation dialog accepted.
 pub fn confirm(state: &mut AppState, tx: &mut Tx) {
     let Some(confirmation) = state.confirmation.take() else {
@@ -260,6 +287,12 @@ pub fn confirm(state: &mut AppState, tx: &mut Tx) {
         }
         Confirmation::RemoveCards { ids, .. } => {
             browse::remove_cards(state, &ids, tx);
+        }
+        Confirmation::RemoveNoteType { id, .. } => {
+            note_types::remove_note_type(state, id, tx);
+        }
+        Confirmation::RemoveTag { name, .. } => {
+            tags::remove_tag(state, &name, tx);
         }
         Confirmation::Reload => state.reload_collection(),
     }

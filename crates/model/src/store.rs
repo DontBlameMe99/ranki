@@ -82,6 +82,13 @@ pub struct BrowseCard {
     pub sort_field: String,
 }
 
+/// One tag and how many notes carry it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TagUsage {
+    pub name: String,
+    pub notes: usize,
+}
+
 /// Cards, notes, and review logs a removal deleted, as [`Store::remove_cards`]
 /// returns them and [`Store::restore_removed`] puts them back.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -255,6 +262,56 @@ pub trait Store {
             "tags are not supported by this store".to_owned(),
         ))
     }
+    /// Lists every tag with the number of notes carrying it.
+    ///
+    /// Implementations without tag storage return
+    /// [`StoreError::Unsupported`].
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection cannot be read.
+    fn tag_counts(&self) -> Result<Vec<TagUsage>, StoreError> {
+        Err(StoreError::Unsupported(
+            "tag counts are not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Renames a tag on every note that carries it, merging into a tag that
+    /// already exists. Returns how many notes changed.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if either name is empty or the write fails.
+    fn rename_tag(
+        &mut self,
+        _from: &str,
+        _to: &str,
+    ) -> Result<usize, StoreError> {
+        Err(StoreError::Unsupported(
+            "tag renames are not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Removes a tag from every note that carries it. Returns how many notes
+    /// changed.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the write fails.
+    fn remove_tag(&mut self, _tag: &str) -> Result<usize, StoreError> {
+        Err(StoreError::Unsupported(
+            "tag removal is not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Registers a tag so completions offer it before any note carries it,
+    /// and returns the name as stored.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the name is empty or the write fails.
+    fn register_tag(&mut self, _tag: &str) -> Result<String, StoreError> {
+        Err(StoreError::Unsupported(
+            "tag registration is not supported by this store".to_owned(),
+        ))
+    }
+
     /// Installs a stock note type and returns the stored model.
     ///
     /// Returns the collection's existing model when it already has that stock
@@ -275,12 +332,64 @@ pub trait Store {
         )))
     }
 
+    /// Creates a note type and returns it with its stored id and name.
+    ///
+    /// `model.id` is ignored. The name is made unique within the collection,
+    /// so a duplicate comes back with a `+` appended.
+    ///
+    /// Implementations without note type writes return
+    /// [`StoreError::Unsupported`].
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] when the definition is invalid, for an empty
+    /// name, no field, no card template, or a write failure.
+    fn create_model(
+        &mut self,
+        _model: &NoteModel,
+    ) -> Result<NoteModel, StoreError> {
+        Err(StoreError::Unsupported(
+            "note type creation is not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Replaces a note type's name, fields, card templates, CSS, and sort
+    /// field.
+    ///
+    /// Field data follows the note type: with the same field count, field `i`
+    /// keeps the text of field `i`, so a rename keeps its notes. A field that
+    /// grows or shrinks the count is matched by name, and an unmatched field
+    /// is empty on every note. Cards follow template ordinals: removing a
+    /// template removes its cards, and adding one fills in the cards the new
+    /// template makes.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] when the note type is missing, the definition is
+    /// invalid, or the write fails.
+    fn update_model(&mut self, _model: &NoteModel) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(
+            "note type updates are not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Deletes a note type with every note and card of it.
+    ///
+    /// The last note type of a collection is kept, so a collection always has
+    /// one to add cards with.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] when the note type is missing or the write
+    /// fails.
+    fn remove_model(&mut self, _id: Id) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(
+            "note type deletion is not supported by this store".to_owned(),
+        ))
+    }
+
     /// Finds card ids matching an Anki-style search query.
     ///
     /// # Errors
     /// Returns [`StoreError`] if the query is invalid or the search fails.
     fn find_cards(&self, query: &str) -> Result<Vec<Id>, StoreError>;
-
     /// Finds cards matching a search query with the deck and sort field the
     /// browser groups and orders its table by.
     ///

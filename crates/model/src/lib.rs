@@ -78,6 +78,7 @@ pub use store::DuplicateScope;
 pub use store::RemovedCards;
 pub use store::Store;
 pub use store::StoreError;
+pub use store::TagUsage;
 pub use timing::Timing;
 
 /// Anki identifiers are 64-bit integers.

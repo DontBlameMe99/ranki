@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use ranki_model::{BrowseCard, Card, CardQueue, Id, Note, NoteModel};
 
-use crate::{app::State as AppState, card_view, note_types, theme};
+use crate::{app::State as AppState, card_view, theme};
 
 /// One search match, before its card and note are read.
 #[derive(Clone, Debug)]
@@ -286,7 +286,7 @@ pub(super) fn browser_row(
         question,
         tags,
         due: due_label(card),
-        model: note_types::label(model),
+        model: model.name.clone(),
         ordinal: card.ordinal,
         occlusion: model.is_image_occlusion(),
         leech,
@@ -469,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn browser_row_names_an_imported_duplicate_by_its_stock_type() {
+    fn browser_row_names_an_imported_duplicate_as_stored() {
         let model = NoteModel {
             id: 10,
             name: "Basic_".into(),
@@ -484,7 +484,7 @@ mod tests {
             &models,
         )
         .expect("row");
-        assert_eq!(row.model, "Basic", "Anki's underscore rename is hidden");
+        assert_eq!(row.model, "Basic_", "the stored name is shown");
     }
 
     #[test]

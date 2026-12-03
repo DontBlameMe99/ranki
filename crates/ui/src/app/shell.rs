@@ -34,6 +34,8 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         View::AddCard => state.add.view(state),
         View::Settings => state.settings.view(state, cx),
         View::Statistics => state.statistics.view(state, cx),
+        View::NoteTypes => state.note_types.view(state, cx),
+        View::Tags => state.tags.view(state, cx),
     };
     let screen_shell =
         if theme::is_mobile_width(state.width) && state.view != View::Review {
@@ -135,6 +137,8 @@ fn wheel_scrolls_page(shell: El, view: View) -> El {
         View::AddCard => "add-scroll",
         View::Settings => "settings-scroll",
         View::Statistics => "statistics-scroll",
+        View::NoteTypes => "note-types-scroll",
+        View::Tags => "tags-scroll",
     };
     shell.on_wheel_any(|_, _| false).wheel_scrolls(scroller)
 }
@@ -150,6 +154,8 @@ fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
     state.decks_ui.overlays(state, cx, &mut layer, &kit);
     state.browse.overlays(state, cx, &mut layer, &kit);
     state.add.overlays(state, cx, &mut layer, &kit);
+    state.note_types.overlays(state, &mut layer, &kit);
+    state.tags.overlays(state, &mut layer, &kit);
     state.sync.overlays(state, cx, &mut layer);
     nav::overlays(state, cx, &mut layer);
     filtered_deck::dialog(state, cx, &mut layer);

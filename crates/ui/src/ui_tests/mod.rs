@@ -7,11 +7,13 @@ mod browse;
 mod decks;
 mod exam;
 mod filtered_deck;
+mod note_types;
 mod popups;
 mod review;
 mod settings;
 mod sound;
 mod statistics;
+mod tags;
 
 use add_card::color_near;
 use statistics::{

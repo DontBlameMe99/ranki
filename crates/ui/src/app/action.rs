@@ -46,6 +46,8 @@ pub enum UiAction {
     OpenAdd,
     EditCard,
     OpenSettings,
+    OpenNoteTypes,
+    OpenTags,
     SetTheme(crate::ThemeChoice),
     SetReduceMotion(Option<bool>),
     SetMathSyntax(ranki_model::MathSyntax),
@@ -68,6 +70,8 @@ pub enum UiAction {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirmation {
     RemoveDeck { id: Id, name: String },
+    RemoveNoteType { id: Id, name: String },
+    RemoveTag { name: String, notes: usize },
     RemoveCards { ids: Vec<Id>, front: String },
     Reload,
 }

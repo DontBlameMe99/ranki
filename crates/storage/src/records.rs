@@ -905,6 +905,7 @@ fn overlay_model(entry: &mut Json, model: &NoteModel) {
     if let Some(object) = entry.as_object_mut() {
         let fields = object.entry("flds").or_insert(json!([]));
         if let Some(fields) = fields.as_array_mut() {
+            fields.truncate(model.fields.len());
             for (ord, name) in model.fields.iter().enumerate() {
                 let tag = model.field_tags.get(ord).copied().flatten();
                 if fields.len() <= ord {
@@ -922,6 +923,7 @@ fn overlay_model(entry: &mut Json, model: &NoteModel) {
     if let Some(object) = entry.as_object_mut() {
         let templates = object.entry("tmpls").or_insert(json!([]));
         if let Some(templates) = templates.as_array_mut() {
+            templates.truncate(model.templates.len());
             for (position, template) in model.templates.iter().enumerate() {
                 let value = json!({
                     "name": template.name,

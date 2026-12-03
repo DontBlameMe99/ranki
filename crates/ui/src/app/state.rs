@@ -18,8 +18,8 @@ use super::{
 };
 use crate::{
     Options, SettingsSaver, add_card, browse, card_view, components,
-    deck_options, decks, exam, filtered_deck, nav, persist, review, settings,
-    sound, statistics, study_ahead, sync, theme,
+    deck_options, decks, exam, filtered_deck, nav, note_types, persist, review,
+    settings, sound, statistics, study_ahead, sync, tags, theme,
 };
 
 /// Which full-view screen is visible.
@@ -32,6 +32,8 @@ pub enum View {
     AddCard,
     Settings,
     Statistics,
+    NoteTypes,
+    Tags,
 }
 
 impl From<UiView> for View {
@@ -43,6 +45,8 @@ impl From<UiView> for View {
             UiView::AddCard => Self::AddCard,
             UiView::Settings => Self::Settings,
             UiView::Statistics => Self::Statistics,
+            UiView::NoteTypes => Self::NoteTypes,
+            UiView::Tags => Self::Tags,
         }
     }
 }
@@ -56,6 +60,8 @@ impl From<View> for UiView {
             View::AddCard => Self::AddCard,
             View::Settings => Self::Settings,
             View::Statistics => Self::Statistics,
+            View::NoteTypes => Self::NoteTypes,
+            View::Tags => Self::Tags,
         }
     }
 }
@@ -131,6 +137,8 @@ pub struct State {
     pub add: add_card::State,
     pub statistics: statistics::State,
     pub settings: settings::State,
+    pub note_types: note_types::State,
+    pub tags: tags::State,
     pub sync: sync::State,
     pub nav: nav::State,
     /// Decoded images for cards, previews, and media.
@@ -259,6 +267,8 @@ impl State {
             add: add_card::State::new(),
             statistics: statistics::State::default(),
             settings: settings::State::default(),
+            note_types: note_types::State::default(),
+            tags: tags::State::default(),
             sync: sync::State::new(),
             nav: nav::State::default(),
             images: None,
@@ -347,6 +357,14 @@ impl State {
                 tx.focus("add-field-0", true);
             }
             View::Settings => settings::refresh(self),
+            View::NoteTypes => {
+                note_types::refresh(self);
+                tx.focus("note-type-name", true);
+            }
+            View::Tags => {
+                tags::refresh(self);
+                tx.focus("tags-search", true);
+            }
         }
     }
 

@@ -1,0 +1,113 @@
+//! Tag management: usage counts, renames, removal and registration.
+#![expect(clippy::expect_used, reason = "test fixtures panic when setup fails")]
+
+use ranki_model::NewNote;
+use ranki_model::Store;
+use ranki_storage::Collection;
+use tempfile::TempDir;
+
+fn fixture() -> (TempDir, Collection) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("tags.anki2");
+    let mut store = Collection::create(&path).expect("create");
+    store
+        .ensure_model(ranki_model::StockModelKind::Basic)
+        .expect("model");
+    for (front, tags) in [
+        ("one", vec!["spanish", "verbs"]),
+        ("two", vec!["spanish"]),
+        ("three", vec!["food"]),
+    ] {
+        store
+            .add_note(&NewNote {
+                model_id: 1,
+                deck_id: 1,
+                fields: vec![front.to_owned(), String::new()],
+                tags: tags.into_iter().map(str::to_owned).collect(),
+            })
+            .expect("note");
+    }
+    (dir, store)
+}
+
+fn counts(store: &Collection) -> Vec<(String, usize)> {
+    store
+        .tag_counts()
+        .expect("counts")
+        .into_iter()
+        .map(|usage| (usage.name, usage.notes))
+        .collect()
+}
+
+#[test]
+fn tag_counts_show_how_many_notes_carry_each_tag() {
+    let (_dir, store) = fixture();
+    assert_eq!(
+        counts(&store),
+        [
+            (String::from("food"), 1),
+            (String::from("spanish"), 2),
+            (String::from("verbs"), 1),
+        ]
+    );
+}
+
+#[test]
+fn registering_a_tag_makes_it_available_before_a_note_uses_it() {
+    let (_dir, mut store) = fixture();
+    let stored = store.register_tag("  travel  ").expect("register");
+    assert_eq!(stored, "travel");
+    assert_eq!(
+        counts(&store)
+            .into_iter()
+            .find(|(name, _)| name == "travel"),
+        Some((String::from("travel"), 0))
+    );
+    assert!(store.register_tag("   ").is_err());
+}
+
+#[test]
+fn renaming_a_tag_moves_every_note_and_merges_into_an_existing_name() {
+    let (_dir, mut store) = fixture();
+    let changed = store.rename_tag("verbs", "grammar").expect("rename");
+    assert_eq!(changed, 1);
+    assert_eq!(
+        counts(&store),
+        [
+            (String::from("food"), 1),
+            (String::from("grammar"), 1),
+            (String::from("spanish"), 2),
+        ]
+    );
+
+    let merged = store.rename_tag("grammar", "spanish").expect("merge");
+    assert_eq!(merged, 1);
+    assert_eq!(
+        counts(&store),
+        [(String::from("food"), 1), (String::from("spanish"), 2),],
+        "the merged tag leaves one entry on each note"
+    );
+}
+
+#[test]
+fn removing_a_tag_clears_it_from_every_note() {
+    let (_dir, mut store) = fixture();
+    let changed = store.remove_tag("spanish").expect("remove");
+    assert_eq!(changed, 2);
+    assert_eq!(
+        counts(&store),
+        [(String::from("food"), 1), (String::from("verbs"), 1),]
+    );
+}
+
+#[test]
+fn a_renamed_tag_stays_on_its_notes() {
+    let (_dir, mut store) = fixture();
+    store.rename_tag("spanish", "espanol").expect("rename");
+    let found = store.find_cards("tag:espanol").expect("search");
+    assert_eq!(found.len(), 2);
+    assert_eq!(
+        store.find_cards("tag:spanish").expect("search"),
+        [] as [i64; 0]
+    );
+}

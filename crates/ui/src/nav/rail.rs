@@ -146,6 +146,10 @@ fn rail_icon(
 }
 
 /// Width of the rail in points, remembered between runs.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the drag flag and the More sheet are independent"
+)]
 pub struct State {
     pub width: Option<f32>,
     pub dragging: bool,
@@ -153,6 +157,8 @@ pub struct State {
     /// Pointer position while it rests on the resize divider, for a tooltip
     /// anchored under the cursor instead of the divider's full height.
     pub divider_tip: Option<[f32; 2]>,
+    /// Whether the phone's More sheet is up.
+    pub more_open: bool,
     /// One countdown handle per visible toast, keyed by its sequence number.
     pub(super) progress: ProgressCache,
     icon_offset: Live<[f32; 2]>,
@@ -168,6 +174,7 @@ impl Default for State {
             dragging: false,
             expanded_width: None,
             divider_tip: None,
+            more_open: false,
             progress: RefCell::new(HashMap::new()),
             icon_offset: Live::new([0.0; 2]),
             mark_offset: Live::new([0.0; 2]),
@@ -347,7 +354,7 @@ struct RailItem {
     action: UiAction,
 }
 
-const NAV_ITEMS: [RailItem; 3] = [
+const NAV_ITEMS: [RailItem; 5] = [
     RailItem {
         label: "Decks",
         glyph: &icons::GRID,
@@ -368,6 +375,20 @@ const NAV_ITEMS: [RailItem; 3] = [
         key: "T",
         view: View::Statistics,
         action: UiAction::OpenStatistics,
+    },
+    RailItem {
+        label: "Note types",
+        glyph: &icons::DECK_LAYERS,
+        key: "N",
+        view: View::NoteTypes,
+        action: UiAction::OpenNoteTypes,
+    },
+    RailItem {
+        label: "Tags",
+        glyph: &icons::TAG_THIN,
+        key: "G",
+        view: View::Tags,
+        action: UiAction::OpenTags,
     },
 ];
 /// The Ranki wordmark, drawn from the bundled SVG.

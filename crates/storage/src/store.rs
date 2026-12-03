@@ -442,6 +442,41 @@ impl Store for Collection {
         self.install_model(kind)
     }
 
+    fn tag_counts(&self) -> Result<Vec<ranki_model::TagUsage>, StoreError> {
+        tags::counts(&self.conn)
+    }
+
+    fn rename_tag(
+        &mut self,
+        from: &str,
+        to: &str,
+    ) -> Result<usize, StoreError> {
+        tags::rename(&self.conn, from, to)
+    }
+
+    fn remove_tag(&mut self, tag: &str) -> Result<usize, StoreError> {
+        tags::remove(&self.conn, tag)
+    }
+
+    fn register_tag(&mut self, tag: &str) -> Result<String, StoreError> {
+        tags::register(&self.conn, tag)
+    }
+
+    fn create_model(
+        &mut self,
+        model: &NoteModel,
+    ) -> Result<NoteModel, StoreError> {
+        self.add_model(model)
+    }
+
+    fn update_model(&mut self, model: &NoteModel) -> Result<(), StoreError> {
+        self.save_model(model)
+    }
+
+    fn remove_model(&mut self, id: Id) -> Result<(), StoreError> {
+        self.drop_model(id)
+    }
+
     fn find_cards(&self, query: &str) -> Result<Vec<Id>, StoreError> {
         let search = self.search_query_timed(query)?;
         let source = self.card_source(&search)?;

@@ -697,3 +697,383 @@ fn stock_install_reuses_a_canonical_name_with_stale_stock_metadata() {
     assert_eq!(model.id, 42);
     assert_eq!(store.models().expect("models").len(), 1);
 }
+
+fn custom_model(name: &str) -> ranki_model::NoteModel {
+    let mut model = StockModelKind::Basic.definition();
+    name.clone_into(&mut model.name);
+    model.original_stock_kind = None;
+    model
+}
+
+fn note_fields(store: &Collection, note_id: i64) -> Vec<String> {
+    store.note(note_id).expect("note").expect("exists").fields
+}
+
+#[test]
+fn a_created_note_type_takes_a_fresh_id_and_a_unique_name() {
+    let (_dir, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let created = store.create_model(&custom_model("Vocab")).expect("create");
+    assert_ne!(created.id, 0);
+    assert_eq!(created.name, "Vocab");
+    assert!(created.original_stock_kind.is_none());
+    assert!(
+        store
+            .models()
+            .expect("models")
+            .iter()
+            .any(|model| model.id == created.id)
+    );
+
+    let second = store
+        .create_model(&custom_model("VOCAB"))
+        .expect("duplicate");
+    assert_eq!(second.name, "VOCAB+");
+    assert_ne!(second.id, created.id);
+}
+
+#[test]
+fn a_note_type_definition_is_validated() {
+    let (_dir, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+
+    let mut nameless = custom_model("Vocab");
+    nameless.name = String::from("  ");
+    assert!(store.create_model(&nameless).is_err(), "empty name");
+
+    let mut fieldless = custom_model("Vocab");
+    fieldless.fields.clear();
+    assert!(store.create_model(&fieldless).is_err(), "no field");
+
+    let mut cardless = custom_model("Vocab");
+    cardless.templates.clear();
+    cardless.template_ordinals.clear();
+    assert!(store.create_model(&cardless).is_err(), "no card template");
+
+    let mut cloze = StockModelKind::Cloze.definition();
+    cloze.name = String::from("Clozey");
+    cloze.templates.push(cloze.templates[0].clone());
+    cloze.template_ordinals.push(1);
+    assert!(
+        store.create_model(&cloze).is_err(),
+        "a cloze type has one card"
+    );
+
+    let mut duplicate = custom_model("Duplicates");
+    duplicate.fields = vec!["Front".into(), "front".into()];
+    let created = store.create_model(&duplicate).expect("duplicate names");
+    assert_eq!(created.fields, ["Front", "front+"]);
+}
+
+#[test]
+fn a_new_field_starts_empty_on_every_note() {
+    let (_dir, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let model = store.create_model(&custom_model("Vocab")).expect("create");
+    let cards = store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: 1,
+            fields: vec!["hola".into(), "hello".into()],
+            tags: Vec::new(),
+        })
+        .expect("add");
+    let note_id = store.card(cards[0]).expect("card").expect("exists").note_id;
+
+    let mut edited = model.clone();
+    edited.fields.push(String::from("Extra"));
+    edited.templates[0].answer_format = String::from("{{FrontSide}}{{Extra}}");
+    store.update_model(&edited).expect("update");
+
+    assert_eq!(note_fields(&store, note_id), ["hola", "hello", ""]);
+    let stored = store
+        .models()
+        .expect("models")
+        .into_iter()
+        .find(|entry| entry.id == model.id)
+        .expect("stored");
+    assert_eq!(stored.fields, ["Front", "Back", "Extra"]);
+    assert_eq!(stored.templates[0].answer_format, "{{FrontSide}}{{Extra}}");
+}
+
+#[test]
+fn renaming_a_field_keeps_the_note_text_and_follows_it_into_the_templates() {
+    let (_dir, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let model = store.create_model(&custom_model("Vocab")).expect("create");
+    let cards = store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: 1,
+            fields: vec!["hola".into(), "hello".into()],
+            tags: Vec::new(),
+        })
+        .expect("add");
+    let note_id = store.card(cards[0]).expect("card").expect("exists").note_id;
+    let sort_before = store
+        .note(note_id)
+        .expect("note")
+        .expect("exists")
+        .sort_field;
+
+    let mut edited = model.clone();
+    edited.fields[1] = String::from("Answer");
+    store.update_model(&edited).expect("rename");
+
+    assert_eq!(note_fields(&store, note_id), ["hola", "hello"]);
+    assert_eq!(
+        store
+            .note(note_id)
+            .expect("note")
+            .expect("exists")
+            .sort_field,
+        sort_before
+    );
+    let stored = store
+        .models()
+        .expect("models")
+        .into_iter()
+        .find(|entry| entry.id == model.id)
+        .expect("stored");
+    assert_eq!(stored.fields, ["Front", "Answer"]);
+    assert!(
+        stored.templates[0].answer_format.contains("{{Answer}}"),
+        "the template follows the field: {}",
+        stored.templates[0].answer_format
+    );
+}
+
+#[test]
+fn removing_a_field_drops_its_text_and_its_template_reference() {
+    let (_dir, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let model = store.create_model(&custom_model("Vocab")).expect("create");
+    let cards = store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: 1,
+            fields: vec!["hola".into(), "hello".into()],
+            tags: Vec::new(),
+        })
+        .expect("add");
+    let note_id = store.card(cards[0]).expect("card").expect("exists").note_id;
+    let model_id = model.id;
+
+    let mut edited = model;
+    edited.fields.remove(1);
+    store.update_model(&edited).expect("remove field");
+
+    assert_eq!(note_fields(&store, note_id), ["hola"]);
+    let stored = store
+        .models()
+        .expect("models")
+        .into_iter()
+        .find(|entry| entry.id == model_id)
+        .expect("stored");
+    assert_eq!(stored.fields, ["Front"]);
+    assert!(
+        !stored.templates[0].answer_format.contains("{{Back}}"),
+        "the removed reference is gone: {}",
+        stored.templates[0].answer_format
+    );
+    assert_eq!(store.find_cards("").expect("cards").len(), 1);
+}
+
+#[test]
+fn a_new_card_template_fills_in_cards_for_existing_notes() {
+    let (_dir, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let model = store.create_model(&custom_model("Vocab")).expect("create");
+    let cards = store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: 1,
+            fields: vec!["hola".into(), "hello".into()],
+            tags: Vec::new(),
+        })
+        .expect("add");
+    assert_eq!(cards.len(), 1);
+
+    let mut edited = model;
+    edited.templates.push(ranki_model::CardTemplate {
+        name: String::from("Card 2"),
+        question_format: String::from("{{Back}}"),
+        answer_format: String::from("{{Front}}"),
+        ord: 1,
+    });
+    edited.template_ordinals.push(1);
+    store.update_model(&edited).expect("add card");
+
+    let after = store
+        .browse_cards("")
+        .expect("cards")
+        .into_iter()
+        .map(|card| card.card_id)
+        .collect::<Vec<_>>();
+    assert_eq!(ordinals(&store, &after), [0, 1]);
+}
+
+#[test]
+fn removing_a_card_template_deletes_its_cards() {
+    let (_dir, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let model = store
+        .ensure_model(StockModelKind::BasicAndReversed)
+        .expect("model");
+    let cards = store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: 1,
+            fields: vec!["front".into(), "back".into()],
+            tags: Vec::new(),
+        })
+        .expect("add");
+    assert_eq!(cards.len(), 2);
+
+    let mut edited = model;
+    edited.templates.truncate(1);
+    edited.template_ordinals.truncate(1);
+    store.update_model(&edited).expect("remove card template");
+
+    let left = store.find_cards("").expect("cards");
+    assert_eq!(left.len(), 1, "the reverse card is gone");
+    assert_eq!(ordinals(&store, &left), [0]);
+}
+
+#[test]
+fn deleting_a_note_type_deletes_its_notes_and_cards() {
+    let (_dir, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let model = store.create_model(&custom_model("Vocab")).expect("create");
+    store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: 1,
+            fields: vec!["hola".into(), "hello".into()],
+            tags: Vec::new(),
+        })
+        .expect("add");
+    assert_eq!(store.find_cards("").expect("cards").len(), 1);
+
+    store.remove_model(model.id).expect("delete");
+
+    assert!(
+        !store
+            .models()
+            .expect("models")
+            .iter()
+            .any(|entry| entry.id == model.id)
+    );
+    assert_eq!(store.find_cards("").expect("cards"), [] as [i64; 0]);
+    store.close().expect("close");
+    let conn = Connection::open(&path).expect("reopen");
+    register_collations(&conn).expect("collations");
+    let graves: i64 = conn
+        .query_row("SELECT COUNT(*) FROM graves", [], |row| row.get(0))
+        .expect("graves");
+    assert_eq!(graves, 2, "one card and one note grave");
+}
+
+#[test]
+fn the_last_note_type_is_kept() {
+    let (_dir, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let models = store.models().expect("models");
+    let only = models.first().expect("a seeded note type").id;
+    assert!(store.remove_model(only).is_err());
+    assert_eq!(store.models().expect("models").len(), 1);
+}
+
+#[test]
+fn a_schema18_collection_keeps_note_type_edits_in_its_tables() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("table-edits.anki2");
+    drop(schema18(&path));
+
+    let mut store = Collection::open(&path).expect("open");
+    store
+        .ensure_model(StockModelKind::Basic)
+        .expect("stock model");
+    let model = store.create_model(&custom_model("Vocab")).expect("create");
+    let cards = store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: 1,
+            fields: vec!["hola".into(), "hello".into()],
+            tags: Vec::new(),
+        })
+        .expect("add");
+    let note_id = store.card(cards[0]).expect("card").expect("exists").note_id;
+
+    let mut edited = model.clone();
+    edited.name = String::from("Vocabulary");
+    edited.fields.push(String::from("Extra"));
+    store.update_model(&edited).expect("update");
+
+    assert_eq!(note_fields(&store, note_id), ["hola", "hello", ""]);
+    let stored = store
+        .models()
+        .expect("models")
+        .into_iter()
+        .find(|entry| entry.id == model.id)
+        .expect("stored");
+    assert_eq!(stored.name, "Vocabulary");
+    assert_eq!(stored.fields, ["Front", "Back", "Extra"]);
+    store.close().expect("close");
+    let conn = Connection::open(&path).expect("reopen");
+    register_collations(&conn).expect("collations");
+    let field_rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM fields WHERE ntid = ?1",
+            [model.id],
+            |row| row.get(0),
+        )
+        .expect("fields");
+    assert_eq!(field_rows, 3);
+    drop(conn);
+
+    let mut store = Collection::open(&path).expect("reopen store");
+    store.remove_model(model.id).expect("delete");
+    store.close().expect("close");
+    let conn = Connection::open(&path).expect("reopen again");
+    register_collations(&conn).expect("collations");
+    let remaining: i64 = conn
+        .query_row("SELECT COUNT(*) FROM notetypes", [], |row| row.get(0))
+        .expect("notetypes");
+    assert_eq!(remaining, 1, "the stock note type stays");
+}
+
+#[test]
+fn removing_the_first_card_template_keeps_the_other_cards() {
+    let (_dir, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let model = store
+        .ensure_model(StockModelKind::BasicAndReversed)
+        .expect("model");
+    let cards = store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: 1,
+            fields: vec!["front".into(), "back".into()],
+            tags: Vec::new(),
+        })
+        .expect("add");
+    assert_eq!(ordinals(&store, &cards), [0, 1]);
+
+    // Drop the forward card and keep the reverse one, which is ordinal 1.
+    let mut edited = model;
+    let _ = edited.templates.remove(0);
+    edited.template_ordinals = vec![1];
+    store.update_model(&edited).expect("remove first template");
+
+    let left = store.find_cards("").expect("cards");
+    assert_eq!(ordinals(&store, &left), [1], "the reverse card stays");
+    let stored = store
+        .models()
+        .expect("models")
+        .into_iter()
+        .find(|entry| entry.name == StockModelKind::BasicAndReversed.name())
+        .expect("stored");
+    assert_eq!(stored.template_ordinals, [1], "the surviving ordinal");
+    assert_eq!(store.browse_cards("").expect("rows").len(), 1);
+}
