@@ -18,6 +18,18 @@ use ranki_model::MathSyntax;
 
 pub use compat::for_renderer;
 
+/// New Computer Modern Math, the face Typst draws math with: the Computer
+/// Modern design LaTeX uses, extended to the whole symbol catalog.
+///
+/// The card view typesets every math span with these bytes, and the tests here
+/// lay the converted LaTeX out with the same face, so a command the shipped
+/// font cannot draw fails here instead of reaching a card.
+///
+/// GUST Font License 1.0, an instance of the LaTeX Project Public License. The
+/// license ships next to the font as `fonts/NewComputerModern-LICENSE.txt`.
+pub static NEW_COMPUTER_MODERN_MATH_OTF: &[u8] =
+    include_bytes!("../fonts/NewCMMath-Regular.otf");
+
 /// A field that could not be converted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldError {
@@ -201,7 +213,10 @@ pub(crate) fn cloze_signature(text: &str) -> Vec<u32> {
 mod tests {
     use ranki_model::MathSyntax;
 
-    use super::{FieldError, LoadedField, to_editor, to_storage};
+    use super::{
+        FieldError, LoadedField, NEW_COMPUTER_MODERN_MATH_OTF, to_editor,
+        to_storage,
+    };
 
     fn storage(field: &str) -> Result<String, String> {
         to_storage(MathSyntax::Typst, &[field.to_owned()], &[])
@@ -297,6 +312,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_shipped_font_draws_the_whole_symbol_catalog() {
+        let font =
+            latex_rust::MathFont::from_bytes(NEW_COMPUTER_MODERN_MATH_OTF)
+                .expect("math font");
+        // A container row names the character the command is known by, not one
+        // the layout draws: `\sqrt` is laid out as a radical.
+        let drawn = |entry: &latex_rust::SymbolEntry| {
+            entry.kind == latex_rust::SymbolKind::Container
+                || entry.glyph.chars().all(|symbol| font.glyph(symbol).is_ok())
+        };
+        for entry in latex_rust::symbols() {
+            assert!(
+                drawn(entry),
+                "{} has no glyph in the shipped font",
+                entry.command_name()
+            );
+        }
+    }
+
     fn check_render(input: &str) {
         let converted = storage(input).expect("converted");
         assert!(!anki_spans(&converted).is_empty(), "{input}: no math");
@@ -306,7 +341,9 @@ mod tests {
     }
 
     fn render_all(input: &str, converted: &str) {
-        let font = latex_rust::MathFont::stix_two_math().expect("math font");
+        let font =
+            latex_rust::MathFont::from_bytes(NEW_COMPUTER_MODERN_MATH_OTF)
+                .expect("math font");
         let em = latex_rust::Dim::parse("12.0");
         for (body, style) in anki_spans(converted) {
             let ast = latex_rust::parse(body)

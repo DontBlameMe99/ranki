@@ -10,6 +10,7 @@ use latex_rust::{
     Color, Dim, MathFont, MathStyle, PngBackground, PngOptions,
     layout_with_em_size_pt, parse, render_png,
 };
+use ranki_math::NEW_COMPUTER_MODERN_MATH_OTF;
 use rune::{Color as RuneColor, El, ImageCache, TextStyle, text};
 
 use super::content::MathKind;
@@ -87,7 +88,8 @@ thread_local! {
 
 fn font() -> Option<&'static MathFont> {
     static FONT: OnceLock<Option<MathFont>> = OnceLock::new();
-    FONT.get_or_init(|| MathFont::stix_two_math().ok()).as_ref()
+    FONT.get_or_init(|| MathFont::from_bytes(NEW_COMPUTER_MODERN_MATH_OTF).ok())
+        .as_ref()
 }
 
 fn dim_value(dim: &Dim) -> f32 {
