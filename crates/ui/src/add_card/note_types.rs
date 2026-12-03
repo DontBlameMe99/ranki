@@ -44,9 +44,10 @@ pub(super) fn note_tabs(
         })
         .collect();
     for (index, model) in models.iter().enumerate() {
-        if !(editing && model.is_image_occlusion())
-            && !tabs.iter().any(|(_, chosen)| *chosen == index)
-        {
+        if editing && model.is_image_occlusion() {
+            continue;
+        }
+        if !tabs.iter().any(|(_, chosen)| *chosen == index) {
             tabs.push((model.name.clone(), index));
         }
     }

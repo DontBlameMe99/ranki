@@ -293,7 +293,8 @@ fn deleting_a_tag_asks_first_and_then_removes_it() -> Result<(), String> {
     assert!(
         matches!(
             f.rt.state.confirmation,
-            Some(Confirmation::RemoveTag { ref name, notes }) if name == "exam" && notes == 1
+            Some(Confirmation::RemoveTag { ref name, notes, children })
+                if name == "exam" && notes == 1 && children == 0
         ),
         "{:?}",
         f.rt.state.confirmation
@@ -318,6 +319,49 @@ fn deleting_a_tag_asks_first_and_then_removes_it() -> Result<(), String> {
         note_tags(&f, 0)?.is_empty(),
         "the note lost the tag: {:?}",
         note_tags(&f, 0)?
+    );
+    Ok(())
+}
+
+#[test]
+fn deleting_a_parent_tag_takes_the_tags_under_it() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    tag_card(&mut f, 0, &["language", "language::verbs", "exam"])?;
+    tag_card(&mut f, 1, &["language::nouns"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    click_key(&mut f.rt, "tags-delete-language")?;
+    f.rt.frame(STEP);
+    assert!(
+        matches!(
+            f.rt.state.confirmation,
+            Some(Confirmation::RemoveTag { ref name, children, .. })
+                if name == "language" && children == 2
+        ),
+        "{:?}",
+        f.rt.state.confirmation
+    );
+    assert!(
+        element_with_text(
+            &f.rt,
+            "language and the tags under it will be removed from your notes."
+        )
+        .is_some(),
+        "the dialog says the children go too"
+    );
+    click_key(&mut f.rt, "confirm-primary")?;
+    f.rt.frame(STEP);
+
+    let left: Vec<String> =
+        stored_tags(&f).into_iter().map(|tag| tag.name).collect();
+    assert_eq!(left, [String::from("exam")], "{left:?}");
+    assert!(note_tags(&f, 0)?.contains(&String::from("exam")));
+    assert!(
+        !note_tags(&f, 1)?
+            .iter()
+            .any(|tag| tag.starts_with("language")),
+        "the second note lost its nested tag"
     );
     Ok(())
 }

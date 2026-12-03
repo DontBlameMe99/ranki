@@ -275,8 +275,8 @@ pub trait Store {
         ))
     }
 
-    /// Renames a tag on every note that carries it, merging into a tag that
-    /// already exists. Returns how many notes changed.
+    /// Renames a tag and the tags under it on every note that carries them,
+    /// merging into a tag that already exists. Returns how many notes changed.
     ///
     /// # Errors
     /// Returns [`StoreError`] if either name is empty or the write fails.
@@ -290,8 +290,8 @@ pub trait Store {
         ))
     }
 
-    /// Removes a tag from every note that carries it. Returns how many notes
-    /// changed.
+    /// Removes a tag and the tags under it from every note that carries them.
+    /// Returns how many notes changed.
     ///
     /// # Errors
     /// Returns [`StoreError`] if the write fails.

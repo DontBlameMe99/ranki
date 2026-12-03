@@ -74,9 +74,13 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
             String::from("Remove note type"),
             ButtonTone::Danger,
         ),
-        Confirmation::RemoveTag { name, notes } => (
+        Confirmation::RemoveTag {
+            name,
+            notes,
+            children,
+        } => (
             String::from("Remove tag?"),
-            removed_detail(name, *notes),
+            removed_detail(name, *notes, *children),
             String::from("Remove tag"),
             ButtonTone::Danger,
         ),
@@ -268,7 +272,15 @@ fn help_row(
 }
 
 /// What a tag removal does, spelled out for the confirmation.
-fn removed_detail(name: &str, notes: usize) -> String {
+///
+/// Removing a tag takes the tags under it with it, so the note count only
+/// speaks for the tag alone.
+fn removed_detail(name: &str, notes: usize, children: usize) -> String {
+    if children > 0 {
+        return format!(
+            "{name} and the tags under it will be removed from your notes."
+        );
+    }
     match notes {
         0 => format!("{name} carries no notes and will be deleted."),
         1 => format!("{name} will be removed from 1 note."),

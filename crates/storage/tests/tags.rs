@@ -111,3 +111,60 @@ fn a_renamed_tag_stays_on_its_notes() {
         [] as [i64; 0]
     );
 }
+
+/// Writes one note carrying `tags`.
+fn note_with(store: &mut Collection, front: &str, tags: &[&str]) {
+    store
+        .add_note(&NewNote {
+            model_id: 1,
+            deck_id: 1,
+            fields: vec![front.to_owned(), String::new()],
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        })
+        .expect("note");
+}
+
+#[test]
+fn renaming_a_parent_tag_renames_the_tags_under_it() {
+    let (_dir, mut store) = fixture();
+    note_with(&mut store, "nested", &["a", "a::x", "a::x::y", "ab"]);
+
+    let changed = store.rename_tag("a", "b").expect("rename");
+
+    assert_eq!(changed, 1, "only the nested note changes");
+    assert_eq!(
+        counts(&store),
+        [
+            (String::from("ab"), 1),
+            (String::from("b"), 1),
+            (String::from("b::x"), 1),
+            (String::from("b::x::y"), 1),
+            (String::from("food"), 1),
+            (String::from("spanish"), 2),
+            (String::from("verbs"), 1),
+        ],
+        "the children follow and a name that only starts the same stays"
+    );
+    let nested = store.find_cards("tag:b::x::y").expect("search");
+    assert_eq!(nested.len(), 1, "the deep child is searchable");
+}
+
+#[test]
+fn removing_a_parent_tag_removes_the_tags_under_it() {
+    let (_dir, mut store) = fixture();
+    note_with(&mut store, "nested", &["a", "a::x", "a::x::y", "ab"]);
+
+    let changed = store.remove_tag("a").expect("remove");
+
+    assert_eq!(changed, 1, "only the nested note changes");
+    assert_eq!(
+        counts(&store),
+        [
+            (String::from("ab"), 1),
+            (String::from("food"), 1),
+            (String::from("spanish"), 2),
+            (String::from("verbs"), 1),
+        ],
+        "the subtree leaves the registry too"
+    );
+}

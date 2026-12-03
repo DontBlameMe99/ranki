@@ -69,9 +69,22 @@ pub enum UiAction {
 /// Pending destructive action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirmation {
-    RemoveDeck { id: Id, name: String },
-    RemoveNoteType { id: Id, name: String },
-    RemoveTag { name: String, notes: usize },
-    RemoveCards { ids: Vec<Id>, front: String },
+    RemoveDeck {
+        id: Id,
+        name: String,
+    },
+    RemoveNoteType {
+        id: Id,
+        name: String,
+    },
+    RemoveTag {
+        name: String,
+        notes: usize,
+        children: usize,
+    },
+    RemoveCards {
+        ids: Vec<Id>,
+        front: String,
+    },
     Reload,
 }

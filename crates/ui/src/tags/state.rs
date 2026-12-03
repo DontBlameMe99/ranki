@@ -84,3 +84,14 @@ pub fn matches(query: &str, tag: &str) -> bool {
     let needle = query.to_lowercase();
     needle.is_empty() || tag.to_lowercase().contains(&needle)
 }
+
+/// Whether `tag` sits under `root`, the root itself excluded.
+///
+/// `a::b` is a child of `a`, and `ab` is not.
+#[must_use]
+pub fn is_child_of(tag: &str, root: &str) -> bool {
+    tag.get(..root.len())
+        .filter(|head| head.eq_ignore_ascii_case(root))
+        .and_then(|_| tag.get(root.len()..))
+        .is_some_and(|rest| rest.starts_with("::"))
+}

@@ -17,7 +17,7 @@ use crate::{
 };
 
 use super::actions::{close_dialog, open_add, open_rename, submit};
-use super::state::State;
+use super::state::{State, is_child_of};
 
 /// Width of the search field in the wide header.
 const SEARCH_WIDTH: f32 = 280.0;
@@ -272,9 +272,16 @@ impl State {
                 &icons::TRASH,
                 "Remove tag",
                 move |state: &mut AppState, _tx: &mut Tx| {
+                    let children = state
+                        .tags
+                        .tags
+                        .iter()
+                        .filter(|tag| is_child_of(&tag.name, &remove))
+                        .count();
                     state.confirmation = Some(Confirmation::RemoveTag {
                         name: remove.clone(),
                         notes,
+                        children,
                     });
                 },
             ))
