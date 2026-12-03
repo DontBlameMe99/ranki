@@ -11,7 +11,7 @@ use crate::theme::{
 
 /// The Rune component theme for one appearance.
 #[must_use]
-pub fn kit(colors: Palette, _theme: Theme) -> kit::Kit {
+pub fn kit(colors: Palette, theme: Theme) -> kit::Kit {
     let mut kit = kit::Kit::from_palette(kit::PaletteSeed {
         bg: colors.base,
         fg: colors.text,
@@ -40,6 +40,15 @@ pub fn kit(colors: Palette, _theme: Theme) -> kit::Kit {
     kit.c.text_accent = colors.mauve;
     kit.c.icon_accent = colors.mauve;
     kit.c.scrim = alpha(colors.crust, 0.7);
+    // A switch knob keeps the light end of the appearance in both flavors: the
+    // sheen tops it with white, so a dark knob reads as a dent rather than a
+    // raised pill.
+    kit.c.knob = if theme == Theme::Dark {
+        colors.text
+    } else {
+        colors.base
+    };
+    kit.c.knob_on = kit.c.knob;
     // Every dialog in the app shares one shape, title and scrim.
     kit.metrics.dialog = Some(kit::DialogMetrics {
         radius: 24.0,
@@ -169,8 +178,20 @@ pub fn pressable(shades: Shades, element: El) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::{ButtonTone, tone_shades};
+    use super::{ButtonTone, kit, tone_shades};
     use crate::theme::{Style, Theme, palette};
+
+    /// A knob that takes the appearance's text color turns dark in the light
+    /// theme and the switch reads as pressed in, not raised.
+    #[test]
+    fn a_switch_knob_stays_light_in_both_appearances() {
+        for theme in [Theme::Dark, Theme::Light] {
+            let kit = kit(palette(theme), theme);
+            assert_eq!(kit.c.knob_on, kit.c.knob, "{theme:?}");
+            let luminance = kit.c.knob.luminance();
+            assert!(luminance > 0.5, "{theme:?} knob is {luminance} light");
+        }
+    }
 
     #[test]
     fn accent_ink_flag_matches_button_shades() {
