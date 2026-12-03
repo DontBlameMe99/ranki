@@ -438,8 +438,8 @@ fn edit_card_opens_the_studied_card_in_the_form() -> Result<(), String> {
     );
     assert_eq!(
         f.rt.state.previous_view,
-        View::Browse,
-        "leaving the form lands on Browse"
+        View::Review,
+        "leaving the form lands back on the session"
     );
     assert_eq!(sessions.ends(), 1, "the study session closes for the form");
 
@@ -447,7 +447,22 @@ fn edit_card_opens_the_studied_card_in_the_form() -> Result<(), String> {
     text(&mut f.rt, " edited");
     f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
     f.rt.frame(STEP);
-    assert_eq!(f.rt.state.view, View::Browse);
+    assert_eq!(f.rt.state.view, View::Review);
+    assert!(
+        f.rt.state.review.session_open,
+        "saving reopens the study session"
+    );
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|current| current.id),
+        Some(card.id),
+        "the edited card stays on the stage"
+    );
+    assert!(
+        f.rt.elements().iter().any(
+            |element| element.text.as_deref() == Some("Question 0? edited")
+        ),
+        "the stage draws the saved note"
+    );
     let saved =
         f.rt.state
             .store
@@ -469,7 +484,7 @@ fn edit_card_opens_the_studied_card_in_the_form() -> Result<(), String> {
 }
 
 #[test]
-fn the_e_key_edits_the_studied_card_and_escape_returns_to_browse()
+fn the_e_key_edits_the_studied_card_and_escape_returns_to_the_session()
 -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     start_review(&mut f);
@@ -484,7 +499,73 @@ fn the_e_key_edits_the_studied_card_and_escape_returns_to_browse()
     );
 
     press(&mut f.rt, Key::Escape, Mods::default());
-    assert_eq!(f.rt.state.view, View::Browse);
+    assert_eq!(f.rt.state.view, View::Review);
+    Ok(())
+}
+
+#[test]
+fn saving_an_edit_started_before_a_new_session_lands_in_that_session()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    start_review(&mut f);
+
+    press(&mut f.rt, Key::Text("e".into()), Mods::default());
+    assert_eq!(f.rt.state.view, View::AddCard);
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenDecks, tx));
+    start_review(&mut f);
+    let studied = f.rt.state.review.current.as_ref().map(|card| card.id);
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.view, View::AddCard, "the edit is still open");
+
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, " edited");
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.view, View::Review);
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        studied,
+        "the running session keeps the card it was on"
+    );
+    Ok(())
+}
+
+#[test]
+fn saving_an_edit_after_the_session_ended_lands_on_the_summary()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    start_review(&mut f);
+
+    press(&mut f.rt, Key::Text("e".into()), Mods::default());
+    assert_eq!(f.rt.state.view, View::AddCard);
+
+    // Review the card to the summary while the edit stays open.
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenDecks, tx));
+    start_review(&mut f);
+    for _ in 0..3 {
+        if f.rt.state.review.current.is_none() {
+            break;
+        }
+        press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+        press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    }
+    assert!(f.rt.state.review.current.is_none(), "the session is done");
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, " edited");
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.view, View::Review);
+    assert!(
+        f.rt.elements().iter().any(|element| {
+            !element.exiting && element.key.as_deref() == Some("review-summary")
+        }),
+        "a finished session shows its summary instead of a card"
+    );
     Ok(())
 }
 

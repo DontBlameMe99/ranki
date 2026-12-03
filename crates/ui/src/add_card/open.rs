@@ -134,11 +134,19 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
     state.add.deck_id = Some(card.deck_id);
     state.add.tag_chips.clone_from(&note.tags);
     state.add.tags.replace_text(String::new());
-    state.previous_view = View::Browse;
+    // The form returns to the screen the edit came from: the study session
+    // when the card is edited while studying, otherwise Browse.
+    let origin = if state.view == View::Review {
+        View::Review
+    } else {
+        View::Browse
+    };
+    state.add.edit_return = Some(origin);
+    state.previous_view = origin;
     state.sound.stop();
     state.view = View::AddCard;
     state.options.ui_state.view = View::AddCard.into();
-    state.options.ui_state.previous_view = View::Browse.into();
+    state.options.ui_state.previous_view = origin.into();
     state.persist_ui();
     reset_fields(state);
     state.add.loaded_syntax = Some(state.options.math_syntax);
@@ -161,6 +169,7 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
 /// Clears the form and its edit target.
 pub(super) fn discard(state: &mut AppState) {
     state.add.edit = None;
+    state.add.edit_return = None;
     state.add.deck_picker = false;
     state.add.color_picker = None;
     state.add.tag_chips.clear();

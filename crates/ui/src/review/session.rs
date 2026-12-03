@@ -9,10 +9,10 @@ use crate::app::{State as AppState, ToastKind, View};
 
 use super::{
     Phase, State,
-    cards::clear_stage,
+    cards::{apply_loaded, clear_stage, render_state},
     progress::now_secs,
     queue::{ensure_current, seed_session},
-    store::{begin_store_session, end_store_session},
+    store::{begin_store_session, end_store_session, reopen_store_session},
 };
 
 /// Starts a session for one deck, or every deck when `deck` is `None`.
@@ -92,6 +92,38 @@ pub fn next_deck(state: &mut AppState, tx: &mut Tx) {
     });
     if let Some(id) = next {
         start(state, Some(id), tx);
+    }
+}
+
+/// Returns to the study screen after an edit that started there.
+///
+/// The form closes the store session, so a live stage reopens it. A stage that
+/// draws cards of the edited note `note` is rendered again, and the screen
+/// shows whatever the session has left: the next card, the summary, or the
+/// caught-up panel.
+pub fn resume(state: &mut AppState, note: Id, tx: &mut Tx) {
+    if state.review.current.is_some() {
+        let _ = reopen_store_session(state);
+    }
+    if state
+        .review
+        .note
+        .as_ref()
+        .is_some_and(|staged| staged.id == note)
+    {
+        reload_stage(state);
+    }
+    state.goto(View::Review, tx);
+}
+
+/// Reads the staged card again, so the stage draws the note an edit saved.
+fn reload_stage(state: &mut AppState) {
+    let Some(staged) = state.review.current.clone() else {
+        return;
+    };
+    let card = state.store.card(staged.id).ok().flatten().unwrap_or(staged);
+    if let Some(loaded) = render_state(state, &card) {
+        apply_loaded(state, &card, loaded);
     }
 }
 
