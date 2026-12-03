@@ -165,16 +165,32 @@ pub(super) fn caught_up_view(
     card_width: f32,
 ) -> El {
     let hints = !theme::is_mobile_width(state.width);
+    let offered = state.review.study_ahead.is_some();
+    // The panel paints `surface0`, so a neutral button has no fill of its own
+    // and only a `surface1` rim, under 1.5:1, marks it. One button keeps the
+    // accent fill, which clears 3:1 at rest against this surface.
+    let (offer_tone, exit_tone) = if offered {
+        (
+            components::ButtonTone::Primary,
+            components::ButtonTone::Neutral,
+        )
+    } else {
+        (
+            components::ButtonTone::Neutral,
+            components::ButtonTone::Primary,
+        )
+    };
     let mut buttons = col().items_center().gap(theme::SPACE_RELATED);
-    if state.review.study_ahead.is_some() {
+    if offered {
         buttons = buttons.child(
             components::dialog_button(
                 style,
-                components::ButtonTone::Neutral,
+                offer_tone,
                 "caught-up-study-ahead",
                 "Study ahead",
                 None,
             )
+            .mt(theme::SPACE_GROUP)
             .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
                 dispatch(state, UiAction::StudyAhead, tx);
             }),
@@ -182,7 +198,7 @@ pub(super) fn caught_up_view(
     }
     buttons = buttons.child(summary_button(
         style,
-        components::ButtonTone::Primary,
+        exit_tone,
         "Back to decks",
         hints.then_some("Esc"),
         UiAction::EndSession,

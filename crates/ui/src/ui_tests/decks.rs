@@ -795,6 +795,73 @@ fn a_deck_with_nothing_due_offers_study_ahead() -> Result<(), String> {
     Ok(())
 }
 
+/// The panel behind the buttons paints `surface0`, so the one button carrying
+/// the accent needs a fill that marks it as a control, and the offer hangs
+/// clear of the title above it.
+#[test]
+fn the_caught_up_panel_paints_one_fill_that_clears_3_to_1() -> Result<(), String>
+{
+    for appearance in [ThemeChoice::Dark, ThemeChoice::Light] {
+        let mut f = seed(3, no_save())?;
+        f.rt.update(|state, _| state.options.theme = appearance);
+        schedule_ahead(&mut f, &[1, 1, 4])?;
+        decks::refresh(&mut f.rt.state);
+        f.rt.frame(STEP);
+
+        click_key(&mut f.rt, "deck-row-Seeded")?;
+
+        let offer = by_key(&f.rt, "caught-up-study-ahead");
+        assert_panel_fill(&f.rt, &offer, appearance);
+        let title = text_element(&f.rt, "All caught up");
+        let above = offer.rect[1] - (title.rect[1] + title.rect[3]);
+        assert_near(
+            above,
+            theme::SPACE_BLOCK + theme::SPACE_GROUP,
+            "room above the offer",
+        );
+
+        // Study with nothing due has no deck to gather into, so the panel
+        // offers nothing and the exit keeps the accent.
+        let mut f = seed(2, no_save())?;
+        f.rt.update(|state, _| state.options.theme = appearance);
+        schedule_ahead(&mut f, &[3, 5])?;
+        f.rt.update(|state, tx| review::start(state, None, tx));
+        f.rt.frame(STEP);
+        assert_panel_fill(
+            &f.rt,
+            &by_key(&f.rt, "summary-Back to decks"),
+            appearance,
+        );
+    }
+    Ok(())
+}
+
+/// A button on the caught-up panel clears 3:1 against what is painted behind it.
+fn assert_panel_fill(rt: &Rt, button: &ElementInfo, appearance: ThemeChoice) {
+    let ratio = theme::contrast(button.fill, backdrop(rt, button));
+    assert!(
+        ratio >= 3.0,
+        "{appearance:?} {:?} fill is {ratio:.2}:1 against the panel",
+        button.key
+    );
+}
+
+/// The fill painted directly behind an element.
+fn backdrop(rt: &Rt, element: &ElementInfo) -> Color {
+    let elements = rt.elements();
+    let mut path = element.path.clone();
+    while let Some(index) = path.rfind('/') {
+        path.truncate(index);
+        if let Some(painted) = elements
+            .iter()
+            .find(|other| other.path == path && other.fill.a > 0.5)
+        {
+            return painted.fill;
+        }
+    }
+    panic!("no painted backdrop behind {:?}", element.key);
+}
+
 #[test]
 fn studying_every_deck_offers_no_study_ahead() -> Result<(), String> {
     let mut f = seed(2, no_save())?;
