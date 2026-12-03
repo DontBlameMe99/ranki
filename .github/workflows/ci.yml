@@ -164,7 +164,7 @@ jobs:
   android:
     name: Android
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -202,6 +202,19 @@ jobs:
 
       - name: Packaging checks
         run: bash android/scripts/test-build-apk.sh
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # The checks above stub out Gradle, so a failure that only a release build
+      # hits (lint's resource cycle check, for one) would otherwise wait for the
+      # release workflow to surface it. This assembles resources, Kotlin and dex.
+      # The native libraries stay out of it: cargo-ndk packs those for real in
+      # the release workflow.
+      - name: Release APK
+        run: android/gradlew -p android --no-daemon assembleRelease
 
       - name: Export the development shell
         if: steps.nix-store.outputs.cache-hit != 'true'
