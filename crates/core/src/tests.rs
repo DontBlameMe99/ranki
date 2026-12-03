@@ -12,6 +12,8 @@ use crate::shared::FuzzInput;
 use crate::shared::INITIAL_CARD_FACTOR;
 use crate::shared::as_f32;
 use crate::shared::fuzz_interval;
+use crate::shared::fuzz_seed;
+use crate::shared::fuzzed_learning_delay;
 
 const NOW: i64 = 1_700_000_000;
 
@@ -1408,6 +1410,25 @@ fn a_preview_answer_logs_no_ease_factor() {
         .unwrap();
     assert_eq!(again.revlog.factor, 0);
     assert_eq!(again.card.factor, 2_300);
+}
+
+#[test]
+fn a_preview_answer_fuzzes_the_delay_into_the_due_stamp() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9))
+        .with_preview(Some(filtered_deck(false)));
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let card = Card {
+        queue: CardQueue::Review,
+        original_due: 5,
+        original_deck_id: 4,
+        ..new_card()
+    };
+    let again = scheduler
+        .schedule_timed(&card, Rating::Again, &timing, None, 0)
+        .unwrap();
+    let delay = fuzzed_learning_delay(fuzz_seed(card.id, card.reps), 60);
+    assert!(delay > 60, "card {} must fuzz its 60 second delay", card.id);
+    assert_eq!(again.card.due, NOW.saturating_add(i64::from(delay)));
 }
 
 #[test]

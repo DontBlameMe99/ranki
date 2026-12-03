@@ -30,6 +30,7 @@ use crate::shared::as_u32;
 use crate::shared::finish;
 use crate::shared::fuzz_interval;
 use crate::shared::fuzz_seed;
+use crate::shared::fuzzed_learning_delay;
 use crate::shared::is_schedulable;
 use crate::shared::learning_placement;
 use crate::shared::minimum_review_fuzz_interval;
@@ -198,7 +199,11 @@ impl FsrsScheduler {
             }
         } else {
             answered.queue = CardQueue::Preview;
-            answered.due = timing.now.saturating_add(i64::from(delay));
+            // Anki fuzzes the deck's delay like any other learning step
+            // before it stamps the due time.
+            let fuzzed =
+                fuzzed_learning_delay(fuzz_seed(card.id, card.reps), delay);
+            answered.due = timing.now.saturating_add(i64::from(fuzzed));
         }
         // Anki reads the logged interval from the card's current state, and a
         // preview deck reports the deck's Again delay as that state.
