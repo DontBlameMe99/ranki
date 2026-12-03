@@ -1935,6 +1935,75 @@ fn browse_keeps_narrow_row_text_readable() -> Result<(), String> {
     assert_nested_browse_text_width((320.0, 640.0), 288.0)
 }
 
+/// A deck three levels down sits one step in from its parent, and a deeper
+/// step is the smaller one, so a chain of decks stays inside the name column.
+#[test]
+fn every_level_of_a_nested_deck_moves_in() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let deep =
+        f.rt.state
+            .store
+            .create_deck("Deep::Two::Three")
+            .map_err(|error| error.to_string())?;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id,
+            deck_id: deep.id,
+            fields: vec![
+                String::from("Deep question?"),
+                String::from("Answer"),
+            ],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, tx| {
+        state.reload_collection();
+        state.goto(View::Browse, tx);
+    });
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+
+    // The chevron of a group row is where the level's indent lands, and where
+    // its rule sits.
+    let chevron_x = |path: &str| -> Result<f32, String> {
+        let collapse = format!("Collapse deck {path}");
+        let expand = format!("Expand deck {path}");
+        let chevron = f.rt.elements().into_iter().find(|element| {
+            let label = element.label.as_deref();
+            element.role == "button"
+                && (label == Some(collapse.as_str())
+                    || label == Some(expand.as_str()))
+        });
+        chevron
+            .map(|element| element.rect[0])
+            .ok_or_else(|| format!("no chevron for {path}"))
+    };
+    let first_level = chevron_x("Deep::Two")? - chevron_x("Deep")?;
+    let second_level = chevron_x("Deep::Two::Three")? - chevron_x("Deep::Two")?;
+    assert_near(
+        first_level,
+        44.0,
+        "a subdeck starts one chevron column past its parent",
+    );
+    assert_near(
+        second_level,
+        16.0,
+        "each level past the first takes the smaller step",
+    );
+    assert!(
+        second_level < first_level,
+        "a deeper level steps {second_level}, the first {first_level}"
+    );
+    Ok(())
+}
+
 #[test]
 fn browse_row_cache_evicts_old_rows_across_many_windows() -> Result<(), String>
 {

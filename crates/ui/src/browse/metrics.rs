@@ -38,15 +38,17 @@ pub(super) const MOBILE_DUE_COLUMN: f32 = 56.0;
 pub(super) const MOBILE_ACTION_WIDTH: f32 = 44.0;
 
 pub(super) const NAME_GAP: f32 = 12.0;
+/// Offset each level of nesting past the first adds, so a deep deck chain
+/// stays narrow instead of walking into the name column.
+pub(super) const SUB_STEP: f32 = 16.0;
 pub(super) const SUB_INDENT: f32 = 44.0;
 pub(super) const CARD_INDENT: f32 = 96.0;
 pub(super) const MOBILE_SUB_INDENT: f32 = 12.0;
 pub(super) const MOBILE_CARD_INDENT: f32 = 32.0;
-pub(super) const MARKER_X: f32 = 34.0;
-pub(super) const CARD_MARKER_X: f32 = 78.0;
-pub(super) const MOBILE_MARKER_X: f32 = 22.0;
-pub(super) const MOBILE_CARD_MARKER_X: f32 = 38.0;
+/// Width of the rule that marks one level of nesting, and where the top
+/// level's rule sits on a narrow screen.
 pub(super) const MARKER_WIDTH: f32 = 2.0;
+pub(super) const MOBILE_MARKER_X: f32 = 22.0;
 
 pub(super) const BUTTON_SIZE: f32 = 44.0;
 pub(super) const TILE_SIZE: f32 = 40.0;

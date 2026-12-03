@@ -34,6 +34,8 @@ const CHEVRON_COLUMN: f32 = 44.0;
 const DECK_TILE: f32 = 36.0;
 /// Offset each level of nesting adds.
 const INDENT_STEP: f32 = 16.0;
+/// Width of the rule that marks one level of nesting.
+const GUIDE_WIDTH: f32 = 2.0;
 /// Room a deck name keeps, so a deep chain never squeezes it off the row.
 /// A phone has less width to give, and takes the smaller figure.
 const NAME_MIN_WIDTH: f32 = 96.0;
@@ -258,17 +260,20 @@ fn deck_row(
     if let Some(id) = row_id {
         line = line.data(RowHit(id));
     }
-    if depth > 0 {
-        // One rule down the first level marks the block of subdecks.
+    // A rule per level from this row's own up, so the level a deck hangs
+    // from keeps its column marked. Levels past the room share an offset, so
+    // equal positions draw one rule.
+    let mut drawn = None;
+    for level in 1..=depth {
+        let x = columns.guide(level);
+        if drawn == Some(x) {
+            continue;
+        }
+        drawn = Some(x);
         line = line.child(
-            el().pin(
-                Some(columns.indent(1) + CHEVRON_COLUMN * 0.5),
-                Some(0.0),
-                None,
-                Some(0.0),
-            )
-            .w(2.0)
-            .fill(colors.surface0),
+            el().pin(Some(x), Some(0.0), None, Some(0.0))
+                .w(GUIDE_WIDTH)
+                .fill(colors.surface0),
         );
     }
     let chip = exam::chip_label(state, &deck_row.path);
@@ -595,6 +600,13 @@ impl Columns {
         };
         (row - CHEVRON_COLUMN - DECK_TILE - 2.0 * theme::SPACE_RELATED - name)
             .max(0.0)
+    }
+
+    /// X of the rule that marks where one level of nesting starts: the left
+    /// of that level's chevron slot. A pin is placed from the row's padding
+    /// box, so this is 16 points left of the chevron's own middle.
+    fn guide(&self, level: usize) -> f32 {
+        self.indent(level) + CHEVRON_COLUMN * 0.5
     }
 
     /// Where a row's chevron column starts, so each level of nesting sits one
@@ -974,6 +986,18 @@ mod tests {
         );
         rt.frame(0.0);
         assert_levels_step_right(&rt);
+    }
+
+    #[test]
+    fn every_level_gets_a_rule_right_of_the_one_above() {
+        let columns = Columns::for_width(984.0, false);
+        let rules = (1..=6)
+            .map(|level| columns.guide(level))
+            .collect::<Vec<_>>();
+        assert!(
+            rules.windows(2).all(|pair| pair[1] - pair[0] > 0.5),
+            "the rules march right: {rules:?}"
+        );
     }
 
     #[test]
