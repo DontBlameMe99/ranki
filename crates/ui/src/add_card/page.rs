@@ -22,6 +22,8 @@ use super::preview::preview_panel;
 use super::save::validation;
 use super::style as s;
 use super::tags::{tag_popup, tags_group};
+use crate::theme::Pad;
+use crate::theme::Space;
 
 impl State {
     /// The form, its toolbar, and the live preview.
@@ -48,14 +50,14 @@ impl State {
                 .unwrap_or(theme::NAV_WIDTH),
         );
         let content_width = if mobile {
-            state.width - 2.0 * s::NARROW_X
+            state.width - 2.0 * s::NARROW_X.px()
         } else {
             theme::page_width(state.width, nav_width)
         }
         .min(s::PAGE_MAX_WIDTH);
         let wide = !mobile && content_width >= s::NARROW_WIDTH;
         let form_width = if wide && !occlusion_mode {
-            content_width - s::PREVIEW_W - s::PAGE_GAP
+            content_width - s::PREVIEW_W - s::PAGE_GAP.px()
         } else {
             content_width
         };
@@ -78,18 +80,19 @@ impl State {
 
         // The title and the deck button share the row: the title keeps half of
         // it, or all of it once the button has to wrap below.
-        let title_half = (content_width - s::HEADER_GAP) / 2.0;
-        let title_max =
-            if title_half + s::HEADER_GAP + s::DECK_MIN_W <= content_width {
-                title_half
-            } else {
-                content_width
-            };
+        let title_half = (content_width - s::HEADER_GAP.px()) / 2.0;
+        let title_max = if title_half + s::HEADER_GAP.px() + s::DECK_MIN_W
+            <= content_width
+        {
+            title_half
+        } else {
+            content_width
+        };
         let header = row()
             .key("add-header")
             .w_full()
             .items_center()
-            .gap(s::HEADER_GAP)
+            .gap_by(s::HEADER_GAP)
             .justify_between()
             .flex_wrap()
             .child(
@@ -106,8 +109,8 @@ impl State {
             .key("add-page")
             .w_full()
             .max_w(s::PAGE_MAX_WIDTH)
-            .gap(s::PAGE_GAP)
-            .pb(if mobile {
+            .gap_by(s::PAGE_GAP)
+            .pad_b(if mobile {
                 s::NARROW_BOTTOM
             } else {
                 s::PAGE_BOTTOM
@@ -122,7 +125,7 @@ impl State {
         page = page.child(
             col()
                 .w_full()
-                .gap(s::SECTION_GAP)
+                .gap_by(s::SECTION_GAP)
                 .child(
                     text("Card type")
                         .font(s::section())
@@ -133,8 +136,8 @@ impl State {
         );
 
         if occlusion_mode {
-            let mut header = col().min_w(0.0).gap(s::LOWER_GAP);
-            let mut extra = col().min_w(0.0).gap(s::LOWER_GAP);
+            let mut header = col().min_w(0.0).gap_by(s::LOWER_GAP);
+            let mut extra = col().min_w(0.0).gap_by(s::LOWER_GAP);
             for (index, field_name) in state
                 .models
                 .get(add.model_index)
@@ -159,17 +162,21 @@ impl State {
                 el().key("add-occlusion-lower")
                     .w_full()
                     .equal_columns(2)
-                    .gap(s::LOWER_GAP)
+                    .gap_by(s::LOWER_GAP)
                     .items_start()
                     .child(header.grid_cell(0))
                     .child(extra.grid_cell(1))
             } else {
-                col().w_full().gap(s::LOWER_GAP).child(header).child(extra)
+                col()
+                    .w_full()
+                    .gap_by(s::LOWER_GAP)
+                    .child(header)
+                    .child(extra)
             };
             let editor = occlusion_editor(state, &kit, style, colors);
             page = page.child(editor).child(lower);
         } else {
-            let mut fields = col().w_full().min_w(0.0).gap(s::LOWER_GAP);
+            let mut fields = col().w_full().min_w(0.0).gap_by(s::LOWER_GAP);
             for (index, field_name) in state
                 .models
                 .get(add.model_index)
@@ -191,23 +198,23 @@ impl State {
             }
             let editor = col()
                 .key("add-form-column")
-                .gap(s::LOWER_GAP)
+                .gap_by(s::LOWER_GAP)
                 .child(fields)
                 .child(tags_group(state, &kit, colors));
             let body = if wide {
                 row()
                     .w_full()
-                    .gap(s::PAGE_GAP)
+                    .gap_by(s::PAGE_GAP)
                     .items_start()
                     .child(editor.w(form_width))
                     .child(
                         preview_panel(state, colors, s::PREVIEW_W)
-                            .mt(s::FIELD_LABEL_OFFSET),
+                            .margin_t(s::FIELD_LABEL_OFFSET),
                     )
             } else {
                 col()
                     .w_full()
-                    .gap(s::PAGE_GAP)
+                    .gap_by(s::PAGE_GAP)
                     .child(editor.w_full())
                     .child(preview_panel(state, colors, content_width))
             };
@@ -221,8 +228,8 @@ impl State {
             .fill(colors.mantle)
             .min_h(0.0)
             .scroll(rune::ScrollSpec::default())
-            .px(if mobile { s::NARROW_X } else { s::PAGE_X })
-            .pt(if mobile { s::NARROW_TOP } else { s::PAGE_TOP })
+            .pad_x(if mobile { s::NARROW_X } else { s::PAGE_X })
+            .pad_t(if mobile { s::NARROW_TOP } else { s::PAGE_TOP })
             .on_key_preview(
                 |s: &mut AppState, event: &KeyEvent, tx: &mut Tx| {
                     add_shortcuts(s, event, tx)
@@ -279,10 +286,10 @@ pub(super) fn footer(style: theme::Style, editing: bool, width: f32) -> El {
     let hints = !theme::is_mobile_width(width);
     row()
         .key("add-footer")
-        .pt(s::FOOTER_PAD_TOP)
+        .pad_t(s::FOOTER_PAD_TOP)
         .rim_on(theme::Edge::Top, colors.surface0)
         .w_full()
-        .gap(16.0)
+        .gap_by(Space::BLOCK)
         .flex_wrap()
         .items_center()
         .child(el().grow(1.0))
@@ -293,8 +300,8 @@ pub(super) fn footer(style: theme::Style, editing: bool, width: f32) -> El {
                 .role("button")
                 .label("Add card")
                 .min_h(s::PRIMARY_H)
-                .px(s::PRIMARY_PAD_X)
-                .gap(8.0)
+                .pad_x(s::PRIMARY_PAD_X)
+                .gap_by(Space::GROUP)
                 .items_center()
                 .rounded(theme::Rounding::Control)
                 .fill(colors.mauve)

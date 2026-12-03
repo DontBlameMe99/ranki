@@ -3,6 +3,7 @@
 use rune::{Color, El, el, row, text};
 
 use crate::theme::{self, Bordered, Palette, Rounding};
+use crate::theme::{Pad, Space};
 
 /// Height of a plot and of its tallest bar.
 pub(super) const PLOT_HEIGHT: f32 = 176.0;
@@ -16,15 +17,19 @@ pub(super) const BAR_MAX: f32 = 72.0;
 const AXIS_HEIGHT: f32 = 16.0;
 
 /// Gap between bars: wider when the plot holds few of them.
-pub(super) const fn gap_for(bars: usize) -> f32 {
-    if bars > 14 { 4.0 } else { 10.0 }
+pub(super) const fn gap_for(bars: usize) -> Space {
+    if bars > 14 {
+        Space::INLINE
+    } else {
+        Space::RELATED
+    }
 }
 
 /// Gap and bar width for a plot `inner` wide holding `bars` bars.
-pub(super) fn geometry(inner: f32, bars: usize) -> (f32, f32) {
+pub(super) fn geometry(inner: f32, bars: usize) -> (Space, f32) {
     let gap = gap_for(bars);
     let count = u16::try_from(bars).unwrap_or(u16::MAX);
-    let used = f32::from(count.saturating_sub(1)) * gap;
+    let used = f32::from(count.saturating_sub(1)) * gap.px();
     let bar = (inner.max(0.0) - used) / f32::from(count.max(1));
     (gap, bar.max(0.0))
 }
@@ -61,12 +66,12 @@ pub(super) fn part(count: usize, total: usize) -> f32 {
 }
 
 /// An empty plot: its bars grow from the bottom edge.
-pub(super) fn plot(key: &'static str, gap: f32, height: f32) -> El {
+pub(super) fn plot(key: &'static str, gap: Space, height: f32) -> El {
     row()
         .key(key)
         .w_full()
         .h(height)
-        .gap(gap)
+        .gap_by(gap)
         .items_end()
         .min_w(0.0)
         // Another range brings another set of bars. Landing them in one frame
@@ -104,8 +109,8 @@ pub(super) fn bar(
 }
 
 /// The row an axis sits in, above the dates of a plot.
-pub(super) fn axis_row(key: &'static str, gap: f32) -> El {
-    row().key(key).w_full().h(AXIS_HEIGHT).gap(gap)
+pub(super) fn axis_row(key: &'static str, gap: Space) -> El {
+    row().key(key).w_full().h(AXIS_HEIGHT).gap_by(gap)
 }
 
 /// One date under one bar.
@@ -162,6 +167,7 @@ pub(super) fn axis_ends(
 #[cfg(test)]
 mod tests {
     use super::{MIN_BAR, PEAK_HEIGHT, bar_height, geometry, part};
+    use crate::theme::Space;
 
     #[test]
     fn bar_heights_keep_a_stub_for_empty_bars() {
@@ -181,10 +187,10 @@ mod tests {
     #[test]
     fn geometry_leaves_room_between_bars() {
         let (gap, bar) = geometry(926.0, 30);
-        assert_eq!(gap, 4.0);
+        assert_eq!(gap, Space::INLINE);
         assert!((bar - 27.0).abs() < 0.2, "bar width {bar}");
         let (gap, bar) = geometry(926.0, 12);
-        assert_eq!(gap, 10.0);
-        assert!((bar - 68.0).abs() < 0.2, "bar width {bar}");
+        assert_eq!(gap, Space::RELATED);
+        assert!((bar - 66.2).abs() < 0.2, "bar width {bar}");
     }
 }

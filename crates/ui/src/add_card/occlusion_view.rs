@@ -17,8 +17,10 @@ use crate::{
 use super::occlusion::{OcclusionMode, upload_image};
 use super::save::validation;
 use super::style as s;
+use crate::theme::Pad;
+use crate::theme::Space;
 
-const OCCLUSION_HEIGHT: f32 = s::CANVAS_MIN_H - 2.0 * s::CANVAS_PAD;
+const OCCLUSION_HEIGHT: f32 = s::CANVAS_MIN_H - 2.0 * s::CANVAS_PAD.px();
 
 /// Pixel size of the picture the masks sit on.
 ///
@@ -54,8 +56,8 @@ fn header_button(
             .role("button")
             .label(label)
             .h(44.0)
-            .px(18.0)
-            .gap(8.0)
+            .pad_x(Space::units(5))
+            .gap_by(Space::GROUP)
             .items_center()
             .justify_center()
             .rounded(theme::Rounding::Control)
@@ -101,8 +103,8 @@ pub(super) fn occlusion_editor(
     .children((!theme::is_mobile_width(state.width)).then(|| {
         row()
             .key("io-add-mask-keycap")
-            .px(8.0)
-            .py(3.0)
+            .pad_x(Space::GROUP)
+            .pad_y(Space::INLINE)
             .rounded(theme::Rounding::Chip)
             .fill(theme::alpha(colors.crust, 0.18))
             .child(text("Ctrl+M").font(s::keycap()).color(colors.crust))
@@ -138,9 +140,9 @@ pub(super) fn occlusion_editor(
     let mut editor = col()
         .key("io-editor")
         .w_full()
-        .gap(0.0)
-        .px(s::CARD_PAD_X)
-        .py(s::CARD_PAD_Y)
+        .gap_by(Space::NONE)
+        .pad_x(s::CARD_PAD_X)
+        .pad_y(s::CARD_PAD_Y)
         .rounded(theme::Rounding::Panel)
         .rim(colors.surface0)
         .fill(colors.base)
@@ -148,10 +150,10 @@ pub(super) fn occlusion_editor(
             row()
                 .key("io-header")
                 .w_full()
-                .gap(12.0)
+                .gap_by(Space::RELATED)
                 .items_center()
                 .flex_wrap()
-                .mb(s::OCCLUSION_HEADER_MB)
+                .margin_b(s::OCCLUSION_HEADER_MB)
                 .child(
                     text("Occlusion editor")
                         .font(s::occlusion_heading())
@@ -160,8 +162,10 @@ pub(super) fn occlusion_editor(
                 )
                 .child(el().grow(1.0))
                 .child({
-                    let buttons =
-                        row().gap(8.0).child(add_mask).child(image_button);
+                    let buttons = row()
+                        .gap_by(Space::GROUP)
+                        .child(add_mask)
+                        .child(image_button);
                     if wide {
                         buttons
                     } else {
@@ -175,7 +179,7 @@ pub(super) fn occlusion_editor(
         .w_full()
         .min_w(0.0)
         .min_h(s::CANVAS_MIN_H)
-        .padding(s::CANVAS_PAD)
+        .pad(s::CANVAS_PAD)
         .items_center()
         .justify_center()
         .rounded(theme::Rounding::Panel)
@@ -186,8 +190,8 @@ pub(super) fn occlusion_editor(
         .touch_drags_at_once()
         .on_layout_tx(|s: &mut AppState, rect, _| {
             let size = (
-                (rect[2] - 2.0 * s::CANVAS_PAD).max(0.0),
-                (rect[3] - 2.0 * s::CANVAS_PAD).max(0.0),
+                (rect[2] - 2.0 * s::CANVAS_PAD.px()).max(0.0),
+                (rect[3] - 2.0 * s::CANVAS_PAD.px()).max(0.0),
             );
             if s.add.occlusion.canvas != size {
                 s.add.occlusion.canvas = size;
@@ -201,7 +205,8 @@ pub(super) fn occlusion_editor(
                 .image
                 .as_deref()
                 .and_then(|name| picture_size(s, name));
-            let local = (drag.x - s::CANVAS_PAD, drag.y - s::CANVAS_PAD);
+            let local =
+                (drag.x - s::CANVAS_PAD.px(), drag.y - s::CANVAS_PAD.px());
             let moved = match drag.phase {
                 Phase::Down => s.add.occlusion.press(
                     local,
@@ -249,8 +254,12 @@ pub(super) fn occlusion_editor(
     let ch = images.canvas.1;
     let position = |rect: NormalizedRect| -> (f32, f32, f32, f32) {
         (
-            s::CANVAS_PAD + fitted.left * cw + rect.left * fitted.width * cw,
-            s::CANVAS_PAD + fitted.top * ch + rect.top * fitted.height * ch,
+            s::CANVAS_PAD.px()
+                + fitted.left * cw
+                + rect.left * fitted.width * cw,
+            s::CANVAS_PAD.px()
+                + fitted.top * ch
+                + rect.top * fitted.height * ch,
             rect.width * fitted.width * cw,
             rect.height * fitted.height * ch,
         )
@@ -316,7 +325,7 @@ pub(super) fn occlusion_editor(
     };
 
     let mut modes = col()
-        .gap(s::OCCLUSION_LABEL_GAP)
+        .gap_by(s::OCCLUSION_LABEL_GAP)
         .child(text("Mode").font(s::field_label()).color(colors.subtext));
     for (mode, title) in [
         (OcclusionMode::HideAllGuessOne, "Hide all, guess one"),
@@ -335,8 +344,8 @@ pub(super) fn occlusion_editor(
                     }
                 ))
                 .min_h(s::MODE_MIN_H)
-                .px(s::MODE_PAD_X)
-                .py(s::MODE_PAD_Y)
+                .pad_x(s::MODE_PAD_X)
+                .pad_y(s::MODE_PAD_Y)
                 .rounded(theme::Rounding::Control)
                 .rim(if selected {
                     colors.mauve
@@ -359,7 +368,7 @@ pub(super) fn occlusion_editor(
                 .child(text(title).font(s::mode_title()).color(title_color)),
         );
     }
-    let mut side = col().key("io-side").gap(s::LOWER_GAP);
+    let mut side = col().key("io-side").gap_by(s::LOWER_GAP);
     side = if wide {
         side.w(s::SIDE_W).min_w(0.0)
     } else {
@@ -370,22 +379,22 @@ pub(super) fn occlusion_editor(
     let grid = if wide {
         row()
             .w_full()
-            .gap(s::LOWER_GAP)
+            .gap_by(s::LOWER_GAP)
             .child(canvas_el)
             .child(side)
     } else {
         col()
             .w_full()
-            .gap(s::LOWER_GAP)
+            .gap_by(s::LOWER_GAP)
             .child(canvas_el)
             .child(side)
     };
     editor = editor.child(grid.key("io-grid"));
     if let Some(error) = state.add.errors.get("occlusion") {
-        editor = editor.child(validation(error, colors).mt(s::LOWER_GAP));
+        editor = editor.child(validation(error, colors).margin_t(s::LOWER_GAP));
     }
     if let Some(error) = state.add.errors.get("masks") {
-        editor = editor.child(validation(error, colors).mt(s::LOWER_GAP));
+        editor = editor.child(validation(error, colors).margin_t(s::LOWER_GAP));
     }
     let _ = kit;
     editor
@@ -403,6 +412,8 @@ mod tests {
     use crate::add_card::seed_occlusion_scene;
 
     use super::{AppState, occlusion_editor, picture_size, theme};
+    use crate::theme::Pad;
+    use crate::theme::Space;
 
     fn editor_view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
         let colors = state.colors();
@@ -410,7 +421,7 @@ mod tests {
         let style = theme::Style::new(colors, state.theme());
         col()
             .w(320.0)
-            .padding(16.0)
+            .pad(Space::BLOCK)
             .child(occlusion_editor(state, &kit, style, colors))
     }
 

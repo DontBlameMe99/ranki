@@ -1,5 +1,7 @@
 //! Settings cards: appearance, study, answer keys, and easy days.
 
+use crate::theme::Pad;
+use crate::theme::Space;
 use ranki_model::LeechAction;
 use rune::tok::TextStyle;
 use rune::{Align, Color, Cursor, El, Tx, col, edit_access, el, row, text};
@@ -268,7 +270,10 @@ pub(super) fn answer_keys_card(
     } else {
         col().w_full().equal_columns(4)
     };
-    keys = keys.gap(12.0).pt(6.0).pb(4.0);
+    keys = keys
+        .gap_by(Space::RELATED)
+        .pad_t(Space::GROUP)
+        .pad_b(Space::INLINE);
 
     let dots = [
         colors.red,
@@ -356,7 +361,7 @@ fn key_field(
     .h(56.0)
     .center_y()
     .align_y(Align::Center)
-    .mt(3.0)
+    .margin_t(Space::INLINE)
     .shrink()
     .min_w(0.0);
     let input = el()
@@ -372,12 +377,12 @@ fn key_field(
         .child(editor);
 
     col()
-        .gap(8.0)
+        .gap_by(Space::GROUP)
         .help(shortcut.help())
         .child(
             row()
                 .items_center()
-                .gap(8.0)
+                .gap_by(Space::GROUP)
                 .child(components::status_dot(dot_color, 0.0))
                 .child(
                     text(label)
@@ -423,7 +428,7 @@ pub(super) fn easy_days_card(
     let mut first = col()
         .w(96.0)
         .shrink()
-        .pr(12.0)
+        .pad_r(Space::RELATED)
         .items_start()
         .child(el().h(28.5).role("columnheader").label("Load"));
     for (index, label) in labels.into_iter().enumerate() {
@@ -448,7 +453,7 @@ pub(super) fn easy_days_card(
         .role("table")
         .w_full()
         .min_w(0.0)
-        .pb(4.0)
+        .pad_b(Space::INLINE)
         .items_start()
         .child(first);
     for (day, label) in DAYS.into_iter().enumerate() {

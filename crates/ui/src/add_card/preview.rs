@@ -12,6 +12,8 @@ use crate::{
 
 use super::Preview;
 use super::style as s;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 #[expect(
     clippy::too_many_lines,
@@ -34,7 +36,7 @@ pub(super) fn preview_panel(
         .map_or(0, |model| model.card_ordinals(&fields).len());
     let mut header = row()
         .w_full()
-        .gap(8.0)
+        .gap_by(Space::GROUP)
         .items_center()
         .justify_between()
         .child(
@@ -52,8 +54,8 @@ pub(super) fn preview_panel(
     let mut panel = col()
         .key("add-preview")
         .w(width)
-        .gap(s::PREVIEW_GAP)
-        .padding(s::PREVIEW_PAD)
+        .gap_by(s::PREVIEW_GAP)
+        .pad(s::PREVIEW_PAD)
         .rounded(theme::Rounding::Panel)
         .fill(colors.surface0)
         .child(header);
@@ -78,7 +80,7 @@ pub(super) fn preview_panel(
                 .w_full(),
         );
     };
-    let max_width = width - 2.0 * s::PREVIEW_PAD;
+    let max_width = width - 2.0 * s::PREVIEW_PAD.px();
     panel = panel.child(preview_body(
         state,
         &preview.question,

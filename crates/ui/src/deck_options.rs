@@ -6,6 +6,8 @@ mod view;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::theme::Pad;
+use crate::theme::Space;
 use ranki_core::{
     CardMemory, FsrsParams, FsrsPreset, card_memories, clamp_desired_retention,
     estimated_reviews,
@@ -145,8 +147,8 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
         .w(width)
         .h(height)
         .min_w(0.0)
-        .gap(theme::SPACE_GROUP)
-        .padding(theme::SPACE_SECTION)
+        .gap_by(Space::GROUP)
+        .pad(Space::SECTION)
         .rounded(Rounding::Sheet)
         .fill(colors.mantle)
         .rim(colors.surface0)
@@ -173,7 +175,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
         );
     }
     if mobile {
-        panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
+        panel = panel.margin_b(Space::nearest(theme::MOBILE_NAV_HEIGHT));
     }
     panel = panel.child(view::footer(style));
 

@@ -10,7 +10,9 @@ use crate::app::State as AppState;
 use crate::card_view::markup::inline::decode_entities;
 use crate::components;
 use crate::icons;
-use crate::theme::{Bordered, Palette, Rounding, SPACE_GROUP};
+use crate::theme::Pad;
+use crate::theme::Space;
+use crate::theme::{Bordered, Palette, Rounding};
 
 /// A media reference extracted from a field value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,9 +105,9 @@ fn sound_row(state: &AppState, name: &str, colors: Palette) -> El {
     let path = media_path(&state.options.paths.media_dir, name);
     let mut row_el = row()
         .items_center()
-        .gap(SPACE_GROUP)
-        .px(10.0)
-        .py(5.0)
+        .gap_by(Space::GROUP)
+        .pad_x(Space::RELATED)
+        .pad_y(Space::INLINE)
         .rounded(Rounding::Pill)
         .fill(colors.surface0)
         .cursor(Cursor::Pointer)
@@ -139,7 +141,7 @@ pub fn media_column(
     height: f32,
     max_width: f32,
 ) -> El {
-    let mut column = col().items_center().gap(SPACE_GROUP);
+    let mut column = col().items_center().gap_by(Space::GROUP);
     for media in refs {
         column = column.child(match media.kind {
             MediaKind::Image => media_image(

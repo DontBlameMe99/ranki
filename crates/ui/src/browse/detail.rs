@@ -14,6 +14,8 @@ use super::metrics::{
     FIELD_PAD_X, FIELD_PAD_Y, MOBILE_PREVIEW_MIN_HEIGHT, PREVIEW_GAP,
     PREVIEW_KV_GAP, PREVIEW_STICKY_TOP, PREVIEW_WIDTH,
 };
+use crate::theme::Pad;
+use crate::theme::Space;
 
 /// The text style every key-value in the preview uses.
 const VALUE_STYLE: TextStyle = TextStyle::new(15.0, 400.0);
@@ -58,8 +60,8 @@ impl super::State {
             .key("browse-preview-content")
             .w_full()
             .min_w(0.0)
-            .gap(PREVIEW_GAP)
-            .padding(theme::PANEL_PADDING);
+            .gap_by(PREVIEW_GAP)
+            .pad(theme::PANEL_PADDING);
         let Some(id) = self.selected.primary() else {
             return preview_panel(
                 detail.child(content),
@@ -99,7 +101,7 @@ impl super::State {
         content.push_child(
             row()
                 .w_full()
-                .gap(PREVIEW_KV_GAP)
+                .gap_by(PREVIEW_KV_GAP)
                 .child(
                     col()
                         .grow(1.0)
@@ -179,7 +181,7 @@ impl super::State {
 fn preview_panel(panel: El, style: kit::ScrollBarStyle, wide: bool) -> El {
     let scrolled = panel.scroll_bar_styled(style);
     if wide {
-        scrolled.sticky_top(PREVIEW_STICKY_TOP)
+        scrolled.sticky_top(PREVIEW_STICKY_TOP.px())
     } else {
         scrolled
     }
@@ -217,9 +219,9 @@ fn field_preview(
     });
     let mut field_box = col()
         .w_full()
-        .gap(theme::SPACE_RELATED)
-        .px(FIELD_PAD_X)
-        .py(FIELD_PAD_Y)
+        .gap_by(Space::RELATED)
+        .pad_x(FIELD_PAD_X)
+        .pad_y(FIELD_PAD_Y)
         .rounded(theme::Rounding::Control)
         .fill(colors.mantle)
         .rim(colors.surface0);
@@ -293,7 +295,7 @@ fn detail_label(label: &str, colors: theme::Palette) -> El {
         .font(TextStyle::new(12.0, 600.0).tracking(0.72))
         .text_case(rune::TextCase::Uppercase)
         .color(colors.subtext)
-        .mb(6.0)
+        .margin_b(Space::GROUP)
 }
 
 /// A labelled value that spans the panel, as Deck and Tags do.
@@ -310,7 +312,7 @@ fn tag_row(tags: &[String], colors: theme::Palette) -> El {
     let mut row = row()
         .key("browse-preview-tags")
         .flex_wrap()
-        .gap(6.0)
+        .gap_by(Space::GROUP)
         .items_center();
     for tag in tags {
         row = row.child(tag_chip(tag, colors));
@@ -339,8 +341,8 @@ fn field_is_empty(value: &str) -> bool {
 
 fn tag_chip(tag: &str, colors: theme::Palette) -> El {
     row()
-        .px(8.0)
-        .py(3.0)
+        .pad_x(Space::GROUP)
+        .pad_y(Space::INLINE)
         .rounded(theme::Rounding::Chip)
         .fill(theme::alpha(colors.mauve, 0.16))
         .child(

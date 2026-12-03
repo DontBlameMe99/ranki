@@ -11,6 +11,8 @@ use crate::{
 };
 
 use super::{Phase, State, progress::session_complete};
+use crate::theme::Pad;
+use crate::theme::Space;
 
 mod bar;
 mod controls;
@@ -26,7 +28,7 @@ pub(super) fn compact_review(width: f32) -> bool {
 
 pub(super) fn rating_control_height(width: f32) -> f32 {
     if compact_review(width) {
-        2.0 * COMPACT_RATING_CELL_HEIGHT + theme::RATING_GAP
+        2.0 * COMPACT_RATING_CELL_HEIGHT + theme::RATING_GAP.px()
     } else {
         theme::CONTROL_HEIGHT
     }
@@ -37,16 +39,16 @@ pub(super) fn balanced_progress_width(width: f32) -> f32 {
 }
 
 /// The panel's padding shrinks on short stages so the card text gets the room.
-fn stage_padding(stage_height: f32) -> f32 {
+fn stage_padding(stage_height: f32) -> Space {
     if stage_height < 200.0 {
-        16.0
+        Space::BLOCK
     } else {
         theme::STAGE_PADDING
     }
 }
 
 fn stage_content_height(stage_height: f32) -> f32 {
-    (stage_height - 2.0 * stage_padding(stage_height) - 56.0).max(0.0)
+    (stage_height - stage_padding(stage_height).times(2).px() - 56.0).max(0.0)
 }
 
 /// The stage yields to short viewports; the scroll area holds the overflow.
@@ -55,9 +57,9 @@ fn stage_content_height(stage_height: f32) -> f32 {
 /// before; short ones spend it on the card instead of the empty margins.
 fn fitted_stage_height(viewport_height: f32, width: f32) -> f32 {
     let reserve = if viewport_height >= 700.0 {
-        48.0 + 18.0 + theme::SPACE_GUTTER
+        48.0 + 18.0 + Space::GUTTER.px()
     } else {
-        theme::SPACE_GUTTER + theme::SPACE_SECTION
+        Space::GUTTER.px() + Space::SECTION.px()
     };
     (viewport_height
         - theme::TOPBAR_HEIGHT
@@ -138,7 +140,7 @@ pub(super) fn separator(colors: theme::Palette) -> El {
     row()
         .w_full()
         .items_center()
-        .gap(theme::SPACE_RELATED)
+        .gap_by(Space::RELATED)
         .child(el().h(1.0).grow(1.0).fill(colors.surface1))
         .child(overline("ANSWER", colors.subtext))
         .child(el().h(1.0).grow(1.0).fill(colors.surface1))
@@ -157,7 +159,8 @@ impl State {
         let review = &state.review;
         let parent_width = state.width;
         let card_width = theme::stage_width(parent_width);
-        let text_width = (card_width - 2.0 * theme::STAGE_PADDING).max(0.0);
+        let text_width =
+            (card_width - 2.0 * theme::STAGE_PADDING.px()).max(0.0);
         let viewport_height = cx
             .layout("root")
             .and_then(|rect| rect.get(3).copied())
@@ -236,8 +239,8 @@ impl State {
                     .min_h(stage_content_height(stage_height))
                     .items_center()
                     .justify_center()
-                    .gap(theme::SPACE_BLOCK)
-                    .pb(theme::SPACE_BLOCK)
+                    .gap_by(Space::BLOCK)
+                    .pad_b(Space::BLOCK)
                     .children((review.phase == Phase::Question).then(|| {
                         overline("RECALL THE MEANING", colors.subtext)
                     }))
@@ -269,7 +272,7 @@ impl State {
                     col()
                         .max_w(text_width)
                         .items_center()
-                        .gap(theme::SPACE_GROUP)
+                        .gap_by(Space::GROUP)
                         .color(colors.mauve)
                         .child(body)
                         .children(answer_typing.map(|prompt| {
@@ -306,7 +309,7 @@ impl State {
                     ))
                     .w_full()
                     .items_center()
-                    .gap(theme::SPACE_SECTION)
+                    .gap_by(Space::SECTION)
                     .child(separator(colors))
                     .children(answer);
                 content = content.child(
@@ -336,7 +339,7 @@ impl State {
                 .key(format!("review-stage-{card_id}-{}", review.animation_seq))
                 .w(card_width)
                 .h(stage_height)
-                .padding(stage_padding(stage_height))
+                .pad(stage_padding(stage_height))
                 .rounded(Rounding::Stage)
                 .clipped(Rounding::Stage)
                 .fill(colors.surface0)
@@ -348,7 +351,7 @@ impl State {
                 .w_full()
                 .items_center()
                 .justify_center()
-                .gap(theme::SPACE_SECTION)
+                .gap_by(Space::SECTION)
                 .child(panel)
                 .child(if review.phase == Phase::Question {
                     controls::reveal_button(state, card_width)
@@ -362,7 +365,7 @@ impl State {
             .h_full()
             .fill(colors.base)
             .child(bar::topbar(state, parent_width))
-            .child(body.pt(theme::SPACE_GUTTER))
+            .child(body.pad_t(Space::GUTTER))
             .child(controls::footer(state))
     }
 }
@@ -370,6 +373,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Space;
 
     #[test]
     fn short_viewports_fit_the_review_column() {
@@ -378,8 +382,8 @@ mod tests {
             let stage = fitted_stage_height(height, width);
             let used = theme::TOPBAR_HEIGHT
                 + theme::FOOTER_HEIGHT
-                + theme::SPACE_GUTTER
-                + theme::SPACE_SECTION
+                + Space::GUTTER.px()
+                + Space::SECTION.px()
                 + rating_control_height(width)
                 + stage;
             assert!(stage > 0.0, "{width}x{height} leaves no stage");

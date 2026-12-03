@@ -1,5 +1,7 @@
 //! The confirmation dialog, the help sheet, and the rail's resize tooltip.
 
+use crate::theme::Pad;
+use crate::theme::Space;
 use ranki_model::Rating;
 use rune::{Cx, El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Dialog, ScrollBar, ScrollBarStyle};
@@ -114,10 +116,10 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
         dispatch(state, UiAction::Confirm, tx);
     });
     let actions = row()
-        .gap(theme::SPACE_GROUP)
+        .gap_by(Space::GROUP)
         .justify_end()
-        .px(theme::SPACE_SECTION)
-        .pb(theme::SPACE_SECTION)
+        .pad_x(Space::SECTION)
+        .pad_b(Space::SECTION)
         .child(accept_button);
     Dialog::new("confirm", title)
         .description(detail)
@@ -149,7 +151,7 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         .key("help-rows")
         .grow(1.0)
         .min_h(0.0)
-        .gap(theme::SPACE_GROUP)
+        .gap_by(Space::GROUP)
         .scroll(ScrollSpec::default())
         .children(help_rows_el(help_rows(state), colors))
         .scroll_bar_styled(ScrollBarStyle::from_kit(&kit));
@@ -159,8 +161,8 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         .label("Keyboard")
         .w((state.width - 32.0).clamp(0.0, 560.0))
         .h(height)
-        .gap(theme::SPACE_GROUP)
-        .padding(theme::SPACE_SECTION)
+        .gap_by(Space::GROUP)
+        .pad(Space::SECTION)
         .rounded(Rounding::Panel)
         .fill(colors.mantle)
         .rim(colors.surface0)
@@ -172,7 +174,7 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         ))
         .child(rows);
     if mobile {
-        panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
+        panel = panel.margin_b(Space::nearest(theme::MOBILE_NAV_HEIGHT));
     }
 
     let scrim = components::modal_scrim("help-scrim", colors);
@@ -258,7 +260,7 @@ fn help_row(
 ) -> El {
     row()
         .w_full()
-        .gap(theme::SPACE_GROUP)
+        .gap_by(Space::GROUP)
         .items_center()
         .child(
             col()

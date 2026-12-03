@@ -10,6 +10,8 @@ use std::sync::Arc;
 use rune::{Cursor, El, Spring, Tx, el, row, text};
 
 use crate::pointer;
+use crate::theme::Pad;
+use crate::theme::Space;
 use crate::theme::{
     Bordered, Palette, Rounding, TEXT_CAPTION, blend, control_border, muted_ink,
 };
@@ -17,7 +19,7 @@ use crate::theme::{
 /// The track's height, on the same 50 point line as the kit's controls.
 const HEIGHT: f32 = 50.0;
 /// Room left and right of a segment's label.
-const PADDING_X: f32 = 18.0;
+const PADDING_X: Space = Space::units(5);
 
 type Pick<S> = dyn Fn(&mut S, usize, &mut Tx) + 'static;
 
@@ -87,7 +89,7 @@ impl<S: 'static> Segmented<S> {
             .fill(colors.mantle)
             .rim(control_border(colors))
             .border_layout()
-            .gap(0.0)
+            .gap_by(Space::NONE)
             .equal_columns(count);
         if let Some(selected) = self.selected {
             track = track.child(
@@ -117,7 +119,7 @@ impl<S: 'static> Segmented<S> {
                 .grid_cell(index)
                 .shrink()
                 .h_full()
-                .px(PADDING_X)
+                .pad_x(PADDING_X)
                 .center()
                 .rounded(Rounding::Control)
                 .cursor(Cursor::Pointer)

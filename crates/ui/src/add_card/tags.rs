@@ -11,6 +11,8 @@ use crate::{
 
 use super::save::validation;
 use super::style as s;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 const TAG_LIMIT: usize = 6;
 
@@ -118,7 +120,7 @@ pub(super) fn tags_group(
                 .fill(Color::TRANSPARENT),
         );
     col()
-        .gap(8.0)
+        .gap_by(Space::GROUP)
         .child(text("Tags").font(s::field_label()).color(colors.subtext))
         .child(
             components::tags::field(
@@ -150,13 +152,13 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
         .add
         .tag_suggestion
         .min(suggestions.len().saturating_sub(1));
-    let mut list = col().gap(theme::SPACE_INLINE);
+    let mut list = col().gap_by(Space::INLINE);
     for (index, tag) in suggestions.iter().enumerate() {
         let label = tag.clone();
         list = list.child(
             row()
                 .h(32.0)
-                .px(theme::SPACE_RELATED)
+                .pad_x(Space::RELATED)
                 .items_center()
                 .rounded(theme::Rounding::Chip)
                 .fill(if index == selected {
@@ -187,7 +189,9 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
     let x = anchor_x
         .min(
             state.width
-                - theme::page_padding(theme::compact_content(state.width)).0
+                - theme::page_padding(theme::compact_content(state.width))
+                    .0
+                    .px()
                 - width,
         )
         .max(0.0);
@@ -196,10 +200,10 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
             colors,
             "add-tag-popup",
             x,
-            y + h + theme::SPACE_GROUP,
+            y + h + Space::GROUP.px(),
             width,
         )
-        .padding(theme::SPACE_INLINE)
+        .pad(Space::INLINE)
         .rounded(theme::Rounding::Control)
         .child(list),
         state.add.tag_anchor,

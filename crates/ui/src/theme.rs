@@ -3,6 +3,7 @@
 //! The shared vocabulary lands before every screen adopts it.
 
 mod border;
+mod space;
 mod swatches;
 
 use ranki_model::ThemeChoice;
@@ -12,6 +13,7 @@ use rune::tok::{TextStyle, motion};
 use std::sync::OnceLock;
 
 pub use border::{BORDER_WIDTH, Bordered, Edge, Rounding};
+pub use space::{Pad, Space};
 pub use swatches::card_colors;
 
 /// Dark Catppuccin Mocha, the palette used by the mockups.
@@ -400,25 +402,14 @@ pub fn text_style(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight).lh(line)
 }
 
-/// Spacing scale. The distance maps to the relation between the elements:
-/// inline parts of one control, siblings in a group, groups in a block,
-/// blocks in a panel, panels in a page, and page edges. Every step is a
-/// 4 px multiple.
-pub const SPACE_INLINE: f32 = 4.0;
-pub const SPACE_GROUP: f32 = 8.0;
-pub const SPACE_RELATED: f32 = 12.0;
-pub const SPACE_BLOCK: f32 = 16.0;
-pub const SPACE_SECTION: f32 = 24.0;
-pub const SPACE_GUTTER: f32 = 32.0;
-
 /// Shared geometry for action buttons. Height and padding stay on the
 /// four-pixel grid; only color and label distinguish primary from secondary.
 pub const BUTTON_HEIGHT: f32 = 44.0;
-pub const BUTTON_PADDING_X: f32 = SPACE_BLOCK;
+pub const BUTTON_PADDING_X: Space = Space::BLOCK;
 pub const BUTTON_TEXT_SIZE: f32 = 14.0;
 
 /// Padding inside a panel. Its corners come from [`Rounding`].
-pub const PANEL_PADDING: f32 = SPACE_SECTION;
+pub const PANEL_PADDING: Space = Space::SECTION;
 
 /// Compact actions sit below the standard button.
 pub const COMPACT_BUTTON_HEIGHT: f32 = 36.0;
@@ -433,7 +424,7 @@ pub const NAV_COMPACT_WIDTH: f32 = 180.0;
 /// Rail width where its words start fading out, one gutter above the width
 /// that drops them, so the text is gone before the rail gets too narrow to
 /// hold it.
-pub const NAV_WORD_FADE_WIDTH: f32 = NAV_COMPACT_WIDTH + SPACE_GUTTER;
+pub const NAV_WORD_FADE_WIDTH: f32 = NAV_COMPACT_WIDTH + Space::GUTTER.px();
 /// Windows narrower than this always show the icon-only rail.
 pub const NAV_AUTO_COMPACT_WIDTH: f32 = 840.0;
 /// Below this width the rail becomes a bottom bar with no side gutter.
@@ -443,7 +434,7 @@ pub const MOBILE_WIDTH: f32 = 640.0;
 pub const MOBILE_NAV_HEIGHT: f32 = 64.0;
 /// Bottom padding inside the bottom bar, keeping its tabs off the phone's
 /// system gesture area.
-pub const MOBILE_NAV_INSET: f32 = 8.0;
+pub const MOBILE_NAV_INSET: Space = Space::GROUP;
 /// Smallest tappable side of a mobile navigation item.
 pub const MOBILE_TOUCH_TARGET: f32 = 44.0;
 /// Grab strip on the rail's right edge.
@@ -452,12 +443,12 @@ pub const TOPBAR_HEIGHT: f32 = 72.0;
 pub const FOOTER_HEIGHT: f32 = 64.0;
 pub const STAGE_WIDTH: f32 = 1064.0;
 pub const STAGE_HEIGHT: f32 = 528.0;
-pub const STAGE_PADDING: f32 = SPACE_GUTTER;
+pub const STAGE_PADDING: Space = Space::GUTTER;
 pub const CONTROL_HEIGHT: f32 = 76.0;
-pub const RATING_GAP: f32 = SPACE_RELATED;
+pub const RATING_GAP: Space = Space::RELATED;
 pub const PROGRESS_WIDTH: f32 = 420.0;
 pub const PROGRESS_HEIGHT: f32 = 6.0;
-pub const PAGE_X: f32 = SPACE_GUTTER;
+pub const PAGE_X: Space = Space::GUTTER;
 /// Page content switches to its compact layout at or below this width.
 /// Navigation and review use their own breakpoints.
 pub const CONTENT_COMPACT_WIDTH: f32 = 960.0;
@@ -483,11 +474,11 @@ pub fn nav_word_alpha(width: f32) -> f32 {
 
 /// Horizontal, top, and bottom page padding for one layout density.
 #[must_use]
-pub const fn page_padding(compact: bool) -> (f32, f32, f32) {
+pub const fn page_padding(compact: bool) -> (Space, Space, Space) {
     if compact {
-        (SPACE_BLOCK, SPACE_SECTION, 2.0 * SPACE_SECTION)
+        (Space::BLOCK, Space::SECTION, Space::units(12))
     } else {
-        (PAGE_X, 40.0, 64.0)
+        (PAGE_X, Space::units(10), Space::units(16))
     }
 }
 
@@ -521,14 +512,14 @@ pub fn visible_nav_width(viewport_width: f32, nav_width: f32) -> f32 {
 pub fn page_width(viewport_width: f32, nav_width: f32) -> f32 {
     (viewport_width
         - visible_nav_width(viewport_width, nav_width)
-        - 2.0 * PAGE_X)
-        .max(0.0)
+        - PAGE_X.times(2).px())
+    .max(0.0)
 }
 
 /// Fits the card into the window while keeping the desktop width as a cap.
 #[must_use]
 pub fn stage_width(viewport_width: f32) -> f32 {
-    (viewport_width - 2.0 * PAGE_X).clamp(0.0, STAGE_WIDTH)
+    (viewport_width - PAGE_X.times(2).px()).clamp(0.0, STAGE_WIDTH)
 }
 
 /// The label a preview rating shows: a delay, or `(end)` when the card goes
@@ -582,6 +573,7 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use super::Space;
     use super::{
         BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_TEXT_SIZE,
         COMPACT_BUTTON_HEIGHT, CONTENT_COMPACT_WIDTH, MOBILE_NAV_HEIGHT,
@@ -589,15 +581,14 @@ mod tests {
         MOTION_PROGRESS_MS, MOTION_QUICK_MS, NAV_AUTO_COMPACT_WIDTH,
         NAV_COMPACT_WIDTH, NAV_WIDTH, NAV_WIDTH_MAX, NAV_WIDTH_MIN,
         NAV_WORD_FADE_WIDTH, PAGE_X, PANEL_PADDING, PROGRESS_HEIGHT,
-        PROGRESS_WIDTH, RATING_GAP, SPACE_BLOCK, SPACE_GROUP, SPACE_GUTTER,
-        SPACE_INLINE, SPACE_RELATED, SPACE_SECTION, STAGE_HEIGHT,
-        STAGE_PADDING, STAGE_WIDTH, TEXT_CAPTION, TEXT_HEADING, TEXT_LABEL,
-        TEXT_OVERLINE, TEXT_SECTION, Theme, accent_hover, accent_press, alpha,
-        blend, compact_content, contrast, control_border, deck_hue, h,
-        interval_label, is_mobile_width, keycap_ink, latte, mocha, muted_ink,
-        nav_width, nav_word_alpha, page_padding, page_width, palette,
-        parse_hex_color, placeholder_color, rating_fill, rating_label,
-        resolve_theme, stage_width, text_style, visible_nav_width,
+        PROGRESS_WIDTH, RATING_GAP, STAGE_HEIGHT, STAGE_PADDING, STAGE_WIDTH,
+        TEXT_CAPTION, TEXT_HEADING, TEXT_LABEL, TEXT_OVERLINE, TEXT_SECTION,
+        Theme, accent_hover, accent_press, alpha, blend, compact_content,
+        contrast, control_border, deck_hue, h, interval_label, is_mobile_width,
+        keycap_ink, latte, mocha, muted_ink, nav_width, nav_word_alpha,
+        page_padding, page_width, palette, parse_hex_color, placeholder_color,
+        rating_fill, rating_label, resolve_theme, stage_width, text_style,
+        visible_nav_width,
     };
     use crate::ThemeChoice;
 
@@ -704,8 +695,14 @@ mod tests {
 
     #[test]
     fn page_padding_uses_the_dominant_screen_edges() {
-        assert_eq!(page_padding(false), (PAGE_X, 40.0, 64.0));
-        assert_eq!(page_padding(true), (SPACE_BLOCK, 24.0, 48.0));
+        let wide = page_padding(false);
+        assert_eq!((wide.0.px(), wide.1.px(), wide.2.px()), (32.0, 40.0, 64.0));
+        assert_eq!(wide.0, PAGE_X);
+        let narrow = page_padding(true);
+        assert_eq!(
+            (narrow.0.px(), narrow.1.px(), narrow.2.px()),
+            (16.0, 24.0, 48.0)
+        );
     }
 
     #[test]
@@ -718,9 +715,9 @@ mod tests {
 
     #[test]
     fn shared_surface_and_control_tokens_stay_on_the_grid() {
-        assert_eq!(PANEL_PADDING, SPACE_SECTION);
+        assert_eq!(PANEL_PADDING.px(), Space::SECTION.px());
         assert_eq!(COMPACT_BUTTON_HEIGHT, 36.0);
-        for value in [PANEL_PADDING, COMPACT_BUTTON_HEIGHT] {
+        for value in [PANEL_PADDING.px(), COMPACT_BUTTON_HEIGHT] {
             assert_eq!(value % 4.0, 0.0);
         }
     }
@@ -728,8 +725,8 @@ mod tests {
     #[test]
     fn stage_width_fits_the_window_without_growing_past_desktop() {
         assert_eq!(stage_width(1280.0), STAGE_WIDTH);
-        assert_eq!(stage_width(900.0), 900.0 - 2.0 * PAGE_X);
-        assert_eq!(stage_width(500.0), 500.0 - 2.0 * PAGE_X);
+        assert_eq!(stage_width(900.0), 900.0 - 2.0 * PAGE_X.px());
+        assert_eq!(stage_width(500.0), 500.0 - 2.0 * PAGE_X.px());
         assert_eq!(stage_width(64.0), 0.0);
     }
 
@@ -751,10 +748,10 @@ mod tests {
         assert!(!is_mobile_width(MOBILE_WIDTH));
 
         assert_eq!(visible_nav_width(390.0, NAV_WIDTH), 0.0);
-        assert_eq!(page_width(390.0, NAV_WIDTH), 390.0 - 2.0 * PAGE_X);
+        assert_eq!(page_width(390.0, NAV_WIDTH), 390.0 - 2.0 * PAGE_X.px());
         assert_eq!(
             page_width(640.0, NAV_WIDTH),
-            640.0 - NAV_WIDTH_MIN - 2.0 * PAGE_X
+            640.0 - NAV_WIDTH_MIN - 2.0 * PAGE_X.px()
         );
     }
 
@@ -762,7 +759,8 @@ mod tests {
     fn bottom_bar_fits_five_finger_sized_tabs() {
         const {
             assert!(
-                MOBILE_NAV_HEIGHT - MOBILE_NAV_INSET >= MOBILE_TOUCH_TARGET
+                MOBILE_NAV_HEIGHT - MOBILE_NAV_INSET.px()
+                    >= MOBILE_TOUCH_TARGET
             );
             assert!(MOBILE_TOUCH_TARGET >= 44.0);
             assert!(320.0 >= 5.0 * MOBILE_TOUCH_TARGET);
@@ -810,15 +808,15 @@ mod tests {
     #[test]
     fn spacing_steps_express_relations_on_a_four_pixel_grid() {
         let steps = [
-            SPACE_INLINE,
-            SPACE_GROUP,
-            SPACE_RELATED,
-            SPACE_BLOCK,
-            SPACE_SECTION,
-            SPACE_GUTTER,
+            Space::INLINE,
+            Space::GROUP,
+            Space::RELATED,
+            Space::BLOCK,
+            Space::SECTION,
+            Space::GUTTER,
         ];
         for step in steps {
-            assert_eq!(step % 4.0, 0.0);
+            assert_eq!(step.px() % 4.0, 0.0);
         }
         assert!(
             steps
@@ -827,16 +825,16 @@ mod tests {
                 .all(|(near, far)| near < far)
         );
         for spacing in [PAGE_X, STAGE_PADDING, RATING_GAP] {
-            assert!(steps.contains(&spacing), "{spacing} is off the scale");
+            assert!(steps.contains(&spacing), "{spacing:?} is off the scale");
         }
     }
 
     #[test]
     fn button_geometry_is_shared_and_on_the_four_pixel_grid() {
         assert_eq!(BUTTON_HEIGHT, 44.0);
-        assert_eq!(BUTTON_PADDING_X, SPACE_BLOCK);
+        assert_eq!(BUTTON_PADDING_X.px(), Space::BLOCK.px());
         assert_eq!(BUTTON_TEXT_SIZE, 14.0);
-        for value in [BUTTON_HEIGHT, BUTTON_PADDING_X] {
+        for value in [BUTTON_HEIGHT, BUTTON_PADDING_X.px()] {
             assert_eq!(value % 4.0, 0.0);
         }
     }

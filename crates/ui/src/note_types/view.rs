@@ -24,6 +24,8 @@ use super::actions::{
     revert, save, select, submit_create,
 };
 use super::state::{Draft, Shape, State};
+use crate::theme::Pad;
+use crate::theme::Space;
 
 /// Width of the type list column beside the editor on a wide window.
 const LIST_WIDTH: f32 = 296.0;
@@ -41,14 +43,14 @@ impl State {
         let body = if compact {
             col()
                 .w_full()
-                .gap(theme::SPACE_SECTION)
+                .gap_by(Space::SECTION)
                 .child(self.list(state, style))
                 .child(self.editor(state, style))
         } else {
             row()
                 .w_full()
                 .items_start()
-                .gap(theme::SPACE_GUTTER)
+                .gap_by(Space::GUTTER)
                 .child(self.list(state, style).w(LIST_WIDTH).shrink())
                 .child(self.editor(state, style).grow(1.0).min_w(0.0))
         };
@@ -66,10 +68,10 @@ impl State {
                 .child(
                     col()
                         .w_full()
-                        .gap(theme::SPACE_SECTION)
-                        .px(px)
-                        .pt(pt)
-                        .pb(pb)
+                        .gap_by(Space::SECTION)
+                        .pad_x(px)
+                        .pad_t(pt)
+                        .pad_b(pb)
                         .child(self.header(style))
                         .child(body),
                 ),
@@ -90,7 +92,7 @@ impl State {
         let style = Style::new(state.colors(), state.theme());
         let choice = col()
             .w_full()
-            .gap(theme::SPACE_INLINE)
+            .gap_by(Space::INLINE)
             .child(
                 text("Starting template")
                     .font(theme::text_style(12.0, 600.0))
@@ -99,7 +101,7 @@ impl State {
             .child(
                 row()
                     .w_full()
-                    .gap(theme::SPACE_GROUP)
+                    .gap_by(Space::GROUP)
                     .child(shape_choice(
                         style,
                         create.shape,
@@ -115,9 +117,9 @@ impl State {
             );
         let mut body = col()
             .w_full()
-            .padding(theme::SPACE_SECTION)
-            .pt(0.0)
-            .gap(theme::SPACE_BLOCK)
+            .pad(Space::SECTION)
+            .pad_t(Space::NONE)
+            .gap_by(Space::BLOCK)
             .child(line_input(
                 style,
                 &create.name,
@@ -148,7 +150,7 @@ impl State {
                 .w_full()
                 .flex_wrap()
                 .justify_end()
-                .gap(theme::SPACE_RELATED)
+                .gap_by(Space::RELATED)
                 .child(
                     components::button(style, ButtonTone::Neutral, "Cancel")
                         .key("note-types-create-cancel")
@@ -186,7 +188,7 @@ impl State {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(theme::SPACE_BLOCK)
+            .gap_by(Space::BLOCK)
             .child(
                 components::page_title("Note types", style.colors.text)
                     .role("heading")
@@ -201,8 +203,8 @@ impl State {
             .key("note-types-list")
             .w_full()
             .min_w(0.0)
-            .gap(theme::SPACE_INLINE)
-            .padding(theme::SPACE_GROUP)
+            .gap_by(Space::INLINE)
+            .pad(Space::GROUP)
             .rounded(theme::Rounding::Panel)
             .fill(colors.base)
             .rim(colors.surface0);
@@ -228,8 +230,8 @@ impl State {
                 .min_w(0.0)
                 .min_h(theme::MOBILE_TOUCH_TARGET)
                 .justify_center()
-                .gap(theme::SPACE_INLINE)
-                .padding(theme::SPACE_RELATED)
+                .gap_by(Space::INLINE)
+                .pad(Space::RELATED)
                 .rounded(theme::Rounding::Control)
                 .fill(shades.fill)
                 .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
@@ -266,7 +268,7 @@ impl State {
                 .key("note-type-editor")
                 .w_full()
                 .min_w(0.0)
-                .padding(theme::SPACE_SECTION)
+                .pad(Space::SECTION)
                 .rounded(theme::Rounding::Panel)
                 .fill(colors.base)
                 .rim(colors.surface0)
@@ -281,8 +283,8 @@ impl State {
             .key("note-type-editor")
             .w_full()
             .min_w(0.0)
-            .gap(theme::SPACE_SECTION)
-            .padding(theme::SPACE_SECTION)
+            .gap_by(Space::SECTION)
+            .pad(Space::SECTION)
             .rounded(theme::Rounding::Panel)
             .fill(colors.base)
             .rim(colors.surface0)
@@ -331,14 +333,14 @@ impl State {
         let controls = row()
             .flex_wrap()
             .items_center()
-            .gap(theme::SPACE_RELATED)
+            .gap_by(Space::RELATED)
             .child(save)
             .child(revert);
         let fields = if phone {
             col()
                 .w_full()
                 .min_w(0.0)
-                .gap(theme::SPACE_RELATED)
+                .gap_by(Space::RELATED)
                 .child(input)
                 .child(controls)
         } else {
@@ -346,14 +348,14 @@ impl State {
                 .w_full()
                 .min_w(0.0)
                 .items_center()
-                .gap(theme::SPACE_RELATED)
+                .gap_by(Space::RELATED)
                 .child(input.grow(1.0).min_w(0.0))
                 .child(controls)
         };
         col()
             .w_full()
             .min_w(0.0)
-            .gap(theme::SPACE_RELATED)
+            .gap_by(Space::RELATED)
             .child(section_title(colors, "Name"))
             .child(fields)
     }
@@ -363,14 +365,14 @@ impl State {
         let mut section = col()
             .w_full()
             .min_w(0.0)
-            .gap(theme::SPACE_RELATED)
+            .gap_by(Space::RELATED)
             .child(section_title(colors, "Fields"));
         for (index, field) in draft.fields.iter().enumerate() {
             let mut line = row()
                 .w_full()
                 .min_w(0.0)
                 .items_center()
-                .gap(theme::SPACE_GROUP)
+                .gap_by(Space::GROUP)
                 .child(
                     line_input(
                         style,
@@ -410,14 +412,14 @@ impl State {
         let mut section = col()
             .w_full()
             .min_w(0.0)
-            .gap(theme::SPACE_RELATED)
+            .gap_by(Space::RELATED)
             .child(section_title(colors, "Card templates"));
         for (index, template) in draft.templates.iter().enumerate() {
             let mut name = row()
                 .w_full()
                 .min_w(0.0)
                 .items_center()
-                .gap(theme::SPACE_GROUP)
+                .gap_by(Space::GROUP)
                 .child(
                     line_input(
                         style,
@@ -446,8 +448,8 @@ impl State {
                     .key(format!("note-card-panel-{index}"))
                     .w_full()
                     .min_w(0.0)
-                    .gap(theme::SPACE_RELATED)
-                    .padding(theme::SPACE_RELATED)
+                    .gap_by(Space::RELATED)
+                    .pad(Space::RELATED)
                     .rounded(theme::Rounding::Control)
                     .fill(colors.mantle)
                     .rim(colors.surface0)
@@ -490,7 +492,7 @@ impl State {
         col()
             .w_full()
             .min_w(0.0)
-            .gap(theme::SPACE_RELATED)
+            .gap_by(Space::RELATED)
             .child(section_title(colors, "Styling"))
             .child(block_input(
                 style,
@@ -526,8 +528,8 @@ impl State {
         Some(
             col()
                 .w_full()
-                .gap(theme::SPACE_RELATED)
-                .pt(theme::SPACE_BLOCK)
+                .gap_by(Space::RELATED)
+                .pad_t(Space::BLOCK)
                 .rim_on(theme::Edge::Top, colors.surface0)
                 .child(
                     text(
@@ -780,8 +782,8 @@ where
         .min_w(0.0)
         .h(theme::BUTTON_HEIGHT)
         .items_center()
-        .px(theme::SPACE_RELATED)
-        .gap(theme::SPACE_GROUP)
+        .pad_x(Space::RELATED)
+        .gap_by(Space::GROUP)
         .rounded(theme::Rounding::Control)
         .fill(colors.surface0)
         .rim(colors.surface1)
@@ -821,7 +823,7 @@ where
     col()
         .w_full()
         .min_w(0.0)
-        .gap(theme::SPACE_INLINE)
+        .gap_by(Space::INLINE)
         .child(
             text(caption)
                 .font(theme::text_style(12.0, 600.0))
@@ -832,7 +834,7 @@ where
                 .w_full()
                 .min_w(0.0)
                 .min_h(height)
-                .padding(theme::SPACE_RELATED)
+                .pad(Space::RELATED)
                 .rounded(theme::Rounding::Control)
                 .fill(colors.surface0)
                 .rim(colors.surface1)

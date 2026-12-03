@@ -10,6 +10,8 @@ use crate::{
 };
 
 use super::markup::{tool_button, wrap_markup};
+use crate::theme::Pad;
+use crate::theme::Space;
 
 /// Which markup property a color choice edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +145,7 @@ pub(super) fn color_popup(
 ) -> El {
     let colors = state.colors();
     let theme = state.theme();
-    let mut grid = row().flex_wrap().gap(theme::SPACE_INLINE);
+    let mut grid = row().flex_wrap().gap_by(Space::INLINE);
     for (number, swatch) in theme::card_colors(theme).iter().enumerate() {
         let value = swatch.hex.to_owned();
         let tip = swatch_help(swatch.name, swatch.hex, target);
@@ -156,7 +158,7 @@ pub(super) fn color_popup(
             col()
                 .key(format!("add-color-{number}"))
                 .w(60.0)
-                .gap(4.0)
+                .gap_by(Space::INLINE)
                 .items_center()
                 .role("button")
                 .label(swatch.name)
@@ -194,8 +196,8 @@ pub(super) fn color_popup(
         .on_layout_tx(|s: &mut AppState, rect, _| {
             s.add.color_popup_h = rect[3];
         })
-        .padding(theme::SPACE_RELATED)
-        .gap(theme::SPACE_GROUP)
+        .pad(Space::RELATED)
+        .gap_by(Space::GROUP)
         .rounded(Rounding::Panel)
         .shadow(4.0, 16.0, colors.crust)
         .child(
@@ -208,8 +210,8 @@ pub(super) fn color_popup(
             row()
                 .w_full()
                 .min_w(0.0)
-                .pt(theme::SPACE_GROUP)
-                .gap(theme::SPACE_INLINE)
+                .pad_t(Space::GROUP)
+                .gap_by(Space::INLINE)
                 .items_center()
                 .rim_on(Edge::Top, colors.surface1)
                 .child(
@@ -246,7 +248,7 @@ pub(super) fn color_popup(
                         "Apply",
                     )
                     .h(theme::COMPACT_BUTTON_HEIGHT)
-                    .px(theme::SPACE_RELATED)
+                    .pad_x(Space::RELATED)
                     .rounded(Rounding::Control)
                     .on_press_tx(
                         move |s: &mut AppState, tx: &mut Tx| {

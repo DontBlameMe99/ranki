@@ -1,11 +1,13 @@
 //! Review activity card: the day heatmap, its legend, and the hover metrics.
 
+use crate::theme::Pad;
+use crate::theme::Space;
 use rune::{El, Tx, col, el, row, text};
 
 use crate::{
     app::{State as AppState, UiAction, dispatch},
     components::{self, ButtonTone},
-    theme::{self, Bordered, Palette, Rounding, SPACE_GROUP, Style, alpha},
+    theme::{self, Bordered, Palette, Rounding, Style, alpha},
 };
 
 use super::aggregate::{
@@ -17,11 +19,11 @@ use super::{
 };
 
 const HEATMAP_CELL: f32 = 28.0;
-const HEATMAP_GAP: f32 = 6.0;
-const HEATMAP_GRID_WIDTH: f32 = 810.0;
+const HEATMAP_GAP: Space = Space::GROUP;
+const HEATMAP_GRID_WIDTH: f32 = 856.0;
 const HEATMAP_LABEL_WIDTH: f32 = 25.56;
 const KPI_MIN_WIDTH: f32 = 170.0;
-const HEATMAP_SIDE_GAP: f32 = 48.0;
+const HEATMAP_SIDE_GAP: Space = Space::units(12);
 const HEATMAP_VIEWPORT_MAX: f32 =
     HEATMAP_LABEL_WIDTH + 10.0 + HEATMAP_GRID_WIDTH;
 const ACTIVITY_HEADER_FIT: f32 = 440.0;
@@ -43,10 +45,10 @@ impl State {
             "stats-card-activity",
             "Review activity",
             Some(activity_summary(HEATMAP_DAYS, total, peak)),
-            Some(if width - 2.0 * CARD_PADDING_X < ACTIVITY_HEADER_FIT {
+            Some(if width - 2.0 * CARD_PADDING_X.px() < ACTIVITY_HEADER_FIT {
                 activity_legend(colors)
             } else {
-                activity_legend(colors).mt(4.0)
+                activity_legend(colors).margin_t(Space::INLINE)
             }),
         );
         if let Some(error) = &self.error {
@@ -54,9 +56,9 @@ impl State {
         }
         // The KPI column sits beside the grid only when both fit, and only
         // then does the grid owe it a gutter.
-        let inner = width - 2.0 * CARD_PADDING_X;
+        let inner = width - 2.0 * CARD_PADDING_X.px();
         let viewport = inner.min(HEATMAP_VIEWPORT_MAX);
-        let beside = viewport + HEATMAP_SIDE_GAP + KPI_MIN_WIDTH <= inner;
+        let beside = viewport + HEATMAP_SIDE_GAP.px() + KPI_MIN_WIDTH <= inner;
         panel.child(
             row()
                 .w_full()
@@ -78,8 +80,10 @@ impl State {
         width: f32,
         beside: bool,
     ) -> El {
-        let mut weekdays =
-            col().gap(HEATMAP_GAP).w(HEATMAP_LABEL_WIDTH).mt(22.0);
+        let mut weekdays = col()
+            .gap_by(HEATMAP_GAP)
+            .w(HEATMAP_LABEL_WIDTH)
+            .margin_t(Space::SECTION);
         for name in WEEKDAYS {
             weekdays = weekdays.child(
                 row().h(HEATMAP_CELL).items_center().child(label(
@@ -98,8 +102,8 @@ impl State {
         let mut months = row()
             .w(HEATMAP_GRID_WIDTH)
             .h(16.0)
-            .gap(HEATMAP_GAP)
-            .mb(HEATMAP_GAP)
+            .gap_by(HEATMAP_GAP)
+            .margin_b(HEATMAP_GAP)
             .equal_columns(HEATMAP_WEEKS);
         for week in 0..HEATMAP_WEEKS {
             let week_start = start.saturating_add(
@@ -116,7 +120,7 @@ impl State {
         }
         let mut grid = row()
             .w(HEATMAP_GRID_WIDTH)
-            .gap(HEATMAP_GAP)
+            .gap_by(HEATMAP_GAP)
             .equal_columns(HEATMAP_WEEKS)
             .key("statistics-heatmap-grid");
         for week in 0..HEATMAP_WEEKS {
@@ -124,20 +128,21 @@ impl State {
                 self.heatmap_column(colors, start, oldest, today, peak, week),
             );
         }
-        let inner = width - 2.0 * CARD_PADDING_X;
+        let inner = width - 2.0 * CARD_PADDING_X.px();
         // The whole 24-week grid is the primary content: give it every point
         // it needs (today sits in the last week) and let the KPI wrap below
         // when it no longer fits beside it.
         let viewport = inner.min(HEATMAP_VIEWPORT_MAX);
-        let scroller = (viewport - HEATMAP_LABEL_WIDTH - HEATMAP_GAP).max(0.0);
+        let scroller =
+            (viewport - HEATMAP_LABEL_WIDTH - HEATMAP_GAP.px()).max(0.0);
         let mut block = row()
             .w(viewport)
             .min_w(0.0)
             .items_start()
-            .gap(HEATMAP_GAP)
-            .pb(4.0);
+            .gap_by(HEATMAP_GAP)
+            .pad_b(Space::INLINE);
         if beside {
-            block = block.mr(HEATMAP_SIDE_GAP);
+            block = block.margin_r(HEATMAP_SIDE_GAP);
         }
         block.child(weekdays).child(
             col()
@@ -187,7 +192,7 @@ impl State {
         week: usize,
     ) -> El {
         let first = week.saturating_mul(DAYS);
-        let mut column = col().gap(HEATMAP_GAP);
+        let mut column = col().gap_by(HEATMAP_GAP);
         for row_index in 0..DAYS {
             let index = first.saturating_add(row_index);
             let day = start.saturating_add(i64::try_from(index).unwrap_or(0));
@@ -282,9 +287,9 @@ impl State {
             .map_or_else(|| String::from("–"), |value| format!("{value}%"));
         let millis = hovered.map_or(self.stats.millis_today, |day| day.millis);
         col()
-            .gap(20.0)
+            .gap_by(Space::units(5))
             .min_w(KPI_MIN_WIDTH)
-            .mt(22.0)
+            .margin_t(Space::SECTION)
             .child(metric(
                 "stats-kpi-streak",
                 "Streak",
@@ -330,7 +335,7 @@ fn set_hover(state: &mut AppState, day: i64, inside: bool) {
 }
 
 fn activity_legend(colors: Palette) -> El {
-    let mut cells = row().items_center().gap(6.0).child(label(
+    let mut cells = row().items_center().gap_by(Space::GROUP).child(label(
         "Less",
         13.0,
         colors.subtext,
@@ -362,7 +367,7 @@ fn error_state(state: &AppState, error: &str) -> El {
         .min_h(150.0)
         .items_center()
         .justify_center()
-        .gap(SPACE_GROUP)
+        .gap_by(Space::GROUP)
         .child(
             text("Could not load review history")
                 .font(theme::text_style(14.0, 600.0))
@@ -402,7 +407,7 @@ fn metric(
         .key(key)
         .help(help)
         .child(label(name, 14.0, colors.subtext))
-        .child(strong(value, 28.0, hue).mt(2.0))
+        .child(strong(value, 28.0, hue).margin_t(Space::INLINE))
 }
 
 fn level_fill(colors: Palette, level: u8) -> rune::Color {

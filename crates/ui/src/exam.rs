@@ -29,6 +29,8 @@ use crate::app::State as AppState;
 use crate::app::ToastKind;
 use crate::components;
 use crate::decks;
+use crate::theme::Pad;
+use crate::theme::Space;
 use crate::theme::{self, Bordered, Rounding};
 
 /// Days a new plan starts with.
@@ -478,8 +480,8 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
         .w(width)
         .h(height)
         .min_w(0.0)
-        .gap(theme::SPACE_GROUP)
-        .padding(theme::SPACE_SECTION)
+        .gap_by(Space::GROUP)
+        .pad(Space::SECTION)
         .rounded(Rounding::Sheet)
         .fill(colors.mantle)
         .rim(colors.surface0)
@@ -511,7 +513,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
         );
     }
     if mobile {
-        panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
+        panel = panel.margin_b(Space::nearest(theme::MOBILE_NAV_HEIGHT));
     }
     panel = panel.child(view::footer(style, state.exam.stored));
 

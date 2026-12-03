@@ -13,6 +13,8 @@ use super::color::color_buttons;
 use super::media::upload_media;
 use super::preview::update_preview;
 use super::style as s;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 #[expect(clippy::too_many_arguments, reason = "field and markup pair")]
 pub(super) fn wrap_markup(
@@ -34,9 +36,9 @@ pub(super) fn wrap_markup(
 /// Formatting buttons that wrap the current selection in Anki markup.
 pub(super) fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
     let mut row_el = row()
-        .py(s::TOOLBAR_PAD_Y)
-        .px(s::TOOLBAR_PAD_X)
-        .gap(s::TOOLBAR_GAP)
+        .pad_y(s::TOOLBAR_PAD_Y)
+        .pad_x(s::TOOLBAR_PAD_X)
+        .gap_by(s::TOOLBAR_GAP)
         .flex_wrap()
         .items_center()
         .fill(colors.mantle)
@@ -133,14 +135,14 @@ pub(super) fn tool_button(
         row()
             .min_w(s::TOOLBAR_BUTTON_H)
             .min_h(s::TOOLBAR_BUTTON_H)
-            .px(10.0)
+            .pad_x(Space::RELATED)
             .rounded(Rounding::Control)
             .rim(colors.surface0)
             .fill(Color::TRANSPARENT)
             .color(colors.text)
             .items_center()
             .justify_center()
-            .gap(6.0)
+            .gap_by(Space::GROUP)
             .help(tip.into())
             .on_press_tx(on_press)
             .child(content),
@@ -160,14 +162,14 @@ fn cloze_button(colors: Palette, index: usize, hints: bool) -> El {
         row()
             .min_w(s::TOOLBAR_BUTTON_H)
             .min_h(s::TOOLBAR_BUTTON_H)
-            .px(10.0)
+            .pad_x(Space::RELATED)
             .rounded(Rounding::Control)
             .rim(colors.mauve)
             .fill(colors.mauve)
             .color(colors.crust)
             .items_center()
             .justify_center()
-            .gap(6.0)
+            .gap_by(Space::GROUP)
             .help("Cloze")
             .cursor(rune::Cursor::Pointer)
             .on_press_tx(move |s: &mut AppState, _tx: &mut Tx| {
@@ -180,8 +182,8 @@ fn cloze_button(colors: Palette, index: usize, hints: bool) -> El {
 
 pub(super) fn accent_keycap(colors: Palette, label: impl Into<String>) -> El {
     row()
-        .px(8.0)
-        .py(3.0)
+        .pad_x(Space::GROUP)
+        .pad_y(Space::INLINE)
         .rounded(Rounding::Chip)
         .fill(theme::alpha(colors.crust, 0.18))
         .color(colors.crust)

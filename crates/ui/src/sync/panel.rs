@@ -9,15 +9,15 @@ use crate::{
     components::{self, ButtonTone},
     icons,
     settings::widgets,
-    theme::{
-        self, Palette, SPACE_BLOCK, SPACE_GROUP, SPACE_RELATED, Style,
-        TEXT_CAPTION, TEXT_LABEL, text_style,
-    },
+    sync::State as SyncState,
+    theme::{self, Palette, Style, TEXT_CAPTION, TEXT_LABEL, text_style},
 };
 
 use super::SyncActivity;
 use super::actions::{resolve_conflict, sign_in, sign_out, start_sync};
 use super::now_secs;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
     let colors = state.colors();
@@ -54,8 +54,12 @@ pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
     if let Some(error) = sync.error.as_deref()
         && !sync.busy()
     {
-        children
-            .push(col().px(28.0).pb(8.0).child(status_line(error, colors.red)));
+        children.push(
+            col()
+                .pad_x(Space::units(7))
+                .pad_b(Space::GROUP)
+                .child(status_line(error, colors.red)),
+        );
     }
     widgets::card(colors, "settings-sync", "AnkiWeb sync", children)
 }
@@ -99,41 +103,11 @@ fn sync_body(
 
     if let Some(activity) = sync.running {
         return col()
-            .pb(widgets::ROW_PADDING_Y)
+            .pad_b(widgets::ROW_PADDING_Y)
             .child(activity_pill(activity, sync.media, colors));
     }
     if !sync.signed_in {
-        return col()
-            .gap(SPACE_BLOCK)
-            .pb(widgets::ROW_PADDING_Y)
-            .child(widgets::note(
-                "Sign in to keep this collection in step with AnkiWeb.",
-                colors,
-                0.0,
-            ))
-            .child(input_field(
-                "Username",
-                "Your AnkiWeb email address, which the sync signs in with.",
-                &sync.username,
-                false,
-                kit,
-            ))
-            .child(input_field(
-                "Password",
-                "Your AnkiWeb password. It signs you in and is not saved.",
-                &sync.password,
-                true,
-                kit,
-            ))
-            .child(widgets::button(
-                "sync-sign-in",
-                "Sign in",
-                ButtonTone::Primary,
-                style,
-                None,
-                None,
-                |s: &mut AppState, tx: &mut Tx| sign_in(s, tx),
-            ));
+        return sign_in_body(sync, style, kit);
     }
     if let Some(reason) = sync.conflict.as_deref() {
         return conflict_body(reason, style);
@@ -145,7 +119,10 @@ fn sync_body(
     );
     let last_label = row()
         .items_center()
-        .child(components::status_dot(colors.green, SPACE_GROUP).mt(3.0))
+        .child(
+            components::status_dot(colors.green, Space::GROUP.px())
+                .margin_t(Space::INLINE),
+        )
         .child(text(last).font(TEXT_LABEL).color(colors.text));
     let sync_now = widgets::button(
         "sync-now",
@@ -175,6 +152,42 @@ fn sync_body(
             Some("Keep this collection up to date automatically."),
             auto_sync,
             colors,
+        ))
+}
+
+/// The panel before an `AnkiWeb` sign-in: the two fields and the button.
+fn sign_in_body(sync: &SyncState, style: Style, kit: &kit::Kit) -> El {
+    let colors = style.colors;
+    col()
+        .gap_by(Space::BLOCK)
+        .pad_b(widgets::ROW_PADDING_Y)
+        .child(widgets::note(
+            "Sign in to keep this collection in step with AnkiWeb.",
+            colors,
+            0.0,
+        ))
+        .child(input_field(
+            "Username",
+            "Your AnkiWeb email address, which the sync signs in with.",
+            &sync.username,
+            false,
+            kit,
+        ))
+        .child(input_field(
+            "Password",
+            "Your AnkiWeb password. It signs you in and is not saved.",
+            &sync.password,
+            true,
+            kit,
+        ))
+        .child(widgets::button(
+            "sync-sign-in",
+            "Sign in",
+            ButtonTone::Primary,
+            style,
+            None,
+            None,
+            |s: &mut AppState, tx: &mut Tx| sign_in(s, tx),
         ))
 }
 
@@ -237,7 +250,7 @@ fn activity_pill(
     row()
         .key("sync-panel-activity")
         .items_center()
-        .gap(SPACE_GROUP)
+        .gap_by(Space::GROUP)
         .child(components::status_dot(colors.mauve, 0.0))
         .child(
             text(activity_text(activity, media))
@@ -250,7 +263,7 @@ fn conflict_body(reason: &str, style: Style) -> El {
     let colors = style.colors;
     let heading = row()
         .items_center()
-        .gap(SPACE_GROUP)
+        .gap_by(Space::GROUP)
         .child(components::status_dot(colors.peach, 0.0))
         .child(
             text("Sync conflict")
@@ -281,8 +294,8 @@ fn conflict_body(reason: &str, style: Style) -> El {
     );
 
     col()
-        .gap(SPACE_RELATED)
-        .pb(widgets::ROW_PADDING_Y)
+        .gap_by(Space::RELATED)
+        .pad_b(widgets::ROW_PADDING_Y)
         .child(heading)
         .child(status_line(capitalized(reason), colors.text))
         .child(widgets::note(
@@ -292,7 +305,7 @@ fn conflict_body(reason: &str, style: Style) -> El {
         ))
         .child(
             row()
-                .gap(SPACE_RELATED)
+                .gap_by(Space::RELATED)
                 .child(keep_remote)
                 .child(keep_local),
         )

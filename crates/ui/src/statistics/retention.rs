@@ -10,6 +10,8 @@ use crate::{
 
 use super::aggregate::{Slice, Tally, state_help};
 use super::{Range, State, card, dot_label, grouped, strong};
+use crate::theme::Pad;
+use crate::theme::Space;
 
 /// Width one retention tile needs, since each names the window it covers.
 const TILE_MIN_WIDTH: f32 = 200.0;
@@ -53,7 +55,7 @@ impl State {
             Some(String::from("The share of reviews you remembered")),
             None,
         )
-        .child(col().w_full().gap(12.0).child(tiles))
+        .child(col().w_full().gap_by(Space::RELATED).child(tiles))
     }
 }
 
@@ -71,7 +73,7 @@ fn row_of(tiles: impl IntoIterator<Item = El>, min_width: f32) -> El {
     tiles
         .into_iter()
         .map(|tile| tile.grow(1.0).min_w(min_width))
-        .fold(row().w_full().gap(12.0).flex_wrap(), El::child)
+        .fold(row().w_full().gap_by(Space::RELATED).flex_wrap(), El::child)
 }
 
 #[expect(
@@ -91,12 +93,12 @@ fn tile(
     );
     col()
         .key(key)
-        .px(20.0)
-        .py(16.0)
+        .pad_x(Space::units(5))
+        .pad_y(Space::BLOCK)
         .rounded(Rounding::Control)
         .fill(colors.mantle)
         .child(dot_label(hue, name, colors.subtext))
-        .child(strong(value, 28.0, colors.text).mt(6.0))
+        .child(strong(value, 28.0, colors.text).margin_t(Space::GROUP))
         .child(
             text(format!("{} reviews", grouped(tally.total)))
                 .font(theme::text_style(12.0, 400.0))

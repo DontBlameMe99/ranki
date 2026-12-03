@@ -14,6 +14,8 @@ use super::fields::reset_fields;
 use super::open::refresh_with;
 use super::preview::update_preview;
 use super::style as s;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 /// Distinct note-type tabs, one per stored note type.
 ///
@@ -162,20 +164,20 @@ pub(super) fn note_cards(
     let tile_min = if wide { s::TYPE_MIN_W } else { 130.0 };
     let columns = if wide {
         wide_columns(tabs.len())
-    } else if content_width >= 3.0 * tile_min + 2.0 * s::TYPE_GAP {
+    } else if content_width >= 3.0 * tile_min + 2.0 * s::TYPE_GAP.px() {
         3.0
-    } else if content_width >= 2.0 * tile_min + s::TYPE_GAP {
+    } else if content_width >= 2.0 * tile_min + s::TYPE_GAP.px() {
         2.0
     } else {
         1.0
     };
-    let width = (content_width - s::TYPE_GAP * (columns - 1.0)) / columns;
+    let width = (content_width - s::TYPE_GAP.px() * (columns - 1.0)) / columns;
     let min_width = if wide { width } else { tile_min };
     let card_height = if wide { s::TYPE_CARD_H } else { 68.0 };
     let mut bar = row()
         .key("add-types")
         .w_full()
-        .gap(s::TYPE_GAP)
+        .gap_by(s::TYPE_GAP)
         .flex_wrap()
         .items_start()
         .role("radiogroup")
@@ -189,16 +191,16 @@ pub(super) fn note_cards(
         let mut card = if wide {
             col()
         } else {
-            row().items_center().gap(8.0)
+            row().items_center().gap_by(Space::GROUP)
         }
         .key(format!("add-model-tab-{index}"))
         .w(width)
         .min_w(min_width)
         .min_h(card_height)
         .h(card_height)
-        .gap(6.0)
-        .py(s::TYPE_PAD)
-        .px(s::TYPE_SIDE_PAD)
+        .gap_by(Space::GROUP)
+        .pad_y(s::TYPE_PAD)
+        .pad_x(s::TYPE_SIDE_PAD)
         .rounded(Rounding::Panel)
         .rim(if selected {
             colors.mauve

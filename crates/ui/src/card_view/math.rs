@@ -14,6 +14,8 @@ use ranki_math::NEW_COMPUTER_MODERN_MATH_OTF;
 use rune::{Color as RuneColor, El, ImageCache, TextStyle, text};
 
 use super::content::MathKind;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 const CACHE_LIMIT: usize = 96;
 const RASTER_DPI: i64 = 288;
@@ -282,7 +284,7 @@ fn image_element(
     Some(
         rune::el()
             .size(width, height)
-            .mt(offset)
+            .margin_t(Space::nearest(offset))
             .pixels_fit(&pixels, rune::SurfaceFit::Fit)
             .pixels_tint(color),
     )

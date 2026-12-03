@@ -16,6 +16,8 @@ use super::markup::toolbar;
 use super::preview::update_preview;
 use super::save::validation;
 use super::style as s;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 /// One labelled note field with its formatting bar.
 #[expect(
@@ -54,7 +56,7 @@ pub(super) fn field_box(
         } else {
             s::field_text()
         },
-        padding: s::FIELD_PAD,
+        padding: s::FIELD_PAD.px(),
     });
     field_kit.metrics.text_area_min_height = Some(0.0);
     if occlusion_field {
@@ -108,7 +110,11 @@ pub(super) fn field_box(
         .get(&format!("field:{index}"))
         .or_else(|| add.errors.get(&format!("math:{index}")));
     if let Some(error) = field_error {
-        body = body.child(validation(error, colors).px(16.0).pb(6.0));
+        body = body.child(
+            validation(error, colors)
+                .pad_x(Space::BLOCK)
+                .pad_b(Space::GROUP),
+        );
     }
     // The body paints over the frame's edge, so the border is drawn again
     // above it: a filled child such as the toolbar would otherwise wash out
@@ -126,11 +132,11 @@ pub(super) fn field_box(
                 .a11y_hidden(),
         );
     col()
-        .gap(8.0)
+        .gap_by(Space::GROUP)
         .child(
             row()
                 .w_full()
-                .gap(8.0)
+                .gap_by(Space::GROUP)
                 .justify_between()
                 .flex_wrap()
                 .items_center()

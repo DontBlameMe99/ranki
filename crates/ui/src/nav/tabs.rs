@@ -10,6 +10,8 @@ use crate::{
 };
 
 use super::rail::{State, nav_shades};
+use crate::theme::Pad;
+use crate::theme::Space;
 
 impl State {
     #[expect(
@@ -23,9 +25,9 @@ impl State {
             .w_full()
             .h(theme::MOBILE_NAV_HEIGHT)
             .items_center()
-            .gap(theme::SPACE_INLINE)
-            .px(theme::SPACE_INLINE)
-            .pb(theme::MOBILE_NAV_INSET)
+            .gap_by(Space::INLINE)
+            .pad_x(Space::INLINE)
+            .pad_b(theme::MOBILE_NAV_INSET)
             .fill(colors.crust)
             .rim_on(Edge::Top, colors.surface0);
         for item in &TABS {
@@ -89,7 +91,7 @@ fn tab(state: &AppState, item: &TabItem) -> El {
             .grow(1.0)
             .min_w(theme::MOBILE_TOUCH_TARGET)
             .h(theme::MOBILE_TOUCH_TARGET)
-            .gap(theme::SPACE_INLINE)
+            .gap_by(Space::INLINE)
             .items_center()
             .justify_center()
             .rounded(Rounding::Control)
@@ -120,8 +122,8 @@ pub fn more_sheet(state: &AppState, layer: &mut Vec<El>) {
         .role("dialog")
         .label("More")
         .w_full()
-        .gap(theme::SPACE_INLINE)
-        .padding(theme::SPACE_RELATED)
+        .gap_by(Space::INLINE)
+        .pad(Space::RELATED)
         .rounded(theme::Rounding::Panel)
         .fill(colors.mantle)
         .rim(colors.surface0)
@@ -147,7 +149,7 @@ pub fn more_sheet(state: &AppState, layer: &mut Vec<El>) {
             UiAction::OpenTags,
         ));
     if theme::is_mobile_width(state.width) {
-        panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
+        panel = panel.margin_b(Space::nearest(theme::MOBILE_NAV_HEIGHT));
     }
     let scrim = components::modal_scrim("more-scrim", colors).on_press_tx(
         |state: &mut AppState, _tx: &mut Tx| {
@@ -161,7 +163,7 @@ pub fn more_sheet(state: &AppState, layer: &mut Vec<El>) {
             .w_full()
             .h_full()
             .justify_end()
-            .px(theme::SPACE_GROUP)
+            .pad_x(Space::GROUP)
             .child(scrim)
             .child(panel),
     );
@@ -189,8 +191,8 @@ fn more_item(
             .w_full()
             .min_h(theme::MOBILE_TOUCH_TARGET)
             .items_center()
-            .gap(theme::SPACE_RELATED)
-            .px(theme::SPACE_RELATED)
+            .gap_by(Space::RELATED)
+            .pad_x(Space::RELATED)
             .rounded(theme::Rounding::Control)
             .fill(shades.fill)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {

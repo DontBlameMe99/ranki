@@ -6,6 +6,8 @@ use rune::{Cx, El, col, row};
 use rune_kit as kit;
 
 use super::{State, View, start_startup_load};
+use crate::theme::Pad;
+use crate::theme::Space;
 use crate::{
     components, deck_options, exam, filtered_deck, nav, sound, study_ahead,
     theme,
@@ -101,7 +103,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                     s.width = width;
                     s.height = height;
                 })
-                .pt(system_top)
+                .pad_t(Space::nearest(system_top))
                 .child(
                     // The margin takes the covered height out of the free
                     // space layout hands the shell, so a screen reflows in the
@@ -111,7 +113,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                         .w_full()
                         .grow(1.0)
                         .min_h(0.0)
-                        .mb(keyboard)
+                        .margin_b(Space::nearest(keyboard))
                         .motion(rune::Spring::NONE),
                 ),
             animations,

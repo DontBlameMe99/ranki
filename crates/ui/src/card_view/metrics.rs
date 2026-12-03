@@ -3,6 +3,7 @@
 use rune::TextStyle;
 use rune::text::{RichLayoutOptions, measure_with};
 
+use crate::theme::Space;
 use crate::{card_view::render::Rendered, theme};
 
 /// Smallest card text size. Longer bodies scroll instead of shrinking below it.
@@ -26,7 +27,7 @@ fn body_height(card: &Rendered, size: f32, width: f32) -> f32 {
             height += measure_with(line, &[], style, Some(width), options).1;
         }
     }
-    (height + (lines - 1.0) * theme::SPACE_GROUP).max(0.0)
+    (height + (lines - 1.0) * Space::GROUP.px()).max(0.0)
 }
 
 /// Room a typing card spends on its answer box, or on the comparison that
@@ -89,7 +90,7 @@ pub fn stage_text_sizes(
             0.68
         })
         - if typing { TYPEANS_HEIGHT } else { 0.0 };
-    let width = (stage_width - 2.0 * theme::STAGE_PADDING).max(0.0);
+    let width = (stage_width - 2.0 * theme::STAGE_PADDING.px()).max(0.0);
     let max = if answer_visible { 40.0 } else { 84.0 };
     let height = |size: f32| {
         let mut total = 0.0;
@@ -125,6 +126,8 @@ pub fn occlusion_image_height(stage_height: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use crate::theme::Space;
+
     use super::{
         MIN_STAGE_TEXT_SIZE, occlusion_image_height, stage_text_sizes,
     };
@@ -239,7 +242,7 @@ mod tests {
             true,
         );
         let lines = 3.0 * (question_size + answer_size.unwrap()) * 1.25;
-        let gaps = 2.0 * 2.0 * crate::theme::SPACE_GROUP;
+        let gaps = 2.0 * 2.0 * Space::GROUP.px();
         assert!(
             lines + gaps <= 490.0 * 0.52 + 0.01,
             "lines take {lines} and gaps {gaps}"
@@ -256,7 +259,7 @@ mod tests {
         let stack = height(&stacked) - height(&one);
         let space = height(&spaced) - height(&one);
         assert!(
-            (space - stack - crate::theme::SPACE_GROUP).abs() < 0.01,
+            (space - stack - Space::GROUP.px()).abs() < 0.01,
             "the blank line adds {}pt over a stacked line's {stack}pt",
             space - stack
         );
