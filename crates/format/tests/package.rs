@@ -489,6 +489,95 @@ fn import_references_only_media_and_recomputes_note_fields() {
 }
 
 #[test]
+fn package_media_with_static_names_is_imported_without_a_reference() {
+    let fixture = Fixture::new("<img src=pic.png> front");
+    let latex = format!("latex-{}.png", sha1_hex(b"latex"));
+    let mapping = serde_json::json!({
+        "0": "pic.png",
+        "1": "orphan.png",
+        "2": "_kanji.js",
+        "3": latex,
+    })
+    .to_string();
+    let package = fixture.dir.path().join("static.apkg");
+    write_zip(
+        &package,
+        &[
+            ("collection.anki2", fs::read(&fixture.collection).unwrap()),
+            ("0", b"image".to_vec()),
+            ("1", b"orphan".to_vec()),
+            ("2", b"script".to_vec()),
+            ("3", b"latex".to_vec()),
+            ("media", mapping.into_bytes()),
+            ("meta", vec![0x08, 1]),
+        ],
+    );
+
+    let collection = fixture.dir.path().join("static.anki2");
+    let media = fixture.dir.path().join("static.media");
+    let report = import_apkg(&package, &collection, &media).unwrap();
+    assert_eq!(report.media, 3);
+
+    let mut files = fs::read_dir(&media)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    files.sort();
+    assert_eq!(files, ["_kanji.js", latex.as_str(), "pic.png"]);
+
+    let rows = media_db_rows(&media);
+    let names: Vec<&str> = rows.iter().map(|row| row.0.as_str()).collect();
+    assert_eq!(names, files);
+}
+
+#[test]
+fn export_keeps_latex_images_and_underscored_template_media() {
+    let fixture = Fixture::new("<img src=pic.png> [latex]x^2[/latex]");
+    let latex = format!("latex-{}.png", sha1_hex(b"x^2"));
+    fs::write(fixture.media.join("pic.png"), b"image").unwrap();
+    fs::write(fixture.media.join(&latex), b"latex").unwrap();
+    fs::write(fixture.media.join("_kanji.js"), b"script").unwrap();
+    fs::write(fixture.media.join("orphan.png"), b"orphan").unwrap();
+    {
+        let connection = Connection::open(&fixture.collection).unwrap();
+        let raw: String = connection
+            .query_row("SELECT models FROM col WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let mut models: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        models["1"]["tmpls"][0]["qfmt"] =
+            serde_json::json!(r#"<script src="_kanji.js"></script>"#);
+        connection
+            .execute(
+                "UPDATE col SET models = ?1 WHERE id = 1",
+                [serde_json::to_string(&models).unwrap()],
+            )
+            .unwrap();
+    }
+
+    let package = fixture.dir.path().join("references.apkg");
+    export_apkg_with_options(
+        &fixture.collection,
+        &fixture.media,
+        &package,
+        ExportOptions::default(),
+    )
+    .unwrap();
+
+    let mapping: serde_json::Value =
+        serde_json::from_slice(&zip_bytes(&package, "media")).unwrap();
+    let mut names: Vec<String> = mapping
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|name| name.as_str().unwrap().to_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["_kanji.js", latex.as_str(), "pic.png"]);
+}
+
+#[test]
 fn schema11_export_has_legacy_envelope_and_referenced_media_only() {
     let fixture = Fixture::new("<img src=pic.png> front");
     fs::write(fixture.media.join("pic.png"), b"image").unwrap();

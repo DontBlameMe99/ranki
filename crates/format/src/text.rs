@@ -5,6 +5,7 @@ use percent_encoding::percent_decode_str;
 use regex::Regex;
 
 use crate::media::percent_encode;
+use crate::media::sha1_hex;
 
 type Lookup<'a> = dyn Fn(&str) -> Option<String> + 'a;
 
@@ -55,6 +56,52 @@ static SOUND_TAGS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)\[sound:(.+?)\]").expect("valid sound tag pattern")
 });
 
+/// Quoted strings, sound tags and `src` or `data` values naming a file that
+/// starts with an underscore, which Anki keeps out of reference tracking.
+static UNDERSCORED_REFERENCES: LazyLock<Regex> = LazyLock::new(|| {
+    #[expect(
+        clippy::expect_used,
+        reason = "the underscored reference pattern is a fixed literal"
+    )]
+    Regex::new(
+        r#"(?x)
+            \[sound:(_[^]]+)\]
+          |
+            "(_[^"]+)"
+          |
+            '(_[^']+)'
+          |
+            \b(?:src|data)=(_[^ >]+)
+        "#,
+    )
+    .expect("valid underscored reference pattern")
+});
+
+static LATEX: LazyLock<Regex> = LazyLock::new(|| {
+    #[expect(
+        clippy::expect_used,
+        reason = "the LaTeX marker pattern is a fixed literal"
+    )]
+    Regex::new(
+        r"(?xsi)
+            \[latex\](.+?)\[/latex\]
+          |
+            \[\$\](.+?)\[/\$\]
+          |
+            \[\$\$\](.+?)\[/\$\$\]
+        ",
+    )
+    .expect("valid LaTeX marker pattern")
+});
+
+static LATEX_NEWLINES: LazyLock<Regex> = LazyLock::new(|| {
+    #[expect(
+        clippy::expect_used,
+        reason = "the LaTeX newline pattern is a fixed literal"
+    )]
+    Regex::new(r"(?xi)<br( /)?>|<div>").expect("valid LaTeX newline pattern")
+});
+
 const HTML_TAG_MARKERS: [&str; 5] =
     ["<img", "<audio", "<video", "<object", "<source"];
 
@@ -71,7 +118,6 @@ fn lowercase_markers(text: &str) -> Cow<'_, str> {
 }
 
 /// Removes HTML tags and decodes the entities Anki uses in note fields.
-#[cfg(test)]
 pub fn strip_html(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut rest = input;
@@ -120,7 +166,12 @@ pub fn decode_entities(input: &str) -> Cow<'_, str> {
             "nbsp" | "#160" => Some('\u{a0}'),
             _ => entity
                 .strip_prefix('#')
-                .and_then(|number| number.parse::<u32>().ok())
+                .and_then(|number| {
+                    number.strip_prefix(['x', 'X']).map_or_else(
+                        || number.parse::<u32>().ok(),
+                        |hex| u32::from_str_radix(hex, 16).ok(),
+                    )
+                })
                 .and_then(char::from_u32),
         };
         if let Some(character) = decoded {
@@ -189,6 +240,52 @@ pub fn media_reference_names(text: &str, allow_css: bool) -> Vec<String> {
         {
             push(name.as_str());
         }
+    }
+    if allow_css {
+        for name in underscored_reference_names(text) {
+            push(&name);
+        }
+    }
+    names
+}
+
+fn underscored_reference_names(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for captures in UNDERSCORED_REFERENCES.captures_iter(text) {
+        names.extend(
+            captures
+                .iter()
+                .skip(1)
+                .flatten()
+                .map(|name| name.as_str().to_owned()),
+        );
+    }
+    names
+}
+
+/// Returns the LaTeX image filenames Anki renders for `[latex]` markers.
+///
+/// A note field does not record whether its note type renders LaTeX as SVG,
+/// so both extensions are offered and only the files that exist are kept.
+pub fn latex_media_names(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for captures in LATEX.captures_iter(text) {
+        let latex = match (captures.get(1), captures.get(2), captures.get(3)) {
+            (Some(marker), _, _) => marker.as_str().to_owned(),
+            (_, Some(marker), _) => format!("${}$", marker.as_str()),
+            (_, _, Some(marker)) => format!(
+                r"\begin{{displaymath}}{}\end{{displaymath}}",
+                marker.as_str()
+            ),
+            _ => continue,
+        };
+        let source = strip_html(&LATEX_NEWLINES.replace_all(&latex, "\n"));
+        // Anki's strip folds a non-breaking space into an ordinary one before
+        // it hashes the rendered source.
+        let folded = source.replace('\u{a0}', " ");
+        let hash = sha1_hex(folded.as_bytes());
+        names.push(format!("latex-{hash}.png"));
+        names.push(format!("latex-{hash}.svg"));
     }
     names
 }
@@ -292,11 +389,13 @@ fn percent_decode(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::latex_media_names;
     use super::media_reference_names;
     use super::percent_decode;
     use super::percent_encode;
     use super::rewrite_media_references;
     use super::strip_html;
+    use crate::media::sha1_hex;
 
     use std::borrow::Cow;
 
@@ -443,5 +542,76 @@ mod tests {
         );
         assert!(matches!(&rewritten, Cow::Borrowed(_)));
         assert_eq!(rewritten, text);
+    }
+
+    #[test]
+    fn latex_markers_name_the_rendered_image() {
+        let hash = sha1_hex(b"x^2");
+        assert_eq!(
+            latex_media_names("[latex]x^2[/latex]"),
+            [format!("latex-{hash}.png"), format!("latex-{hash}.svg")]
+        );
+        assert_eq!(latex_media_names("plain field"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn hexadecimal_entities_decode_like_anki() {
+        let folded = sha1_hex(b"a b");
+        assert_eq!(
+            latex_media_names("[latex]a&#x20;b[/latex]"),
+            [format!("latex-{folded}.png"), format!("latex-{folded}.svg")]
+        );
+        assert_eq!(
+            latex_media_names("[latex]a&#32;b[/latex]"),
+            [format!("latex-{folded}.png"), format!("latex-{folded}.svg")]
+        );
+    }
+
+    #[test]
+    fn latex_entities_fold_the_way_strip_html_folds_them() {
+        let folded = sha1_hex(b"a b");
+        assert_eq!(
+            latex_media_names("[latex]a&nbsp;b[/latex]"),
+            [format!("latex-{folded}.png"), format!("latex-{folded}.svg")]
+        );
+    }
+
+    #[test]
+    fn latex_markers_hash_the_text_anki_renders() {
+        let inline = sha1_hex(b"$x$");
+        let display = sha1_hex(br"\begin{displaymath}y\end{displaymath}");
+        let broken_line = sha1_hex(b"a\nb");
+        assert_eq!(
+            latex_media_names("[$]x[/$]"),
+            [format!("latex-{inline}.png"), format!("latex-{inline}.svg")]
+        );
+        assert_eq!(
+            latex_media_names("[$$]y[/$$]"),
+            [
+                format!("latex-{display}.png"),
+                format!("latex-{display}.svg")
+            ]
+        );
+        assert_eq!(
+            latex_media_names("[latex]a<br>b[/latex]"),
+            [
+                format!("latex-{broken_line}.png"),
+                format!("latex-{broken_line}.svg")
+            ]
+        );
+    }
+
+    #[test]
+    fn underscored_references_are_scanned_only_with_css() {
+        let template = r#"<script src="_kanji.js"></script>"#;
+        assert_eq!(media_reference_names(template, true), ["_kanji.js"]);
+        assert_eq!(
+            media_reference_names(template, false),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            media_reference_names(r#"@import "_theme.css";"#, true),
+            ["_theme.css"]
+        );
     }
 }
