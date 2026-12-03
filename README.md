@@ -9,7 +9,7 @@ on Linux, macOS, Windows, and Android.
 With [Nix](https://nixos.org/download/) installed:
 
 ```bash
-nix profile add git+https://github.com/DontBlameMeDev/ranki
+nix profile add git+https://github.com/DontBlameMe99/ranki
 ranki
 ```
 
@@ -18,7 +18,7 @@ Running `ranki` opens the review window. Use `ranki --help` to see all commands,
 Run without installing:
 
 ```bash
-nix run git+https://github.com/DontBlameMeDev/ranki
+nix run git+https://github.com/DontBlameMe99/ranki
 ```
 
 Build from a checkout:
@@ -36,7 +36,7 @@ Add Ranki and Home Manager as flake inputs, both following the same nixpkgs:
 
 ```nix
 {
-  inputs.ranki.url = "git+https://github.com/DontBlameMeDev/ranki";
+  inputs.ranki.url = "git+https://github.com/DontBlameMe99/ranki";
   inputs.ranki.inputs.nixpkgs.follows = "nixpkgs";
   inputs.home-manager.url = "github:nix-community/home-manager";
   inputs.home-manager.inputs.nixpkgs.follows = "nixpkgs";
