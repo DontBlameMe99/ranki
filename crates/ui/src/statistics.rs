@@ -152,21 +152,18 @@ fn days_copy(days: usize) -> String {
 
 fn duration_label(millis: u64) -> String {
     let seconds = millis.div_euclid(1_000);
-    if seconds < 60 {
-        return format!("{seconds}s");
+    let hours = seconds.div_euclid(3_600);
+    let minutes = seconds.rem_euclid(3_600).div_euclid(60);
+    if hours > 0 {
+        if minutes == 0 {
+            return format!("{hours}h");
+        }
+        return format!("{hours}h {minutes}m");
     }
-    if seconds < 3_600 {
-        return format!(
-            "{}m {}s",
-            seconds.div_euclid(60),
-            seconds.rem_euclid(60)
-        );
+    if minutes == 0 && millis > 0 {
+        return String::from("<1m");
     }
-    format!(
-        "{}h {}m",
-        seconds.div_euclid(3_600),
-        seconds.rem_euclid(3_600).div_euclid(60)
-    )
+    format!("{minutes}m")
 }
 
 fn label(value: impl Into<String>, size: f32, ink: rune::Color) -> El {

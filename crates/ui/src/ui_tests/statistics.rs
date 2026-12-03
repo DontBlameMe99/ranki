@@ -832,7 +832,7 @@ fn statistics_intervals_draw_one_bar_a_bucket() -> Result<(), String> {
 
 #[test]
 fn statistics_time_draws_the_day_and_the_totals() -> Result<(), String> {
-    let f = seeded_fixture((1280.0, 2800.0))?;
+    let mut f = seeded_fixture((1280.0, 2800.0))?;
     let mut drawn = 0;
     for hour in 0..24 {
         let bar = stats_element(&f.rt, &format!("stats-hour-bar-{hour}"));
@@ -848,7 +848,7 @@ fn statistics_time_draws_the_day_and_the_totals() -> Result<(), String> {
             .any(|text| text == "30 days, by the hour you reviewed")
     );
     assert!(
-        texts.iter().any(|text| text == "6m 40s"),
+        texts.iter().any(|text| text == "6m"),
         "the month's study time, got {texts:?}"
     );
     assert!(
@@ -857,6 +857,21 @@ fn statistics_time_draws_the_day_and_the_totals() -> Result<(), String> {
     );
     for key in ["stats-time-total", "stats-time-per-card", "stats-hour-axis"] {
         stats_element(&f.rt, key);
+    }
+
+    for (millis, label) in
+        [(4_000, "<1m"), (5_400_000, "1h 30m"), (3_600_000, "1h")]
+    {
+        f.rt.update(|state, _| {
+            state.statistics.stats.millis_today = millis;
+        });
+        f.rt.frame(0.0);
+        assert!(
+            card_texts(&f.rt, "stats-kpi-time")
+                .iter()
+                .any(|text| text == label),
+            "{millis}ms reads as {label}"
+        );
     }
     Ok(())
 }
@@ -928,7 +943,7 @@ fn statistics_range_drives_every_time_card() -> Result<(), String> {
     assert!(
         card_texts(&f.rt, "stats-card-time")
             .iter()
-            .any(|text| text == "20m 0s"),
+            .any(|text| text == "20m"),
         "the year's study time"
     );
     assert_eq!(
