@@ -289,15 +289,13 @@ fn the_remove_dialog_keeps_its_buttons_off_the_panel_edge() -> Result<(), String
     click_label(&mut f.rt, "Remove")?;
     let panel = by_key(&f.rt, "confirm-dialog").rect;
     let inset = theme::SPACE_SECTION;
-    for key in ["confirm-cancel", "confirm-primary"] {
-        let button = by_key(&f.rt, key).rect;
-        assert!(
-            button[0] >= panel[0] + inset - EPS
-                && button[0] + button[2] <= panel[0] + panel[2] - inset + EPS
-                && button[1] + button[3] <= panel[1] + panel[3] - inset + EPS,
-            "{key} sits on the dialog's edge: {button:?} in {panel:?}"
-        );
-    }
+    let accept = by_key(&f.rt, "confirm-primary").rect;
+    assert!(
+        accept[0] >= panel[0] + inset - EPS
+            && accept[0] + accept[2] <= panel[0] + panel[2] - inset + EPS
+            && accept[1] + accept[3] <= panel[1] + panel[3] - inset + EPS,
+        "the accept button sits on the dialog's edge: {accept:?} in {panel:?}"
+    );
     Ok(())
 }
 

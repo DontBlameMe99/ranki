@@ -7,6 +7,7 @@ mod browse;
 mod decks;
 mod exam;
 mod filtered_deck;
+mod popups;
 mod review;
 mod settings;
 mod sound;

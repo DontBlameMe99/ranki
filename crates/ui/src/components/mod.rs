@@ -18,6 +18,6 @@ pub use look::{
 pub use look::{TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY};
 pub use segmented::Segmented;
 pub use surface::{
-    card_header, divider, modal_layer, modal_scrim, page_title, popup,
-    search_shell,
+    card_header, close_on_outside_press, divider, modal_header, modal_layer,
+    modal_scrim, page_title, popup, popup_backdrop, search_shell,
 };

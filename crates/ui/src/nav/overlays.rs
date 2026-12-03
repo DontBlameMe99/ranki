@@ -9,8 +9,8 @@ use crate::{
         Confirmation, State as AppState, UiAction, dispatch, display_answer_key,
     },
     browse,
-    components::{self, ButtonTone, icon_button},
-    decks, icons, theme,
+    components::{self, ButtonTone},
+    decks, theme,
 };
 
 /// Dialogs and sheets owned by the shell.
@@ -77,16 +77,6 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
     let kit = state.kit();
     let style = theme::Style::new(colors, state.theme());
     let hints = !theme::is_mobile_width(state.width);
-    let cancel = components::dialog_button(
-        style,
-        ButtonTone::Neutral,
-        "confirm-cancel",
-        "Cancel",
-        hints.then_some("Esc"),
-    )
-    .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-        dispatch(state, UiAction::CancelDialog, tx);
-    });
     let accept_button = components::dialog_button(
         style,
         tone,
@@ -103,14 +93,12 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
         .justify_end()
         .px(theme::SPACE_SECTION)
         .pb(theme::SPACE_SECTION)
-        .child(cancel)
         .child(accept_button);
     Dialog::new("confirm", title)
         .description(detail)
         .width((state.width - 32.0).clamp(0.0, 420.0))
         .fit()
         .open(true)
-        .click_outside(false)
         .on_close(|app: &mut AppState| {
             app.confirmation = None;
         })
@@ -118,17 +106,12 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
         .build(&kit, layer);
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the help sheet owns its rows, buttons, and root height"
-)]
 fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     if !state.help_open {
         return;
     }
     let colors = state.colors();
     let kit = state.kit();
-    let style = theme::Style::new(colors, state.theme());
     let mobile = theme::is_mobile_width(state.width);
     let reserved = if mobile {
         theme::MOBILE_NAV_HEIGHT
@@ -145,30 +128,6 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         .scroll(ScrollSpec::default())
         .children(help_rows_el(help_rows(state), colors))
         .scroll_bar_styled(ScrollBarStyle::from_kit(&kit));
-    let close = components::dialog_button(
-        style,
-        ButtonTone::Neutral,
-        "help-close",
-        "Close",
-        None,
-    )
-    .autofocus()
-    .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
-        dispatch(app, UiAction::CancelDialog, tx);
-    });
-    let dismiss = icon_button(
-        "help-dismiss",
-        &icons::X,
-        24.0,
-        16.0,
-        colors.subtext,
-        colors.surface0,
-    )
-    .label("Close")
-    .help("Close")
-    .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
-        dispatch(app, UiAction::CancelDialog, tx);
-    });
     let mut panel = col()
         .key("help-modal")
         .role("dialog")
@@ -180,30 +139,18 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         .radius(18.0)
         .fill(colors.mantle)
         .border(1.0, colors.surface0)
-        .modal(false, |app: &mut AppState| app.help_open = false)
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .child(
-                    text("Keyboard")
-                        .font(TextStyle::new(14.0, 700.0))
-                        .color(colors.text),
-                )
-                .child(dismiss),
-        )
-        .child(rows)
-        .child(row().justify_end().child(close));
+        .modal(true, |app: &mut AppState| app.help_open = false)
+        .child(components::modal_header(
+            colors,
+            "Keyboard",
+            |app: &mut AppState| app.help_open = false,
+        ))
+        .child(rows);
     if mobile {
         panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
     }
 
-    let scrim = components::modal_scrim("help-scrim", colors).on_press_tx(
-        |app: &mut AppState, _tx: &mut Tx| {
-            app.help_open = false;
-        },
-    );
+    let scrim = components::modal_scrim("help-scrim", colors);
     layer.push(components::modal_layer("help-layer", scrim, panel));
 }
 

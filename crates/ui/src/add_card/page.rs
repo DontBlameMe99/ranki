@@ -251,18 +251,13 @@ impl State {
             layer.push(popup);
         }
         if state.add.deck_picker || state.add.color_picker.is_some() {
-            layer.push(
-                el().key("add-popup-scrim")
-                    .absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .on_background_press_tx(
-                        |s: &mut AppState, _tx: &mut Tx| {
-                            s.add.deck_picker = false;
-                            s.add.color_picker = None;
-                        },
-                    ),
-            );
+            layer.push(components::popup_backdrop(
+                "add-popup-backdrop",
+                |s: &mut AppState| {
+                    s.add.deck_picker = false;
+                    s.add.color_picker = None;
+                },
+            ));
         }
         if state.add.deck_picker {
             layer.push(deck_popup(state, kit));

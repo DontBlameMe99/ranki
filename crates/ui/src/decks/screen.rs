@@ -626,25 +626,12 @@ fn dialog<F, C, S>(
         );
     }
     let commit_key = format!("{key}-submit");
-    let cancel_key = format!("{key}-cancel");
     let commit = submit;
-    let cancel = close.clone();
     body = body.child(
         row()
             .w_full()
             .justify_end()
             .gap(crate::theme::SPACE_RELATED)
-            .child(
-                components::button(
-                    state_colors(state),
-                    ButtonTone::Neutral,
-                    "Cancel",
-                )
-                .key(cancel_key)
-                .on_press_tx(
-                    move |state: &mut AppState, _tx: &mut Tx| cancel(state),
-                ),
-            )
             .child(
                 components::button(
                     state_colors(state),

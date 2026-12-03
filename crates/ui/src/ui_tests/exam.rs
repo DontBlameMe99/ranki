@@ -151,6 +151,28 @@ fn the_dialog_fits_a_phone_and_previews_the_plan() {
     );
 }
 
+/// The dialog's only close control is the X in its header.
+#[test]
+fn the_dialog_closes_from_its_header_x() {
+    let (_dir, state, deck) = phone_state();
+    let mut rt = runtime_at(state, (390.0, 844.0));
+    rt.update(|state, _tx| exam::open(state, deck));
+    rt.frame(0.2);
+
+    let close = by_key(&rt, "modal-close");
+    assert_eq!(close.help.as_deref(), Some("Close"));
+    let modal = by_key(&rt, "exam-modal");
+    assert!(
+        close.rect[0] > modal.rect[0] + modal.rect[2] * 0.75
+            && close.rect[1] < modal.rect[1] + 48.0,
+        "the X sits in the modal's top right corner: {:?} in {:?}",
+        close.rect,
+        modal.rect
+    );
+    click_key(&mut rt, "modal-close").expect("click the X");
+    assert_eq!(rt.state.exam.deck, None, "the X closes the dialog");
+}
+
 #[test]
 fn the_buffer_field_steps_and_explains_itself() {
     let (_dir, state, deck) = phone_state_with(27);

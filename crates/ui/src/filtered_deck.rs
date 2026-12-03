@@ -366,11 +366,9 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
         .fill(colors.mantle)
         .border(1.0, colors.surface0)
         .modal(true, |state: &mut AppState| close(state))
-        .child(
-            text(title)
-                .font(theme::text_style(20.0, 700.0))
-                .color(colors.text),
-        )
+        .child(components::modal_header(colors, title, |state| {
+            close(state);
+        }))
         .child(kit::ScrollBar::scroll_bar(
             col()
                 .key("filtered-deck-scroll")
@@ -388,13 +386,6 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
                 .w_full()
                 .justify_end()
                 .gap(theme::SPACE_RELATED)
-                .child(
-                    components::button(style, ButtonTone::Neutral, "Cancel")
-                        .key("filtered-deck-cancel")
-                        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
-                            close(state);
-                        }),
-                )
                 .child(
                     components::button(
                         style,
