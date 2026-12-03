@@ -43,6 +43,8 @@ struct ModelIdentity {
     original_id: Option<i64>,
     ascii_name: String,
     ascii_fields: Vec<String>,
+    /// True for a stock note type the collection installed itself.
+    stock: bool,
     mtime: i64,
 }
 
@@ -129,17 +131,20 @@ impl ModelIndex {
         by_id.intersection(by_schema).next().copied()
     }
 
+    /// Finds an existing note type with the same name and the whole same
+    /// schema that did not come from the collection itself.
+    ///
+    /// Anki never matches an imported note type against one of its own stock
+    /// note types: the ids differ, so it adds a second note type instead.
     fn first_same_name(
         &self,
         name: &str,
         schema: &SchemaKey,
-        fields: &[String],
         identities: &[ModelIdentity],
     ) -> Option<usize> {
         self.names.get(name)?.iter().copied().find(|position| {
             let identity = &identities[*position];
-            identity.schema.kind == schema.kind
-                && identity.ascii_fields == fields
+            !identity.stock && *identity.schema == *schema
         })
     }
 
@@ -211,6 +216,7 @@ fn model_identity(model: &NoteModel) -> ModelIdentity {
             .iter()
             .map(|field| ascii_lower(field))
             .collect(),
+        stock: model.original_stock_kind.is_some(),
         mtime,
     }
 }
@@ -221,6 +227,12 @@ fn same_names_identity(left: &ModelIdentity, right: &ModelIdentity) -> bool {
         && left.ascii_fields == right.ascii_fields
 }
 
+/// Finds the existing note type a package note type stands for.
+///
+/// Anki knows a note type by its id, or by the original id it left on a note
+/// type it duplicated earlier. A name and a matching schema are the next best
+/// thing when a package rebuilt its ids, but the collection's own stock note
+/// types are not import targets: Anki always adds a second note type for those.
 fn find_model_match(
     index: &ModelIndex,
     identities: &[ModelIdentity],
@@ -245,7 +257,6 @@ fn find_model_match(
         let same_name = index.first_same_name(
             &source_identity.ascii_name,
             &source_identity.schema,
-            &source_identity.ascii_fields,
             identities,
         );
         sibling.or(former_id).or(same_name).or_else(|| {
@@ -285,6 +296,8 @@ fn insert_new_model(
     added.id = id;
     set_original_id(&mut added, original);
     added.name = unique_model_name(index, &added.name);
+    set_requirements(&mut added);
+    set_field_tags(&mut added);
     let accepted = source_identity.mtime;
     let _ = effective_mtimes.insert(id, accepted);
     let _ = state.accepted_mtimes.insert(id, accepted);
@@ -379,6 +392,8 @@ fn merge_matching_model(
     let _ = state.template_maps.insert(source.id, template_map.clone());
     if let Some(mut updated) = committed {
         set_model_mtime(&mut updated, accepted);
+        set_requirements(&mut updated);
+        set_field_tags(&mut updated);
         replace_model(destination, identities, index, position, updated);
         let _ = state.changed_models.insert(target_id);
         let _ = effective_mtimes.insert(target_id, accepted);
@@ -582,6 +597,301 @@ fn set_original_id(model: &mut NoteModel, id: i64) {
         let _ = object.insert("originalId".to_owned(), json!(id));
         model.raw_json = serde_json::to_string(&entry).ok();
     }
+}
+
+/// A token of a question template, before conditionals are nested.
+enum TemplateToken<'a> {
+    Text,
+    Replacement(&'a str),
+    OpenConditional(&'a str),
+    OpenNegated(&'a str),
+    CloseConditional(&'a str),
+}
+
+/// A parsed template node that can affect whether a card renders.
+enum TemplateNode {
+    Replacement(String),
+    Conditional {
+        key: String,
+        negated: bool,
+        children: Vec<Self>,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum TemplateMode {
+    Standard,
+    LegacyAlt,
+}
+
+impl TemplateMode {
+    const fn delimiters(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Standard => ("{{", "}}"),
+            Self::LegacyAlt => ("<%", "%>"),
+        }
+    }
+}
+
+/// Parses a question template the way Anki does, returning `None` when the
+/// conditionals are malformed, which makes the card unsatisfiable.
+fn parse_template(format: &str) -> Option<Vec<TemplateNode>> {
+    let (mut rest, mode) = if format.trim_start().starts_with("{{=<% %>=}}") {
+        (
+            format.trim_start().trim_start_matches("{{=<% %>=}}"),
+            TemplateMode::LegacyAlt,
+        )
+    } else {
+        (format, TemplateMode::Standard)
+    };
+    let mut tokens = Vec::new();
+    while let Some((after, token)) = next_template_token(rest, mode) {
+        tokens.push(token);
+        rest = after;
+    }
+    let mut position = 0;
+    parse_template_nodes(&tokens, &mut position, None)
+}
+
+/// Returns the next token and the rest of the template after it. Comments are
+/// skipped because they never affect a rendered card.
+fn next_template_token(
+    input: &str,
+    mode: TemplateMode,
+) -> Option<(&str, TemplateToken<'_>)> {
+    if input.is_empty() {
+        return None;
+    }
+    let (start, end) = mode.delimiters();
+    let mut cursor = 0;
+    while cursor < input.len() {
+        let rest = input.get(cursor..)?;
+        let handlebar = rest.find(start).map(|at| at.saturating_add(cursor));
+        let comment = rest.find("<!--").map(|at| at.saturating_add(cursor));
+        let Some(next) = handlebar
+            .map_or(comment, |at| Some(at.min(comment.unwrap_or(usize::MAX))))
+        else {
+            break;
+        };
+        if comment == Some(next) {
+            let rest = input.get(next..)?;
+            let Some(length) = rest.find("-->") else {
+                break;
+            };
+            cursor = next.saturating_add(length).saturating_add(3);
+            continue;
+        }
+        let rest = input.get(next..)?;
+        if let Some((after, token)) = handlebar_token(rest, start, end) {
+            return Some(if next == 0 {
+                (after, token)
+            } else {
+                (rest, TemplateToken::Text)
+            });
+        }
+        cursor = next.saturating_add(start.len());
+    }
+    Some(("", TemplateToken::Text))
+}
+
+fn handlebar_token<'a>(
+    rest: &'a str,
+    start: &str,
+    end: &str,
+) -> Option<(&'a str, TemplateToken<'a>)> {
+    let body = rest.strip_prefix(start)?;
+    let length = body.find(end)?;
+    let after = body.get(length.saturating_add(end.len())..)?;
+    Some((after, classify_handle(body.get(..length)?)))
+}
+
+fn classify_handle(body: &str) -> TemplateToken<'_> {
+    let start = body.trim_start_matches('{').trim();
+    if start.len() < 2 {
+        return TemplateToken::Replacement(start);
+    }
+    let mut chars = start.chars();
+    let Some(first) = chars.next() else {
+        return TemplateToken::Replacement(start);
+    };
+    let rest = chars.as_str();
+    match first {
+        '#' => TemplateToken::OpenConditional(rest.trim_start()),
+        '/' => TemplateToken::CloseConditional(rest.trim_start()),
+        '^' => TemplateToken::OpenNegated(rest.trim_start()),
+        _ => TemplateToken::Replacement(start),
+    }
+}
+
+fn parse_template_nodes<'a>(
+    tokens: &[TemplateToken<'a>],
+    position: &mut usize,
+    open: Option<&'a str>,
+) -> Option<Vec<TemplateNode>> {
+    let mut nodes = Vec::new();
+    while let Some(token) = tokens.get(*position) {
+        *position = position.saturating_add(1);
+        match token {
+            TemplateToken::Text => (),
+            TemplateToken::Replacement(body) => {
+                let key = body.rsplit(':').next().unwrap_or_default();
+                nodes.push(TemplateNode::Replacement(key.to_owned()));
+            }
+            TemplateToken::OpenConditional(key) => {
+                let children =
+                    parse_template_nodes(tokens, position, Some(key))?;
+                nodes.push(TemplateNode::Conditional {
+                    key: (*key).to_owned(),
+                    negated: false,
+                    children,
+                });
+            }
+            TemplateToken::OpenNegated(key) => {
+                let children =
+                    parse_template_nodes(tokens, position, Some(key))?;
+                nodes.push(TemplateNode::Conditional {
+                    key: (*key).to_owned(),
+                    negated: true,
+                    children,
+                });
+            }
+            TemplateToken::CloseConditional(key) => {
+                return (open == Some(*key)).then_some(nodes);
+            }
+        }
+    }
+    if open.is_some() { None } else { Some(nodes) }
+}
+
+/// True when the template shows something with only the given fields filled.
+fn template_renders(nodes: &[TemplateNode], nonempty: &BTreeSet<&str>) -> bool {
+    !template_is_blank(nodes, nonempty)
+}
+
+/// Mirrors Anki's legacy cache: a negated conditional resolves to its children,
+/// so the requirement may say a field is needed when only its absence matters.
+fn template_is_blank(
+    nodes: &[TemplateNode],
+    nonempty: &BTreeSet<&str>,
+) -> bool {
+    for node in nodes {
+        match node {
+            TemplateNode::Replacement(key) => {
+                if nonempty.contains(key.as_str()) {
+                    return false;
+                }
+            }
+            TemplateNode::Conditional {
+                key,
+                negated,
+                children,
+            } => {
+                if !negated && !nonempty.contains(key.as_str()) {
+                    continue;
+                }
+                if !template_is_blank(children, nonempty) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// The requirements Anki caches for a template: the fields that fill it on
+/// their own, or all the fields it needs together, or none when it cannot
+/// render at all.
+fn template_requirements(
+    nodes: Option<&[TemplateNode]>,
+    fields: &BTreeMap<&str, u16>,
+) -> (&'static str, Vec<u16>) {
+    let Some(nodes) = nodes else {
+        return ("none", Vec::new());
+    };
+    let mut single = BTreeSet::new();
+    for name in fields.keys() {
+        let nonempty = BTreeSet::from([*name]);
+        if template_renders(nodes, &nonempty)
+            && let Some(ord) = fields.get(name)
+        {
+            let _ = single.insert(*ord);
+        }
+    }
+    if !single.is_empty() {
+        return ("any", single.into_iter().collect());
+    }
+    let mut nonempty: BTreeSet<&str> = fields.keys().copied().collect();
+    let mut ords: BTreeSet<u16> = fields.values().copied().collect();
+    for (name, ord) in fields {
+        let _ = nonempty.remove(name);
+        if template_renders(nodes, &nonempty) {
+            let _ = ords.remove(ord);
+        }
+        let _ = nonempty.insert(name);
+    }
+    if !ords.is_empty() && template_renders(nodes, &nonempty) {
+        ("all", ords.into_iter().collect())
+    } else {
+        ("none", Vec::new())
+    }
+}
+
+/// Replaces the requirements a package stores with the ones Anki derives from
+/// the question templates.
+fn set_requirements(model: &mut NoteModel) {
+    let fields: BTreeMap<&str, u16> = model
+        .fields
+        .iter()
+        .enumerate()
+        .map(|(ord, name)| {
+            (name.as_str(), u16::try_from(ord).unwrap_or_default())
+        })
+        .collect();
+    let requirements: Vec<Value> = model
+        .templates
+        .iter()
+        .enumerate()
+        .map(|(ord, template)| {
+            let parsed = parse_template(&template.question_format);
+            let (kind, ords) =
+                template_requirements(parsed.as_deref(), &fields);
+            json!([ord, kind, ords])
+        })
+        .collect();
+    let Some(raw) = model.raw_json.as_deref() else {
+        return;
+    };
+    let Ok(mut entry) = serde_json::from_str::<Value>(raw) else {
+        return;
+    };
+    if let Some(object) = entry.as_object_mut() {
+        let _ = object.insert("req".to_owned(), Value::Array(requirements));
+        model.raw_json = serde_json::to_string(&entry).ok();
+    }
+}
+
+/// Takes the field tags of an imported note type from the package, one per
+/// field. A field Anki stores no tag for keeps none, and a cloze field tag is
+/// not invented from the question template.
+fn set_field_tags(model: &mut NoteModel) {
+    let Some(raw) = model.raw_json.as_deref() else {
+        return;
+    };
+    let Ok(entry) = serde_json::from_str::<Value>(raw) else {
+        return;
+    };
+    let Some(fields) = entry.get("flds").and_then(Value::as_array) else {
+        return;
+    };
+    model.field_tags = fields
+        .iter()
+        .map(|field| {
+            field
+                .get("tag")
+                .and_then(Value::as_u64)
+                .and_then(|tag| u32::try_from(tag).ok())
+        })
+        .collect();
 }
 
 fn templates_match(target: &NoteModel, source: &NoteModel) -> bool {

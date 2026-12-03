@@ -2806,6 +2806,7 @@ fn added_note_types_initialize_accepted_mtime() {
         let mut source = model(mid, "Basic", &["Front"]);
         if let Some(object) = source.as_object_mut() {
             let _ = object.insert("mod".to_owned(), json!(modified));
+            let _ = object.insert("originalId".to_owned(), json!(10));
         }
         let source_path = fixture.collection11(
             &format!("add-mtime-{mid}"),

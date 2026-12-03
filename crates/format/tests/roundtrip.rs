@@ -1330,7 +1330,7 @@ fn package_meta(fields: &[&str], extra_decks: &[Value]) -> SourceMeta {
 }
 
 #[test]
-fn fresh_import_merges_named_deck_and_model() {
+fn fresh_import_merges_the_deck_and_adds_a_second_note_type() {
     let dir = tempfile::tempdir().unwrap();
     let meta = package_meta(&["Front", "Back"], &[]);
     let package = merge_package(
@@ -1346,11 +1346,15 @@ fn fresh_import_merges_named_deck_and_model() {
     let models = col_column(&connection, "models");
     assert_eq!(entry_names(&decks), ["Default".to_owned()]);
     assert_eq!(entry_ids(&decks, "Default"), [1]);
-    assert_eq!(entry_names(&models), ["Basic".to_owned()]);
+    assert_eq!(
+        entry_names(&models),
+        ["Basic".to_owned(), "Basic+".to_owned()]
+    );
     assert_eq!(entry_ids(&models, "Basic"), [1]);
+    assert_eq!(entry_ids(&models, "Basic+"), [PACKAGE_MODEL_ID]);
     assert_eq!(
         query_id(&connection, "SELECT mid FROM notes WHERE guid = ?", "flags"),
-        1
+        PACKAGE_MODEL_ID
     );
     assert_eq!(
         query_id(&connection, "SELECT did FROM cards WHERE nid = ?", "10"),
@@ -1799,7 +1803,7 @@ fn schema18_seed(mid: i64, deck_id: i64) -> Seed {
 }
 
 #[test]
-fn schema18_source_merges_deck_and_note_type_by_name() {
+fn schema18_source_merges_the_deck_by_name() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("schema18-source.anki2");
     write_schema18_collection(
@@ -1824,14 +1828,19 @@ fn schema18_source_merges_deck_and_note_type_by_name() {
     );
     assert_eq!(entry_ids(&decks, "Default"), [1]);
     let models = col_column(&connection, "models");
+    assert_eq!(
+        entry_names(&models),
+        ["Basic".to_owned(), "Basic+".to_owned()]
+    );
     assert_eq!(entry_ids(&models, "Basic"), [1]);
+    assert_eq!(entry_ids(&models, "Basic+"), [77]);
     assert_eq!(
         query_id(
             &connection,
             "SELECT mid FROM notes WHERE guid = ?",
             "schema18"
         ),
-        1
+        77
     );
     assert_eq!(
         query_id(&connection, "SELECT did FROM cards WHERE nid = ?", "10"),
@@ -2092,7 +2101,7 @@ fn schema18_destination_keeps_tables_in_sync_with_merged_metadata() {
     );
     assert_eq!(
         strings(&connection, "SELECT name FROM notetypes ORDER BY id"),
-        ["Basic".to_owned()]
+        ["Basic".to_owned(), "Basic+".to_owned()]
     );
     for column in ["models", "decks", "dconf", "tags"] {
         let stored: String = connection
@@ -2123,7 +2132,7 @@ fn schema18_destination_keeps_tables_in_sync_with_merged_metadata() {
             "SELECT mid FROM notes WHERE guid = ?",
             "merged"
         ),
-        1
+        PACKAGE_MODEL_ID
     );
 }
 
