@@ -508,6 +508,32 @@ fn trend_bars(rt: &Rt) -> Vec<rune::ElementInfo> {
         .collect()
 }
 
+/// A new range draws its own bars whole, with nothing of the old range fading
+/// in over them.
+#[test]
+fn switching_the_range_lands_the_trend_bars_whole() -> Result<(), String> {
+    let mut f = statistics_fixture_at(1, (1280.0, 1800.0))?;
+    stats_history(&mut f.rt, 5);
+    f.rt.frame(0.0);
+
+    for key in [
+        "stats-range-quarter",
+        "stats-range-all",
+        "stats-range-month",
+    ] {
+        click_key(&mut f.rt, key)?;
+        for bar in trend_bars(&f.rt) {
+            assert_eq!(
+                bar.opacity,
+                1.0,
+                "{} fades in after {key}",
+                bar.key.unwrap_or_default()
+            );
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn statistics_trends_follow_the_range_picker() -> Result<(), String> {
     let mut f = statistics_fixture_at(1, (1280.0, 1800.0))?;

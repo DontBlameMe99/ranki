@@ -69,6 +69,10 @@ pub(super) fn plot(key: &'static str, gap: f32, height: f32) -> El {
         .gap(gap)
         .items_end()
         .min_w(0.0)
+        // Another range brings another set of bars. Landing them in one frame
+        // keeps the bars of the range being left from drawing over the new
+        // ones while they fade.
+        .instant_changes()
 }
 
 /// One bar of a plot, grown to share the plot's width.
