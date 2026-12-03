@@ -2,6 +2,7 @@
 //!
 //! The shared vocabulary lands before every screen adopts it.
 
+mod border;
 mod swatches;
 
 use ranki_model::ThemeChoice;
@@ -10,6 +11,7 @@ use rune::color::{hex, srgb_decode, srgb_encode};
 use rune::tok::{TextStyle, motion};
 use std::sync::OnceLock;
 
+pub use border::{BORDER_WIDTH, Bordered, Edge, Rounding};
 pub use swatches::card_colors;
 
 /// Dark Catppuccin Mocha, the palette used by the mockups.
@@ -409,17 +411,14 @@ pub const SPACE_BLOCK: f32 = 16.0;
 pub const SPACE_SECTION: f32 = 24.0;
 pub const SPACE_GUTTER: f32 = 32.0;
 
-/// Shared geometry for action buttons. Height, radius, and padding stay on the
+/// Shared geometry for action buttons. Height and padding stay on the
 /// four-pixel grid; only color and label distinguish primary from secondary.
 pub const BUTTON_HEIGHT: f32 = 44.0;
-pub const BUTTON_RADIUS: f32 = 12.0;
 pub const BUTTON_PADDING_X: f32 = SPACE_BLOCK;
 pub const BUTTON_TEXT_SIZE: f32 = 14.0;
 
-/// Shapes shared by panels, previews, and controls across screens.
-pub const PANEL_RADIUS: f32 = 20.0;
+/// Padding inside a panel. Its corners come from [`Rounding`].
 pub const PANEL_PADDING: f32 = SPACE_SECTION;
-pub const CONTROL_RADIUS: f32 = BUTTON_RADIUS;
 
 /// Compact actions sit below the standard button.
 pub const COMPACT_BUTTON_HEIGHT: f32 = 36.0;
@@ -453,7 +452,6 @@ pub const TOPBAR_HEIGHT: f32 = 72.0;
 pub const FOOTER_HEIGHT: f32 = 64.0;
 pub const STAGE_WIDTH: f32 = 1064.0;
 pub const STAGE_HEIGHT: f32 = 528.0;
-pub const STAGE_RADIUS: f32 = 32.0;
 pub const STAGE_PADDING: f32 = SPACE_GUTTER;
 pub const CONTROL_HEIGHT: f32 = 76.0;
 pub const RATING_GAP: f32 = SPACE_RELATED;
@@ -585,20 +583,20 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_RADIUS, BUTTON_TEXT_SIZE,
-        COMPACT_BUTTON_HEIGHT, CONTENT_COMPACT_WIDTH, CONTROL_RADIUS,
-        MOBILE_NAV_HEIGHT, MOBILE_NAV_INSET, MOBILE_TOUCH_TARGET, MOBILE_WIDTH,
+        BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_TEXT_SIZE,
+        COMPACT_BUTTON_HEIGHT, CONTENT_COMPACT_WIDTH, MOBILE_NAV_HEIGHT,
+        MOBILE_NAV_INSET, MOBILE_TOUCH_TARGET, MOBILE_WIDTH,
         MOTION_PROGRESS_MS, MOTION_QUICK_MS, NAV_AUTO_COMPACT_WIDTH,
         NAV_COMPACT_WIDTH, NAV_WIDTH, NAV_WIDTH_MAX, NAV_WIDTH_MIN,
-        NAV_WORD_FADE_WIDTH, PAGE_X, PANEL_PADDING, PANEL_RADIUS,
-        PROGRESS_HEIGHT, PROGRESS_WIDTH, RATING_GAP, SPACE_BLOCK, SPACE_GROUP,
-        SPACE_GUTTER, SPACE_INLINE, SPACE_RELATED, SPACE_SECTION, STAGE_HEIGHT,
-        STAGE_PADDING, STAGE_RADIUS, STAGE_WIDTH, TEXT_CAPTION, TEXT_HEADING,
-        TEXT_LABEL, TEXT_OVERLINE, TEXT_SECTION, Theme, accent_hover,
-        accent_press, alpha, blend, compact_content, contrast, control_border,
-        deck_hue, h, interval_label, is_mobile_width, keycap_ink, latte, mocha,
-        muted_ink, nav_width, nav_word_alpha, page_padding, page_width,
-        palette, parse_hex_color, placeholder_color, rating_fill, rating_label,
+        NAV_WORD_FADE_WIDTH, PAGE_X, PANEL_PADDING, PROGRESS_HEIGHT,
+        PROGRESS_WIDTH, RATING_GAP, SPACE_BLOCK, SPACE_GROUP, SPACE_GUTTER,
+        SPACE_INLINE, SPACE_RELATED, SPACE_SECTION, STAGE_HEIGHT,
+        STAGE_PADDING, STAGE_WIDTH, TEXT_CAPTION, TEXT_HEADING, TEXT_LABEL,
+        TEXT_OVERLINE, TEXT_SECTION, Theme, accent_hover, accent_press, alpha,
+        blend, compact_content, contrast, control_border, deck_hue, h,
+        interval_label, is_mobile_width, keycap_ink, latte, mocha, muted_ink,
+        nav_width, nav_word_alpha, page_padding, page_width, palette,
+        parse_hex_color, placeholder_color, rating_fill, rating_label,
         resolve_theme, stage_width, text_style, visible_nav_width,
     };
     use crate::ThemeChoice;
@@ -669,7 +667,6 @@ mod tests {
     fn layout_constants_match_the_artboard() {
         assert_eq!(STAGE_WIDTH, 1064.0);
         assert_eq!(STAGE_HEIGHT, 528.0);
-        assert_eq!(STAGE_RADIUS, 32.0);
         assert_eq!(PROGRESS_WIDTH, 420.0);
         assert_eq!(PROGRESS_HEIGHT, 6.0);
     }
@@ -721,16 +718,9 @@ mod tests {
 
     #[test]
     fn shared_surface_and_control_tokens_stay_on_the_grid() {
-        assert_eq!(PANEL_RADIUS, 20.0);
         assert_eq!(PANEL_PADDING, SPACE_SECTION);
-        assert_eq!(CONTROL_RADIUS, BUTTON_RADIUS);
         assert_eq!(COMPACT_BUTTON_HEIGHT, 36.0);
-        for value in [
-            PANEL_RADIUS,
-            PANEL_PADDING,
-            CONTROL_RADIUS,
-            COMPACT_BUTTON_HEIGHT,
-        ] {
+        for value in [PANEL_PADDING, COMPACT_BUTTON_HEIGHT] {
             assert_eq!(value % 4.0, 0.0);
         }
     }
@@ -844,10 +834,9 @@ mod tests {
     #[test]
     fn button_geometry_is_shared_and_on_the_four_pixel_grid() {
         assert_eq!(BUTTON_HEIGHT, 44.0);
-        assert_eq!(BUTTON_RADIUS, 12.0);
         assert_eq!(BUTTON_PADDING_X, SPACE_BLOCK);
         assert_eq!(BUTTON_TEXT_SIZE, 14.0);
-        for value in [BUTTON_HEIGHT, BUTTON_RADIUS, BUTTON_PADDING_X] {
+        for value in [BUTTON_HEIGHT, BUTTON_PADDING_X] {
             assert_eq!(value % 4.0, 0.0);
         }
     }

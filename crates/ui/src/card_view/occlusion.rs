@@ -11,7 +11,7 @@ use crate::app::State as AppState;
 use crate::card_view::content::Side;
 use crate::card_view::media::{MediaRef, media_path, picture_size};
 use crate::card_view::render::Rendered;
-use crate::theme::{Palette, alpha};
+use crate::theme::{Bordered, Palette, Rounding, alpha};
 
 /// Occlusion overlay with image-relative coordinates.
 #[derive(Clone, Debug, PartialEq)]
@@ -241,11 +241,11 @@ pub fn occlusion_layer(
             .absolute(mask.left * width, mask.top * height)
             .size(mask.width * width, mask.height * height)
             .fill(fill)
-            .border(1.0, border);
+            .rim(border);
         if mask.shape == ShapeKind::Ellipse {
-            shape = shape.radius(10_000.0);
+            shape = shape.rounded(Rounding::Pill);
         } else if mask.shape == ShapeKind::Text {
-            shape = shape.radius(4.0);
+            shape = shape.rounded(Rounding::Mark);
             if reveal && let Some(label) = mask.text.as_ref() {
                 shape = shape.child(
                     text(label.clone())
@@ -255,7 +255,7 @@ pub fn occlusion_layer(
                 );
             }
         } else {
-            shape = shape.radius(3.0);
+            shape = shape.rounded(Rounding::Mark);
         }
         layer = layer.child(shape);
     }

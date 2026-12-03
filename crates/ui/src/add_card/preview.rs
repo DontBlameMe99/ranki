@@ -7,7 +7,7 @@ use crate::{
     app::State as AppState,
     card_view::{self, Side},
     components,
-    theme::Palette,
+    theme::{self, Bordered, Palette},
 };
 
 use super::Preview;
@@ -54,7 +54,7 @@ pub(super) fn preview_panel(
         .w(width)
         .gap(s::PREVIEW_GAP)
         .padding(s::PREVIEW_PAD)
-        .radius(s::PREVIEW_RADIUS)
+        .rounded(theme::Rounding::Panel)
         .fill(colors.surface0)
         .child(header);
     let Some(preview) = state.add.preview.as_ref() else {

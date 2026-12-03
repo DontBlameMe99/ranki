@@ -10,7 +10,8 @@ use crate::{
     },
     browse,
     components::{self, ButtonTone},
-    decks, note_types, tags, theme,
+    decks, note_types, tags,
+    theme::{self, Bordered, Rounding},
 };
 
 /// Dialogs and sheets owned by the shell.
@@ -160,9 +161,9 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         .h(height)
         .gap(theme::SPACE_GROUP)
         .padding(theme::SPACE_SECTION)
-        .radius(18.0)
+        .rounded(Rounding::Panel)
         .fill(colors.mantle)
-        .border(1.0, colors.surface0)
+        .rim(colors.surface0)
         .modal(true, |app: &mut AppState| app.help_open = false)
         .child(components::modal_header(
             colors,

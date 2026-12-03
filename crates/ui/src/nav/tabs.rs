@@ -5,7 +5,8 @@ use rune::{Cx, El, Icon, TextStyle, Tx, col, row, text};
 use crate::{
     app::{State as AppState, UiAction, View, dispatch},
     components::{self, pressable},
-    icons, theme,
+    icons,
+    theme::{self, Bordered, Edge, Rounding},
 };
 
 use super::rail::{State, nav_shades};
@@ -26,7 +27,7 @@ impl State {
             .px(theme::SPACE_INLINE)
             .pb(theme::MOBILE_NAV_INSET)
             .fill(colors.crust)
-            .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0);
+            .rim_on(Edge::Top, colors.surface0);
         for item in &TABS {
             bar = bar.child(tab(state, item));
         }
@@ -91,7 +92,7 @@ fn tab(state: &AppState, item: &TabItem) -> El {
             .gap(theme::SPACE_INLINE)
             .items_center()
             .justify_center()
-            .radius(10.0)
+            .rounded(Rounding::Control)
             .fill(shades.fill)
             .color(shades.ink)
             .font(TextStyle::new(10.0, 600.0))
@@ -121,9 +122,9 @@ pub fn more_sheet(state: &AppState, layer: &mut Vec<El>) {
         .w_full()
         .gap(theme::SPACE_INLINE)
         .padding(theme::SPACE_RELATED)
-        .radius(theme::PANEL_RADIUS)
+        .rounded(theme::Rounding::Panel)
         .fill(colors.mantle)
-        .border(1.0, colors.surface0)
+        .rim(colors.surface0)
         .child(more_item(
             style,
             "more-settings",
@@ -190,7 +191,7 @@ fn more_item(
             .items_center()
             .gap(theme::SPACE_RELATED)
             .px(theme::SPACE_RELATED)
-            .radius(theme::CONTROL_RADIUS)
+            .rounded(theme::Rounding::Control)
             .fill(shades.fill)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                 state.nav.more_open = false;

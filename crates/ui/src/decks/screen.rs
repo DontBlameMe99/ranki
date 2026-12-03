@@ -7,7 +7,7 @@ use crate::{
     app::{Confirmation, State as AppState},
     components::{self, ButtonTone},
     icons,
-    theme::{self, Style},
+    theme::{self, Bordered, Style},
 };
 
 use super::{
@@ -345,7 +345,7 @@ impl State {
                 .justify_center()
                 .gap(theme::SPACE_GROUP)
                 .px(29.0)
-                .radius(28.0)
+                .rounded(theme::Rounding::Pill)
                 .fill(colors.mauve)
                 .font(theme::text_style(16.0, 600.0))
                 .color(colors.crust)
@@ -362,7 +362,7 @@ impl State {
                     }
                 }),
         )
-        .border(1.0, colors.mauve)
+        .rim(colors.mauve)
         .focus_ring(2.0, 2.0, colors.mauve)
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             study(state, None, tx)
@@ -371,7 +371,7 @@ impl State {
             .w_full()
             .gap(theme::SPACE_BLOCK)
             .pt(21.0)
-            .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface1)
+            .rim_on(theme::Edge::Top, colors.surface1)
             .child(queue_stat(
                 colors,
                 "New",
@@ -395,9 +395,9 @@ impl State {
             .min_w(0.0)
             .gap(theme::SPACE_SECTION)
             .padding(25.0)
-            .radius(theme::PANEL_RADIUS)
+            .rounded(theme::Rounding::Panel)
             .fill(colors.surface0)
-            .border(1.0, colors.surface0)
+            .rim(colors.surface0)
             .child(
                 col().child(due_label).child(
                     row()
@@ -462,7 +462,7 @@ impl State {
                     .child(
                         el().w_full()
                             .h(forecast_height(*count))
-                            .radius(6.0)
+                            .rounded(theme::Rounding::Chip)
                             .fill(if *count == 0 {
                                 colors.surface0
                             } else {
@@ -482,9 +482,9 @@ impl State {
         }
         col()
             .padding(25.0)
-            .radius(theme::PANEL_RADIUS)
+            .rounded(theme::Rounding::Panel)
             .fill(colors.base)
-            .border(1.0, colors.surface0)
+            .rim(colors.surface0)
             .child(
                 row()
                     .w_full()
@@ -499,7 +499,7 @@ impl State {
                         row()
                             .px(12.0)
                             .py(4.0)
-                            .radius(12.0)
+                            .rounded(theme::Rounding::Control)
                             .fill(colors.surface0)
                             .child(
                                 text(format!("{total} due"))
@@ -543,7 +543,7 @@ pub(super) fn toolbar_button(
             .justify_center()
             .gap(theme::SPACE_GROUP)
             .px(19.0)
-            .radius(12.0)
+            .rounded(theme::Rounding::Control)
             .fill(shades.fill)
             .font(theme::text_style(14.0, 500.0))
             .color(colors.text)
@@ -555,7 +555,7 @@ pub(super) fn toolbar_button(
             )
             .on_press_tx(handler),
     )
-    .border(1.0, colors.surface0)
+    .rim(colors.surface0)
 }
 
 fn queue_stat(
@@ -571,7 +571,11 @@ fn queue_stat(
             row()
                 .items_center()
                 .gap(theme::SPACE_GROUP)
-                .child(el().size(8.0, 8.0).radius(4.0).fill(color))
+                .child(
+                    el().size(8.0, 8.0)
+                        .rounded(theme::Rounding::Pill)
+                        .fill(color),
+                )
                 .child(
                     text(label)
                         .font(theme::text_style(14.0, 400.0))

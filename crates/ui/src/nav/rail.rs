@@ -11,7 +11,8 @@ use crate::{
     app::{State as AppState, UiAction, View, dispatch},
     brand::RAI,
     components::{self, pressable},
-    icons, theme,
+    icons,
+    theme::{self, Bordered, Rounding},
 };
 
 type ProgressCache = RefCell<HashMap<u64, Tween<[f32; 4]>>>;
@@ -436,7 +437,7 @@ fn add_entry(state: &AppState, nav: &State, spring: Spring) -> El {
             .px(theme::SPACE_RELATED)
             .gap(theme::SPACE_GROUP)
             .items_center()
-            .radius(12.0)
+            .rounded(Rounding::Control)
             .fill(shades.fill)
             .color(shades.ink)
             .font(TextStyle::new(14.0, 600.0))
@@ -495,7 +496,7 @@ fn rail_item(
             .px(theme::SPACE_RELATED)
             .gap(theme::SPACE_RELATED)
             .items_center()
-            .radius(10.0)
+            .rounded(Rounding::Control)
             .fill(shades.fill)
             .color(shades.ink)
             .font(TextStyle::new(14.0, 600.0))

@@ -15,13 +15,11 @@ pub(super) const TITLE_SIZE: f32 = 28.0;
 pub(super) const TITLE_TRACKING: f32 = -0.28;
 pub(super) const SEARCH_WIDTH: f32 = 420.0;
 pub(super) const SEARCH_HEIGHT: f32 = 48.0;
-pub(super) const SEARCH_RADIUS: f32 = 14.0;
 pub(super) const SEARCH_ICON_X: f32 = 16.0;
 pub(super) const SEARCH_TEXT_X: f32 = 47.0;
 
 pub(super) const GRID_GAP: f32 = 24.0;
 pub(super) const PREVIEW_WIDTH: f32 = 340.0;
-pub(super) const PANEL_RADIUS: f32 = 20.0;
 pub(super) const TABLE_MIN_HEIGHT: f32 = 140.0;
 pub(super) const MOBILE_PREVIEW_MIN_HEIGHT: f32 = 160.0;
 /// Share of the window height the preview may take on a narrow screen, so the
@@ -51,11 +49,8 @@ pub(super) const MOBILE_CARD_MARKER_X: f32 = 38.0;
 pub(super) const MARKER_WIDTH: f32 = 2.0;
 
 pub(super) const BUTTON_SIZE: f32 = 44.0;
-pub(super) const BUTTON_RADIUS: f32 = 10.0;
 pub(super) const TILE_SIZE: f32 = 40.0;
 pub(super) const TILE_SMALL_SIZE: f32 = 32.0;
-pub(super) const TILE_RADIUS: f32 = 12.0;
-pub(super) const TILE_SMALL_RADIUS: f32 = 10.0;
 pub(super) const TILE_ICON_SIZE: f32 = 18.0;
 pub(super) const TILE_SMALL_ICON_SIZE: f32 = 16.0;
 
@@ -64,7 +59,6 @@ pub(super) const PREVIEW_STICKY_TOP: f32 = 24.0;
 pub(super) const PREVIEW_KV_GAP: f32 = 16.0;
 pub(super) const FIELD_PAD_X: f32 = 16.0;
 pub(super) const FIELD_PAD_Y: f32 = 14.0;
-pub(super) const FIELD_BORDER: f32 = 1.0;
 
 pub(super) fn is_wide(viewport_width: f32) -> bool {
     viewport_width > BREAKPOINT

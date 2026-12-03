@@ -10,7 +10,7 @@ use crate::{
     app::{self, State as AppState, UiAction},
     components, icons,
     theme::{
-        self, BUTTON_HEIGHT, CONTROL_RADIUS, Palette, control_border,
+        self, BUTTON_HEIGHT, Bordered, Edge, Palette, Rounding, control_border,
         muted_ink, text_style,
     },
 };
@@ -364,8 +364,8 @@ fn key_field(
         .w_full()
         .h(56.0)
         .fill(colors.mantle)
-        .radius(CONTROL_RADIUS)
-        .border_sides([1.0, 1.0, 3.0, 1.0], control_border(colors))
+        .rounded(Rounding::Control)
+        .rim(control_border(colors))
         .border_layout()
         .focus_within_ring(2.0, 2.0, colors.mauve)
         .center_y()
@@ -432,7 +432,7 @@ pub(super) fn easy_days_card(
                 .role("rowheader")
                 .w_full()
                 .h(if index == 2 { 46.5 } else { 47.0 })
-                .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
+                .rim_on(Edge::Top, colors.surface0)
                 .border_layout()
                 .items_start()
                 .justify_center()
@@ -481,7 +481,7 @@ pub(super) fn easy_days_card(
                     .role("cell")
                     .w_full()
                     .h(if choice == 2 { 46.5 } else { 47.0 })
-                    .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
+                    .rim_on(Edge::Top, colors.surface0)
                     .border_layout()
                     .items_center()
                     .justify_center()
@@ -568,26 +568,27 @@ fn radio(
         .cursor(Cursor::Pointer)
         .on_press_tx(on_press)
         .size(20.0, 20.0)
-        .radius(10.0)
+        .rounded(Rounding::Pill)
         .fill(if selected {
             colors.mauve
         } else {
             colors.mantle
         })
-        .border(
-            if selected { 0.0 } else { 1.0 },
-            if selected { colors.mauve } else { rim },
-        )
+        .rim(if selected { colors.mauve } else { rim })
         .items_center()
         .justify_center();
     if selected {
         ring.child(
             el().size(16.0, 16.0)
-                .radius(8.0)
+                .rounded(Rounding::Pill)
                 .fill(colors.crust)
                 .items_center()
                 .justify_center()
-                .child(el().size(10.0, 10.0).radius(5.0).fill(colors.mauve)),
+                .child(
+                    el().size(10.0, 10.0)
+                        .rounded(Rounding::Pill)
+                        .fill(colors.mauve),
+                ),
         )
     } else {
         ring
@@ -604,6 +605,5 @@ fn easy_day_help(day: &str, choice: usize) -> String {
 }
 
 fn without_border(el: El) -> El {
-    el.border_sides([0.0, 0.0, 0.0, 0.0], Color::TRANSPARENT)
-        .border_layout()
+    el.rim_on(Edge::None, Color::TRANSPARENT).border_layout()
 }

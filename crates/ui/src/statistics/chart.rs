@@ -2,7 +2,7 @@
 
 use rune::{Color, El, el, row, text};
 
-use crate::theme::{self, Palette};
+use crate::theme::{self, Bordered, Palette, Rounding};
 
 /// Height of a plot and of its tallest bar.
 pub(super) const PLOT_HEIGHT: f32 = 176.0;
@@ -97,7 +97,7 @@ pub(super) fn bar(
                 .w_full()
                 .max_w(BAR_MAX)
                 .h(bar_height(value, peak))
-                .radius(6.0)
+                .rounded(Rounding::Mark)
                 .fill(hue)
                 .label(label),
         )

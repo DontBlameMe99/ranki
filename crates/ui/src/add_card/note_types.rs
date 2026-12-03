@@ -5,7 +5,9 @@ use rune::{Color, El, Icon, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::{
-    app::State as AppState, components, icons, stock_types as names, theme,
+    app::State as AppState,
+    components, icons, stock_types as names,
+    theme::{self, Bordered, Rounding},
 };
 
 use super::fields::reset_fields;
@@ -149,10 +151,6 @@ fn wide_columns(tabs: usize) -> f32 {
     clippy::too_many_arguments,
     reason = "the card grid view contract includes content width"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one card's layout and its press handler stay together"
-)]
 pub(super) fn note_cards(
     state: &AppState,
     _kit: &kit::Kit,
@@ -201,15 +199,12 @@ pub(super) fn note_cards(
         .gap(6.0)
         .py(s::TYPE_PAD)
         .px(s::TYPE_SIDE_PAD)
-        .radius(s::TYPE_RADIUS)
-        .border(
-            1.0,
-            if selected {
-                colors.mauve
-            } else {
-                colors.surface0
-            },
-        )
+        .rounded(Rounding::Panel)
+        .rim(if selected {
+            colors.mauve
+        } else {
+            colors.surface0
+        })
         .fill(if selected {
             theme::alpha(colors.mauve, 0.12)
         } else {

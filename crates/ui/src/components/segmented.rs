@@ -10,13 +10,11 @@ use std::sync::Arc;
 use rune::{Cursor, El, Spring, Tx, el, row, text};
 
 use crate::theme::{
-    CONTROL_RADIUS, Palette, TEXT_CAPTION, blend, control_border, muted_ink,
+    Bordered, Palette, Rounding, TEXT_CAPTION, blend, control_border, muted_ink,
 };
 
 /// The track's height, on the same 50 point line as the kit's controls.
 const HEIGHT: f32 = 50.0;
-/// The track's rim, which the pill sits flush against.
-const RIM: f32 = 1.0;
 /// Room left and right of a segment's label.
 const PADDING_X: f32 = 18.0;
 
@@ -77,17 +75,16 @@ impl<S: 'static> Segmented<S> {
     #[must_use]
     pub fn build(self, colors: Palette, spring: Spring) -> El {
         let count = self.labels.len().max(1);
-        let radius = CONTROL_RADIUS - RIM;
         let mut track = row()
             .key(self.key)
             .role("radiogroup")
             .label(self.name)
             .focus_group()
             .h(HEIGHT)
-            .radius(CONTROL_RADIUS)
+            .rounded(Rounding::Control)
             .center_y()
             .fill(colors.mantle)
-            .border(RIM, control_border(colors))
+            .rim(control_border(colors))
             .border_layout()
             .gap(0.0)
             .equal_columns(count);
@@ -96,7 +93,7 @@ impl<S: 'static> Segmented<S> {
                 el().key("indicator")
                     .grid_cell(selected)
                     .h_full()
-                    .radius(radius)
+                    .rounded(Rounding::Control)
                     .fill(colors.surface0)
                     .motion(spring)
                     .a11y_hidden(),
@@ -121,7 +118,7 @@ impl<S: 'static> Segmented<S> {
                 .h_full()
                 .px(PADDING_X)
                 .center()
-                .radius(radius)
+                .rounded(Rounding::Control)
                 .cursor(Cursor::Pointer)
                 .focus_ring(2.0, -2.0, colors.mauve)
                 .child(

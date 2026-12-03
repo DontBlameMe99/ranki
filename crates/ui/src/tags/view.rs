@@ -13,7 +13,7 @@ use crate::{
     app::{Confirmation, State as AppState},
     components::{self, ButtonTone},
     icons,
-    theme::{self, Style},
+    theme::{self, Bordered, Style},
 };
 
 use super::actions::{close_dialog, open_add, open_rename, submit};
@@ -209,9 +209,9 @@ impl State {
             .min_w(0.0)
             .gap(theme::SPACE_INLINE)
             .padding(theme::SPACE_GROUP)
-            .radius(theme::PANEL_RADIUS)
+            .rounded(theme::Rounding::Panel)
             .fill(colors.base)
-            .border(1.0, colors.surface0);
+            .rim(colors.surface0);
         for tag in &visible {
             panel = panel.child(self.list_row(style, tag));
         }
@@ -232,7 +232,7 @@ impl State {
             .items_center()
             .gap(theme::SPACE_RELATED)
             .padding(theme::SPACE_RELATED)
-            .radius(theme::CONTROL_RADIUS)
+            .rounded(theme::Rounding::Control)
             .fill(colors.mantle)
             .child(
                 col()
@@ -329,9 +329,9 @@ fn empty_state(
         .w_full()
         .gap(theme::SPACE_GROUP)
         .padding(theme::SPACE_SECTION)
-        .radius(theme::PANEL_RADIUS)
+        .rounded(theme::Rounding::Panel)
         .fill(colors.base)
-        .border(1.0, colors.surface0)
+        .rim(colors.surface0)
         .child(
             text(title.to_owned())
                 .font(theme::text_style(15.0, 600.0))
@@ -387,9 +387,9 @@ fn line_input(style: Style, edit: &TextEdit, key: String) -> El {
         .items_center()
         .px(theme::SPACE_RELATED)
         .gap(theme::SPACE_GROUP)
-        .radius(theme::CONTROL_RADIUS)
+        .rounded(theme::Rounding::Control)
         .fill(colors.surface0)
-        .border(1.0, colors.surface1)
+        .rim(colors.surface1)
         .child(
             rune::text_input(edit, theme::text_style(14.0, 400.0))
                 .key(key)

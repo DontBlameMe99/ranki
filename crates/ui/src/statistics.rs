@@ -22,7 +22,7 @@ use rune::{Anim, Color, Cursor, Cx, El, ScrollSpec, col, el, row, text};
 use crate::{
     app::{State as AppState, UiAction, dispatch},
     components,
-    theme::{self, Palette, SPACE_GROUP, SPACE_SECTION},
+    theme::{self, Bordered, Palette, Rounding, SPACE_GROUP, SPACE_SECTION},
 };
 
 use self::refresh::PendingResult;
@@ -192,9 +192,9 @@ fn range_picker(colors: Palette, selected: Range) -> El {
     let mut pills = row()
         .gap(2.0)
         .padding(3.0)
-        .radius(12.0)
+        .rounded(Rounding::Control)
         .fill(colors.mantle)
-        .border(1.0, colors.surface0)
+        .rim(colors.surface0)
         .border_layout();
     for range in Range::ALL {
         let picked = selected == range;
@@ -208,7 +208,7 @@ fn range_picker(colors: Palette, selected: Range) -> El {
                 .help(range_help(range))
                 .h(30.0)
                 .px(14.0)
-                .radius(9.0)
+                .rounded(Rounding::Chip)
                 .items_center()
                 .justify_center()
                 .cursor(Cursor::Pointer)
@@ -289,9 +289,9 @@ fn card(
         .w_full()
         .px(CARD_PADDING_X)
         .py(CARD_PADDING_Y)
-        .radius(theme::PANEL_RADIUS)
+        .rounded(Rounding::Panel)
         .fill(colors.base)
-        .border(1.0, colors.surface0)
+        .rim(colors.surface0)
         .child(header)
 }
 
@@ -299,7 +299,7 @@ fn dot_label(hue: rune::Color, name: &str, ink: rune::Color) -> El {
     row()
         .items_center()
         .gap(SPACE_GROUP)
-        .child(el().w(8.0).h(8.0).radius(4.0).fill(hue))
+        .child(el().w(8.0).h(8.0).rounded(Rounding::Pill).fill(hue))
         .child(label(name, 14.0, ink))
 }
 

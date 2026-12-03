@@ -4,9 +4,9 @@ use rune::{Color, El, HelpLook, TextStyle};
 use rune_kit as kit;
 
 use crate::theme::{
-    Palette, SPACE_GROUP, SPACE_INLINE, SPACE_RELATED, SPACE_SECTION, Style,
-    Theme, accent_hover, accent_press, alpha, blend, danger_hover,
-    danger_press,
+    BORDER_WIDTH, Bordered, Palette, Rounding, SPACE_GROUP, SPACE_INLINE,
+    SPACE_RELATED, SPACE_SECTION, Style, Theme, accent_hover, accent_press,
+    alpha, blend, danger_hover, danger_press,
 };
 
 /// The Rune component theme for one appearance.
@@ -49,9 +49,18 @@ pub fn kit(colors: Palette, theme: Theme) -> kit::Kit {
         colors.base
     };
     kit.c.knob_on = kit.c.knob;
+    // Kit widgets (fields, menus, switches) round on the app's scale, so a
+    // field looks the same whichever side of the kit drew it.
+    kit.radius = kit::Radius {
+        xs: Rounding::Mark.px(),
+        sm: Rounding::Chip.px(),
+        md: Rounding::Control.px(),
+        lg: Rounding::Panel.px(),
+        xl: Rounding::Sheet.px(),
+    };
     // Every dialog in the app shares one shape, title and scrim.
     kit.metrics.dialog = Some(kit::DialogMetrics {
-        radius: 24.0,
+        radius: Rounding::Sheet.px(),
         padding: SPACE_SECTION,
         title: Some(TextStyle::new(20.0, 700.0)),
     });
@@ -81,8 +90,8 @@ pub fn tooltip_look(colors: Palette, theme: Theme) -> HelpLook {
     HelpLook::system(theme == Theme::Dark)
         .fill(colors.mantle)
         .ink(colors.text)
-        .ring(1.0, colors.surface1)
-        .radius(10.0)
+        .ring(BORDER_WIDTH, colors.surface1)
+        .radius(Rounding::Control.px())
         .padding(SPACE_GROUP, SPACE_INLINE)
         .font(TextStyle::new(13.0, 500.0).lh(18.0))
         .max_width(Some(260.0))
@@ -163,7 +172,7 @@ fn neutral_shades(colors: Palette) -> Shades {
 #[must_use]
 pub fn interaction(shades: Shades, element: El) -> El {
     element
-        .border(1.0, shades.border)
+        .rim(shades.border)
         .focus_ring(2.0, 2.0, shades.focus)
         .hover_fill(shades.hover)
         .press_fill(shades.press)

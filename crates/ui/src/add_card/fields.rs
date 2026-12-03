@@ -8,7 +8,7 @@ use rune_kit as kit;
 
 use crate::{
     app::State as AppState,
-    theme::{self, Palette},
+    theme::{self, Bordered, Palette, Rounding},
 };
 
 use super::State;
@@ -98,8 +98,8 @@ pub(super) fn field_box(
     };
     let mut body = col()
         .min_h(min_height)
-        .radius(s::EDITOR_RADIUS)
-        .clip_rounded(s::EDITOR_RADIUS)
+        .rounded(Rounding::Panel)
+        .clipped(Rounding::Panel)
         .fill(colors.base)
         .child(toolbar(state, colors, index));
     body = body.child(editor_el);
@@ -115,14 +115,14 @@ pub(super) fn field_box(
     // the corner arcs.
     let box_el = col()
         .key(format!("add-field-{index}"))
-        .radius(s::EDITOR_RADIUS)
+        .rounded(Rounding::Panel)
         .child(body)
         .child(
             el().absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
-                .radius(s::EDITOR_RADIUS)
-                .border(1.0, outline)
+                .rounded(Rounding::Panel)
+                .rim(outline)
                 .a11y_hidden(),
         );
     col()

@@ -5,7 +5,7 @@ use rune::{Color, El, col, row, text};
 
 use crate::{
     app::State as AppState,
-    theme::{self, Palette},
+    theme::{self, Bordered, Palette, Rounding},
 };
 
 use super::aggregate::{Slice, Tally};
@@ -81,7 +81,7 @@ fn tile(
         .key(key)
         .px(20.0)
         .py(16.0)
-        .radius(14.0)
+        .rounded(Rounding::Control)
         .fill(colors.mantle)
         .child(dot_label(hue, name, colors.subtext))
         .child(strong(value, 28.0, colors.text).mt(6.0))

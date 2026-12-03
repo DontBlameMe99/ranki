@@ -7,8 +7,8 @@ use rune::{
 use crate::{
     icons,
     theme::{
-        BUTTON_HEIGHT, Palette, SPACE_GROUP, SPACE_RELATED, TEXT_HEADING,
-        TEXT_SECTION, alpha, text_style,
+        BUTTON_HEIGHT, Bordered, Palette, Rounding, SPACE_GROUP, SPACE_RELATED,
+        TEXT_HEADING, TEXT_SECTION, alpha, text_style,
     },
 };
 /// The search bar shell: 44 pt, rounded, flat `surface0` fill. Add the
@@ -22,7 +22,7 @@ pub fn search_shell(colors: Palette, width: f32) -> El {
         .px(SPACE_RELATED)
         .gap(SPACE_GROUP)
         .items_center()
-        .radius(12.0)
+        .rounded(Rounding::Control)
         .fill(colors.surface0)
 }
 
@@ -81,7 +81,7 @@ pub fn popup(
         .key(key)
         .absolute(x, y)
         .w(width)
-        .border(1.0, colors.surface1)
+        .rim(colors.surface1)
         .fill(colors.mantle)
 }
 

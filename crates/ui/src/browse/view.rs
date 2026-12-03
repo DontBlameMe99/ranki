@@ -15,7 +15,7 @@ use crate::{
     browse::icons::SEARCH,
     components::{self, ButtonTone},
     icons::{BURY, DECK_BOOK, PAUSE, PENCIL, PLAY, TAG_THIN, TRASH, UNBURY},
-    theme::{self, Style},
+    theme::{self, Bordered, Style},
 };
 
 use super::{
@@ -27,13 +27,13 @@ use super::{
     collapse::collapse_offsets,
     data::{BrowseEntry, load_visible_rows},
     metrics::{
-        FIELD_BORDER, FIELD_PAD_X, GRID_GAP, HEADER_GAP,
-        MOBILE_PREVIEW_MAX_RATIO, MOBILE_PREVIEW_MIN_HEIGHT, PAGE_GAP,
-        PAGE_MAX_WIDTH, PAGE_PAD_BOTTOM_DESKTOP, PAGE_PAD_BOTTOM_MOBILE,
-        PAGE_PAD_TOP_DESKTOP, PAGE_PAD_TOP_MOBILE, PAGE_PAD_X_DESKTOP,
-        PAGE_PAD_X_MOBILE, PREVIEW_WIDTH, ROW_MIN_HEIGHT, SEARCH_HEIGHT,
-        SEARCH_ICON_X, SEARCH_RADIUS, SEARCH_TEXT_X, SEARCH_WIDTH,
-        TABLE_MIN_HEIGHT, TITLE_SIZE, TITLE_TRACKING, columns, is_wide,
+        FIELD_PAD_X, GRID_GAP, HEADER_GAP, MOBILE_PREVIEW_MAX_RATIO,
+        MOBILE_PREVIEW_MIN_HEIGHT, PAGE_GAP, PAGE_MAX_WIDTH,
+        PAGE_PAD_BOTTOM_DESKTOP, PAGE_PAD_BOTTOM_MOBILE, PAGE_PAD_TOP_DESKTOP,
+        PAGE_PAD_TOP_MOBILE, PAGE_PAD_X_DESKTOP, PAGE_PAD_X_MOBILE,
+        PREVIEW_WIDTH, ROW_MIN_HEIGHT, SEARCH_HEIGHT, SEARCH_ICON_X,
+        SEARCH_TEXT_X, SEARCH_WIDTH, TABLE_MIN_HEIGHT, TITLE_SIZE,
+        TITLE_TRACKING, columns, is_wide,
     },
     query::schedule_refresh,
     table::{card_row, empty_state, group_row, header_row},
@@ -143,7 +143,7 @@ impl super::State {
         let field_width = (panel_width
             - 2.0 * theme::PANEL_PADDING
             - 2.0 * FIELD_PAD_X
-            - 2.0 * FIELD_BORDER)
+            - 2.0 * theme::BORDER_WIDTH)
             .max(0.0);
         let detail = self.detail(state, wide, preview_max, field_width);
         // The stacked body fills the window and scrolls only when it cannot.
@@ -216,9 +216,9 @@ impl super::State {
             .px(0.0)
             .gap(0.0)
             .items_center()
-            .radius(SEARCH_RADIUS)
+            .rounded(theme::Rounding::Control)
             .fill(colors.base)
-            .border(1.0, colors.surface0)
+            .rim(colors.surface0)
             .focus_within_ring(1.0, -1.0, colors.mauve)
             .child(
                 el().absolute(SEARCH_ICON_X, (SEARCH_HEIGHT - 18.0) / 2.0)
@@ -269,10 +269,10 @@ impl super::State {
             .w_full()
             .min_h(TABLE_MIN_HEIGHT)
             .min_w(0.0)
-            .radius(theme::PANEL_RADIUS)
+            .rounded(theme::Rounding::Panel)
             .fill(colors.base)
-            .border(1.0, colors.surface0)
-            .clip_rounded(theme::PANEL_RADIUS)
+            .rim(colors.surface0)
+            .clipped(theme::Rounding::Panel)
             .on_any_press(move |_state: &mut AppState, button, press, tx| {
                 on_row(tx, "browse-table", button, press, open_card_menu);
             });

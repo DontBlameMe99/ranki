@@ -14,7 +14,7 @@ use rune_kit as kit;
 use crate::app::{State as AppState, ToastKind};
 use crate::components::{self, ButtonTone};
 use crate::review;
-use crate::theme::{self, Style};
+use crate::theme::{self, Bordered, Rounding, Style};
 
 /// Days ahead the dialog opens with.
 const DEFAULT_DAYS: u32 = 7;
@@ -563,7 +563,7 @@ fn count_bar(
             el().w_full()
                 .max_w(CHART_BAR_WIDTH)
                 .h(bar_height(count, peak))
-                .radius(6.0)
+                .rounded(Rounding::Chip)
                 .fill(if count == 0 {
                     colors.surface0
                 } else {

@@ -7,7 +7,7 @@ use rune::{
 use crate::{
     app::State as AppState,
     card_view, components,
-    theme::{self, Style},
+    theme::{self, Bordered, Rounding, Style},
 };
 
 use super::{Phase, State, progress::session_complete};
@@ -337,8 +337,8 @@ impl State {
                 .w(card_width)
                 .h(stage_height)
                 .padding(stage_padding(stage_height))
-                .radius(theme::STAGE_RADIUS)
-                .clip_rounded(theme::STAGE_RADIUS)
+                .rounded(Rounding::Stage)
+                .clipped(Rounding::Stage)
                 .fill(colors.surface0)
                 .transition(presence)
                 .motion(spring)

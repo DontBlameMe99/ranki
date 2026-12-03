@@ -2,7 +2,9 @@
 
 use rune::{Color, Cursor, El, Icon, TextStyle, el, row, text};
 
-use crate::theme::{Palette, SPACE_GROUP, SPACE_INLINE, alpha, keycap_ink};
+use crate::theme::{
+    Bordered, Palette, Rounding, SPACE_GROUP, SPACE_INLINE, alpha, keycap_ink,
+};
 
 /// The keycap box: padding, radius, fill, ink, and the label it carries.
 #[expect(
@@ -18,7 +20,7 @@ fn keycap_box(
     row()
         .px(SPACE_GROUP)
         .py(SPACE_INLINE)
-        .radius(6.0)
+        .rounded(Rounding::Chip)
         .fill(fill)
         .color(ink)
         .font(TextStyle::new(11.0, weight))
@@ -49,7 +51,11 @@ pub fn keycap_tinted(hue: Color, label: impl Into<String>) -> El {
 /// A small status or rating dot with trailing space.
 #[must_use]
 pub fn status_dot(color: Color, margin_right: f32) -> El {
-    el().w(8.0).h(8.0).radius(4.0).fill(color).mr(margin_right)
+    el().w(8.0)
+        .h(8.0)
+        .rounded(Rounding::Pill)
+        .fill(color)
+        .mr(margin_right)
 }
 
 /// A Lucide-style icon tinted for its role.
@@ -66,7 +72,7 @@ pub fn icon_tile(hue: Color, glyph: &'static Icon) -> El {
         .justify_center()
         .w(36.0)
         .h(36.0)
-        .radius(10.0)
+        .rounded(Rounding::Control)
         .fill(alpha(hue, 0.16))
         .child(icon(glyph, 18.0, hue))
 }
@@ -90,7 +96,7 @@ pub fn icon_button(
         .h(target)
         .items_center()
         .justify_center()
-        .radius(6.0)
+        .rounded(Rounding::Chip)
         .hover_fill(hover)
         .cursor(Cursor::Pointer)
         .child(icon(glyph, glyph_size, ink))

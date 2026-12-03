@@ -5,7 +5,8 @@ use rune::{Cursor, El, Tx, col, el, row, text};
 
 use crate::{
     app::{State as AppState, UiAction, dispatch},
-    components, icons, theme,
+    components, icons,
+    theme::{self, Bordered, Edge, Rounding},
 };
 
 use super::{balanced_progress_width, deck_name};
@@ -29,8 +30,8 @@ fn queue_counter(
         .gap(theme::SPACE_INLINE)
         .pb(theme::SPACE_INLINE)
         .help(help)
-        .border_sides(
-            [0.0, 0.0, 2.0, 0.0],
+        .rim_on(
+            Edge::Bottom,
             if active { hue } else { theme::alpha(hue, 0.0) },
         )
         .child(
@@ -107,14 +108,14 @@ fn progress_header(state: &AppState, progress_width: f32) -> El {
             el().key("review-progress")
                 .w(progress_width)
                 .h(theme::PROGRESS_HEIGHT)
-                .radius(3.0)
+                .rounded(Rounding::Pill)
                 .fill(colors.surface0)
-                .clip_rounded(3.0)
+                .clipped(Rounding::Pill)
                 .child(
                     el().key("review-progress-fill")
                         .w(progress_width * progress_fraction(state))
                         .h_full()
-                        .radius(3.0)
+                        .rounded(Rounding::Pill)
                         .fill(colors.mauve)
                         .motion(theme::spring(state.animations())),
                 ),
@@ -134,9 +135,9 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
         .px(theme::SPACE_RELATED)
         .gap(theme::SPACE_GROUP)
         .items_center()
-        .radius(12.0)
+        .rounded(Rounding::Control)
         .fill(colors.surface0)
-        .border(1.0, theme::alpha(colors.text, 0.0))
+        .rim(theme::alpha(colors.text, 0.0))
         .hover_fill(colors.surface1)
         .press_fill(theme::alpha(colors.text, 0.08))
         .focus_ring(2.0, 2.0, colors.mauve)

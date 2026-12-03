@@ -6,7 +6,7 @@ use rune_kit as kit;
 use crate::{
     app::State as AppState,
     components,
-    theme::{self, Palette},
+    theme::{self, Bordered, Palette},
 };
 
 use super::save::validation;
@@ -158,7 +158,7 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
                 .h(32.0)
                 .px(theme::SPACE_RELATED)
                 .items_center()
-                .radius(8.0)
+                .rounded(theme::Rounding::Chip)
                 .fill(if index == selected {
                     theme::alpha(colors.mauve, 0.2)
                 } else {
@@ -200,7 +200,7 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
             width,
         )
         .padding(theme::SPACE_INLINE)
-        .radius(12.0)
+        .rounded(theme::Rounding::Control)
         .child(list),
         state.add.tag_anchor,
         |s: &mut AppState| {

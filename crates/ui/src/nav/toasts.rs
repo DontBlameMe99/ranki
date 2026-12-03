@@ -8,7 +8,8 @@ use rune::{
 
 use crate::{
     app::{State as AppState, TOAST_LIFETIME, Toast, ToastKind},
-    components, icons, theme,
+    components, icons,
+    theme::{self, Bordered, Rounding},
 };
 
 static WARNING: Icon = Icon {
@@ -156,12 +157,12 @@ fn toast_card(
         .key(format!("toast-card-{seq}"))
         .w(width)
         .h(height)
-        .radius(10.0)
+        .rounded(Rounding::Control)
         .fill(colors.surface0)
         .hover_fill(colors.surface1)
         .press_fill(colors.surface1)
-        .border(1.0, colors.surface1)
-        .clip_rounded(10.0)
+        .rim(colors.surface1)
+        .clipped(Rounding::Control)
         .cursor(Cursor::Pointer)
         .role("button")
         .label(format!("Dismiss notification: {}", toast.text))
@@ -251,9 +252,9 @@ fn toast_progress(
     el().w(track_width)
         .h(3.0)
         .mx(11.0)
-        .radius(3.0)
+        .rounded(Rounding::Pill)
         .fill(theme::alpha(hue, 0.18))
-        .clip_rounded(3.0)
+        .clipped(Rounding::Pill)
         .child(presented_fill)
 }
 

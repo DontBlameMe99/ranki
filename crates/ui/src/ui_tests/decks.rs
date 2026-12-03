@@ -395,7 +395,13 @@ fn decks_header_and_summary_match_the_redesign() -> Result<(), String> {
 
     let study_all = by_key(&f.rt, "decks-study-all");
     assert_near(study_all.rect[3], 56.0, "study all height");
-    assert_near(study_all.radius, 28.0, "study all radius");
+    assert_near(
+        study_all.radius,
+        theme::Rounding::Pill.px(),
+        "study all radius",
+    );
+    let capsule = study_all.radius.min(study_all.rect[3] * 0.5);
+    assert_near(capsule, 28.0, "study all capsule");
     assert_eq!(study_all.fill, colors.mauve, "study all fill");
     assert_type(
         &text_in(&f.rt, "Study", &study_all),
@@ -477,7 +483,7 @@ fn decks_table_and_rows_match_the_redesign() -> Result<(), String> {
             .into_iter()
             .find(|element| {
                 element.fill == colors.base
-                    && near(element.radius, 19.0)
+                    && near(element.radius, 20.0)
                     && contains(table.rect, element.rect)
             })
             .ok_or("no table body")?;
@@ -513,13 +519,13 @@ fn decks_table_and_rows_match_the_redesign() -> Result<(), String> {
             .find(|element| {
                 near(element.rect[2], 36.0)
                     && near(element.rect[3], 36.0)
-                    && near(element.radius, 10.0)
+                    && near(element.radius, 12.0)
                     && contains(root.rect, element.rect)
             })
             .ok_or("no root deck tile")?;
     assert_near(tile.rect[2], 36.0, "root tile width");
     assert_near(tile.rect[3], 36.0, "root tile height");
-    assert_near(tile.radius, 10.0, "root tile radius");
+    assert_near(tile.radius, 12.0, "root tile radius");
 
     assert!(
         row_study_button(&f.rt, &root).is_none(),
@@ -537,7 +543,7 @@ fn decks_table_and_rows_match_the_redesign() -> Result<(), String> {
             .ok_or("no root deck menu trigger")?;
     assert_near(menu.rect[2], 44.0, "menu trigger width");
     assert_near(menu.rect[3], 44.0, "menu trigger height");
-    assert_near(menu.radius, 10.0, "menu trigger radius");
+    assert_near(menu.radius, 12.0, "menu trigger radius");
     let dots = text_in(&f.rt, "•••", &menu);
     assert_eq!(dots.text.as_deref(), Some("•••"));
     assert_type(&dots, 11.0, 400.0, "menu dots");

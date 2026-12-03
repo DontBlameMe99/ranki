@@ -17,7 +17,7 @@ use rune_kit::ScrollBar;
 use crate::{
     app::State as AppState,
     components,
-    theme::{self, Style},
+    theme::{self, Bordered, Rounding, Style},
 };
 
 /// Open dialog state. Closed while `deck` is `None`.
@@ -147,9 +147,9 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
         .min_w(0.0)
         .gap(theme::SPACE_GROUP)
         .padding(theme::SPACE_SECTION)
-        .radius(24.0)
+        .rounded(Rounding::Sheet)
         .fill(colors.mantle)
-        .border(1.0, colors.surface0)
+        .rim(colors.surface0)
         .on_key_preview(view::key_preview)
         .modal(true, close)
         .child(components::modal_header(colors, title, close))

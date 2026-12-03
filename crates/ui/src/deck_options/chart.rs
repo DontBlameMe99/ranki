@@ -2,7 +2,7 @@
 
 use rune::{El, col, el, row, text};
 
-use crate::theme::{self, Palette};
+use crate::theme::{self, Bordered, Palette, Rounding};
 
 use super::State;
 
@@ -10,7 +10,6 @@ use super::State;
 pub(super) const DAYS: usize = 30;
 const CHART_HEIGHT: f32 = 72.0;
 const BAR_MIN_HEIGHT: f32 = 2.0;
-const BAR_RADIUS: f32 = 3.0;
 
 pub(super) fn estimate(ui: &State, colors: Palette, width: f32) -> El {
     let counts = ui.estimate(DAYS);
@@ -97,13 +96,13 @@ fn bar(colors: Palette, index: usize, count: usize, peak: usize) -> El {
         .min_w(0.0)
         .h(CHART_HEIGHT)
         .justify_end()
-        .radius(BAR_RADIUS)
+        .rounded(Rounding::Mark)
         .fill(colors.surface0)
         .help(bar_help(index, count))
         .child(
             el().w_full()
                 .h(height(count, peak))
-                .radius(BAR_RADIUS)
+                .rounded(Rounding::Mark)
                 .fill(hue(count, colors)),
         )
 }

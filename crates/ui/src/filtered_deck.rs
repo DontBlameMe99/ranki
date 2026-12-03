@@ -11,7 +11,7 @@ use crate::app::{State as AppState, ToastKind};
 use crate::components;
 use crate::components::ButtonTone;
 use crate::decks;
-use crate::theme::{self, Style};
+use crate::theme::{self, Bordered, Rounding, Style};
 
 /// The dialog's editable form.
 #[derive(Debug)]
@@ -362,9 +362,9 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
         .min_w(0.0)
         .gap(theme::SPACE_GROUP)
         .padding(theme::SPACE_SECTION)
-        .radius(24.0)
+        .rounded(Rounding::Sheet)
         .fill(colors.mantle)
-        .border(1.0, colors.surface0)
+        .rim(colors.surface0)
         .modal(true, |state: &mut AppState| close(state))
         .child(components::modal_header(colors, title, |state| {
             close(state);

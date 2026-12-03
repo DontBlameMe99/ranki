@@ -184,7 +184,7 @@ fn statistics_heatmap_has_168_keyed_cells_with_spec_spacing()
         let cell = stats_element(&f.rt, &format!("statistics-heatmap-{index}"));
         assert_close(cell.rect[2], 28.0, &format!("cell {index} width"));
         assert_close(cell.rect[3], 28.0, &format!("cell {index} height"));
-        assert_close(cell.radius, 7.0, &format!("cell {index} radius"));
+        assert_close(cell.radius, 8.0, &format!("cell {index} radius"));
         rects.push(cell.rect);
     }
     for (index, current) in rects.iter().enumerate() {
@@ -246,7 +246,7 @@ fn statistics_tiles_match_the_spec_insets() -> Result<(), String> {
         "stats-tile-total",
     ] {
         let tile = stats_element(&f.rt, key);
-        assert_close(tile.radius, 14.0, &format!("{key} radius"));
+        assert_close(tile.radius, 12.0, &format!("{key} radius"));
         assert_fill(tile.fill, "#181825ff", key);
         let children: Vec<rune::ElementInfo> = stats_descendants(&f.rt, &tile)
             .into_iter()
@@ -793,7 +793,7 @@ fn statistics_retention_follows_the_range_and_names_the_state_split()
         "stats-retention-mature",
     ] {
         let tile = stats_element(&f.rt, key);
-        assert_close(tile.radius, 14.0, &format!("{key} radius"));
+        assert_close(tile.radius, 12.0, &format!("{key} radius"));
     }
     Ok(())
 }
