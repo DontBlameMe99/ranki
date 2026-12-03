@@ -982,6 +982,71 @@ fn import_options_can_disable_scheduling_and_presets() {
     assert_eq!(presets.as_object().unwrap().len(), 1);
 }
 
+#[test]
+fn import_keeps_an_existing_preset_and_adds_new_ones() {
+    let fixture = Fixture::new();
+    let models = entries(&[model(1, "Basic", &["Front", "Back"])]);
+    fixture.collection11(
+        "preset-keep-dest",
+        models.clone(),
+        entries(&[deck(1, "Default", 1)]),
+        entries(&[preset(1, "Default", &[1.0, 10.0])]),
+        &[],
+        &[],
+        &[],
+    );
+
+    let mut package_default = preset(1, "Default", &[1.0, 10.0]);
+    if let Some(new) = package_default
+        .get_mut("new")
+        .and_then(Value::as_object_mut)
+    {
+        let _ = new.insert("bury".into(), json!(true));
+    }
+    if let Some(rev) = package_default
+        .get_mut("rev")
+        .and_then(Value::as_object_mut)
+    {
+        let _ = rev.insert("bury".into(), json!(true));
+        let _ = rev.insert("perDay".into(), json!(100));
+    }
+    if let Some(lapse) = package_default
+        .get_mut("lapse")
+        .and_then(Value::as_object_mut)
+    {
+        let _ = lapse.insert("leechAction".into(), json!(0));
+    }
+    let source = fixture.collection11(
+        "preset-keep-source",
+        models,
+        entries(&[deck(1, "Default", 1), deck(700, "Fast", 700)]),
+        entries(&[package_default, preset(700, "Fast", &[3.0])]),
+        &[],
+        &[],
+        &[],
+    );
+    let package = fixture.package(&source, "preset-keep");
+    let (collection, report) = fixture.import(&package, "preset-keep-dest");
+    assert_eq!(report.preset_outcomes.duplicate, 1);
+    assert_eq!(report.preset_outcomes.new, 1);
+
+    let connection = Connection::open(collection).unwrap();
+    let presets = col_value(&connection, "dconf");
+    let default = presets.get("1").unwrap();
+    assert_eq!(default["name"], "Default");
+    assert_eq!(default["new"]["bury"], false);
+    assert_eq!(default["rev"]["bury"], false);
+    assert_eq!(default["rev"]["perDay"], 200);
+    assert_eq!(default["lapse"]["leechAction"], 1);
+    assert_eq!(default["new"]["delays"], json!([1.0, 10.0]));
+    let fast = presets.get("700").unwrap();
+    assert_eq!(fast["name"], "Fast");
+    assert_eq!(fast["new"]["delays"], json!([3.0]));
+    let decks = col_value(&connection, "decks");
+    assert_eq!(decks["1"]["conf"], 1);
+    assert_eq!(decks["700"]["conf"], 700);
+}
+
 fn protobuf_varint(bytes: &[u8], wanted: u64) -> Option<i64> {
     let mut position = 0;
     while position < bytes.len() {
@@ -1476,7 +1541,7 @@ fn unknown_preset_fields_survive_changed_and_unchanged_imports() {
 }
 
 #[test]
-fn colliding_preset_id_does_not_replace_unrelated_preset() {
+fn colliding_preset_id_keeps_the_existing_preset() {
     let fixture = Fixture::new();
     let models = entries(&[model(1, "Basic", &["Front", "Back"])]);
     let decks = entries(&[deck(1, "Default", 7)]);
@@ -1503,7 +1568,7 @@ fn colliding_preset_id_does_not_replace_unrelated_preset() {
     let (collection, _) = fixture.import(&package, "collide-dest");
     let connection = Connection::open(collection).unwrap();
     let presets = col_value(&connection, "dconf");
-    assert_eq!(presets.as_object().unwrap().len(), 2);
+    assert_eq!(presets.as_object().unwrap().len(), 1);
     assert_eq!(presets.get("7").unwrap().get("name").unwrap(), "Slow");
 }
 
@@ -2115,11 +2180,10 @@ fn read_proto_bytes_for_test(bytes: &[u8], wanted: u64) -> Vec<u8> {
 }
 
 #[test]
-fn remapped_preset_keeps_unknown_fields() {
+fn preset_id_clash_keeps_the_existing_preset() {
     let fixture = Fixture::new();
-    let mut fast =
+    let fast =
         ranki_storage::preset_from_json(7, &preset(7, "Fast", &[5.0]), true);
-    fast.name = "Fast".to_owned();
     let slow =
         ranki_storage::preset_from_json(7, &preset(7, "Slow", &[1.0]), true);
     let model = ranki_storage::models_from_json(
@@ -2132,23 +2196,16 @@ fn remapped_preset_keeps_unknown_fields() {
         &json!({"id": 1, "name": "Default", "conf": 7, "dyn": 0}),
     );
     fixture.collection18(
-        "remapped-preset-dest",
+        "preset-id-clash-dest",
         &slow,
         &deck,
         &model,
         &[],
         &[],
     );
-    let source = fixture.collection18(
-        "remapped-preset-source",
-        &fast,
-        &deck,
-        &model,
-        &[],
-        &[],
-    );
     {
-        let connection = Connection::open(&source).unwrap();
+        let connection =
+            Connection::open(fixture.path("preset-id-clash-dest")).unwrap();
         let mut config: Vec<u8> = connection
             .query_row(
                 "SELECT config FROM deck_config WHERE id = 7",
@@ -2164,26 +2221,34 @@ fn remapped_preset_keeps_unknown_fields() {
             )
             .unwrap();
     }
-    let package = fixture.package(&source, "remapped-preset");
-    let (collection, _) = fixture.import(&package, "remapped-preset-dest");
+    let source = fixture.collection18(
+        "preset-id-clash-source",
+        &fast,
+        &deck,
+        &model,
+        &[],
+        &[],
+    );
+    let package = fixture.package(&source, "preset-id-clash");
+    let (collection, report) = fixture.import(&package, "preset-id-clash-dest");
+    assert_eq!(report.preset_outcomes.duplicate, 1);
+    assert_eq!(report.preset_outcomes.new, 0);
     let connection = Connection::open(collection).unwrap();
     ranki_storage::register_collations(&connection).unwrap();
-    let id: i64 = connection
-        .query_row(
-            "SELECT id FROM deck_config WHERE name = 'Fast'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_ne!(id, 7);
+    assert_eq!(
+        field(&connection, "SELECT name FROM deck_config WHERE id = 7"),
+        "Slow"
+    );
     let config: Vec<u8> = connection
-        .query_row(
-            "SELECT config FROM deck_config WHERE id = ?1",
-            params![id],
-            |row| row.get(0),
-        )
+        .query_row("SELECT config FROM deck_config WHERE id = 7", [], |row| {
+            row.get(0)
+        })
         .unwrap();
     assert_eq!(protobuf_varint(&config, 99), Some(7));
+    let kind: Vec<u8> = connection
+        .query_row("SELECT kind FROM decks WHERE id = 1", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(ranki_storage::deck_kind_config_id(&kind), Some(7));
 }
 
 #[test]

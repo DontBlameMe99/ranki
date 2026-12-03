@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use serde_json::json;
 
-use super::decks::settings_equal;
 use super::models::merge_models;
 use super::should_update;
 use super::write::append_varint;
@@ -33,20 +32,6 @@ fn protobuf_rewrite_keeps_unknown_fields() {
     append_varint(&mut expected, 701);
     expected.extend([0xf8, 0x03, 0x07]);
     assert_eq!(rewritten, expected);
-}
-
-#[test]
-fn presets_compare_settings_without_stamps() {
-    let left = ranki_storage::preset_from_json(
-        1,
-        &json!({"name": "Default", "new": {"perDay": 20}}),
-        true,
-    );
-    let mut right = left.clone();
-    right.id = 9;
-    right.name = "Other".to_owned();
-    right.mtime_secs = 100;
-    assert!(settings_equal(&left, &right));
 }
 
 #[test]
