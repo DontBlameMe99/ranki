@@ -355,7 +355,7 @@ impl super::State {
         if page_scroll {
             table
         } else {
-            table.scroll_bar_styled(kit::ScrollBarStyle::from_kit(kit))
+            table.scroll_bar_styled(components::page_scroll_bar(kit, colors))
         }
     }
 

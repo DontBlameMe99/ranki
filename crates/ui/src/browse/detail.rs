@@ -47,9 +47,7 @@ impl super::State {
             .rounded(theme::Rounding::Panel)
             .fill(colors.base)
             .rim(colors.surface0);
-        if wide {
-            detail = detail.sticky_top(PREVIEW_STICKY_TOP);
-        } else {
+        if !wide {
             detail = detail.w_full().min_h(MOBILE_PREVIEW_MIN_HEIGHT);
         }
         detail = detail.max_h(max_height).scroll(ScrollSpec::default());
@@ -63,14 +61,18 @@ impl super::State {
             .gap(PREVIEW_GAP)
             .padding(theme::PANEL_PADDING);
         let Some(id) = self.selected.primary() else {
-            return detail
-                .child(content)
-                .scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit));
+            return preview_panel(
+                detail.child(content),
+                components::page_scroll_bar(&kit, colors),
+                wide,
+            );
         };
         let Some(card) = self.rows.get(&id) else {
-            return detail
-                .child(content)
-                .scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit));
+            return preview_panel(
+                detail.child(content),
+                components::page_scroll_bar(&kit, colors),
+                wide,
+            );
         };
         content.push_child(
             text("Card preview")
@@ -163,9 +165,23 @@ impl super::State {
                 occlusion.as_ref(),
             ));
         }
-        detail
-            .child(content)
-            .scroll_bar_styled(kit::ScrollBarStyle::from_kit(&kit))
+        preview_panel(
+            detail.child(content),
+            components::page_scroll_bar(&kit, colors),
+            wide,
+        )
+    }
+}
+
+/// The preview panel, scrolled behind its bar and stuck beside the table on a
+/// wide window. The stick belongs on the bar's wrapper, not the viewport: a
+/// sticky viewport paints over the bar its wrapper draws on top of it.
+fn preview_panel(panel: El, style: kit::ScrollBarStyle, wide: bool) -> El {
+    let scrolled = panel.scroll_bar_styled(style);
+    if wide {
+        scrolled.sticky_top(PREVIEW_STICKY_TOP)
+    } else {
+        scrolled
     }
 }
 

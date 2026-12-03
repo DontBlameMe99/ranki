@@ -14,10 +14,11 @@ pub use badge::{
 };
 pub use deck::{label as deck_label, path as deck_path};
 pub use look::{
-    ButtonTone, Shades, interaction, kit, pressable, tone_shades, tooltip_look,
+    ButtonTone, Shades, interaction, kit, page_scroll_bar, pressable,
+    tone_shades, tooltip_look,
 };
 #[cfg(test)]
-pub use look::{TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY};
+pub use look::{SCROLL_BAR_GAP, TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY};
 pub use segmented::Segmented;
 pub use surface::{
     card_header, close_on_outside_press, divider, modal_header, modal_layer,

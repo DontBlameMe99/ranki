@@ -2,14 +2,15 @@
 //! asynchronous row cache.
 
 use super::{
-    EPS, Fixture, Rt, STEP, assert_close, assert_menu_rows, assert_near,
-    by_key, click_key, click_key_with, contains, counting_seed, descendants,
-    double_click_key, expand_browse_decks, no_save, press, row_count,
-    runtime_at, seed, start_review, text, text_in,
+    EPS, Fixture, Rt, STEP, assert_bar_shows, assert_close, assert_menu_rows,
+    assert_near, by_key, click_key, click_key_with, contains, counting_seed,
+    descendants, double_click_key, expand_browse_decks, no_save, press,
+    row_count, runtime_at, seed, start_review, text, text_in,
 };
 use crate::{
     app::{self, Confirmation, ToastKind, UiAction, View, dispatch},
     browse::{self, QueryResult},
+    components::SCROLL_BAR_GAP,
     theme,
 };
 use ranki_model::{CardQueue, NewNote, StockModelKind};
@@ -3355,6 +3356,58 @@ fn the_card_preview_wraps_a_long_field_inside_its_panel() -> Result<(), String>
          {edge:.1}",
         drawn[0],
         front.rect[0]
+    );
+    Ok(())
+}
+
+/// The card preview's bar was a kit overlay as well, so the panel that scrolls
+/// showed no indicator at rest: it faded out after a scroll, and what it drew
+/// went under the sticky panel it belongs to. It now shows over the panel
+/// whenever the preview overflows.
+#[test]
+fn the_card_preview_scroll_bar_shows_over_its_panel() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    let model =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?;
+    let answer =
+        "A long answer that keeps the preview taller than its panel.\n\n"
+            .repeat(6);
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: f.deck,
+            fields: vec![String::from("Question?"), answer],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+    f.rt.set_viewport((1280.0, 500.0), 1.0);
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id =
+        f.rt.state
+            .browse
+            .selected
+            .primary()
+            .ok_or("no selected card")?;
+
+    let panel = by_key(&f.rt, &format!("browse-detail-{id}"));
+    let thumb = assert_bar_shows(
+        &f.rt,
+        &format!("browse-detail-{id}"),
+        "the card preview's bar",
+    )?;
+    let gap = SCROLL_BAR_GAP;
+    let thumb_right = thumb.rect[0] + thumb.rect[2];
+    let panel_right = panel.rect[0] + panel.rect[2];
+    assert!(
+        thumb.rect[0] >= panel.rect[0] + gap - EPS
+            && thumb_right <= panel_right - gap + EPS,
+        "the thumb runs {thumb_right} points out to a panel ending at {panel_right}"
     );
     Ok(())
 }
