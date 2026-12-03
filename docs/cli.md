@@ -5,11 +5,11 @@
 ## Install and launch
 
 ```bash
-nix profile add git+https://github.com/DontBlameMeDev/ranki
+nix profile add git+https://github.com/DontBlameMe99/ranki
 ranki
 ```
 
-Run without installing with `nix run git+https://github.com/DontBlameMeDev/ranki`. In a desktop build, bare `ranki` opens the review window. `ranki gui` is the explicit form. Flags after `--` go to Rune, for example `ranki gui -- --snap review.png`.
+Run without installing with `nix run git+https://github.com/DontBlameMe99/ranki`. In a desktop build, bare `ranki` opens the review window. `ranki gui` is the explicit form. Flags after `--` go to Rune, for example `ranki gui -- --snap review.png`.
 
 When stdout is not a terminal, bare `ranki` prints help and exits. It does not open the GUI or create a collection. Use an explicit subcommand in scripts.
 
