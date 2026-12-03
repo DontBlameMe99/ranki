@@ -6,6 +6,7 @@ use fsrs::MemoryState;
 use fsrs::NextStates;
 use fsrs::current_retrievability;
 use ranki_model::Card;
+use ranki_model::CardType;
 use ranki_model::Rating;
 use ranki_model::Timing;
 use serde_json::Map;
@@ -37,6 +38,18 @@ impl CardData {
             serde_json::from_str(data).ok().unwrap_or_default();
         let memory = read_memory(&object);
         Self { object, memory }
+    }
+
+    /// Records the new-queue position the first time a new card leaves it.
+    ///
+    /// Anki stores the card's `due` position as `pos` and keeps it afterwards.
+    pub(super) fn with_original_position(mut self, card: &Card) -> Self {
+        if card.card_type == CardType::New && !self.object.contains_key("pos") {
+            let _ = self
+                .object
+                .insert(String::from("pos"), Value::from(card.due));
+        }
+        self
     }
 
     pub(super) fn elapsed_days(
