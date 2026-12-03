@@ -14,8 +14,8 @@ use crate::{
     app::{State as AppState, ToastKind},
     components::{self, ButtonTone},
     theme::{
-        self, SPACE_BLOCK, SPACE_RELATED, SPACE_SECTION, TEXT_CAPTION,
-        TEXT_LABEL,
+        self, Bordered, SPACE_BLOCK, SPACE_RELATED, SPACE_SECTION,
+        TEXT_CAPTION, TEXT_LABEL,
     },
 };
 
@@ -487,7 +487,7 @@ fn chips(
                 .focusable(true)
                 .h(34.0)
                 .px(11.0)
-                .radius(9.0)
+                .rounded(theme::Rounding::Chip)
                 .items_center()
                 .justify_center()
                 .cursor(Cursor::Pointer)
@@ -532,7 +532,7 @@ fn preview(import: &Import, colors: theme::Palette) -> El {
     col().w_full().gap(6.0).child(
         grid.pt(4.0)
             .pb(4.0)
-            .border_sides([1.0, 0.0, 1.0, 0.0], colors.surface0)
+            .rim_on(theme::Edge::TopAndBottom, colors.surface0)
             .border_layout(),
     )
 }

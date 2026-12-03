@@ -16,7 +16,7 @@ use crate::{
     app::{Confirmation, State as AppState},
     components::{self, ButtonTone, Shades},
     icons,
-    theme::{self, Palette, Style},
+    theme::{self, Bordered, Palette, Style},
 };
 
 use super::actions::{
@@ -203,9 +203,9 @@ impl State {
             .min_w(0.0)
             .gap(theme::SPACE_INLINE)
             .padding(theme::SPACE_GROUP)
-            .radius(theme::PANEL_RADIUS)
+            .rounded(theme::Rounding::Panel)
             .fill(colors.base)
-            .border(1.0, colors.surface0);
+            .rim(colors.surface0);
         for model in &state.models {
             panel = panel.child(self.list_row(style, model));
         }
@@ -230,7 +230,7 @@ impl State {
                 .justify_center()
                 .gap(theme::SPACE_INLINE)
                 .padding(theme::SPACE_RELATED)
-                .radius(theme::CONTROL_RADIUS)
+                .rounded(theme::Rounding::Control)
                 .fill(shades.fill)
                 .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
                     select(state, id);
@@ -267,9 +267,9 @@ impl State {
                 .w_full()
                 .min_w(0.0)
                 .padding(theme::SPACE_SECTION)
-                .radius(theme::PANEL_RADIUS)
+                .rounded(theme::Rounding::Panel)
                 .fill(colors.base)
-                .border(1.0, colors.surface0)
+                .rim(colors.surface0)
                 .child(
                     text("Add a note type to edit its fields and cards.")
                         .font(theme::text_style(13.0, 400.0))
@@ -283,9 +283,9 @@ impl State {
             .min_w(0.0)
             .gap(theme::SPACE_SECTION)
             .padding(theme::SPACE_SECTION)
-            .radius(theme::PANEL_RADIUS)
+            .rounded(theme::Rounding::Panel)
             .fill(colors.base)
-            .border(1.0, colors.surface0)
+            .rim(colors.surface0)
             .child(self.name_section(state, draft, style));
         if let Some(error) = &self.error {
             panel = panel.child(
@@ -448,9 +448,9 @@ impl State {
                     .min_w(0.0)
                     .gap(theme::SPACE_RELATED)
                     .padding(theme::SPACE_RELATED)
-                    .radius(theme::CONTROL_RADIUS)
+                    .rounded(theme::Rounding::Control)
                     .fill(colors.mantle)
-                    .border(1.0, colors.surface0)
+                    .rim(colors.surface0)
                     .child(name)
                     .child(block_input(
                         style,
@@ -528,7 +528,7 @@ impl State {
                 .w_full()
                 .gap(theme::SPACE_RELATED)
                 .pt(theme::SPACE_BLOCK)
-                .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
+                .rim_on(theme::Edge::Top, colors.surface0)
                 .child(
                     text(
                         "Deleting a note type deletes every note and card of it.",
@@ -687,7 +687,7 @@ fn shape_choice(
             .min_h(theme::MOBILE_TOUCH_TARGET)
             .items_center()
             .justify_center()
-            .radius(theme::CONTROL_RADIUS)
+            .rounded(theme::Rounding::Control)
             .fill(shades.fill)
             .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
                 state.note_types.set_shape(shape.index());
@@ -782,9 +782,9 @@ where
         .items_center()
         .px(theme::SPACE_RELATED)
         .gap(theme::SPACE_GROUP)
-        .radius(theme::CONTROL_RADIUS)
+        .rounded(theme::Rounding::Control)
         .fill(colors.surface0)
-        .border(1.0, colors.surface1)
+        .rim(colors.surface1)
         .child(
             rune::text_input(edit, theme::text_style(14.0, 400.0))
                 .key(key)
@@ -833,9 +833,9 @@ where
                 .min_w(0.0)
                 .min_h(height)
                 .padding(theme::SPACE_RELATED)
-                .radius(theme::CONTROL_RADIUS)
+                .rounded(theme::Rounding::Control)
                 .fill(colors.surface0)
-                .border(1.0, colors.surface1)
+                .rim(colors.surface1)
                 .child(
                     rune::text_input(edit, font)
                         .key(key)

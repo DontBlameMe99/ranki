@@ -2,7 +2,7 @@
 
 use rune::{El, col, el};
 
-use crate::theme::Palette;
+use crate::theme::{Bordered, Palette, Rounding};
 
 use super::{State, card, dot_label, strong};
 
@@ -41,7 +41,7 @@ impl State {
                     .key(key)
                     .px(20.0)
                     .py(16.0)
-                    .radius(14.0)
+                    .rounded(Rounding::Control)
                     .fill(colors.mantle)
                     .child(dot_label(hue, name, colors.subtext))
                     .child(

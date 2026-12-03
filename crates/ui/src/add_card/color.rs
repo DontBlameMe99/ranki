@@ -6,7 +6,7 @@ use rune_kit as kit;
 use crate::{
     app::State as AppState,
     components, icons,
-    theme::{self, Palette},
+    theme::{self, Bordered, Edge, Palette, Rounding},
 };
 
 use super::markup::{tool_button, wrap_markup};
@@ -149,8 +149,8 @@ pub(super) fn color_popup(
         let tip = swatch_help(swatch.name, swatch.hex, target);
         let preview = row()
             .size(30.0, 30.0)
-            .radius(8.0)
-            .border(1.0, theme::alpha(colors.text, 0.16))
+            .rounded(Rounding::Chip)
+            .rim(theme::alpha(colors.text, 0.16))
             .fill(swatch.color.unwrap_or(colors.base));
         grid = grid.child(
             col()
@@ -196,7 +196,7 @@ pub(super) fn color_popup(
         })
         .padding(theme::SPACE_RELATED)
         .gap(theme::SPACE_GROUP)
-        .radius(16.0)
+        .rounded(Rounding::Panel)
         .shadow(4.0, 16.0, colors.crust)
         .child(
             text(target.label())
@@ -211,7 +211,7 @@ pub(super) fn color_popup(
                 .pt(theme::SPACE_GROUP)
                 .gap(theme::SPACE_INLINE)
                 .items_center()
-                .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface1)
+                .rim_on(Edge::Top, colors.surface1)
                 .child(
                     kit::TextInput::new(&state.add.color_hex)
                         .width(None)
@@ -247,7 +247,7 @@ pub(super) fn color_popup(
                     )
                     .h(theme::COMPACT_BUTTON_HEIGHT)
                     .px(theme::SPACE_RELATED)
-                    .radius(theme::CONTROL_RADIUS)
+                    .rounded(Rounding::Control)
                     .on_press_tx(
                         move |s: &mut AppState, tx: &mut Tx| {
                             let value = s.add.color_hex.text.clone();

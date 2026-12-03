@@ -8,7 +8,11 @@ use rune::{
 use rune_kit as kit;
 
 use crate::card_view::{media_path, picture_size as header_size};
-use crate::{app::State as AppState, components, icons, theme};
+use crate::{
+    app::State as AppState,
+    components, icons,
+    theme::{self, Bordered},
+};
 
 use super::occlusion::{OcclusionMode, upload_image};
 use super::save::validation;
@@ -54,7 +58,7 @@ fn header_button(
             .gap(8.0)
             .items_center()
             .justify_center()
-            .radius(12.0)
+            .rounded(theme::Rounding::Control)
             .fill(shades.fill)
             .cursor(rune::Cursor::Pointer)
             .child(text(label).font(font).color(shades.ink)),
@@ -99,7 +103,7 @@ pub(super) fn occlusion_editor(
             .key("io-add-mask-keycap")
             .px(8.0)
             .py(3.0)
-            .radius(6.0)
+            .rounded(theme::Rounding::Chip)
             .fill(theme::alpha(colors.crust, 0.18))
             .child(text("Ctrl+M").font(s::keycap()).color(colors.crust))
     }))
@@ -122,7 +126,7 @@ pub(super) fn occlusion_editor(
     )
     .key("io-image-button")
     .fill(rune::Color::TRANSPARENT)
-    .border(1.0, colors.surface0)
+    .rim(colors.surface0)
     .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
         if s.add.occlusion.image.is_some() {
             s.add.occlusion.clear();
@@ -137,8 +141,8 @@ pub(super) fn occlusion_editor(
         .gap(0.0)
         .px(s::CARD_PAD_X)
         .py(s::CARD_PAD_Y)
-        .radius(s::CARD_RADIUS)
-        .border(1.0, colors.surface0)
+        .rounded(theme::Rounding::Panel)
+        .rim(colors.surface0)
         .fill(colors.base)
         .child(
             row()
@@ -174,9 +178,9 @@ pub(super) fn occlusion_editor(
         .padding(s::CANVAS_PAD)
         .items_center()
         .justify_center()
-        .radius(16.0)
-        .clip_rounded(16.0)
-        .border(1.0, colors.surface0)
+        .rounded(theme::Rounding::Panel)
+        .clipped(theme::Rounding::Panel)
+        .rim(colors.surface0)
         .fill(colors.crust)
         .pointer_buttons([PointerButton::Secondary])
         .touch_drags_at_once()
@@ -261,9 +265,9 @@ pub(super) fn occlusion_editor(
             .size(w.max(1.0), h.max(1.0))
             .items_center()
             .justify_center()
-            .radius(7.0)
+            .rounded(theme::Rounding::Chip)
             .fill(theme::alpha(colors.mauve, 0.88))
-            .border(if selected { 2.5 } else { 1.5 }, outline)
+            .rim(outline)
             .child(
                 text(format!("c{}", number.saturating_add(1)))
                     .font(s::font(14.0, 700.0))
@@ -278,9 +282,9 @@ pub(super) fn occlusion_editor(
                     )
                     .size(s::MASK_HANDLE_SIZE, s::MASK_HANDLE_SIZE)
                     .center()
-                    .radius(s::MASK_HANDLE_SIZE / 2.0)
+                    .rounded(theme::Rounding::Pill)
                     .fill(colors.crust)
-                    .border(1.5, colors.peach)
+                    .rim(colors.peach)
                     .role("button")
                     .label("Remove mask")
                     .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
@@ -301,7 +305,7 @@ pub(super) fn occlusion_editor(
         canvas = canvas.child(
             el().absolute(x, y)
                 .size(w, h)
-                .border(1.0, colors.mauve)
+                .rim(colors.mauve)
                 .border_dash(4.0, 3.0),
         );
     }
@@ -333,15 +337,12 @@ pub(super) fn occlusion_editor(
                 .min_h(s::MODE_MIN_H)
                 .px(s::MODE_PAD_X)
                 .py(s::MODE_PAD_Y)
-                .radius(12.0)
-                .border(
-                    1.0,
-                    if selected {
-                        colors.mauve
-                    } else {
-                        colors.surface0
-                    },
-                )
+                .rounded(theme::Rounding::Control)
+                .rim(if selected {
+                    colors.mauve
+                } else {
+                    colors.surface0
+                })
                 .fill(if selected {
                     theme::alpha(colors.mauve, 0.12)
                 } else {

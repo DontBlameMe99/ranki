@@ -11,18 +11,17 @@ use super::{
     data::{BrowseGroup, BrowserRow, LEECH_TAG},
     icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
     metrics::{
-        BUTTON_RADIUS, BUTTON_SIZE, CARD_INDENT, CARD_MARKER_X,
-        HEADER_ROW_HEIGHT, MARKER_WIDTH, MARKER_X, MOBILE_CARD_INDENT,
-        MOBILE_CARD_MARKER_X, MOBILE_MARKER_X, MOBILE_SUB_INDENT, NAME_GAP,
-        ROW_GAP, ROW_MIN_HEIGHT, ROW_PAD_LEFT, ROW_PAD_RIGHT, SUB_INDENT,
-        TILE_ICON_SIZE, TILE_RADIUS, TILE_SIZE, TILE_SMALL_ICON_SIZE,
-        TILE_SMALL_RADIUS, TILE_SMALL_SIZE,
+        BUTTON_SIZE, CARD_INDENT, CARD_MARKER_X, HEADER_ROW_HEIGHT,
+        MARKER_WIDTH, MARKER_X, MOBILE_CARD_INDENT, MOBILE_CARD_MARKER_X,
+        MOBILE_MARKER_X, MOBILE_SUB_INDENT, NAME_GAP, ROW_GAP, ROW_MIN_HEIGHT,
+        ROW_PAD_LEFT, ROW_PAD_RIGHT, SUB_INDENT, TILE_ICON_SIZE, TILE_SIZE,
+        TILE_SMALL_ICON_SIZE, TILE_SMALL_SIZE,
     },
 };
 use crate::{
     app::{RowHit, State as AppState, UiAction, dispatch},
     components::{self, ButtonTone},
-    theme::{self, Style},
+    theme::{self, Bordered, Style},
 };
 
 const QUESTION_LINE_HEIGHT: f32 = 19.6;
@@ -96,14 +95,18 @@ fn marker(x: f32, colors: theme::Palette) -> El {
 }
 
 fn deck_tile(glyph: &'static rune::Icon, small: bool, hue: Color) -> El {
-    let (size, radius, icon_size) = if small {
-        (TILE_SMALL_SIZE, TILE_SMALL_RADIUS, TILE_SMALL_ICON_SIZE)
+    let (size, rounding, icon_size) = if small {
+        (
+            TILE_SMALL_SIZE,
+            theme::Rounding::Control,
+            TILE_SMALL_ICON_SIZE,
+        )
     } else {
-        (TILE_SIZE, TILE_RADIUS, TILE_ICON_SIZE)
+        (TILE_SIZE, theme::Rounding::Control, TILE_ICON_SIZE)
     };
     row()
         .size(size, size)
-        .radius(radius)
+        .rounded(rounding)
         .fill(theme::alpha(hue, 0.16))
         .items_center()
         .justify_center()
@@ -196,7 +199,7 @@ pub(super) fn group_row(
                 .size(BUTTON_SIZE, BUTTON_SIZE)
                 .items_center()
                 .justify_center()
-                .radius(BUTTON_RADIUS)
+                .rounded(theme::Rounding::Control)
                 .fill(Color::TRANSPARENT)
                 .role("button")
                 .label(format!(
@@ -237,7 +240,7 @@ pub(super) fn group_row(
         .items_center()
         .fill(fill)
         .hover_fill(row_hover_fill(fill, colors))
-        .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
+        .rim_on(theme::Edge::Top, colors.surface0)
         .focus_ring(2.0, 2.0, colors.mauve)
         .cursor(rune::Cursor::Pointer)
         .role("button")
@@ -348,7 +351,7 @@ pub(super) fn card_row(
         .items_center()
         .fill(fill)
         .hover_fill(row_hover_fill(fill, colors))
-        .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
+        .rim_on(theme::Edge::Top, colors.surface0)
         .focus_ring(2.0, 2.0, colors.mauve)
         .cursor(rune::Cursor::Pointer)
         .role("button")
@@ -392,7 +395,7 @@ pub(super) fn card_row(
                     .size(BUTTON_SIZE, BUTTON_SIZE)
                     .items_center()
                     .justify_center()
-                    .radius(BUTTON_RADIUS)
+                    .rounded(theme::Rounding::Control)
                     .fill(Color::TRANSPARENT)
                     .role("button")
                     .label("Card actions")

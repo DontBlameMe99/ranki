@@ -3,13 +3,16 @@
 use rune::{El, ScrollSpec, TextStyle, col, row, text};
 use rune_kit::{self as kit, ScrollBar};
 
-use crate::{app::State as AppState, card_view, components, theme};
+use crate::{
+    app::State as AppState,
+    card_view, components,
+    theme::{self, Bordered},
+};
 
 use super::data::plain_text;
 use super::metrics::{
-    FIELD_BORDER, FIELD_PAD_X, FIELD_PAD_Y, MOBILE_PREVIEW_MIN_HEIGHT,
-    PANEL_RADIUS, PREVIEW_GAP, PREVIEW_KV_GAP, PREVIEW_STICKY_TOP,
-    PREVIEW_WIDTH,
+    FIELD_PAD_X, FIELD_PAD_Y, MOBILE_PREVIEW_MIN_HEIGHT, PREVIEW_GAP,
+    PREVIEW_KV_GAP, PREVIEW_STICKY_TOP, PREVIEW_WIDTH,
 };
 
 /// The text style every key-value in the preview uses.
@@ -41,9 +44,9 @@ impl super::State {
             .key(format!("browse-detail{detail_key}"))
             .w(if wide { PREVIEW_WIDTH } else { 0.0 })
             .min_w(0.0)
-            .radius(PANEL_RADIUS)
+            .rounded(theme::Rounding::Panel)
             .fill(colors.base)
-            .border(1.0, colors.surface0);
+            .rim(colors.surface0);
         if wide {
             detail = detail.sticky_top(PREVIEW_STICKY_TOP);
         } else {
@@ -201,9 +204,9 @@ fn field_preview(
         .gap(theme::SPACE_RELATED)
         .px(FIELD_PAD_X)
         .py(FIELD_PAD_Y)
-        .radius(12.0)
+        .rounded(theme::Rounding::Control)
         .fill(colors.mantle)
-        .border(FIELD_BORDER, colors.surface0);
+        .rim(colors.surface0);
     if let Some(drawn) = picture {
         field_box = field_box.child(drawn);
     } else {
@@ -322,7 +325,7 @@ fn tag_chip(tag: &str, colors: theme::Palette) -> El {
     row()
         .px(8.0)
         .py(3.0)
-        .radius(6.0)
+        .rounded(theme::Rounding::Chip)
         .fill(theme::alpha(colors.mauve, 0.16))
         .child(
             text(tag.to_owned())

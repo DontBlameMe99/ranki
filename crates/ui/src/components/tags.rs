@@ -5,12 +5,11 @@ use rune::{Cursor, El, Family, TextEdit, TextStyle, col, row, text};
 use super::icon;
 use crate::{
     icons,
-    theme::{self, Palette},
+    theme::{self, Bordered, Palette, Rounding},
 };
 
 /// A chip's height, and the height of the entry field beside it.
 pub const CHIP_H: f32 = 36.0;
-pub const CHIP_RADIUS: f32 = 10.0;
 const CHIP_PAD_LEFT: f32 = 12.0;
 const CHIP_PAD_RIGHT: f32 = 6.0;
 const CHIP_GAP: f32 = 6.0;
@@ -82,13 +81,13 @@ fn chip<S: 'static>(
         .pr(CHIP_PAD_RIGHT)
         .gap(CHIP_GAP)
         .items_center()
-        .radius(CHIP_RADIUS)
+        .rounded(Rounding::Chip)
         .fill(colors.surface0)
         .child(text(tag.to_owned()).font(chip_font()).color(colors.text))
         .child(
             row()
                 .size(28.0, 28.0)
-                .radius(8.0)
+                .rounded(Rounding::Chip)
                 .items_center()
                 .justify_center()
                 .role("button")
@@ -126,15 +125,12 @@ pub fn field<S: 'static>(
         .px(PAD_X)
         .py(PAD_Y)
         .justify_center()
-        .radius(16.0)
-        .border(
-            1.0,
-            if focused {
-                colors.mauve
-            } else {
-                colors.surface0
-            },
-        )
+        .rounded(Rounding::Panel)
+        .rim(if focused {
+            colors.mauve
+        } else {
+            colors.surface0
+        })
         .fill(colors.base)
         .child(tags.child(entry))
 }

@@ -6,7 +6,7 @@ use crate::{
     app::{State as AppState, UiAction, dispatch},
     components,
     review::progress::{duration_label, session_elapsed, skipped_copy},
-    theme::{self, Style},
+    theme::{self, Bordered, Rounding, Style},
 };
 
 use super::overline;
@@ -46,8 +46,8 @@ fn summary_tile(
         .gap(theme::SPACE_INLINE)
         .w(160.0)
         .padding(theme::SPACE_RELATED)
-        .radius(16.0)
-        .border(1.0, colors.surface1)
+        .rounded(Rounding::Panel)
+        .rim(colors.surface1)
         .fill(colors.mantle)
         .child(overline(label, colors.subtext))
         .child(text(value).font(theme::text_style(22.0, 700.0)).color(hue))
@@ -76,7 +76,7 @@ fn centered_state(
                 .justify_center()
                 .gap(theme::SPACE_BLOCK)
                 .padding(theme::STAGE_PADDING)
-                .radius(theme::STAGE_RADIUS)
+                .rounded(Rounding::Stage)
                 .fill(style.colors.surface0)
                 .children(children),
         )

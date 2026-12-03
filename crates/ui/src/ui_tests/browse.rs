@@ -905,7 +905,7 @@ fn browse_style_matches_the_design_tokens() -> Result<(), String> {
 
     let search = by_key(&f.rt, "browse-search");
     assert_near(search.rect[3], 48.0, "search height");
-    assert_near(search.radius, 14.0, "search radius");
+    assert_near(search.radius, 12.0, "search radius");
     assert_color(search.fill, "#1e1e2e", "search fill");
 
     let table = by_key(&f.rt, "browse-table");

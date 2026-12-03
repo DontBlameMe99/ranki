@@ -14,10 +14,10 @@ use rune::text;
 use crate::app::State as AppState;
 use crate::components;
 use crate::icons;
-use crate::theme::Palette;
 use crate::theme::SPACE_INLINE;
 use crate::theme::SPACE_RELATED;
 use crate::theme::alpha;
+use crate::theme::{Bordered, Palette, Rounding};
 
 use super::Month;
 use super::State;
@@ -63,7 +63,7 @@ pub(super) fn calendar(ui: &State, colors: Palette, today: i64) -> El {
         .w_full()
         .gap(SPACE_INLINE)
         .padding(SPACE_RELATED)
-        .radius(12.0)
+        .rounded(Rounding::Control)
         .fill(colors.surface0)
         .child(month_header(colors, &month))
         .child(names)
@@ -126,7 +126,7 @@ fn step_button(
         .h(ROW_HEIGHT)
         .items_center()
         .justify_center()
-        .radius(6.0)
+        .rounded(Rounding::Chip)
         .hover_fill(colors.surface1)
         .cursor(Cursor::Pointer)
         .role("button")
@@ -176,7 +176,7 @@ fn day_cell(
         .h(ROW_HEIGHT)
         .items_center()
         .justify_center()
-        .radius(6.0)
+        .rounded(Rounding::Chip)
         .fill(fill)
         .child(text(number).font(TextStyle::new(12.0, weight)).color(ink));
     if selectable && in_month {

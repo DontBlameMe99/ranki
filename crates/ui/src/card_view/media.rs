@@ -10,7 +10,7 @@ use crate::app::State as AppState;
 use crate::card_view::markup::inline::decode_entities;
 use crate::components;
 use crate::icons;
-use crate::theme::{Palette, SPACE_GROUP};
+use crate::theme::{Bordered, Palette, Rounding, SPACE_GROUP};
 
 /// A media reference extracted from a field value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,7 +106,7 @@ fn sound_row(state: &AppState, name: &str, colors: Palette) -> El {
         .gap(SPACE_GROUP)
         .px(10.0)
         .py(5.0)
-        .radius(999.0)
+        .rounded(Rounding::Pill)
         .fill(colors.surface0)
         .cursor(Cursor::Pointer)
         .help(String::from("Play sound"))

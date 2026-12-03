@@ -6,7 +6,7 @@ use rune::{Color, El, Icon, Span, Tx, el, rich, row, text};
 use crate::{
     app::State as AppState,
     components, icons,
-    theme::{self, Palette},
+    theme::{self, Bordered, Edge, Palette, Rounding},
 };
 
 use super::color::color_buttons;
@@ -40,7 +40,7 @@ pub(super) fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
         .flex_wrap()
         .items_center()
         .fill(colors.mantle)
-        .border_sides([0.0, 0.0, 1.0, 0.0], colors.surface0);
+        .rim_on(Edge::Bottom, colors.surface0);
     let syntax = state.add.draft_syntax(state.options.math_syntax);
     let (math_open, math_close) = if syntax == MathSyntax::Typst {
         ("$", "$")
@@ -134,8 +134,8 @@ pub(super) fn tool_button(
             .min_w(s::TOOLBAR_BUTTON_H)
             .min_h(s::TOOLBAR_BUTTON_H)
             .px(10.0)
-            .radius(s::TOOLBAR_RADIUS)
-            .border(1.0, colors.surface0)
+            .rounded(Rounding::Control)
+            .rim(colors.surface0)
             .fill(Color::TRANSPARENT)
             .color(colors.text)
             .items_center()
@@ -161,8 +161,8 @@ fn cloze_button(colors: Palette, index: usize, hints: bool) -> El {
             .min_w(s::TOOLBAR_BUTTON_H)
             .min_h(s::TOOLBAR_BUTTON_H)
             .px(10.0)
-            .radius(s::TOOLBAR_RADIUS)
-            .border(1.0, colors.mauve)
+            .rounded(Rounding::Control)
+            .rim(colors.mauve)
             .fill(colors.mauve)
             .color(colors.crust)
             .items_center()
@@ -182,7 +182,7 @@ pub(super) fn accent_keycap(colors: Palette, label: impl Into<String>) -> El {
     row()
         .px(8.0)
         .py(3.0)
-        .radius(6.0)
+        .rounded(Rounding::Chip)
         .fill(theme::alpha(colors.crust, 0.18))
         .color(colors.crust)
         .child(text(label.into()).font(s::keycap()).color(colors.crust))

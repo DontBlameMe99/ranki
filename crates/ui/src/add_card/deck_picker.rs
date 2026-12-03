@@ -3,7 +3,11 @@
 use rune::{El, Tx, col, row, text};
 use rune_kit as kit;
 
-use crate::{app::State as AppState, components, icons, theme};
+use crate::{
+    app::State as AppState,
+    components, icons,
+    theme::{self, Bordered, Rounding},
+};
 
 use super::style as s;
 
@@ -28,7 +32,7 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
         .gap(s::HEADER_GAP)
         .items_center()
         .justify_between()
-        .radius(s::DECK_RADIUS)
+        .rounded(Rounding::Control)
         .fill(colors.surface0)
         .cursor(rune::Cursor::Pointer)
         .on_layout_tx(|s: &mut AppState, rect, _| {
@@ -96,7 +100,7 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
                 .px(theme::SPACE_RELATED)
                 .gap(theme::SPACE_GROUP)
                 .items_center()
-                .radius(10.0)
+                .rounded(Rounding::Control)
                 .fill(if selected {
                     theme::alpha(colors.mauve, 0.18)
                 } else {
@@ -138,7 +142,7 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
     )
     .gap(theme::SPACE_INLINE)
     .padding(theme::SPACE_RELATED)
-    .radius(16.0)
+    .rounded(Rounding::Panel)
     .shadow(4.0, 16.0, colors.crust)
     .child(
         kit::TextInput::new(&state.add.deck_filter)

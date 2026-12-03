@@ -3,8 +3,8 @@
 use rune::{Cursor, El, TextStyle, row, text};
 
 use crate::theme::{
-    BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_RADIUS, BUTTON_TEXT_SIZE, Palette,
-    SPACE_GROUP, Style,
+    BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_TEXT_SIZE, Bordered, Palette,
+    Rounding, SPACE_GROUP, Style,
 };
 
 use super::{
@@ -24,7 +24,7 @@ pub fn button(style: Style, tone: ButtonTone, label: impl Into<String>) -> El {
             .gap(SPACE_GROUP)
             .h(BUTTON_HEIGHT)
             .px(BUTTON_PADDING_X)
-            .radius(BUTTON_RADIUS)
+            .rounded(Rounding::Control)
             .fill(shades.fill)
             .color(shades.ink)
             .font(TextStyle::new(BUTTON_TEXT_SIZE, 600.0))

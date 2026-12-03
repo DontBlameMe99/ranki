@@ -7,7 +7,7 @@ use crate::{
     app::{State as AppState, UiAction, dispatch, display_answer_key},
     components, icons,
     review::progress::rating_name,
-    theme::{self, Style},
+    theme::{self, Bordered, Rounding, Style},
 };
 
 use super::COMPACT_RATING_CELL_HEIGHT;
@@ -30,7 +30,7 @@ pub(super) fn reveal_button(state: &AppState, card_width: f32) -> El {
             .items_center()
             .justify_center()
             .gap(theme::SPACE_RELATED)
-            .radius(18.0)
+            .rounded(Rounding::Panel)
             .fill(style.colors.mauve)
             .color(style.ink())
             .motion(spring)
@@ -99,7 +99,7 @@ pub(super) fn rating_row(
                 .items_center()
                 .justify_center()
                 .gap(theme::SPACE_INLINE)
-                .radius(18.0)
+                .rounded(Rounding::Panel)
                 .fill(shades.fill)
                 .motion(theme::spring(state.animations()))
                 .child(
@@ -180,7 +180,7 @@ where
         .px(padding)
         .gap(gap)
         .items_center()
-        .radius(10.0)
+        .rounded(Rounding::Control)
         .font(theme::text_style(13.0, 400.0))
         .color(ink)
         .children(icon.map(|glyph| components::icon(glyph, 16.0, ink)))

@@ -7,7 +7,9 @@ use rune::{Color, El, Link, LinkPaint, Span, Tx, row, text};
 use crate::{
     app::State as AppState,
     build_info, components, icons,
-    theme::{Palette, SPACE_RELATED, Style, TEXT_LABEL, muted_ink},
+    theme::{
+        Bordered, Edge, Palette, SPACE_RELATED, Style, TEXT_LABEL, muted_ink,
+    },
 };
 
 use super::widgets::{card, ghost_button, setting_row};
@@ -94,7 +96,7 @@ fn links(style: Style) -> El {
         .flex_wrap()
         .items_center()
         .py(14.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
+        .rim_on(Edge::Top, colors.surface0)
         .border_layout()
         .child(ghost_button(
             "about-report-issue",

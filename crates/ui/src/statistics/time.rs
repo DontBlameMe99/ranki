@@ -5,7 +5,7 @@ use rune::{El, col, el, row, text};
 
 use crate::{
     app::State as AppState,
-    theme::{self, Palette},
+    theme::{self, Bordered, Palette, Rounding},
 };
 
 use super::aggregate::{HOURS, Slice, Trend};
@@ -75,7 +75,7 @@ fn tiles(colors: Palette, slice: &Slice) -> El {
                 .key(key)
                 .px(20.0)
                 .py(16.0)
-                .radius(14.0)
+                .rounded(Rounding::Control)
                 .fill(colors.mantle)
                 .child(label(name, 13.0, colors.subtext))
                 .child(

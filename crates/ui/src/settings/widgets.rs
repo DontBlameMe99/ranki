@@ -7,7 +7,7 @@ use crate::{
     app::State as AppState,
     components::ButtonTone,
     theme::{
-        BUTTON_HEIGHT, BUTTON_TEXT_SIZE, CONTROL_RADIUS, PANEL_RADIUS, Palette,
+        BUTTON_HEIGHT, BUTTON_TEXT_SIZE, Bordered, Edge, Palette, Rounding,
         SPACE_GROUP, SPACE_RELATED, SPACE_SECTION, Style, TEXT_CAPTION,
         TEXT_LABEL, TEXT_OVERLINE, control_border, muted_ink, text_style,
     },
@@ -67,9 +67,9 @@ pub fn card(
         .pt(6.0)
         .pb(8.0)
         .gap(0.0)
-        .radius(PANEL_RADIUS)
+        .rounded(Rounding::Panel)
         .fill(colors.base)
-        .border(1.0, colors.surface0)
+        .rim(colors.surface0)
         .border_layout()
         .children(children)
 }
@@ -105,7 +105,7 @@ pub fn setting_row(
 #[must_use]
 pub fn subsection(colors: Palette, label: &'static str) -> El {
     col()
-        .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
+        .rim_on(Edge::Top, colors.surface0)
         .border_layout()
         .pt(20.0)
         .pb(4.0)
@@ -231,9 +231,9 @@ fn action_button<S: 'static>(
         .focusable(true)
         .h(BUTTON_HEIGHT)
         .px(18.0)
-        .radius(CONTROL_RADIUS)
+        .rounded(Rounding::Control)
         .fill(fill)
-        .border(1.0, border)
+        .rim(border)
         .border_layout()
         .items_center()
         .gap(SPACE_GROUP)
@@ -266,7 +266,7 @@ fn row_shell(compact: bool, label: El, control: El, colors: Palette) -> El {
         .gaps(SPACE_SECTION, SPACE_SECTION)
         .py(ROW_PADDING_Y)
         .min_h(76.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
+        .rim_on(Edge::Top, colors.surface0)
         .border_layout();
     let wrapped = if compact { shell.flex_wrap() } else { shell };
     wrapped.child(label).child(control)

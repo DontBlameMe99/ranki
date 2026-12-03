@@ -12,7 +12,7 @@ use crate::{
     app::{RowHit, State as AppState, on_row},
     components::{self, ButtonTone},
     exam, icons,
-    theme::{self, Style},
+    theme::{self, Bordered, Style},
 };
 
 use super::{
@@ -24,8 +24,6 @@ use super::{
 };
 
 const ROW_HEIGHT_ESTIMATE: f32 = 60.0;
-/// Border the panel draws around the rows.
-const TABLE_FRAME: f32 = 1.0;
 /// Horizontal padding inside a deck row.
 const ROW_PAD_LEFT: f32 = 16.0;
 const ROW_PAD_RIGHT: f32 = 12.0;
@@ -96,12 +94,11 @@ impl State {
                 .child(header_cell("REVIEW", colors.green, columns.review));
         }
         header = header.child(el().w(columns.action));
-        let frame = TABLE_FRAME;
         let mut table = col()
             .w_full()
-            .radius(theme::PANEL_RADIUS - frame)
+            .rounded(theme::Rounding::Panel)
             .fill(colors.base)
-            .clip_rounded(theme::PANEL_RADIUS - frame)
+            .clipped(theme::Rounding::Panel)
             .child(header)
             .on_any_press(
                 move |_state: &mut AppState,
@@ -163,9 +160,9 @@ impl State {
         col()
             .key("decks-table")
             .w_full()
-            .radius(theme::PANEL_RADIUS)
+            .rounded(theme::Rounding::Panel)
             .fill(colors.surface0)
-            .padding(frame)
+            .padding(theme::BORDER_WIDTH)
             .child(table)
     }
 }
@@ -257,7 +254,7 @@ fn deck_row(
                 },
             ),
     )
-    .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0);
+    .rim_on(theme::Edge::Top, colors.surface0);
     if let Some(id) = row_id {
         line = line.data(RowHit(id));
     }
@@ -342,7 +339,7 @@ fn name_cell(
                 .h(44.0)
                 .items_center()
                 .justify_center()
-                .radius(10.0)
+                .rounded(theme::Rounding::Control)
                 .fill(shades.fill)
                 .role("button")
                 .label(if deck_row.expanded {
@@ -460,7 +457,7 @@ fn chip_pill(key: String, label: &str, colors: theme::Palette) -> El {
         .shrink()
         .px(theme::SPACE_GROUP)
         .py(3.0)
-        .radius(8.0)
+        .rounded(theme::Rounding::Chip)
         .fill(theme::alpha(colors.mauve, 0.18))
         .child(
             text(label)
@@ -516,7 +513,7 @@ fn row_actions(
                 .h(44.0)
                 .items_center()
                 .justify_center()
-                .radius(10.0)
+                .rounded(theme::Rounding::Control)
                 .fill(shades.fill)
                 .role("button")
                 .label("Deck actions")
@@ -586,7 +583,7 @@ impl Columns {
             4.0 * theme::SPACE_GROUP
         };
         let row = content
-            - 2.0 * TABLE_FRAME
+            - 2.0 * theme::BORDER_WIDTH
             - ROW_PAD_LEFT
             - ROW_PAD_RIGHT
             - counts
@@ -642,9 +639,9 @@ fn pending(style: Style) -> El {
         .key("decks-pending")
         .w_full()
         .min_h(260.0)
-        .radius(theme::PANEL_RADIUS)
+        .rounded(theme::Rounding::Panel)
         .fill(colors.base)
-        .border(1.0, colors.surface0)
+        .rim(colors.surface0)
 }
 
 fn empty(state: &AppState, style: Style) -> El {
@@ -682,9 +679,9 @@ fn empty(state: &AppState, style: Style) -> El {
         .items_center()
         .justify_center()
         .gap(theme::SPACE_GROUP)
-        .radius(theme::PANEL_RADIUS)
+        .rounded(theme::Rounding::Panel)
         .fill(colors.base)
-        .border(1.0, colors.surface0)
+        .rim(colors.surface0)
         .child(
             text(title)
                 .font(theme::text_style(24.0, 700.0))

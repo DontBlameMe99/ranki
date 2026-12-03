@@ -5,7 +5,7 @@ use rune::{El, Tx, col, el, row, text};
 use crate::{
     app::{State as AppState, UiAction, dispatch},
     components::{self, ButtonTone},
-    theme::{self, Palette, SPACE_GROUP, Style, alpha},
+    theme::{self, Bordered, Palette, Rounding, SPACE_GROUP, Style, alpha},
 };
 
 use super::aggregate::{
@@ -228,7 +228,7 @@ impl State {
         let mut heat = el()
             .key(format!("statistics-heatmap-{index}"))
             .size(HEATMAP_CELL, HEATMAP_CELL)
-            .radius(7.0)
+            .rounded(Rounding::Chip)
             .fill(fill)
             .label(format!(
                 "{}, {} reviews",
@@ -345,7 +345,7 @@ fn activity_legend(colors: Palette) -> El {
         cells = cells.child(
             el().key(format!("stats-legend-swatch-{index}"))
                 .size(14.0, 14.0)
-                .radius(4.0)
+                .rounded(Rounding::Mark)
                 .fill(fill),
         );
     }

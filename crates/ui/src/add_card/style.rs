@@ -22,7 +22,6 @@ pub const DECK_MIN_W: f32 = 280.0;
 pub const DECK_MIN_H: f32 = 56.0;
 pub const DECK_PAD_X: f32 = 16.0;
 pub const DECK_PAD_Y: f32 = 6.0;
-pub const DECK_RADIUS: f32 = 14.0;
 pub const SECTION_GAP: f32 = 12.0;
 pub const TYPE_GAP: f32 = 12.0;
 pub const TYPE_MIN_W: f32 = 180.0;
@@ -31,10 +30,7 @@ pub const TYPE_CARD_H: f32 = 88.0;
 pub const TYPE_PAD: f32 = 16.0;
 /// Side padding of a note type card, tight enough that a stock name fits.
 pub const TYPE_SIDE_PAD: f32 = 12.0;
-pub const TYPE_RADIUS: f32 = 16.0;
-pub const EDITOR_RADIUS: f32 = 16.0;
 pub const PREVIEW_W: f32 = 400.0;
-pub const PREVIEW_RADIUS: f32 = 20.0;
 pub const PREVIEW_PAD: f32 = 24.0;
 pub const PREVIEW_GAP: f32 = 20.0;
 
@@ -43,7 +39,6 @@ pub const TOOLBAR_GAP: f32 = 6.0;
 pub const TOOLBAR_PAD_X: f32 = 12.0;
 pub const TOOLBAR_PAD_Y: f32 = 10.0;
 pub const TOOLBAR_BUTTON_H: f32 = 44.0;
-pub const TOOLBAR_RADIUS: f32 = 10.0;
 pub const FIELD_PAD: f32 = 16.0;
 pub const FIELD_MIN_H: f32 = 104.0;
 /// A field's label row and the gap under it. The preview rail clears this much
@@ -53,8 +48,6 @@ pub const BACK_MIN_H: f32 = 80.0;
 pub const FOOTER_PAD_TOP: f32 = 20.0;
 pub const PRIMARY_H: f32 = 52.0;
 pub const PRIMARY_PAD_X: f32 = 22.0;
-pub const PRIMARY_RADIUS: f32 = 14.0;
-pub const CARD_RADIUS: f32 = 20.0;
 pub const CARD_PAD_Y: f32 = 20.0;
 pub const CARD_PAD_X: f32 = 24.0;
 pub const CANVAS_MIN_H: f32 = 400.0;
@@ -69,7 +62,6 @@ pub const OCCLUSION_TEXT_MIN_H: f32 = 84.0;
 pub const OCCLUSION_HEADER_MB: f32 = 16.0;
 pub const OCCLUSION_LABEL_GAP: f32 = 8.0;
 pub const MASK_HANDLE_SIZE: f32 = 22.0;
-pub const CLOZE_SPAN_RADIUS: f32 = 6.0;
 pub const CLOZE_SPAN_PAD_X: f32 = 6.0;
 pub const CLOZE_SPAN_PAD_Y: f32 = 2.0;
 

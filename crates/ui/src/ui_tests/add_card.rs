@@ -689,7 +689,7 @@ fn add_card_shows_six_supported_note_type_cards_in_reference_order()
             "{label} card is at least 88 points tall: {}",
             card.rect[3]
         );
-        assert!(near(card.radius, 16.0), "{label} card radius");
+        assert!(near(card.radius, 20.0), "{label} card radius");
     }
     Ok(())
 }
@@ -830,7 +830,7 @@ fn add_card_geometry_and_styles_match_the_measurements() -> Result<(), String> {
 
     let save = element_by_key(&f.rt, "add-save")?;
     assert!(near(save.rect[3], 52.0), "save height: {}", save.rect[3]);
-    assert!(near(save.radius, 14.0), "save radius");
+    assert!(near(save.radius, 12.0), "save radius");
     assert!(
         color_near(save.fill, theme::mocha().mauve),
         "save fill: {}",

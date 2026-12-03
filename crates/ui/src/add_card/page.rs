@@ -6,7 +6,8 @@ use rune_kit::{self as kit, ScrollBar, ScrollBarStyle};
 
 use crate::{
     app::{State as AppState, UiAction, View},
-    components, icons, theme,
+    components, icons,
+    theme::{self, Bordered},
 };
 
 use super::State;
@@ -279,7 +280,7 @@ pub(super) fn footer(style: theme::Style, editing: bool, width: f32) -> El {
     row()
         .key("add-footer")
         .pt(s::FOOTER_PAD_TOP)
-        .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
+        .rim_on(theme::Edge::Top, colors.surface0)
         .w_full()
         .gap(16.0)
         .flex_wrap()
@@ -295,7 +296,7 @@ pub(super) fn footer(style: theme::Style, editing: bool, width: f32) -> El {
                 .px(s::PRIMARY_PAD_X)
                 .gap(8.0)
                 .items_center()
-                .radius(s::PRIMARY_RADIUS)
+                .rounded(theme::Rounding::Control)
                 .fill(colors.mauve)
                 .color(style.ink())
                 .cursor(rune::Cursor::Pointer)

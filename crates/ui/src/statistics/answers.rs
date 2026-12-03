@@ -5,7 +5,7 @@ use rune::{El, col, el, row, text};
 
 use crate::{
     app::State as AppState,
-    theme::{self, SPACE_GROUP, SPACE_RELATED},
+    theme::{self, Bordered, Rounding, SPACE_GROUP, SPACE_RELATED},
 };
 
 use super::aggregate::{STATE_NAMES, Slice, Trend};
@@ -84,7 +84,7 @@ fn mix_bar(
     height: f32,
 ) -> El {
     let colors = state.colors();
-    let mut bar = row().key(key).w_full().h(height).clip_rounded(height / 2.0);
+    let mut bar = row().key(key).w_full().h(height).clipped(Rounding::Pill);
     if total == 0 {
         return bar.fill(colors.surface0);
     }
@@ -123,7 +123,7 @@ fn legend(state: &AppState, ratings: &[usize; 4], total: usize) -> El {
                 .child(
                     el().w(8.0)
                         .h(8.0)
-                        .radius(4.0)
+                        .rounded(Rounding::Pill)
                         .fill(theme::rating_fill(code, state.theme())),
                 )
                 .child(label(name, 13.0, colors.subtext))

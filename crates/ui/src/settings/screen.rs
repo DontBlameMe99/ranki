@@ -346,7 +346,7 @@ mod tests {
             let field = by_key(&rt, key);
             near(field.rect[2], 170.0, key);
             near(field.rect[3], 44.0, key);
-            near(field.radius, 6.0, key);
+            near(field.radius, 12.0, key);
             assert_eq!(field.fill.hex(), "#1e1e2eff", "{key} fill");
         }
 

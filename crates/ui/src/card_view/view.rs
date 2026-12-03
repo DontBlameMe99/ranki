@@ -20,7 +20,7 @@ use crate::card_view::{
 };
 use crate::{
     app::State as AppState,
-    theme::{Palette, SPACE_GROUP},
+    theme::{Bordered, Palette, Rounding, SPACE_GROUP},
 };
 
 /// Draws one prepared card body. `stage_height` is the room the reviewer gives
@@ -155,8 +155,8 @@ pub fn typing_box(state: &AppState, width: f32, content: El) -> El {
         .w(width)
         .h(56.0)
         .fill(colors.mantle)
-        .radius(crate::theme::CONTROL_RADIUS)
-        .border_sides([1.0, 1.0, 3.0, 1.0], colors.surface1)
+        .rounded(Rounding::Control)
+        .rim(colors.surface1)
         .border_layout()
         .focus_within_ring(1.0, -1.0, colors.mauve)
         .center_y()
@@ -552,9 +552,9 @@ fn code_block(
         .w_full()
         .gap(2.0)
         .padding(SPACE_GROUP)
-        .radius(10.0)
+        .rounded(Rounding::Control)
         .fill(background)
-        .border(1.0, colors.surface1);
+        .rim(colors.surface1);
     if let Some(language) = language.filter(|value| !value.is_empty()) {
         block = block.child(
             text(language.to_owned())

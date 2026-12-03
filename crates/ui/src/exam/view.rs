@@ -18,11 +18,11 @@ use crate::app::State as AppState;
 use crate::components::ButtonTone;
 use crate::components::dialog_button;
 use crate::settings::widgets::STEPPER_WIDTH;
-use crate::theme::BUTTON_HEIGHT;
 use crate::theme::Palette;
 use crate::theme::SPACE_GROUP;
 use crate::theme::SPACE_RELATED;
 use crate::theme::Style;
+use crate::theme::{BUTTON_HEIGHT, Bordered, Rounding};
 
 use super::State;
 use super::calendar::calendar;
@@ -127,7 +127,7 @@ fn preview_block(
         .w_full()
         .gap(SPACE_GROUP)
         .padding(SPACE_RELATED)
-        .radius(12.0)
+        .rounded(Rounding::Control)
         .fill(colors.surface0);
     let Some(status) = preview else {
         return block.child(
