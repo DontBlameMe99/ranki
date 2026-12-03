@@ -16,10 +16,6 @@ use super::export;
 use super::widgets::{STEPPER_WIDTH, button, card, card_kit, setting_row};
 
 /// The export data card.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the export card keeps its toggle, number field, and actions in one sequence"
-)]
 pub(super) fn backup_card(
     state: &AppState,
     colors: Palette,
@@ -91,9 +87,7 @@ pub(super) fn backup_card(
             setting_row(
                 compact,
                 "Back up now",
-                Some(
-                    "Writes a copy of the collection without waiting for the next launch.",
-                ),
+                Some("Writes a copy of the collection."),
                 button(
                     "backup-now",
                     "Back up now",
