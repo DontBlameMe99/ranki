@@ -98,9 +98,7 @@ fn action_for_key(state: &State, event: &KeyEvent) -> Option<UiAction> {
                 ('b', _) if state.view != View::AddCard => UiAction::OpenBrowse,
                 ('a', _) if state.view != View::AddCard => UiAction::OpenAdd,
                 (',', _) => UiAction::OpenSettings,
-                ('t', _) if state.view != View::Review => {
-                    UiAction::OpenStatistics
-                }
+                ('t', _) => UiAction::OpenStatistics,
                 ('?', _) => UiAction::ToggleHelp,
                 ('/', _) if state.view == View::Decks => {
                     UiAction::FocusDeckSearch
