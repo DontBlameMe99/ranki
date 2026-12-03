@@ -325,9 +325,17 @@ fn name_cell(
                     toggle_deck(state, path.clone())
                 }),
         ));
-    } else if depth == 0 {
+    } else {
         name = name.child(el().w(44.0));
     }
+    name = name.child(components::icon_tile(
+        theme::deck_hue(&deck_row.path, colors),
+        if deck_row.has_children {
+            &icons::DECK_LAYERS
+        } else {
+            &icons::DECK_BOOK
+        },
+    ));
     // The exam chip rides with the name so the date reads as part of the
     // title.
     let label = row()
@@ -363,15 +371,7 @@ fn name_cell(
             .gap(theme::SPACE_GROUP)
             .min_w(0.0)
             .child(meta());
-        name.child(components::icon_tile(
-            theme::deck_hue(&deck_row.path, colors),
-            if deck_row.has_children {
-                &icons::DECK_LAYERS
-            } else {
-                &icons::DECK_BOOK
-            },
-        ))
-        .child(
+        name.child(
             col()
                 .grow(1.0)
                 .min_w(0.0)

@@ -545,7 +545,16 @@ fn a_studied_deck_row_is_not_marked() -> Result<(), String> {
 
 /// Whether the container paints a deck's color tile: a tinted square in `hue`.
 fn paints_deck_tile(rt: &Rt, container: &ElementInfo, hue: Color) -> bool {
-    rt.elements().into_iter().any(|element| {
+    deck_tile(rt, container, hue).is_some()
+}
+
+/// The deck's color tile inside a row: a tinted square in `hue`.
+fn deck_tile(
+    rt: &Rt,
+    container: &ElementInfo,
+    hue: Color,
+) -> Option<ElementInfo> {
+    rt.elements().into_iter().find(|element| {
         !element.exiting
             && near(element.rect[2], element.rect[3])
             && element.rect[2] >= 24.0
@@ -634,6 +643,44 @@ fn a_deck_keeps_one_color_on_every_screen() -> Result<(), String> {
             && contains(row.rect, element.rect)
     });
     assert!(tinted, "the picker paints the deck's row in its hue");
+    Ok(())
+}
+
+#[test]
+fn a_subdeck_row_paints_its_own_tile() -> Result<(), String> {
+    let mut f = decks_fixture()?;
+    let colors = f.rt.state.colors();
+    for path in ["Parent::Child::Grand", "Parent::Sibling"] {
+        f.rt.state
+            .store
+            .create_deck(path)
+            .map_err(|error| error.to_string())?;
+    }
+    f.rt.update(|state, _| {
+        let _ = state.expanded.insert("Parent::Child".to_owned());
+        state.reload_collection();
+        decks::refresh(state);
+    });
+    f.rt.frame(STEP);
+
+    for path in ["Parent::Child", "Parent::Child::Grand", "Parent::Sibling"] {
+        let row = by_key(&f.rt, &format!("deck-row-{path}"));
+        assert!(
+            paints_deck_tile(&f.rt, &row, theme::deck_hue(path, colors)),
+            "the {path} row paints its own tile"
+        );
+    }
+    let tile = |path: &str| {
+        let row = by_key(&f.rt, &format!("deck-row-{path}"));
+        deck_tile(&f.rt, &row, theme::deck_hue(path, colors))
+            .unwrap_or_else(|| panic!("no tile on the {path} row"))
+            .rect[0]
+    };
+    assert_near(
+        tile("Parent::Sibling"),
+        tile("Parent::Child"),
+        "a childless subdeck's tile lines up with its siblings' tiles",
+    );
     Ok(())
 }
 
