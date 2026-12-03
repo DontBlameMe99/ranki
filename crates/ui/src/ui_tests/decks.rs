@@ -2,9 +2,9 @@
 //! virtualized table.
 
 use super::{
-    EPS, Fixture, Rt, STEP, assert_near, by_key, click_key, click_label,
-    contains, counting_seed, near, no_save, press, row_count, runtime,
-    runtime_at, seed, start_review, style, text, text_in,
+    EPS, Fixture, Rt, STEP, assert_menu_rows, assert_near, by_key, click_key,
+    click_label, contains, counting_seed, near, no_save, press, row_count,
+    runtime, runtime_at, seed, start_review, style, text, text_in,
 };
 use crate::{
     Options, ThemeChoice,
@@ -1521,5 +1521,14 @@ fn the_deck_options_dialog_explains_its_numbers() -> Result<(), String> {
         ),
         "the estimate explains what its bars count"
     );
+    Ok(())
+}
+
+#[test]
+fn the_deck_menu_rows_carry_an_icon() -> Result<(), String> {
+    let mut f = decks_fixture()?;
+    click_key(&mut f.rt, &format!("decks-menu-{}-trigger", f.deck))?;
+    f.rt.frame(STEP);
+    assert_menu_rows(&f.rt, &format!("decks-menu-{}", f.deck));
     Ok(())
 }

@@ -17,6 +17,7 @@ mod decks;
 mod exam;
 mod filtered_deck;
 mod icons;
+mod menu;
 mod nav;
 mod note_types;
 mod persist;

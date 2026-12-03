@@ -506,6 +506,33 @@ fn click_label(rt: &mut Rt, label: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Every row of the open menu under `menu` carries an icon before its label,
+/// and no label trails off in an ellipsis.
+fn assert_menu_rows(rt: &Rt, menu: &str) {
+    let elements = rt.elements();
+    let rows = elements
+        .iter()
+        .filter(|element| {
+            element.role == "menuitem"
+                && element.path.split('/').any(|seg| seg.starts_with(menu))
+        })
+        .collect::<Vec<_>>();
+    assert!(!rows.is_empty(), "the {menu} menu shows no rows");
+    for row in rows {
+        let icon = format!("{}/content/icon", row.path);
+        assert!(
+            elements.iter().any(|element| element.path == icon),
+            "the {:?} row has no icon",
+            row.label
+        );
+        let label = row.label.clone().unwrap_or_default();
+        assert!(
+            !label.contains("..."),
+            "the {label:?} row keeps an ellipsis"
+        );
+    }
+}
+
 fn row_count(rt: &Rt, prefix: &str) -> usize {
     rt.elements()
         .iter()

@@ -6,7 +6,7 @@ use rune_kit as kit;
 use crate::{
     app::{Confirmation, State as AppState},
     components::{self, ButtonTone},
-    icons,
+    icons, menu,
     theme::{self, Bordered, Style},
 };
 
@@ -85,29 +85,24 @@ impl State {
                 .label("Deck actions")
                 .open(true)
                 .on_close(|s: &mut AppState| s.decks_ui.menu = None)
-                .item(
-                    kit::MenuItem::new("Rename")
-                        .icon(&icons::PENCIL)
-                        .on_select_tx(move |s: &mut AppState, _tx: &mut Tx| {
-                            s.decks_ui.menu = None;
-                            start_rename(s, menu.id);
-                        }),
-                );
+                .item(menu::item("Rename", &icons::PENCIL).on_select_tx(
+                    move |s: &mut AppState, _tx: &mut Tx| {
+                        s.decks_ui.menu = None;
+                        start_rename(s, menu.id);
+                    },
+                ));
             if filtered {
                 builder = builder
                     .item(
-                        kit::MenuItem::new("Edit filter")
-                            .icon(&icons::FILTER)
-                            .on_select_tx(
-                                move |s: &mut AppState, _tx: &mut Tx| {
-                                    s.decks_ui.menu = None;
-                                    crate::filtered_deck::open_edit(s, menu.id);
-                                },
-                            ),
+                        menu::item("Edit filter", &icons::FILTER).on_select_tx(
+                            move |s: &mut AppState, _tx: &mut Tx| {
+                                s.decks_ui.menu = None;
+                                crate::filtered_deck::open_edit(s, menu.id);
+                            },
+                        ),
                     )
                     .item(
-                        kit::MenuItem::new("Rebuild cards")
-                            .icon(&icons::REFRESH_CW)
+                        menu::item("Rebuild cards", &icons::REFRESH_CW)
                             .on_select_tx(
                                 move |s: &mut AppState, _tx: &mut Tx| {
                                     s.decks_ui.menu = None;
@@ -116,8 +111,7 @@ impl State {
                             ),
                     )
                     .item(
-                        kit::MenuItem::new("Return cards")
-                            .icon(&icons::ERASER)
+                        menu::item("Return cards", &icons::ERASER)
                             .on_select_tx(
                                 move |s: &mut AppState, _tx: &mut Tx| {
                                     s.decks_ui.menu = None;
@@ -127,19 +121,14 @@ impl State {
                     );
             } else {
                 builder = builder
+                    .item(menu::item("Options", &icons::SETTINGS).on_select_tx(
+                        move |s: &mut AppState, _tx: &mut Tx| {
+                            s.decks_ui.menu = None;
+                            crate::deck_options::open(s, menu.id);
+                        },
+                    ))
                     .item(
-                        kit::MenuItem::new("Options")
-                            .icon(&icons::SETTINGS)
-                            .on_select_tx(
-                                move |s: &mut AppState, _tx: &mut Tx| {
-                                    s.decks_ui.menu = None;
-                                    crate::deck_options::open(s, menu.id);
-                                },
-                            ),
-                    )
-                    .item(
-                        kit::MenuItem::new("Exam date...")
-                            .icon(&icons::CALENDAR_DAYS)
+                        menu::item("Exam date", &icons::CALENDAR_DAYS)
                             .on_select_tx(
                                 move |s: &mut AppState, _tx: &mut Tx| {
                                     s.decks_ui.menu = None;
@@ -149,8 +138,7 @@ impl State {
                     );
                 if planned {
                     builder = builder.item(
-                        kit::MenuItem::new("Study by exam date")
-                            .icon(&icons::PLAY)
+                        menu::item("Study by exam date", &icons::PLAY)
                             .on_select_tx(
                                 move |s: &mut AppState, _tx: &mut Tx| {
                                     s.decks_ui.menu = None;
@@ -162,17 +150,14 @@ impl State {
             }
             builder = builder
                 .separator()
+                .item(menu::item("Export .apkg", &icons::ARCHIVE).on_select_tx(
+                    move |s: &mut AppState, tx: &mut Tx| {
+                        s.decks_ui.menu = None;
+                        export_deck(s, menu.id, tx);
+                    },
+                ))
                 .item(
-                    kit::MenuItem::new("Export .apkg")
-                        .icon(&icons::ARCHIVE)
-                        .on_select_tx(move |s: &mut AppState, tx: &mut Tx| {
-                            s.decks_ui.menu = None;
-                            export_deck(s, menu.id, tx);
-                        }),
-                )
-                .item(
-                    kit::MenuItem::new("Remove")
-                        .icon(&icons::TRASH)
+                    menu::item("Remove", &icons::TRASH)
                         .danger(true)
                         .on_select_tx(move |s: &mut AppState, _tx: &mut Tx| {
                             s.decks_ui.menu = None;
