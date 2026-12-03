@@ -11,6 +11,7 @@ use crate::FormatError;
 use crate::error::db_error;
 use crate::media::percent_encode;
 use crate::media::sanitize_filename;
+use crate::text::latex_media_names;
 use crate::text::media_reference_names;
 
 type TextRef = (String, bool);
@@ -41,6 +42,9 @@ pub fn collection_reference_index(
     let mut names = Vec::new();
     for (text, css) in collection_text(connection)? {
         names.extend(media_reference_names(&text, css));
+        if !css {
+            names.extend(latex_media_names(&text));
+        }
     }
     Ok(ReferenceIndex::new(&names))
 }

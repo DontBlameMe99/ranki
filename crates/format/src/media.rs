@@ -302,6 +302,14 @@ fn file_mtime(path: &Path) -> Result<i64, FormatError> {
         .map_err(|_| FormatError::new("media file time is out of range"))
 }
 
+/// True for the package media Anki copies without tracking a reference.
+///
+/// Anki imports every entry whose name starts with an underscore or `latex-`,
+/// whatever the collection says about it.
+pub fn is_static_media_name(name: &str) -> bool {
+    name.starts_with('_') || name.starts_with("latex-")
+}
+
 pub fn sha1_bytes(bytes: &[u8]) -> [u8; 20] {
     let digest = Sha1::digest(bytes);
     let mut output = [0_u8; 20];
@@ -309,7 +317,6 @@ pub fn sha1_bytes(bytes: &[u8]) -> [u8; 20] {
     output
 }
 
-#[cfg(test)]
 pub fn sha1_hex(bytes: &[u8]) -> String {
     encode_hex(&sha1_bytes(bytes))
 }

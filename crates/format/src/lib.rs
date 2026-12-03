@@ -35,6 +35,7 @@ use serde_json::Value;
 use tempfile::NamedTempFile;
 
 use crate::media::copy_media_with_db;
+use crate::media::is_static_media_name;
 use crate::media_db::media_db_path;
 use crate::package::choose_version;
 use crate::package::collection_reference_index;
@@ -214,9 +215,10 @@ pub fn import_apkg_with_options(
         let connection = schema::open_collection(contents.path())?;
         collection_reference_index(&connection)?
     };
-    contents
-        .media
-        .retain(|entry| reference_index.contains(&entry.name));
+    contents.media.retain(|entry| {
+        is_static_media_name(&entry.name)
+            || reference_index.contains(&entry.name)
+    });
     let copied = copy_media_with_db(
         media_dir,
         &media_db_path(media_dir),
