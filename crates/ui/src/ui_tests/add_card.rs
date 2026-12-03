@@ -4,7 +4,7 @@
 use super::{
     Fixture, Rt, STEP, assert_border, assert_fill, by_key, click_center,
     click_key, click_label, counting_seed, counting_seed_with, field_editor,
-    near, no_save, press, runtime_at, seed, text, text_in,
+    hand_over, near, no_save, press, runtime_at, seed, text, text_in,
 };
 use crate::{
     SettingsSaver, add_card,
@@ -1580,6 +1580,52 @@ fn each_field_toolbar_edits_its_own_field() -> Result<(), String> {
         field_text(&f.rt, "Back").as_deref(),
         Some("<b>An answer</b>"),
         "the back field's bold button wraps the back field"
+    );
+    Ok(())
+}
+
+/// The bar's buttons and the picker's swatches are buttons, so the pointer
+/// hands over each of them.
+#[test]
+fn the_bar_and_its_swatches_hand_the_pointer() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    for help in [
+        "Bold",
+        "Italic",
+        "Underline",
+        "Code block",
+        "Inline math",
+        "Text color",
+        "Background color",
+        "Add media",
+    ] {
+        let rect = toolbar_button_rect(&f.rt, "add-field-0", help)?;
+        hand_over(&mut f.rt, rect);
+        assert_eq!(f.rt.cursor(), rune::Cursor::Pointer, "{help}");
+    }
+    let picker = toolbar_button_rect(&f.rt, "add-field-0", "Text color")?;
+    click_center(&mut f.rt, picker);
+    for swatch in ["add-color-0", "add-color-2"] {
+        // The name band under the swatch, so the hand is not read off the
+        // preview square alone.
+        let rect = by_key(&f.rt, swatch).rect;
+        hand_over(
+            &mut f.rt,
+            [rect[0], rect[1] + rect[3] * 0.7, rect[2], rect[3] * 0.3],
+        );
+        assert_eq!(f.rt.cursor(), rune::Cursor::Pointer, "{swatch}");
+    }
+    // The hand belongs to each swatch, not to the grid they sit in.
+    let first = by_key(&f.rt, "add-color-0").rect;
+    let second = by_key(&f.rt, "add-color-1").rect;
+    let gap = (first[0] + first[2] + second[0]) * 0.5;
+    hand_over(&mut f.rt, [gap, first[1], 1.0, 1.0]);
+    assert_eq!(
+        f.rt.cursor(),
+        rune::Cursor::Default,
+        "the gap between two swatches"
     );
     Ok(())
 }

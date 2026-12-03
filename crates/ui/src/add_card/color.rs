@@ -1,6 +1,6 @@
 //! Markup colors: the swatch picker and the span it wraps a selection in.
 
-use rune::{El, Key, KeyEvent, TextStyle, Tx, col, row, text};
+use rune::{Cursor, El, Key, KeyEvent, TextStyle, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::{
@@ -161,6 +161,7 @@ pub(super) fn color_popup(
                 .role("button")
                 .label(swatch.name)
                 .help(tip)
+                .cursor(Cursor::Pointer)
                 .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
                     apply_color(s, index, target, &value);
                     tx.instant();
