@@ -389,6 +389,30 @@ fn every_stock_kind_installs_once_and_persists() {
 }
 
 #[test]
+fn a_new_collection_starts_with_ankis_stock_note_types() {
+    let (_dir, path) = fixture();
+    let store = Collection::open(&path).expect("open");
+    let mut names = store
+        .models()
+        .expect("models")
+        .into_iter()
+        .map(|model| model.name)
+        .collect::<Vec<_>>();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "Basic",
+            "Basic (and reversed card)",
+            "Basic (optional reversed card)",
+            "Basic (type in the answer)",
+            "Cloze",
+            "Image Occlusion",
+        ]
+    );
+}
+
+#[test]
 fn schema18_destination_gets_notetype_table_rows() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("modern-install.anki2");
@@ -979,8 +1003,12 @@ fn the_last_note_type_is_kept() {
     let (_dir, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
     let models = store.models().expect("models");
-    let only = models.first().expect("a seeded note type").id;
-    assert!(store.remove_model(only).is_err());
+    assert_eq!(models.len(), 6, "a new collection holds Anki's stock set");
+    let (only, removed) = models.split_last().expect("stock note types");
+    for model in removed {
+        store.remove_model(model.id).expect("delete");
+    }
+    assert!(store.remove_model(only.id).is_err());
     assert_eq!(store.models().expect("models").len(), 1);
 }
 

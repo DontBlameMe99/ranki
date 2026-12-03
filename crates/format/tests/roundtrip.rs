@@ -1348,7 +1348,15 @@ fn fresh_import_merges_the_deck_and_adds_a_second_note_type() {
     assert_eq!(entry_ids(&decks, "Default"), [1]);
     assert_eq!(
         entry_names(&models),
-        ["Basic".to_owned(), "Basic+".to_owned()]
+        [
+            "Basic",
+            "Basic (and reversed card)",
+            "Basic (optional reversed card)",
+            "Basic (type in the answer)",
+            "Basic+",
+            "Cloze",
+            "Image Occlusion",
+        ]
     );
     assert_eq!(entry_ids(&models, "Basic"), [1]);
     assert_eq!(entry_ids(&models, "Basic+"), [PACKAGE_MODEL_ID]);
@@ -1830,7 +1838,15 @@ fn schema18_source_merges_the_deck_by_name() {
     let models = col_column(&connection, "models");
     assert_eq!(
         entry_names(&models),
-        ["Basic".to_owned(), "Basic+".to_owned()]
+        [
+            "Basic",
+            "Basic (and reversed card)",
+            "Basic (optional reversed card)",
+            "Basic (type in the answer)",
+            "Basic+",
+            "Cloze",
+            "Image Occlusion",
+        ]
     );
     assert_eq!(entry_ids(&models, "Basic"), [1]);
     assert_eq!(entry_ids(&models, "Basic+"), [77]);

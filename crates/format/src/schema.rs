@@ -237,39 +237,11 @@ pub fn encode_json(value: &Value) -> Result<String, FormatError> {
 }
 
 fn default_models() -> Value {
-    let model = json!({
-        "id": 1,
-        "name": "Basic",
-        "type": 0,
-        "mod": 0,
-        "usn": 0,
-        "sortf": 0,
-        "did": 1,
-        "tmpls": [{
-            "name": "Card 1",
-            "qfmt": "{{Front}}",
-            "afmt": "{{FrontSide}}\n<hr id=answer>\n{{Back}}",
-            "bqfmt": "",
-            "bafmt": "",
-            "did": null,
-            "ord": 0,
-            "bfont": "Arial",
-            "bsize": 0,
-            "id": 1000
-        }],
-        "flds": [
-            {"name": "Front", "ord": 0, "sticky": false, "rtl": false, "font": "Arial", "size": 20, "id": 1000},
-            {"name": "Back", "ord": 1, "sticky": false, "rtl": false, "font": "Arial", "size": 20, "id": 1001},
-        ],
-        "css": ".card { font-family: arial; font-size: 20px; text-align: center; }",
-        "latexPre": "",
-        "latexPost": "",
-        "latexSvg": false,
-        "req": [[0, "any", [0]]],
-    });
-    let mut models = serde_json::Map::new();
-    models.insert("1".to_owned(), model);
-    Value::Object(models)
+    let mut models = ranki_storage::stock_models();
+    for (model, id) in models.iter_mut().zip(1_i64..) {
+        model.id = id;
+    }
+    ranki_storage::models_to_json(&models)
 }
 
 fn default_decks() -> Value {
@@ -327,6 +299,41 @@ mod tests {
         let parsed: serde_json::Value =
             serde_json::from_str(&conf).expect("JSON");
         assert_eq!(parsed, ranki_storage::schema11_default_conf(Some(0)));
+    }
+
+    #[test]
+    fn import_destinations_start_with_ankis_stock_note_types() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("collection.anki2");
+        let connection = open_or_create_for_import(&path, Some(1_700_000_000))
+            .expect("create");
+        let models: String = connection
+            .query_row("SELECT models FROM col WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .expect("models");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&models).expect("JSON");
+        let mut names = parsed
+            .as_object()
+            .expect("models object")
+            .values()
+            .filter_map(|entry| {
+                entry.get("name").and_then(serde_json::Value::as_str)
+            })
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                "Basic",
+                "Basic (and reversed card)",
+                "Basic (optional reversed card)",
+                "Basic (type in the answer)",
+                "Cloze",
+                "Image Occlusion",
+            ]
+        );
     }
 
     #[test]

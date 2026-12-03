@@ -64,6 +64,10 @@ fn stored(f: &Fixture) -> Vec<ranki_model::NoteModel> {
     f.rt.state.store.models().expect("models")
 }
 
+fn stored_names(f: &Fixture) -> Vec<String> {
+    stored(f).into_iter().map(|model| model.name).collect()
+}
+
 fn first_note(f: &Fixture) -> Result<Note, String> {
     let card =
         f.rt.state
@@ -245,6 +249,7 @@ fn a_new_note_type_can_start_from_the_cloze_shape() -> Result<(), String> {
 #[test]
 fn the_create_dialog_asks_for_a_name() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
+    let before = stored_names(&f);
     open_screen(&mut f.rt);
     click_key(&mut f.rt, "note-types-new")?;
     f.rt.frame(STEP);
@@ -257,7 +262,7 @@ fn the_create_dialog_asks_for_a_name() -> Result<(), String> {
         Some("A note type needs a name"),
         "the error shows inside the dialog"
     );
-    assert_eq!(stored(&f).len(), 1, "nothing was stored");
+    assert_eq!(stored_names(&f), before, "nothing was renamed");
     Ok(())
 }
 
@@ -304,13 +309,24 @@ fn saving_an_empty_name_shows_an_error_inside_the_screen() -> Result<(), String>
         Some("A note type needs a name")
     );
     assert_eq!(f.rt.state.view, View::NoteTypes);
-    assert!(stored(&f).iter().all(|model| model.name == "Basic"));
+    assert_eq!(
+        stored_names(&f),
+        [
+            "Basic",
+            "Basic (and reversed card)",
+            "Basic (optional reversed card)",
+            "Basic (type in the answer)",
+            "Cloze",
+            "Image Occlusion",
+        ]
+    );
     Ok(())
 }
 
 #[test]
 fn reverting_reads_the_stored_type_again() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
+    let before = stored_names(&f);
     open_screen(&mut f.rt);
     click_key(&mut f.rt, "note-type-name")?;
     select_all(&mut f.rt);
@@ -320,7 +336,7 @@ fn reverting_reads_the_stored_type_again() -> Result<(), String> {
 
     let draft = f.rt.state.note_types.draft.as_ref().ok_or("a draft")?;
     assert_eq!(draft.name.text, "Basic");
-    assert!(stored(&f).iter().all(|model| model.name == "Basic"));
+    assert_eq!(stored_names(&f), before);
     Ok(())
 }
 
@@ -384,6 +400,13 @@ fn adding_a_card_fills_in_the_cards_of_existing_notes() -> Result<(), String> {
 #[test]
 fn the_delete_button_is_hidden_with_one_note_type() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
+    for model in stored(&f).into_iter().skip(1) {
+        f.rt.state
+            .store
+            .remove_model(model.id)
+            .map_err(|error| error.to_string())?;
+    }
+    f.rt.update(|state, _tx| state.reload_collection());
     assert_eq!(stored(&f).len(), 1);
     open_screen(&mut f.rt);
     assert!(
