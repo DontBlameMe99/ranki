@@ -381,17 +381,24 @@ fn import_keeps_deck_learning_steps() {
     let fixture = Fixture::new();
     let connection = Connection::open(&fixture.source).unwrap();
     let dconf = json!({
-        "1": {
-            "id": 1,
-            "name": "Default",
+        "700": {
+            "id": 700,
+            "name": "Custom",
             "new": {"delays": [5.0, 20.0]},
             "lapse": {"delays": [3.0, 0.5]},
         }
     });
+    let decks = json!({"1": {"id": 1, "name": "Default", "conf": 700}});
     connection
         .execute(
             "UPDATE col SET dconf = ?1 WHERE id = 1",
             [dconf.to_string()],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE col SET decks = ?1 WHERE id = 1",
+            [decks.to_string()],
         )
         .unwrap();
     drop(connection);
@@ -1933,7 +1940,7 @@ fn schema18_destination_copies_new_deck_and_note_type_rows() {
 }
 
 #[test]
-fn schema18_import_keeps_deck_steps_with_remapped_preset() {
+fn schema18_import_keeps_existing_preset_steps_for_imported_deck() {
     let dir = tempfile::tempdir().unwrap();
     let destination = dir.path().join("modern.anki2");
     write_schema18_collection(
@@ -1990,8 +1997,8 @@ fn schema18_import_keeps_deck_steps_with_remapped_preset() {
     assert_eq!(
         store.deck_steps(deck_id).unwrap(),
         DeckSteps {
-            learning: vec![300, 1_200],
-            relearning: vec![180],
+            learning: vec![60, 600],
+            relearning: vec![600],
         }
     );
 }
@@ -2165,7 +2172,7 @@ fn fresh_legacy_import_keeps_schema18_deck_steps() {
 }
 
 #[test]
-fn schema18_import_updates_an_existing_deck_preset() {
+fn schema18_import_keeps_an_existing_deck_preset() {
     let dir = tempfile::tempdir().unwrap();
     let destination = dir.path().join("modern.anki2");
     write_schema18_collection(
@@ -2178,11 +2185,19 @@ fn schema18_import_updates_an_existing_deck_preset() {
             revlog: false,
         },
     );
+    let mut existing = schema18_floats(1, &[7.0, 14.0]);
+    existing.extend(schema18_floats(2, &[4.0]));
     let connection = Connection::open(&destination).unwrap();
     connection
         .execute(
             "UPDATE decks SET kind = ?1 WHERE id = 700",
             [ranki_storage::normal_deck_kind(1)],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE deck_config SET config = ?1 WHERE id = 2",
+            [existing],
         )
         .unwrap();
     drop(connection);
@@ -2221,8 +2236,8 @@ fn schema18_import_updates_an_existing_deck_preset() {
     assert_eq!(
         store.deck_steps(deck_id).unwrap(),
         DeckSteps {
-            learning: vec![300, 1_200],
-            relearning: vec![180],
+            learning: vec![420, 840],
+            relearning: vec![240],
         }
     );
 }

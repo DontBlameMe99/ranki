@@ -17,20 +17,6 @@ use super::write::read_proto_varint;
 use super::write::remove_proto_field;
 use super::write::set_proto_varint;
 
-pub(super) fn settings_equal(preset: &DeckPreset, other: &DeckPreset) -> bool {
-    let mut left = preset.clone();
-    let mut right = other.clone();
-    for entry in [&mut left, &mut right] {
-        entry.id = 0;
-        entry.name.clear();
-        entry.mtime_secs = 0;
-        entry.usn = 0;
-        entry.raw_json = None;
-        entry.raw.clear();
-    }
-    left == right
-}
-
 pub(super) fn merge_presets(
     destination: &mut Vec<DeckPreset>,
     incoming: &[DeckPreset],
@@ -56,33 +42,18 @@ pub(super) fn merge_presets(
     }
 
     for source in incoming {
-        let id_match = destination
+        let existing = destination
             .iter()
-            .position(|preset| preset.id == source.id)
-            .filter(|position| {
-                destination[*position]
-                    .name
-                    .eq_ignore_ascii_case(&source.name)
+            .find(|preset| preset.id == source.id)
+            .or_else(|| {
+                destination.iter().find(|preset| {
+                    preset.name.eq_ignore_ascii_case(&source.name)
+                })
             });
-        let name_match = destination
-            .iter()
-            .position(|preset| preset.name.eq_ignore_ascii_case(&source.name));
-        let position = id_match.or(name_match);
-        if let Some(position) = position {
-            let target_id = destination[position].id;
-            let _ = mapping.insert(source.id, target_id);
-            if settings_equal(&destination[position], source) {
-                let _ = ImportCounts::increment(
-                    &mut state.report.preset_outcomes.duplicate,
-                );
-                continue;
-            }
-            let mut updated = source.clone();
-            updated.id = target_id;
-            destination[position] = updated;
-            let _ = state.changed_presets.insert(target_id);
+        if let Some(preset) = existing {
+            let _ = mapping.insert(source.id, preset.id);
             let _ = ImportCounts::increment(
-                &mut state.report.preset_outcomes.updated,
+                &mut state.report.preset_outcomes.duplicate,
             );
             continue;
         }
