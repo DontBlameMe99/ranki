@@ -275,7 +275,10 @@ pub fn latex_media_names(text: &str) -> Vec<String> {
             _ => continue,
         };
         let source = strip_html(&LATEX_NEWLINES.replace_all(&latex, "\n"));
-        let hash = sha1_hex(source.as_bytes());
+        // Anki's strip folds a non-breaking space into an ordinary one before
+        // it hashes the rendered source.
+        let folded = source.replace('\u{a0}', " ");
+        let hash = sha1_hex(folded.as_bytes());
         names.push(format!("latex-{hash}.png"));
         names.push(format!("latex-{hash}.svg"));
     }
@@ -544,6 +547,15 @@ mod tests {
             [format!("latex-{hash}.png"), format!("latex-{hash}.svg")]
         );
         assert_eq!(latex_media_names("plain field"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn latex_entities_fold_the_way_strip_html_folds_them() {
+        let folded = sha1_hex(b"a b");
+        assert_eq!(
+            latex_media_names("[latex]a&nbsp;b[/latex]"),
+            [format!("latex-{folded}.png"), format!("latex-{folded}.svg")]
+        );
     }
 
     #[test]
