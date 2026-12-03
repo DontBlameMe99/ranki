@@ -1,5 +1,7 @@
 //! The bottom-right toast stack and its countdown bars.
 
+use crate::theme::Pad;
+use crate::theme::Space;
 use std::time::Duration;
 
 use rune::{
@@ -189,9 +191,9 @@ fn toast_card(
                 .grow(1.0)
                 .min_h(0.0)
                 .items_center()
-                .gap(10.0)
-                .px(14.0)
-                .py(12.0)
+                .gap_by(Space::RELATED)
+                .pad_x(Space::BLOCK)
+                .pad_y(Space::RELATED)
                 .child(components::icon(glyph, 20.0, hue))
                 .child(
                     text(toast.text.clone())
@@ -251,7 +253,7 @@ fn toast_progress(
     };
     el().w(track_width)
         .h(3.0)
-        .mx(11.0)
+        .margin_x(Space::RELATED)
         .rounded(Rounding::Pill)
         .fill(theme::alpha(hue, 0.18))
         .clipped(Rounding::Pill)

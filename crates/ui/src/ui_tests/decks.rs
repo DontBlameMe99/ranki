@@ -7,6 +7,7 @@ use super::{
     press, row_count, runtime, runtime_at, scroll_bar, seed, start_review,
     style, text, text_in,
 };
+use crate::theme::Space;
 use crate::{
     Options, ThemeChoice,
     app::{Launch, State, UiAction, View, dispatch, start_startup_load},
@@ -290,7 +291,7 @@ fn the_remove_dialog_keeps_its_buttons_off_the_panel_edge() -> Result<(), String
     click_key(&mut f.rt, &format!("decks-menu-{deck}-trigger"))?;
     click_label(&mut f.rt, "Remove")?;
     let panel = by_key(&f.rt, "confirm-dialog").rect;
-    let inset = theme::SPACE_SECTION;
+    let inset = Space::SECTION.px();
     let accept = by_key(&f.rt, "confirm-primary").rect;
     assert!(
         accept[0] >= panel[0] + inset - EPS
@@ -523,7 +524,7 @@ fn decks_table_and_rows_match_the_redesign() -> Result<(), String> {
         (table.rect[1] + table.rect[3]) - (body.rect[1] + body.rect[3]),
     ];
     for inset in insets {
-        assert_near(inset, 1.0, "table body inset");
+        assert_near(inset, Space::INLINE.px(), "table body inset");
     }
 
     let new_header = text_element(&f.rt, "NEW");
@@ -849,7 +850,7 @@ fn the_caught_up_panel_paints_one_fill_that_clears_3_to_1() -> Result<(), String
         let above = offer.rect[1] - (title.rect[1] + title.rect[3]);
         assert_near(
             above,
-            theme::SPACE_BLOCK + theme::SPACE_GROUP,
+            Space::BLOCK.px() + Space::GROUP.px(),
             "room above the offer",
         );
 
@@ -1091,9 +1092,9 @@ fn decks_fixture_with_long_nested_deck() -> Result<Fixture, String> {
 #[test]
 fn decks_search_width_follows_the_breakpoint() -> Result<(), String> {
     for (viewport, expected) in [
-        ((390.0, 844.0), 390.0 - 2.0 * theme::SPACE_BLOCK),
-        ((600.0, 800.0), 600.0 - 2.0 * theme::SPACE_BLOCK),
-        ((639.0, 800.0), 639.0 - 2.0 * theme::SPACE_BLOCK),
+        ((390.0, 844.0), 390.0 - 2.0 * Space::BLOCK.px()),
+        ((600.0, 800.0), 600.0 - 2.0 * Space::BLOCK.px()),
+        ((639.0, 800.0), 639.0 - 2.0 * Space::BLOCK.px()),
         ((640.0, 800.0), 320.0),
         ((834.0, 1112.0), 320.0),
         ((1280.0, 800.0), 320.0),
@@ -1317,7 +1318,7 @@ fn the_deck_table_keeps_the_page_bottom_at_the_end_of_the_scroll()
 
     let (_, _, page_bottom) =
         theme::page_padding(theme::compact_content(f.rt.state.width));
-    let end = f.rt.state.height - page_bottom;
+    let end = f.rt.state.height - page_bottom.px();
     assert!(
         (bottom - end).abs() <= 1.0,
         "the table ends {bottom}, the page bottom {end}"

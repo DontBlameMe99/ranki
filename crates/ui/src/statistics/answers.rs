@@ -5,12 +5,14 @@ use rune::{El, col, el, row, text};
 
 use crate::{
     app::State as AppState,
-    theme::{self, Bordered, Rounding, SPACE_GROUP, SPACE_RELATED},
+    theme::{self, Bordered, Rounding},
 };
 
 use super::aggregate::{STATE_NAMES, Slice, Trend, state_help};
 use super::chart::part;
 use super::{State, card, days_copy, grouped, label};
+use crate::theme::Pad;
+use crate::theme::Space;
 
 /// Rating labels in log order: `Again`, `Hard`, `Good`, `Easy`.
 const RATINGS: [&str; 4] = ["Again", "Hard", "Good", "Easy"];
@@ -50,7 +52,7 @@ impl State {
             .fold(
                 col()
                     .w_full()
-                    .gap(SPACE_RELATED)
+                    .gap_by(Space::RELATED)
                     .child(mix_bar(
                         state,
                         "stats-answers",
@@ -118,7 +120,7 @@ fn mix_bar(
 
 fn legend(state: &AppState, percents: &[usize; 4], total: usize) -> El {
     let colors = state.colors();
-    let mut items = row().w_full().gap(20.0).flex_wrap();
+    let mut items = row().w_full().gap_by(Space::units(5)).flex_wrap();
     for (index, name) in RATINGS.into_iter().enumerate() {
         let code = u8::try_from(index).unwrap_or(0).saturating_add(1);
         let help = RATING_HELP.get(index).copied().unwrap_or_default();
@@ -132,7 +134,7 @@ fn legend(state: &AppState, percents: &[usize; 4], total: usize) -> El {
             row()
                 .key(format!("stats-answers-legend-{index}"))
                 .items_center()
-                .gap(SPACE_GROUP)
+                .gap_by(Space::GROUP)
                 .help(help)
                 .child(
                     el().w(8.0)
@@ -168,7 +170,7 @@ fn state_row(
         .key(format!("stats-answers-state-{index}"))
         .w_full()
         .items_center()
-        .gap(SPACE_RELATED)
+        .gap_by(Space::RELATED)
         .help(state_help(index))
         .child(
             row()

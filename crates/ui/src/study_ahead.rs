@@ -14,6 +14,8 @@ use rune_kit as kit;
 use crate::app::{State as AppState, ToastKind};
 use crate::components::{self, ButtonTone};
 use crate::review;
+use crate::theme::Pad;
+use crate::theme::Space;
 use crate::theme::{self, Bordered, Rounding, Style};
 
 /// Days ahead the dialog opens with.
@@ -358,9 +360,9 @@ pub fn overlays(state: &AppState, _cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
 
     let mut body = col()
         .w_full()
-        .padding(theme::SPACE_SECTION)
-        .pt(0.0)
-        .gap(theme::SPACE_SECTION)
+        .pad(Space::SECTION)
+        .pad_t(Space::NONE)
+        .gap_by(Space::SECTION)
         .child(
             text(format!(
                 "Nothing is due in {} today. Gather the cards coming up.",
@@ -396,7 +398,7 @@ fn fields(app: &AppState, kit: &kit::Kit) -> El {
     row()
         .w_full()
         .items_start()
-        .gap(theme::SPACE_BLOCK)
+        .gap_by(Space::BLOCK)
         .child(
             col().grow(1.0).min_w(0.0).child(
                 kit::Field::new()
@@ -484,7 +486,7 @@ fn chart(state: &AppState, style: Style) -> El {
         .w_full()
         .h(CHART_HEIGHT)
         .items_end()
-        .gap(theme::SPACE_RELATED);
+        .gap_by(Space::RELATED);
     for (key, label, count) in buckets {
         bars = bars.child(count_bar(colors, key, &label, count, peak));
     }
@@ -498,7 +500,7 @@ fn chart(state: &AppState, style: Style) -> El {
     } else {
         format!("{matched} cards match in the next {days} days")
     };
-    col().w_full().gap(theme::SPACE_RELATED).child(bars).child(
+    col().w_full().gap_by(Space::RELATED).child(bars).child(
         text(summary)
             .font(TextStyle::new(12.0, 400.0))
             .color(colors.subtext)
@@ -543,7 +545,7 @@ fn count_bar(
         .min_w(0.0)
         .items_center()
         .justify_end()
-        .gap(6.0)
+        .gap_by(Space::GROUP)
         .child(
             col()
                 .h(CHART_VALUE_HEIGHT)
@@ -586,13 +588,13 @@ fn count_bar(
 fn toggle(app: &AppState, kit: &kit::Kit, colors: theme::Palette) -> El {
     col()
         .w_full()
-        .gap(theme::SPACE_INLINE)
+        .gap_by(Space::INLINE)
         .child(
             row()
                 .w_full()
                 .items_center()
                 .justify_between()
-                .gap(theme::SPACE_BLOCK)
+                .gap_by(Space::BLOCK)
                 .child(
                     text("Count answers toward scheduling")
                         .font(theme::text_style(13.0, 500.0))
@@ -637,25 +639,19 @@ fn footer(state: &AppState, style: Style) -> El {
         1 => String::from("Study 1 card"),
         gathered => format!("Study {gathered} cards"),
     };
-    row()
-        .w_full()
-        .justify_end()
-        .gap(theme::SPACE_RELATED)
-        .child(
-            components::dialog_button(
-                style,
-                ButtonTone::Primary,
-                "study-ahead-start",
-                label,
-                None,
-            )
-            .disabled(gathered == 0)
-            .on_press_tx(
-                move |state: &mut AppState, tx: &mut Tx| {
-                    submit(state, tx);
-                },
-            ),
+    row().w_full().justify_end().gap_by(Space::RELATED).child(
+        components::dialog_button(
+            style,
+            ButtonTone::Primary,
+            "study-ahead-start",
+            label,
+            None,
         )
+        .disabled(gathered == 0)
+        .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+            submit(state, tx);
+        }),
+    )
 }
 
 #[cfg(test)]

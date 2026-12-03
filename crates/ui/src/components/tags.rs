@@ -3,20 +3,22 @@
 use rune::{Cursor, El, Family, TextEdit, TextStyle, col, row, text};
 
 use super::icon;
+use crate::theme::Pad;
+use crate::theme::Space;
 use crate::{
     icons,
-    theme::{self, Bordered, Palette, Rounding},
+    theme::{Bordered, Palette, Rounding},
 };
 
 /// A chip's height, and the height of the entry field beside it.
 pub const CHIP_H: f32 = 36.0;
-const CHIP_PAD_LEFT: f32 = 12.0;
-const CHIP_PAD_RIGHT: f32 = 6.0;
-const CHIP_GAP: f32 = 6.0;
+const CHIP_PAD_LEFT: Space = Space::RELATED;
+const CHIP_PAD_RIGHT: Space = Space::GROUP;
+const CHIP_GAP: Space = Space::GROUP;
 /// The box's smallest height: one chip row and its padding.
 pub const MIN_H: f32 = 60.0;
-pub const PAD_X: f32 = 12.0;
-pub const PAD_Y: f32 = 8.0;
+pub const PAD_X: Space = Space::RELATED;
+pub const PAD_Y: Space = Space::GROUP;
 /// The narrowest the entry field gets before the chips wrap around it.
 pub const INPUT_MIN_W: f32 = 120.0;
 
@@ -77,9 +79,9 @@ fn chip<S: 'static>(
 ) -> El {
     row()
         .min_h(CHIP_H)
-        .pl(CHIP_PAD_LEFT)
-        .pr(CHIP_PAD_RIGHT)
-        .gap(CHIP_GAP)
+        .pad_l(CHIP_PAD_LEFT)
+        .pad_r(CHIP_PAD_RIGHT)
+        .gap_by(CHIP_GAP)
         .items_center()
         .rounded(Rounding::Chip)
         .fill(colors.surface0)
@@ -113,7 +115,7 @@ pub fn field<S: 'static>(
 ) -> El {
     let mut tags = row()
         .flex_wrap()
-        .gap(theme::SPACE_GROUP)
+        .gap_by(Space::GROUP)
         .items_center()
         .child(icon(&icons::TAG_THIN, 18.0, colors.mauve));
     for (index, tag) in chips.iter().enumerate() {
@@ -122,8 +124,8 @@ pub fn field<S: 'static>(
     }
     col()
         .min_h(MIN_H)
-        .px(PAD_X)
-        .py(PAD_Y)
+        .pad_x(PAD_X)
+        .pad_y(PAD_Y)
         .justify_center()
         .rounded(Rounding::Panel)
         .rim(if focused {

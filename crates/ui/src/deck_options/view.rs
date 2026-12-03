@@ -13,6 +13,8 @@ use super::State;
 use super::chart;
 use super::close;
 use super::save::save;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 #[expect(
     clippy::too_many_arguments,
@@ -28,7 +30,7 @@ pub(super) fn body(
         .key("deck-options-scroll")
         .w_full()
         .min_h(0.0)
-        .gap(theme::SPACE_RELATED)
+        .gap_by(Space::RELATED)
         .child(section(
             colors,
             "Daily limits",
@@ -51,7 +53,7 @@ pub(super) fn body(
 
 fn daily_fields(kit: &kit::Kit, ui: &State) -> El {
     col()
-        .gap(theme::SPACE_RELATED)
+        .gap_by(Space::RELATED)
         .child(labeled_field(
             kit,
             "New cards/day",
@@ -72,7 +74,7 @@ fn daily_fields(kit: &kit::Kit, ui: &State) -> El {
 
 fn learning_fields(kit: &kit::Kit, ui: &State) -> El {
     col()
-        .gap(theme::SPACE_RELATED)
+        .gap_by(Space::RELATED)
         .child(labeled_field(
             kit,
             "Learning steps",
@@ -102,7 +104,7 @@ fn fsrs_fields(
     width: f32,
 ) -> El {
     col()
-        .gap(theme::SPACE_RELATED)
+        .gap_by(Space::RELATED)
         .child(labeled_field(
             kit,
             "Desired retention",
@@ -127,7 +129,7 @@ pub(super) fn footer(style: Style) -> El {
         .w_full()
         .flex_wrap()
         .justify_end()
-        .gap(theme::SPACE_RELATED)
+        .gap_by(Space::RELATED)
         .child(save)
 }
 

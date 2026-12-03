@@ -10,12 +10,14 @@ use super::chart::{
     geometry, plot,
 };
 use super::{CARD_PADDING_X, State, card, grouped};
+use crate::theme::Pad;
+use crate::theme::Space;
 
 impl State {
     pub(super) fn intervals(state: &AppState, slice: &Slice, width: f32) -> El {
         let colors = state.colors();
         let (gap, bar_width) =
-            geometry(width - 2.0 * CARD_PADDING_X, INTERVAL_LABELS.len());
+            geometry(width - 2.0 * CARD_PADDING_X.px(), INTERVAL_LABELS.len());
         let peak = slice.intervals.iter().copied().max().unwrap_or_default();
         let mut bars = plot("stats-interval-bars", gap, PLOT_HEIGHT);
         for (index, name) in INTERVAL_LABELS.iter().copied().enumerate() {
@@ -41,12 +43,12 @@ impl State {
             Some(summary(slice, total)),
             None,
         )
-        .child(col().w_full().gap(8.0).child(bars).child(axis))
+        .child(col().w_full().gap_by(Space::GROUP).child(bars).child(axis))
     }
 }
 
 /// The bucket names under the histogram, or its two ends when they would not fit.
-fn interval_axis(colors: Palette, gap: f32, labelled: bool) -> El {
+fn interval_axis(colors: Palette, gap: Space, labelled: bool) -> El {
     if !labelled {
         return axis_ends(
             "stats-interval-axis",

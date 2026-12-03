@@ -10,6 +10,8 @@ use crate::{
 };
 
 use super::overline;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 #[expect(
     clippy::too_many_arguments,
@@ -43,9 +45,9 @@ fn summary_tile(
     colors: theme::Palette,
 ) -> El {
     col()
-        .gap(theme::SPACE_INLINE)
+        .gap_by(Space::INLINE)
         .w(160.0)
-        .padding(theme::SPACE_RELATED)
+        .pad(Space::RELATED)
         .rounded(Rounding::Panel)
         .rim(colors.surface1)
         .fill(colors.mantle)
@@ -74,8 +76,8 @@ fn centered_state(
                 .w(card_width)
                 .items_center()
                 .justify_center()
-                .gap(theme::SPACE_BLOCK)
-                .padding(theme::STAGE_PADDING)
+                .gap_by(Space::BLOCK)
+                .pad(theme::STAGE_PADDING)
                 .rounded(Rounding::Stage)
                 .fill(style.colors.surface0)
                 .children(children),
@@ -88,7 +90,7 @@ fn summary_tiles(state: &AppState, colors: theme::Palette) -> El {
     row()
         .flex_wrap()
         .justify_center()
-        .gap(theme::SPACE_BLOCK)
+        .gap_by(Space::BLOCK)
         .child(summary_tile(
             "REVIEWED",
             &review.answered.to_string(),
@@ -153,7 +155,7 @@ pub(super) fn summary_view(
             UiAction::StudyAgain,
         ));
     }
-    children.push(row().gap(theme::SPACE_GROUP).children(buttons));
+    children.push(row().gap_by(Space::GROUP).children(buttons));
     centered_state(style, card_width, children, "review-summary")
 }
 
@@ -180,7 +182,7 @@ pub(super) fn caught_up_view(
             components::ButtonTone::Primary,
         )
     };
-    let mut buttons = col().items_center().gap(theme::SPACE_RELATED);
+    let mut buttons = col().items_center().gap_by(Space::RELATED);
     if offered {
         buttons = buttons.child(
             components::dialog_button(
@@ -190,7 +192,7 @@ pub(super) fn caught_up_view(
                 "Study ahead",
                 None,
             )
-            .mt(theme::SPACE_GROUP)
+            .margin_t(Space::GROUP)
             .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
                 dispatch(state, UiAction::StudyAhead, tx);
             }),
@@ -230,7 +232,7 @@ pub(super) fn load_failure_view(state: &AppState, message: &str) -> El {
             text(message)
                 .font(theme::text_style(14.0, 400.0))
                 .color(style.colors.subtext),
-            row().gap(theme::SPACE_GROUP).children(vec![
+            row().gap_by(Space::GROUP).children(vec![
                 summary_button(
                     style,
                     components::ButtonTone::Neutral,

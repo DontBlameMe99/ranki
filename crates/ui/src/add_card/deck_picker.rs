@@ -10,6 +10,8 @@ use crate::{
 };
 
 use super::style as s;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
     let colors = state.colors();
@@ -27,9 +29,9 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
         .label("Choose a deck")
         .min_w(s::DECK_MIN_W)
         .min_h(s::DECK_MIN_H)
-        .px(s::DECK_PAD_X)
-        .py(s::DECK_PAD_Y)
-        .gap(s::HEADER_GAP)
+        .pad_x(s::DECK_PAD_X)
+        .pad_y(s::DECK_PAD_Y)
+        .gap_by(s::HEADER_GAP)
         .items_center()
         .justify_between()
         .rounded(Rounding::Control)
@@ -47,7 +49,7 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
             row()
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(s::SECTION_GAP)
+                .gap_by(s::SECTION_GAP)
                 .items_center()
                 .child(components::icon_tile(hue, &icons::DECK_BOOK))
                 .child(
@@ -76,7 +78,7 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
     let colors = state.colors();
     let query = state.add.deck_filter.text.trim().to_lowercase();
     let mut list = col()
-        .gap(theme::SPACE_INLINE)
+        .gap_by(Space::INLINE)
         .max_h(220.0)
         .scroll(rune::ScrollSpec::default());
     let mut visible: usize = 0;
@@ -97,8 +99,8 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
                     components::deck_label(&deck.name)
                 ))
                 .h(theme::COMPACT_BUTTON_HEIGHT)
-                .px(theme::SPACE_RELATED)
-                .gap(theme::SPACE_GROUP)
+                .pad_x(Space::RELATED)
+                .gap_by(Space::GROUP)
                 .items_center()
                 .rounded(Rounding::Control)
                 .fill(if selected {
@@ -129,7 +131,7 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
         list = list.child(
             text("No decks match")
                 .color(colors.overlay)
-                .padding(theme::SPACE_RELATED),
+                .pad(Space::RELATED),
         );
     }
     let [x, y, w, h] = state.add.deck_anchor;
@@ -137,11 +139,11 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
         colors,
         "add-deck-popup",
         x,
-        y + h + theme::SPACE_INLINE,
+        y + h + Space::INLINE.px(),
         w.max(320.0),
     )
-    .gap(theme::SPACE_INLINE)
-    .padding(theme::SPACE_RELATED)
+    .gap_by(Space::INLINE)
+    .pad(Space::RELATED)
     .rounded(Rounding::Panel)
     .shadow(4.0, 16.0, colors.crust)
     .child(

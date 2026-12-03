@@ -18,6 +18,8 @@ use crate::{
 
 use super::actions::{close_dialog, open_add, open_rename, submit};
 use super::state::{State, is_child_of};
+use crate::theme::Pad;
+use crate::theme::Space;
 
 /// Width of the search field in the wide header.
 const SEARCH_WIDTH: f32 = 280.0;
@@ -42,10 +44,10 @@ impl State {
                 .child(
                     col()
                         .w_full()
-                        .gap(theme::SPACE_SECTION)
-                        .px(px)
-                        .pt(pt)
-                        .pb(pb)
+                        .gap_by(Space::SECTION)
+                        .pad_x(px)
+                        .pad_t(pt)
+                        .pad_b(pb)
                         .child(self.header(state, style))
                         .child(self.body(style)),
                 ),
@@ -68,9 +70,9 @@ impl State {
         let prefix = dialog.kind.prefix();
         let mut body = col()
             .w_full()
-            .padding(theme::SPACE_SECTION)
-            .pt(0.0)
-            .gap(theme::SPACE_BLOCK)
+            .pad(Space::SECTION)
+            .pad_t(Space::NONE)
+            .gap_by(Space::BLOCK)
             .child(
                 text("Name")
                     .font(theme::text_style(12.0, 600.0))
@@ -91,7 +93,7 @@ impl State {
                 .w_full()
                 .flex_wrap()
                 .justify_end()
-                .gap(theme::SPACE_RELATED)
+                .gap_by(Space::RELATED)
                 .child(
                     components::button(style, ButtonTone::Neutral, "Cancel")
                         .key(format!("{prefix}-cancel"))
@@ -133,14 +135,14 @@ impl State {
         if compact {
             col()
                 .w_full()
-                .gap(theme::SPACE_RELATED)
+                .gap_by(Space::RELATED)
                 .child(
                     row()
                         .w_full()
                         .flex_wrap()
                         .items_center()
                         .justify_between()
-                        .gap(theme::SPACE_BLOCK)
+                        .gap_by(Space::BLOCK)
                         .child(page_title(style))
                         .child(add),
                 )
@@ -150,12 +152,12 @@ impl State {
                 .w_full()
                 .items_center()
                 .justify_between()
-                .gap(theme::SPACE_BLOCK)
+                .gap_by(Space::BLOCK)
                 .child(page_title(style))
                 .child(
                     row()
                         .items_center()
-                        .gap(theme::SPACE_RELATED)
+                        .gap_by(Space::RELATED)
                         .child(self.search_field(style).w(SEARCH_WIDTH))
                         .child(add),
                 )
@@ -207,8 +209,8 @@ impl State {
             .key("tags-list")
             .w_full()
             .min_w(0.0)
-            .gap(theme::SPACE_INLINE)
-            .padding(theme::SPACE_GROUP)
+            .gap_by(Space::INLINE)
+            .pad(Space::GROUP)
             .rounded(theme::Rounding::Panel)
             .fill(colors.base)
             .rim(colors.surface0);
@@ -230,15 +232,15 @@ impl State {
             .min_w(0.0)
             .min_h(theme::MOBILE_TOUCH_TARGET)
             .items_center()
-            .gap(theme::SPACE_RELATED)
-            .padding(theme::SPACE_RELATED)
+            .gap_by(Space::RELATED)
+            .pad(Space::RELATED)
             .rounded(theme::Rounding::Control)
             .fill(colors.mantle)
             .child(
                 col()
                     .grow(1.0)
                     .min_w(0.0)
-                    .gap(theme::SPACE_INLINE)
+                    .gap_by(Space::INLINE)
                     .child(
                         text(name.clone())
                             .font(theme::text_style(15.0, 600.0))
@@ -327,8 +329,8 @@ fn empty_state(
     col()
         .key(key)
         .w_full()
-        .gap(theme::SPACE_GROUP)
-        .padding(theme::SPACE_SECTION)
+        .gap_by(Space::GROUP)
+        .pad(Space::SECTION)
         .rounded(theme::Rounding::Panel)
         .fill(colors.base)
         .rim(colors.surface0)
@@ -385,8 +387,8 @@ fn line_input(style: Style, edit: &TextEdit, key: String) -> El {
         .min_w(0.0)
         .h(theme::BUTTON_HEIGHT)
         .items_center()
-        .px(theme::SPACE_RELATED)
-        .gap(theme::SPACE_GROUP)
+        .pad_x(Space::RELATED)
+        .gap_by(Space::GROUP)
         .rounded(theme::Rounding::Control)
         .fill(colors.surface0)
         .rim(colors.surface1)

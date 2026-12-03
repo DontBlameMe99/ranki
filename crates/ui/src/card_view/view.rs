@@ -1,5 +1,7 @@
 //! Drawing one prepared card body with Rune elements.
 
+use crate::theme::Pad;
+use crate::theme::Space;
 use rune::color::srgb_encode;
 use rune::text::Span;
 use rune::{Color, Cx, El, TextStyle, col, rich, row, text};
@@ -20,7 +22,7 @@ use crate::card_view::{
 };
 use crate::{
     app::State as AppState,
-    theme::{Bordered, Palette, Rounding, SPACE_GROUP},
+    theme::{Bordered, Palette, Rounding},
 };
 
 /// Draws one prepared card body. `stage_height` is the room the reviewer gives
@@ -45,14 +47,18 @@ pub fn view(
     };
     let height = image_height(300.0);
     let stage_width = (crate::theme::stage_width(state.width)
-        - 2.0 * crate::theme::STAGE_PADDING)
-        .max(0.0);
+        - 2.0 * crate::theme::STAGE_PADDING.px())
+    .max(0.0);
     let media_width = (state.width
-        - 2.0 * (crate::theme::PAGE_X + crate::theme::STAGE_PADDING))
-        .clamp(0.0, 520.0);
+        - 2.0 * (crate::theme::PAGE_X.px() + crate::theme::STAGE_PADDING.px()))
+    .clamp(0.0, 520.0);
     let answer = rendered.side == Side::Answer;
     let base = if answer { colors.mauve } else { colors.text };
-    let mut body = col().w_full().items_center().gap(SPACE_GROUP).color(base);
+    let mut body = col()
+        .w_full()
+        .items_center()
+        .gap_by(Space::GROUP)
+        .color(base);
     if let Some(image) = &rendered.occlusion
         && !rendered.masks.is_empty()
     {
@@ -179,7 +185,7 @@ pub fn typing_comparison(
         .key("typeans-comparison")
         .w(width)
         .items_center()
-        .gap(crate::theme::SPACE_INLINE);
+        .gap_by(Space::INLINE);
     if let Some(typed) = &compared.typed {
         block = block
             .child(tokens_line(typed, "typeans-typed", style, colors))
@@ -460,7 +466,7 @@ fn styled_line(
         .flex_wrap()
         .justify_center()
         .items_start()
-        .gap(0.0);
+        .gap_by(Space::NONE);
     let mut content = String::new();
     let mut ranges: Vec<Span> = Vec::new();
     for span in spans {
@@ -552,8 +558,8 @@ fn code_block(
     let font = TextStyle::new(code_size, 400.0).mono();
     let mut block = col()
         .w_full()
-        .gap(2.0)
-        .padding(SPACE_GROUP)
+        .gap_by(Space::INLINE)
+        .pad(Space::GROUP)
         .rounded(Rounding::Control)
         .fill(background)
         .rim(colors.surface1);

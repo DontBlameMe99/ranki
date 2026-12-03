@@ -5,6 +5,8 @@ use rune::{El, col, el};
 use crate::theme::{Bordered, Palette, Rounding};
 
 use super::{State, card, dot_label, strong};
+use crate::theme::Pad;
+use crate::theme::Space;
 
 /// Width at which the count tiles stop fitting side by side.
 const TILE_MIN_WIDTH: f32 = 180.0;
@@ -42,20 +44,23 @@ impl State {
                 "Every card in the collection.",
             ),
         ];
-        let mut tiles =
-            el().w_full().auto_fit_columns(TILE_MIN_WIDTH).gap(16.0);
+        let mut tiles = el()
+            .w_full()
+            .auto_fit_columns(TILE_MIN_WIDTH)
+            .gap_by(Space::BLOCK);
         for (name, value, hue, key, help) in counts {
             tiles = tiles.child(
                 col()
                     .key(key)
-                    .px(20.0)
-                    .py(16.0)
+                    .pad_x(Space::units(5))
+                    .pad_y(Space::BLOCK)
                     .rounded(Rounding::Control)
                     .fill(colors.mantle)
                     .help(help)
                     .child(dot_label(hue, name, colors.subtext))
                     .child(
-                        strong(value.to_string(), 28.0, colors.text).mt(6.0),
+                        strong(value.to_string(), 28.0, colors.text)
+                            .margin_t(Space::GROUP),
                     ),
             );
         }

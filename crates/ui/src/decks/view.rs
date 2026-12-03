@@ -2,6 +2,8 @@
 
 use std::{borrow::Cow, collections::HashSet};
 
+use crate::theme::Pad;
+use crate::theme::Space;
 use ranki_model::{Deck, DeckStats};
 use rune::{
     El, GrowthSpec, PointerButton, PointerEvent, PointerPress, TextEdit, Tx,
@@ -25,8 +27,8 @@ use super::{
 
 const ROW_HEIGHT_ESTIMATE: f32 = 60.0;
 /// Horizontal padding inside a deck row.
-const ROW_PAD_LEFT: f32 = 16.0;
-const ROW_PAD_RIGHT: f32 = 12.0;
+const ROW_PAD_LEFT: Space = Space::BLOCK;
+const ROW_PAD_RIGHT: Space = Space::RELATED;
 /// Width of the chevron column. Every nested row keeps it, child or not, so
 /// names at one depth line up.
 const CHEVRON_COLUMN: f32 = 44.0;
@@ -77,9 +79,9 @@ impl State {
             .w_full()
             .min_h(48.0)
             .items_center()
-            .pl(ROW_PAD_LEFT)
-            .pr(ROW_PAD_RIGHT)
-            .gap(theme::SPACE_GROUP)
+            .pad_l(ROW_PAD_LEFT)
+            .pad_r(ROW_PAD_RIGHT)
+            .gap_by(Space::GROUP)
             .fill(colors.crust)
             .child(
                 row().h(48.0).grow(1.0).min_w(0.0).child(
@@ -164,7 +166,7 @@ impl State {
             .w_full()
             .rounded(theme::Rounding::Panel)
             .fill(colors.surface0)
-            .padding(theme::BORDER_WIDTH)
+            .pad(Space::INLINE)
             .child(table)
     }
 }
@@ -232,10 +234,10 @@ fn deck_row(
             .w_full()
             .min_h(if depth == 0 { 68.0 } else { 56.0 })
             .items_center()
-            .pt(1.0)
-            .pl(ROW_PAD_LEFT)
-            .pr(ROW_PAD_RIGHT)
-            .gap(theme::SPACE_GROUP)
+            .pad_t(Space::NONE)
+            .pad_l(ROW_PAD_LEFT)
+            .pad_r(ROW_PAD_RIGHT)
+            .gap_by(Space::GROUP)
             .fill(fill)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                 if let Some(id) = row_id {
@@ -332,8 +334,8 @@ fn name_cell(
     let indent = columns.indent(depth);
     let mut name = row()
         .items_center()
-        .gap(theme::SPACE_RELATED)
-        .pl(indent)
+        .gap_by(Space::RELATED)
+        .pad_l(Space::nearest(indent))
         .grow(1.0)
         .min_w(0.0);
     if deck_row.has_children {
@@ -396,7 +398,7 @@ fn name_cell(
     // title.
     let label = row()
         .items_center()
-        .gap(theme::SPACE_GROUP)
+        .gap_by(Space::GROUP)
         .min_w(0.0)
         .child(
             text(&deck_row.name)
@@ -423,14 +425,14 @@ fn name_cell(
     if depth == 0 {
         let meta_line = row()
             .items_center()
-            .gap(theme::SPACE_GROUP)
+            .gap_by(Space::GROUP)
             .min_w(0.0)
             .child(meta());
         name.child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(2.0)
+                .gap_by(Space::INLINE)
                 .child(label)
                 .child(meta_line),
         )
@@ -441,13 +443,13 @@ fn name_cell(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(2.0)
+                .gap_by(Space::INLINE)
                 .child(label)
                 .child(meta())
         } else {
             row()
                 .items_center()
-                .gap(theme::SPACE_GROUP)
+                .gap_by(Space::GROUP)
                 .min_w(0.0)
                 .grow(1.0)
                 .child(label.grow(1.0).min_w(0.0))
@@ -469,8 +471,8 @@ fn chip_pill(key: String, label: &str, colors: theme::Palette) -> El {
     row()
         .key(key)
         .shrink()
-        .px(theme::SPACE_GROUP)
-        .py(3.0)
+        .pad_x(Space::GROUP)
+        .pad_y(Space::INLINE)
         .rounded(theme::Rounding::Chip)
         .fill(theme::alpha(colors.mauve, 0.18))
         .child(
@@ -502,7 +504,7 @@ fn row_actions(
         .w(columns.action)
         .items_center()
         .justify_end()
-        .gap(theme::SPACE_INLINE);
+        .gap_by(Space::INLINE);
     if let Some(id) = deck_row.id {
         let is_open = menu.is_some_and(|menu| menu.lit && menu.id == id);
         let key = format!("decks-menu-{id}-trigger");
@@ -592,14 +594,14 @@ impl Columns {
             self.action + self.new + self.learning + self.review
         };
         let gaps = if self.compact {
-            theme::SPACE_GROUP
+            Space::GROUP.px()
         } else {
-            4.0 * theme::SPACE_GROUP
+            4.0 * Space::GROUP.px()
         };
         let row = content
             - 2.0 * theme::BORDER_WIDTH
-            - ROW_PAD_LEFT
-            - ROW_PAD_RIGHT
+            - ROW_PAD_LEFT.px()
+            - ROW_PAD_RIGHT.px()
             - counts
             - gaps;
         let name = if self.compact {
@@ -607,7 +609,7 @@ impl Columns {
         } else {
             NAME_MIN_WIDTH
         };
-        (row - CHEVRON_COLUMN - DECK_TILE - 2.0 * theme::SPACE_RELATED - name)
+        (row - CHEVRON_COLUMN - DECK_TILE - 2.0 * Space::RELATED.px() - name)
             .max(0.0)
     }
 
@@ -699,7 +701,7 @@ fn empty(state: &AppState, style: Style) -> El {
         .min_h(260.0)
         .items_center()
         .justify_center()
-        .gap(theme::SPACE_GROUP)
+        .gap_by(Space::GROUP)
         .rounded(theme::Rounding::Panel)
         .fill(colors.base)
         .rim(colors.surface0)
@@ -713,7 +715,7 @@ fn empty(state: &AppState, style: Style) -> El {
                 .font(theme::text_style(14.0, 400.0))
                 .color(colors.subtext),
         )
-        .child(action.mt(theme::SPACE_RELATED))
+        .child(action.margin_t(Space::RELATED))
 }
 
 #[cfg(test)]
@@ -725,6 +727,8 @@ mod tests {
 
     use super::{Columns, INDENT_STEP, chip_days, name_cell};
     use crate::decks::tree::{DeckRow, deck_meta};
+    use crate::theme::Pad;
+    use crate::theme::Space;
 
     #[expect(
         clippy::trivially_copy_pass_by_ref,
@@ -749,8 +753,8 @@ mod tests {
         };
         row()
             .w(344.0)
-            .padding(16.0)
-            .gap(8.0)
+            .pad(Space::BLOCK)
+            .gap_by(Space::GROUP)
             .items_center()
             .child(name_cell(
                 style,

@@ -5,62 +5,63 @@
 
 //! Measured layout and type tokens for the new-card form.
 
+use crate::theme::Space;
 use rune::tok::{Family, TextStyle};
 
 pub const PAGE_MAX_WIDTH: f32 = 1240.0;
-pub const PAGE_X: f32 = 32.0;
-pub const PAGE_TOP: f32 = 40.0;
-pub const PAGE_BOTTOM: f32 = 64.0;
-pub const PAGE_GAP: f32 = 24.0;
+pub const PAGE_X: Space = Space::GUTTER;
+pub const PAGE_TOP: Space = Space::units(10);
+pub const PAGE_BOTTOM: Space = Space::units(16);
+pub const PAGE_GAP: Space = Space::SECTION;
 
-pub const HEADER_GAP: f32 = 16.0;
+pub const HEADER_GAP: Space = Space::BLOCK;
 pub const NARROW_WIDTH: f32 = 960.0;
-pub const NARROW_X: f32 = 16.0;
-pub const NARROW_TOP: f32 = 24.0;
-pub const NARROW_BOTTOM: f32 = 48.0;
+pub const NARROW_X: Space = Space::BLOCK;
+pub const NARROW_TOP: Space = Space::SECTION;
+pub const NARROW_BOTTOM: Space = Space::units(12);
 pub const DECK_MIN_W: f32 = 280.0;
 pub const DECK_MIN_H: f32 = 56.0;
-pub const DECK_PAD_X: f32 = 16.0;
-pub const DECK_PAD_Y: f32 = 6.0;
-pub const SECTION_GAP: f32 = 12.0;
-pub const TYPE_GAP: f32 = 12.0;
+pub const DECK_PAD_X: Space = Space::BLOCK;
+pub const DECK_PAD_Y: Space = Space::GROUP;
+pub const SECTION_GAP: Space = Space::RELATED;
+pub const TYPE_GAP: Space = Space::RELATED;
 pub const TYPE_MIN_W: f32 = 180.0;
 pub const TYPE_MIN_H: f32 = 112.0;
 pub const TYPE_CARD_H: f32 = 88.0;
-pub const TYPE_PAD: f32 = 16.0;
+pub const TYPE_PAD: Space = Space::BLOCK;
 /// Side padding of a note type card, tight enough that a stock name fits.
-pub const TYPE_SIDE_PAD: f32 = 12.0;
+pub const TYPE_SIDE_PAD: Space = Space::RELATED;
 pub const PREVIEW_W: f32 = 400.0;
-pub const PREVIEW_PAD: f32 = 24.0;
-pub const PREVIEW_GAP: f32 = 20.0;
+pub const PREVIEW_PAD: Space = Space::SECTION;
+pub const PREVIEW_GAP: Space = Space::units(5);
 
 pub const PREVIEW_QUESTION_MIN_H: f32 = 96.0;
-pub const TOOLBAR_GAP: f32 = 6.0;
-pub const TOOLBAR_PAD_X: f32 = 12.0;
-pub const TOOLBAR_PAD_Y: f32 = 10.0;
+pub const TOOLBAR_GAP: Space = Space::GROUP;
+pub const TOOLBAR_PAD_X: Space = Space::RELATED;
+pub const TOOLBAR_PAD_Y: Space = Space::RELATED;
 pub const TOOLBAR_BUTTON_H: f32 = 44.0;
-pub const FIELD_PAD: f32 = 16.0;
+pub const FIELD_PAD: Space = Space::BLOCK;
 pub const FIELD_MIN_H: f32 = 104.0;
 /// A field's label row and the gap under it. The preview rail clears this much
 /// so its outline sits level with the first field's outline.
-pub const FIELD_LABEL_OFFSET: f32 = 24.0;
+pub const FIELD_LABEL_OFFSET: Space = Space::SECTION;
 pub const BACK_MIN_H: f32 = 80.0;
-pub const FOOTER_PAD_TOP: f32 = 20.0;
+pub const FOOTER_PAD_TOP: Space = Space::units(5);
 pub const PRIMARY_H: f32 = 52.0;
-pub const PRIMARY_PAD_X: f32 = 22.0;
-pub const CARD_PAD_Y: f32 = 20.0;
-pub const CARD_PAD_X: f32 = 24.0;
+pub const PRIMARY_PAD_X: Space = Space::SECTION;
+pub const CARD_PAD_Y: Space = Space::units(5);
+pub const CARD_PAD_X: Space = Space::SECTION;
 pub const CANVAS_MIN_H: f32 = 400.0;
-pub const CANVAS_PAD: f32 = 20.0;
+pub const CANVAS_PAD: Space = Space::units(5);
 pub const SIDE_W: f32 = 300.0;
 pub const MODE_MIN_H: f32 = 44.0;
-pub const MODE_PAD_X: f32 = 14.0;
-pub const MODE_PAD_Y: f32 = 12.0;
-pub const LOWER_GAP: f32 = 20.0;
+pub const MODE_PAD_X: Space = Space::BLOCK;
+pub const MODE_PAD_Y: Space = Space::RELATED;
+pub const LOWER_GAP: Space = Space::units(5);
 pub const OCCLUSION_TEXT_MIN_H: f32 = 84.0;
 
-pub const OCCLUSION_HEADER_MB: f32 = 16.0;
-pub const OCCLUSION_LABEL_GAP: f32 = 8.0;
+pub const OCCLUSION_HEADER_MB: Space = Space::BLOCK;
+pub const OCCLUSION_LABEL_GAP: Space = Space::GROUP;
 pub const MASK_HANDLE_SIZE: f32 = 22.0;
 pub const CLOZE_SPAN_PAD_X: f32 = 6.0;
 pub const CLOZE_SPAN_PAD_Y: f32 = 2.0;

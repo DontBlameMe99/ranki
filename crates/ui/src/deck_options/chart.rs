@@ -5,6 +5,8 @@ use rune::{El, col, el, row, text};
 use crate::theme::{self, Bordered, Palette, Rounding};
 
 use super::State;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 /// Days the estimate looks ahead.
 pub(super) const DAYS: usize = 30;
@@ -16,11 +18,11 @@ pub(super) fn estimate(ui: &State, colors: Palette, width: f32) -> El {
     let total: usize = counts.iter().sum();
     let caption =
         format!("Next {DAYS} days at {:.2} retention", ui.retention());
-    let chart = col().w_full().min_w(0.0).gap(theme::SPACE_GROUP).child(
+    let chart = col().w_full().min_w(0.0).gap_by(Space::GROUP).child(
         row()
             .w_full()
             .min_w(0.0)
-            .gap(theme::SPACE_GROUP)
+            .gap_by(Space::GROUP)
             .items_center()
             .child(
                 text(caption)
@@ -51,13 +53,17 @@ pub(super) fn estimate(ui: &State, colors: Palette, width: f32) -> El {
         );
     }
     let peak = counts.iter().copied().max().unwrap_or_default();
-    let gap = if width < 420.0 { 2.0 } else { 3.0 };
+    let gap = if width < 420.0 {
+        Space::INLINE
+    } else {
+        Space::GROUP
+    };
     let mut bars = row()
         .key("deck-options-estimate-bars")
         .w_full()
         .min_w(0.0)
         .h(CHART_HEIGHT)
-        .gap(gap)
+        .gap_by(gap)
         .items_end();
     for (index, count) in counts.iter().enumerate() {
         bars = bars.child(bar(colors, index, *count, peak));

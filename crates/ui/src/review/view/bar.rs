@@ -11,6 +11,8 @@ use crate::{
 
 use super::{balanced_progress_width, deck_name};
 use crate::review::progress::{progress_fraction, queue_counts};
+use crate::theme::Pad;
+use crate::theme::Space;
 
 #[expect(
     clippy::too_many_arguments,
@@ -27,8 +29,8 @@ fn queue_counter(
 ) -> El {
     col()
         .items_center()
-        .gap(theme::SPACE_INLINE)
-        .pb(theme::SPACE_INLINE)
+        .gap_by(Space::INLINE)
+        .pad_b(Space::INLINE)
         .help(help)
         .rim_on(
             Edge::Bottom,
@@ -61,7 +63,7 @@ fn queue_counters(state: &AppState) -> El {
         .w_full()
         .justify_end()
         .items_end()
-        .gap(theme::SPACE_SECTION)
+        .gap_by(Space::SECTION)
         .child(queue_counter(
             colors,
             "New",
@@ -96,7 +98,7 @@ fn progress_header(state: &AppState, progress_width: f32) -> El {
     let colors = state.colors();
     col()
         .items_center()
-        .gap(theme::SPACE_INLINE)
+        .gap_by(Space::INLINE)
         .child(
             text(deck_name(state))
                 .font(theme::text_style(14.0, 600.0))
@@ -133,8 +135,8 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
         .role("button")
         .label("End session")
         .h(theme::BUTTON_HEIGHT)
-        .px(theme::SPACE_RELATED)
-        .gap(theme::SPACE_GROUP)
+        .pad_x(Space::RELATED)
+        .gap_by(Space::GROUP)
         .items_center()
         .rounded(Rounding::Control)
         .fill(colors.surface0)
@@ -163,7 +165,7 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
     row()
         .h(theme::TOPBAR_HEIGHT)
         .w_full()
-        .px(theme::PAGE_X)
+        .pad_x(theme::PAGE_X)
         .items_center()
         .child(col().grow(1.0).min_w(0.0).child(end_button.w_fit()))
         .child(progress_header(state, progress_width))

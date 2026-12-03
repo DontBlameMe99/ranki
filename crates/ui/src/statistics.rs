@@ -22,10 +22,12 @@ use rune::{Anim, Color, Cursor, Cx, El, ScrollSpec, col, el, row, text};
 use crate::{
     app::{State as AppState, UiAction, dispatch},
     components,
-    theme::{self, Bordered, Palette, Rounding, SPACE_GROUP, SPACE_SECTION},
+    theme::{self, Bordered, Palette, Rounding},
 };
 
 use self::refresh::PendingResult;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 pub use self::aggregate::{Range, Statistics, trend};
 #[cfg(test)]
@@ -34,9 +36,9 @@ pub use self::refresh::{handle, poll_with_tx, refresh};
 pub use self::scene::seed_scene;
 
 /// Side padding inside a statistics card.
-const CARD_PADDING_X: f32 = 29.0;
+const CARD_PADDING_X: Space = Space::units(7);
 /// Top and bottom padding inside a statistics card.
-const CARD_PADDING_Y: f32 = 25.0;
+const CARD_PADDING_Y: Space = Space::SECTION;
 
 /// Cached statistics for the screen.
 pub struct State {
@@ -101,8 +103,8 @@ impl State {
             state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH);
         let content_width = (state.width
             - theme::visible_nav_width(state.width, nav_width)
-            - 2.0 * page_x)
-            .max(0.0);
+            - page_x.times(2).px())
+        .max(0.0);
         col()
             .w_full()
             .h_full()
@@ -114,10 +116,10 @@ impl State {
                     .w_full()
                     .max_w(1240.0)
                     .self_center()
-                    .gap(SPACE_SECTION)
-                    .px(page_x)
-                    .pt(page_top)
-                    .pb(page_bottom)
+                    .gap_by(Space::SECTION)
+                    .pad_x(page_x)
+                    .pad_t(page_top)
+                    .pad_b(page_bottom)
                     .child(header(state, self.range))
                     .child(self.activity(state, content_width))
                     .child(self.trends(state, &window))
@@ -179,7 +181,7 @@ fn header(state: &AppState, range: Range) -> El {
     row()
         .key("stats-page-title")
         .w_full()
-        .gap(16.0)
+        .gap_by(Space::BLOCK)
         .flex_wrap()
         .justify_between()
         .items_center()
@@ -190,8 +192,8 @@ fn header(state: &AppState, range: Range) -> El {
 /// The window every time-scoped card reads.
 fn range_picker(colors: Palette, selected: Range) -> El {
     let mut pills = row()
-        .gap(2.0)
-        .padding(3.0)
+        .gap_by(Space::INLINE)
+        .pad(Space::INLINE)
         .rounded(Rounding::Control)
         .fill(colors.mantle)
         .rim(colors.surface0)
@@ -207,7 +209,7 @@ fn range_picker(colors: Palette, selected: Range) -> El {
                 .label(range.label())
                 .help(range_help(range))
                 .h(30.0)
-                .px(14.0)
+                .pad_x(Space::BLOCK)
                 .rounded(Rounding::Chip)
                 .items_center()
                 .justify_center()
@@ -264,7 +266,7 @@ fn card(
     subtitle: Option<String>,
     side: Option<El>,
 ) -> El {
-    let mut heading = col().gap(6.0).child(
+    let mut heading = col().gap_by(Space::GROUP).child(
         text(title)
             .font(theme::text_style(18.0, 600.0))
             .color(colors.text),
@@ -275,11 +277,11 @@ fn card(
     }
     let mut header = row()
         .w_full()
-        .gap(16.0)
+        .gap_by(Space::BLOCK)
         .flex_wrap()
         .justify_between()
         .items_start()
-        .mb(20.0)
+        .margin_b(Space::units(5))
         .child(heading);
     if let Some(side_element) = side {
         header = header.child(side_element);
@@ -287,8 +289,8 @@ fn card(
     col()
         .key(key)
         .w_full()
-        .px(CARD_PADDING_X)
-        .py(CARD_PADDING_Y)
+        .pad_x(CARD_PADDING_X)
+        .pad_y(CARD_PADDING_Y)
         .rounded(Rounding::Panel)
         .fill(colors.base)
         .rim(colors.surface0)
@@ -298,7 +300,7 @@ fn card(
 fn dot_label(hue: rune::Color, name: &str, ink: rune::Color) -> El {
     row()
         .items_center()
-        .gap(SPACE_GROUP)
+        .gap_by(Space::GROUP)
         .child(el().w(8.0).h(8.0).rounded(Rounding::Pill).fill(hue))
         .child(label(name, 14.0, ink))
 }

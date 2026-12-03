@@ -13,13 +13,12 @@ use rune_kit as kit;
 use crate::{
     app::{State as AppState, ToastKind},
     components::{self, ButtonTone},
-    theme::{
-        self, Bordered, SPACE_BLOCK, SPACE_RELATED, SPACE_SECTION,
-        TEXT_CAPTION, TEXT_LABEL,
-    },
+    theme::{self, Bordered, TEXT_CAPTION, TEXT_LABEL},
 };
 
 use super::{archive::spawn_archive, state::ArchiveJob, style::state_colors};
+use crate::theme::Pad;
+use crate::theme::Space;
 
 /// How many records the preview shows under the header.
 const PREVIEW_ROWS: usize = 3;
@@ -303,11 +302,11 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
     let width = (state.width - 32.0).clamp(0.0, 560.0);
     let mut content = col()
         .w_full()
-        .gap(SPACE_BLOCK)
-        .px(SPACE_SECTION)
+        .gap_by(Space::BLOCK)
+        .pad_x(Space::SECTION)
         // A scroll viewport sizes its scrollable height to its last child, so
         // the space above the buttons sits on the content it scrolls.
-        .pb(SPACE_BLOCK)
+        .pad_b(Space::BLOCK)
         .child(
             text(format!(
                 "{}: {} rows, {} separated",
@@ -331,14 +330,14 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
         .iter()
         .find(|model| model.id == import.model_id)
     {
-        let mut fields = col().w_full().gap(SPACE_RELATED);
+        let mut fields = col().w_full().gap_by(Space::RELATED);
         for (index, field) in model.fields.iter().enumerate() {
             fields = fields.child(
                 row()
                     .w_full()
                     .flex_wrap()
                     .items_center()
-                    .gap(SPACE_RELATED)
+                    .gap_by(Space::RELATED)
                     .child(
                         text(field.clone())
                             .font(TEXT_LABEL)
@@ -376,9 +375,9 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
     let footer = row()
         .w_full()
         .justify_end()
-        .gap(SPACE_RELATED)
-        .px(SPACE_SECTION)
-        .pb(SPACE_SECTION)
+        .gap_by(Space::RELATED)
+        .pad_x(Space::SECTION)
+        .pad_b(Space::SECTION)
         .child(
             components::button(style, ButtonTone::Primary, "Import")
                 .key("csv-import-submit")
@@ -399,7 +398,7 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
 fn section(colors: theme::Palette, label: &'static str, body: El) -> El {
     col()
         .w_full()
-        .gap(8.0)
+        .gap_by(Space::GROUP)
         .child(
             text(label)
                 .font(TEXT_CAPTION)
@@ -474,7 +473,7 @@ fn chips(
     on_pick: impl Fn(&mut AppState, usize, &mut Tx) + Clone + 'static,
     colors: theme::Palette,
 ) -> El {
-    let mut group = row().w_full().flex_wrap().gap(6.0);
+    let mut group = row().w_full().flex_wrap().gap_by(Space::GROUP);
     for (index, (label, picked)) in options.iter().enumerate() {
         let pick = on_pick.clone();
         let ink = if *picked { colors.crust } else { colors.text };
@@ -486,7 +485,7 @@ fn chips(
                 .checked(*picked)
                 .focusable(true)
                 .h(34.0)
-                .px(11.0)
+                .pad_x(Space::RELATED)
                 .rounded(theme::Rounding::Chip)
                 .items_center()
                 .justify_center()
@@ -512,7 +511,7 @@ fn chips(
 
 fn preview(import: &Import, colors: theme::Palette) -> El {
     let columns = import.csv.header.len();
-    let mut grid = col().w_full().equal_columns(columns).gap(6.0);
+    let mut grid = col().w_full().equal_columns(columns).gap_by(Space::GROUP);
     grid = grid.children(preview_cells(
         &import.csv.header,
         columns,
@@ -529,9 +528,9 @@ fn preview(import: &Import, colors: theme::Palette) -> El {
             index.saturating_add(1),
         ));
     }
-    col().w_full().gap(6.0).child(
-        grid.pt(4.0)
-            .pb(4.0)
+    col().w_full().gap_by(Space::GROUP).child(
+        grid.pad_t(Space::INLINE)
+            .pad_b(Space::INLINE)
             .rim_on(theme::Edge::TopAndBottom, colors.surface0)
             .border_layout(),
     )

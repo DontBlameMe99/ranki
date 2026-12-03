@@ -1,5 +1,7 @@
 //! The desktop navigation rail: its resizable width and its destinations.
 
+use crate::theme::Pad;
+use crate::theme::Space;
 use std::{cell::RefCell, collections::HashMap};
 
 use rune::{
@@ -37,17 +39,17 @@ const fn center_shift(
 /// around the column, so this is a nudge, not a slide across the words.
 const RAIL_ICON_OFFSET: f32 = center_shift(
     theme::NAV_WIDTH_MIN,
-    theme::SPACE_RELATED,
-    theme::SPACE_RELATED,
+    Space::RELATED.px(),
+    Space::RELATED.px(),
     RAIL_ICON_SIZE,
 );
 
 /// The same nudge for the wordmark, whose header carries less padding.
 const RAIL_MARK_OFFSET: f32 = center_shift(
     theme::NAV_WIDTH_MIN,
-    theme::SPACE_RELATED,
-    theme::SPACE_GROUP,
-    theme::BUTTON_HEIGHT + theme::SPACE_INLINE,
+    Space::RELATED.px(),
+    Space::GROUP.px(),
+    theme::BUTTON_HEIGHT + Space::INLINE.px(),
 );
 
 /// Interaction colors for a rail destination.
@@ -222,14 +224,14 @@ impl State {
             .key("nav-rail")
             .w(width)
             .h_full()
-            .gap(theme::SPACE_GROUP)
+            .gap_by(Space::GROUP)
             .fill(colors.crust)
-            .pt(theme::SPACE_SECTION)
-            .px(theme::SPACE_RELATED)
-            .pb(theme::SPACE_SECTION)
+            .pad_t(Space::SECTION)
+            .pad_x(Space::RELATED)
+            .pad_b(Space::SECTION)
             .child(rail_header(state, self, spring))
             .child(add_entry(state, self, spring))
-            .child(el().h(theme::SPACE_RELATED));
+            .child(el().h(Space::RELATED.px()));
 
         for item in NAV_ITEMS {
             rail = rail.child(rail_item(state, item, self, spring));
@@ -393,11 +395,11 @@ fn brand_mark(state: &AppState, size: f32) -> El {
 fn rail_header(state: &AppState, nav: &State, spring: Spring) -> El {
     let colors = state.colors();
     let compact = nav.compact(state);
-    let mark_size = theme::BUTTON_HEIGHT + theme::SPACE_INLINE;
+    let mark_size = theme::BUTTON_HEIGHT + Space::INLINE.px();
     let mut mark = row()
         .w(mark_size)
         .h(mark_size)
-        .mb(theme::SPACE_INLINE)
+        .margin_b(Space::INLINE)
         .items_center()
         .justify_center()
         .key("nav-mark")
@@ -406,9 +408,9 @@ fn rail_header(state: &AppState, nav: &State, spring: Spring) -> El {
         mark = mark.help("Ranki");
     }
     row()
-        .px(theme::SPACE_GROUP)
-        .pb(theme::SPACE_BLOCK)
-        .gap(theme::SPACE_GROUP)
+        .pad_x(Space::GROUP)
+        .pad_b(Space::BLOCK)
+        .gap_by(Space::GROUP)
         .items_center()
         .child(mark.child(brand_mark(state, 32.0)))
         .child(rail_word(
@@ -434,8 +436,8 @@ fn add_entry(state: &AppState, nav: &State, spring: Spring) -> El {
             .key("nav-add")
             .h(44.0)
             .w_full()
-            .px(theme::SPACE_RELATED)
-            .gap(theme::SPACE_GROUP)
+            .pad_x(Space::RELATED)
+            .gap_by(Space::GROUP)
             .items_center()
             .rounded(Rounding::Control)
             .fill(shades.fill)
@@ -493,8 +495,8 @@ fn rail_item(
             .key(format!("nav-{}", item.label))
             .h(40.0)
             .w_full()
-            .px(theme::SPACE_RELATED)
-            .gap(theme::SPACE_RELATED)
+            .pad_x(Space::RELATED)
+            .gap_by(Space::RELATED)
             .items_center()
             .rounded(Rounding::Control)
             .fill(shades.fill)

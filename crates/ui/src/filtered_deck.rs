@@ -11,6 +11,8 @@ use crate::app::{State as AppState, ToastKind};
 use crate::components;
 use crate::components::ButtonTone;
 use crate::decks;
+use crate::theme::Pad;
+use crate::theme::Space;
 use crate::theme::{self, Bordered, Rounding, Style};
 
 /// The dialog's editable form.
@@ -236,7 +238,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
 
     let mut body = col()
         .w_full()
-        .gap(theme::SPACE_BLOCK)
+        .gap_by(Space::BLOCK)
         .child(field(
             &kit,
             "Name",
@@ -248,7 +250,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
         .child(
             row()
                 .w_full()
-                .gap(theme::SPACE_BLOCK)
+                .gap_by(Space::BLOCK)
                 .child(col().grow(1.0).min_w(0.0).child(field(
                     &kit,
                     "Search",
@@ -269,7 +271,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
         .child(
             row()
                 .w_full()
-                .gap(theme::SPACE_BLOCK)
+                .gap_by(Space::BLOCK)
                 .child(col().grow(1.0).min_w(0.0).child(field(
                     &kit,
                     "Second search",
@@ -318,7 +320,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
             .child(
                 row()
                     .w_full()
-                    .gap(theme::SPACE_BLOCK)
+                    .gap_by(Space::BLOCK)
                     .child(preview_field(
                         &kit,
                         "Again",
@@ -360,8 +362,8 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
         .w(width)
         .h(height)
         .min_w(0.0)
-        .gap(theme::SPACE_GROUP)
-        .padding(theme::SPACE_SECTION)
+        .gap_by(Space::GROUP)
+        .pad(Space::SECTION)
         .rounded(Rounding::Sheet)
         .fill(colors.mantle)
         .rim(colors.surface0)
@@ -376,32 +378,22 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
                 .grow(1.0)
                 .shrink()
                 .min_h(0.0)
-                .gap(theme::SPACE_BLOCK)
+                .gap_by(Space::BLOCK)
                 .scroll(ScrollSpec::default())
                 .child(body),
             &kit,
         ))
         .child(
-            row()
-                .w_full()
-                .justify_end()
-                .gap(theme::SPACE_RELATED)
-                .child(
-                    components::button(
-                        style,
-                        ButtonTone::Primary,
-                        "Create deck",
-                    )
+            row().w_full().justify_end().gap_by(Space::RELATED).child(
+                components::button(style, ButtonTone::Primary, "Create deck")
                     .key("filtered-deck-create")
-                    .on_press_tx(
-                        |state: &mut AppState, tx: &mut Tx| {
-                            save(state, tx);
-                        },
-                    ),
-                ),
+                    .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+                        save(state, tx);
+                    }),
+            ),
         );
     if mobile {
-        panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
+        panel = panel.margin_b(Space::nearest(theme::MOBILE_NAV_HEIGHT));
     }
     layer.push(components::modal_layer(
         "filtered-deck-layer",
@@ -580,7 +572,7 @@ where
         .min_w(0.0)
         .items_center()
         .justify_between()
-        .gap(theme::SPACE_BLOCK)
+        .gap_by(Space::BLOCK)
         .help(help)
         .child(
             col().grow(1.0).min_w(0.0).child(

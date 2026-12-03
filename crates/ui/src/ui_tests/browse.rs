@@ -7,6 +7,7 @@ use super::{
     descendants, double_click_key, expand_browse_decks, no_save, press,
     row_count, runtime_at, seed, start_review, text, text_in,
 };
+use crate::theme::Space;
 use crate::{
     app::{self, Confirmation, ToastKind, UiAction, View, dispatch},
     browse::{self, QueryResult},
@@ -3282,9 +3283,9 @@ fn the_card_preview_keeps_its_inset_at_the_end_of_the_scroll()
     // The last line sits inside its field box, so the inset is the panel's
     // padding plus that box's own; the ceiling keeps a doubled inset out.
     let inset = panel_bottom - last;
-    let ceiling = theme::PANEL_PADDING + theme::SPACE_BLOCK;
+    let ceiling = theme::PANEL_PADDING.px() + Space::BLOCK.px();
     assert!(
-        (theme::PANEL_PADDING..ceiling).contains(&inset),
+        (theme::PANEL_PADDING.px()..=ceiling).contains(&inset),
         "the last line keeps {inset} points above the panel's edge"
     );
     Ok(())

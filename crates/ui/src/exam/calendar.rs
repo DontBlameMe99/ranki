@@ -14,8 +14,6 @@ use rune::text;
 use crate::app::State as AppState;
 use crate::components;
 use crate::icons;
-use crate::theme::SPACE_INLINE;
-use crate::theme::SPACE_RELATED;
 use crate::theme::alpha;
 use crate::theme::{Bordered, Palette, Rounding};
 
@@ -26,9 +24,11 @@ use super::date_of;
 use super::month_of;
 use super::pick;
 use super::shift_month;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 const ROW_HEIGHT: f32 = 30.0;
-const GAP: f32 = 2.0;
+const GAP: Space = Space::INLINE;
 const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 /// The picker block: the month header, the weekday row, six weeks and the
@@ -36,17 +36,17 @@ const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 /// comfortable tap target at phone width.
 pub(super) fn calendar(ui: &State, colors: Palette, today: i64) -> El {
     let month = month_of(ui.month);
-    let mut weeks = col().w_full().gap(GAP);
+    let mut weeks = col().w_full().gap_by(GAP);
     let mut day = month.first.saturating_sub(month.lead);
     for _ in 0..6 {
-        let mut week = row().w_full().gap(GAP);
+        let mut week = row().w_full().gap_by(GAP);
         for _ in 0..7 {
             week = week.child(day_cell(ui, colors, today, &month, day));
             day = day.saturating_add(1);
         }
         weeks = weeks.child(week);
     }
-    let mut names = row().w_full().items_center().gap(GAP);
+    let mut names = row().w_full().items_center().gap_by(GAP);
     for name in WEEKDAYS {
         names = names.child(
             el().grow(1.0).items_center().justify_center().child(
@@ -61,8 +61,8 @@ pub(super) fn calendar(ui: &State, colors: Palette, today: i64) -> El {
         .role("group")
         .label("Exam date")
         .w_full()
-        .gap(SPACE_INLINE)
-        .padding(SPACE_RELATED)
+        .gap_by(Space::INLINE)
+        .pad(Space::RELATED)
         .rounded(Rounding::Control)
         .fill(colors.surface0)
         .child(month_header(colors, &month))
@@ -72,7 +72,7 @@ pub(super) fn calendar(ui: &State, colors: Palette, today: i64) -> El {
             text(date_label(ui.date))
                 .font(TextStyle::new(13.0, 600.0))
                 .color(colors.text)
-                .mt(SPACE_INLINE),
+                .margin_t(Space::INLINE),
         )
 }
 
@@ -85,7 +85,7 @@ fn month_header(colors: Palette, month: &Month) -> El {
     row()
         .w_full()
         .items_center()
-        .gap(GAP)
+        .gap_by(GAP)
         .child(
             text(label)
                 .font(TextStyle::new(14.0, 700.0))

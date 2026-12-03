@@ -1,5 +1,7 @@
 //! Settings widgets: cards, rows, and the controls shared by settings views.
 
+use crate::theme::Pad;
+use crate::theme::Space;
 use rune::{Color, Cursor, El, Tx, col, row};
 use rune_kit as kit;
 
@@ -8,8 +10,8 @@ use crate::{
     components::ButtonTone,
     theme::{
         BUTTON_HEIGHT, BUTTON_TEXT_SIZE, Bordered, Edge, Palette, Rounding,
-        SPACE_GROUP, SPACE_RELATED, SPACE_SECTION, Style, TEXT_CAPTION,
-        TEXT_LABEL, TEXT_OVERLINE, control_border, muted_ink, text_style,
+        Style, TEXT_CAPTION, TEXT_LABEL, TEXT_OVERLINE, control_border,
+        muted_ink, text_style,
     },
 };
 
@@ -18,7 +20,7 @@ pub const STEPPER_WIDTH: f32 = 170.0;
 
 /// Vertical room a row keeps above and below its control. A body that ends in
 /// a bare control pads its bottom by this too, so it ends like a row.
-pub const ROW_PADDING_Y: f32 = 14.0;
+pub const ROW_PADDING_Y: Space = Space::BLOCK;
 
 /// The kit for a control inside a settings card. The shared kit draws its
 /// fields, tracks, and toggles from surface roles that stay under the 3:1 WCAG
@@ -63,10 +65,10 @@ pub fn card(
         .key(key)
         .role("region")
         .label(label)
-        .px(28.0)
-        .pt(6.0)
-        .pb(8.0)
-        .gap(0.0)
+        .pad_x(Space::units(7))
+        .pad_t(Space::GROUP)
+        .pad_b(Space::GROUP)
+        .gap_by(Space::NONE)
         .rounded(Rounding::Panel)
         .fill(colors.base)
         .rim(colors.surface0)
@@ -89,7 +91,7 @@ pub fn setting_row(
 ) -> El {
     let name = col()
         .shrink()
-        .gap(3.0)
+        .gap_by(Space::INLINE)
         .child(rune::text(label).font(TEXT_LABEL).color(colors.text))
         .children(description.map(|copy| {
             rune::text(copy)
@@ -107,14 +109,14 @@ pub fn subsection(colors: Palette, label: &'static str) -> El {
     col()
         .rim_on(Edge::Top, colors.surface0)
         .border_layout()
-        .pt(20.0)
-        .pb(4.0)
+        .pad_t(Space::units(5))
+        .pad_b(Space::INLINE)
         .child(
             rune::text(label)
                 .font(TEXT_OVERLINE.lh(16.0))
                 .color(colors.mauve)
                 .text_case(rune::TextCase::Uppercase)
-                .mb(2.0),
+                .margin_b(Space::INLINE),
         )
 }
 
@@ -135,8 +137,8 @@ pub fn note(text: &'static str, colors: Palette, top: f32) -> El {
         .font(TEXT_CAPTION)
         .color(muted_ink(colors))
         .wrap()
-        .mt(top)
-        .mb(SPACE_RELATED)
+        .margin_t(Space::nearest(top))
+        .margin_b(Space::RELATED)
 }
 
 /// A compact action button with a tone, label, and optional trailing art.
@@ -230,13 +232,13 @@ fn action_button<S: 'static>(
         .label(name.clone())
         .focusable(true)
         .h(BUTTON_HEIGHT)
-        .px(18.0)
+        .pad_x(Space::units(5))
         .rounded(Rounding::Control)
         .fill(fill)
         .rim(border)
         .border_layout()
         .items_center()
-        .gap(SPACE_GROUP)
+        .gap_by(Space::GROUP)
         .cursor(Cursor::Pointer)
         .focus_ring(2.0, 2.0, style.colors.mauve)
         .on_press_tx(on_press_tx)
@@ -263,8 +265,8 @@ fn row_shell(compact: bool, label: El, control: El, colors: Palette) -> El {
     let shell = row()
         .items_center()
         .justify_between()
-        .gaps(SPACE_SECTION, SPACE_SECTION)
-        .py(ROW_PADDING_Y)
+        .gap_by(Space::SECTION)
+        .pad_y(ROW_PADDING_Y)
         .min_h(76.0)
         .rim_on(Edge::Top, colors.surface0)
         .border_layout();

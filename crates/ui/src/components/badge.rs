@@ -1,10 +1,10 @@
 //! Small badges, tinted icons, and icon-only buttons.
 
+use crate::theme::Pad;
+use crate::theme::Space;
 use rune::{Color, Cursor, El, Icon, TextStyle, el, row, text};
 
-use crate::theme::{
-    Bordered, Palette, Rounding, SPACE_GROUP, SPACE_INLINE, alpha, keycap_ink,
-};
+use crate::theme::{Bordered, Palette, Rounding, alpha, keycap_ink};
 
 /// The keycap box: padding, radius, fill, ink, and the label it carries.
 #[expect(
@@ -18,8 +18,8 @@ fn keycap_box(
     label: impl Into<String>,
 ) -> El {
     row()
-        .px(SPACE_GROUP)
-        .py(SPACE_INLINE)
+        .pad_x(Space::GROUP)
+        .pad_y(Space::INLINE)
         .rounded(Rounding::Chip)
         .fill(fill)
         .color(ink)
@@ -55,7 +55,7 @@ pub fn status_dot(color: Color, margin_right: f32) -> El {
         .h(8.0)
         .rounded(Rounding::Pill)
         .fill(color)
-        .mr(margin_right)
+        .margin_r(Space::nearest(margin_right))
 }
 
 /// A Lucide-style icon tinted for its role.

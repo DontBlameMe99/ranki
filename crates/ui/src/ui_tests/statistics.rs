@@ -6,6 +6,7 @@ use super::{
 };
 use crate::app::{UiAction, View, dispatch};
 use crate::statistics::{Range, Slice, StateAnswers, Tally};
+use crate::theme::Space;
 use rune::{Key, Mods};
 use std::collections::HashSet;
 
@@ -192,7 +193,7 @@ fn statistics_heatmap_has_168_keyed_cells_with_spec_spacing()
         if below < rects.len() && below % 7 != 0 {
             assert_close(
                 rects[below][1] - (current[1] + current[3]),
-                6.0,
+                Space::GROUP.px(),
                 &format!("cell {index} vertical gap"),
             );
         }
@@ -200,7 +201,7 @@ fn statistics_heatmap_has_168_keyed_cells_with_spec_spacing()
         if right < rects.len() {
             assert_close(
                 rects[right][0] - (current[0] + current[2]),
-                6.0,
+                Space::GROUP.px(),
                 &format!("cell {index} horizontal gap"),
             );
         }
@@ -318,7 +319,7 @@ fn statistics_phone_layout_keeps_weekdays_fixed_while_heatmap_scrolls()
     );
     assert!(viewport.scroll_axes[0], "heatmap scrolls horizontally");
     let grid = stats_element(&f.rt, "statistics-heatmap-grid");
-    assert_close(grid.rect[2], 810.0, "heatmap grid width");
+    assert_close(grid.rect[2], 856.0, "heatmap grid width");
     assert!(
         grid.rect[2] > viewport.rect[2] + STAT_TOLERANCE,
         "heatmap grid is wider than its viewport"
@@ -391,7 +392,7 @@ fn statistics_desktop_heatmap_does_not_align_or_mark_aligned()
         viewport.rect[0],
         "desktop heatmap keeps its start",
     );
-    assert_close(grid.rect[2], 810.0, "desktop heatmap grid width");
+    assert_close(grid.rect[2], 856.0, "desktop heatmap grid width");
     assert!(f.rt.state.statistics.heatmap_aligned_width <= 0.0);
 
     Ok(())

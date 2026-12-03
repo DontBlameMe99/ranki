@@ -1,5 +1,7 @@
 //! Deck screen skeleton: page layout, summary, forecast, and deck dialogs.
 
+use crate::theme::Pad;
+use crate::theme::Space;
 use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use rune_kit as kit;
 
@@ -33,7 +35,7 @@ impl State {
         let (px, pt, pb) = theme::page_padding(compact);
         let content = state.width
             - theme::visible_nav_width(state.width, nav_width)
-            - 2.0 * px;
+            - px.times(2).px();
         let scroll = kit::ScrollBar::scroll_bar_styled(
             col()
                 .key("decks-scroll")
@@ -53,10 +55,10 @@ impl State {
                 .child(
                     col()
                         .w_full()
-                        .gap(theme::SPACE_SECTION)
-                        .px(px)
-                        .pt(pt)
-                        .pb(pb)
+                        .gap_by(Space::SECTION)
+                        .pad_x(px)
+                        .pad_t(pt)
+                        .pad_b(pb)
                         .child(self.header(style, state.width))
                         .child(self.summary(state, style, compact, width))
                         .child(self.table(state, style, compact, content)),
@@ -214,7 +216,7 @@ impl State {
         let colors = style.colors;
         let compact = theme::compact_content(viewport);
         let mobile = theme::is_mobile_width(viewport);
-        let content = viewport - 2.0 * theme::page_padding(compact).0;
+        let content = viewport - theme::page_padding(compact).0.times(2).px();
         let title = components::page_title("Decks", colors.text);
         let search = components::search_shell(colors, 0.0)
             .focus_within_ring(1.0, -1.0, colors.mauve)
@@ -275,7 +277,7 @@ impl State {
         let actions = row()
             .flex_wrap()
             .items_center()
-            .gap(theme::SPACE_RELATED)
+            .gap_by(Space::RELATED)
             .min_w(0.0);
         let actions = if compact {
             actions.w_full().justify_start()
@@ -287,7 +289,7 @@ impl State {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(theme::SPACE_BLOCK)
+            .gap_by(Space::BLOCK)
             .child(title)
             .child(
                 actions
@@ -328,8 +330,8 @@ impl State {
                 .h(56.0)
                 .items_center()
                 .justify_center()
-                .gap(theme::SPACE_GROUP)
-                .px(29.0)
+                .gap_by(Space::GROUP)
+                .pad_x(Space::units(7))
                 .rounded(theme::Rounding::Pill)
                 .fill(colors.mauve)
                 .font(theme::text_style(16.0, 600.0))
@@ -354,8 +356,8 @@ impl State {
         });
         let queues = row()
             .w_full()
-            .gap(theme::SPACE_BLOCK)
-            .pt(21.0)
+            .gap_by(Space::BLOCK)
+            .pad_t(Space::units(5))
             .rim_on(theme::Edge::Top, colors.surface1)
             .child(queue_stat(
                 colors,
@@ -378,8 +380,8 @@ impl State {
         let due_panel = col()
             .grow(1.0)
             .min_w(0.0)
-            .gap(theme::SPACE_SECTION)
-            .padding(25.0)
+            .gap_by(Space::SECTION)
+            .pad(Space::SECTION)
             .rounded(theme::Rounding::Panel)
             .fill(colors.surface0)
             .rim(colors.surface0)
@@ -387,10 +389,10 @@ impl State {
                 col().child(due_label).child(
                     row()
                         .w_full()
-                        .mt(8.0)
+                        .margin_t(Space::GROUP)
                         .items_center()
                         .justify_between()
-                        .gap(theme::SPACE_BLOCK)
+                        .gap_by(Space::BLOCK)
                         .child(big)
                         .child(study_all),
                 ),
@@ -400,13 +402,13 @@ impl State {
         if compact {
             col()
                 .w_full()
-                .gap(theme::SPACE_SECTION)
+                .gap_by(Space::SECTION)
                 .child(due_panel)
                 .child(forecast_panel.w_full())
         } else {
             row()
                 .w_full()
-                .gap(theme::SPACE_SECTION)
+                .gap_by(Space::SECTION)
                 .items_stretch()
                 .child(due_panel)
                 .child(forecast_panel.w(width.min(380.0)))
@@ -419,7 +421,8 @@ impl State {
             .forecast
             .iter()
             .fold(0usize, |sum, count| sum.saturating_add(*count));
-        let mut bars = row().w_full().h(168.0).items_end().gap(10.0);
+        let mut bars =
+            row().w_full().h(168.0).items_end().gap_by(Space::RELATED);
         for (index, count) in self.forecast.iter().enumerate() {
             let day = self
                 .today
@@ -438,7 +441,7 @@ impl State {
                     .min_w(0.0)
                     .items_center()
                     .justify_end()
-                    .gap(6.0)
+                    .gap_by(Space::GROUP)
                     .child(
                         text(count.to_string())
                             .font(theme::text_style(12.0, 600.0))
@@ -466,7 +469,7 @@ impl State {
             );
         }
         col()
-            .padding(25.0)
+            .pad(Space::SECTION)
             .rounded(theme::Rounding::Panel)
             .fill(colors.base)
             .rim(colors.surface0)
@@ -482,8 +485,8 @@ impl State {
                     )
                     .child(
                         row()
-                            .px(12.0)
-                            .py(4.0)
+                            .pad_x(Space::RELATED)
+                            .pad_y(Space::INLINE)
                             .rounded(theme::Rounding::Control)
                             .fill(colors.surface0)
                             .child(
@@ -496,7 +499,7 @@ impl State {
             .child(if self.forecast.is_empty() {
                 row()
                     .h(168.0)
-                    .mt(20.0)
+                    .margin_t(Space::units(5))
                     .items_center()
                     .justify_center()
                     .child(
@@ -505,7 +508,7 @@ impl State {
                             .color(colors.overlay),
                     )
             } else {
-                bars.mt(20.0)
+                bars.margin_t(Space::units(5))
             })
     }
 }
@@ -526,8 +529,8 @@ pub(super) fn toolbar_button(
             .h(44.0)
             .items_center()
             .justify_center()
-            .gap(theme::SPACE_GROUP)
-            .px(19.0)
+            .gap_by(Space::GROUP)
+            .pad_x(Space::units(5))
             .rounded(theme::Rounding::Control)
             .fill(shades.fill)
             .font(theme::text_style(14.0, 500.0))
@@ -551,11 +554,11 @@ fn queue_stat(
 ) -> El {
     col()
         .grow(1.0)
-        .gap(theme::SPACE_INLINE)
+        .gap_by(Space::INLINE)
         .child(
             row()
                 .items_center()
-                .gap(theme::SPACE_GROUP)
+                .gap_by(Space::GROUP)
                 .child(
                     el().size(8.0, 8.0)
                         .rounded(theme::Rounding::Pill)
@@ -594,9 +597,9 @@ fn dialog<F, C, S>(
     let on_close = close.clone();
     let mut body = col()
         .w_full()
-        .padding(crate::theme::SPACE_SECTION)
-        .pt(0.0)
-        .gap(crate::theme::SPACE_BLOCK)
+        .pad(Space::SECTION)
+        .pad_t(Space::NONE)
+        .gap_by(Space::BLOCK)
         .child(
             kit::Field::new()
                 .label("Name")
@@ -620,21 +623,17 @@ fn dialog<F, C, S>(
     let commit_key = format!("{key}-submit");
     let commit = submit;
     body = body.child(
-        row()
-            .w_full()
-            .justify_end()
-            .gap(crate::theme::SPACE_RELATED)
-            .child(
-                components::button(
-                    state_colors(state),
-                    ButtonTone::Primary,
-                    submit_label,
-                )
-                .key(commit_key)
-                .on_press_tx(
-                    move |state: &mut AppState, tx: &mut Tx| commit(state, tx),
-                ),
+        row().w_full().justify_end().gap_by(Space::RELATED).child(
+            components::button(
+                state_colors(state),
+                ButtonTone::Primary,
+                submit_label,
+            )
+            .key(commit_key)
+            .on_press_tx(
+                move |state: &mut AppState, tx: &mut Tx| commit(state, tx),
             ),
+        ),
     );
     kit::Dialog::new(key, title)
         .width(420.0)

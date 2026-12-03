@@ -7,6 +7,7 @@ use super::{
     question_seed, runtime_at, seed, start_review, stats_descendants,
     stats_element, text, text_in, typing_seed,
 };
+use crate::theme::Space;
 use crate::{
     app::{
         Confirmation, State as AppState, ToastKind, UiAction, View, dispatch,
@@ -688,11 +689,11 @@ fn assert_footer_fits(rt: &Rt) {
         let key = action.key.as_deref().map_or("", |key| key);
         let (x, w) = (action.rect[0], action.rect[2]);
         assert!(
-            x >= theme::PAGE_X - EPS,
+            x >= theme::PAGE_X.px() - EPS,
             "{key} starts at {x}pt in a {width}pt window"
         );
         assert!(
-            x + w <= width - theme::PAGE_X + EPS,
+            x + w <= width - theme::PAGE_X.px() + EPS,
             "{key} ends at {}pt in a {width}pt window",
             x + w
         );
@@ -700,7 +701,7 @@ fn assert_footer_fits(rt: &Rt) {
     }
     assert_close(
         right_edge,
-        width - theme::PAGE_X,
+        width - theme::PAGE_X.px(),
         &format!("right edge in a {width}pt window"),
     );
 }
@@ -743,7 +744,8 @@ fn a_long_question_shrinks_onto_the_stage() -> Result<(), String> {
             let panel = stage_panel(&f.rt).ok_or("the stage did not mount")?;
             let body = by_key(&f.rt, "review-question-body");
             let bottom = body.rect[1] + body.rect[3];
-            let inner = panel.rect[1] + panel.rect[3] - theme::STAGE_PADDING;
+            let inner =
+                panel.rect[1] + panel.rect[3] - theme::STAGE_PADDING.px();
             assert!(
                 bottom <= inner + EPS,
                 "{} chars run {}pt past the stage in a {viewport:?} window",
@@ -988,7 +990,7 @@ fn long_review_card_keeps_bottom_padding_when_scrolled() -> Result<(), String> {
     assert!(last.is_finite(), "the long card text mounted");
     let viewport_bottom = scroll.rect[1] + scroll.rect[3];
     assert!(
-        viewport_bottom - last >= theme::SPACE_BLOCK,
+        viewport_bottom - last >= Space::BLOCK.px(),
         "the last line has bottom padding inside the viewport"
     );
     let panel =
@@ -1002,7 +1004,7 @@ fn long_review_card_keeps_bottom_padding_when_scrolled() -> Result<(), String> {
             .ok_or("the review stage has no panel")?;
     assert!(
         panel.rect[1] + panel.rect[3] - last
-            >= theme::SPACE_GUTTER + theme::SPACE_BLOCK,
+            >= Space::GUTTER.px() + Space::BLOCK.px(),
         "the last line keeps clear of the panel border"
     );
 

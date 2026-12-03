@@ -1,5 +1,7 @@
 //! Rows, columns, and panels drawn by the browse screen.
 
+use crate::theme::Pad;
+use crate::theme::Space;
 use ranki_model::Id;
 use rune::{Align, Color, El, Span, TextStyle, Tx, col, el, rich, row, text};
 
@@ -45,7 +47,7 @@ fn header_cell(
         .color(colors.subtext);
     match width {
         Some(column_width) => cell.w(column_width).align(Align::End),
-        None => cell.grow(1.0).min_w(0.0).pl(ROW_PAD_LEFT),
+        None => cell.grow(1.0).min_w(0.0).pad_l(ROW_PAD_LEFT),
     }
 }
 
@@ -59,9 +61,9 @@ pub(super) fn header_row(
         .key("browse-header")
         .min_h(HEADER_ROW_HEIGHT)
         .w_full()
-        .pl(ROW_PAD_LEFT)
-        .pr(ROW_PAD_RIGHT)
-        .gap(ROW_GAP)
+        .pad_l(ROW_PAD_LEFT)
+        .pad_r(ROW_PAD_RIGHT)
+        .gap_by(ROW_GAP)
         .items_center()
         .fill(colors.crust)
         .child(header_cell("browse-name-header", "NAME", None, colors));
@@ -100,7 +102,11 @@ fn group_indent(wide: bool, depth: usize) -> f32 {
     if depth == 0 {
         return 0.0;
     }
-    let first = if wide { SUB_INDENT } else { MOBILE_SUB_INDENT };
+    let first = if wide {
+        SUB_INDENT.px()
+    } else {
+        MOBILE_SUB_INDENT.px()
+    };
     let deeper =
         f32::from(u16::try_from(depth.saturating_sub(1)).unwrap_or(u16::MAX));
     first + SUB_STEP * deeper
@@ -109,9 +115,9 @@ fn group_indent(wide: bool, depth: usize) -> f32 {
 /// How far in a card whose deck is this deep sits.
 fn card_indent(wide: bool, depth: usize) -> f32 {
     let base = if wide {
-        CARD_INDENT
+        CARD_INDENT.px()
     } else {
-        MOBILE_CARD_INDENT
+        MOBILE_CARD_INDENT.px()
     };
     let deeper =
         f32::from(u16::try_from(depth.saturating_sub(1)).unwrap_or(u16::MAX));
@@ -121,7 +127,7 @@ fn card_indent(wide: bool, depth: usize) -> f32 {
 /// X of the rule that marks where one level of nesting starts.
 fn rule_x(wide: bool, level: usize) -> f32 {
     if wide {
-        ROW_PAD_LEFT + group_indent(true, level) + BUTTON_SIZE * 0.5
+        ROW_PAD_LEFT.px() + group_indent(true, level) + BUTTON_SIZE * 0.5
     } else {
         let steps = f32::from(u16::try_from(level).unwrap_or(u16::MAX));
         MOBILE_MARKER_X + SUB_STEP * steps
@@ -199,7 +205,7 @@ pub(super) fn group_row(
     let depth = group.path.matches("::").count();
     let sub = depth > 0;
     let indent = group_indent(wide, depth);
-    let name_gap = if wide { NAME_GAP } else { ROW_GAP };
+    let name_gap = if wide { NAME_GAP.px() } else { ROW_GAP.px() };
     let glyph = if group.has_children { &LAYERS } else { &BOOK };
     let fill = group_fill(group, sub, colors);
     let chevron_shades = components::Shades {
@@ -227,7 +233,7 @@ pub(super) fn group_row(
     let mut first = row()
         .grow(1.0)
         .min_w(0.0)
-        .gap(name_gap)
+        .gap_by(Space::nearest(name_gap))
         .items_center()
         .child(components::pressable(
             chevron_shades,
@@ -262,7 +268,7 @@ pub(super) fn group_row(
         ))
         .child(name);
     if depth > 0 {
-        first = first.pl(indent);
+        first = first.pad_l(Space::nearest(indent));
     }
     let mut line = row()
         .key(format!("browse-group-{path}"))
@@ -270,9 +276,9 @@ pub(super) fn group_row(
         .fold_glide(COLLAPSE_MOTION)
         .min_h(ROW_MIN_HEIGHT)
         .w_full()
-        .pl(ROW_PAD_LEFT)
-        .pr(ROW_PAD_RIGHT)
-        .gap(ROW_GAP)
+        .pad_l(ROW_PAD_LEFT)
+        .pad_r(ROW_PAD_RIGHT)
+        .gap_by(ROW_GAP)
         .items_center()
         .fill(fill)
         .hover_fill(row_hover_fill(fill, colors))
@@ -329,7 +335,7 @@ fn question_element(
         .key(format!("browse-question-{id}"))
         .font(TextStyle::new(14.0, 400.0).lh(QUESTION_LINE_HEIGHT))
         .color(colors.text)
-        .py(8.0)
+        .pad_y(Space::GROUP)
         .wrap_anywhere()
         .grow(1.0)
         .min_w(24.0)
@@ -352,7 +358,7 @@ pub(super) fn card_row(
     let question = row_data.question.clone();
     let note_id = row_data.note.id;
     let depth = row_data.deck.matches("::").count();
-    let pad_left = ROW_PAD_LEFT + card_indent(wide, depth);
+    let pad_left = ROW_PAD_LEFT.px() + card_indent(wide, depth);
     let fill = if active {
         selected_fill(colors)
     } else {
@@ -377,9 +383,9 @@ pub(super) fn card_row(
         .fold_glide(COLLAPSE_MOTION)
         .min_h(ROW_MIN_HEIGHT)
         .w_full()
-        .pl(pad_left)
-        .pr(ROW_PAD_RIGHT)
-        .gap(ROW_GAP)
+        .pad_l(Space::nearest(pad_left))
+        .pad_r(ROW_PAD_RIGHT)
+        .gap_by(ROW_GAP)
         .items_center()
         .fill(fill)
         .hover_fill(row_hover_fill(fill, colors))
@@ -475,8 +481,8 @@ pub(super) fn empty_state(
         .w_full()
         .items_center()
         .justify_center()
-        .gap(theme::SPACE_RELATED)
-        .py(12.0)
+        .gap_by(Space::RELATED)
+        .pad_y(Space::RELATED)
         .child(
             text(title)
                 .font(theme::text_style(18.0, 600.0))
@@ -544,14 +550,14 @@ mod tests {
     #[test]
     fn each_level_of_a_deck_moves_one_step_in() {
         assert_eq!(group_indent(true, 0), 0.0);
-        assert_eq!(group_indent(true, 1), SUB_INDENT);
-        assert_eq!(group_indent(true, 2), SUB_INDENT + SUB_STEP);
-        assert_eq!(group_indent(true, 9), SUB_INDENT + 8.0 * SUB_STEP);
+        assert_eq!(group_indent(true, 1), SUB_INDENT.px());
+        assert_eq!(group_indent(true, 2), SUB_INDENT.px() + SUB_STEP);
+        assert_eq!(group_indent(true, 9), SUB_INDENT.px() + 8.0 * SUB_STEP);
     }
 
     #[test]
     fn every_level_gets_a_rule_right_of_the_one_above() {
-        assert_eq!(rule_x(true, 0), ROW_PAD_LEFT + BUTTON_SIZE * 0.5);
+        assert_eq!(rule_x(true, 0), ROW_PAD_LEFT.px() + BUTTON_SIZE * 0.5);
         let levels =
             (0..6).map(|level| rule_x(true, level)).collect::<Vec<_>>();
         assert!(
@@ -572,10 +578,13 @@ mod tests {
 
     #[test]
     fn a_card_moves_in_with_its_deck() {
-        assert_eq!(card_indent(true, 0), CARD_INDENT);
-        assert_eq!(card_indent(true, 1), CARD_INDENT);
-        assert_eq!(card_indent(true, 3), CARD_INDENT + 2.0 * SUB_STEP);
-        assert_eq!(card_indent(false, 0), MOBILE_CARD_INDENT);
-        assert_eq!(card_indent(false, 4), MOBILE_CARD_INDENT + 3.0 * SUB_STEP);
+        assert_eq!(card_indent(true, 0), CARD_INDENT.px());
+        assert_eq!(card_indent(true, 1), CARD_INDENT.px());
+        assert_eq!(card_indent(true, 3), CARD_INDENT.px() + 2.0 * SUB_STEP);
+        assert_eq!(card_indent(false, 0), MOBILE_CARD_INDENT.px());
+        assert_eq!(
+            card_indent(false, 4),
+            MOBILE_CARD_INDENT.px() + 3.0 * SUB_STEP
+        );
     }
 }

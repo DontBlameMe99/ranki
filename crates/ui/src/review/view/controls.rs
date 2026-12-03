@@ -1,7 +1,7 @@
 //! Study controls: the reveal button, the rating row, and the footer actions.
 
 use ranki_model::Rating;
-use rune::{Cursor, El, Icon, Tx, col, row, text};
+use rune::{Color, Cursor, El, Icon, Tx, col, row, text};
 
 use crate::{
     app::{State as AppState, UiAction, dispatch, display_answer_key},
@@ -11,6 +11,8 @@ use crate::{
 };
 
 use super::COMPACT_RATING_CELL_HEIGHT;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 /// Window width where the footer's long labels and keycaps fit side by side,
 /// including Undo's Ctrl Z keycap once a grade can be undone.
@@ -29,7 +31,7 @@ pub(super) fn reveal_button(state: &AppState, card_width: f32) -> El {
             .h(theme::CONTROL_HEIGHT)
             .items_center()
             .justify_center()
-            .gap(theme::SPACE_RELATED)
+            .gap_by(Space::RELATED)
             .rounded(Rounding::Panel)
             .fill(style.colors.mauve)
             .color(style.ink())
@@ -52,6 +54,15 @@ pub(super) fn reveal_button(state: &AppState, card_width: f32) -> El {
     )
 }
 
+/// One grade's name, with its keycap when the window has room for hints.
+fn grade_children(name: &'static str, ink: Color, keycap: Option<El>) -> El {
+    row()
+        .items_center()
+        .gap_by(Space::GROUP)
+        .child(text(name).font(theme::text_style(16.0, 600.0)).color(ink))
+        .children(keycap)
+}
+
 pub(super) fn rating_row(
     state: &AppState,
     style: Style,
@@ -66,13 +77,14 @@ pub(super) fn rating_row(
         theme::CONTROL_HEIGHT
     };
     let grid_height = if compact {
-        2.0 * COMPACT_RATING_CELL_HEIGHT + theme::RATING_GAP
+        2.0 * COMPACT_RATING_CELL_HEIGHT + theme::RATING_GAP.px()
     } else {
         theme::CONTROL_HEIGHT
     };
-    let cell_width = (card_width - theme::RATING_GAP).max(0.0) / 2.0;
+    let cell_width = (card_width - theme::RATING_GAP.px()).max(0.0) / 2.0;
     let ratings = [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy];
-    let mut row_el = row().w(card_width).h(grid_height).gap(theme::RATING_GAP);
+    let mut row_el =
+        row().w(card_width).h(grid_height).gap_by(theme::RATING_GAP);
     if compact {
         row_el = row_el.flex_wrap();
     }
@@ -98,7 +110,7 @@ pub(super) fn rating_row(
                 .h(cell_height)
                 .items_center()
                 .justify_center()
-                .gap(theme::SPACE_INLINE)
+                .gap_by(Space::INLINE)
                 .rounded(Rounding::Panel)
                 .fill(shades.fill)
                 .motion(theme::spring(state.animations()))
@@ -107,24 +119,18 @@ pub(super) fn rating_row(
                         .font(theme::text_style(12.0, 400.0))
                         .color(colors.text),
                 )
-                .child(
-                    row()
-                        .items_center()
-                        .gap(theme::SPACE_GROUP)
-                        .child(
-                            text(rating_name(rating))
-                                .font(theme::text_style(16.0, 600.0))
-                                .color(label),
+                .child(grade_children(
+                    rating_name(rating),
+                    label,
+                    hints.then(|| {
+                        components::keycap_tinted(
+                            hue,
+                            display_answer_key(
+                                state.options.study.answer_key(rating),
+                            ),
                         )
-                        .children(hints.then(|| {
-                            components::keycap_tinted(
-                                hue,
-                                display_answer_key(
-                                    state.options.study.answer_key(rating),
-                                ),
-                            )
-                        })),
-                )
+                    }),
+                ))
                 .on_press_tx(move |app: &mut AppState, tx: &mut Tx| {
                     dispatch(app, UiAction::Grade(rating), tx);
                 }),
@@ -163,22 +169,22 @@ where
     };
     let tight = key.is_none();
     let gap = if tight {
-        theme::SPACE_INLINE
+        Space::INLINE.px()
     } else {
-        theme::SPACE_GROUP
+        Space::GROUP.px()
     };
     let padding = if tight {
-        theme::SPACE_INLINE
+        Space::INLINE.px()
     } else {
-        theme::SPACE_RELATED
+        Space::RELATED.px()
     };
     let mut button = pointer::watch::<AppState>(row())
         .key(format!("footer-{id}"))
         .role("button")
         .label(label)
         .h(36.0)
-        .px(padding)
-        .gap(gap)
+        .pad_x(Space::nearest(padding))
+        .gap_by(Space::nearest(gap))
         .items_center()
         .rounded(Rounding::Control)
         .font(theme::text_style(13.0, 400.0))
@@ -217,10 +223,10 @@ pub(super) fn footer(state: &AppState) -> El {
     row()
         .h(theme::FOOTER_HEIGHT)
         .w_full()
-        .px(theme::PAGE_X)
+        .pad_x(theme::PAGE_X)
         .items_center()
         .justify_between()
-        .child(row().gap(theme::SPACE_INLINE).children(vec![
+        .child(row().gap_by(Space::INLINE).children(vec![
             footer_action(
                 style,
                 spring,
@@ -246,7 +252,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 },
             ),
         ]))
-        .child(row().gap(theme::SPACE_INLINE).children(vec![
+        .child(row().gap_by(Space::INLINE).children(vec![
             footer_action(
                 style,
                 spring,

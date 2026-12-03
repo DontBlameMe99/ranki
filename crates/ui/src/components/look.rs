@@ -5,10 +5,10 @@ use rune_kit as kit;
 
 use crate::app::State;
 use crate::pointer;
+use crate::theme::Space;
 use crate::theme::{
-    BORDER_WIDTH, Bordered, Palette, Rounding, SPACE_GROUP, SPACE_INLINE,
-    SPACE_RELATED, SPACE_SECTION, Style, Theme, accent_hover, accent_press,
-    alpha, blend, danger_hover, danger_press,
+    BORDER_WIDTH, Bordered, Palette, Rounding, Style, Theme, accent_hover,
+    accent_press, alpha, blend, danger_hover, danger_press,
 };
 
 /// The Rune component theme for one appearance.
@@ -63,7 +63,7 @@ pub fn kit(colors: Palette, theme: Theme) -> kit::Kit {
     // Every dialog in the app shares one shape, title and scrim.
     kit.metrics.dialog = Some(kit::DialogMetrics {
         radius: Rounding::Sheet.px(),
-        padding: SPACE_SECTION,
+        padding: Space::SECTION.px(),
         title: Some(TextStyle::new(20.0, 700.0)),
     });
     // Switches keep the 52 by 32 track the app draws everywhere.
@@ -112,11 +112,11 @@ pub fn tooltip_look(colors: Palette, theme: Theme) -> HelpLook {
         .ink(colors.text)
         .ring(BORDER_WIDTH, colors.surface1)
         .radius(Rounding::Control.px())
-        .padding(SPACE_GROUP, SPACE_INLINE)
+        .padding(Space::GROUP.px(), Space::INLINE.px())
         .font(TextStyle::new(13.0, 500.0).lh(18.0))
         .max_width(Some(260.0))
-        .gap(SPACE_RELATED)
-        .margin(SPACE_INLINE)
+        .gap(Space::RELATED.px())
+        .margin(Space::INLINE.px())
         .row_gap(2.0)
         .delay(TOOLTIP_DELAY)
         .skip_delay(TOOLTIP_SWITCH_DELAY)

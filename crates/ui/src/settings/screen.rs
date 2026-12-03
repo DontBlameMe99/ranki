@@ -3,11 +3,7 @@
 use rune::{Cx, El, col};
 use rune_kit as kit;
 
-use crate::{
-    app::State as AppState,
-    components, sync,
-    theme::{SPACE_SECTION, page_padding},
-};
+use crate::{app::State as AppState, components, sync, theme::page_padding};
 
 use super::State;
 use super::about::about_card;
@@ -15,6 +11,8 @@ use super::backup::backup_card;
 use super::sections::{
     answer_keys_card, appearance_card, easy_days_card, study_card,
 };
+use crate::theme::Pad;
+use crate::theme::Space;
 
 impl State {
     #[expect(
@@ -47,15 +45,15 @@ impl State {
                         .w_full()
                         .max_w(760.0)
                         .self_center()
-                        .px(page_x)
-                        .pt(page_top)
-                        .pb(page_bottom)
-                        .gap(SPACE_SECTION)
+                        .pad_x(page_x)
+                        .pad_t(page_top)
+                        .pad_b(page_bottom)
+                        .gap_by(Space::SECTION)
                         .child(
                             components::page_title("Settings", colors.text)
                                 .role("heading")
                                 .level(1)
-                                .mb(4.0),
+                                .margin_b(Space::INLINE),
                         )
                         .child(appearance)
                         .child(study)
@@ -257,13 +255,13 @@ mod tests {
         );
 
         let cards = [
-            ("settings-appearance", 102.0, 317.0),
-            ("settings-study", 443.0, 479.0),
-            ("settings-answer-keys", 946.0, 298.0),
-            ("settings-easy-days", 1268.0, 357.0),
-            ("settings-backup", 1649.0, 384.0),
-            ("settings-sync", 2057.0, 232.0),
-            ("settings-about", 2313.0, 305.0),
+            ("settings-appearance", 102.0, 331.0),
+            ("settings-study", 457.0, 495.0),
+            ("settings-answer-keys", 976.0, 302.0),
+            ("settings-easy-days", 1302.0, 359.0),
+            ("settings-backup", 1685.0, 389.0),
+            ("settings-sync", 2098.0, 235.0),
+            ("settings-about", 2357.0, 311.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
@@ -385,7 +383,7 @@ mod tests {
         let appearance = by_key(&rt, "settings-appearance");
         near(appearance.rect[0], 16.0, "phone card x");
         near(appearance.rect[2], 358.0, "phone card width");
-        near(appearance.rect[3], 484.0, "phone appearance height");
+        near(appearance.rect[3], 500.0, "phone appearance height");
 
         let first = by_key(&rt, "study-answer-0");
         let second = by_key(&rt, "study-answer-1");

@@ -1,10 +1,12 @@
 //! Action buttons and the keycaps they carry.
 
+use crate::theme::Pad;
+use crate::theme::Space;
 use rune::{Cursor, El, TextStyle, row, text};
 
 use crate::theme::{
     BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_TEXT_SIZE, Bordered, Palette,
-    Rounding, SPACE_GROUP, Style,
+    Rounding, Style,
 };
 
 use super::{
@@ -21,9 +23,9 @@ pub fn button(style: Style, tone: ButtonTone, label: impl Into<String>) -> El {
         row()
             .items_center()
             .justify_center()
-            .gap(SPACE_GROUP)
+            .gap_by(Space::GROUP)
             .h(BUTTON_HEIGHT)
-            .px(BUTTON_PADDING_X)
+            .pad_x(BUTTON_PADDING_X)
             .rounded(Rounding::Control)
             .fill(shades.fill)
             .color(shades.ink)

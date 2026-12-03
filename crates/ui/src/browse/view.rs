@@ -3,6 +3,8 @@
 
 use std::borrow::Cow;
 
+use crate::theme::Pad;
+use crate::theme::Space;
 use ranki_model::Id;
 use rune::{
     Align, Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col,
@@ -66,14 +68,15 @@ impl super::State {
         let compact = theme::compact_content(state.width);
         let (pad_x, pt, pb) = theme::page_padding(compact);
         let mobile = theme::is_mobile_width(state.width);
-        let content_width = content_width(state, pad_x);
-        let header_inline = content_width >= SEARCH_WIDTH + HEADER_GAP + 100.0;
-        let table_width = content_width - PREVIEW_WIDTH - GRID_GAP;
+        let content_width = content_width(state, pad_x.px());
+        let header_inline =
+            content_width >= SEARCH_WIDTH + HEADER_GAP.px() + 100.0;
+        let table_width = content_width - PREVIEW_WIDTH - GRID_GAP.px();
         let wide = is_wide(state.width) && table_width >= MIN_WIDE_TABLE_WIDTH;
         let header_height = if header_inline {
             SEARCH_HEIGHT
         } else {
-            35.0 + HEADER_GAP + SEARCH_HEIGHT
+            35.0 + HEADER_GAP.px() + SEARCH_HEIGHT
         };
         let table_columns = columns(wide);
         // The band the shell keeps visible, not the window: the status bar and
@@ -90,17 +93,17 @@ impl super::State {
         };
         let body_height = if wide {
             height
-                - PAGE_PAD_TOP_DESKTOP
-                - PAGE_PAD_BOTTOM_DESKTOP
+                - PAGE_PAD_TOP_DESKTOP.px()
+                - PAGE_PAD_BOTTOM_DESKTOP.px()
                 - header_height
-                - PAGE_GAP
+                - PAGE_GAP.px()
         } else {
             height
-                - PAGE_PAD_TOP_MOBILE
-                - PAGE_PAD_BOTTOM_MOBILE
+                - PAGE_PAD_TOP_MOBILE.px()
+                - PAGE_PAD_BOTTOM_MOBILE.px()
                 - nav_height
                 - header_height
-                - PAGE_GAP
+                - PAGE_GAP.px()
         };
         // The preview takes at most a share of a narrow window, so the table
         // under it keeps most of the height and the list stays the focus.
@@ -111,7 +114,7 @@ impl super::State {
         };
         // A window too short to leave the table its minimum under that preview
         // scrolls as one page instead of squeezing both panels.
-        let table_room = body_height - GRID_GAP - preview_max;
+        let table_room = body_height - GRID_GAP.px() - preview_max;
         let page_scroll = !wide && table_room < TABLE_MIN_HEIGHT;
         let title = Self::title(colors);
         let search = self.search_field(state, appearance, content_width);
@@ -120,19 +123,19 @@ impl super::State {
                 .w_full()
                 .items_center()
                 .justify_between()
-                .gap(HEADER_GAP)
+                .gap_by(HEADER_GAP)
                 .child(title)
                 .child(search)
         } else {
-            col().w_full().gap(HEADER_GAP).child(title).child(search)
+            col().w_full().gap_by(HEADER_GAP).child(title).child(search)
         };
         let table = self.table(state, &kit, table_columns, page_scroll);
         let page_cap = PAGE_MAX_WIDTH
             - 2.0
                 * (if mobile {
-                    PAGE_PAD_X_MOBILE
+                    PAGE_PAD_X_MOBILE.px()
                 } else {
-                    PAGE_PAD_X_DESKTOP
+                    PAGE_PAD_X_DESKTOP.px()
                 });
         let panel_width = if wide {
             PREVIEW_WIDTH
@@ -142,14 +145,18 @@ impl super::State {
         // The field border is painted inside the box, so the last term is a
         // margin rather than layout room.
         let field_width = (panel_width
-            - 2.0 * theme::PANEL_PADDING
-            - 2.0 * FIELD_PAD_X
+            - 2.0 * theme::PANEL_PADDING.px()
+            - 2.0 * FIELD_PAD_X.px()
             - 2.0 * theme::BORDER_WIDTH)
             .max(0.0);
         let detail = self.detail(state, wide, preview_max, field_width);
         // The stacked body fills the window and scrolls only when it cannot.
-        let mut stack =
-            col().w_full().grow(1.0).min_h(0.0).min_w(0.0).gap(GRID_GAP);
+        let mut stack = col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .min_w(0.0)
+            .gap_by(GRID_GAP);
         if page_scroll {
             stack = stack.scroll(ScrollSpec::default());
         }
@@ -159,7 +166,7 @@ impl super::State {
                 .grow(1.0)
                 .min_h(0.0)
                 .min_w(0.0)
-                .gap(GRID_GAP)
+                .gap_by(GRID_GAP)
                 .items_start()
                 .child(table.h_full())
                 .child(detail)
@@ -172,17 +179,17 @@ impl super::State {
             .grow(1.0)
             .min_h(0.0)
             .min_w(0.0)
-            .gap(PAGE_GAP)
+            .gap_by(PAGE_GAP)
             .child(header);
         col()
             .key("browse-page")
             .w_full()
             .h_full()
             .fill(colors.mantle)
-            .px(pad_x)
-            .pt(pt)
-            .pb(pb)
-            .gap(PAGE_GAP)
+            .pad_x(pad_x)
+            .pad_t(pt)
+            .pad_b(pb)
+            .gap_by(PAGE_GAP)
             .items_center()
             .focusable(true)
             .on_key(shortcut_keys)
@@ -214,8 +221,8 @@ impl super::State {
             .h(SEARCH_HEIGHT)
             .w(width)
             .max_w(SEARCH_WIDTH)
-            .px(0.0)
-            .gap(0.0)
+            .pad_x(Space::NONE)
+            .gap_by(Space::NONE)
             .items_center()
             .rounded(theme::Rounding::Control)
             .fill(colors.base)
@@ -233,8 +240,8 @@ impl super::State {
                 .align_y(Align::Center)
                 .grow(1.0)
                 .min_w(0.0)
-                .pl(SEARCH_TEXT_X)
-                .pr(16.0)
+                .pad_l(SEARCH_TEXT_X)
+                .pad_r(Space::BLOCK)
                 .color(colors.text)
                 .placeholder(
                     "Search fields, tags, decks, note types",
@@ -457,7 +464,7 @@ fn deck_prompt(
         .current(current.as_deref())
         .placeholder("Choose a deck")
         .open(open)
-        .menu_width(width - 2.0 * theme::SPACE_SECTION)
+        .menu_width(width - 2.0 * Space::SECTION.px())
         .on_toggle(toggle_deck_dropdown)
         .on_close(close_deck_dropdown)
         .on_choose(|state: &mut AppState, name: &str, _tx: &mut Tx| {
@@ -478,9 +485,9 @@ fn deck_prompt(
         .build(kit);
     let body = col()
         .w_full()
-        .px(theme::SPACE_SECTION)
-        .pb(theme::SPACE_SECTION)
-        .gap(theme::SPACE_BLOCK)
+        .pad_x(Space::SECTION)
+        .pad_b(Space::SECTION)
+        .gap_by(Space::BLOCK)
         .child(field)
         .child(deck_actions(state, ids.to_vec(), choice));
     Dialog::new("browse-deck-prompt", "Move to deck")
@@ -514,7 +521,7 @@ fn deck_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
     };
     row()
         .w_full()
-        .gap(theme::SPACE_GROUP)
+        .gap_by(Space::GROUP)
         .justify_end()
         .child(confirm)
 }
@@ -572,9 +579,9 @@ fn tag_prompt(
     });
     let body = col()
         .w_full()
-        .padding(theme::SPACE_SECTION)
-        .pt(0.0)
-        .gap(theme::SPACE_SECTION)
+        .pad(Space::SECTION)
+        .pad_t(Space::NONE)
+        .gap_by(Space::SECTION)
         .child(components::tags::field(
             colors,
             &state.browse.tag_chips,
@@ -587,7 +594,7 @@ fn tag_prompt(
         .child(
             row()
                 .w_full()
-                .gap(theme::SPACE_GROUP)
+                .gap_by(Space::GROUP)
                 .justify_end()
                 .child(save),
         );

@@ -19,8 +19,6 @@ use crate::components::ButtonTone;
 use crate::components::dialog_button;
 use crate::settings::widgets::STEPPER_WIDTH;
 use crate::theme::Palette;
-use crate::theme::SPACE_GROUP;
-use crate::theme::SPACE_RELATED;
 use crate::theme::Style;
 use crate::theme::{BUTTON_HEIGHT, Bordered, Rounding};
 
@@ -32,6 +30,8 @@ use super::now_secs;
 use super::refresh_preview;
 use super::remove;
 use super::save;
+use crate::theme::Pad;
+use crate::theme::Space;
 
 #[expect(
     clippy::too_many_arguments,
@@ -47,7 +47,7 @@ pub(super) fn body(
     let mut fields = col()
         .key("exam-fields")
         .w_full()
-        .gap(SPACE_RELATED)
+        .gap_by(Space::RELATED)
         .child(calendar(ui, colors, today))
         .child(buffer_field(kit, ui));
     fields = fields.child(text_field(
@@ -125,8 +125,8 @@ fn preview_block(
     let mut block = col()
         .key("exam-preview")
         .w_full()
-        .gap(SPACE_GROUP)
-        .padding(SPACE_RELATED)
+        .gap_by(Space::GROUP)
+        .pad(Space::RELATED)
         .rounded(Rounding::Control)
         .fill(colors.surface0);
     let Some(status) = preview else {
@@ -226,7 +226,7 @@ fn percent(covered: u32, unseen: u32) -> u32 {
 fn stat_row(colors: Palette, label: &'static str, value: String) -> El {
     row()
         .w_full()
-        .gap(SPACE_GROUP)
+        .gap_by(Space::GROUP)
         .items_center()
         .child(
             text(label)
@@ -247,7 +247,7 @@ pub(super) fn footer(style: Style, stored: bool) -> El {
         .w_full()
         .items_center()
         .justify_end()
-        .gap(SPACE_RELATED);
+        .gap_by(Space::RELATED);
     if stored {
         actions = actions.child(
             dialog_button(

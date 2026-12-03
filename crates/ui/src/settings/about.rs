@@ -7,12 +7,12 @@ use rune::{Color, El, Link, LinkPaint, Span, Tx, row, text};
 use crate::{
     app::State as AppState,
     build_info, components, icons,
-    theme::{
-        Bordered, Edge, Palette, SPACE_RELATED, Style, TEXT_LABEL, muted_ink,
-    },
+    theme::{Bordered, Edge, Palette, Style, TEXT_LABEL, muted_ink},
 };
 
 use super::widgets::{card, ghost_button, setting_row};
+use crate::theme::Pad;
+use crate::theme::Space;
 
 /// The monospace face the commit is shown in.
 const COMMIT_FONT: TextStyle = TextStyle::new(13.0, 500.0).mono();
@@ -92,10 +92,10 @@ fn links(style: Style) -> El {
     row()
         .w_full()
         .min_w(0.0)
-        .gaps(SPACE_RELATED, SPACE_RELATED)
+        .gap_by(Space::RELATED)
         .flex_wrap()
         .items_center()
-        .py(14.0)
+        .pad_y(Space::BLOCK)
         .rim_on(Edge::Top, colors.surface0)
         .border_layout()
         .child(ghost_button(

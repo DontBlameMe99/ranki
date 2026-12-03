@@ -11,6 +11,8 @@ use crate::{
 use super::aggregate::{HOURS, Slice, Trend};
 use super::chart::{PLOT_HEIGHT, bar, bar_hue, gap_for, plot};
 use super::{State, card, days_copy, duration_label, grouped, label};
+use crate::theme::Pad;
+use crate::theme::Space;
 
 /// Hour marks under the day histogram.
 const HOUR_TICKS: [&str; 5] = ["00", "06", "12", "18", "23"];
@@ -49,7 +51,7 @@ impl State {
         .child(
             col()
                 .w_full()
-                .gap(8.0)
+                .gap_by(Space::GROUP)
                 .child(bars)
                 .child(hour_axis(colors))
                 .child(tiles(colors, slice)),
@@ -61,7 +63,10 @@ fn tiles(colors: Palette, slice: &Slice) -> El {
     let per_card = slice
         .seconds_per_card()
         .map_or_else(|| String::from("\u{2013}"), |secs| format!("{secs}s"));
-    let mut grid = el().w_full().auto_fit_columns(TILE_MIN_WIDTH).gap(12.0);
+    let mut grid = el()
+        .w_full()
+        .auto_fit_columns(TILE_MIN_WIDTH)
+        .gap_by(Space::RELATED);
     for (key, name, value, help) in [
         (
             "stats-time-total",
@@ -79,8 +84,8 @@ fn tiles(colors: Palette, slice: &Slice) -> El {
         grid = grid.child(
             col()
                 .key(key)
-                .px(20.0)
-                .py(16.0)
+                .pad_x(Space::units(5))
+                .pad_y(Space::BLOCK)
                 .rounded(Rounding::Control)
                 .fill(colors.mantle)
                 .help(help)
@@ -89,7 +94,7 @@ fn tiles(colors: Palette, slice: &Slice) -> El {
                     text(value)
                         .font(theme::text_style(22.0, 700.0))
                         .color(colors.text)
-                        .mt(6.0),
+                        .margin_t(Space::GROUP),
                 ),
         );
     }

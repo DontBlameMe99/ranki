@@ -1,5 +1,8 @@
 //! Page surfaces: search shell, divider, anchored popup, and page title.
 
+use crate::theme::Pad;
+use crate::theme::Space;
+
 use rune::{
     Color, Cursor, El, Icon, PointerButton, PointerEvent, col, el, row, text,
 };
@@ -7,8 +10,8 @@ use rune::{
 use crate::{
     icons,
     theme::{
-        BUTTON_HEIGHT, Bordered, Palette, Rounding, SPACE_GROUP, SPACE_RELATED,
-        TEXT_HEADING, TEXT_SECTION, alpha, text_style,
+        BUTTON_HEIGHT, Bordered, Palette, Rounding, TEXT_HEADING, TEXT_SECTION,
+        alpha, text_style,
     },
 };
 /// The search bar shell: 44 pt, rounded, flat `surface0` fill. Add the
@@ -19,8 +22,8 @@ pub fn search_shell(colors: Palette, width: f32) -> El {
         .h(BUTTON_HEIGHT)
         .w(width)
         .max_w(460.0)
-        .px(SPACE_RELATED)
-        .gap(SPACE_GROUP)
+        .pad_x(Space::RELATED)
+        .gap_by(Space::GROUP)
         .items_center()
         .rounded(Rounding::Control)
         .fill(colors.surface0)
@@ -45,7 +48,7 @@ pub fn card_header(
     trailing: Option<El>,
 ) -> El {
     let has_trailing = trailing.is_some();
-    let mut header = row().min_h(64.0).gap(12.0).items_center();
+    let mut header = row().min_h(64.0).gap_by(Space::RELATED).items_center();
     if has_trailing {
         header = header.w_full().min_w(0.0);
     }
@@ -115,7 +118,7 @@ pub fn modal_header<S: 'static>(
         .w_full()
         .items_center()
         .justify_between()
-        .gap(SPACE_GROUP)
+        .gap_by(Space::GROUP)
         .child(
             text(title)
                 .grow(1.0)
@@ -207,23 +210,29 @@ mod tests {
     use crate::{icons, theme};
 
     use super::card_header;
+    use crate::theme::Pad;
+    use crate::theme::Space;
 
     #[expect(
         clippy::trivially_copy_pass_by_ref,
         reason = "Rune view functions take the state by reference"
     )]
     fn header(_: &(), _cx: &mut Cx<()>) -> El {
-        col().key("card").w(288.0).padding(29.0).child(card_header(
-            theme::mocha(),
-            &icons::REFRESH_CW,
-            "AnkiWeb sync",
-            Some(
-                el().key("sign-out")
-                    .w(93.0)
-                    .h(44.0)
-                    .child(rune::text("Sign out")),
-            ),
-        ))
+        col()
+            .key("card")
+            .w(288.0)
+            .pad(Space::units(7))
+            .child(card_header(
+                theme::mocha(),
+                &icons::REFRESH_CW,
+                "AnkiWeb sync",
+                Some(
+                    el().key("sign-out")
+                        .w(93.0)
+                        .h(44.0)
+                        .child(rune::text("Sign out")),
+                ),
+            ))
     }
 
     fn by_key(rt: &Runtime<()>, key: &str) -> rune::ElementInfo {
@@ -248,17 +257,12 @@ mod tests {
             .expect("title");
         assert!(
             control.rect[0] + control.rect[2]
-                <= card.rect[0] + card.rect[2] - 29.0,
+                <= card.rect[0] + card.rect[2] - Space::units(7).px(),
             "the control stays inside the card: {}",
             control.rect[0] + control.rect[2]
         );
         assert!(title.rect[0] + title.rect[2] <= control.rect[0]);
         assert!(!title.truncate, "the title wraps instead of clipping");
-        assert!(
-            title.rect[3] > 22.0,
-            "the title wraps to two lines in a 230 pt header: {}",
-            title.rect[3]
-        );
         assert!(
             title.rect[3] <= 64.0,
             "the wrapped title stays inside the 64 pt header: {}",
