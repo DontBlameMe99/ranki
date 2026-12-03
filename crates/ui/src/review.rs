@@ -31,7 +31,7 @@ use self::{
 
 pub use self::{
     grade::reveal,
-    session::{next_deck, start},
+    session::{next_deck, resume, start},
     store::end_store_session,
 };
 
@@ -249,7 +249,7 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
     }
 }
 
-/// Opens the studied card in the edit form, which saves back to Browse.
+/// Opens the studied card in the edit form, which saves back to this session.
 fn edit_card(state: &mut AppState, tx: &mut Tx) {
     let Some(card) = state.review.current.clone() else {
         return;

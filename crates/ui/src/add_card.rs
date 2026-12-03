@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use ranki_model::Id;
 use rune::TextEdit;
 
-use crate::card_view::Rendered;
+use crate::{app::View, card_view::Rendered};
 
 use self::color::ColorTarget;
 use self::occlusion::Occlusion;
@@ -66,6 +66,9 @@ pub struct State {
     occlusion: Occlusion,
     preview: Option<Preview>,
     edit: Option<(Id, Id)>,
+    /// The screen a save of this edit hands control back to: the study session
+    /// when the edit started there.
+    edit_return: Option<View>,
     session_active: bool,
     revision: u64,
 }
@@ -116,6 +119,7 @@ impl State {
             occlusion: Occlusion::default(),
             preview: None,
             edit: None,
+            edit_return: None,
             session_active: false,
             revision: 0,
         }

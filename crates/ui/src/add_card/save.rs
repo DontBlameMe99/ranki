@@ -9,7 +9,7 @@ use rune::{El, Transition, Tx, text};
 
 use crate::{
     app::{State as AppState, ToastKind, View},
-    browse,
+    browse, review,
     theme::{self, TEXT_CAPTION},
 };
 
@@ -71,6 +71,7 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
             }
         };
     let edit = state.add.edit;
+    let return_to = state.add.edit_return;
     if let Some((_, note_id)) = edit {
         let Ok(Some(mut saved)) = state.store.note(note_id) else {
             state.toast(ToastKind::Error, "That card no longer exists");
@@ -84,13 +85,17 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
                 state.add.edit = None;
                 state.reload_collection();
                 state.record_local_write();
-                browse::refresh(state);
                 reset_draft(state);
-                state.sound.stop();
-                state.view = View::Browse;
-                state.persist_ui();
-                tx.instant();
                 state.toast(ToastKind::Success, "Card updated");
+                if return_to == Some(View::Review) {
+                    review::resume(state, note_id, tx);
+                } else {
+                    browse::refresh(state);
+                    state.sound.stop();
+                    state.view = View::Browse;
+                    state.persist_ui();
+                    tx.instant();
+                }
             }
             Err(error) => {
                 state.toast(
