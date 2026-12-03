@@ -24,7 +24,9 @@ use crate::{
 };
 
 /// Draws one prepared card body. `stage_height` is the room the reviewer gives
-/// the card, and `reveal` draws occlusion masks as revealed.
+/// the card, and `reveal` draws occlusion masks as revealed. Every line gets
+/// the stage's inner width, so wide math shrinks instead of being clipped at
+/// the sides.
 #[must_use]
 pub fn view(
     state: &AppState,
@@ -42,6 +44,9 @@ pub fn view(
         32.0
     };
     let height = image_height(300.0);
+    let stage_width = (crate::theme::stage_width(state.width)
+        - 2.0 * crate::theme::STAGE_PADDING)
+        .max(0.0);
     let media_width = (state.width
         - 2.0 * (crate::theme::PAGE_X + crate::theme::STAGE_PADDING))
         .clamp(0.0, 520.0);
@@ -51,16 +56,13 @@ pub fn view(
     if let Some(image) = &rendered.occlusion
         && !rendered.masks.is_empty()
     {
-        let width = (crate::theme::stage_width(state.width)
-            - 2.0 * crate::theme::STAGE_PADDING)
-            .max(0.0);
         body = body.child(occlusion_media(
             state,
             rendered,
             image,
             colors,
             occlusion_image_height(stage_height),
-            width,
+            stage_width,
             reveal,
         ));
     }
@@ -79,7 +81,7 @@ pub fn view(
         rendered,
         base,
         TextStyle::new(size, 400.0),
-        f32::INFINITY,
+        stage_width,
     ) {
         body = body.child(part);
     }
