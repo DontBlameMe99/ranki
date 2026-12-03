@@ -3,7 +3,7 @@
 use ranki_model::Id;
 use rune::{TextEdit, Tx};
 
-use crate::app::{State as AppState, ToastKind};
+use crate::app::{State as AppState, ToastKind, View};
 
 use super::state::{Create, Draft, Template};
 
@@ -18,6 +18,7 @@ pub fn refresh(state: &mut AppState) {
     state.note_types.selected = selected;
     state.note_types.draft = selected.and_then(|id| draft_for(state, id));
     state.note_types.error = None;
+    state.note_types.revision = state.note_types.revision.wrapping_add(1);
 }
 
 fn draft_for(state: &AppState, id: Id) -> Option<Draft> {
@@ -66,6 +67,37 @@ pub fn revert(state: &mut AppState) {
     state.reload_collection();
     refresh(state);
     state.toast(ToastKind::Success, "Changes reverted");
+}
+
+/// Opens Browse on every card the note type has.
+pub fn browse_cards(state: &mut AppState, tx: &mut Tx) {
+    let Some(id) = state.note_types.draft.as_ref().map(Draft::id) else {
+        return;
+    };
+    let Some(name) = state
+        .models
+        .iter()
+        .find(|model| model.id == id)
+        .map(|model| model.name.clone())
+    else {
+        return;
+    };
+    state.browse.search = TextEdit::new(note_type_query(&name));
+    state.goto(View::Browse, tx);
+}
+
+/// A search that finds the cards of the note type named `name`: the operand
+/// quoted, since a name holds spaces, and its own quotes escaped.
+fn note_type_query(name: &str) -> String {
+    let mut query = String::from("note:\"");
+    for character in name.chars() {
+        if matches!(character, '"' | '\\') {
+            query.push('\\');
+        }
+        query.push(character);
+    }
+    query.push('"');
+    query
 }
 
 /// Adds an empty field under the last one.

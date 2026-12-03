@@ -221,6 +221,9 @@ pub struct State {
     /// A scratch editor the view's field accessors return when a stale frame
     /// still asks for one after the draft went away.
     pub fallback: TextEdit,
+    /// Bumped whenever the stored types are read again, so the list tells its
+    /// virtual rows the keys are the ones of the last commit.
+    pub revision: u64,
 }
 
 impl State {

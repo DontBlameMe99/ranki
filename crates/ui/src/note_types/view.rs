@@ -7,9 +7,14 @@
     reason = "the screen renders one tree of builder elements"
 )]
 
-use ranki_model::{Id, NoteModel};
+use std::borrow::Cow;
+
+use ranki_model::NoteModel;
 use rune::tok::{Family, TextStyle};
-use rune::{Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{
+    Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextCase, TextEdit, Tx, col,
+    el, row, text,
+};
 use rune_kit as kit;
 
 use crate::{
@@ -20,8 +25,8 @@ use crate::{
 };
 
 use super::actions::{
-    add_card, add_field, close_create, open_create, remove_card, remove_field,
-    revert, save, select, submit_create,
+    add_card, add_field, browse_cards, close_create, open_create, remove_card,
+    remove_field, revert, save, select, submit_create,
 };
 use super::state::{Draft, Shape, State};
 use crate::theme::Pad;
@@ -29,6 +34,9 @@ use crate::theme::Space;
 
 /// Width of the type list column beside the editor on a wide window.
 const LIST_WIDTH: f32 = 296.0;
+/// Height one list row takes before it is measured: its padding, its name, and
+/// its counts. Only rows in the window are built, and only those measure.
+const LIST_ROW_HEIGHT: f32 = 64.0;
 /// Height of a card template's front or back editor.
 const TEMPLATE_HEIGHT: f32 = 92.0;
 /// Height of the note type's styling editor.
@@ -152,18 +160,34 @@ impl State {
                 .justify_end()
                 .gap_by(Space::RELATED)
                 .child(
-                    components::button(style, ButtonTone::Neutral, "Cancel")
-                        .key("note-types-create-cancel")
-                        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+                    components::button_icon(
+                        style,
+                        ButtonTone::Neutral,
+                        &icons::X,
+                        "Cancel",
+                    )
+                    .key("note-types-create-cancel")
+                    .help("Close without creating a note type")
+                    .on_press_tx(
+                        |state: &mut AppState, _tx: &mut Tx| {
                             close_create(state);
-                        }),
+                        },
+                    ),
                 )
                 .child(
-                    components::button(style, ButtonTone::Primary, "Create")
-                        .key("note-types-create-submit")
-                        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+                    components::button_icon(
+                        style,
+                        ButtonTone::Primary,
+                        &icons::CHECK,
+                        "Create",
+                    )
+                    .key("note-types-create-submit")
+                    .help("Create this note type")
+                    .on_press_tx(
+                        |state: &mut AppState, _tx: &mut Tx| {
                             submit_create(state);
-                        }),
+                        },
+                    ),
                 ),
         );
         kit::Dialog::new("note-types-create", "New note type")
@@ -177,12 +201,17 @@ impl State {
     }
 
     fn header(&self, style: Style) -> El {
-        let new_type =
-            components::button(style, ButtonTone::Primary, "New note type")
-                .key("note-types-new")
-                .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-                    open_create(state, tx);
-                });
+        let new_type = components::button_icon(
+            style,
+            ButtonTone::Primary,
+            &icons::PLUS,
+            "New note type",
+        )
+        .key("note-types-new")
+        .help("Create a note type")
+        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+            open_create(state, tx);
+        });
         row()
             .w_full()
             .flex_wrap()
@@ -199,6 +228,7 @@ impl State {
 
     fn list(&self, state: &AppState, style: Style) -> El {
         let colors = style.colors;
+        let count = state.models.len();
         let mut panel = col()
             .key("note-types-list")
             .w_full()
@@ -208,57 +238,45 @@ impl State {
             .rounded(theme::Rounding::Panel)
             .fill(colors.base)
             .rim(colors.surface0);
-        for model in &state.models {
-            panel = panel.child(self.list_row(style, model));
+        // A row is built again on every commit, so a list longer than the
+        // window draws only the rows in it, however many types there are.
+        let eager = f32::from(u16::try_from(count).unwrap_or(u16::MAX))
+            * LIST_ROW_HEIGHT
+            <= state.height;
+        if eager {
+            for model in &state.models {
+                panel = panel.child(list_row(state, style, model));
+            }
+        } else {
+            panel = panel.child(
+                col()
+                    .key("note-types-rows")
+                    .w_full()
+                    .growth(GrowthSpec::default())
+                    .virtual_rows(
+                        count,
+                        LIST_ROW_HEIGHT,
+                        |state: &AppState, index| {
+                            state.models.get(index).map_or(
+                                Cow::Borrowed("note-types-row-missing"),
+                                |model| {
+                                    Cow::Owned(format!(
+                                        "note-types-row-{}",
+                                        model.id
+                                    ))
+                                },
+                            )
+                        },
+                        move |state: &AppState, index| {
+                            state.models.get(index).map_or_else(el, |model| {
+                                list_row(state, style, model)
+                            })
+                        },
+                    )
+                    .virtual_rows_version((state.note_types.revision, count)),
+            );
         }
         panel
-    }
-
-    fn list_row(&self, style: Style, model: &NoteModel) -> El {
-        let colors = style.colors;
-        let selected = self.selected == Some(model.id);
-        let shades = row_shades(style, selected);
-        let ink = if selected { colors.mauve } else { colors.text };
-        let id = model.id;
-        components::pressable(
-            shades,
-            col()
-                .key(format!("note-types-row-{id}"))
-                .role("button")
-                .label(model.name.clone())
-                .w_full()
-                .min_w(0.0)
-                .min_h(theme::MOBILE_TOUCH_TARGET)
-                .justify_center()
-                .gap_by(Space::INLINE)
-                .pad(Space::RELATED)
-                .rounded(theme::Rounding::Control)
-                .fill(shades.fill)
-                .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-                    select(state, id);
-                })
-                .child(
-                    text(model.name.clone())
-                        .font(theme::text_style(15.0, 600.0))
-                        .color(ink)
-                        .truncate()
-                        .w_full()
-                        .min_w(0.0)
-                        .help_when_truncated(model.name.clone()),
-                )
-                .child(
-                    text(format!(
-                        "{} / {}",
-                        counted(model.fields.len(), "field"),
-                        counted(model.templates.len(), "card"),
-                    ))
-                    .font(theme::text_style(12.0, 400.0))
-                    .color(colors.subtext)
-                    .truncate()
-                    .w_full()
-                    .min_w(0.0),
-                ),
-        )
     }
 
     fn editor(&self, state: &AppState, style: Style) -> El {
@@ -288,7 +306,7 @@ impl State {
             .rounded(theme::Rounding::Panel)
             .fill(colors.base)
             .rim(colors.surface0)
-            .child(self.name_section(state, draft, style));
+            .child(self.head(state, draft, style));
         if let Some(error) = &self.error {
             panel = panel.child(
                 text(error.clone())
@@ -299,13 +317,86 @@ impl State {
             );
         }
         panel = panel
+            .child(self.name_section(state, draft, style))
             .child(self.fields_section(draft, style))
             .child(self.cards_section(draft, style))
             .child(self.css_section(draft, style));
-        if let Some(danger) = self.danger_section(state, draft, style) {
-            panel = panel.child(danger);
-        }
         panel
+    }
+
+    /// The panel's title row: the type, and the actions on the whole of it.
+    fn head(&self, state: &AppState, draft: &Draft, style: Style) -> El {
+        let colors = style.colors;
+        let name = stored_name(state, draft);
+        let glyph = if draft.is_cloze() {
+            &icons::CARD_CLOZE
+        } else {
+            &icons::CARD_BASIC
+        };
+        let mut head = row()
+            .w_full()
+            .min_w(0.0)
+            .items_center()
+            .gap_by(Space::GROUP)
+            .child(components::icon(glyph, 20.0, colors.mauve))
+            .child(
+                text(name.clone())
+                    .role("heading")
+                    .level(2)
+                    .font(theme::TEXT_SECTION)
+                    .color(colors.text)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate()
+                    .help_when_truncated(name),
+            )
+            .child(icon_action(
+                style,
+                "note-type-browse",
+                &icons::DECK_SEARCH,
+                "Browse this note type's cards",
+                browse_cards,
+            ));
+        if let Some(delete) = self.delete_action(state, draft, style) {
+            head = head.child(delete);
+        }
+        head
+    }
+
+    /// The delete control, or nothing while the collection keeps its last type.
+    fn delete_action(
+        &self,
+        state: &AppState,
+        draft: &Draft,
+        style: Style,
+    ) -> Option<El> {
+        // A collection keeps one note type to add cards with.
+        if state.models.len() <= 1 {
+            return None;
+        }
+        let colors = style.colors;
+        let id = draft.id();
+        let name = stored_name(state, draft);
+        Some(
+            components::icon_button(
+                "note-type-delete",
+                &icons::TRASH,
+                theme::MOBILE_TOUCH_TARGET,
+                18.0,
+                colors.subtext,
+                theme::alpha(colors.red, 0.16),
+            )
+            .label("Delete note type")
+            .help("Delete this note type and every note and card of it")
+            .on_press_tx(
+                move |state: &mut AppState, _tx: &mut Tx| {
+                    state.confirmation = Some(Confirmation::RemoveNoteType {
+                        id,
+                        name: name.clone(),
+                    });
+                },
+            ),
+        )
     }
 
     fn name_section(
@@ -324,12 +415,24 @@ impl State {
             "Name",
             name_of,
         );
-        let save = components::button(style, ButtonTone::Primary, "Save")
-            .key("note-type-save")
-            .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state));
-        let revert = components::button(style, ButtonTone::Neutral, "Revert")
-            .key("note-type-revert")
-            .on_press_tx(|state: &mut AppState, _tx: &mut Tx| revert(state));
+        let save = components::button_icon(
+            style,
+            ButtonTone::Primary,
+            &icons::CHECK,
+            "Save",
+        )
+        .key("note-type-save")
+        .help("Save this note type")
+        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state));
+        let revert = components::button_icon(
+            style,
+            ButtonTone::Neutral,
+            &icons::UNDO,
+            "Revert",
+        )
+        .key("note-type-revert")
+        .help("Reload the stored version, dropping these edits")
+        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| revert(state));
         let controls = row()
             .flex_wrap()
             .items_center()
@@ -399,11 +502,21 @@ impl State {
             section = section.child(line);
         }
         section.child(
-            components::button(style, ButtonTone::Neutral, "Add field")
+            row().w_full().child(
+                components::button_icon(
+                    style,
+                    ButtonTone::Neutral,
+                    &icons::PLUS,
+                    "Add field",
+                )
                 .key("note-field-add")
-                .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
-                    add_field(state);
-                }),
+                .help("Add a field")
+                .on_press_tx(
+                    |state: &mut AppState, _tx: &mut Tx| {
+                        add_field(state);
+                    },
+                ),
+            ),
         )
     }
 
@@ -457,6 +570,7 @@ impl State {
                     .child(block_input(
                         style,
                         sans_style(),
+                        Some("Front template"),
                         "Front template",
                         &template.front,
                         format!("note-card-front-{index}"),
@@ -466,6 +580,7 @@ impl State {
                     .child(block_input(
                         style,
                         sans_style(),
+                        Some("Back template"),
                         "Back template",
                         &template.back,
                         format!("note-card-back-{index}"),
@@ -477,11 +592,21 @@ impl State {
         // A cloze type generates its cards from the blanks in one template.
         if !draft.is_cloze() {
             section = section.child(
-                components::button(style, ButtonTone::Neutral, "Add card")
+                row().w_full().child(
+                    components::button_icon(
+                        style,
+                        ButtonTone::Neutral,
+                        &icons::PLUS,
+                        "Add card",
+                    )
                     .key("note-card-add")
-                    .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
-                        add_card(state);
-                    }),
+                    .help("Add a card template")
+                    .on_press_tx(
+                        |state: &mut AppState, _tx: &mut Tx| {
+                            add_card(state);
+                        },
+                    ),
+                ),
             );
         }
         section
@@ -497,66 +622,71 @@ impl State {
             .child(block_input(
                 style,
                 mono_style(),
-                "Styling",
+                None,
+                "Note type styling",
                 &draft.css,
                 "note-css",
                 CSS_HEIGHT,
                 css_of,
             ))
     }
+}
 
-    fn danger_section(
-        &self,
-        state: &AppState,
-        draft: &Draft,
-        style: Style,
-    ) -> Option<El> {
-        // A collection keeps one note type to add cards with.
-        if state.models.len() <= 1 {
-            return None;
-        }
-        let colors = style.colors;
-        let id: Id = draft.id();
-        let name = state
-            .models
-            .iter()
-            .find(|model| model.id == id)
-            .map_or_else(
-                || draft.name.text.clone(),
-                |model| model.name.clone(),
-            );
-        Some(
-            col()
+/// One entry of the type list: its name over its field and card counts.
+fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
+    let colors = style.colors;
+    let selected = state.note_types.selected == Some(model.id);
+    let shades = row_shades(style, selected);
+    let ink = if selected { colors.mauve } else { colors.text };
+    let id = model.id;
+    components::pressable(
+        shades,
+        col()
+            .key(format!("note-types-row-{id}"))
+            .role("button")
+            .label(model.name.clone())
+            .w_full()
+            .min_w(0.0)
+            .min_h(theme::MOBILE_TOUCH_TARGET)
+            .justify_center()
+            .gap_by(Space::INLINE)
+            .pad(Space::RELATED)
+            .rounded(theme::Rounding::Control)
+            .fill(shades.fill)
+            .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
+                select(state, id);
+            })
+            .child(
+                text(model.name.clone())
+                    .font(theme::text_style(15.0, 600.0))
+                    .color(ink)
+                    .truncate()
+                    .w_full()
+                    .min_w(0.0)
+                    .help_when_truncated(model.name.clone()),
+            )
+            .child(
+                text(format!(
+                    "{} / {}",
+                    counted(model.fields.len(), "field"),
+                    counted(model.templates.len(), "card"),
+                ))
+                .font(theme::text_style(12.0, 400.0))
+                .color(colors.subtext)
+                .truncate()
                 .w_full()
-                .gap_by(Space::RELATED)
-                .pad_t(Space::BLOCK)
-                .rim_on(theme::Edge::Top, colors.surface0)
-                .child(
-                    text(
-                        "Deleting a note type deletes every note and card of it.",
-                    )
-                    .font(theme::text_style(12.0, 400.0))
-                    .color(colors.subtext)
-                    .wrap()
-                    .w_full(),
-                )
-                .child(
-                    components::button(
-                        style,
-                        ButtonTone::Danger,
-                        "Delete note type",
-                    )
-                    .key("note-type-delete")
-                    .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-                        state.confirmation =
-                            Some(Confirmation::RemoveNoteType {
-                                id,
-                                name: name.clone(),
-                            });
-                    }),
-                ),
-        )
-    }
+                .min_w(0.0),
+            ),
+    )
+}
+
+/// The name the collection stores for the type the draft edits.
+fn stored_name(state: &AppState, draft: &Draft) -> String {
+    state
+        .models
+        .iter()
+        .find(|model| model.id == draft.id())
+        .map_or_else(|| draft.name.text.clone(), |model| model.name.clone())
 }
 
 /// The draft's editors, or a scratch one when a stale frame still asks for a
@@ -718,10 +848,19 @@ fn row_shades(style: Style, selected: bool) -> Shades {
     }
 }
 
+/// A section caption, over the hairline that starts it.
 fn section_title(colors: Palette, label: &'static str) -> El {
-    text(label)
-        .font(theme::text_style(13.0, 700.0))
-        .color(colors.mauve)
+    col()
+        .w_full()
+        .rim_on(theme::Edge::Top, colors.surface0)
+        .border_layout()
+        .pad_t(Space::units(5))
+        .child(
+            text(label)
+                .font(theme::TEXT_OVERLINE)
+                .color(colors.mauve)
+                .text_case(TextCase::Uppercase),
+        )
 }
 
 /// A count with its unit, as in `2 fields`.
@@ -786,7 +925,7 @@ where
         .gap_by(Space::GROUP)
         .rounded(theme::Rounding::Control)
         .fill(colors.surface0)
-        .rim(colors.surface1)
+        .rim(theme::control_border(colors))
         .child(
             rune::text_input(edit, theme::text_style(14.0, 400.0))
                 .key(key)
@@ -802,15 +941,17 @@ where
         )
 }
 
-/// A captioned multi-line editor in its box.
+/// A captioned multi-line editor in its box. A block whose section already
+/// names it passes no caption.
 #[expect(
     clippy::too_many_arguments,
-    reason = "an editor block is its caption, text, key, height, and type"
+    reason = "an editor block is its caption, label, text, key, and height"
 )]
 fn block_input<F>(
     style: Style,
     font: TextStyle,
-    caption: &'static str,
+    caption: Option<&'static str>,
+    label: &'static str,
     edit: &TextEdit,
     key: impl Into<String>,
     height: f32,
@@ -824,11 +965,11 @@ where
         .w_full()
         .min_w(0.0)
         .gap_by(Space::INLINE)
-        .child(
-            text(caption)
+        .children(caption.map(|line| {
+            text(line)
                 .font(theme::text_style(12.0, 600.0))
-                .color(colors.subtext),
-        )
+                .color(colors.subtext)
+        }))
         .child(
             col()
                 .w_full()
@@ -837,11 +978,11 @@ where
                 .pad(Space::RELATED)
                 .rounded(theme::Rounding::Control)
                 .fill(colors.surface0)
-                .rim(colors.surface1)
+                .rim(theme::control_border(colors))
                 .child(
                     rune::text_input(edit, font)
                         .key(key)
-                        .label(caption)
+                        .label(label)
                         .w_full()
                         .min_w(0.0)
                         .color(colors.text)
