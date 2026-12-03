@@ -103,8 +103,38 @@ pub fn ensure_parent(path: &Path) -> Result<(), FormatError> {
     )))
 }
 
-/// Opens a collection, creating its schema and `col` row when needed.
+/// Opens a collection or package file with Anki's collations registered.
 ///
+/// Anki stores note type, field and template names with `COLLATE unicase` and
+/// a unique index on those columns. SQLite needs the collation before it can
+/// plan any statement against those tables, so every connection to a
+/// collection or package file registers it first.
+pub fn open_collection(path: &Path) -> Result<Connection, FormatError> {
+    open_with_collations(path, rusqlite::OpenFlags::default())
+}
+
+/// Opens a collection or package file read-only with Anki's collations
+/// registered.
+pub fn open_collection_read_only(
+    path: &Path,
+) -> Result<Connection, FormatError> {
+    open_with_collations(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+}
+
+fn open_with_collations(
+    path: &Path,
+    flags: rusqlite::OpenFlags,
+) -> Result<Connection, FormatError> {
+    let connection = Connection::open_with_flags(path, flags).map_err(
+        db_error(format!("cannot open collection {}", path.display())),
+    )?;
+    ranki_storage::register_collations(&connection).map_err(|error| {
+        FormatError::with_source("cannot register collection collations", error)
+    })?;
+    Ok(connection)
+}
+
+/// Opens a collection, creating its schema and `col` row when needed.
 /// Import callers pass the source collection's creation time. A standalone
 /// collection gets the current Unix time.
 #[cfg(test)]
@@ -127,13 +157,7 @@ fn open_or_create_inner(
     crt: Option<i64>,
     standard_indexes: bool,
 ) -> Result<Connection, FormatError> {
-    let mut connection = Connection::open(path).map_err(db_error(format!(
-        "cannot open collection {}",
-        path.display()
-    )))?;
-    ranki_storage::register_collations(&connection).map_err(|error| {
-        FormatError::with_source("cannot register collection collations", error)
-    })?;
+    let mut connection = open_collection(path)?;
     connection
         .pragma_update(None, "journal_mode", "WAL")
         .map_err(db_error("cannot configure collection journal"))?;
@@ -274,7 +298,8 @@ fn default_decks() -> Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        ensure_standard_indexes, open_or_create, open_or_create_for_import,
+        ensure_standard_indexes, open_collection, open_or_create,
+        open_or_create_for_import,
     };
 
     #[test]
@@ -377,5 +402,36 @@ mod tests {
             )
             .expect("index count");
         assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn opened_collections_use_anki_collations() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("collection.anki2");
+        {
+            let connection = rusqlite::Connection::open(&path).expect("create");
+            ranki_storage::register_collations(&connection)
+                .expect("seed collations");
+            connection
+                .execute_batch(
+                    "CREATE TABLE notetypes (id INTEGER PRIMARY KEY, \
+                     name TEXT NOT NULL COLLATE unicase, config BLOB);
+                     CREATE UNIQUE INDEX idx_notetypes_name ON notetypes (name);
+                     INSERT INTO notetypes VALUES (1, 'BasiC', x'');",
+                )
+                .expect("schema");
+        }
+
+        let connection = open_collection(&path).expect("open");
+        for probe in ["BasiC", "basic"] {
+            let found: i64 = connection
+                .query_row(
+                    "SELECT id FROM notetypes WHERE name = ?1",
+                    [probe],
+                    |row| row.get(0),
+                )
+                .expect("a schema 18 index needs the collation");
+            assert_eq!(found, 1, "the seek missed {probe}");
+        }
     }
 }
