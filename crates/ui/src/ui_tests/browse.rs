@@ -3241,3 +3241,51 @@ fn the_card_menu_rows_carry_an_icon() -> Result<(), String> {
     assert_menu_rows(&f.rt, &format!("browse-card-menu-{id}"));
     Ok(())
 }
+
+/// A field with no space to break on wraps inside the preview panel instead of
+/// drawing its lines under the border and off the phone.
+#[test]
+fn the_card_preview_wraps_a_long_field_inside_its_panel() -> Result<(), String>
+{
+    let mut f = seed(0, no_save())?;
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let question = "Language::Spanish::Grammar::Verbs::Irregular::Preterite::\
+                    Stem changing::e to ie::Group A::Group B::Group C?";
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id,
+            deck_id: f.deck,
+            fields: vec![String::from(question), String::from("e to ie")],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+    let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+    expand_browse_decks(&mut rt)?;
+    let id = rt
+        .state
+        .browse
+        .selected
+        .primary()
+        .ok_or("no selected card")?;
+
+    let panel = by_key(&rt, &format!("browse-detail-{id}")).rect;
+    let front = by_key(&rt, "browse-preview-front");
+    let drawn = front.text_size.ok_or("the field text has no drawn size")?;
+    let edge = panel[0] + panel[2];
+    assert!(
+        front.rect[0] + drawn[0] <= edge + EPS,
+        "the field draws {:.1} points from {:.1}, past the panel's edge at \
+         {edge:.1}",
+        drawn[0],
+        front.rect[0]
+    );
+    Ok(())
+}
