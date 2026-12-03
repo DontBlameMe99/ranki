@@ -23,6 +23,9 @@ const RATING_HELP: [&str; 4] = [
 ];
 const ANSWER_BAR_HEIGHT: f32 = 22.0;
 const STATE_BAR_HEIGHT: f32 = 12.0;
+/// Room the count beside a state row keeps, enough for one up to the millions,
+/// so every row's bar ends on the same edge.
+const COUNT_COLUMN: f32 = 56.0;
 
 impl State {
     pub(super) fn answers(
@@ -32,6 +35,7 @@ impl State {
     ) -> El {
         let colors = state.colors();
         let total = slice.answers();
+        let percents = shares(&slice.ratings, total);
         let body = STATE_NAMES
             .iter()
             .copied()
@@ -54,7 +58,7 @@ impl State {
                         total,
                         ANSWER_BAR_HEIGHT,
                     ))
-                    .child(legend(state, &slice.ratings, total)),
+                    .child(legend(state, &percents, total)),
                 El::child,
             );
         card(
@@ -65,12 +69,7 @@ impl State {
                 "{}, {} answers, {} correct",
                 days_copy(trend.days),
                 grouped(total),
-                share(
-                    total.saturating_sub(
-                        slice.ratings.first().copied().unwrap_or_default()
-                    ),
-                    total
-                ),
+                correct(&percents, total),
             )),
             None,
         )
@@ -91,6 +90,7 @@ fn mix_bar(
     height: f32,
 ) -> El {
     let colors = state.colors();
+    let percents = shares(ratings, total);
     let mut bar = row().key(key).w_full().h(height).clipped(Rounding::Pill);
     if total == 0 {
         return bar.fill(colors.surface0);
@@ -106,9 +106,9 @@ fn mix_bar(
                 .h(height)
                 .fill(theme::rating_fill(code, state.theme()))
                 .label(format!(
-                    "{}, {}, {} answers",
+                    "{}, {}%, {} answers",
                     RATINGS.get(index).copied().unwrap_or("Rating"),
-                    share(count, total),
+                    percents.get(index).copied().unwrap_or_default(),
                     grouped(count)
                 )),
         );
@@ -116,13 +116,18 @@ fn mix_bar(
     bar
 }
 
-fn legend(state: &AppState, ratings: &[usize; 4], total: usize) -> El {
+fn legend(state: &AppState, percents: &[usize; 4], total: usize) -> El {
     let colors = state.colors();
     let mut items = row().w_full().gap(20.0).flex_wrap();
     for (index, name) in RATINGS.into_iter().enumerate() {
         let code = u8::try_from(index).unwrap_or(0).saturating_add(1);
-        let count = ratings.get(index).copied().unwrap_or(0);
         let help = RATING_HELP.get(index).copied().unwrap_or_default();
+        let percent = percents.get(index).copied().unwrap_or_default();
+        let share = if total == 0 {
+            String::from("\u{2013}")
+        } else {
+            format!("{percent}%")
+        };
         items = items.child(
             row()
                 .key(format!("stats-answers-legend-{index}"))
@@ -137,7 +142,7 @@ fn legend(state: &AppState, ratings: &[usize; 4], total: usize) -> El {
                 )
                 .child(label(name, 13.0, colors.subtext))
                 .child(
-                    text(share(count, total))
+                    text(share)
                         .font(theme::text_style(13.0, 600.0))
                         .color(theme::rating_label(code, state.theme())),
                 ),
@@ -178,16 +183,92 @@ fn state_row(
             STATE_BAR_HEIGHT,
         )))
         .child(
-            text(grouped(total))
-                .font(theme::text_style(12.0, 400.0))
-                .color(colors.overlay),
+            row().min_w(COUNT_COLUMN).justify_end().child(
+                text(grouped(total))
+                    .font(theme::text_style(12.0, 400.0))
+                    .color(colors.overlay)
+                    .nowrap(),
+            ),
         )
 }
 
-fn share(count: usize, total: usize) -> String {
+/// The four ratings as whole percents, adding up to 100.
+///
+/// Rounding each share down on its own leaves the legend a point or two short,
+/// so the leftover points go to the largest remainders.
+fn shares(ratings: &[usize; 4], total: usize) -> [usize; 4] {
+    let mut percents = [0_usize; 4];
+    if total == 0 {
+        return percents;
+    }
+    let mut remainders = [0_usize; 4];
+    let mut assigned = 0_usize;
+    for ((percent, remainder), count) in percents
+        .iter_mut()
+        .zip(remainders.iter_mut())
+        .zip(ratings.iter().copied())
+    {
+        let scaled = count.saturating_mul(100);
+        let whole = scaled.checked_div(total).unwrap_or_default();
+        *percent = whole;
+        *remainder = scaled.checked_rem(total).unwrap_or_default();
+        assigned = assigned.saturating_add(whole);
+    }
+    let mut order = [0_usize, 1, 2, 3];
+    order.sort_unstable_by(|left, right| {
+        let by_remainder = remainders
+            .get(*right)
+            .unwrap_or(&0)
+            .cmp(remainders.get(*left).unwrap_or(&0));
+        by_remainder.then(left.cmp(right))
+    });
+    for index in order.into_iter().take(100_usize.saturating_sub(assigned)) {
+        if let Some(percent) = percents.get_mut(index) {
+            *percent = percent.saturating_add(1);
+        }
+    }
+    percents
+}
+
+/// The share that was not `Again`, as the card header reads it.
+fn correct(percents: &[usize; 4], total: usize) -> String {
     if total == 0 {
         return String::from("\u{2013}");
     }
-    let percent = count.saturating_mul(100).div_euclid(total);
+    let again = percents.first().copied().unwrap_or_default();
+    let percent = 100_usize.saturating_sub(again);
     format!("{percent}%")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{correct, shares};
+
+    #[test]
+    fn percents_add_up() {
+        let percents = shares(&[279, 361, 2_059, 369], 3_068);
+        assert_eq!(percents, [9, 12, 67, 12]);
+        assert_eq!(
+            percents
+                .iter()
+                .copied()
+                .fold(0_usize, usize::saturating_add),
+            100,
+            "a legend has to add up"
+        );
+    }
+
+    #[test]
+    fn even_splits_lose_no_point() {
+        let percents = shares(&[1, 1, 1, 0], 3);
+        assert_eq!(percents, [34, 33, 33, 0]);
+        assert_eq!(shares(&[0, 0, 0, 0], 0), [0; 4]);
+        assert_eq!(shares(&[5, 0, 0, 0], 5), [100, 0, 0, 0]);
+    }
+
+    #[test]
+    fn correct_is_the_rest_of_the_mix() {
+        assert_eq!(correct(&[9, 12, 67, 12], 3_068), "91%");
+        assert_eq!(correct(&[0; 4], 0), "\u{2013}");
+    }
 }

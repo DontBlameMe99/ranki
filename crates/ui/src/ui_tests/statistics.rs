@@ -836,6 +836,105 @@ fn statistics_answers_split_the_mix_by_card_state() -> Result<(), String> {
 }
 
 #[test]
+fn statistics_answers_round_to_a_hundred_and_line_up() -> Result<(), String> {
+    for viewport in [(1280.0, 2400.0), (390.0, 844.0)] {
+        check_answers_line_up(viewport)?;
+    }
+    Ok(())
+}
+
+fn check_answers_line_up(viewport: (f32, f32)) -> Result<(), String> {
+    let mut f = seeded_fixture(viewport)?;
+    f.rt.update(|state, _| {
+        let Some(slice) = state.statistics.stats.slices.first_mut() else {
+            return;
+        };
+        slice.ratings = [279, 361, 2_059, 369];
+        slice.states = [
+            StateAnswers {
+                ratings: [23, 24, 169, 27],
+                retention: Tally::default(),
+            },
+            StateAnswers {
+                ratings: [87, 115, 670, 111],
+                retention: Tally::default(),
+            },
+            StateAnswers {
+                ratings: [169, 222, 1_220, 231],
+                retention: Tally::default(),
+            },
+        ];
+    });
+    f.rt.frame(0.8);
+
+    let percents: Vec<usize> = (0..4)
+        .map(|index| {
+            let item =
+                stats_element(&f.rt, &format!("stats-answers-legend-{index}"));
+            let percent = stats_descendants(&f.rt, &item)
+                .into_iter()
+                .filter_map(|element| element.text)
+                .find(|text| text.ends_with('%'))
+                .unwrap_or_default();
+            percent.trim_end_matches('%').parse().unwrap_or_default()
+        })
+        .collect();
+    assert_eq!(
+        percents
+            .iter()
+            .copied()
+            .fold(0_usize, usize::saturating_add),
+        100,
+        "rounded shares add up, got {percents:?}"
+    );
+
+    let edges: Vec<f32> = (0..3)
+        .map(|index| {
+            let bar = stats_element(
+                &f.rt,
+                &format!("stats-answers-state-{index}-bar"),
+            );
+            bar.rect[0] + bar.rect[2]
+        })
+        .collect();
+    let last = edges.last().copied().unwrap_or_default();
+    for edge in &edges {
+        assert_close(*edge, last, "every state bar ends on one edge");
+    }
+    Ok(())
+}
+
+#[test]
+fn statistics_answers_show_no_share_for_an_empty_window() -> Result<(), String>
+{
+    let mut f = seeded_fixture((1280.0, 2400.0))?;
+    f.rt.update(|state, _| {
+        if let Some(slice) = state.statistics.stats.slices.first_mut() {
+            *slice = Slice::default();
+        }
+    });
+    f.rt.frame(0.8);
+
+    let percents: Vec<String> = (0..4)
+        .map(|index| {
+            let item =
+                stats_element(&f.rt, &format!("stats-answers-legend-{index}"));
+            stats_descendants(&f.rt, &item)
+                .into_iter()
+                .filter_map(|element| element.text)
+                .find(|text| text == "\u{2013}" || text.ends_with('%'))
+                .unwrap_or_default()
+        })
+        .collect();
+    assert_eq!(
+        percents,
+        ["\u{2013}", "\u{2013}", "\u{2013}", "\u{2013}"],
+        "an empty window has no share to show"
+    );
+    Ok(())
+}
+
+#[test]
 fn statistics_intervals_draw_one_bar_a_bucket() -> Result<(), String> {
     let f = seeded_fixture((1280.0, 2600.0))?;
     for index in 0..6 {
