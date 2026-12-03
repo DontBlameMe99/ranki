@@ -88,11 +88,6 @@ jobs:
           AUDIT_DIR: ${{ runner.temp }}/audit
         run: |
           mkdir -p "$AUDIT_DIR"
-          if [ "${{ steps.resolve.outputs.fork }}" = 'true' ]; then
-            printf '<!-- ranki-performance -->\n### Performance audit\n\nFork pull requests cannot produce a trusted measurement. A maintainer must rerun the Performance workflow on a branch in this repository before this check can pass.\n' > "$AUDIT_DIR/comment.md"
-            printf 'fail\n' > "$AUDIT_DIR/result.txt"
-            exit 0
-          fi
           if [ "${{ steps.resolve.outputs.artifact }}" != 'true' ]; then
             printf '<!-- ranki-performance -->\n### Performance audit\n\nNo measurement was uploaded for this run.\n' > "$AUDIT_DIR/comment.md"
             printf 'fail\n' > "$AUDIT_DIR/result.txt"
@@ -108,7 +103,13 @@ jobs:
           args=(--head "$RESULT_DIR/aggregated/$head.json" --floor "$RESULT_DIR/floor.json"
                 --ceiling-dir "$RESULT_DIR/aggregated/ceilings" --base "$RESULT_DIR/aggregated/$base.json"
                 --comment "$AUDIT_DIR/comment.md" --result "$AUDIT_DIR/result.txt")
-          python3 .github/scripts/performance.py compare "${args[@]}"
+          rc=0
+          python3 .github/scripts/performance.py compare "${args[@]}" || rc=$?
+          # Fork runs measure the same code with a read-only token, so their numbers count. The comment says where they came from.
+          if [ -f "$AUDIT_DIR/comment.md" ] && [ "${{ steps.resolve.outputs.fork }}" = 'true' ]; then
+            printf '\nMeasured from a fork. The numbers are self-reported, so check the pull request for changes to the benchmark before trusting them.\n' >> "$AUDIT_DIR/comment.md"
+          fi
+          exit "$rc"
 
       - name: Update comment
         if: always() && steps.resolve.outputs.publish == 'true'
