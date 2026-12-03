@@ -31,6 +31,9 @@ impl State {
         let width = theme::page_width(state.width, nav_width);
         let compact = theme::compact_content(state.width);
         let (px, pt, pb) = theme::page_padding(compact);
+        let content = state.width
+            - theme::visible_nav_width(state.width, nav_width)
+            - 2.0 * px;
         let scroll = kit::ScrollBar::scroll_bar(
             col()
                 .key("decks-scroll")
@@ -56,7 +59,7 @@ impl State {
                         .pb(pb)
                         .child(self.header(style, state.width))
                         .child(self.summary(state, style, compact, width))
-                        .child(self.table(state, style, compact)),
+                        .child(self.table(state, style, compact, content)),
                 ),
             &kit,
         );

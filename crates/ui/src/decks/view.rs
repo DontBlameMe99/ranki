@@ -21,6 +21,22 @@ use super::{
 };
 
 const ROW_HEIGHT_ESTIMATE: f32 = 60.0;
+/// Border the panel draws around the rows.
+const TABLE_FRAME: f32 = 1.0;
+/// Horizontal padding inside a deck row.
+const ROW_PAD_LEFT: f32 = 16.0;
+const ROW_PAD_RIGHT: f32 = 12.0;
+/// Width of the chevron column. Every nested row keeps it, child or not, so
+/// names at one depth line up.
+const CHEVRON_COLUMN: f32 = 44.0;
+/// Side of the deck's color tile, drawn on every row.
+const DECK_TILE: f32 = 36.0;
+/// Offset each level of nesting adds.
+const INDENT_STEP: f32 = 16.0;
+/// Room a deck name keeps, so a deep chain never squeezes it off the row.
+/// A phone has less width to give, and takes the smaller figure.
+const NAME_MIN_WIDTH: f32 = 96.0;
+const COMPACT_NAME_MIN_WIDTH: f32 = 72.0;
 
 impl State {
     fn sync_rows(&self, state: &AppState) {
@@ -39,6 +55,7 @@ impl State {
         state: &AppState,
         style: Style,
         compact: bool,
+        content: f32,
     ) -> El {
         let colors = style.colors;
         self.sync_rows(state);
@@ -52,13 +69,13 @@ impl State {
                 empty(state, style)
             };
         }
-        let columns = Columns::for_width(compact);
+        let columns = Columns::for_width(content, compact);
         let mut header = row()
             .w_full()
             .min_h(48.0)
             .items_center()
-            .pl(16.0)
-            .pr(12.0)
+            .pl(ROW_PAD_LEFT)
+            .pr(ROW_PAD_RIGHT)
             .gap(theme::SPACE_GROUP)
             .fill(colors.crust)
             .child(
@@ -76,7 +93,7 @@ impl State {
                 .child(header_cell("REVIEW", colors.green, columns.review));
         }
         header = header.child(el().w(columns.action));
-        let frame = 1.0;
+        let frame = TABLE_FRAME;
         let mut table = col()
             .w_full()
             .radius(theme::PANEL_RADIUS - frame)
@@ -194,8 +211,8 @@ fn deck_row(
             .min_h(if depth == 0 { 68.0 } else { 56.0 })
             .items_center()
             .pt(1.0)
-            .pl(16.0)
-            .pr(12.0)
+            .pl(ROW_PAD_LEFT)
+            .pr(ROW_PAD_RIGHT)
             .gap(theme::SPACE_GROUP)
             .fill(fill)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
@@ -219,10 +236,16 @@ fn deck_row(
     )
     .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0);
     if depth > 0 {
+        // One rule down the first level marks the block of subdecks.
         line = line.child(
-            el().pin(Some(34.0), Some(0.0), None, Some(0.0))
-                .w(2.0)
-                .fill(colors.surface0),
+            el().pin(
+                Some(columns.indent(1) + CHEVRON_COLUMN * 0.5),
+                Some(0.0),
+                None,
+                Some(0.0),
+            )
+            .w(2.0)
+            .fill(colors.surface0),
         );
     }
     let chip = exam::chip_label(state, &deck_row.path);
@@ -269,14 +292,7 @@ fn name_cell(
 ) -> El {
     let colors = style.colors;
     let depth = deck_row.depth;
-    let indent = if depth > 0 && !columns.compact {
-        44.0 + 24.0
-            * f32::from(
-                u16::try_from(depth.saturating_sub(1)).unwrap_or(u16::MAX),
-            )
-    } else {
-        0.0
-    };
+    let indent = columns.indent(depth);
     let mut name = row()
         .items_center()
         .gap(theme::SPACE_RELATED)
@@ -296,7 +312,7 @@ fn name_cell(
         name = name.child(components::pressable(
             shades,
             el().key(format!("decks-chevron-{}", deck_row.path))
-                .w(44.0)
+                .w(CHEVRON_COLUMN)
                 .h(44.0)
                 .items_center()
                 .justify_center()
@@ -327,7 +343,9 @@ fn name_cell(
                 }),
         ));
     } else {
-        name = name.child(el().w(44.0));
+        // A deck with nothing to fold keeps the chevron's room, so its name
+        // starts where a parent's does.
+        name = name.child(el().w(CHEVRON_COLUMN));
     }
     name = name.child(components::icon_tile(
         theme::deck_hue(&deck_row.path, colors),
@@ -356,9 +374,8 @@ fn name_cell(
         .children(chip.map(|label| {
             chip_pill(format!("exam-chip-{}", deck_row.path), label, colors)
         }));
-    // A grown line takes no height in the name column, which would leave the
-    // column measured by the meta line alone and centered on it.
-    let label = if depth == 0 { label } else { label.grow(1.0) };
+    // A grown line takes no height in a column, so the stacked lines stay
+    // ungrown and only a line that shares the row with a count grows.
     let meta = || {
         text(&deck_row.meta)
             .font(theme::text_style(13.0, 400.0))
@@ -381,17 +398,26 @@ fn name_cell(
                 .child(meta_line),
         )
     } else if deck_row.has_children {
-        name.child(
+        // A phone has no room for a card count beside the name, so the count
+        // takes its own line and the name keeps the width.
+        name.child(if columns.compact {
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(label)
+                .child(meta())
+        } else {
             row()
                 .items_center()
                 .gap(theme::SPACE_GROUP)
                 .min_w(0.0)
                 .grow(1.0)
-                .child(label.min_w(0.0))
-                .child(meta()),
-        )
+                .child(label.grow(1.0).min_w(0.0))
+                .child(meta())
+        })
     } else {
-        name.child(label)
+        name.child(label.grow(1.0))
     }
 }
 
@@ -490,17 +516,20 @@ struct Columns {
     review: f32,
     compact: bool,
     action: f32,
+    /// Furthest a nested name moves right before the name loses its room.
+    max_indent: f32,
 }
 
 impl Columns {
-    fn for_width(compact: bool) -> Self {
-        if compact {
+    fn for_width(content: f32, compact: bool) -> Self {
+        let mut columns = if compact {
             Self {
                 new: 44.0,
                 learning: 56.0,
                 review: 52.0,
                 compact: true,
                 action: theme::ACTION_COLUMN_WIDTH,
+                max_indent: 0.0,
             }
         } else {
             Self {
@@ -509,8 +538,47 @@ impl Columns {
                 review: theme::COUNT_COLUMN_WIDTH,
                 compact: false,
                 action: theme::ACTION_COLUMN_WIDTH,
+                max_indent: 0.0,
             }
-        }
+        };
+        columns.max_indent = columns.indent_room(content);
+        columns
+    }
+
+    /// How far the indent can reach in this row width, once the chevron and a
+    /// readable name have their room. A chain deeper than this shares the last
+    /// offset instead of pushing the name out of the row.
+    fn indent_room(&self, content: f32) -> f32 {
+        let counts = if self.compact {
+            self.action
+        } else {
+            self.action + self.new + self.learning + self.review
+        };
+        let gaps = if self.compact {
+            theme::SPACE_GROUP
+        } else {
+            4.0 * theme::SPACE_GROUP
+        };
+        let row = content
+            - 2.0 * TABLE_FRAME
+            - ROW_PAD_LEFT
+            - ROW_PAD_RIGHT
+            - counts
+            - gaps;
+        let name = if self.compact {
+            COMPACT_NAME_MIN_WIDTH
+        } else {
+            NAME_MIN_WIDTH
+        };
+        (row - CHEVRON_COLUMN - DECK_TILE - 2.0 * theme::SPACE_RELATED - name)
+            .max(0.0)
+    }
+
+    /// Where a row's chevron column starts, so each level of nesting sits one
+    /// step right of the level above it.
+    fn indent(&self, depth: usize) -> f32 {
+        let levels = f32::from(u16::try_from(depth).unwrap_or(u16::MAX));
+        (INDENT_STEP * levels).min(self.max_indent)
     }
 }
 
@@ -607,11 +675,11 @@ fn empty(state: &AppState, style: Style) -> El {
 #[cfg(test)]
 mod tests {
     use ranki_model::DeckStats;
-    use rune::{Cx, El, Env, Runtime, el, row};
+    use rune::{Cx, El, Env, Runtime, col, el, row};
 
     use crate::theme;
 
-    use super::{Columns, chip_days, name_cell};
+    use super::{Columns, INDENT_STEP, chip_days, name_cell};
     use crate::decks::tree::{DeckRow, deck_meta};
 
     #[expect(
@@ -640,7 +708,12 @@ mod tests {
             .padding(16.0)
             .gap(8.0)
             .items_center()
-            .child(name_cell(style, &deck, Columns::for_width(true), None))
+            .child(name_cell(
+                style,
+                &deck,
+                Columns::for_width(344.0, true),
+                None,
+            ))
             .child(el().key("actions").w(theme::ACTION_COLUMN_WIDTH).h(44.0))
     }
 
@@ -689,7 +762,7 @@ mod tests {
         row().w(600.0).h(68.0).items_center().child(name_cell(
             style,
             &deck,
-            Columns::for_width(false),
+            Columns::for_width(600.0, false),
             None,
         ))
     }
@@ -720,11 +793,181 @@ mod tests {
         );
     }
 
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "Rune view functions take the state by reference"
+    )]
+    fn compact_row_view(_: &(), _cx: &mut Cx<()>) -> El {
+        let style = theme::Style::new(theme::mocha(), theme::Theme::Dark);
+        let deck = deck_at("Parent::Child", 1, true);
+        row().w(358.0).h(56.0).items_center().child(name_cell(
+            style,
+            &deck,
+            Columns::for_width(358.0, true),
+            None,
+        ))
+    }
+
+    #[test]
+    fn a_phone_row_centers_its_name_and_count() {
+        let mut rt = Runtime::new(
+            (),
+            compact_row_view,
+            (390.0, 56.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let texts = rt.elements();
+        let name = texts
+            .iter()
+            .find(|element| element.text.as_deref() == Some("Child"))
+            .expect("name text")
+            .rect;
+        let meta = texts
+            .iter()
+            .find(|element| {
+                element.text.as_deref() == Some("1 subdeck, 0 cards")
+            })
+            .expect("meta text")
+            .rect;
+        let above = name[1];
+        let below = 56.0 - (meta[1] + meta[3]);
+        assert!(
+            (above - below).abs() < 0.5,
+            "name starts {above}pt down, its count ends {below}pt up"
+        );
+    }
+
     #[test]
     fn deck_meta_separates_facts_with_a_comma() {
         assert_eq!(deck_meta(7, 166), "7 subdecks, 166 cards");
         assert_eq!(deck_meta(1, 1), "1 subdeck, 1 card");
         assert_eq!(deck_meta(0, 2), "2 cards");
+    }
+
+    fn deck_at(path: &str, depth: usize, has_children: bool) -> DeckRow {
+        DeckRow {
+            id: None,
+            path: path.to_owned(),
+            name: path.rsplit("::").next().unwrap_or(path).to_owned(),
+            depth,
+            stats: DeckStats::default(),
+            has_children,
+            expanded: false,
+            meta: String::from("1 subdeck, 0 cards"),
+        }
+    }
+
+    /// Five rows of one chain, laid out at the width a table really gets.
+    fn nested_rows(content: f32, compact: bool) -> El {
+        let style = theme::Style::new(theme::mocha(), theme::Theme::Dark);
+        let columns = Columns::for_width(content, compact);
+        let rows = [
+            deck_at("Root", 0, true),
+            deck_at("Root::One", 1, true),
+            deck_at("Root::Sibling", 1, false),
+            deck_at("Root::One::Two", 2, true),
+            deck_at("Root::One::Two::Three", 3, false),
+        ];
+        col().w(content).children(rows.iter().map(|deck| {
+            row()
+                .w_full()
+                .h(56.0)
+                .items_center()
+                .child(name_cell(style, deck, columns, None))
+        }))
+    }
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "Rune view functions take the state by reference"
+    )]
+    fn nested_rows_view(_: &(), _cx: &mut Cx<()>) -> El {
+        nested_rows(900.0, false)
+    }
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "Rune view functions take the state by reference"
+    )]
+    fn compact_rows_view(_: &(), _cx: &mut Cx<()>) -> El {
+        nested_rows(696.0, true)
+    }
+
+    /// Every level one step right of the level above it.
+    fn assert_levels_step_right(rt: &Runtime<()>) {
+        let x = |name: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|element| element.text.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("no name {name:?}"))
+                .rect[0]
+        };
+        let root = x("Root");
+        let one = x("One");
+        let sibling = x("Sibling");
+        let two = x("Two");
+        let three = x("Three");
+        assert!(
+            (one - root - INDENT_STEP).abs() < 0.5,
+            "level one starts {} past the root name",
+            one - root
+        );
+        assert!(
+            (sibling - one).abs() < 0.5,
+            "a leaf sits at {sibling}, a parent at its depth at {one}"
+        );
+        assert!(
+            (two - one - INDENT_STEP).abs() < 0.5,
+            "level two moves {} past level one",
+            two - one
+        );
+        assert!(
+            (three - two - INDENT_STEP).abs() < 0.5,
+            "a leaf at level three moves {} past level two",
+            three - two
+        );
+    }
+
+    #[test]
+    fn each_level_moves_right_and_a_leaf_keeps_its_parents_column() {
+        let mut rt = Runtime::new(
+            (),
+            nested_rows_view,
+            (900.0, 280.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert_levels_step_right(&rt);
+    }
+
+    #[test]
+    fn each_level_moves_right_at_a_compact_width() {
+        let mut rt = Runtime::new(
+            (),
+            compact_rows_view,
+            (960.0, 280.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert_levels_step_right(&rt);
+    }
+
+    #[test]
+    fn a_deep_chain_stops_indenting_at_the_room_the_name_needs() {
+        // 358 is the table's width in a 390 point window.
+        let columns = Columns::for_width(358.0, true);
+        assert!(columns.max_indent >= INDENT_STEP, "a phone indents once");
+        let wanted = 20.0 * INDENT_STEP;
+        let deepest = columns.indent(20);
+        assert!(
+            deepest < wanted,
+            "a twenty-deep chain indented {deepest} of the {wanted} it wanted"
+        );
+        assert_eq!(
+            deepest, columns.max_indent,
+            "every level past the room shares the last offset"
+        );
     }
 
     #[test]
