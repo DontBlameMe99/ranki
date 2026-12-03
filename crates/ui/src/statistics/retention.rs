@@ -8,8 +8,8 @@ use crate::{
     theme::{self, Bordered, Palette, Rounding},
 };
 
-use super::aggregate::{Slice, Tally};
-use super::{State, card, dot_label, grouped, strong};
+use super::aggregate::{Slice, Tally, state_help};
+use super::{Range, State, card, dot_label, grouped, strong};
 
 /// Width one retention tile needs, since each names the window it covers.
 const TILE_MIN_WIDTH: f32 = 200.0;
@@ -23,23 +23,26 @@ impl State {
                 self.range.label(),
                 slice.retention,
                 colors.blue,
+                window_help(self.range),
             ),
             (
                 "stats-retention-young",
                 "Young cards",
                 slice.states[1].retention,
                 colors.peach,
+                state_help(1),
             ),
             (
                 "stats-retention-mature",
                 "Mature cards",
                 slice.states[2].retention,
                 colors.green,
+                state_help(2),
             ),
         ];
         let tiles = row_of(
-            windows.map(|(key, name, tally, hue)| {
-                tile(key, name, tally, hue, colors)
+            windows.map(|(key, name, tally, hue, help)| {
+                tile(key, name, tally, hue, colors).help(help)
             }),
             TILE_MIN_WIDTH,
         );
@@ -51,6 +54,15 @@ impl State {
             None,
         )
         .child(col().w_full().gap(12.0).child(tiles))
+    }
+}
+
+/// What the range tile counts, in the words of the picker above it.
+const fn window_help(range: Range) -> &'static str {
+    match range {
+        Range::Month => "Only the reviews of the last month count.",
+        Range::Quarter => "Only the reviews of the last three months count.",
+        Range::All => "Every review in the collection counts.",
     }
 }
 

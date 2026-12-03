@@ -470,6 +470,33 @@ fn decks_header_and_summary_match_the_redesign() -> Result<(), String> {
 }
 
 #[test]
+fn deck_rows_explain_their_card_counts() -> Result<(), String> {
+    let f = decks_fixture()?;
+    let root = by_key(&f.rt, "deck-row-Seeded");
+    let mut counted: Vec<(f32, String)> = f
+        .rt
+        .elements()
+        .into_iter()
+        .filter(|element| !element.exiting && contains(root.rect, element.rect))
+        .filter_map(|element| {
+            let help = element.help?;
+            help.contains("in its subdecks")
+                .then_some((element.rect[0], help))
+        })
+        .collect();
+    counted.sort_by(|left, right| left.0.total_cmp(&right.0));
+    for (help, wanted) in counted.iter().zip([
+        "New cards here and in its subdecks, not answered yet.",
+        "Learning cards here and in its subdecks, back within minutes.",
+        "Review cards here and in its subdecks, back in days or months.",
+    ]) {
+        assert_eq!(help.1, wanted, "the cells explain themselves in order");
+    }
+    assert_eq!(counted.len(), 3, "one tooltip a column: {counted:?}");
+    Ok(())
+}
+
+#[test]
 fn decks_table_and_rows_match_the_redesign() -> Result<(), String> {
     let f = decks_fixture()?;
     let colors = f.rt.state.colors();

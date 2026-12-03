@@ -4,7 +4,7 @@ use rune::{El, col};
 
 use crate::{app::State as AppState, theme::Palette};
 
-use super::aggregate::{INTERVAL_LABELS, Slice};
+use super::aggregate::{INTERVAL_LABELS, INTERVALS, Slice};
 use super::chart::{
     LABEL_ROOM, PLOT_HEIGHT, axis_cell, axis_ends, axis_row, bar, bar_hue,
     geometry, plot,
@@ -52,14 +52,33 @@ fn interval_axis(colors: Palette, gap: f32, labelled: bool) -> El {
             "stats-interval-axis",
             String::from(INTERVAL_LABELS.first().copied().unwrap_or_default()),
             String::from(INTERVAL_LABELS.last().copied().unwrap_or_default()),
+            bucket_help(0),
+            bucket_help(INTERVALS.saturating_sub(1)),
             colors,
         );
     }
-    INTERVAL_LABELS
-        .into_iter()
-        .fold(axis_row("stats-interval-axis", gap), |cells, name| {
-            cells.child(axis_cell(String::from(name), colors))
-        })
+    INTERVAL_LABELS.into_iter().enumerate().fold(
+        axis_row("stats-interval-axis", gap),
+        |cells, (index, name)| {
+            cells.child(axis_cell(
+                String::from(name),
+                bucket_help(index),
+                colors,
+            ))
+        },
+    )
+}
+
+/// What one bucket of the histogram counts.
+const fn bucket_help(index: usize) -> &'static str {
+    match index {
+        0 => "Reviews that left the card due in a day.",
+        1 => "Reviews that left the card due in 2 to 7 days.",
+        2 => "Reviews that left the card due in 8 to 30 days.",
+        3 => "Reviews that left the card due in 1 to 6 months.",
+        4 => "Reviews that left the card due in 6 to 12 months.",
+        _ => "Reviews that left the card due in a year or more.",
+    }
 }
 
 /// What the card says above its empty or filled histogram.

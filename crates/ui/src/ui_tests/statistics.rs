@@ -1026,6 +1026,86 @@ fn statistics_phone_stacks_the_new_cards() -> Result<(), String> {
 }
 
 #[test]
+fn statistics_explain_their_numbers_on_hover() -> Result<(), String> {
+    let mut f = seeded_fixture((1280.0, 2600.0))?;
+    for (key, wanted) in [
+        ("stats-tile-new", "Cards you have not answered yet."),
+        (
+            "stats-tile-learning",
+            "Cards still in their learning steps, back within minutes.",
+        ),
+        (
+            "stats-tile-review",
+            "Cards that graduated, back in days or months.",
+        ),
+        ("stats-tile-total", "Every card in the collection."),
+        (
+            "stats-retention-young",
+            "Answers on cards with intervals of 20 days or less.",
+        ),
+        (
+            "stats-retention-mature",
+            "Answers on cards with intervals over 20 days.",
+        ),
+        (
+            "stats-retention-range",
+            "Only the reviews of the last month count.",
+        ),
+        (
+            "stats-kpi-streak",
+            "Days in a row with at least one review.",
+        ),
+        (
+            "stats-answers-legend-0",
+            "Forgot the card. It comes back in its relearning step.",
+        ),
+        (
+            "stats-answers-state-2",
+            "Answers on cards with intervals over 20 days.",
+        ),
+        (
+            "stats-time-per-card",
+            "How long one answer took on average.",
+        ),
+    ] {
+        let element = stats_element(&f.rt, key);
+        assert_eq!(
+            element.help.as_deref(),
+            Some(wanted),
+            "the {key} tile explains itself"
+        );
+    }
+
+    let axis = stats_element(&f.rt, "stats-interval-axis");
+    let helps: Vec<String> = stats_descendants(&f.rt, &axis)
+        .into_iter()
+        .filter_map(|element| element.help)
+        .collect();
+    let wanted = "Reviews that left the card due in 2 to 7 days.";
+    assert!(
+        helps.iter().any(|help| help == wanted),
+        "the bucket labels say what they count, got {helps:?}"
+    );
+
+    let mature = stats_element(&f.rt, "stats-retention-mature");
+    f.rt.pointer_move(
+        mature.rect[0] + mature.rect[2] * 0.5,
+        mature.rect[1] + mature.rect[3] * 0.5,
+    );
+    for _ in 0..24 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    let (tip, _) =
+        f.rt.help_tooltip()
+            .ok_or("the resting tile showed no tooltip")?;
+    assert!(
+        tip.contains("over 20 days"),
+        "the mature tile says where young ends: {tip:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn statistics_charts_leave_out_the_peak_labels_and_dates() -> Result<(), String>
 {
     let f = seeded_fixture((1280.0, 3000.0))?;

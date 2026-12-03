@@ -109,24 +109,35 @@ pub(super) fn axis_row(key: &'static str, gap: f32) -> El {
 }
 
 /// One date under one bar.
-pub(super) fn axis_cell(label: String, colors: Palette) -> El {
-    row().grow(1.0).min_w(0.0).justify_center().child(
-        text(label)
-            .font(theme::text_style(11.0, 400.0))
-            .color(colors.subtext)
-            .max_lines(1),
-    )
+pub(super) fn axis_cell(
+    label: String,
+    help: &'static str,
+    colors: Palette,
+) -> El {
+    row()
+        .grow(1.0)
+        .min_w(0.0)
+        .justify_center()
+        .help(help)
+        .child(
+            text(label)
+                .font(theme::text_style(11.0, 400.0))
+                .color(colors.subtext)
+                .max_lines(1),
+        )
 }
 
 /// Dates at the two ends of a plot, for bars that cannot carry their own.
 #[expect(
     clippy::too_many_arguments,
-    reason = "an end axis is its key, both captions, and ink"
+    reason = "an end axis is its key, both captions, their help, and ink"
 )]
 pub(super) fn axis_ends(
     key: &'static str,
     first: String,
     last: String,
+    first_help: &'static str,
+    last_help: &'static str,
     colors: Palette,
 ) -> El {
     row()
@@ -137,12 +148,14 @@ pub(super) fn axis_ends(
         .child(
             text(first)
                 .font(theme::text_style(11.0, 400.0))
-                .color(colors.subtext),
+                .color(colors.subtext)
+                .help(first_help),
         )
         .child(
             text(last)
                 .font(theme::text_style(11.0, 400.0))
-                .color(colors.subtext),
+                .color(colors.subtext)
+                .help(last_help),
         )
 }
 

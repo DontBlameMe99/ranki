@@ -8,12 +8,19 @@ use crate::{
     theme::{self, Bordered, Rounding, SPACE_GROUP, SPACE_RELATED},
 };
 
-use super::aggregate::{STATE_NAMES, Slice, Trend};
+use super::aggregate::{STATE_NAMES, Slice, Trend, state_help};
 use super::chart::part;
 use super::{State, card, days_copy, grouped, label};
 
 /// Rating labels in log order: `Again`, `Hard`, `Good`, `Easy`.
 const RATINGS: [&str; 4] = ["Again", "Hard", "Good", "Easy"];
+/// What each rating asks the scheduler for, for the legend's tooltips.
+const RATING_HELP: [&str; 4] = [
+    "Forgot the card. It comes back in its relearning step.",
+    "Recalled it with effort. The next interval grows a little.",
+    "Recalled it. The next interval grows as scheduled.",
+    "Recalled it easily. The next interval grows the most.",
+];
 const ANSWER_BAR_HEIGHT: f32 = 22.0;
 const STATE_BAR_HEIGHT: f32 = 12.0;
 
@@ -115,11 +122,13 @@ fn legend(state: &AppState, ratings: &[usize; 4], total: usize) -> El {
     for (index, name) in RATINGS.into_iter().enumerate() {
         let code = u8::try_from(index).unwrap_or(0).saturating_add(1);
         let count = ratings.get(index).copied().unwrap_or(0);
+        let help = RATING_HELP.get(index).copied().unwrap_or_default();
         items = items.child(
             row()
                 .key(format!("stats-answers-legend-{index}"))
                 .items_center()
                 .gap(SPACE_GROUP)
+                .help(help)
                 .child(
                     el().w(8.0)
                         .h(8.0)
@@ -155,6 +164,7 @@ fn state_row(
         .w_full()
         .items_center()
         .gap(SPACE_RELATED)
+        .help(state_help(index))
         .child(
             row()
                 .w(58.0)

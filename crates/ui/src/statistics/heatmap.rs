@@ -289,6 +289,7 @@ impl State {
                 "stats-kpi-streak",
                 "Streak",
                 format!("{} days", self.stats.streak),
+                "Days in a row with at least one review.",
                 colors.peach,
                 colors,
             ))
@@ -296,6 +297,7 @@ impl State {
                 "stats-kpi-accuracy",
                 "Accuracy",
                 accuracy,
+                "The share of reviews you did not rate Again, today's unless you hover a day.",
                 colors.green,
                 colors,
             ))
@@ -303,6 +305,7 @@ impl State {
                 "stats-kpi-time",
                 "Time spent learning",
                 duration_label(millis),
+                "Time spent answering cards, today's unless you hover a day.",
                 colors.text,
                 colors,
             ))
@@ -385,17 +388,19 @@ fn error_state(state: &AppState, error: &str) -> El {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "a metric needs its key, label, value, and ink"
+    reason = "a metric needs its key, label, value, help, and ink"
 )]
 fn metric(
     key: &'static str,
     name: &str,
     value: String,
+    help: &'static str,
     hue: rune::Color,
     colors: Palette,
 ) -> El {
     col()
         .key(key)
+        .help(help)
         .child(label(name, 14.0, colors.subtext))
         .child(strong(value, 28.0, hue).mt(2.0))
 }
