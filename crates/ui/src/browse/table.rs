@@ -11,11 +11,11 @@ use super::{
     data::{BrowseGroup, BrowserRow, LEECH_TAG},
     icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
     metrics::{
-        BUTTON_SIZE, CARD_INDENT, CARD_MARKER_X, HEADER_ROW_HEIGHT,
-        MARKER_WIDTH, MARKER_X, MOBILE_CARD_INDENT, MOBILE_CARD_MARKER_X,
-        MOBILE_MARKER_X, MOBILE_SUB_INDENT, NAME_GAP, ROW_GAP, ROW_MIN_HEIGHT,
-        ROW_PAD_LEFT, ROW_PAD_RIGHT, SUB_INDENT, TILE_ICON_SIZE, TILE_SIZE,
-        TILE_SMALL_ICON_SIZE, TILE_SMALL_SIZE,
+        BUTTON_SIZE, CARD_INDENT, HEADER_ROW_HEIGHT, MARKER_WIDTH,
+        MOBILE_CARD_INDENT, MOBILE_MARKER_X, MOBILE_SUB_INDENT, NAME_GAP,
+        ROW_GAP, ROW_MIN_HEIGHT, ROW_PAD_LEFT, ROW_PAD_RIGHT, SUB_INDENT,
+        SUB_STEP, TILE_ICON_SIZE, TILE_SIZE, TILE_SMALL_ICON_SIZE,
+        TILE_SMALL_SIZE,
     },
 };
 use crate::{
@@ -94,6 +94,45 @@ fn marker(x: f32, colors: theme::Palette) -> El {
         .a11y_hidden()
 }
 
+/// How far in a group row at this depth sits. The first level takes one
+/// chevron column, each level past it takes a smaller step.
+fn group_indent(wide: bool, depth: usize) -> f32 {
+    if depth == 0 {
+        return 0.0;
+    }
+    let first = if wide { SUB_INDENT } else { MOBILE_SUB_INDENT };
+    let deeper =
+        f32::from(u16::try_from(depth.saturating_sub(1)).unwrap_or(u16::MAX));
+    first + SUB_STEP * deeper
+}
+
+/// How far in a card whose deck is this deep sits.
+fn card_indent(wide: bool, depth: usize) -> f32 {
+    let base = if wide {
+        CARD_INDENT
+    } else {
+        MOBILE_CARD_INDENT
+    };
+    let deeper =
+        f32::from(u16::try_from(depth.saturating_sub(1)).unwrap_or(u16::MAX));
+    base + SUB_STEP * deeper
+}
+
+/// X of the rule that marks where one level of nesting starts.
+fn rule_x(wide: bool, level: usize) -> f32 {
+    if wide {
+        ROW_PAD_LEFT + group_indent(true, level) + BUTTON_SIZE * 0.5
+    } else {
+        let steps = f32::from(u16::try_from(level).unwrap_or(u16::MAX));
+        MOBILE_MARKER_X + SUB_STEP * steps
+    }
+}
+
+/// Every level a row hangs from, so a deck three levels down shows the chain.
+fn rule_count(depth: usize) -> usize {
+    depth.max(1).saturating_add(1)
+}
+
 fn deck_tile(glyph: &'static rune::Icon, small: bool, hue: Color) -> El {
     let (size, rounding, icon_size) = if small {
         (
@@ -157,12 +196,9 @@ pub(super) fn group_row(
     let toggle_path = group.path.clone();
     let chevron_path = group.path.clone();
     let chevron_label = group.path.clone();
-    let sub = group.path.contains("::");
-    let (sub_indent, marker_x) = if wide {
-        (SUB_INDENT, MARKER_X)
-    } else {
-        (MOBILE_SUB_INDENT, MOBILE_MARKER_X)
-    };
+    let depth = group.path.matches("::").count();
+    let sub = depth > 0;
+    let indent = group_indent(wide, depth);
     let name_gap = if wide { NAME_GAP } else { ROW_GAP };
     let glyph = if group.has_children { &LAYERS } else { &BOOK };
     let fill = group_fill(group, sub, colors);
@@ -225,8 +261,8 @@ pub(super) fn group_row(
             theme::deck_hue(&group.path, colors),
         ))
         .child(name);
-    if sub {
-        first = first.pl(sub_indent);
+    if depth > 0 {
+        first = first.pl(indent);
     }
     let mut line = row()
         .key(format!("browse-group-{path}"))
@@ -259,8 +295,8 @@ pub(super) fn group_row(
         );
     }
     line = line.child(el().w(columns.1)).child(el().w(columns.2));
-    if sub {
-        line = line.child(marker(marker_x, colors));
+    for level in 0..depth {
+        line = line.child(marker(rule_x(wide, level), colors));
     }
     line
 }
@@ -315,12 +351,8 @@ pub(super) fn card_row(
     let wide = columns.0 > 0.0;
     let question = row_data.question.clone();
     let note_id = row_data.note.id;
-    let (card_indent, marker_x, card_marker_x) = if wide {
-        (CARD_INDENT, MARKER_X, CARD_MARKER_X)
-    } else {
-        (MOBILE_CARD_INDENT, MOBILE_MARKER_X, MOBILE_CARD_MARKER_X)
-    };
-    let pad_left = ROW_PAD_LEFT + card_indent;
+    let depth = row_data.deck.matches("::").count();
+    let pad_left = ROW_PAD_LEFT + card_indent(wide, depth);
     let fill = if active {
         selected_fill(colors)
     } else {
@@ -411,8 +443,10 @@ pub(super) fn card_row(
                     )),
             )),
         )
-        .child(marker(marker_x, colors))
-        .child(marker(card_marker_x, colors));
+        .children(
+            (0..rule_count(depth))
+                .map(|level| marker(rule_x(wide, level), colors)),
+        );
     line
 }
 
@@ -476,8 +510,16 @@ pub(super) fn empty_state(
 mod tests {
     use rune::Color;
 
-    use super::row_hover_fill;
-    use crate::theme::{self, Theme, palette};
+    use super::{
+        card_indent, group_indent, row_hover_fill, rule_count, rule_x,
+    };
+    use crate::{
+        browse::metrics::{
+            BUTTON_SIZE, CARD_INDENT, MOBILE_CARD_INDENT, ROW_PAD_LEFT,
+            SUB_INDENT, SUB_STEP,
+        },
+        theme::{self, Theme, palette},
+    };
 
     #[test]
     fn a_row_lifts_halfway_to_the_raised_surface() {
@@ -497,5 +539,43 @@ mod tests {
             theme::blend(colors.surface0, colors.surface1, 0.5).hex(),
             "an expanded deck row lifts from its own fill"
         );
+    }
+
+    #[test]
+    fn each_level_of_a_deck_moves_one_step_in() {
+        assert_eq!(group_indent(true, 0), 0.0);
+        assert_eq!(group_indent(true, 1), SUB_INDENT);
+        assert_eq!(group_indent(true, 2), SUB_INDENT + SUB_STEP);
+        assert_eq!(group_indent(true, 9), SUB_INDENT + 8.0 * SUB_STEP);
+    }
+
+    #[test]
+    fn every_level_gets_a_rule_right_of_the_one_above() {
+        assert_eq!(rule_x(true, 0), ROW_PAD_LEFT + BUTTON_SIZE * 0.5);
+        let levels =
+            (0..6).map(|level| rule_x(true, level)).collect::<Vec<_>>();
+        assert!(
+            levels.windows(2).all(|pair| pair[1] > pair[0]),
+            "the rules march right: {levels:?}"
+        );
+        assert_eq!(
+            rule_count(0),
+            2,
+            "a card in a top level deck keeps the deck's rule and its own"
+        );
+        assert_eq!(
+            rule_count(3),
+            4,
+            "a card three levels down shows the chain"
+        );
+    }
+
+    #[test]
+    fn a_card_moves_in_with_its_deck() {
+        assert_eq!(card_indent(true, 0), CARD_INDENT);
+        assert_eq!(card_indent(true, 1), CARD_INDENT);
+        assert_eq!(card_indent(true, 3), CARD_INDENT + 2.0 * SUB_STEP);
+        assert_eq!(card_indent(false, 0), MOBILE_CARD_INDENT);
+        assert_eq!(card_indent(false, 4), MOBILE_CARD_INDENT + 3.0 * SUB_STEP);
     }
 }
