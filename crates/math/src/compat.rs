@@ -135,8 +135,6 @@ const RULES: &[(&str, Rule)] = &[
     // Fractions and binomials.
     ("nicefrac", Rule::Text("\\frac")),
     ("sfrac", Rule::Text("\\frac")),
-    ("brack", Rule::Text("\\binom")),
-    ("brace", Rule::Text("\\binom")),
     // Class and box wrappers around content the renderer draws itself.
     ("mathop", Rule::Unwrap),
     ("mathbin", Rule::Unwrap),
@@ -291,14 +289,15 @@ fn environment_name(name: &str) -> &str {
 /// `\begin{...}` or `\end{...}` with the environment the renderer knows.
 fn environment(latex: &str, cursor: usize, open: &str) -> (String, usize) {
     let start = skip_spaces(latex, cursor);
+    let unreadable = (format!("\\{open}"), cursor);
     let Some(source) = latex.get(start..) else {
-        return (String::new(), cursor);
+        return unreadable;
     };
     let Some(rest) = source.strip_prefix('{') else {
-        return (String::new(), cursor);
+        return unreadable;
     };
     let Some(end) = rest.find('}') else {
-        return (String::new(), cursor);
+        return unreadable;
     };
     let name = rest.get(..end).unwrap_or_default();
     let text = format!("\\{open}{{{}}}", environment_name(name));
@@ -382,34 +381,35 @@ fn split_measure(measure: &str) -> Option<(f64, &str)> {
 
 /// `\pmod{...}` and `\pod{...}` as a parenthesized argument.
 fn modulo(latex: &str, cursor: usize, named: bool) -> (String, usize) {
-    let (argument, next) = argument(latex, cursor);
+    let Some((argument, next)) = argument(latex, cursor) else {
+        let name = if named { "\\pmod" } else { "\\pod" };
+        return (name.to_owned(), cursor);
+    };
     let operator = if named { "\\operatorname{mod}\\ " } else { "" };
     (format!("\\ ({operator}{})", for_renderer(&argument)), next)
 }
 
 /// The braced group or the single token at `cursor`, as TeX reads one argument.
-fn argument(latex: &str, cursor: usize) -> (String, usize) {
+fn argument(latex: &str, cursor: usize) -> Option<(String, usize)> {
     let start = skip_spaces(latex, cursor);
-    let Some(rest) = latex.get(start..) else {
-        return (String::new(), cursor);
-    };
+    let rest = latex.get(start..)?;
     if rest.starts_with('{') {
         let end = skip_group(latex, start);
         let close = end.saturating_sub(1);
         if latex.get(close..end) != Some("}") {
-            return (String::new(), cursor);
+            return None;
         }
         let inner = latex.get(start.saturating_add(1)..close);
-        return (inner.unwrap_or_default().to_owned(), end);
+        return Some((inner.unwrap_or_default().to_owned(), end));
     }
     let length = token_length(rest);
     if length == 0 {
-        return (String::new(), start);
+        return None;
     }
-    (
+    Some((
         rest.get(..length).unwrap_or_default().to_owned(),
         start.saturating_add(length),
-    )
+    ))
 }
 
 /// Byte length of the control word or single character at the start of `rest`.
@@ -590,7 +590,6 @@ mod tests {
         (r"a\widecheck{b}", r"a\check{b}"),
         (r"a\overparen{b}", r"a\overbrace{b}"),
         (r"a\nicefrac{b}{c}", r"a\frac{b}{c}"),
-        (r"a\brack{b}{c}", r"a\binom{b}{c}"),
         (r"a\mathop{b}", "a{b}"),
         (r"a\mathbin{b}", "a{b}"),
         (r"\operatorname*{argmax}", r"\operatorname{argmax}"),
@@ -612,6 +611,9 @@ mod tests {
         (r"a\xleftrightarrow{}c", r"a\leftrightarrow c"),
         (r"a\xmapsto{}c", r"a\mapsto c"),
         (r"\begin{rcases}a\end{rcases}", r"\begin{cases}a\end{cases}"),
+        (r"\begin{aligned", r"\begin{aligned"),
+        (r"3\pmod", r"3\pmod"),
+        (r"3\pod", r"3\pod"),
         (
             r"\begin{smallmatrix}a\end{smallmatrix}",
             r"\begin{matrix}a\end{matrix}",
@@ -741,8 +743,6 @@ mod tests {
         r"a\underparen{b}",
         r"a\nicefrac{b}{c}",
         r"a\sfrac{b}{c}",
-        r"a\brack{b}{c}",
-        r"a\brace{b}{c}",
         r"a\mathop{b}",
         r"a\mathbin{+}b",
         r"a\mathrel{=}b",
