@@ -451,6 +451,27 @@ def schema18_collection(path):
     return path
 
 
+class LegacyFieldTest(unittest.TestCase):
+    def test_a_legacy_field_reads_anki_camel_case_keys(self):
+        legacy = harness.norm_field({
+            "ord": 0,
+            "name": "Front",
+            "config": {},
+            "plainText": True,
+            "excludeFromSearch": True,
+            "preventDeletion": True,
+        })
+        self.assertTrue(legacy["plain_text"])
+        self.assertTrue(legacy["exclude_from_search"])
+        self.assertTrue(legacy["prevent_deletion"])
+
+    def test_a_legacy_field_defaults_to_false(self):
+        legacy = harness.norm_field({"ord": 0, "name": "Front", "config": {}})
+        self.assertFalse(legacy["plain_text"])
+        self.assertFalse(legacy["exclude_from_search"])
+        self.assertFalse(legacy["prevent_deletion"])
+
+
 class CollectionShapeTest(unittest.TestCase):
     def test_deck_lookup_reads_the_collection_json(self):
         with tempfile.TemporaryDirectory() as root:

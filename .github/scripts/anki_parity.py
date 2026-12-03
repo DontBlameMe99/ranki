@@ -606,6 +606,13 @@ def sub_config(blob):
     return values
 
 
+def legacy_field_value(entry, key):
+    """Reads a legacy field key, which Anki writes in camelCase."""
+    camel = key.split("_")[0] + "".join(
+        part.title() for part in key.split("_")[1:])
+    return entry.get(key, entry.get(camel, False))
+
+
 def norm_field(entry):
     config = entry.get("config", {})
     if isinstance(config, bytes):
@@ -618,11 +625,11 @@ def norm_field(entry):
         "font": ptext(sget(config, 3, entry.get("font", "Arial")), "Arial"),
         "size": int(sget(config, 4, entry.get("size", 20)) or 20),
         "description": ptext(sget(config, 5, entry.get("description", ""))),
-        "plain_text": bool(sget(config, 6, entry.get("plain_text", False))),
+        "plain_text": bool(sget(config, 6, legacy_field_value(entry, "plain_text"))),
         "collapsed": bool(sget(config, 7, entry.get("collapsed", False))),
-        "exclude_from_search": bool(sget(config, 8, entry.get("exclude_from_search", False))),
+        "exclude_from_search": bool(sget(config, 8, legacy_field_value(entry, "exclude_from_search"))),
         "tag": sget(config, 10, entry.get("tag")),
-        "prevent_deletion": bool(sget(config, 11, entry.get("prevent_deletion", False))),
+        "prevent_deletion": bool(sget(config, 11, legacy_field_value(entry, "prevent_deletion"))),
     }
 
 
