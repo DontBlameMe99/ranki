@@ -429,6 +429,18 @@ class FloorTest(unittest.TestCase):
         self.assertEqual(lowered["metrics"]["storage/review/write"]["budget_ms"], 50.0)
         validate_aggregate(improved)
 
+    def test_rebaseline_replaces_a_ceiling_the_ratchet_would_keep(self):
+        first = report([("storage/review/write", 100.0, 10.0)])
+        floor = floor_for(first)
+        slower = report([("storage/review/write", 100.0, 16.0)])
+        kept = record_floor(floor, slower, SHA, "2026-01-02T00:00:00Z")
+        self.assertEqual(kept["metrics"]["storage/review/write"]["median_ms"], 10.0)
+        rebased = record_floor(
+            floor, slower, SHA, "2026-01-02T00:00:00Z", rebaseline=True
+        )
+        self.assertEqual(rebased["metrics"]["storage/review/write"]["median_ms"], 16.0)
+        self.assertEqual(rebased["metrics"]["storage/review/write"]["budget_ms"], 100.0)
+
 class StitchTest(unittest.TestCase):
     def test_each_workload_uses_the_shard_that_measured_its_ceiling(self):
         first = "1111111111111111111111111111111111111111"
