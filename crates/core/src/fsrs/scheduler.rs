@@ -46,6 +46,7 @@ use super::load_balance::balanced_interval;
 use super::memory::CardData;
 use super::memory::MemoryWrite;
 use super::memory::next_states;
+use super::memory::write_decay;
 use super::memory::write_memory;
 use super::params::D_MIN;
 use super::params::FsrsParams;
@@ -167,6 +168,7 @@ impl FsrsScheduler {
     /// Again, Hard and Good come back after the delay the deck sets, and a
     /// zero delay or Easy sends the card home exactly as it arrived.
     fn preview_decision(
+        &self,
         card: &Card,
         rating: Rating,
         timing: &Timing,
@@ -182,6 +184,7 @@ impl FsrsScheduler {
         let mut answered = card.clone();
         answered.modified = timing.now;
         answered.usn = -1;
+        answered.data = write_decay(&card.data, self.params.decay());
         if finished {
             answered.deck_id = card.original_deck_id;
             answered.original_deck_id = 0;
@@ -197,15 +200,11 @@ impl FsrsScheduler {
             answered.queue = CardQueue::Preview;
             answered.due = timing.now.saturating_add(i64::from(delay));
         }
-        // The delay the card carried, recovered from the due stamp and the
-        // answer that set it.
-        let last_interval = if card.queue == CardQueue::Preview {
-            i32::try_from(card.due.saturating_sub(card.modified))
-                .unwrap_or_default()
-                .wrapping_neg()
-        } else {
-            0
-        };
+        // Anki reads the logged interval from the card's current state, and a
+        // preview deck reports the deck's Again delay as that state.
+        let last_interval = i32::try_from(deck.preview_again_secs)
+            .unwrap_or_default()
+            .saturating_neg();
         let interval = if finished {
             0
         } else {
@@ -647,13 +646,13 @@ impl FsrsScheduler {
             return None;
         }
         if let Some(deck) = self.is_preview() {
-            return Some(Self::preview_decision(card, rating, timing, deck));
+            return Some(self.preview_decision(card, rating, timing, deck));
         }
         let ctx =
             self.context(card, rating, timing, last_review_secs, answer_ms);
         let mut decision = finish(&ctx, self.plan(&ctx));
         if self.preview.is_some() {
-            settle_filtered_card(card, timing, &mut decision);
+            settle_filtered_card(&mut decision);
         }
         Some(decision)
     }
@@ -750,14 +749,9 @@ impl FsrsScheduler {
 
 /// Keeps a card in its filtered deck until it graduates, then sends it home.
 ///
-/// Anki mirrors the card's due into odue while it stays, so a review that is
-/// ahead of schedule keeps its place in line, and clears both od fields when
-/// the answer leaves the card in a review state.
-fn settle_filtered_card(
-    card: &Card,
-    timing: &Timing,
-    decision: &mut ReviewDecision,
-) {
+/// Anki mirrors the card's due into odue while it stays, and clears both od
+/// fields when the answer leaves the card in a review state.
+fn settle_filtered_card(decision: &mut ReviewDecision) {
     if decision.card.original_deck_id == 0 {
         return;
     }
@@ -765,10 +759,6 @@ fn settle_filtered_card(
         decision.card.deck_id = decision.card.original_deck_id;
         decision.card.original_deck_id = 0;
         decision.card.original_due = 0;
-        // Reviewing ahead of schedule is a cram answer, not a real review.
-        if card.original_due > i64::from(timing.days_elapsed) {
-            decision.revlog.kind = RevLogKind::Filtered;
-        }
     } else {
         decision.card.original_due = decision.card.due;
     }

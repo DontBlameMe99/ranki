@@ -232,3 +232,13 @@ pub(super) fn write_memory(
     let _ = object.insert(String::from("lrt"), Value::from(write.now_secs));
     serde_json::to_string(&object).unwrap_or_default()
 }
+
+/// Card data after a preview answer: the memory state stays untouched, and
+/// Anki still records the decay it would schedule with.
+pub(super) fn write_decay(data: &str, decay: f32) -> String {
+    let mut object: Map<String, Value> =
+        serde_json::from_str(data).ok().unwrap_or_default();
+    let rounded_decay = rounded(positive_factor(decay, DEFAULT_DECAY), 1_000.0);
+    let _ = object.insert(String::from("decay"), json_number(rounded_decay, 3));
+    serde_json::to_string(&object).unwrap_or_default()
+}

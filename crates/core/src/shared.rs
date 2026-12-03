@@ -185,20 +185,15 @@ pub fn review_kind(ctx: &ReviewContext<'_>) -> RevLogKind {
     match ctx.card.card_type {
         CardType::New | CardType::Learning => RevLogKind::Learn,
         CardType::Relearning => RevLogKind::Relearn,
-        CardType::Review => {
-            let stored_last = stored_last_review_secs(ctx.card);
-            let last = stored_last
-                .or(ctx.last_review_secs)
-                .unwrap_or(ctx.card.modified);
-            let elapsed = ctx.timing.elapsed_days_since(last);
-            if elapsed
-                < u32::try_from(ctx.card.interval.max(0)).unwrap_or(u32::MAX)
-            {
-                RevLogKind::Filtered
-            } else {
-                RevLogKind::Review
-            }
+        // Anki measures lateness against the due the card carries, and a
+        // gathered card carries its home due in `original_due`. Answering it
+        // ahead of that due is a cram answer, not a review.
+        CardType::Review
+            if ctx.card.original_due > i64::from(ctx.timing.days_elapsed) =>
+        {
+            RevLogKind::Filtered
         }
+        CardType::Review => RevLogKind::Review,
     }
 }
 
