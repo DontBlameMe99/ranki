@@ -84,6 +84,120 @@ fn browse_card_menus_open_from_the_row_and_actions_button() -> Result<(), String
 }
 
 #[test]
+fn browse_card_menu_opens_while_the_right_button_is_still_down()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id =
+        f.rt.state
+            .browse
+            .selected
+            .primary()
+            .ok_or("no selected card")?;
+    let (x, y) =
+        f.rt.find(&format!("browse-question-{id}"))
+            .ok_or("no card question")?;
+
+    f.rt.secondary_down(x, y);
+    f.rt.frame(STEP);
+    let menu = by_key(&f.rt, "browse-edit");
+    assert!(
+        menu.opacity > 0.9,
+        "the press shows the menu whole, not fading in at {}",
+        menu.opacity
+    );
+
+    f.rt.secondary_up(x, y);
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.find("browse-edit").is_some(),
+        "the release leaves the menu open"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_press_on_the_page_header_opens_no_card_menu() -> Result<(), String> {
+    let mut f = seed(40, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    scroll_browse_to(&mut f.rt, 20);
+    assert!(
+        row_count(&f.rt, "browse-row-") > 0,
+        "the table still shows rows"
+    );
+
+    let search = by_key(&f.rt, "browse-search");
+    let table = by_key(&f.rt, "browse-table");
+    assert!(
+        search.rect[1] < table.rect[1],
+        "the search field is above the table"
+    );
+    let x = search.rect[0] + 12.0;
+    let y = search.rect[1] + 12.0;
+    let covers = f.rt.elements().iter().any(|element| {
+        let [left, top, width, height] = element.rect;
+        !element.exiting
+            && element
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("browse-row-"))
+            && x >= left
+            && x <= left + width
+            && y >= top
+            && y <= top + height
+    });
+    assert!(
+        covers,
+        "a scrolled-out row's box covers the header, where the press goes"
+    );
+    f.rt.secondary_down(x, y);
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.find("browse-edit").is_none(),
+        "a press above the table opens no card menu"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_toast_over_the_page_does_not_swallow_the_right_click() -> Result<(), String>
+{
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id =
+        f.rt.state
+            .browse
+            .selected
+            .primary()
+            .ok_or("no selected card")?;
+    f.rt.update(|state, _tx| state.toast(ToastKind::Success, "Saved"));
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.elements()
+            .iter()
+            .any(|element| element.key.as_deref() == Some("toast-stack")),
+        "the toast is up over the page"
+    );
+
+    let (x, y) =
+        f.rt.find(&format!("browse-question-{id}"))
+            .ok_or("no card question")?;
+    f.rt.secondary_down(x, y);
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.find("browse-edit").is_some(),
+        "the press still opens the menu under the toast"
+    );
+    Ok(())
+}
+
+#[test]
 fn double_clicking_a_card_row_opens_it_for_editing() -> Result<(), String> {
     let mut f = seed(2, no_save())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));

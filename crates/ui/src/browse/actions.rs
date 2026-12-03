@@ -192,10 +192,6 @@ pub(super) fn press_point(state: &AppState, tx: &Tx) -> PointerPress {
 }
 
 pub(super) fn open_card_menu(state: &mut AppState, id: Id, at: PointerPress) {
-    if state.browse.menu.as_ref().is_some_and(|menu| menu.id == id) {
-        state.browse.menu = None;
-        return;
-    }
     if !state.browse.selected.contains(id) {
         state.browse.selected.select(id);
     }

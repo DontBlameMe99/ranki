@@ -20,7 +20,7 @@ use super::{
     },
 };
 use crate::{
-    app::{State as AppState, UiAction, dispatch},
+    app::{RowHit, State as AppState, UiAction, dispatch},
     components::{self, ButtonTone},
     theme::{self, Style},
 };
@@ -363,6 +363,7 @@ pub(super) fn card_row(
         .on_double_press_tx(move |state: &mut AppState, tx: &mut Tx| {
             edit_card(state, id, note_id, tx);
         })
+        .data(RowHit(id))
         .child(question_element(id, row_data, colors));
     if wide {
         line = line.child(el().w(columns.0));

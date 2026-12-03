@@ -11,6 +11,10 @@ use crate::{
     theme,
 };
 
+/// How long an overlay takes to fade out, in seconds: the same 0.25 s rune-kit's
+/// own popover fades a closing menu on.
+const OUT_FADE: f32 = 0.25;
+
 /// Sets up the state that needs the app's waker and its process.
 pub fn setup(state: &mut State, waker: rune::Waker) {
     state.sound = sound::Player::open();
@@ -69,7 +73,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let keyboard = cx.keyboard_inset();
     let layer: Vec<El> = overlays(state, cx)
         .into_iter()
-        .map(|overlay| at_once(within_band(overlay, keyboard), animations))
+        .map(|overlay| in_band(overlay, keyboard, animations))
         .collect();
     // The status bar is not the app's to draw on: the shell gives up that strip
     // to the system and keeps the screens and their height math below it.
@@ -106,11 +110,22 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
 /// Holds one overlay in the band the soft keyboard leaves, so a dialog centers
 /// above the keyboard instead of under it, and a bottom-pinned toast rides on
 /// top of the band.
-fn within_band(overlay: El, keyboard: f32) -> El {
-    col()
+///
+/// The overlay lands fully drawn on the frame it opens and fades out when it
+/// goes: a menu the pointer just opened is there to read, not to grow in.
+fn in_band(held: El, keyboard: f32, animations: bool) -> El {
+    let band = col()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(keyboard))
         .motion(rune::Spring::NONE)
-        .child(overlay)
+        .child(held);
+    at_once(band, animations).transition(if animations {
+        rune::Transition::opacity().springs(rune::SpringPair::new(
+            rune::Spring::NONE,
+            rune::Spring::new(OUT_FADE, 0.0),
+        ))
+    } else {
+        rune::Transition::none()
+    })
 }
 
 /// Lands every change inside `el` at once when animations are off: layout,
