@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use ranki_model::{CardTemplate, Id, NoteKind, NoteModel, StockModelKind};
-use rune::TextEdit;
+use rune::{PointerPress, TextEdit};
 
 use crate::selection::Selection;
 
@@ -212,6 +212,14 @@ fn free_ordinal(used: &mut BTreeSet<u16>) -> u16 {
     ordinal
 }
 
+/// A right-click on a stored type: the type its menu acts on, and the point
+/// the menu opens at.
+#[derive(Clone, Copy)]
+pub struct Menu {
+    pub id: Id,
+    pub at: PointerPress,
+}
+
 /// Everything the note types screen draws.
 #[derive(Default)]
 pub struct State {
@@ -219,6 +227,8 @@ pub struct State {
     /// and a Ctrl or Shift click grows the rest into a bulk action's set.
     pub selection: Selection<Id>,
     pub draft: Option<Draft>,
+    /// The menu a right-click on a list row opened.
+    pub menu: Option<Menu>,
     /// Why the last save was refused, shown inside the screen.
     pub error: Option<String>,
     pub create: Option<Create>,

@@ -12,24 +12,23 @@ use std::borrow::Cow;
 use ranki_model::NoteModel;
 use rune::tok::{Family, TextStyle};
 use rune::{
-    Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextCase, TextEdit, Tx, col,
-    el, row, text,
+    Cx, El, GrowthSpec, Key, KeyEvent, Mods, PointerButton, PointerEvent,
+    ScrollSpec, TextCase, TextEdit, Tx, col, el, row, text,
 };
 use rune_kit as kit;
 
 use crate::{
-    app::State as AppState,
+    app::{RowHit, State as AppState, on_row},
     components::{self, ButtonTone, Shades},
-    icons,
+    icons, menu,
     theme::{self, Bordered, Palette, Style},
 };
 
 use super::actions::{
     add_card, add_field, ask_remove, browse_cards, clear_selection, click,
-    close_create, open_create, remove_card, remove_field, revert, save,
-    submit_create,
+    close_create, open_create, remove_card, remove_field, save, submit_create,
 };
-use super::state::{Draft, Shape, State};
+use super::state::{Draft, Menu, Shape, State};
 use crate::theme::Pad;
 use crate::theme::Space;
 
@@ -89,8 +88,56 @@ impl State {
         )
     }
 
-    /// The new-note-type dialog, mounted above the shell.
+    /// The new-note-type dialog and the list's right-click menu, mounted above
+    /// the shell.
     pub fn overlays(
+        &self,
+        state: &AppState,
+        layer: &mut Vec<El>,
+        kit: &kit::Kit,
+    ) {
+        self.menu_overlay(state, layer, kit);
+        self.create_dialog(state, layer, kit);
+    }
+
+    /// The menu a right click on a list row opened, anchored at the press.
+    fn menu_overlay(
+        &self,
+        state: &AppState,
+        layer: &mut Vec<El>,
+        kit: &kit::Kit,
+    ) {
+        let Some(menu) = self.menu else {
+            return;
+        };
+        let id = menu.id;
+        let mut builder = kit::Menu::new(format!("note-types-menu-{id}"))
+            .label("Note type actions")
+            .open(true)
+            .at(menu.at.x, menu.at.y)
+            .on_close(|state: &mut AppState| state.note_types.menu = None)
+            .item(menu::item("Browse cards", &icons::GRID).on_select_tx(
+                move |state: &mut AppState, tx: &mut Tx| {
+                    state.note_types.menu = None;
+                    browse_cards(state, tx);
+                },
+            ));
+        // A collection keeps one note type to add cards with.
+        if state.models.len() > 1 {
+            builder = builder.separator().item(
+                menu::item("Remove", &icons::TRASH)
+                    .danger(true)
+                    .on_select_tx(move |state: &mut AppState, _tx: &mut Tx| {
+                        state.note_types.menu = None;
+                        ask_remove(state, vec![id]);
+                    }),
+            );
+        }
+        let _ = builder.build(kit, layer);
+    }
+
+    /// The new-note-type dialog, mounted above the shell.
+    fn create_dialog(
         &self,
         state: &AppState,
         layer: &mut Vec<El>,
@@ -239,6 +286,25 @@ impl State {
             .rounded(theme::Rounding::Panel)
             .fill(colors.base)
             .rim(colors.surface0);
+        // A right click opens the menu of the row under it, picked from the
+        // rows the list drew so a press past the visible ones opens nothing.
+        panel = panel.on_any_press(
+            move |_state: &mut AppState,
+                  button: PointerButton,
+                  press: PointerEvent,
+                  tx: &mut Tx| {
+                on_row(
+                    tx,
+                    "note-types-list",
+                    button,
+                    press,
+                    |state, id, at| {
+                        click(state, id, Mods::default());
+                        state.note_types.menu = Some(Menu { id, at });
+                    },
+                );
+            },
+        );
         // A row is built again on every commit, so a list longer than the
         // window draws only the rows in it, however many types there are.
         let eager = f32::from(u16::try_from(count).unwrap_or(u16::MAX))
@@ -459,21 +525,11 @@ impl State {
         .key("note-type-save")
         .help("Save this note type")
         .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state));
-        let revert = components::button_icon(
-            style,
-            ButtonTone::Neutral,
-            &icons::UNDO,
-            "Revert",
-        )
-        .key("note-type-revert")
-        .help("Reload the stored version, dropping these edits")
-        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| revert(state));
         let controls = row()
             .flex_wrap()
             .items_center()
             .gap_by(Space::RELATED)
-            .child(save)
-            .child(revert);
+            .child(save);
         let fields = if phone {
             col()
                 .w_full()
@@ -714,6 +770,7 @@ fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
                 .min_w(0.0),
             ),
     )
+    .data(RowHit(id))
 }
 
 /// The name the collection stores for the type the draft edits.
