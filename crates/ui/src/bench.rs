@@ -82,8 +82,8 @@ impl BenchApp {
 
     /// Runs the work of one frame.
     ///
-    /// The scene is the deck tree, and it stages no card for the study key the
-    /// reveal workload sends, so one frame measures the tree alone.
+    /// The key is not routed: on this scene it opens a study session, and the
+    /// frame times the deck tree.
     pub fn frame(&mut self, _key: Option<BenchKey>) {
         self.runtime.frame(1.0 / 60.0);
     }

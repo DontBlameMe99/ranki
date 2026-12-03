@@ -138,6 +138,7 @@ pub fn end(state: &mut AppState, tx: &mut Tx) {
     state.review.session_dirty = false;
     state.review.phase = Phase::Question;
     state.review.last_tick = None;
+    state.review.ended_at = Some(state.clock);
     state.goto(View::Decks, tx);
 }
 
