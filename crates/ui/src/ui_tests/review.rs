@@ -3,14 +3,16 @@
 
 use super::{
     EPS, Fixture, Rt, STEP, assert_close, by_key, click_key, color_near,
-    counting_seed, counting_seed_with, no_save, press, runtime_at, seed,
-    start_review, stats_descendants, stats_element, text, text_in, typing_seed,
+    counting_seed, counting_seed_with, descendants, no_save, press,
+    question_seed, runtime_at, seed, start_review, stats_descendants,
+    stats_element, text, text_in, typing_seed,
 };
 use crate::{
     app::{
         Confirmation, State as AppState, ToastKind, UiAction, View, dispatch,
         display_answer_key,
     },
+    card_view,
     review::{self, Phase},
     theme,
 };
@@ -701,6 +703,70 @@ fn assert_footer_fits(rt: &Rt) {
         width - theme::PAGE_X,
         &format!("right edge in a {width}pt window"),
     );
+}
+
+/// The stage panel, whose key carries the card and the animation sequence.
+fn stage_panel(rt: &Rt) -> Option<ElementInfo> {
+    let digits = |value: &str| {
+        !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+    };
+    rt.elements().into_iter().find(|element| {
+        element
+            .key
+            .as_deref()
+            .and_then(|key| key.strip_prefix("review-stage-"))
+            .is_some_and(|rest| {
+                rest.split_once('-')
+                    .is_some_and(|(card, seq)| digits(card) && digits(seq))
+            })
+    })
+}
+
+#[test]
+fn a_long_question_shrinks_onto_the_stage() -> Result<(), String> {
+    let prose = "the subjunctive mood survives in Spanish subordinate \
+                 clauses after expressions of doubt, emotion, and unreal \
+                 conditions because those contexts mark the clause as \
+                 asserted by someone other than the speaker, which is why \
+                 it disappeared from the same positions elsewhere. ";
+    // The short one has room to spare, so measuring sizes it above the floor.
+    // The long one leans on the floor, and still stays on the stage.
+    let short = prose.to_owned();
+    let long = prose.repeat(3);
+    for viewport in [(1280.0, 800.0), (390.0, 844.0)] {
+        for question in [&short, &long] {
+            let mut f =
+                question_seed(question, "Because those contexts mark it.")?;
+            let state = f.rt.state;
+            f.rt = runtime_at(state, viewport);
+            start_review(&mut f);
+            let panel = stage_panel(&f.rt).ok_or("the stage did not mount")?;
+            let body = by_key(&f.rt, "review-question-body");
+            let bottom = body.rect[1] + body.rect[3];
+            let inner = panel.rect[1] + panel.rect[3] - theme::STAGE_PADDING;
+            assert!(
+                bottom <= inner + EPS,
+                "{} chars run {}pt past the stage in a {viewport:?} window",
+                question.chars().count(),
+                bottom - inner
+            );
+        }
+        let mut f = question_seed(&short, "Because those contexts mark it.")?;
+        let state = f.rt.state;
+        f.rt = runtime_at(state, viewport);
+        start_review(&mut f);
+        let drawn = descendants(&f.rt, "review-question-body")
+            .iter()
+            .filter_map(|element| element.text_style.as_ref())
+            .map(|style| style.size)
+            .fold(0.0_f32, f32::max);
+        assert!(
+            drawn > card_view::MIN_STAGE_TEXT_SIZE,
+            "a question with room to spare draws at {drawn}pt in a \
+             {viewport:?} window"
+        );
+    }
+    Ok(())
 }
 
 #[test]
