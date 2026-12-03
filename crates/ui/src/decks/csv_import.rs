@@ -380,11 +380,6 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
         .px(SPACE_SECTION)
         .pb(SPACE_SECTION)
         .child(
-            components::button(style, ButtonTone::Neutral, "Cancel")
-                .key("csv-import-cancel")
-                .on_press_tx(|state: &mut AppState, _tx: &mut Tx| close(state)),
-        )
-        .child(
             components::button(style, ButtonTone::Primary, "Import")
                 .key("csv-import-submit")
                 .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {

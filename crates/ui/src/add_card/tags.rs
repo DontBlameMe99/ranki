@@ -191,7 +191,7 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
                 - width,
         )
         .max(0.0);
-    Some(
+    Some(components::close_on_outside_press(
         components::popup(
             colors,
             "add-tag-popup",
@@ -201,9 +201,10 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
         )
         .padding(theme::SPACE_INLINE)
         .radius(12.0)
-        .on_background_press_tx(|s: &mut AppState, _tx: &mut Tx| {
-            s.add.tag_suggestions_dismissed = true;
-        })
         .child(list),
-    )
+        state.add.tag_anchor,
+        |s: &mut AppState| {
+            s.add.tag_suggestions_dismissed = true;
+        },
+    ))
 }

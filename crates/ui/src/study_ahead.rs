@@ -387,7 +387,6 @@ pub fn overlays(state: &AppState, _cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
         .width(width)
         .fit()
         .open(true)
-        .click_outside(false)
         .on_close(close)
         .child(body)
         .build(&kit, layer);
@@ -642,16 +641,6 @@ fn footer(state: &AppState, style: Style) -> El {
         .w_full()
         .justify_end()
         .gap(theme::SPACE_RELATED)
-        .child(
-            components::dialog_button(
-                style,
-                ButtonTone::Neutral,
-                "study-ahead-cancel",
-                "Cancel",
-                None,
-            )
-            .on_press_tx(|state: &mut AppState, _tx: &mut Tx| close(state)),
-        )
         .child(
             components::dialog_button(
                 style,

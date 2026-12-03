@@ -485,11 +485,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
         .border(1.0, colors.surface0)
         .on_key_preview(view::key_preview)
         .modal(true, close)
-        .child(
-            rune::text(title)
-                .font(theme::text_style(20.0, 700.0))
-                .color(colors.text),
-        )
+        .child(components::modal_header(colors, title, close))
         .child(ScrollBar::scroll_bar(
             rune::col()
                 .key("exam-scroll")
@@ -517,7 +513,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     if mobile {
         panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
     }
-    panel = panel.child(view::footer(style, width < 420.0, state.exam.stored));
+    panel = panel.child(view::footer(style, state.exam.stored));
 
     let backdrop = components::modal_scrim("exam-backdrop", colors);
     Some(components::modal_layer("exam-layer", backdrop, panel))

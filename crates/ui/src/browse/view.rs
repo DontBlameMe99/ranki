@@ -489,20 +489,9 @@ fn deck_prompt(
         .build(kit, layer);
 }
 
-/// The prompt's footer: Cancel, and Move once a deck is chosen.
+/// The prompt's footer: Move, once a deck is chosen.
 fn deck_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
     let style = Style::new(state.colors(), state.theme());
-    let hints = !theme::is_mobile_width(state.width);
-    let cancel = components::dialog_button(
-        style,
-        ButtonTone::Neutral,
-        "browse-deck-cancel",
-        "Cancel",
-        hints.then_some("Esc"),
-    )
-    .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
-        state.browse.prompt = None;
-    });
     let button = components::dialog_button(
         style,
         ButtonTone::Primary,
@@ -523,14 +512,12 @@ fn deck_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
         .w_full()
         .gap(theme::SPACE_GROUP)
         .justify_end()
-        .child(cancel)
         .child(confirm)
 }
 
 /// The tag prompt the add and remove tag actions open.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "the prompt builds its field, chips, and actions in one place"
 )]
 fn tag_prompt(
@@ -569,16 +556,6 @@ fn tag_prompt(
                 })
                 .build(kit),
         );
-    let cancel = components::dialog_button(
-        style,
-        ButtonTone::Neutral,
-        "browse-tags-cancel",
-        "Cancel",
-        (!theme::is_mobile_width(state.width)).then_some("Esc"),
-    )
-    .on_press_tx(|s: &mut AppState, _tx: &mut Tx| {
-        close_tags(s);
-    });
     let save = components::dialog_button(
         style,
         ButtonTone::Primary,
@@ -608,7 +585,6 @@ fn tag_prompt(
                 .w_full()
                 .gap(theme::SPACE_GROUP)
                 .justify_end()
-                .child(cancel)
                 .child(save),
         );
     Dialog::new("browse-tag-prompt", title)

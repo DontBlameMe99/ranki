@@ -114,15 +114,7 @@ fn fsrs_fields(
         .child(chart::estimate(ui, colors, width))
 }
 
-pub(super) fn footer(style: Style, narrow: bool) -> El {
-    let cancel = components::dialog_button(
-        style,
-        ButtonTone::Neutral,
-        "deck-options-cancel",
-        "Cancel",
-        None,
-    )
-    .on_press_tx(|app: &mut AppState, _tx: &mut Tx| close(app));
+pub(super) fn footer(style: Style) -> El {
     let save = components::dialog_button(
         style,
         ButtonTone::Primary,
@@ -131,21 +123,12 @@ pub(super) fn footer(style: Style, narrow: bool) -> El {
         None,
     )
     .on_press_tx(|app: &mut AppState, _tx: &mut Tx| save(app));
-    if narrow {
-        col()
-            .w_full()
-            .gap(theme::SPACE_RELATED)
-            .child(row().justify_end().child(cancel))
-            .child(row().justify_end().child(save))
-    } else {
-        row()
-            .w_full()
-            .flex_wrap()
-            .justify_end()
-            .gap(theme::SPACE_RELATED)
-            .child(cancel)
-            .child(save)
-    }
+    row()
+        .w_full()
+        .flex_wrap()
+        .justify_end()
+        .gap(theme::SPACE_RELATED)
+        .child(save)
 }
 
 #[expect(

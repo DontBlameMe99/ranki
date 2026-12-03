@@ -152,11 +152,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
         .border(1.0, colors.surface0)
         .on_key_preview(view::key_preview)
         .modal(true, close)
-        .child(
-            text(title)
-                .font(TextStyle::new(20.0, 700.0))
-                .color(colors.text),
-        )
+        .child(components::modal_header(colors, title, close))
         .child(ScrollBar::scroll_bar(
             col()
                 .key("deck-options-scroll")
@@ -179,7 +175,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     if mobile {
         panel = panel.mb(theme::MOBILE_NAV_HEIGHT);
     }
-    panel = panel.child(view::footer(style, width < 420.0));
+    panel = panel.child(view::footer(style));
 
     let backdrop = components::modal_scrim("deck-options-backdrop", colors);
     Some(components::modal_layer(
@@ -336,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn dialog_fits_above_the_mobile_nav_with_a_two_row_footer() {
+    fn dialog_fits_above_the_mobile_nav_and_saves_from_one_row() {
         let (_dir, mut state, deck) = seeded();
         open(&mut state, deck);
         state.width = 320.0;
@@ -354,10 +350,11 @@ mod tests {
         };
         let modal = by_key("deck-options-modal");
         let nav = by_key("mobile-nav");
-        let cancel = by_key("deck-options-cancel");
+        let close = by_key("modal-close");
         let save = by_key("deck-options-save");
+        assert_eq!(close.help.as_deref(), Some("Close"));
         assert!(modal.rect[1] + modal.rect[3] <= nav.rect[1]);
-        assert!(cancel.rect[1] + cancel.rect[3] <= save.rect[1]);
+        assert!(close.rect[1] + close.rect[3] <= save.rect[1]);
         assert!(save.rect[0] + save.rect[2] <= modal.rect[0] + modal.rect[2]);
     }
 

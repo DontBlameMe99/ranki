@@ -242,23 +242,12 @@ fn stat_row(colors: Palette, label: &'static str, value: String) -> El {
         )
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "the footer answers its width and whether a plan is stored"
-)]
-pub(super) fn footer(style: Style, narrow: bool, stored: bool) -> El {
-    let cancel = dialog_button(
-        style,
-        ButtonTone::Neutral,
-        "exam-cancel",
-        "Cancel",
-        None,
-    )
-    .on_press_tx(|state: &mut AppState, _tx: &mut Tx| close(state));
-    let save =
-        dialog_button(style, ButtonTone::Primary, "exam-save", "Save", None)
-            .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state));
-    let mut actions = row().items_center().gap(SPACE_RELATED);
+pub(super) fn footer(style: Style, stored: bool) -> El {
+    let mut actions = row()
+        .w_full()
+        .items_center()
+        .justify_end()
+        .gap(SPACE_RELATED);
     if stored {
         actions = actions.child(
             dialog_button(
@@ -271,12 +260,10 @@ pub(super) fn footer(style: Style, narrow: bool, stored: bool) -> El {
             .on_press_tx(|state: &mut AppState, _tx: &mut Tx| remove(state)),
         );
     }
-    actions = actions.child(cancel).child(save);
-    if narrow {
-        col().w_full().gap(SPACE_RELATED).child(actions)
-    } else {
-        row().w_full().justify_end().child(actions)
-    }
+    actions.child(
+        dialog_button(style, ButtonTone::Primary, "exam-save", "Save", None)
+            .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state)),
+    )
 }
 
 #[expect(

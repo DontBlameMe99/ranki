@@ -1,10 +1,13 @@
 //! Page surfaces: search shell, divider, anchored popup, and page title.
 
-use rune::{Color, El, Icon, col, el, row, text};
+use rune::{Color, El, Icon, PointerButton, PointerEvent, col, el, row, text};
 
-use crate::theme::{
-    BUTTON_HEIGHT, Palette, SPACE_GROUP, SPACE_RELATED, TEXT_HEADING,
-    TEXT_SECTION, alpha,
+use crate::{
+    icons,
+    theme::{
+        BUTTON_HEIGHT, Palette, SPACE_GROUP, SPACE_RELATED, TEXT_HEADING,
+        TEXT_SECTION, alpha, text_style,
+    },
 };
 /// The search bar shell: 44 pt, rounded, flat `surface0` fill. Add the
 /// leading icon, the `text_input` and an optional trailing keycap.
@@ -87,7 +90,8 @@ pub fn page_title(label: impl Into<String>, ink: Color) -> El {
     text(label).font(TEXT_HEADING).color(ink)
 }
 
-/// The dim scrim behind a modal. Callers add their own dismiss handler.
+/// The dim scrim behind a modal. Dismissal is the panel's: `El::modal` closes
+/// it on Escape and on a press outside, so the scrim carries no handler.
 #[must_use]
 pub fn modal_scrim(key: impl Into<String>, colors: Palette) -> El {
     el().key(key)
@@ -95,6 +99,88 @@ pub fn modal_scrim(key: impl Into<String>, colors: Palette) -> El {
         .w_full()
         .h_full()
         .fill(alpha(colors.crust, 0.7))
+}
+
+/// A modal's title row: the title, and the X that closes it. Every popup is
+/// dismissed from this button, from Escape, and from a press on the background.
+#[must_use]
+pub fn modal_header<S: 'static>(
+    colors: Palette,
+    title: impl Into<String>,
+    close: impl Fn(&mut S) + 'static,
+) -> El {
+    row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(SPACE_GROUP)
+        .child(
+            text(title)
+                .grow(1.0)
+                .min_w(0.0)
+                .font(text_style(20.0, 700.0))
+                .color(colors.text),
+        )
+        .child(
+            super::icon_button(
+                "modal-close",
+                &icons::X,
+                24.0,
+                16.0,
+                colors.subtext,
+                colors.surface0,
+            )
+            .label("Close")
+            .help("Close")
+            .on_press(close),
+        )
+}
+
+/// A transparent, window-sized press target that closes an anchored popup
+/// when the press lands beside it. Mount it under the popup.
+///
+/// It swallows the press, so the popup's own trigger cannot reopen what the
+/// press just closed. A popup that wants the press to reach what it hit, as a
+/// text field's suggestions do, uses [`close_on_outside_press`].
+#[must_use]
+pub fn popup_backdrop<S: 'static>(
+    key: impl Into<String>,
+    close: impl Fn(&mut S) + 'static,
+) -> El {
+    el().key(key)
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .on_background_press(close)
+}
+
+/// Closes an anchored popup when a press lands beside it and its anchor
+/// `anchor` (window points), and lets that press reach what it hit, as a text
+/// field's suggestions do. Pressing the field itself leaves the popup up.
+#[must_use]
+pub fn close_on_outside_press<S: 'static>(
+    popup: El,
+    anchor: [f32; 4],
+    close: impl Fn(&mut S) + 'static,
+) -> El {
+    popup.on_any_press(
+        move |state: &mut S,
+              _button: PointerButton,
+              press: PointerEvent,
+              _tx| {
+            let inside = press.x >= 0.0
+                && press.y >= 0.0
+                && press.x <= press.w
+                && press.y <= press.h;
+            let on_anchor = press.window_x >= anchor[0]
+                && press.window_y >= anchor[1]
+                && press.window_x <= anchor[0] + anchor[2]
+                && press.window_y <= anchor[1] + anchor[3];
+            if !inside && !on_anchor {
+                close(state);
+            }
+        },
+    )
 }
 
 /// A centered modal layer with the scrim behind its panel.
