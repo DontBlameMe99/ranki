@@ -332,3 +332,110 @@ fn thumb_x(rt: &super::Rt) -> Result<f32, String> {
         .map(|element| element.rect[0])
         .ok_or_else(|| String::from("no switch thumb"))
 }
+
+#[test]
+fn only_a_number_fields_step_buttons_show_the_hand() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
+    f.rt.frame(STEP);
+
+    let cursor_at = |rt: &mut super::Rt, point: (f32, f32)| {
+        rt.pointer_move(point.0, point.1);
+        rt.frame(0.0);
+        rt.cursor()
+    };
+    // Top to bottom, scrolling one way.
+    for field in ["study-threshold", "study-rollover", "backup-keep"] {
+        scroll_down_to(&mut f.rt, field)?;
+        // The frame, the value, and the unit read as text, not as a button.
+        let rect = by_key(&f.rt, field).rect;
+        let frame = (rect[0] + 1.0, rect[1] + rect[3] * 0.5);
+        assert_eq!(
+            cursor_at(&mut f.rt, frame),
+            rune::Cursor::Text,
+            "{field} frame"
+        );
+        let parts = [
+            ("input", rune::Cursor::Text),
+            ("suffix", rune::Cursor::Text),
+            ("increment", rune::Cursor::Pointer),
+            ("decrement", rune::Cursor::Pointer),
+        ];
+        for (part, want) in parts {
+            let rect = inside(&f.rt, field, part)?.rect;
+            let point = (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+            assert_eq!(cursor_at(&mut f.rt, point), want, "{field} {part}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_step_button_under_the_hand_steps_the_setting() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
+    f.rt.frame(STEP);
+    scroll_down_to(&mut f.rt, "study-rollover")?;
+
+    let before = f.rt.state.settings.rollover;
+    let plus = inside(&f.rt, "study-rollover", "increment")?.rect;
+    let point = (plus[0] + plus[2] * 0.5, plus[1] + plus[3] * 0.5);
+    f.rt.pointer_down(point.0, point.1);
+    f.rt.pointer_up(point.0, point.1);
+    f.rt.frame(STEP);
+    assert_eq!(
+        f.rt.state.settings.rollover,
+        before + 1,
+        "the plus steps the hour"
+    );
+    Ok(())
+}
+
+/// Scrolls the settings page down until the field keyed `field` sits in the window.
+fn scroll_down_to(rt: &mut super::Rt, field: &str) -> Result<(), String> {
+    for _ in 0..40 {
+        let rect = by_key(rt, field).rect;
+        if rect[1] >= 100.0 && rect[1] + rect[3] <= 760.0 {
+            return Ok(());
+        }
+        rt.wheel(640.0, 400.0, -120.0);
+        rt.frame(0.05);
+    }
+    Err(format!("{field} never came into view"))
+}
+
+/// The element keyed `key` inside the field keyed `field`.
+fn inside(
+    rt: &super::Rt,
+    field: &str,
+    key: &str,
+) -> Result<rune::ElementInfo, String> {
+    let prefix = format!("{}/", by_key(rt, field).path);
+    rt.elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.key.as_deref() == Some(key)
+                && element.path.starts_with(&prefix)
+        })
+        .ok_or_else(|| format!("no {key} inside {field}"))
+}
+
+#[test]
+fn a_popup_backdrop_keeps_the_arrow() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-deck-picker")?;
+    f.rt.frame(STEP);
+    let scrim = by_key(&f.rt, "add-popup-backdrop").rect;
+    let point = (scrim[0] + 12.0, scrim[1] + scrim[3] - 8.0);
+    f.rt.pointer_move(point.0, point.1);
+    f.rt.frame(0.0);
+    assert_eq!(
+        f.rt.cursor(),
+        rune::Cursor::Default,
+        "the backdrop dismisses the popup without looking clickable"
+    );
+    Ok(())
+}

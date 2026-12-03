@@ -163,7 +163,6 @@ pub(super) fn study_card(
             s.settings.threshold.set_value(Some(f64::from(stored)));
         })
         .build(&kit)
-        .cursor(Cursor::Pointer)
         .key("study-threshold");
 
     let configured_action = state.settings.leech_action;
@@ -208,7 +207,6 @@ pub(super) fn study_card(
             s.settings.rollover_hour.set_value(Some(f64::from(stored)));
         })
         .build(&kit)
-        .cursor(Cursor::Pointer)
         .key("study-rollover");
 
     card(

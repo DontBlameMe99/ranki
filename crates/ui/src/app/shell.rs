@@ -29,6 +29,9 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     state.system_reduced_motion.set(cx.system_reduced_motion());
     let animations = state.animations();
     cx.reduced_motion(!animations);
+    // A press target shows the hand. A field's frame, value and unit keep their
+    // own cursors, and the step buttons inside the field get the hand.
+    cx.press_cursor(rune::Cursor::Pointer);
     let colors = state.colors();
     cx.help_look(components::tooltip_look(colors, state.theme()));
     let screen = match state.view {

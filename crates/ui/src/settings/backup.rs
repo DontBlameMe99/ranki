@@ -54,7 +54,6 @@ pub(super) fn backup_card(
             s.settings.backup_keep.set_value(Some(f64::from(stored)));
         })
         .build(&kit)
-        .cursor(Cursor::Pointer)
         .key("backup-keep");
 
     card(

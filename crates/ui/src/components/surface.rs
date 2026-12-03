@@ -1,6 +1,8 @@
 //! Page surfaces: search shell, divider, anchored popup, and page title.
 
-use rune::{Color, El, Icon, PointerButton, PointerEvent, col, el, row, text};
+use rune::{
+    Color, Cursor, El, Icon, PointerButton, PointerEvent, col, el, row, text,
+};
 
 use crate::{
     icons,
@@ -151,6 +153,8 @@ pub fn popup_backdrop<S: 'static>(
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
+        // It takes the press but is no control, so it keeps the arrow.
+        .cursor(Cursor::Default)
         .on_background_press(close)
 }
 

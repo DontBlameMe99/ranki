@@ -1022,6 +1022,29 @@ fn tag_suggestions_open_as_wide_as_the_tag_field() -> Result<(), String> {
         popup.rect[2],
         field.rect[2]
     );
+
+    // The panel answers a press to dismiss, but only its rows are controls: the
+    // padding keeps the arrow and a suggestion keeps the hand.
+    let padding = (popup.rect[0] + 2.0, popup.rect[1] + 2.0);
+    f.rt.pointer_move(padding.0, padding.1);
+    f.rt.frame(0.0);
+    assert_eq!(f.rt.cursor(), rune::Cursor::Default, "popup padding");
+    let inside = format!("{}/", popup.path);
+    let row =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element.role == "button"
+                    && element.path.starts_with(&inside)
+            })
+            .ok_or("no suggestion row")?;
+    f.rt.pointer_move(
+        row.rect[0] + row.rect[2] * 0.5,
+        row.rect[1] + row.rect[3] * 0.5,
+    );
+    f.rt.frame(0.0);
+    assert_eq!(f.rt.cursor(), rune::Cursor::Pointer, "suggestion row");
     Ok(())
 }
 
