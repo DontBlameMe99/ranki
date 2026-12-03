@@ -121,7 +121,7 @@ pub(super) fn tool_button(
             |(icon, size)| components::icon(icon, size, colors.text),
         ),
     };
-    components::interaction(
+    components::pressable(
         components::Shades {
             border: colors.surface0,
             fill: Color::TRANSPARENT,

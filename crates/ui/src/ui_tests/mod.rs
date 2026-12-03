@@ -455,6 +455,13 @@ fn click_center(rt: &mut Rt, rect: [f32; 4]) {
     rt.frame(0.05);
 }
 
+/// Puts the pointer on the middle of `rect`, so `Runtime::cursor` reports the
+/// shape the element under it asks for.
+fn hand_over(rt: &mut Rt, rect: [f32; 4]) {
+    rt.pointer_move(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+    rt.frame(0.05);
+}
+
 fn click_label(rt: &mut Rt, label: &str) -> Result<(), String> {
     let rect = rt
         .elements()
