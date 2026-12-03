@@ -80,6 +80,24 @@ pub fn kit(colors: Palette, theme: Theme) -> kit::Kit {
     kit
 }
 
+/// How far a page or panel scroll bar keeps its thumb from the viewport's end
+/// edge, and from its top and bottom.
+pub const SCROLL_BAR_GAP: f32 = 8.0;
+
+/// The bar a page or a panel scrolls behind: up whenever its content overflows,
+/// rather than an overlay that fades out after the last scroll. Its thumb reads
+/// 3:1 against the fill it scrolls over in either appearance, and keeps off the
+/// viewport's edges.
+#[must_use]
+pub fn page_scroll_bar(kit: &kit::Kit, colors: Palette) -> kit::ScrollBarStyle {
+    kit::ScrollBarStyle::from_kit(kit)
+        .always_visible()
+        .track_inset(SCROLL_BAR_GAP)
+        .track_offset(0.0, SCROLL_BAR_GAP)
+        .thumb(alpha(colors.mauve, 0.75))
+        .thumb_hover(colors.mauve)
+}
+
 /// Seconds the pointer rests before the first tooltip appears.
 pub const TOOLTIP_DELAY: f64 = 0.25;
 /// Seconds after a tooltip closes during which moving to another shows it at once.

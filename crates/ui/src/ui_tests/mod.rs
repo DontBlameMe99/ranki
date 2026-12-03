@@ -24,6 +24,7 @@ use crate::{
     Options, SettingsSaver,
     app::{Launch, State, on_key, poll, view},
     review::start,
+    theme,
 };
 use ranki_model::{
     BrowseCard, Card, CardWithNote, Deck, DeckStats, DeckSteps, DeckTotals, Id,
@@ -617,6 +618,59 @@ fn style(element: &ElementInfo) -> &rune::ResolvedTextStyle {
         .text_style
         .as_ref()
         .unwrap_or_else(|| panic!("no text style on {:?}", element.text))
+}
+
+/// The scroll bar the viewport keyed `viewport` scrolls behind: the strip and
+/// its thumb.
+fn scroll_bar(
+    rt: &Rt,
+    viewport: &str,
+) -> Result<(ElementInfo, ElementInfo), String> {
+    let bar = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.key.as_deref() == Some("scroll-bar")
+                && element.path.contains(viewport)
+        })
+        .ok_or_else(|| format!("no scroll bar over {viewport}"))?;
+    let prefix = format!("{}/", bar.path);
+    let thumb = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.key.as_deref() == Some("thumb")
+                && element.path.starts_with(&prefix)
+        })
+        .ok_or_else(|| format!("no thumb in the bar over {viewport}"))?;
+    Ok((bar, thumb))
+}
+
+/// Asserts the bar over `viewport` shows at rest, rather than fading out after
+/// the last scroll, and that its thumb clears the 3:1 contrast the pages keep
+/// for their own controls against the fill it scrolls over. Returns the thumb,
+/// for its geometry.
+fn assert_bar_shows(
+    rt: &Rt,
+    viewport: &str,
+    what: &str,
+) -> Result<ElementInfo, String> {
+    let (bar, thumb) = scroll_bar(rt, viewport)?;
+    let page = by_key(rt, viewport).fill;
+    assert!(
+        bar.opacity > 0.99,
+        "{what}: the bar fades out at rest ({})",
+        bar.opacity
+    );
+    let painted = theme::blend(page, thumb.fill, thumb.fill.a);
+    let ratio = theme::contrast(painted, page);
+    assert!(
+        ratio >= 3.0,
+        "{what}: the thumb reads {ratio:.2}:1 against the page"
+    );
+    Ok(thumb)
 }
 
 fn start_review(f: &mut Fixture) {

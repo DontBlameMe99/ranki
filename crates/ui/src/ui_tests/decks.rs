@@ -2,13 +2,15 @@
 //! virtualized table.
 
 use super::{
-    EPS, Fixture, Rt, STEP, assert_menu_rows, assert_near, by_key, click_key,
-    click_label, contains, counting_seed, near, no_save, press, row_count,
-    runtime, runtime_at, seed, start_review, style, text, text_in,
+    EPS, Fixture, Rt, STEP, assert_bar_shows, assert_menu_rows, assert_near,
+    by_key, click_key, click_label, contains, counting_seed, near, no_save,
+    press, row_count, runtime, runtime_at, scroll_bar, seed, start_review,
+    style, text, text_in,
 };
 use crate::{
     Options, ThemeChoice,
     app::{Launch, State, UiAction, View, dispatch, start_startup_load},
+    components::SCROLL_BAR_GAP,
     decks, review, theme,
 };
 use ranki_model::{CardQueue, CardType, NewNote, StockModelKind, Store};
@@ -1557,5 +1559,71 @@ fn the_deck_menu_rows_carry_an_icon() -> Result<(), String> {
     click_key(&mut f.rt, &format!("decks-menu-{}-trigger", f.deck))?;
     f.rt.frame(STEP);
     assert_menu_rows(&f.rt, &format!("decks-menu-{}", f.deck));
+    Ok(())
+}
+
+/// The page bar used to be a kit overlay: it faded to nothing a moment after
+/// the last scroll, in a thumb the page fill swallowed, and its strip ran from
+/// the window's top edge to its bottom, behind the window's corner. It now
+/// shows whenever the page overflows, reads against the page in either
+/// appearance, and keeps clear of both ends and the window's end edge.
+#[test]
+fn the_decks_page_scroll_bar_stays_up_and_off_the_window_edge()
+-> Result<(), String> {
+    for appearance in [ThemeChoice::Dark, ThemeChoice::Light] {
+        page_scroll_bar_covers(appearance)?;
+    }
+    Ok(())
+}
+
+fn page_scroll_bar_covers(appearance: ThemeChoice) -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, _| state.options.theme = appearance);
+    for index in 0..40 {
+        let _ =
+            f.rt.state
+                .store
+                .create_deck(&format!("Aaa {index:02}"))
+                .map_err(|error| error.to_string())?;
+    }
+    f.rt.update(|state, _| {
+        state.reload_collection();
+        decks::refresh(state);
+    });
+    f.rt.frame(STEP);
+
+    let page = by_key(&f.rt, "decks-scroll").fill;
+    assert_eq!(
+        page.luminance() > 0.5,
+        appearance == ThemeChoice::Light,
+        "the scene paints the {appearance:?} page"
+    );
+    let what = format!("the decks page bar, {appearance:?}");
+    let thumb = assert_bar_shows(&f.rt, "decks-scroll", &what)?;
+    let (width, height) = (f.rt.state.width, f.rt.state.height);
+    let gap = SCROLL_BAR_GAP;
+    assert!(
+        thumb.rect[1] >= gap - EPS,
+        "the thumb starts {} points down the window's top edge",
+        thumb.rect[1]
+    );
+    assert!(
+        thumb.rect[0] + thumb.rect[2] <= width - gap + EPS,
+        "the thumb reaches {} points to the window's end edge",
+        width - thumb.rect[0] - thumb.rect[2]
+    );
+
+    // Rows mount and measure as the table scrolls, so the end moves under the
+    // scroll until it settles.
+    for _ in 0..4 {
+        f.rt.update(|_, tx| tx.scroll_to_bottom_instant("decks-scroll"));
+        f.rt.frame(STEP);
+    }
+    let (_, thumb) = scroll_bar(&f.rt, "decks-scroll")?;
+    assert!(
+        thumb.rect[1] + thumb.rect[3] <= height - gap + EPS,
+        "the thumb reaches {} points past the window's bottom edge",
+        thumb.rect[1] + thumb.rect[3] - height
+    );
     Ok(())
 }

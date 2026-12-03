@@ -34,7 +34,7 @@ impl State {
         let content = state.width
             - theme::visible_nav_width(state.width, nav_width)
             - 2.0 * px;
-        let scroll = kit::ScrollBar::scroll_bar(
+        let scroll = kit::ScrollBar::scroll_bar_styled(
             col()
                 .key("decks-scroll")
                 .w_full()
@@ -61,7 +61,7 @@ impl State {
                         .child(self.summary(state, style, compact, width))
                         .child(self.table(state, style, compact, content)),
                 ),
-            &kit,
+            components::page_scroll_bar(&kit, colors),
         );
         scroll
     }
