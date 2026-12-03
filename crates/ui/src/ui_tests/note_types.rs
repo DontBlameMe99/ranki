@@ -500,7 +500,12 @@ fn the_more_tab_reaches_note_types_on_a_phone() -> Result<(), String> {
     let (_dir, mut rt) = phone_seeded()?;
     click_key(&mut rt, "bottom-nav-More")?;
     rt.frame(STEP);
-    for key in ["more-settings", "more-note-types", "more-tags"] {
+    for key in [
+        "more-shortcuts",
+        "more-settings",
+        "more-note-types",
+        "more-tags",
+    ] {
         by_key(&rt, key);
     }
     click_key(&mut rt, "more-note-types")?;
@@ -516,6 +521,18 @@ fn the_more_tab_reaches_note_types_on_a_phone() -> Result<(), String> {
         "More reads as the current destination"
     );
     assert_eq!(tab_ink(&rt, "Decks"), colors.subtext);
+    Ok(())
+}
+
+#[test]
+fn the_more_sheet_opens_the_help_sheet() -> Result<(), String> {
+    let (_dir, mut rt) = phone_seeded()?;
+    click_key(&mut rt, "bottom-nav-More")?;
+    rt.frame(STEP);
+    click_key(&mut rt, "more-shortcuts")?;
+    rt.frame(STEP);
+    assert!(rt.state.help_open, "Shortcuts opens the keyboard sheet");
+    assert!(!rt.state.nav.more_open, "a pick closes the sheet");
     Ok(())
 }
 
