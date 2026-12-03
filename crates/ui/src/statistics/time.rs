@@ -62,13 +62,19 @@ fn tiles(colors: Palette, slice: &Slice) -> El {
         .seconds_per_card()
         .map_or_else(|| String::from("\u{2013}"), |secs| format!("{secs}s"));
     let mut grid = el().w_full().auto_fit_columns(TILE_MIN_WIDTH).gap(12.0);
-    for (key, name, value) in [
+    for (key, name, value, help) in [
         (
             "stats-time-total",
             "Time studied",
             duration_label(slice.millis),
+            "Time spent answering cards in the window.",
         ),
-        ("stats-time-per-card", "Seconds per card", per_card),
+        (
+            "stats-time-per-card",
+            "Seconds per card",
+            per_card,
+            "How long one answer took on average.",
+        ),
     ] {
         grid = grid.child(
             col()
@@ -77,6 +83,7 @@ fn tiles(colors: Palette, slice: &Slice) -> El {
                 .py(16.0)
                 .rounded(Rounding::Control)
                 .fill(colors.mantle)
+                .help(help)
                 .child(label(name, 13.0, colors.subtext))
                 .child(
                     text(value)

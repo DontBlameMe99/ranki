@@ -282,27 +282,36 @@ fn deck_row(
     line = line.child(name_cell(style, deck_row, columns, chip.as_deref()));
     if !columns.compact {
         line = line
-            .child(count_cell(
-                deck_row.stats.new_cards,
-                colors.blue,
-                columns.new,
-                false,
-                colors,
-            ))
-            .child(count_cell(
-                deck_row.stats.learning_cards,
-                colors.red,
-                columns.learning,
-                false,
-                colors,
-            ))
-            .child(count_cell(
-                deck_row.stats.review_cards,
-                colors.green,
-                columns.review,
-                true,
-                colors,
-            ));
+            .child(
+                count_cell(
+                    deck_row.stats.new_cards,
+                    colors.blue,
+                    columns.new,
+                    false,
+                    colors,
+                )
+                .help("New cards here and in its subdecks, not answered yet."),
+            )
+            .child(
+                count_cell(
+                    deck_row.stats.learning_cards,
+                    colors.red,
+                    columns.learning,
+                    false,
+                    colors,
+                )
+                .help("Learning cards here and in its subdecks, back within minutes."),
+            )
+            .child(
+                count_cell(
+                    deck_row.stats.review_cards,
+                    colors.green,
+                    columns.review,
+                    true,
+                    colors,
+                )
+                .help("Review cards here and in its subdecks, back in days or months."),
+            );
     }
     line.child(row_actions(state.decks_ui.menu, style, deck_row, columns))
 }

@@ -1107,6 +1107,19 @@ fn assert_bar(rt: &Rt, share: f32, what: &str) {
     );
 }
 
+#[test]
+fn the_study_top_bar_explains_its_progress() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    start_review(&mut f);
+    let bar = by_key(&f.rt, "review-progress");
+    assert_eq!(
+        bar.help.as_deref(),
+        Some("How much of this session's queue you have answered."),
+        "the progress bar says what it tracks"
+    );
+    Ok(())
+}
+
 /// A collection of two-step cards plus one card on a deck with a single step.
 fn seed_one_step_card(count: usize) -> Result<(Fixture, Id), String> {
     let mut f = seed(count, no_save())?;

@@ -592,14 +592,27 @@ fn build_statistics_impl(
     summary
 }
 
+/// Longest interval a card keeps while it is young, in days. Past it, the
+/// card is mature.
+pub(super) const YOUNG_DAYS: i32 = 20;
+
 /// The state a card was in when it was answered, from its interval before.
 const fn state_of(log: &RevLog) -> usize {
     if log.last_interval <= 0 {
         0
-    } else if log.last_interval <= 20 {
+    } else if log.last_interval <= YOUNG_DAYS {
         1
     } else {
         2
+    }
+}
+
+/// What each card state means, for the tooltips that name one.
+pub(super) const fn state_help(state: usize) -> &'static str {
+    match state {
+        0 => "Answers on cards you had not seen yet.",
+        1 => "Answers on cards with intervals of 20 days or less.",
+        _ => "Answers on cards with intervals over 20 days.",
     }
 }
 
@@ -698,9 +711,9 @@ mod tests {
 
     use super::{
         DAYS, DayReviews, HEATMAP_DAYS, HISTORY_DAYS, MONTH_DAYS, QUARTER_DAYS,
-        Range, Statistics, Tally, Trend, build_statistics,
+        Range, Statistics, Tally, Trend, YOUNG_DAYS, build_statistics,
         build_statistics_impl, calendar_week, due_bars, empty_days,
-        forecast_step, heatmap_start, trend, weekday_index,
+        forecast_step, heatmap_start, state_help, trend, weekday_index,
     };
 
     const START: i64 = 1_700_000_000;
@@ -858,6 +871,13 @@ mod tests {
         assert_eq!(states[2].answers(), 1, "mature from 21 days");
         assert_eq!(states[1].retention.percent(), Some(0));
         assert_eq!(states[0].retention.total, 0, "no retention to count");
+    }
+
+    #[test]
+    fn the_state_help_names_the_interval_it_splits_on() {
+        let young = format!("{YOUNG_DAYS} days");
+        assert!(state_help(1).contains(&young), "{}", state_help(1));
+        assert!(state_help(2).contains(&young), "{}", state_help(2));
     }
 
     #[test]

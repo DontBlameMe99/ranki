@@ -111,6 +111,7 @@ fn progress_header(state: &AppState, progress_width: f32) -> El {
                 .rounded(Rounding::Pill)
                 .fill(colors.surface0)
                 .clipped(Rounding::Pill)
+                .help("How much of this session's queue you have answered.")
                 .child(
                     el().key("review-progress-fill")
                         .w(progress_width * progress_fraction(state))
