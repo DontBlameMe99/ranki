@@ -87,6 +87,19 @@ fn the_help_sheet_swallows_navigation_keys() -> Result<(), String> {
 }
 
 #[test]
+fn the_rail_shortcuts_row_opens_the_help_sheet() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Settings, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "nav-Shortcuts")?;
+    assert!(
+        f.rt.state.help_open,
+        "the rail opens the sheet off the study screen"
+    );
+    Ok(())
+}
+
+#[test]
 fn clicking_the_nav_divider_toggles_the_rail_width() -> Result<(), String> {
     let f = seed(0, no_save())?;
     let mut rt = f.rt;

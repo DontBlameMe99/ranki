@@ -129,6 +129,13 @@ pub fn more_sheet(state: &AppState, layer: &mut Vec<El>) {
         .rim(colors.surface0)
         .child(more_item(
             style,
+            "more-shortcuts",
+            &icons::KEYBOARD,
+            "Shortcuts",
+            UiAction::ToggleHelp,
+        ))
+        .child(more_item(
+            style,
             "more-settings",
             &icons::SETTINGS,
             "Settings",

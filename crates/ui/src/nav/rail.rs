@@ -237,19 +237,10 @@ impl State {
             rail = rail.child(rail_item(state, item, self, spring));
         }
 
-        rail = rail.child(el().grow(1.0).min_h(0.0)).child(rail_item(
-            state,
-            RailItem {
-                label: "Settings",
-                glyph: &icons::SETTINGS,
-                key: ",",
-                view: View::Settings,
-                action: UiAction::OpenSettings,
-            },
-            self,
-            spring,
-        ));
-
+        rail = rail
+            .child(el().grow(1.0).min_h(0.0))
+            .child(rail_item(state, SHORTCUTS, self, spring))
+            .child(rail_item(state, SETTINGS, self, spring));
         if auto_compact {
             rail
         } else {
@@ -339,44 +330,62 @@ struct RailItem {
     label: &'static str,
     glyph: &'static Icon,
     key: &'static str,
-    view: View,
+    /// The screen the row reads as the current one, for rows that open a
+    /// screen rather than a dialog.
+    view: Option<View>,
     action: UiAction,
 }
+
+const SHORTCUTS: RailItem = RailItem {
+    label: "Shortcuts",
+    glyph: &icons::KEYBOARD,
+    key: "?",
+    view: None,
+    action: UiAction::ToggleHelp,
+};
+
+const SETTINGS: RailItem = RailItem {
+    label: "Settings",
+    glyph: &icons::SETTINGS,
+    key: ",",
+    view: Some(View::Settings),
+    action: UiAction::OpenSettings,
+};
 
 const NAV_ITEMS: [RailItem; 5] = [
     RailItem {
         label: "Decks",
         glyph: &icons::GRID,
         key: "D",
-        view: View::Decks,
+        view: Some(View::Decks),
         action: UiAction::OpenDecks,
     },
     RailItem {
         label: "Browse",
         glyph: &icons::BOOK,
         key: "B",
-        view: View::Browse,
+        view: Some(View::Browse),
         action: UiAction::OpenBrowse,
     },
     RailItem {
         label: "Statistics",
         glyph: &icons::CHART,
         key: "T",
-        view: View::Statistics,
+        view: Some(View::Statistics),
         action: UiAction::OpenStatistics,
     },
     RailItem {
         label: "Note types",
         glyph: &icons::DECK_LAYERS,
         key: "N",
-        view: View::NoteTypes,
+        view: Some(View::NoteTypes),
         action: UiAction::OpenNoteTypes,
     },
     RailItem {
         label: "Tags",
         glyph: &icons::TAG_THIN,
         key: "G",
-        view: View::Tags,
+        view: Some(View::Tags),
         action: UiAction::OpenTags,
     },
 ];
@@ -487,7 +496,7 @@ fn rail_item(
 ) -> El {
     let colors = state.colors();
     let compact = nav.compact(state);
-    let selected = state.view == item.view;
+    let selected = item.view == Some(state.view);
     let shades = nav_shades(colors, selected);
     let mut entry = pressable(
         shades,
