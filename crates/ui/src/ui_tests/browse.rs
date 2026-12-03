@@ -2333,6 +2333,36 @@ fn browse_card_menu_moves_the_selection_and_refreshes_deck_counts()
     Ok(())
 }
 
+/// The prompt's list names a subdeck the way the preview's DECK text does.
+#[test]
+fn browse_move_prompt_names_a_subdeck_like_the_card_preview()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.state
+        .store
+        .create_deck("Parent::Child")
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| state.reload_collection());
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let card = f.cards[0];
+    click_key(&mut f.rt, &format!("browse-row-{card}"))?;
+    click_key(&mut f.rt, &format!("browse-menu-{card}"))?;
+    click_key(&mut f.rt, "browse-move")?;
+    click_key(&mut f.rt, "browse-deck-select-trigger")?;
+
+    let child =
+        f.rt.state
+            .decks
+            .iter()
+            .position(|deck| deck.name == "Parent::Child")
+            .ok_or("the subdeck is missing from the picker")?;
+    let option = by_key(&f.rt, &format!("option{child}"));
+    text_in(&f.rt, "Parent › Child", &option);
+    Ok(())
+}
+
 /// Pressing Move before a deck is chosen moves nothing.
 #[test]
 fn browse_move_prompt_waits_for_a_chosen_deck() -> Result<(), String> {

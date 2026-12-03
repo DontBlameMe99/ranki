@@ -88,7 +88,10 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
                 .key(format!("add-deck-{index}"))
                 .role("button")
                 .label(components::deck_label(&deck.name))
-                .help(format!("Adds the card to {}.", deck.name))
+                .help(format!(
+                    "Adds the card to {}.",
+                    components::deck_label(&deck.name)
+                ))
                 .h(theme::COMPACT_BUTTON_HEIGHT)
                 .px(theme::SPACE_RELATED)
                 .gap(theme::SPACE_GROUP)
