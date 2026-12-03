@@ -4,13 +4,16 @@
         The window is up before Rune has a frame to show. A `SurfaceView` punches its surface
         through this background once it exists, so `RuneActivity` also covers the surface with a
         dialog window of the same color until the first frame lands.
+        `Base.Theme.Ranki` rather than `Theme.Ranki.Base`: a style name implies its parent up to the
+        last dot, so the latter would claim `Theme.Ranki` as a parent while `Theme.Ranki` names it,
+        which release lint rejects as a resource cycle.
     -->
-    <style name="Theme.Ranki.Base" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+    <style name="Base.Theme.Ranki" parent="@android:style/Theme.DeviceDefault.NoActionBar">
         <item name="android:windowBackground">@drawable/launch_background</item>
         <item name="android:colorBackground">@color/ranki_launch_background</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
-    <style name="Theme.Ranki" parent="@style/Theme.Ranki.Base" />
+    <style name="Theme.Ranki" parent="@style/Base.Theme.Ranki" />
 </resources>
