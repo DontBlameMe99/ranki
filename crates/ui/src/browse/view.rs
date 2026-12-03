@@ -15,6 +15,7 @@ use crate::{
     browse::icons::SEARCH,
     components::{self, ButtonTone},
     icons::{BURY, DECK_BOOK, PAUSE, PENCIL, PLAY, TAG_THIN, TRASH, UNBURY},
+    menu,
     theme::{self, Bordered, Style},
 };
 
@@ -648,12 +649,11 @@ fn save_tags(state: &mut AppState, remove: bool) {
 }
 
 fn edit_item(id: Id, note_id: Id) -> kit::MenuItem {
-    kit::MenuItem::new("Edit")
-        .key("browse-edit")
-        .icon(&PENCIL)
-        .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+    menu::item("Edit", &PENCIL).key("browse-edit").on_select_tx(
+        move |state: &mut AppState, tx: &mut Tx| {
             edit_card(state, id, note_id, tx);
-        })
+        },
+    )
 }
 
 fn suspend_item(ids: Vec<Id>, suspend: bool) -> kit::MenuItem {
@@ -662,7 +662,7 @@ fn suspend_item(ids: Vec<Id>, suspend: bool) -> kit::MenuItem {
     } else {
         ("Unsuspend", "browse-unsuspend", &PLAY)
     };
-    kit::MenuItem::new(label).key(key).icon(icon).on_select_tx(
+    menu::item(label, icon).key(key).on_select_tx(
         move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.menu = None;
             suspend_cards(state, &ids, suspend);
@@ -676,7 +676,7 @@ fn bury_item(ids: Vec<Id>, bury: bool) -> kit::MenuItem {
     } else {
         ("Unbury", "browse-unbury", &UNBURY)
     };
-    kit::MenuItem::new(label).key(key).icon(icon).on_select_tx(
+    menu::item(label, icon).key(key).on_select_tx(
         move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.menu = None;
             bury_cards(state, &ids, bury);
@@ -686,14 +686,12 @@ fn bury_item(ids: Vec<Id>, bury: bool) -> kit::MenuItem {
 
 fn tags_item(ids: Vec<Id>, remove: bool) -> kit::MenuItem {
     let (label, key) = if remove {
-        ("Remove tags...", "browse-remove-tags")
+        ("Remove tags", "browse-remove-tags")
     } else {
-        ("Add tags...", "browse-add-tags")
+        ("Add tags", "browse-add-tags")
     };
-    kit::MenuItem::new(label)
-        .key(key)
-        .icon(&TAG_THIN)
-        .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+    menu::item(label, &TAG_THIN).key(key).on_select_tx(
+        move |state: &mut AppState, tx: &mut Tx| {
             state.browse.menu = None;
             state.browse.tag_input.clear();
             state.browse.tag_chips.clear();
@@ -702,13 +700,13 @@ fn tags_item(ids: Vec<Id>, remove: bool) -> kit::MenuItem {
                 remove,
             });
             tx.focus("browse-tags-input", true);
-        })
+        },
+    )
 }
 
 fn deck_item(ids: Vec<Id>) -> kit::MenuItem {
-    kit::MenuItem::new("Move to deck...")
+    menu::item("Move to deck", &DECK_BOOK)
         .key("browse-move")
-        .icon(&DECK_BOOK)
         .on_select_tx(move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.menu = None;
             state.browse.prompt = Some(Prompt::Deck {
@@ -725,9 +723,8 @@ fn remove_item(ids: Vec<Id>, front: String) -> kit::MenuItem {
     } else {
         String::from("Remove")
     };
-    kit::MenuItem::new(label)
+    menu::item(label, &TRASH)
         .key("browse-remove")
-        .icon(&TRASH)
         .danger(true)
         .on_select_tx(move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.menu = None;

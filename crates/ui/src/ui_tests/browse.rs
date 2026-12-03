@@ -2,10 +2,10 @@
 //! asynchronous row cache.
 
 use super::{
-    EPS, Fixture, Rt, STEP, assert_close, assert_near, by_key, click_key,
-    click_key_with, contains, counting_seed, descendants, double_click_key,
-    expand_browse_decks, no_save, press, row_count, runtime_at, seed,
-    start_review, text, text_in,
+    EPS, Fixture, Rt, STEP, assert_close, assert_menu_rows, assert_near,
+    by_key, click_key, click_key_with, contains, counting_seed, descendants,
+    double_click_key, expand_browse_decks, no_save, press, row_count,
+    runtime_at, seed, start_review, text, text_in,
 };
 use crate::{
     app::{self, Confirmation, ToastKind, UiAction, View, dispatch},
@@ -3217,5 +3217,27 @@ fn the_card_preview_keeps_its_inset_at_the_end_of_the_scroll()
         (theme::PANEL_PADDING..ceiling).contains(&inset),
         "the last line keeps {inset} points above the panel's edge"
     );
+    Ok(())
+}
+
+#[test]
+fn the_card_menu_rows_carry_an_icon() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id =
+        f.rt.state
+            .browse
+            .selected
+            .primary()
+            .ok_or("no selected card")?;
+    let (x, y) =
+        f.rt.find(&format!("browse-question-{id}"))
+            .ok_or("no card question")?;
+    f.rt.secondary_down(x, y);
+    f.rt.secondary_up(x, y);
+    f.rt.frame(STEP);
+    assert_menu_rows(&f.rt, &format!("browse-card-menu-{id}"));
     Ok(())
 }
