@@ -1,6 +1,6 @@
 //! Tags screen state: the tag list, the search, and the one dialog.
 
-use std::cell::{Cell, Ref, RefCell};
+use std::cell::{Cell, RefCell};
 
 use ranki_model::TagUsage;
 use rune::TextEdit;
@@ -61,6 +61,7 @@ struct Filtered {
 }
 
 /// Everything the tags screen draws.
+#[derive(Default)]
 pub struct State {
     pub search: TextEdit,
     /// Every tag with the notes that carry it, in the store's order.
@@ -77,29 +78,37 @@ pub struct State {
     filtered: RefCell<Filtered>,
 }
 
-impl Default for State {
-    /// Starts one revision past the empty filter, so the first frame reads the
-    /// tags the screen was launched with.
-    fn default() -> Self {
-        Self {
-            search: TextEdit::default(),
-            tags: Vec::new(),
-            error: None,
-            dialog: None,
-            fallback: TextEdit::default(),
-            revision: Cell::new(1),
-            filtered: RefCell::new(Filtered::default()),
-        }
-    }
-}
-
 impl State {
-    /// The tags the search lets through, as indices into [`Self::tags`].
+    /// How many tags the search lets through, and the version a virtual list
+    /// keys its rows against.
     ///
-    /// Filtering runs once per query and list revision, so a frame that changed
-    /// neither walks the list once rather than once per row.
+    /// Both come out of one filter, so a caller cannot pair a count with the
+    /// version of another. Filtering runs once per query and list revision, so
+    /// a frame that changed neither walks the list once rather than once per
+    /// row.
     #[must_use]
-    pub fn visible(&self) -> Ref<'_, [usize]> {
+    pub fn visible(&self) -> (usize, u64) {
+        self.filter_if_stale();
+        let filtered = self.filtered.borrow();
+        (filtered.indices.len(), filtered.revision)
+    }
+
+    /// The visible tag the list counts at `index`.
+    #[must_use]
+    pub fn tag(&self, index: usize) -> Option<&TagUsage> {
+        self.filter_if_stale();
+        let at = *self.filtered.borrow().indices.get(index)?;
+        self.tags.get(at)
+    }
+
+    /// Marks the list as changed, so the next frame filters again and the
+    /// virtual rows rekey. A caller that writes [`Self::tags`] itself owes it.
+    pub fn changed(&self) {
+        let revision = self.revision.get().wrapping_add(1);
+        self.revision.set(revision);
+    }
+
+    fn filter_if_stale(&self) {
         let query = self.search.text.trim();
         let stale = {
             let filtered = self.filtered.borrow();
@@ -108,30 +117,6 @@ impl State {
         if stale {
             self.refilter(query);
         }
-        Ref::map(self.filtered.borrow(), |filtered| {
-            filtered.indices.as_slice()
-        })
-    }
-
-    /// The visible tag the list counts at `index`.
-    #[must_use]
-    pub fn tag(&self, index: usize) -> Option<&TagUsage> {
-        let at = *self.visible().get(index)?;
-        self.tags.get(at)
-    }
-
-    /// The version a virtual list keys its rows against: it changes whenever the
-    /// visible tags or their order do.
-    #[must_use]
-    pub const fn revision(&self) -> u64 {
-        self.revision.get()
-    }
-
-    /// Marks the list as changed, so the next frame filters again and the
-    /// virtual rows rekey.
-    pub fn changed(&self) {
-        let revision = self.revision.get().wrapping_add(1);
-        self.revision.set(revision);
     }
 
     fn refilter(&self, query: &str) {

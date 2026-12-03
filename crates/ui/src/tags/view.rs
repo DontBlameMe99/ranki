@@ -190,7 +190,7 @@ impl State {
     /// How many tags the list holds, and how many the search lets through.
     fn count_label(&self) -> String {
         let total = self.tags.len();
-        let shown = self.visible().len();
+        let (shown, _) = self.visible();
         if total == 0 {
             return String::from("No tags yet");
         }
@@ -233,7 +233,7 @@ impl State {
                 style,
             );
         }
-        let count = self.visible().len();
+        let (count, revision) = self.visible();
         if count == 0 {
             return empty_state(
                 "tags-no-matches",
@@ -243,7 +243,6 @@ impl State {
             );
         }
         let colors = style.colors;
-        let revision = self.revision();
         col()
             .key("tags-list")
             .w_full()
@@ -264,14 +263,7 @@ impl State {
                     .virtual_rows(
                         count,
                         ROW_HEIGHT,
-                        |state: &AppState, index| {
-                            state.tags.tag(index).map_or(
-                                Cow::Borrowed("tags-row-missing"),
-                                |tag| {
-                                    Cow::Owned(format!("tags-row-{}", tag.name))
-                                },
-                            )
-                        },
+                        row_key,
                         move |state: &AppState, index| {
                             list_row(state, index, count, style)
                         },
@@ -279,6 +271,17 @@ impl State {
                     .virtual_rows_version(revision),
             )
     }
+}
+
+/// The key a row of the list carries, so a row keeps its measured height while
+/// the tags around it change.
+fn row_key(state: &AppState, index: usize) -> Cow<'_, str> {
+    state
+        .tags
+        .tag(index)
+        .map_or(Cow::Borrowed("tags-row-missing"), |tag| {
+            Cow::Owned(format!("tags-row-{}", tag.name))
+        })
 }
 
 /// The button that opens the add dialog.
@@ -296,13 +299,12 @@ fn add_button(style: Style) -> El {
     })
 }
 
-/// One tag: its icon, its name over its note count, and its actions. The name
-/// opens Browse on the cards that carry the tag.
+/// One tag: its icon and its name over its note count, then its actions. A
+/// press on the tile or the name opens Browse on the cards carrying the tag.
 fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
     let Some(tag) = state.tags.tag(index) else {
         return el().h(ROW_HEIGHT).w_full();
     };
-    let colors = style.colors;
     row()
         .key(format!("tags-row-{}", tag.name))
         .w_full()
@@ -313,38 +315,28 @@ fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
         .pad_x(Space::RELATED)
         // A rule between rows, never under the last one, so the list reads as
         // one panel.
-        .rim_on(last_rule(index, count), colors.surface0)
-        .child(
-            row()
-                .size(TILE, TILE)
-                .items_center()
-                .justify_center()
-                .rounded(Rounding::Control)
-                .fill(theme::alpha(colors.mauve, 0.16))
-                .child(components::icon(&icons::TAG_THIN, 18.0, colors.mauve)),
-        )
-        .child(name_cell(tag, style))
+        .rim_on(last_rule(index, count), style.colors.surface0)
+        .child(open_cell(tag, style))
         .child(rename_action(tag, style))
         .child(remove_action(tag, style))
 }
 
-/// The name over its note count. A press here opens Browse on the tag.
-fn name_cell(tag: &TagUsage, style: Style) -> El {
+/// The tag's tile and its name over its note count, as one press target.
+fn open_cell(tag: &TagUsage, style: Style) -> El {
     let colors = style.colors;
     let name = tag.name.clone();
-    let notes = notes_label(tag.notes);
     let open = name.clone();
     components::pressable(
         row_shades(colors),
-        col()
+        row()
             .key(format!("tags-open-{name}"))
             .role("button")
             .label(format!("Browse cards tagged {name}"))
             .help(format!("Browse cards tagged {name}"))
             .grow(1.0)
             .min_w(0.0)
-            .justify_center()
-            .gap_by(Space::INLINE)
+            .items_center()
+            .gap_by(Space::GROUP)
             .pad_x(Space::GROUP)
             .pad_y(Space::INLINE)
             .rounded(Rounding::Control)
@@ -353,22 +345,42 @@ fn name_cell(tag: &TagUsage, style: Style) -> El {
                 browse_tag(state, &open, tx);
             })
             .child(
-                text(components::deck_label(&name))
-                    .font(theme::text_style(15.0, 600.0))
-                    .color(colors.text)
-                    .truncate()
-                    .w_full()
-                    .min_w(0.0)
-                    .help_when_truncated(name),
+                row()
+                    .size(TILE, TILE)
+                    .items_center()
+                    .justify_center()
+                    .rounded(Rounding::Control)
+                    .fill(theme::alpha(colors.mauve, 0.16))
+                    .child(components::icon(
+                        &icons::TAG_THIN,
+                        ACTION_GLYPH,
+                        colors.mauve,
+                    )),
             )
             .child(
-                text(notes.clone())
-                    .font(theme::text_style(12.0, 400.0))
-                    .color(colors.subtext)
-                    .truncate()
-                    .w_full()
+                col()
+                    .grow(1.0)
                     .min_w(0.0)
-                    .help(format!("{notes} carry this tag")),
+                    .justify_center()
+                    .gap_by(Space::INLINE)
+                    .child(
+                        text(components::deck_label(&name))
+                            .font(theme::text_style(15.0, 600.0))
+                            .color(colors.text)
+                            .truncate()
+                            .w_full()
+                            .min_w(0.0)
+                            .help_when_truncated(name),
+                    )
+                    .child(
+                        text(notes_label(tag.notes))
+                            .font(theme::text_style(12.0, 400.0))
+                            .color(colors.subtext)
+                            .truncate()
+                            .w_full()
+                            .min_w(0.0)
+                            .help(notes_help(tag.notes)),
+                    ),
             ),
     )
 }
@@ -503,6 +515,14 @@ fn notes_label(notes: usize) -> String {
         0 => String::from("No notes"),
         1 => String::from("1 note"),
         notes => format!("{notes} notes"),
+    }
+}
+
+/// What the count's tooltip says about the tag it counts for.
+fn notes_help(notes: usize) -> String {
+    match notes {
+        1 => String::from("1 note carries this tag"),
+        notes => format!("{} carry this tag", notes_label(notes)),
     }
 }
 

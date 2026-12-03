@@ -425,6 +425,7 @@ fn scene_tags(state: &mut State) {
         notes,
     })
     .collect();
+    state.tags.changed();
 }
 
 /// The tag list a collection of thousands fills: the screen draws the rows in
@@ -437,6 +438,7 @@ fn scene_tags_many(state: &mut State) {
             notes: index % 13,
         })
         .collect();
+    state.tags.changed();
 }
 
 fn scene_toast(state: &mut State) {

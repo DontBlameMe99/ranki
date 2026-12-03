@@ -14,6 +14,7 @@ use crate::{
     Options,
     app::{Confirmation, Launch, State, UiAction, View, dispatch},
     theme,
+    theme::Space,
 };
 
 /// Opens the screen the way the rail does, and lets the frame settle.
@@ -458,16 +459,27 @@ fn thousands_of_tags_build_only_the_rows_on_screen() -> Result<(), String> {
     });
     f.rt.frame(STEP);
     let elapsed = start.elapsed();
+    // A 64 point row fills the window about fourteen times over at this
+    // height, and the list keeps a couple of viewports either side of it.
+    let window = (f.rt.state.height / 64.0).ceil() * 6.0;
     let mounted = row_count(&f.rt, "tags-row-");
-    println!("5k tags: {elapsed:?}, mounted {mounted}");
-    assert!(mounted < 40, "mounted tag rows: {mounted}");
+    let rows = f32::from(u16::try_from(mounted).unwrap_or(u16::MAX));
+    println!("5k tags: {elapsed:?}, mounted {mounted}, window {window}");
+    assert!(
+        rows <= window,
+        "mounted {mounted} of 5000 tag rows against a window of {window}"
+    );
     by_key(&f.rt, "tags-row-topic_00::tag_0000");
 
     f.rt.update(|_, tx| tx.scroll_to_bottom_instant("tags-scroll"));
     f.rt.frame(STEP);
     by_key(&f.rt, "tags-row-topic_04::tag_4999");
     let mounted = row_count(&f.rt, "tags-row-");
-    assert!(mounted < 40, "mounted tag rows at the end: {mounted}");
+    let rows = f32::from(u16::try_from(mounted).unwrap_or(u16::MAX));
+    assert!(
+        rows <= window,
+        "mounted {mounted} tag rows at the end against a window of {window}"
+    );
     Ok(())
 }
 
@@ -485,6 +497,18 @@ fn the_phone_rows_keep_their_touch_target_and_actions() -> Result<(), String> {
         assert!(
             row.rect[3] >= theme::MOBILE_TOUCH_TARGET - EPS,
             "the row is a touch target: {:?}",
+            row.rect
+        );
+        let open = by_key(&rt, &format!("tags-open-{name}"));
+        assert!(
+            open.rect[3] >= theme::MOBILE_TOUCH_TARGET - EPS,
+            "the tag itself opens Browse as a touch target: {:?}",
+            open.rect
+        );
+        assert!(
+            open.rect[0] <= row.rect[0] + Space::RELATED.px() + EPS,
+            "the tag's tile is part of the press target: {:?} in {:?}",
+            open.rect,
             row.rect
         );
         let rename = by_key(&rt, &format!("tags-rename-{name}"));
