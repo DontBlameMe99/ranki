@@ -192,7 +192,7 @@ pub(super) fn fitted_element(
     source: &str,
     kind: MathKind,
     color: RuneColor,
-    size_px: f32,
+    style: TextStyle,
     max_width: f32,
 ) -> El {
     let cached = prepared.get(source, kind).or_else(|| {
@@ -206,9 +206,9 @@ pub(super) fn fitted_element(
     });
     cached
         .and_then(|cached| {
-            image_element(images, &cached, color, size_px, max_width)
+            image_element(images, &cached, color, style, max_width)
         })
-        .unwrap_or_else(|| fallback_text(source, color, size_px))
+        .unwrap_or_else(|| fallback_text(source, color, style.size))
 }
 
 #[cfg(test)]
@@ -218,25 +218,39 @@ pub(super) fn prepared_element(
     source: &str,
     kind: MathKind,
     color: RuneColor,
-    size_px: f32,
+    style: TextStyle,
 ) -> Option<El> {
     image_element(
         images,
         &prepared.get(source, kind)?,
         color,
-        size_px,
+        style,
         f32::INFINITY,
     )
 }
 
-/// Width, height, and top offset of one expression drawn at `size_px`, scaled
-/// down as a whole when its width would pass `max_width`.
+/// Where the baseline of one line of `style` text sits, measured from the top
+/// of its line box. Rune centres the font's extent in the line height, so the
+/// gap above the extent is half of what the line height leaves over.
+fn text_baseline(style: TextStyle) -> f32 {
+    let (ascent, descent) =
+        rune::text::primary_extents(style).unwrap_or((0.8, 0.2));
+    let ascent = (ascent * style.size).round();
+    let descent = (descent.abs() * style.size).round();
+    ascent + ((style.line_px() - (ascent + descent)) * 0.5).floor()
+}
+
+/// Width, height, and top offset of one expression drawn at `style.size`,
+/// scaled down as a whole when its width would pass `max_width`.
+///
+/// The offset drops the picture so its own baseline lands on the text
+/// baseline, which keeps an equation level with the words beside it.
 fn fitted_box(
     cached: &CachedMath,
-    size_px: f32,
+    style: TextStyle,
     max_width: f32,
 ) -> (f32, f32, f32) {
-    let scale = size_px / RASTER_SIZE;
+    let scale = style.size / RASTER_SIZE;
     let natural = cached.width * scale;
     let scale =
         if max_width.is_finite() && max_width > 0.0 && natural > max_width {
@@ -249,7 +263,7 @@ fn fitted_box(
     (
         cached.width * scale,
         height,
-        size_px * 0.3 + height * 0.5 - baseline,
+        text_baseline(style) - baseline,
     )
 }
 
@@ -257,11 +271,11 @@ fn image_element(
     images: Option<&ImageCache>,
     cached: &CachedMath,
     color: RuneColor,
-    size_px: f32,
+    style: TextStyle,
     max_width: f32,
 ) -> Option<El> {
     let images = images?;
-    let (width, height, offset) = fitted_box(cached, size_px, max_width);
+    let (width, height, offset) = fitted_box(cached, style, max_width);
     let pixels = images.load(Arc::clone(&cached.png)).pixels().clone();
     Some(
         rune::el()
@@ -282,6 +296,7 @@ fn fallback_text(source: &str, color: RuneColor, size_px: f32) -> El {
 mod tests {
     use super::{MathKind, render};
     use latex_rust::Dim;
+    use rune::TextStyle;
 
     #[test]
     fn renders_anki_math_commands() {
@@ -323,12 +338,13 @@ mod tests {
             32.0,
         )
         .expect("wide math renders");
-        let natural = super::fitted_box(&cached, 20.0, f32::INFINITY);
+        let style = TextStyle::new(20.0, 400.0);
+        let natural = super::fitted_box(&cached, style, f32::INFINITY);
         assert!(
             (natural.0 - cached.width * 20.0 / 32.0).abs() < 0.01,
             "unbounded math keeps its size: {natural:?}"
         );
-        let (width, height, _) = super::fitted_box(&cached, 20.0, 255.0);
+        let (width, height, _) = super::fitted_box(&cached, style, 255.0);
         assert!(
             (width - 255.0).abs() < 0.01,
             "math takes the width it is given: {width}"

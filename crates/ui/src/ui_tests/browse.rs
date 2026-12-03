@@ -13,7 +13,8 @@ use crate::{
     theme,
 };
 use ranki_model::{CardQueue, NewNote, StockModelKind};
-use rune::{Color, Key, Mods, accesskit::Toggled};
+use rune::text::primary_extents;
+use rune::{Color, Key, Mods, TextStyle, accesskit::Toggled};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -1291,6 +1292,61 @@ fn browse_preview_typesets_math() -> Result<(), String> {
     assert!(
         math.rect[2] > 0.0 && math.rect[3] > 0.0,
         "typeset math has no drawn size"
+    );
+    Ok(())
+}
+
+/// A field that mixes words with an expression draws them on one baseline, so
+/// the picture of the expression crosses the baseline its descender hangs
+/// below instead of floating above the words.
+#[test]
+fn browse_preview_sets_math_on_the_text_baseline() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    app::setup(&mut f.rt.state, Arc::new(|| {}));
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let question = r"Betrag einer Zahl \(z = x + i y \in \mathbb{C}\)";
+    let cards =
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id,
+                deck_id: f.deck,
+                fields: vec![question.to_owned(), String::from("Answer")],
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    let card_id = *cards.first().ok_or("new note has no card")?;
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    f.rt.update(|state, _| state.browse.selected.select(card_id));
+    f.rt.frame(STEP);
+
+    let text = by_key(&f.rt, "browse-preview-front");
+    let math = by_key(&f.rt, "browse-preview-front-math-0");
+    let style = text
+        .text_style
+        .ok_or("the field text has no resolved style")?;
+    let font = TextStyle::new(style.size, style.weight);
+    let (ascent, descent) =
+        primary_extents(font).ok_or("the text font has no metrics")?;
+    let ascent_px = (ascent * style.size).round();
+    let descent_px = (descent.abs() * style.size).round();
+    let baseline = text.rect[1]
+        + ascent_px
+        + ((style.line_height - (ascent_px + descent_px)) * 0.5).floor();
+    let top = math.rect[1];
+    let bottom = math.rect[1] + math.rect[3];
+    assert!(
+        top < baseline && baseline < bottom,
+        "the expression does not sit on the text baseline: math {top}..{bottom}, \
+         baseline {baseline}"
     );
     Ok(())
 }

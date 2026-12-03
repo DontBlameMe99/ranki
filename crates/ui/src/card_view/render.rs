@@ -205,7 +205,7 @@ fn template_output(
 mod tests {
     use std::{fmt::Write as _, path::Path, sync::Arc};
 
-    use rune::{Color, ImageCache};
+    use rune::{Color, ImageCache, TextStyle};
 
     use super::{Cache, build, render};
     use crate::card_view::{
@@ -340,7 +340,7 @@ mod tests {
                 source,
                 MathKind::Inline,
                 Color::WHITE,
-                32.0,
+                TextStyle::new(32.0, 400.0),
             )
             .is_some(),
             "the rendered body must keep its own math after eviction"
@@ -352,7 +352,7 @@ mod tests {
                 source,
                 MathKind::Inline,
                 Color::WHITE,
-                32.0,
+                TextStyle::new(32.0, 400.0),
             )
             .is_none(),
             "the global cache no longer holds this expression"
