@@ -472,5 +472,54 @@ class CollectionShapeTest(unittest.TestCase):
         self.assertEqual(sorted(snapshot["note_types"]), ["Basic", "Basic+"])
 
 
+def unicase_deck_collection(path):
+    """A collection whose decks table carries Anki's collation and index."""
+    # Anki's collation, spelled out so the fixture cannot inherit the bug the
+    # tests below exist to catch.
+    connection = sqlite3.connect(path)
+    connection.create_collation(
+        "unicase",
+        lambda a, b: (a.casefold() > b.casefold())
+        - (a.casefold() < b.casefold()))
+    connection.execute(
+        "CREATE TABLE decks (id integer primary key, "
+        "name text NOT NULL COLLATE unicase)")
+    connection.execute("CREATE UNIQUE INDEX idx_decks_name ON decks (name)")
+    connection.executemany(
+        "INSERT INTO decks (id, name) VALUES (?, ?)",
+        [(1, "Default"), (2, "Zebra"), (3, "apple"), (4, "Parity filtered")])
+    connection.commit()
+    connection.close()
+    return path
+
+
+class UnicaseIndexTest(unittest.TestCase):
+    def test_deck_lookup_reads_a_unicase_indexed_deck(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = unicase_deck_collection(Path(root) / "collection.anki2")
+            self.assertEqual(harness.deck_id_by_name(path, "apple"), 3)
+            self.assertEqual(harness.deck_id_by_name(path, "Default"), 1)
+
+    def test_deck_lookup_ignores_case(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = unicase_deck_collection(Path(root) / "collection.anki2")
+            self.assertEqual(harness.deck_id_by_name(path, "APPLE"), 3)
+
+    def test_a_seek_on_a_unicase_index_finds_the_row(self):
+        # Anki builds the index case insensitively, so a case sensitive
+        # collation in the harness walks the wrong order and misses rows.
+        with tempfile.TemporaryDirectory() as root:
+            path = unicase_deck_collection(Path(root) / "collection.anki2")
+            connection = harness.sqlite_connection(path)
+            try:
+                for probe in ("apple", "APPLE", "Default"):
+                    row = connection.execute(
+                        "SELECT id FROM decks WHERE name = ?", (probe,)
+                    ).fetchone()
+                    self.assertIsNotNone(row, f"the seek missed {probe}")
+            finally:
+                connection.close()
+
+
 if __name__ == "__main__":
     unittest.main()

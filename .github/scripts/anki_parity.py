@@ -451,12 +451,21 @@ def init_ranki(root):
     return data, config
 
 
+def unicase(left, right):
+    """Compare like Anki's unicase collation: case insensitive."""
+    if isinstance(left, bytes) or isinstance(right, bytes):
+        left = left.decode("utf-8", "surrogateescape") if isinstance(left, bytes) else left
+        right = right.decode("utf-8", "surrogateescape") if isinstance(right, bytes) else right
+    a, b = left.casefold(), right.casefold()
+    return (a > b) - (a < b)
+
+
 def sqlite_connection(path):
     if not Path(path).is_file():
         fail(f"collection not found: {path}")
     connection = sqlite3.connect(f"file:{Path(path).resolve()}?mode=ro", uri=True)
     connection.row_factory = sqlite3.Row
-    connection.create_collation("unicase", lambda a, b: (a > b) - (a < b))
+    connection.create_collation("unicase", unicase)
     return connection
 
 
@@ -1222,23 +1231,21 @@ def filtered_create_payload(spec):
 def deck_id_by_name(collection, name):
     connection = sqlite_connection(collection)
     try:
-        row = None
         if "decks" in table_names(connection):
-            row = connection.execute("SELECT id FROM decks WHERE name=?",
-                                     (name,)).fetchone()
+            entries = connection.execute("SELECT id, name FROM decks").fetchall()
         else:
             colrow = connection.execute(
                 "SELECT decks FROM col WHERE id=1").fetchone()
-            for key, entry in (json_blob(colrow[0]) if colrow else {}).items():
-                stored = ptext(entry.get("name", "")).replace("\x1f", "::")
-                if stored == name:
-                    row = (entry.get("id", key),)
-                    break
+            decks = json_blob(colrow[0]) if colrow else {}
+            entries = [(entry.get("id", key), entry.get("name", ""))
+                       for key, entry in decks.items()]
     finally:
         connection.close()
-    if not row:
-        fail(f"deck not found: {name}")
-    return int(row[0])
+    wanted = name.casefold()
+    for deck_id, stored in entries:
+        if ptext(stored).replace("\x1f", "::").casefold() == wanted:
+            return int(deck_id)
+    fail(f"deck not found: {name}")
 
 
 def card_id_for(collection, guid, ord_value):
