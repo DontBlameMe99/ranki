@@ -440,9 +440,6 @@ fn finalize_model_maps(
             .sort_fields
             .insert(*source_id, usize::from(target.sort_field_index));
         let _ = state
-            .source_sort_fields
-            .insert(*source_id, usize::from(source.sort_field_index));
-        let _ = state
             .template_maps
             .insert(*source_id, final_template_map(target, source));
     }
