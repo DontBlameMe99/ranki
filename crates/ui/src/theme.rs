@@ -431,6 +431,10 @@ pub const NAV_WIDTH_MIN: f32 = 72.0;
 pub const NAV_WIDTH_MAX: f32 = 280.0;
 /// Rails narrower than this drop labels, keycaps, and the wordmark.
 pub const NAV_COMPACT_WIDTH: f32 = 180.0;
+/// Rail width where its words start fading out, one gutter above the width
+/// that drops them, so the text is gone before the rail gets too narrow to
+/// hold it.
+pub const NAV_WORD_FADE_WIDTH: f32 = NAV_COMPACT_WIDTH + SPACE_GUTTER;
 /// Windows narrower than this always show the icon-only rail.
 pub const NAV_AUTO_COMPACT_WIDTH: f32 = 840.0;
 /// Below this width the rail becomes a bottom bar with no side gutter.
@@ -468,6 +472,15 @@ pub const ACTION_COLUMN_WIDTH: f32 = 120.0;
 #[must_use]
 pub const fn nav_width(width: f32) -> f32 {
     width.clamp(NAV_WIDTH_MIN, NAV_WIDTH_MAX)
+}
+
+/// How visible a rail word is at this rail width: fully opaque while the rail
+/// has room for its labels, and gone by the width that drops them. The fade
+/// follows the drag, so the words never jump or cross their icons.
+#[must_use]
+pub fn nav_word_alpha(width: f32) -> f32 {
+    ((width - NAV_COMPACT_WIDTH) / (NAV_WORD_FADE_WIDTH - NAV_COMPACT_WIDTH))
+        .clamp(0.0, 1.0)
 }
 
 /// Horizontal, top, and bottom page padding for one layout density.
@@ -576,17 +589,17 @@ mod tests {
         COMPACT_BUTTON_HEIGHT, CONTENT_COMPACT_WIDTH, CONTROL_RADIUS,
         MOBILE_NAV_HEIGHT, MOBILE_NAV_INSET, MOBILE_TOUCH_TARGET, MOBILE_WIDTH,
         MOTION_PROGRESS_MS, MOTION_QUICK_MS, NAV_AUTO_COMPACT_WIDTH,
-        NAV_COMPACT_WIDTH, NAV_WIDTH, NAV_WIDTH_MAX, NAV_WIDTH_MIN, PAGE_X,
-        PANEL_PADDING, PANEL_RADIUS, PROGRESS_HEIGHT, PROGRESS_WIDTH,
-        RATING_GAP, SPACE_BLOCK, SPACE_GROUP, SPACE_GUTTER, SPACE_INLINE,
-        SPACE_RELATED, SPACE_SECTION, STAGE_HEIGHT, STAGE_PADDING,
-        STAGE_RADIUS, STAGE_WIDTH, TEXT_CAPTION, TEXT_HEADING, TEXT_LABEL,
-        TEXT_OVERLINE, TEXT_SECTION, Theme, accent_hover, accent_press, alpha,
-        blend, compact_content, contrast, control_border, deck_hue, h,
-        interval_label, is_mobile_width, keycap_ink, latte, mocha, muted_ink,
-        nav_width, page_padding, page_width, palette, parse_hex_color,
-        placeholder_color, rating_fill, rating_label, resolve_theme,
-        stage_width, text_style, visible_nav_width,
+        NAV_COMPACT_WIDTH, NAV_WIDTH, NAV_WIDTH_MAX, NAV_WIDTH_MIN,
+        NAV_WORD_FADE_WIDTH, PAGE_X, PANEL_PADDING, PANEL_RADIUS,
+        PROGRESS_HEIGHT, PROGRESS_WIDTH, RATING_GAP, SPACE_BLOCK, SPACE_GROUP,
+        SPACE_GUTTER, SPACE_INLINE, SPACE_RELATED, SPACE_SECTION, STAGE_HEIGHT,
+        STAGE_PADDING, STAGE_RADIUS, STAGE_WIDTH, TEXT_CAPTION, TEXT_HEADING,
+        TEXT_LABEL, TEXT_OVERLINE, TEXT_SECTION, Theme, accent_hover,
+        accent_press, alpha, blend, compact_content, contrast, control_border,
+        deck_hue, h, interval_label, is_mobile_width, keycap_ink, latte, mocha,
+        muted_ink, nav_width, nav_word_alpha, page_padding, page_width,
+        palette, parse_hex_color, placeholder_color, rating_fill, rating_label,
+        resolve_theme, stage_width, text_style, visible_nav_width,
     };
     use crate::ThemeChoice;
 
@@ -778,6 +791,30 @@ mod tests {
         }
         assert_eq!(NAV_WIDTH_MIN % 4.0, 0.0);
         assert_eq!(NAV_WIDTH_MAX % 4.0, 0.0);
+    }
+
+    #[test]
+    fn rail_words_fade_out_before_the_rail_drops_them() {
+        assert_eq!(nav_word_alpha(NAV_WORD_FADE_WIDTH), 1.0);
+        assert_eq!(nav_word_alpha(NAV_WIDTH), 1.0);
+        assert_eq!(nav_word_alpha(NAV_COMPACT_WIDTH), 0.0);
+        assert_eq!(nav_word_alpha(NAV_WIDTH_MIN), 0.0);
+        let mut previous = 1.0;
+        let mut width = NAV_WORD_FADE_WIDTH;
+        while width >= NAV_COMPACT_WIDTH {
+            let alpha = nav_word_alpha(width);
+            assert!(
+                alpha <= previous,
+                "the word brightened as the rail shrank"
+            );
+            assert!(
+                previous - alpha
+                    <= 1.0 / (NAV_WORD_FADE_WIDTH - NAV_COMPACT_WIDTH),
+                "the word jumped from {previous} to {alpha} at {width}"
+            );
+            previous = alpha;
+            width -= 1.0;
+        }
     }
 
     #[test]

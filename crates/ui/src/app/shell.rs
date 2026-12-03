@@ -189,7 +189,7 @@ mod tests {
         add_card,
         app::{Launch, State, ToastKind, UiAction, View, dispatch},
         components::{TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY},
-        theme::NAV_WIDTH_MIN,
+        theme::{NAV_WIDTH, NAV_WIDTH_MIN},
         ui_tests::field_editor,
     };
     use ranki_model::{NewNote, StockModelKind, Store};
@@ -406,67 +406,162 @@ mod tests {
         assert!(tip.contains("Click to expand"), "{tip:?}");
     }
 
+    fn rail_element(
+        rt: &rune::Runtime<State>,
+        key: &str,
+    ) -> ([f32; 4], f32, bool) {
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"));
+        (element.rect, element.opacity, element.inert)
+    }
+    fn has_a11y_key(rt: &rune::Runtime<State>, key: &str) -> bool {
+        rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, node)| node.author_id() == Some(key))
+    }
+
+    /// A fading word must never cross the glyph it belongs to.
+    fn assert_word_stays_right_of_its_icon(
+        rt: &rune::Runtime<State>,
+        label: &str,
+    ) {
+        let (word, opacity, _) = rail_element(rt, label);
+        if opacity <= 0.01 {
+            return;
+        }
+        let anchor = if label == "nav-wordmark" {
+            "nav-mark".to_owned()
+        } else if label == "nav-add-label" {
+            "nav-add-icon".to_owned()
+        } else if let Some(name) = label.strip_prefix("nav-label-") {
+            format!("nav-icon-{name}")
+        } else {
+            panic!("no icon for {label}")
+        };
+        let (icon, _, _) = rail_element(rt, &anchor);
+        assert!(
+            word[0] >= icon[0] + icon[2] - 0.01,
+            "{label} overlaps {anchor} at width {}: {word:?} over {icon:?}",
+            rt.state.nav.width.unwrap_or_default()
+        );
+    }
+
     #[test]
-    fn rail_compaction_centers_icons_and_hides_faded_words() {
+    fn rail_compaction_hides_the_faded_words_and_tightens_the_glyph_column() {
         let (_dir, mut state) = seeded();
         state.nav.width = Some(232.0);
         state.options.reduce_motion = Some(true);
         let mut rt = shell(state);
         rt.frame(0.0);
 
-        let element = |rt: &rune::Runtime<State>, key: &str| {
-            rt.elements()
-                .into_iter()
-                .find(|element| element.key.as_deref() == Some(key))
-                .unwrap_or_else(|| panic!("missing {key}"))
-        };
-        let center_x = |rt: &rune::Runtime<State>, key: &str| {
-            let info = element(rt, key);
-            info.rect[0] + info.rect[2] * 0.5
-        };
-        let has_key = |rt: &rune::Runtime<State>, key: &str| {
-            rt.accessibility_tree()
-                .nodes
-                .iter()
-                .any(|(_, node)| node.author_id() == Some(key))
-        };
-
-        assert!((center_x(&rt, "nav-icon-Decks") - 33.0).abs() < 0.01);
-        let label = element(&rt, "nav-add-label");
-        assert_eq!(label.opacity, 1.0);
-        assert!(!label.inert);
-        assert!(has_key(&rt, "nav-wordmark"));
+        let (icon, _, _) = rail_element(&rt, "nav-icon-Decks");
+        let (_, opacity, inert) = rail_element(&rt, "nav-add-label");
+        assert_eq!(opacity, 1.0);
+        assert!(!inert);
+        assert!(has_a11y_key(&rt, "nav-wordmark"));
 
         rt.update(|state, _tx| state.nav.width = Some(162.0));
         rt.frame(0.0);
-        assert!((center_x(&rt, "nav-icon-Decks") - 81.0).abs() < 0.01);
-        assert!((center_x(&rt, "nav-mark") - 81.0).abs() < 0.01);
-        advance(&mut rt, 0.2);
-        let label = element(&rt, "nav-add-label");
-        assert_eq!(label.opacity, 0.0);
-        assert!(label.inert);
-        assert!(element(&rt, "nav-add-keycap").inert);
-        assert!(!has_key(&rt, "nav-wordmark"));
+        let (collapsed_icon, _, _) = rail_element(&rt, "nav-icon-Decks");
+        assert!(
+            collapsed_icon[0] >= icon[0] && collapsed_icon[0] <= icon[0] + 4.0,
+            "the icon only tightens into its collapsed slot: {} then {}",
+            icon[0],
+            collapsed_icon[0]
+        );
+        let (_, opacity, inert) = rail_element(&rt, "nav-add-label");
+        assert_eq!(opacity, 0.0);
+        assert!(inert);
+        assert!(rail_element(&rt, "nav-add-keycap").2);
+        assert!(!has_a11y_key(&rt, "nav-wordmark"));
         for key in ["nav-add", "nav-Decks", "nav-Browse"] {
-            assert!(has_key(&rt, key), "compact rail keeps {key}");
+            assert!(has_a11y_key(&rt, key), "compact rail keeps {key}");
         }
-        let mark = rt
+        let mark_help = rt
             .accessibility_tree()
             .nodes
             .iter()
             .find(|(_, node)| node.author_id() == Some("nav-mark"))
             .and_then(|(_, node)| node.description())
             .map(str::to_owned);
-        assert_eq!(mark.as_deref(), Some("Ranki"));
+        assert_eq!(mark_help.as_deref(), Some("Ranki"));
+
+        rt.update(|state, _tx| state.nav.width = Some(NAV_WIDTH_MIN));
+        rt.frame(0.0);
+        let glyph = |key: &str| {
+            let (rect, _, _) = rail_element(&rt, key);
+            rect[0] + rect[2] * 0.5
+        };
+        assert_eq!(glyph("nav-icon-Decks"), NAV_WIDTH_MIN * 0.5);
+        assert_eq!(glyph("nav-mark"), NAV_WIDTH_MIN * 0.5);
 
         rt.update(|state, _tx| state.nav.width = Some(232.0));
         rt.frame(0.0);
-        assert!((center_x(&rt, "nav-icon-Decks") - 33.0).abs() < 0.01);
-        advance(&mut rt, 0.2);
-        let label = element(&rt, "nav-add-label");
-        assert_eq!(label.opacity, 1.0);
-        assert!(!label.inert);
-        assert!(has_key(&rt, "nav-wordmark"));
+        let (_, opacity, inert) = rail_element(&rt, "nav-add-label");
+        assert_eq!(opacity, 1.0);
+        assert!(!inert);
+        assert!(has_a11y_key(&rt, "nav-wordmark"));
+    }
+
+    #[test]
+    fn a_dragged_rail_fades_its_words_without_crossing_them_over_icons() {
+        let (_dir, mut state) = seeded();
+        state.nav.width = Some(NAV_WIDTH);
+        let mut rt = shell(state);
+        rt.frame(0.0);
+        let divider = rt.find("nav-divider").expect("resize divider");
+
+        rt.pointer_down(divider.0, divider.1);
+        let mut travel = 0.0;
+        for _ in 1..=40 {
+            travel += 4.0;
+            rt.pointer_move(divider.0 - travel, divider.1);
+            rt.frame(0.016);
+            assert_word_stays_right_of_its_icon(&rt, "nav-add-label");
+            assert_word_stays_right_of_its_icon(&rt, "nav-label-Decks");
+            assert_word_stays_right_of_its_icon(&rt, "nav-wordmark");
+        }
+        assert_eq!(rt.state.nav.width, Some(NAV_WIDTH_MIN));
+    }
+
+    #[test]
+    fn a_dragged_rail_fades_its_words_without_a_step() {
+        let (_dir, mut state) = seeded();
+        state.nav.width = Some(NAV_WIDTH);
+        state.options.reduce_motion = Some(true);
+        let mut rt = shell(state);
+        rt.frame(0.0);
+        let (icon, _, _) = rail_element(&rt, "nav-icon-Decks");
+        let mut previous = 1.0;
+        let mut previous_icon = icon[0];
+        let mut width = NAV_WIDTH;
+        while width >= NAV_WIDTH_MIN {
+            rt.update(|state, _tx| state.nav.width = Some(width));
+            rt.frame(1.0 / 60.0);
+            let (_, opacity, _) = rail_element(&rt, "nav-add-label");
+            assert!(
+                opacity <= previous,
+                "the word brightened at {width}: {previous} then {opacity}"
+            );
+            assert!(
+                previous - opacity <= 0.1,
+                "the word jumped at {width}: {previous} then {opacity}"
+            );
+            let icon_x = rail_element(&rt, "nav-icon-Decks").0[0];
+            assert!(
+                (icon_x - previous_icon).abs() <= 0.25,
+                "the icon jumped at {width}: {previous_icon} then {icon_x}"
+            );
+            assert!(icon_x >= icon[0] && icon_x <= icon[0] + 4.0);
+            previous = opacity;
+            previous_icon = icon_x;
+            width -= 2.0;
+        }
+        assert_eq!(previous, 0.0, "the words are gone at the icon-only width");
     }
 
     fn shell(state: State) -> rune::Runtime<State> {
