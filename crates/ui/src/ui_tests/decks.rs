@@ -1687,3 +1687,88 @@ fn page_scroll_bar_covers(appearance: ThemeChoice) -> Result<(), String> {
     );
     Ok(())
 }
+
+/// A deck holding a subdeck, with another deck right below it.
+fn folding_decks_fixture() -> Result<Fixture, String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.state
+        .store
+        .create_deck("Seeded::Child")
+        .map_err(|error| error.to_string())?;
+    f.rt.state
+        .store
+        .create_deck("Zulu")
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| {
+        state.reload_collection();
+        decks::refresh(state);
+    });
+    f.rt.frame(STEP);
+    Ok(f)
+}
+
+#[test]
+fn opening_a_deck_lands_its_subdecks_at_once() -> Result<(), String> {
+    let mut f = folding_decks_fixture()?;
+    click_key(&mut f.rt, "decks-chevron-Seeded")?;
+    f.rt.frame(STEP);
+
+    let child = by_key(&f.rt, "deck-row-Seeded::Child");
+    assert_eq!(child.opacity, 1.0, "the opened subdeck is still fading in");
+    assert_near(child.rect[3], 56.0, "an opened subdeck row height");
+    let below = by_key(&f.rt, "deck-row-Zulu");
+    assert_near(
+        child.rect[1] + child.rect[3],
+        below.rect[1],
+        "the deck below follows the subdeck at once",
+    );
+    Ok(())
+}
+
+#[test]
+fn closing_a_deck_folds_its_subdecks_while_the_next_deck_rises()
+-> Result<(), String> {
+    let mut f = folding_decks_fixture()?;
+    click_key(&mut f.rt, "decks-chevron-Seeded")?;
+    f.rt.frame(STEP);
+    let row_height = by_key(&f.rt, "deck-row-Seeded::Child").rect[3];
+    let below_y = by_key(&f.rt, "deck-row-Zulu").rect[1];
+
+    click_key(&mut f.rt, "decks-chevron-Seeded")?;
+
+    let folding =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.key.as_deref() == Some("deck-row-Seeded::Child")
+            })
+            .ok_or("the closing subdeck is gone before its fold")?;
+    assert!(
+        folding.opacity > 0.0 && folding.opacity < 1.0,
+        "the closing subdeck should be partway through its fade"
+    );
+    assert!(
+        folding.rect[3] < row_height - 1.0,
+        "the closing subdeck should fold shut: {} of {row_height}",
+        folding.rect[3]
+    );
+    let rising = by_key(&f.rt, "deck-row-Zulu").rect[1];
+    assert!(
+        rising < below_y - 5.0,
+        "the next deck should rise {} while the subdeck folds, it moved {}",
+        below_y - rising,
+        rising - below_y
+    );
+
+    for _ in 0..4 {
+        f.rt.frame(0.05);
+    }
+    assert!(
+        !f.rt.elements().iter().any(|element| {
+            !element.exiting
+                && element.key.as_deref() == Some("deck-row-Seeded::Child")
+        }),
+        "the folded subdeck is still drawn"
+    );
+    Ok(())
+}

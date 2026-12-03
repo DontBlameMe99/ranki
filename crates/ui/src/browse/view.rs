@@ -27,7 +27,6 @@ use super::{
         bury_cards, edit_card, edit_tags, move_cards, navigation_keys,
         open_card_menu, shortcut_keys, suspend_cards,
     },
-    collapse::collapse_offsets,
     data::{BrowseEntry, load_visible_rows},
     metrics::{
         FIELD_PAD_X, GRID_GAP, HEADER_GAP, MOBILE_PREVIEW_MAX_RATIO,
@@ -39,7 +38,7 @@ use super::{
         TITLE_TRACKING, columns, is_wide,
     },
     query::schedule_refresh,
-    table::{card_row, empty_state, group_row, header_row},
+    table::{card_row, empty_state, group_row, header_row, row_offsets},
 };
 
 /// How far a control that cannot act right now fades.
@@ -291,7 +290,7 @@ impl super::State {
             table = table.child(header_row(columns, colors, !page_scroll));
         }
         let line_columns = columns;
-        let exit_offsets = collapse_offsets(state);
+        let exit_offsets = row_offsets(state);
         let rows = col()
             .key("browse-rows")
             .w_full()

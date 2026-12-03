@@ -10,11 +10,10 @@ use crate::app::{
     SetAside, State as AppState, ToastKind, UiAction, View, dispatch,
     set_aside_for_key,
 };
-use crate::{add_card, review};
+use crate::{add_card, components::fold, review};
 
 use super::{
     CardMenu, UndoEntry,
-    collapse::COLLAPSE_MOTION,
     data::{BrowseEntry, ensure_card_loaded, load_visible_rows},
     query::{rebuild_browse_entries, refresh_browse, schedule_refresh},
 };
@@ -141,13 +140,18 @@ pub(super) fn visible_cards(state: &AppState) -> Vec<Id> {
 }
 
 pub(super) fn toggle_group(state: &mut AppState, path: &str, tx: &mut Tx) {
-    if !state.browse.expanded.remove(path) {
+    let opening = !state.browse.expanded.remove(path);
+    if opening {
         let _ = state.browse.expanded.insert(path.to_owned());
     }
     rebuild_browse_entries(state);
     let visible = state.browse.visible.clone();
     let _ = load_visible_rows(state, visible);
-    tx.motion(COLLAPSE_MOTION);
+    if opening {
+        tx.instant();
+    } else {
+        tx.motion(fold::MOTION);
+    }
 }
 
 pub(super) fn select_card(state: &mut AppState, id: Id, tx: &Tx) {

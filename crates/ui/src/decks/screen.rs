@@ -236,7 +236,7 @@ impl State {
                     .caret(colors.text, theme::alpha(colors.mauve, 0.3))
                     .on_edit(|s: &mut AppState| &mut s.decks_ui.search)
                     .on_input_change(|s: &mut AppState, _| {
-                        s.decks_ui.invalidate()
+                        s.decks_ui.replace()
                     }),
             )
             .children(
