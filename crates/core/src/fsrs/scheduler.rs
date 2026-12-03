@@ -217,7 +217,8 @@ impl FsrsScheduler {
             ease: rating.code(),
             interval,
             last_interval,
-            factor: answered.factor,
+            // Anki logs no ease factor for an answer that only previews.
+            factor: 0,
             time_ms: 0,
             kind: RevLogKind::Filtered,
         };

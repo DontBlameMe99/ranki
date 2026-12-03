@@ -1392,6 +1392,25 @@ fn a_preview_answer_logs_the_interval_the_card_carried() {
 }
 
 #[test]
+fn a_preview_answer_logs_no_ease_factor() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9))
+        .with_preview(Some(filtered_deck(false)));
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let card = Card {
+        queue: CardQueue::Review,
+        factor: 2_300,
+        original_due: 5,
+        original_deck_id: 4,
+        ..new_card()
+    };
+    let again = scheduler
+        .schedule_timed(&card, Rating::Again, &timing, None, 0)
+        .unwrap();
+    assert_eq!(again.revlog.factor, 0);
+    assert_eq!(again.card.factor, 2_300);
+}
+
+#[test]
 fn an_existing_queue_position_survives_an_answer() {
     let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
     let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
