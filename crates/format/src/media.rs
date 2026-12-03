@@ -245,9 +245,9 @@ pub fn copy_media_with_db(
                 entry.name
             )));
         }
-        let preferred = normalized.to_lowercase();
+        let lowercase = normalized.to_lowercase();
         let hash = sha1_bytes(&entry.bytes);
-        let final_name = unique_name(&preferred, hash, &mut cache)?;
+        let final_name = unique_name(&normalized, hash, &mut cache)?;
         let destination = media_dir.join(&final_name);
         if !cache.contains(&final_name) {
             write_new_file(
@@ -266,7 +266,7 @@ pub fn copy_media_with_db(
         });
 
         let mut sources = vec![entry.name.as_str()];
-        for alias in [normalized.as_str(), preferred.as_str()] {
+        for alias in [normalized.as_str(), lowercase.as_str()] {
             if !sources.contains(&alias) && !exact_names.contains(alias) {
                 sources.push(alias);
             }
@@ -574,6 +574,31 @@ mod tests {
         assert!(media.join(&hashed_name).is_file());
         assert!(hashed_name.len() <= 120, "{hashed_name}");
         assert_eq!(fs::read(media.join(&hashed_name)).unwrap(), b"new");
+    }
+
+    #[test]
+    fn imported_media_keeps_the_case_of_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let media = dir.path().join("media");
+        let names = [
+            "1-Brass-Buddha-Dharmachakra-Statue.jpg",
+            "_eidetic_CormorantGaramond_w600_latin.woff2",
+        ];
+        let entries: Vec<MediaEntry> = names
+            .iter()
+            .map(|name| {
+                MediaEntry::new((*name).to_owned(), name.as_bytes().to_vec())
+            })
+            .collect();
+
+        let copy =
+            copy_media_with_db(&media, &dir.path().join("media.db2"), &entries)
+                .unwrap();
+
+        for name in names {
+            assert!(media.join(name).is_file(), "{name}");
+        }
+        assert_eq!(copy.renames().len(), names.len());
     }
 
     #[test]

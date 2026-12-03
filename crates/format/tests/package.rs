@@ -466,14 +466,12 @@ fn import_references_only_media_and_recomputes_note_fields() {
     let collection = fixture.dir.path().join("destination.anki2");
     import_apkg(&package, &collection, &destination_media).unwrap();
 
-    let hashed = hashed_name("pic.png", b"new");
-    assert!(destination_media.join(&hashed).exists());
+    assert_eq!(fs::read(destination_media.join("PIC.PNG")).unwrap(), b"new");
     assert!(!destination_media.join("unused.png").exists());
     assert_eq!(fs::read(destination_media.join("pic.png")).unwrap(), b"old");
 
     let (fields, sort_field, sum) = note_row(&collection);
-    assert!(fields.contains(&hashed), "{fields}");
-    assert!(!fields.contains("PIC.PNG"));
+    assert!(fields.contains("PIC.PNG"), "{fields}");
     assert!(!fields.contains("unused.png"));
     let first_field = fields.split('\u{001f}').next().unwrap_or_default();
     assert_eq!(
@@ -484,7 +482,7 @@ fn import_references_only_media_and_recomputes_note_fields() {
 
     let rows = media_db_rows(&destination_media);
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].0, hashed);
+    assert_eq!(rows[0].0, "PIC.PNG");
     assert_eq!(rows[0].1, sha1_hex(b"new"));
     assert_eq!(rows[0].3, 1);
 }
@@ -988,12 +986,13 @@ fn exact_media_names_are_not_shadowed_by_normalized_aliases() {
     );
 
     let (collection, media) = fixture.import(&package, "aliases");
-    let hashed = hashed_name("pic.png", b"B");
-    assert_eq!(fs::read(media.join("pic.png")).unwrap(), b"A");
-    assert_eq!(fs::read(media.join(&hashed)).unwrap(), b"B");
+    assert_eq!(fs::read(media.join("Pic.png")).unwrap(), b"A");
+    assert_eq!(fs::read(media.join("pic.png")).unwrap(), b"B");
     let (fields, _, _) = note_row(&collection);
-    assert_eq!(fields.matches("src=pic.png").count(), 1, "{fields}");
-    assert_eq!(fields.matches(&hashed).count(), 1, "{fields}");
+    assert_eq!(
+        fields,
+        "<img src=Pic.png> <img src=pic.png> front\u{1f}back"
+    );
 }
 
 #[test]
