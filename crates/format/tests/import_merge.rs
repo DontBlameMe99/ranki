@@ -2187,17 +2187,17 @@ fn remapped_preset_keeps_unknown_fields() {
 }
 
 #[test]
-fn identity_field_map_preserves_source_sort_field_and_checksum() {
+fn import_recomputes_sort_field_and_checksum() {
     let fixture = Fixture::new();
     let models = entries(&[model(1, "Basic", &["Front", "Back"])]);
     let decks = entries(&[deck(1, "Default", 1)]);
     let presets = entries(&[preset(1, "Default", &[1.0])]);
     let source = fixture.collection11(
-        "identity-source",
+        "recompute-source",
         models,
         decks,
         presets,
-        &[note(1, "identity", 1, 100, "<b>front</b>\u{001f}back")],
+        &[note(1, "recompute", 1, 100, "<b>front</b>\u{001f}back")],
         &[],
         &[],
     );
@@ -2205,34 +2205,144 @@ fn identity_field_map_preserves_source_sort_field_and_checksum() {
         let connection = Connection::open(&source).unwrap();
         connection
             .execute(
-                "UPDATE notes SET sfld = 'custom-sort', csum = 12345 WHERE guid = 'identity'",
+                "UPDATE notes SET sfld = 'custom-sort', csum = 12345 WHERE guid = 'recompute'",
                 [],
             )
             .unwrap();
     }
-    let package = fixture.package(&source, "identity");
-    let (collection, _) = fixture.import(&package, "identity-dest");
+    let package = fixture.package(&source, "recompute");
+    let (collection, _) = fixture.import(&package, "recompute-dest");
     let connection = Connection::open(collection).unwrap();
     assert_eq!(
         field(
             &connection,
-            "SELECT flds FROM notes WHERE guid = 'identity'"
+            "SELECT flds FROM notes WHERE guid = 'recompute'"
         ),
         "<b>front</b>\u{001f}back"
     );
     assert_eq!(
         field(
             &connection,
-            "SELECT sfld FROM notes WHERE guid = 'identity'"
+            "SELECT sfld FROM notes WHERE guid = 'recompute'"
         ),
-        "custom-sort"
+        "front"
     );
     assert_eq!(
         number(
             &connection,
-            "SELECT csum FROM notes WHERE guid = 'identity'"
+            "SELECT csum FROM notes WHERE guid = 'recompute'"
         ),
-        12345
+        ranki_storage::csum_value(ranki_storage::checksum("<b>front</b>"))
+    );
+}
+
+#[test]
+fn media_only_sort_field_keeps_the_filename_and_its_spaces() {
+    let fixture = Fixture::new();
+    let models = entries(&[model(1, "Basic", &["Front", "Back"])]);
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0])]);
+    let source = fixture.collection11(
+        "media-sort-source",
+        models,
+        decks,
+        presets,
+        &[note(
+            1,
+            "media",
+            1,
+            100,
+            "<img src=\"Abkhazia.png\" />\u{001f}Abkhazia",
+        )],
+        &[],
+        &[],
+    );
+    {
+        let connection = Connection::open(&source).unwrap();
+        connection
+            .execute(
+                "UPDATE notes SET sfld = '', csum = 0 WHERE guid = 'media'",
+                [],
+            )
+            .unwrap();
+    }
+    let package = fixture.package(&source, "media-sort");
+    let (collection, _) = fixture.import(&package, "media-sort-dest");
+    let connection = Connection::open(collection).unwrap();
+    assert_eq!(
+        field(&connection, "SELECT sfld FROM notes WHERE guid = 'media'"),
+        " Abkhazia.png "
+    );
+    let checksum =
+        number(&connection, "SELECT csum FROM notes WHERE guid = 'media'");
+    assert_eq!(
+        checksum,
+        ranki_storage::csum_value(ranki_storage::checksum(
+            "<img src=\"Abkhazia.png\" />"
+        ))
+    );
+    assert_eq!(checksum, 3_204_221_663);
+}
+
+#[test]
+fn sort_field_not_first_uses_that_field() {
+    let fixture = Fixture::new();
+    let mut target = model(1, "Basic", &["Front", "Back"]);
+    if let Some(object) = target.as_object_mut() {
+        let _ = object.insert("sortf".to_owned(), json!(1));
+        let _ = object.insert("mod".to_owned(), json!(100));
+    }
+    let mut source = model(1, "Basic", &["Front", "Back"]);
+    if let Some(object) = source.as_object_mut() {
+        let _ = object.insert("sortf".to_owned(), json!(1));
+        let _ = object.insert("mod".to_owned(), json!(200));
+    }
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0])]);
+    fixture.collection11(
+        "second-sort-dest",
+        entries(slice::from_ref(&target)),
+        decks.clone(),
+        presets.clone(),
+        &[],
+        &[],
+        &[],
+    );
+    let source_path = fixture.collection11(
+        "second-sort-source",
+        entries(slice::from_ref(&source)),
+        decks,
+        presets,
+        &[note(1, "second", 1, 200, "front\u{001f}<b>back</b>")],
+        &[],
+        &[],
+    );
+    {
+        let connection = Connection::open(&source_path).unwrap();
+        connection
+            .execute(
+                "UPDATE notes SET sfld = '', csum = 0 WHERE guid = 'second'",
+                [],
+            )
+            .unwrap();
+    }
+    let package = fixture.package(&source_path, "second-sort");
+    let (collection, _) = fixture.import_with(
+        &package,
+        "second-sort-dest",
+        ImportOptions {
+            merge_notetypes: true,
+            ..ImportOptions::default()
+        },
+    );
+    let connection = Connection::open(collection).unwrap();
+    assert_eq!(
+        field(&connection, "SELECT sfld FROM notes WHERE guid = 'second'"),
+        "back"
+    );
+    assert_eq!(
+        number(&connection, "SELECT csum FROM notes WHERE guid = 'second'"),
+        ranki_storage::csum_value(ranki_storage::checksum("front"))
     );
 }
 

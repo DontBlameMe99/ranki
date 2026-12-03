@@ -104,7 +104,6 @@ struct MergeState {
     model_map: BTreeMap<i64, i64>,
     field_maps: BTreeMap<i64, FieldMap>,
     sort_fields: BTreeMap<i64, usize>,
-    source_sort_fields: BTreeMap<i64, usize>,
     template_maps: BTreeMap<i64, BTreeMap<i64, i64>>,
     restricted_templates: HashSet<i64>,
     changed_presets: HashSet<i64>,

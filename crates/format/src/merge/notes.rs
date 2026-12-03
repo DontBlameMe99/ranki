@@ -190,28 +190,23 @@ pub(super) fn merge_notes(
                 && map.positions.iter().enumerate().all(|(position, target)| {
                     *target == u16::try_from(position).ok()
                 })
-        }) && state
-            .source_sort_fields
-            .get(&note.mid)
-            .copied()
-            .unwrap_or_default()
-            == sort_index;
+        });
         if !identity
             && let Some(fields) = state.field_maps.get(&note.mid)
             && !fields.is_empty()
         {
             note.fields = reorder_fields(&note.fields, fields);
-            let reordered = note
-                .fields
-                .split('\u{001f}')
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
-            let first = reordered.first().map_or("", String::as_str);
-            note.checksum =
-                ranki_storage::csum_value(ranki_storage::checksum(first));
-            note.sort_field =
-                ranki_storage::sort_field_with(&reordered, sort_index, true);
         }
+        let fields = note
+            .fields
+            .split('\u{001f}')
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let first = fields.first().map_or("", String::as_str);
+        note.checksum =
+            ranki_storage::csum_value(ranki_storage::checksum(first));
+        note.sort_field =
+            ranki_storage::sort_field_with(&fields, sort_index, true);
         note.tags = tag_cache.get(&note.tags).cloned().unwrap_or_default();
         let _ = state.note_model.insert(note.id, note.mid);
         if let Some((target_id, target_mid, target_modified)) =
