@@ -56,6 +56,8 @@
           filter = path: type:
             craneLib.filterCargoSources path type
             || (pkgs.lib.hasSuffix ".ttf" path && type == "regular")
+            # The math font, embedded with `include_bytes!`.
+            || (pkgs.lib.hasSuffix ".otf" path && type == "regular")
             # Tests open these from the crate's `tests/fixtures` directory, and
             # crane's own filter drops every file that is not Rust.
             || (
@@ -225,7 +227,11 @@
             check-toml.enable = true;
             check-yaml.enable = true;
             check-executables-have-shebangs.enable = true;
-            check-added-large-files.enable = true;
+            check-added-large-files = {
+              enable = true;
+              # The math font is the one large file the app ships itself.
+              excludes = ["^crates/math/fonts/"];
+            };
             check-symlinks.enable = true;
             trim-trailing-whitespace.enable = true;
             shellcheck.enable = true;
