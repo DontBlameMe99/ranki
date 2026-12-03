@@ -459,9 +459,9 @@ fn thousands_of_tags_build_only_the_rows_on_screen() -> Result<(), String> {
     });
     f.rt.frame(STEP);
     let elapsed = start.elapsed();
-    // A 64 point row fills the window about fourteen times over at this
-    // height, and the list keeps a couple of viewports either side of it.
-    let window = (f.rt.state.height / 64.0).ceil() * 6.0;
+    // A 64 point row fills the window about twelve times over at this height,
+    // and the list keeps up to two viewports either side of what it shows.
+    let window = (f.rt.state.height / 64.0).ceil() * 5.0;
     let mounted = row_count(&f.rt, "tags-row-");
     let rows = f32::from(u16::try_from(mounted).unwrap_or(u16::MAX));
     println!("5k tags: {elapsed:?}, mounted {mounted}, window {window}");

@@ -192,7 +192,7 @@ impl State {
         let total = self.tags.len();
         let (shown, _) = self.visible();
         if total == 0 {
-            return String::from("No tags yet");
+            return String::from("0 tags");
         }
         let noun = if total == 1 { "tag" } else { "tags" };
         if shown == total {
