@@ -856,6 +856,94 @@ fn browse_style_matches_the_design_tokens() -> Result<(), String> {
     Ok(())
 }
 
+/// Puts the pointer on an element and runs frames until its hover settles.
+fn hover_key(rt: &mut Rt, key: &str) {
+    let rect = by_key(rt, key).rect;
+    rt.pointer_move(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+    for _ in 0..40 {
+        if !rt.frame(1.0 / 60.0) {
+            break;
+        }
+    }
+}
+
+#[test]
+fn browse_rows_light_up_on_hover_like_a_deck_row() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    hover_key(&mut f.rt, "deck-row-Seeded");
+    assert_near(
+        by_key(&f.rt, "deck-row-Seeded").hover,
+        1.0,
+        "a deck row lights up under the pointer",
+    );
+
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+
+    // A deck row that paints no fill of its own still has to lift.
+    let model_id =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?
+            .id;
+    let second =
+        f.rt.state
+            .store
+            .create_deck("Verbs")
+            .map_err(|error| error.to_string())?;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id,
+            deck_id: second.id,
+            fields: vec![String::from("Verbs deck?"), String::from("Answer")],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| state.reload_collection());
+    for _ in 0..40 {
+        if f.rt.find("browse-group-Verbs").is_some() {
+            break;
+        }
+        f.rt.frame(STEP);
+    }
+    assert_eq!(
+        by_key(&f.rt, "browse-group-Verbs").fill.a,
+        0.0,
+        "the second deck starts closed, so its row paints no fill"
+    );
+    hover_key(&mut f.rt, "browse-group-Verbs");
+    assert_near(
+        by_key(&f.rt, "browse-group-Verbs").hover,
+        1.0,
+        "a closed browse deck row lights up under the pointer",
+    );
+
+    expand_browse_decks(&mut f.rt)?;
+    hover_key(&mut f.rt, "browse-group-Seeded");
+    assert_near(
+        by_key(&f.rt, "browse-group-Seeded").hover,
+        1.0,
+        "an open browse deck row lights up under the pointer",
+    );
+
+    let card =
+        f.rt.state
+            .browse
+            .selected
+            .primary()
+            .ok_or("no selected card")?;
+    let key = format!("browse-row-{card}");
+    hover_key(&mut f.rt, &key);
+    assert_near(
+        by_key(&f.rt, &key).hover,
+        1.0,
+        "a browse card row lights up under the pointer",
+    );
+    Ok(())
+}
+
 #[test]
 fn browse_shows_every_matching_card_without_a_footer() -> Result<(), String> {
     let count = 32;

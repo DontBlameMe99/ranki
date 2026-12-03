@@ -128,6 +128,13 @@ fn group_fill(group: &BrowseGroup, sub: bool, colors: theme::Palette) -> Color {
     }
 }
 
+/// The fill a row lifts to under the pointer, the shade the deck table uses.
+/// A row that paints nothing lifts from the table's own background.
+fn row_hover_fill(fill: Color, colors: theme::Palette) -> Color {
+    let rest = if fill.a > 0.0 { fill } else { colors.base };
+    theme::blend(rest, colors.surface1, 0.5)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one deck row builds the chevron, tile, name, and grid cells"
@@ -229,6 +236,7 @@ pub(super) fn group_row(
         .gap(ROW_GAP)
         .items_center()
         .fill(fill)
+        .hover_fill(row_hover_fill(fill, colors))
         .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
         .focus_ring(2.0, 2.0, colors.mauve)
         .cursor(rune::Cursor::Pointer)
@@ -339,6 +347,7 @@ pub(super) fn card_row(
         .gap(ROW_GAP)
         .items_center()
         .fill(fill)
+        .hover_fill(row_hover_fill(fill, colors))
         .border_sides([1.0, 0.0, 0.0, 0.0], colors.surface0)
         .focus_ring(2.0, 2.0, colors.mauve)
         .cursor(rune::Cursor::Pointer)
@@ -457,4 +466,32 @@ pub(super) fn empty_state(
         );
     }
     empty
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::Color;
+
+    use super::row_hover_fill;
+    use crate::theme::{self, Theme, palette};
+
+    #[test]
+    fn a_row_lifts_halfway_to_the_raised_surface() {
+        let colors = palette(Theme::Dark);
+        assert_eq!(
+            row_hover_fill(colors.crust, colors).hex(),
+            "#2b2c3bff",
+            "a card row lifts from the crust it rests on"
+        );
+        assert_eq!(
+            row_hover_fill(Color::TRANSPARENT, colors).hex(),
+            theme::blend(colors.base, colors.surface1, 0.5).hex(),
+            "a collapsed deck row lifts from the table it sits on"
+        );
+        assert_eq!(
+            row_hover_fill(colors.surface0, colors).hex(),
+            theme::blend(colors.surface0, colors.surface1, 0.5).hex(),
+            "an expanded deck row lifts from its own fill"
+        );
+    }
 }
