@@ -5,7 +5,7 @@ use rune::{Cursor, El, Icon, Tx, col, row, text};
 
 use crate::{
     app::{State as AppState, UiAction, dispatch, display_answer_key},
-    components, icons,
+    components, icons, pointer,
     review::progress::rating_name,
     theme::{self, Bordered, Rounding, Style},
 };
@@ -172,7 +172,7 @@ where
     } else {
         theme::SPACE_RELATED
     };
-    let mut button = row()
+    let mut button = pointer::watch::<AppState>(row())
         .key(format!("footer-{id}"))
         .role("button")
         .label(label)
@@ -192,7 +192,10 @@ where
     if enabled {
         button = button
             .hover_fill(style.colors.surface1)
-            .press_fill(theme::alpha(style.colors.surface1, 0.75))
+            .press_fill(pointer::press_fill(
+                style.colors.surface1,
+                theme::alpha(style.colors.surface1, 0.75),
+            ))
             .focus_ring(2.0, 2.0, style.colors.mauve)
             .cursor(Cursor::Pointer)
             .motion(spring)

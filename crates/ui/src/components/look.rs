@@ -3,6 +3,8 @@
 use rune::{Color, El, HelpLook, TextStyle};
 use rune_kit as kit;
 
+use crate::app::State;
+use crate::pointer;
 use crate::theme::{
     BORDER_WIDTH, Bordered, Palette, Rounding, SPACE_GROUP, SPACE_INLINE,
     SPACE_RELATED, SPACE_SECTION, Style, Theme, accent_hover, accent_press,
@@ -168,14 +170,16 @@ fn neutral_shades(colors: Palette) -> Shades {
     }
 }
 
-/// Applies one interaction's rest, hover, pressed, and focus visuals.
+/// Applies one interaction's rest, hover, pressed, and focus visuals. The
+/// element records the button that presses it, so only the left one shows the
+/// pressed fill.
 #[must_use]
 pub fn interaction(shades: Shades, element: El) -> El {
-    element
+    pointer::watch::<State>(element)
         .rim(shades.border)
         .focus_ring(2.0, 2.0, shades.focus)
         .hover_fill(shades.hover)
-        .press_fill(shades.press)
+        .press_fill(pointer::press_fill(shades.hover, shades.press))
 }
 
 /// Applies one interaction and the pointer cursor used by pressable controls.

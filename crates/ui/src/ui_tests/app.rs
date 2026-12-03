@@ -8,7 +8,7 @@ use super::{
 use crate::{
     Options, SettingsSaver, ThemeChoice,
     app::{self, Launch, State, View},
-    decks, nav, theme,
+    decks, nav, pointer, theme,
 };
 use ranki_model::{DeckStats, Store};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
@@ -162,6 +162,77 @@ fn shortcuts_switch_between_decks_browse_add_and_settings() -> Result<(), String
         press(&mut f.rt, Key::Text(key.to_string()), Mods::default());
         assert_eq!(f.rt.state.view, view, "shortcut {key}");
     }
+    Ok(())
+}
+
+#[test]
+fn only_a_left_press_presses_a_control() -> Result<(), String> {
+    // What a control paints is in the snap proof; this checks that the button
+    // a press holds reaches the fill while the frame is built. The rail row
+    // hovers in surface0 and presses in surface1.
+    let mut f = seed(1, no_save())?;
+    let colors = f.rt.state.colors();
+    let (hover, press) = (colors.surface0, colors.surface1);
+    assert_eq!(pointer::press_fill(hover, press), press, "a left press");
+
+    // The rail opens no menu, so a right click must not press the row.
+    let (x, y) = f.rt.find("nav-Browse").ok_or("no nav item")?;
+    f.rt.pointer_move(x, y);
+    f.rt.frame(STEP);
+    f.rt.secondary_down(x, y);
+    f.rt.frame(STEP);
+    assert_eq!(
+        pointer::press_fill(hover, press),
+        hover,
+        "a right click presses nothing"
+    );
+    assert_eq!(f.rt.state.view, View::Decks, "a right click navigates not");
+    f.rt.secondary_up(x, y);
+    f.rt.frame(STEP);
+
+    f.rt.pointer_down(x, y);
+    f.rt.frame(STEP);
+    assert_eq!(
+        pointer::press_fill(hover, press),
+        press,
+        "the next left press presses again"
+    );
+    f.rt.pointer_up(x, y);
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.view, View::Browse, "the left press opened it");
+    Ok(())
+}
+
+#[test]
+fn a_button_inside_a_dialog_presses_with_the_left_button() -> Result<(), String>
+{
+    // A dialog is a modal, and Rune skips observers behind one: the buttons in
+    // it have to record the press they take.
+    let mut f = seed(1, no_save())?;
+    let colors = f.rt.state.colors();
+    let (hover, press) = (colors.surface0, colors.surface1);
+    let deck = f.deck;
+    click_key(&mut f.rt, &format!("decks-menu-{deck}-trigger"))?;
+    click_label(&mut f.rt, "Remove")?;
+    let (x, y) = f.rt.find("confirm-primary").ok_or("no dialog button")?;
+    f.rt.pointer_move(x, y);
+    f.rt.frame(STEP);
+    f.rt.secondary_down(x, y);
+    f.rt.frame(STEP);
+    assert_eq!(
+        pointer::press_fill(hover, press),
+        hover,
+        "a right click in a dialog presses nothing"
+    );
+    f.rt.secondary_up(x, y);
+    f.rt.frame(STEP);
+    f.rt.pointer_down(x, y);
+    f.rt.frame(STEP);
+    assert_eq!(
+        pointer::press_fill(hover, press),
+        press,
+        "and its button presses with the left one"
+    );
     Ok(())
 }
 

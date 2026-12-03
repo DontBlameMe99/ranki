@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use rune::{Cursor, El, Spring, Tx, el, row, text};
 
+use crate::pointer;
 use crate::theme::{
     Bordered, Palette, Rounding, TEXT_CAPTION, blend, control_border, muted_ink,
 };
@@ -131,9 +132,13 @@ impl<S: 'static> Segmented<S> {
             // A pointer light stays under the pill's surface0, so a hovered
             // label never reads as the picked one.
             if !picked {
-                segment = segment
-                    .hover_fill(blend(colors.mantle, colors.surface0, 0.5))
-                    .press_fill(blend(colors.mantle, colors.surface1, 0.5));
+                let hover = blend(colors.mantle, colors.surface0, 0.5);
+                segment = pointer::watch::<S>(segment)
+                    .hover_fill(hover)
+                    .press_fill(pointer::press_fill(
+                        hover,
+                        blend(colors.mantle, colors.surface1, 0.5),
+                    ));
             }
             if let Some(callback) = self.pick.clone() {
                 segment =
