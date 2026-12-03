@@ -9,8 +9,7 @@ use super::{
     actions::{
         edit_card, open_card_menu, press_point, select_card, toggle_group,
     },
-    collapse::{COLLAPSE_MOTION, row_exit},
-    data::{BrowseGroup, BrowserRow, LEECH_TAG},
+    data::{BrowseEntry, BrowseGroup, BrowserRow, LEECH_TAG},
     icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
     metrics::{
         BUTTON_SIZE, CARD_INDENT, HEADER_ROW_HEIGHT, MARKER_WIDTH,
@@ -272,8 +271,6 @@ pub(super) fn group_row(
     }
     let mut line = row()
         .key(format!("browse-group-{path}"))
-        .transition(row_exit(exit_offset))
-        .fold_glide(COLLAPSE_MOTION)
         .min_h(ROW_MIN_HEIGHT)
         .w_full()
         .pad_l(ROW_PAD_LEFT)
@@ -304,7 +301,7 @@ pub(super) fn group_row(
     for level in 0..depth {
         line = line.child(marker(rule_x(wide, level), colors));
     }
-    line
+    components::fold::row(line, exit_offset)
 }
 
 fn selected_fill(colors: theme::Palette) -> Color {
@@ -379,8 +376,6 @@ pub(super) fn card_row(
     };
     let mut line = row()
         .key(format!("browse-row-{id}"))
-        .transition(row_exit(exit_offset))
-        .fold_glide(COLLAPSE_MOTION)
         .min_h(ROW_MIN_HEIGHT)
         .w_full()
         .pad_l(Space::nearest(pad_left))
@@ -453,7 +448,23 @@ pub(super) fn card_row(
             (0..rule_count(depth))
                 .map(|level| marker(rule_x(wide, level), colors)),
         );
-    line
+    components::fold::row(line, exit_offset)
+}
+
+/// How far each visible row travels toward its deck header when that deck
+/// closes.
+pub(super) fn row_offsets(state: &AppState) -> Vec<f32> {
+    let hits = &state.browse.hits;
+    components::fold::offsets(
+        state.browse.entries.iter().map(|entry| match entry {
+            BrowseEntry::Group(group) => (group.path.as_str(), true),
+            BrowseEntry::Card { row } => (
+                hits.get(*row).map_or("", |hit| hit.deck_path.as_str()),
+                false,
+            ),
+        }),
+        ROW_MIN_HEIGHT,
+    )
 }
 
 pub(super) fn empty_state(

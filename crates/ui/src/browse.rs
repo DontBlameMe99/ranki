@@ -1,7 +1,6 @@
 //! Browse screen: card table, search, and the card detail panel.
 
 mod actions;
-mod collapse;
 mod data;
 mod detail;
 mod icons;

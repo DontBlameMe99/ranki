@@ -93,6 +93,9 @@ pub struct State {
     pub(super) rows: RefCell<Vec<DeckRow>>,
     pub(super) revision: Cell<u64>,
     pub(super) dirty: Cell<bool>,
+    /// The rows on screen were replaced rather than folded, so the table keeps
+    /// the page where it is instead of anchoring to a row that left.
+    pub(super) replaced: Cell<bool>,
 }
 
 impl Default for State {
@@ -117,6 +120,7 @@ impl Default for State {
             rows: RefCell::new(Vec::new()),
             revision: Cell::new(0),
             dirty: Cell::new(true),
+            replaced: Cell::new(false),
         }
     }
 }
@@ -203,7 +207,7 @@ pub fn apply(state: &mut AppState, counts: Counts) {
     ui.today = counts.today;
     ui.collection_start = counts.collection_start;
     ui.stale = false;
-    ui.invalidate();
+    ui.replace();
 }
 pub fn needs_refresh(state: &AppState) -> bool {
     if state.startup_load.pending() {
@@ -281,8 +285,21 @@ impl State {
         self.dirty.set(true);
     }
 
+    /// A deck opened or closed. The rows keep their keys, so the list needs no
+    /// rekey and the rows below ride the fold instead of landing.
+    pub(crate) fn reflow(&self) {
+        self.dirty.set(true);
+    }
+
+    /// Replaces the rows on screen. Only a deck opening or closing folds its
+    /// rows into or out of the table.
+    pub(crate) fn replace(&self) {
+        self.invalidate();
+        self.replaced.set(true);
+    }
+
     pub fn mark_stale(&mut self) {
         self.stale = true;
-        self.invalidate();
+        self.replace();
     }
 }

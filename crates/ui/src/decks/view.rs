@@ -26,6 +26,18 @@ use super::{
 };
 
 const ROW_HEIGHT_ESTIMATE: f32 = 60.0;
+/// Height of a deck at the top level, and of a subdeck under it.
+const TOP_ROW_HEIGHT: f32 = 68.0;
+const SUB_ROW_HEIGHT: f32 = 56.0;
+
+/// How tall the row for a deck at this depth stands.
+const fn row_height(depth: usize) -> f32 {
+    if depth == 0 {
+        TOP_ROW_HEIGHT
+    } else {
+        SUB_ROW_HEIGHT
+    }
+}
 /// Horizontal padding inside a deck row.
 const ROW_PAD_LEFT: Space = Space::BLOCK;
 const ROW_PAD_RIGHT: Space = Space::RELATED;
@@ -124,43 +136,48 @@ impl State {
                     );
                 },
             );
-        // Every row is built again on each commit, so a table taller than the
-        // window draws only the rows it shows.
-        let eager_rows = f32::from(u16::try_from(count).unwrap_or(u16::MAX))
-            * ROW_HEIGHT_ESTIMATE
-            <= state.height;
-        if eager_rows {
+        // Rows sit in a growth stack keyed by deck path, the shape the browse
+        // table uses, so a deck folds its subdecks shut instead of dropping
+        // them on the row below. The stack draws only the rows it shows.
+        let offsets = {
             let rows = self.rows.borrow();
-            for row in rows.iter() {
-                table.push_child(deck_row(state, style, row, columns));
-            }
+            components::fold::offsets(
+                rows.iter().map(|row| (row.path.as_str(), true)),
+                SUB_ROW_HEIGHT,
+            )
+        };
+        let rows = col()
+            .key("decks-rows")
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                count,
+                ROW_HEIGHT_ESTIMATE,
+                |state: &AppState, index| {
+                    state
+                        .decks_ui
+                        .rows
+                        .borrow()
+                        .get(index)
+                        .map_or(Cow::Borrowed("deck-row-missing"), |row| {
+                            Cow::Owned(format!("deck-row-{}", row.path))
+                        })
+                },
+                move |state: &AppState, index| {
+                    let rows = state.decks_ui.rows.borrow();
+                    let offset = offsets.get(index).copied().unwrap_or(0.0);
+                    rows.get(index).map_or(el(), |row| {
+                        deck_row(state, style, row, columns, offset)
+                    })
+                },
+            )
+            .virtual_rows_version(self.revision.get());
+        let rows = if self.replaced.replace(false) {
+            rows.no_scroll_anchor()
         } else {
-            let rows =
-                col()
-                    .key("decks-rows")
-                    .w_full()
-                    .growth(GrowthSpec::default())
-                    .virtual_rows(
-                        count,
-                        ROW_HEIGHT_ESTIMATE,
-                        |state: &AppState, index| {
-                            state.decks_ui.rows.borrow().get(index).map_or(
-                                Cow::Borrowed("deck-row-missing"),
-                                |row| {
-                                    Cow::Owned(format!("deck-row-{}", row.path))
-                                },
-                            )
-                        },
-                        move |state: &AppState, index| {
-                            let rows = state.decks_ui.rows.borrow();
-                            rows.get(index).map_or(el(), |row| {
-                                deck_row(state, style, row, columns)
-                            })
-                        },
-                    )
-                    .virtual_rows_version(self.revision.get());
-            table.push_child(rows);
-        }
+            rows
+        };
+        table.push_child(rows);
         col()
             .key("decks-table")
             .w_full()
@@ -214,6 +231,7 @@ fn deck_row(
     style: Style,
     deck_row: &DeckRow,
     columns: Columns,
+    exit_offset: f32,
 ) -> El {
     let colors = style.colors;
     let depth = deck_row.depth;
@@ -227,12 +245,12 @@ fn deck_row(
         press: theme::blend(fill, colors.surface1, 0.75),
         focus: colors.mauve,
     };
-    let mut line = components::pressable(
+    let line = components::pressable(
         shades,
         row()
             .key(format!("deck-row-{}", deck_row.path))
             .w_full()
-            .min_h(if depth == 0 { 68.0 } else { 56.0 })
+            .min_h(row_height(depth))
             .items_center()
             .pad_t(Space::NONE)
             .pad_l(ROW_PAD_LEFT)
@@ -259,6 +277,7 @@ fn deck_row(
             ),
     )
     .rim_on(theme::Edge::Top, colors.surface0);
+    let mut line = components::fold::row(line, exit_offset);
     if let Some(id) = row_id {
         line = line.data(RowHit(id));
     }
@@ -377,8 +396,8 @@ fn name_cell(
                     18.0,
                     colors.subtext,
                 ))
-                .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-                    toggle_deck(state, path.clone())
+                .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                    toggle_deck(state, path.clone(), tx)
                 }),
         ));
     } else {
@@ -693,7 +712,7 @@ fn empty(state: &AppState, style: Style) -> El {
             .key("decks-empty-action")
             .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
                 state.decks_ui.search = TextEdit::new("");
-                state.decks_ui.invalidate();
+                state.decks_ui.replace();
             })
     };
     col()

@@ -6,6 +6,7 @@ use ranki_model::Id;
 use rune::{TextEdit, Tx};
 
 use crate::app::{State as AppState, ToastKind, UiAction};
+use crate::components::fold;
 
 use super::{refresh, tree::due_total};
 
@@ -125,13 +126,19 @@ pub fn remove_deck(state: &mut AppState, id: Id, _tx: &mut Tx) {
     }
 }
 
-pub(super) fn toggle_deck(state: &mut AppState, path: String) {
-    if !state.expanded.remove(&path) {
+pub(super) fn toggle_deck(state: &mut AppState, path: String, tx: &mut Tx) {
+    let opening = !state.expanded.remove(&path);
+    if opening {
         let _ = state.expanded.insert(path);
     }
     state.decks_ui.menu = None;
-    state.decks_ui.invalidate();
+    state.decks_ui.reflow();
     state.persist_ui();
+    if opening {
+        tx.instant();
+    } else {
+        tx.motion(fold::MOTION);
+    }
 }
 
 pub(super) fn study(state: &mut AppState, id: Option<Id>, tx: &mut Tx) {

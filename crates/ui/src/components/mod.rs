@@ -3,6 +3,7 @@
 mod action;
 mod badge;
 mod deck;
+pub mod fold;
 mod look;
 mod segmented;
 mod surface;
