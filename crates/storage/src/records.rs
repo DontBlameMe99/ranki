@@ -227,10 +227,7 @@ fn model_from_json(key: &str, value: &Json) -> Result<NoteModel, StoreError> {
             .unwrap_or_default(),
     );
     let fields = string_array(value.get("flds"), "name");
-    let field_tags = optional_numbers(value.get("flds"), "tag")
-        .into_iter()
-        .map(|tag| u32::try_from(tag).ok())
-        .collect();
+    let field_tags = field_tags_of(value.get("flds"));
     let template_ordinals = templates.map_or_else(Vec::new, |items| {
         items.iter().enumerate().map(ordinal_at).collect()
     });
@@ -238,7 +235,7 @@ fn model_from_json(key: &str, value: &Json) -> Result<NoteModel, StoreError> {
         .get("_rankiRawConfig")
         .and_then(Json::as_str)
         .and_then(decode_hex);
-    let mut model = NoteModel {
+    let model = NoteModel {
         id,
         name: value
             .get("name")
@@ -290,7 +287,6 @@ fn model_from_json(key: &str, value: &Json) -> Result<NoteModel, StoreError> {
         raw_config,
         raw_json: serde_json::to_string(value).ok(),
     };
-    infer_cloze_tags(&mut model);
     Ok(model)
 }
 
@@ -978,13 +974,19 @@ fn string_array(value: Option<&Json>, key: &str) -> Vec<String> {
         .map(ToOwned::to_owned)
         .collect()
 }
-fn optional_numbers(value: Option<&Json>, key: &str) -> Vec<u64> {
+/// Reads a field tag per field, keeping a field Anki stores no tag for as a
+/// gap so later tags stay with their own field.
+fn field_tags_of(value: Option<&Json>) -> Vec<Option<u32>> {
     let Some(items) = value.and_then(Json::as_array) else {
         return Vec::new();
     };
     items
         .iter()
-        .filter_map(|item| item.get(key).and_then(Json::as_u64))
+        .map(|item| {
+            item.get("tag")
+                .and_then(Json::as_u64)
+                .and_then(|tag| u32::try_from(tag).ok())
+        })
         .collect()
 }
 
@@ -1048,6 +1050,8 @@ mod tests {
     use ranki_model::NoteKind;
     use ranki_model::NoteModel;
 
+    use super::models_from_json;
+    use super::models_to_json;
     use super::template_config_for;
     use crate::anki::protobuf_string;
 
@@ -1091,5 +1095,73 @@ mod tests {
             protobuf_string(&config, 3).as_deref(),
             Some("second browser")
         );
+    }
+
+    #[test]
+    fn a_field_without_a_tag_keeps_later_tags_on_their_fields() {
+        let entry = serde_json::json!({
+            "1": {
+                "name": "Image Occlusion",
+                "type": 0,
+                "flds": [
+                    {"name": "Occlusion", "ord": 0, "tag": 0},
+                    {"name": "Image", "ord": 1, "tag": 1},
+                    {"name": "Image size", "ord": 2, "tag": 2},
+                    {"name": "Deck ID", "ord": 3, "tag": 3},
+                    {"name": "Comments", "ord": 4, "tag": 2},
+                    {"name": "Header", "ord": 5, "tag": 2},
+                    {"name": "Attached", "ord": 6},
+                    {"name": "Summary 1", "ord": 7, "tag": 4},
+                    {"name": "Back Extra", "ord": 8, "tag": 3},
+                    {"name": "Summary 2", "ord": 9},
+                    {"name": "Back Extra 2", "ord": 10, "tag": 4},
+                ],
+                "tmpls": [],
+            }
+        })
+        .to_string();
+        let models = models_from_json(&entry).unwrap();
+        assert_eq!(
+            models[0].field_tags,
+            [
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(2),
+                Some(2),
+                None,
+                Some(4),
+                Some(3),
+                None,
+                Some(4),
+            ]
+        );
+        let saved = models_to_json(&models).to_string();
+        assert_eq!(
+            models_from_json(&saved).unwrap()[0].field_tags,
+            models[0].field_tags
+        );
+    }
+
+    #[test]
+    fn a_legacy_cloze_model_keeps_the_absent_field_tags() {
+        let entry = serde_json::json!({
+            "1": {
+                "name": "Cloze Overlapping",
+                "type": 1,
+                "flds": [
+                    {"name": "Text", "ord": 0, "tag": null},
+                    {"name": "Back Extra", "ord": 1, "tag": null},
+                ],
+                "tmpls": [
+                    {"name": "Cloze", "ord": 0, "qfmt": "{{cloze:Text}}",
+                     "afmt": "{{cloze:Text}}"},
+                ],
+            }
+        })
+        .to_string();
+        let models = models_from_json(&entry).unwrap();
+        assert_eq!(models[0].field_tags, [None, None]);
     }
 }
