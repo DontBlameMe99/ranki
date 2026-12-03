@@ -48,6 +48,7 @@ pub const SCENES: &[Scene] = &[
     ("note-types", scene_note_types),
     ("tags", scene_tags),
     ("tags-many", scene_tags_many),
+    ("tags-confirm", scene_tags_confirm),
     ("toast", scene_toast),
     ("confirm", scene_confirm),
 ];
@@ -439,6 +440,18 @@ fn scene_tags_many(state: &mut State) {
         })
         .collect();
     state.tags.changed();
+}
+
+/// The tag list behind the removal confirmation of a name with no spaces in it.
+fn scene_tags_confirm(state: &mut State) {
+    scene_tags(state);
+    state.confirmation = Some(Confirmation::RemoveTag {
+        name: String::from(
+            "uni_ai_concept_01ed5a8e90387263752fb53fea6696af244295d8f6f7082a39616d4272cc05a8",
+        ),
+        notes: 0,
+        children: 0,
+    });
 }
 
 fn scene_toast(state: &mut State) {
