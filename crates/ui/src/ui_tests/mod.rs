@@ -374,8 +374,41 @@ fn runtime(state: State) -> Rt {
     runtime_at(state, (1280.0, 800.0))
 }
 
+/// The app launched on a light desktop, whose first frame paints the light
+/// theme.
+fn seed_on_light(count: usize) -> Result<Fixture, String> {
+    let (dir, store, deck, cards) = create_collection(count)?;
+    let mut options = Options::default();
+    options.paths.collection = dir.path().join("collection.anki2");
+    let state = State::launch(Launch {
+        store: Box::new(store),
+        options,
+        save_settings: no_save(),
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+        shared_update: None,
+    });
+    let rt = runtime_on_light(state);
+    Ok(Fixture {
+        dir,
+        rt,
+        deck,
+        cards,
+    })
+}
+
 fn runtime_at(state: State, viewport: (f32, f32)) -> Rt {
-    let mut rt = Runtime::new(state, view, viewport, Env::new(true, 1.0));
+    runtime_in(state, viewport, true)
+}
+
+/// A runtime on a light desktop, which paints the light theme from its first
+/// frame.
+fn runtime_on_light(state: State) -> Rt {
+    runtime_in(state, (1280.0, 800.0), false)
+}
+
+fn runtime_in(state: State, viewport: (f32, f32), dark: bool) -> Rt {
+    let mut rt = Runtime::new(state, view, viewport, Env::new(dark, 1.0));
     rt.poll = Some(poll);
     rt.on_key = Some(on_key);
     rt.frame(0.0);
