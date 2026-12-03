@@ -105,7 +105,7 @@ fn sync_message(outcome: &SyncOutcome) -> (ToastKind, String) {
         ),
         SyncOutcome::Uploaded => (
             ToastKind::Success,
-            String::from("Signed in. Collection uploaded"),
+            String::from("Signed in. Collection synchronized"),
         ),
         SyncOutcome::Downloaded => (
             ToastKind::Success,
@@ -131,7 +131,7 @@ fn refresh_message(outcome: &SyncOutcome) -> (ToastKind, String) {
             (ToastKind::Success, String::from("Already up to date"))
         }
         SyncOutcome::Uploaded => {
-            (ToastKind::Success, String::from("Collection uploaded"))
+            (ToastKind::Success, String::from("Collection synchronized"))
         }
         SyncOutcome::Downloaded => {
             (ToastKind::Success, String::from("Collection downloaded"))
@@ -198,7 +198,19 @@ mod tests {
 
     use crate::sync::fixture::window;
 
-    use super::apply_outcome;
+    use super::{apply_outcome, refresh_message, sync_message};
+
+    #[test]
+    fn an_upload_reports_the_collection_as_synchronized() {
+        assert_eq!(
+            sync_message(&SyncOutcome::Uploaded).1,
+            "Signed in. Collection synchronized"
+        );
+        assert_eq!(
+            refresh_message(&SyncOutcome::Uploaded).1,
+            "Collection synchronized"
+        );
+    }
 
     #[test]
     fn auth_rejection_marks_the_result_for_the_command_line() {
