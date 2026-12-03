@@ -192,6 +192,69 @@ class GateTest(unittest.TestCase):
         self.assertTrue(result["failed"])
         self.assertTrue(any(item["kind"] == "budget" for item in result["rows"][0]["findings"]))
 
+    def test_a_slow_round_does_not_convict_one_workload(self):
+        names = [
+            ("storage/stats", 20.0),
+            ("storage/search/common", 50.0),
+            ("process/cli/decks", 500.0),
+            ("mcp/startup", 1000.0),
+            ("format/import-apkg", 1000.0),
+        ]
+        ceiling = report([(name, budget, 10.0) for name, budget in names])
+        head = copy.deepcopy(ceiling)
+        # The whole round ran about a fifth slower, on every workload but one.
+        for result in head["results"]:
+            result["median_ms"] = 12.0
+            result["p95_ms"] = 12.1
+            result["worst_median_ms"] = 12.1
+            result["worst_p95_ms"] = 12.2
+        head["results"][-1]["median_ms"] = 11.5
+        head["results"][-1]["p95_ms"] = 11.6
+        head["results"][-1]["worst_median_ms"] = 11.5
+        head["results"][-1]["worst_p95_ms"] = 11.6
+        result = compare(head, ceiling=ceiling, floor=floor_for(ceiling))
+        self.assertFalse(result["failed"], markdown(result))
+
+    def test_one_workload_standing_out_of_a_slow_round_fails(self):
+        names = [
+            ("storage/stats", 20.0),
+            ("storage/search/common", 50.0),
+            ("process/cli/decks", 500.0),
+            ("mcp/startup", 1000.0),
+            ("format/import-apkg", 1000.0),
+        ]
+        ceiling = report([(name, budget, 10.0) for name, budget in names])
+        head = copy.deepcopy(ceiling)
+        for result in head["results"]:
+            result["median_ms"] = 13.0
+            result["p95_ms"] = 13.1
+            result["worst_median_ms"] = 13.0
+            result["worst_p95_ms"] = 13.1
+        head["results"][-1]["median_ms"] = 30.0
+        head["results"][-1]["p95_ms"] = 30.2
+        head["results"][-1]["worst_median_ms"] = 30.1
+        head["results"][-1]["worst_p95_ms"] = 30.3
+        result = compare(head, ceiling=ceiling, floor=floor_for(ceiling))
+        self.assertTrue(result["failed"], markdown(result))
+        row = next(row for row in result["rows"] if row["name"] == "format/import-apkg")
+        self.assertEqual(row["status"], "fail")
+
+    def test_a_sub_millisecond_workload_is_judged_by_its_budget(self):
+        ceiling = report([("core/fsrs/schedule", 10.0, 0.000681)])
+        head = copy.deepcopy(ceiling)
+        head["results"][0].update({
+            "median_ms": 0.002554,
+            "p95_ms": 0.004,
+            "worst_median_ms": 0.0026,
+            "worst_p95_ms": 0.0042,
+        })
+        result = compare(head, ceiling=ceiling, floor=floor_for(ceiling))
+        self.assertFalse(result["failed"], markdown(result))
+        self.assertTrue(any(
+            item["kind"] == "noise"
+            for item in result["rows"][0]["findings"]
+        ))
+
     def test_raised_budget_fails(self):
         ceiling = report([("storage/search", 100.0, 10.0)])
         head = report([("storage/search", 200.0, 9.0)])

@@ -15,6 +15,16 @@ from pathlib import Path
 
 VERSION = 1
 FAIL_MARGIN = 0.05
+# Workloads this fast cannot be compared across runners: the ceiling round and
+# the head round usually land on different machines, and the timer's own
+# resolution and the scheduler's jitter are the same order as the workload. The
+# budget still applies to them.
+RESOLUTION_MS = 0.01
+# A round that is uniformly slower than the ceiling round measured a busy
+# runner, not a set of regressions. The shift is taken from the workloads that
+# can be compared, and never discounts more than a quarter of the ceiling.
+MIN_SHIFT_WORKLOADS = 5
+MAX_SHIFT_ALLOWANCE = 0.25
 NAME = re.compile(r"^[a-z0-9][a-z0-9/_-]*$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 COMMENT_MARKER = "<!-- ranki-performance -->"
@@ -261,9 +271,9 @@ def result_map(report):
     return {item["name"]: item for item in report["results"]} if report else {}
 
 
-def regression(label, value, best, worst, own_best, own_worst):
+def regression(label, value, best, worst, own_best, own_worst, slack=0.0):
     bound = worst if worst > 0 else best
-    margin = max(bound * FAIL_MARGIN, worst - best, own_worst - own_best)
+    margin = max(bound * FAIL_MARGIN, worst - best, own_worst - own_best) + slack
     if value > bound + margin:
         return {
             "kind": "ceiling",
@@ -292,6 +302,30 @@ def timer_noise_dominates(current, reference):
         current["worst_median_ms"] - current["median_ms"],
     )
     return max(current["worst_gap_ms"], reference["worst_gap_ms"]) > margin
+
+
+def round_shift(after, reference, method):
+    """Return how much slower this round ran overall, as a ratio.
+
+    Every ceiling variant is re-measured beside the head, but on a different
+    runner, so a busy machine slows the whole round together. The median
+    relative change across the workloads that can be resolved estimates that
+    shift, and a workload has to stand out from it to count as a regression.
+    """
+    changes = []
+    for name, (result, reference_method) in reference.items():
+        current = after.get(name)
+        if current is None or reference_method != method:
+            continue
+        if result["median_ms"] < RESOLUTION_MS or current["median_ms"] < RESOLUTION_MS:
+            continue
+        changes.append(current["median_ms"] / result["median_ms"] - 1.0)
+    if len(changes) < MIN_SHIFT_WORKLOADS:
+        return 0.0
+    changes.sort()
+    middle = len(changes) // 2
+    median = (changes[middle] if len(changes) % 2 else (changes[middle - 1] + changes[middle]) / 2.0)
+    return min(max(median, 0.0), MAX_SHIFT_ALLOWANCE)
 
 
 def compare(head, base=None, ceiling=None, floor=None, ceiling_dir=None):
@@ -347,6 +381,7 @@ def compare(head, base=None, ceiling=None, floor=None, ceiling_dir=None):
     for name, record in floor.get("metrics", {}).items():
         budgets[name] = min(budgets.get(name, record["budget_ms"]), record["budget_ms"])
     names = sorted(set(after) | set(main) | set(floor.get("metrics", {})))
+    shift = round_shift(after, reference, head["method"])
     rows = []
     for name in names:
         current = after.get(name)
@@ -409,11 +444,18 @@ def compare(head, base=None, ceiling=None, floor=None, ceiling_dir=None):
                         "failed": False,
                         "note": "timer gap exceeds the regression margin; budget still applies",
                     })
+                elif ceiling_result["median_ms"] < RESOLUTION_MS:
+                    findings.append({
+                        "kind": "noise",
+                        "failed": False,
+                        "note": "under ten microseconds, so only the budget can judge it",
+                    })
                 else:
+                    slack = shift * max(ceiling_result["median_ms"], ceiling_result["worst_median_ms"])
                     for finding in [
-                        regression("median", current["median_ms"], ceiling_result["median_ms"], ceiling_result["worst_median_ms"], current["median_ms"], current["worst_median_ms"]),
-                        regression("p95", current["p95_ms"], ceiling_result["p95_ms"], ceiling_result["worst_p95_ms"], current["p95_ms"], current["worst_p95_ms"]),
-                        regression("worst gap", current["max_gap_ms"], ceiling_result["max_gap_ms"], ceiling_result["worst_gap_ms"], current["max_gap_ms"], current["worst_gap_ms"]),
+                        regression("median", current["median_ms"], ceiling_result["median_ms"], ceiling_result["worst_median_ms"], current["median_ms"], current["worst_median_ms"], slack),
+                        regression("p95", current["p95_ms"], ceiling_result["p95_ms"], ceiling_result["worst_p95_ms"], current["p95_ms"], current["worst_p95_ms"], slack),
+                        regression("worst gap", current["max_gap_ms"], ceiling_result["max_gap_ms"], ceiling_result["worst_gap_ms"], current["max_gap_ms"], current["worst_gap_ms"], slack),
                     ]:
                         if finding:
                             findings.append(finding)
