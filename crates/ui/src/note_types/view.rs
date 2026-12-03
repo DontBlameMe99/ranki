@@ -632,7 +632,7 @@ impl State {
     }
 }
 
-/// One entry of the type list: its name over its field and card counts.
+/// One entry of the type list: its name over its field and card template counts.
 fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
     let colors = style.colors;
     let selected = state.note_types.selected == Some(model.id);
@@ -669,7 +669,7 @@ fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
                 text(format!(
                     "{} / {}",
                     counted(model.fields.len(), "field"),
-                    counted(model.templates.len(), "card"),
+                    counted(model.templates.len(), "card template"),
                 ))
                 .font(theme::text_style(12.0, 400.0))
                 .color(colors.subtext)
