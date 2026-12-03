@@ -302,6 +302,42 @@ fn the_remove_dialog_keeps_its_buttons_off_the_panel_edge() -> Result<(), String
 }
 
 #[test]
+fn a_right_click_opens_the_menu_without_lighting_the_three_dot_button()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let colors = f.rt.state.colors();
+    let lit = theme::alpha(colors.mauve, 0.16);
+    let deck = f.deck;
+    let trigger = format!("decks-menu-{deck}-trigger");
+    let row = by_key(&f.rt, "deck-row-Seeded").rect;
+    let (x, y) = (row[0] + 120.0, row[1] + row[3] * 0.5);
+
+    f.rt.secondary_down(x, y);
+    f.rt.secondary_up(x, y);
+    f.rt.frame(STEP);
+    assert!(f.rt.state.decks_ui.menu.is_some(), "the row opens the menu");
+    assert_ne!(
+        by_key(&f.rt, &trigger).fill,
+        lit,
+        "a right click leaves the three-dot button unlit"
+    );
+
+    click_key(&mut f.rt, "decks-search")?;
+    assert!(
+        f.rt.state.decks_ui.menu.is_none(),
+        "a press outside the menu closes it"
+    );
+
+    click_key(&mut f.rt, &trigger)?;
+    assert_eq!(
+        by_key(&f.rt, &trigger).fill,
+        lit,
+        "the pressed button holds its open shade"
+    );
+    Ok(())
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "one test walks the header and summary in layout order"

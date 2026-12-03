@@ -211,6 +211,7 @@ fn deck_row(
                         state.decks_ui.menu = Some(MenuState {
                             id,
                             at: Some(press),
+                            lit: false,
                         });
                     }
                 },
@@ -440,7 +441,7 @@ fn row_actions(
         .justify_end()
         .gap(theme::SPACE_INLINE);
     if let Some(id) = deck_row.id {
-        let is_open = menu.is_some_and(|menu| menu.id == id);
+        let is_open = menu.is_some_and(|menu| menu.lit && menu.id == id);
         let key = format!("decks-menu-{id}-trigger");
         let shades = components::Shades {
             border: theme::alpha(colors.text, 0.0),
@@ -475,7 +476,7 @@ fn row_actions(
                 )
                 .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                     let at = tx.press_point().map(|press| press.window());
-                    state.decks_ui.menu = Some(MenuState { id, at });
+                    state.decks_ui.menu = Some(MenuState { id, at, lit: true });
                 }),
         ));
     }

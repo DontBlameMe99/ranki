@@ -26,6 +26,9 @@ const FORECAST_DAYS: usize = 7;
 pub struct MenuState {
     pub(super) id: Id,
     pub(super) at: Option<PointerPress>,
+    /// The three-dot button opened the menu, so the button holds its open
+    /// shade. A right click on the row leaves the button alone.
+    pub(super) lit: bool,
 }
 
 /// A package job running off the UI thread.
