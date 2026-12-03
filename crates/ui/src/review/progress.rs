@@ -149,14 +149,6 @@ pub(super) const fn rating_name(rating: Rating) -> &'static str {
     }
 }
 
-pub(super) fn summary_title(answered: usize) -> String {
-    match answered {
-        0 => String::from("Nothing due"),
-        1 => String::from("One card reviewed"),
-        _ => format!("{answered} cards reviewed"),
-    }
-}
-
 pub(super) fn skipped_copy(load_errors: usize) -> String {
     if load_errors == 1 {
         String::from("1 card was skipped.")

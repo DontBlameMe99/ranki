@@ -4,7 +4,7 @@
 use super::{
     EPS, Fixture, Rt, STEP, assert_close, by_key, click_key, color_near,
     counting_seed, counting_seed_with, no_save, press, runtime_at, seed,
-    start_review, stats_descendants, stats_element, text, typing_seed,
+    start_review, stats_descendants, stats_element, text, text_in, typing_seed,
 };
 use crate::{
     app::{
@@ -349,6 +349,15 @@ fn summary_and_end_release_the_store_session() -> Result<(), String> {
     assert!(f.rt.state.review.current.is_none());
     assert_eq!(sessions.ends(), 1, "the summary releases the session");
     assert!(!f.rt.state.review.session_open);
+    let summary = by_key(&f.rt, "review-summary");
+    text_in(&f.rt, "Studying complete", &summary);
+    assert!(
+        !f.rt.elements().into_iter().any(|element| {
+            !element.exiting
+                && element.text.as_deref() == Some("SESSION COMPLETE")
+        }),
+        "the heading replaces the overline"
+    );
 
     f.rt.update(|state, tx| dispatch(state, UiAction::EndSession, tx));
     assert_eq!(f.rt.state.view, View::Decks);
