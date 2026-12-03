@@ -216,7 +216,11 @@
             ripsecrets.enable = true;
             typos = {
               enable = true;
-              settings.config.default.extend-words.PN = "PN";
+              settings.config.default.extend-words = {
+                PN = "PN";
+                # `\nin` is an amssymb alias for `\notin`.
+                nin = "nin";
+              };
             };
             check-toml.enable = true;
             check-yaml.enable = true;
