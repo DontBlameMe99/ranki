@@ -32,6 +32,23 @@ pub(super) fn preview_panel(
         .models
         .get(state.add.model_index)
         .map_or(0, |model| model.card_ordinals(&fields).len());
+    let mut header = row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .justify_between()
+        .child(
+            text("Preview")
+                .font(s::preview_heading())
+                .color(colors.text),
+        );
+    if cards != 1 {
+        header = header.child(
+            text(format!("{cards} cards"))
+                .font(s::footer_muted())
+                .color(colors.subtext),
+        );
+    }
     let mut panel = col()
         .key("add-preview")
         .w(width)
@@ -39,26 +56,7 @@ pub(super) fn preview_panel(
         .padding(s::PREVIEW_PAD)
         .radius(s::PREVIEW_RADIUS)
         .fill(colors.surface0)
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .justify_between()
-                .child(
-                    text("Preview")
-                        .font(s::preview_heading())
-                        .color(colors.text),
-                )
-                .child(
-                    text(format!(
-                        "{cards} {}",
-                        if cards == 1 { "card" } else { "cards" }
-                    ))
-                    .font(s::footer_muted())
-                    .color(colors.subtext),
-                ),
-        );
+        .child(header);
     let Some(preview) = state.add.preview.as_ref() else {
         let blocked = state
             .add
