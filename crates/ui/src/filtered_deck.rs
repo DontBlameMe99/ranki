@@ -10,6 +10,7 @@ use rune_kit as kit;
 use crate::app::{State as AppState, ToastKind};
 use crate::components;
 use crate::components::ButtonTone;
+use crate::decks;
 use crate::theme::{self, Style};
 
 /// The dialog's editable form.
@@ -145,6 +146,7 @@ pub fn save(state: &mut AppState, _tx: &mut Tx) {
             state.filtered_deck = State::default();
             state.selected = Some(deck_id);
             state.reload_collection();
+            decks::refresh(state);
             state.toast(
                 ToastKind::Success,
                 format!("Filtered deck ready with {cards} cards"),
