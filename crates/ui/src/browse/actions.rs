@@ -10,7 +10,7 @@ use crate::app::{
     SetAside, State as AppState, ToastKind, UiAction, View, dispatch,
     set_aside_for_key,
 };
-use crate::review;
+use crate::{add_card, review};
 
 use super::{
     CardMenu, UndoEntry,
@@ -159,6 +159,22 @@ pub(super) fn select_card(state: &mut AppState, id: Id, tx: &Tx) {
     if let Some(anchor) = state.browse.selected.primary() {
         let _ = ensure_card_loaded(state, anchor);
     }
+}
+
+/// Opens the card's note in the edit form, as a double click and the card
+/// menu's Edit item do.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a card and its note are both named by the row and the menu"
+)]
+pub(super) fn edit_card(
+    state: &mut AppState,
+    id: Id,
+    note_id: Id,
+    tx: &mut Tx,
+) {
+    state.browse.menu = None;
+    add_card::edit_note(state, id, note_id, tx);
 }
 
 /// Where a menu opened from `tx` should sit.

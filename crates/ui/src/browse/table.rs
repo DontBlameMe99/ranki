@@ -4,7 +4,9 @@ use ranki_model::Id;
 use rune::{Align, Color, El, Span, TextStyle, Tx, col, el, rich, row, text};
 
 use super::{
-    actions::{open_card_menu, press_point, select_card, toggle_group},
+    actions::{
+        edit_card, open_card_menu, press_point, select_card, toggle_group,
+    },
     collapse::{COLLAPSE_MOTION, row_exit},
     data::{BrowseGroup, BrowserRow, LEECH_TAG},
     icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
@@ -301,6 +303,7 @@ pub(super) fn card_row(
 ) -> El {
     let wide = columns.0 > 0.0;
     let question = row_data.question.clone();
+    let note_id = row_data.note.id;
     let (card_indent, marker_x, card_marker_x) = if wide {
         (CARD_INDENT, MARKER_X, CARD_MARKER_X)
     } else {
@@ -347,6 +350,9 @@ pub(super) fn card_row(
         })
         .on_secondary_press(move |state: &mut AppState, press, _tx| {
             open_card_menu(state, id, press);
+        })
+        .on_double_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+            edit_card(state, id, note_id, tx);
         })
         .child(question_element(id, row_data, colors));
     if wide {

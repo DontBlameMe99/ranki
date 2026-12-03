@@ -11,7 +11,6 @@ use rune::{
 use rune_kit::{self as kit, Dialog, ScrollBar};
 
 use crate::{
-    add_card,
     app::{Confirmation, State as AppState},
     browse::icons::SEARCH,
     components::{self, ButtonTone},
@@ -22,8 +21,8 @@ use crate::{
 use super::{
     MIN_WIDE_TABLE_WIDTH, Prompt,
     actions::{
-        bury_cards, edit_tags, move_cards, navigation_keys, shortcut_keys,
-        suspend_cards,
+        bury_cards, edit_card, edit_tags, move_cards, navigation_keys,
+        shortcut_keys, suspend_cards,
     },
     collapse::collapse_offsets,
     data::{BrowseEntry, load_visible_rows},
@@ -674,8 +673,7 @@ fn edit_item(id: Id, note_id: Id) -> kit::MenuItem {
         .key("browse-edit")
         .icon(&PENCIL)
         .on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
-            state.browse.menu = None;
-            add_card::edit_note(state, id, note_id, tx);
+            edit_card(state, id, note_id, tx);
         })
 }
 

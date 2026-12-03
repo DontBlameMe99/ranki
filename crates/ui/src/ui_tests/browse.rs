@@ -3,8 +3,9 @@
 
 use super::{
     EPS, Fixture, Rt, STEP, assert_close, assert_near, by_key, click_key,
-    click_key_with, contains, counting_seed, descendants, expand_browse_decks,
-    no_save, press, row_count, runtime_at, seed, start_review, text, text_in,
+    click_key_with, contains, counting_seed, descendants, double_click_key,
+    expand_browse_decks, no_save, press, row_count, runtime_at, seed,
+    start_review, text, text_in,
 };
 use crate::{
     app::{self, Confirmation, ToastKind, UiAction, View, dispatch},
@@ -77,6 +78,49 @@ fn browse_card_menus_open_from_the_row_and_actions_button() -> Result<(), String
             Some(Confirmation::RemoveCards { ref ids, .. }) if ids.as_slice() == [id]
         ),
         "the right-click menu acts on the card"
+    );
+    Ok(())
+}
+
+#[test]
+fn double_clicking_a_card_row_opens_it_for_editing() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id =
+        f.rt.state
+            .browse
+            .selected
+            .primary()
+            .ok_or("no selected card")?;
+    let note_id =
+        f.rt.state
+            .store
+            .card(id)
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?
+            .note_id;
+    let front =
+        f.rt.state
+            .store
+            .note(note_id)
+            .map_err(|error| error.to_string())?
+            .and_then(|note| note.fields.first().cloned())
+            .ok_or("no note field")?;
+
+    double_click_key(&mut f.rt, &format!("browse-row-{id}"))?;
+    f.rt.frame(STEP);
+
+    assert_eq!(
+        f.rt.state.view,
+        View::AddCard,
+        "a double click opens the card in the edit form"
+    );
+    assert_eq!(
+        f.rt.state.add.draft().fields.first().cloned(),
+        Some(front),
+        "the form loads the note behind the card"
     );
     Ok(())
 }

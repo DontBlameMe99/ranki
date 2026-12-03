@@ -363,6 +363,12 @@ fn click_key(rt: &mut Rt, key: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Two clicks on one element, close enough in time and place to pair.
+fn double_click_key(rt: &mut Rt, key: &str) -> Result<(), String> {
+    click_key(rt, key)?;
+    click_key(rt, key)
+}
+
 /// Clicks with modifiers held, as a Shift or Ctrl click arrives.
 fn click_key_with(rt: &mut Rt, key: &str, mods: Mods) -> Result<(), String> {
     let (x, y) = rt
