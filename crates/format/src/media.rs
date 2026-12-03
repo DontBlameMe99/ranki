@@ -653,6 +653,25 @@ mod tests {
     }
 
     #[test]
+    fn case_aliases_leave_the_stored_name_untouched() {
+        let matcher = ReferenceMatcher::new(&[
+            MediaRename {
+                from: "yo soy bajo..mp3".to_owned(),
+                to: "Yo soy bajo..mp3".to_owned(),
+            },
+            MediaRename {
+                from: "él tiene un monopatín..mp3".to_owned(),
+                to: "Él tiene un monopatín..mp3".to_owned(),
+            },
+        ]);
+        let text =
+            "<img src=\"Yo soy bajo..mp3\"> [sound:Él tiene un monopatín..mp3]";
+        let rewritten = matcher.rewrite(text);
+        assert!(matches!(&rewritten, Cow::Borrowed(_)));
+        assert_eq!(rewritten, text);
+    }
+
+    #[test]
     fn ambiguous_case_variants_are_not_rewritten() {
         let matcher = ReferenceMatcher::new(&[
             MediaRename {

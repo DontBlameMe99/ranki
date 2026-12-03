@@ -4,7 +4,6 @@ use std::sync::LazyLock;
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 
-use crate::media::percent_encode;
 use crate::media::sha1_hex;
 
 type Lookup<'a> = dyn Fn(&str) -> Option<String> + 'a;
@@ -374,12 +373,13 @@ fn reference_replacement(old: &str, lookup: &Lookup) -> Option<String> {
         }
     }
     let replacement = found?;
-    if decoded_text != old {
-        Some(encode_entities(&replacement))
-    } else if old.contains('%') || old.chars().any(char::is_whitespace) {
-        Some(percent_encode(&replacement))
-    } else {
+    if replacement == decoded_text {
+        return None;
+    }
+    if decoded_text == old {
         Some(replacement)
+    } else {
+        Some(encode_entities(&replacement))
     }
 }
 
@@ -392,9 +392,9 @@ mod tests {
     use super::latex_media_names;
     use super::media_reference_names;
     use super::percent_decode;
-    use super::percent_encode;
     use super::rewrite_media_references;
     use super::strip_html;
+    use crate::media::percent_encode;
     use crate::media::sha1_hex;
 
     use std::borrow::Cow;
@@ -505,8 +505,48 @@ mod tests {
         let text = "<img src=\"old%20file.png\"> <img src=\"a&amp;b.png\">";
         assert_eq!(
             rewrite_media_references(text, &lookup, false),
-            "<img src=\"new%20sound.mp3\"> <img src=\"x&amp;y.png\">"
+            "<img src=\"new sound.mp3\"> <img src=\"x&amp;y.png\">"
         );
+    }
+
+    #[test]
+    fn keeps_a_reference_that_already_names_its_file() {
+        let lookup = |name: &str| match name {
+            "Yo soy bajo..mp3" => Some("Yo soy bajo..mp3".to_owned()),
+            "Él tiene un monopatín..mp3" => {
+                Some("Él tiene un monopatín..mp3".to_owned())
+            }
+            _ => None,
+        };
+        let text =
+            "<img src=\"Yo soy bajo..mp3\"> [sound:Él tiene un monopatín..mp3]";
+        let rewritten = rewrite_media_references(text, &lookup, false);
+        assert!(matches!(&rewritten, Cow::Borrowed(_)));
+        assert_eq!(rewritten, text);
+    }
+
+    #[test]
+    fn writes_a_renamed_file_literally() {
+        let lookup = |name: &str| match name {
+            "old photo.png" => Some("new photo.png".to_owned()),
+            _ => None,
+        };
+        let text = "<img src=\"old photo.png\"> [sound:old photo.png]";
+        assert_eq!(
+            rewrite_media_references(text, &lookup, false),
+            "<img src=\"new photo.png\"> [sound:new photo.png]"
+        );
+    }
+
+    #[test]
+    fn leaves_a_reference_to_a_missing_file_alone() {
+        let lookup = |name: &str| {
+            (name == "present.png").then(|| "renamed.png".to_owned())
+        };
+        let text = "<img src=\"missing file.png\"> [sound:gone.mp3]";
+        let rewritten = rewrite_media_references(text, &lookup, false);
+        assert!(matches!(&rewritten, Cow::Borrowed(_)));
+        assert_eq!(rewritten, text);
     }
 
     #[test]

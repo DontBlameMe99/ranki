@@ -489,6 +489,38 @@ fn import_references_only_media_and_recomputes_note_fields() {
 }
 
 #[test]
+fn import_keeps_a_media_reference_as_the_note_wrote_it() {
+    let field =
+        "<img src=\"Yo soy bajo..mp3\"> [sound:Él tiene un monopatín..mp3]";
+    let fixture = Fixture::new(field);
+    let names = ["Yo soy bajo..mp3", "Él tiene un monopatín..mp3"];
+    for name in names {
+        fs::write(fixture.media.join(name), name.as_bytes()).unwrap();
+    }
+    let package = fixture.dir.path().join("encoded.apkg");
+    export_apkg_with_options(
+        &fixture.collection,
+        &fixture.media,
+        &package,
+        ExportOptions::default(),
+    )
+    .unwrap();
+
+    let (collection, media) = fixture.import(&package, "encoded");
+
+    let (fields, sort_field, _) = note_row(&collection);
+    let first_field = fields.split('\u{001f}').next().unwrap_or_default();
+    assert_eq!(first_field, field);
+    assert_eq!(
+        sort_field,
+        strip_html_preserving_media_filenames(first_field)
+    );
+    for name in names {
+        assert_eq!(fs::read(media.join(name)).unwrap(), name.as_bytes());
+    }
+}
+
+#[test]
 fn package_media_with_static_names_is_imported_without_a_reference() {
     let fixture = Fixture::new("<img src=pic.png> front");
     let latex = format!("latex-{}.png", sha1_hex(b"latex"));
