@@ -1,5 +1,6 @@
 //! The deck options estimate: reviews expected on each of the next days.
 
+use crate::components::Tip;
 use rune::{El, col, el, row, text};
 
 use crate::theme::{self, Bordered, Palette, Rounding};
@@ -104,7 +105,7 @@ fn bar(colors: Palette, index: usize, count: usize, peak: usize) -> El {
         .justify_end()
         .rounded(Rounding::Mark)
         .fill(colors.surface0)
-        .help(bar_help(index, count))
+        .tip(bar_help(index, count))
         .child(
             el().w_full()
                 .h(height(count, peak))

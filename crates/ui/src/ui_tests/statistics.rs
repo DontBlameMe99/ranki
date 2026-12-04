@@ -258,7 +258,10 @@ fn statistics_tiles_match_the_spec_insets() -> Result<(), String> {
         assert_fill(tile.fill, "#181825ff", key);
         let children: Vec<rune::ElementInfo> = stats_descendants(&f.rt, &tile)
             .into_iter()
-            .filter(|element| element.rect[2] > 0.0 && element.rect[3] > 0.0)
+            .filter(|element| {
+                // The tooltip hangs from a two-point anchor inside the tile.
+                element.rect[2] > 2.0 || element.rect[3] > 2.0
+            })
             .collect();
         assert!(!children.is_empty(), "{key} has laid-out children");
         let left = children

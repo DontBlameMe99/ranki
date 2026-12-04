@@ -14,6 +14,7 @@ mod summary;
 mod time;
 mod trends;
 
+use crate::components::Tip;
 use std::str::from_utf8;
 
 use ranki_model::DeckStats;
@@ -205,7 +206,7 @@ fn range_picker(colors: Palette, selected: Range) -> El {
                 .checked(picked)
                 .focusable(true)
                 .label(range.label())
-                .help(range_help(range))
+                .tip(range_help(range))
                 .h(30.0)
                 .pad_x(Space::BLOCK)
                 .rounded(Rounding::Chip)

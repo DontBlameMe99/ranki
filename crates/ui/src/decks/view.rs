@@ -1,5 +1,6 @@
 //! Deck table: visible rows, row rendering, and the empty state.
 
+use crate::components::Tip;
 use std::{borrow::Cow, collections::HashSet};
 
 use crate::theme::Pad;
@@ -315,7 +316,7 @@ fn deck_row(
                     false,
                     colors,
                 )
-                .help("New cards here and in its subdecks, not answered yet."),
+                .tip("New cards here and in its subdecks, not answered yet."),
             )
             .child(
                 count_cell(
@@ -325,7 +326,7 @@ fn deck_row(
                     false,
                     colors,
                 )
-                .help("Learning cards here and in its subdecks, back within minutes."),
+                .tip("Learning cards here and in its subdecks, back within minutes."),
             )
             .child(
                 count_cell(
@@ -335,7 +336,7 @@ fn deck_row(
                     true,
                     colors,
                 )
-                .help("Review cards here and in its subdecks, back in days or months."),
+                .tip("Review cards here and in its subdecks, back in days or months."),
             );
     }
     line.child(row_actions(state.decks_ui.menu, style, deck_row, columns))
@@ -381,7 +382,7 @@ fn name_cell(
                 } else {
                     "Expand deck"
                 })
-                .help(if deck_row.expanded {
+                .tip(if deck_row.expanded {
                     "Click to collapse"
                 } else {
                     "Click to expand"
@@ -551,7 +552,7 @@ fn row_actions(
                 .fill(shades.fill)
                 .role("button")
                 .label("Deck actions")
-                .help("Click to manage deck")
+                .tip("Click to manage deck")
                 .child(
                     text("•••")
                         .font(theme::text_style(11.0, 400.0).tracking(2.0))

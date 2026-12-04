@@ -1,6 +1,7 @@
 //! Retention card: what share of the reviews you actually remembered over the
 //! chosen range, and young against mature cards.
 
+use crate::components::Tip;
 use rune::{Color, El, col, row, text};
 
 use crate::{
@@ -44,7 +45,7 @@ impl State {
         ];
         let tiles = row_of(
             windows.map(|(key, name, tally, hue, help)| {
-                tile(key, name, tally, hue, colors).help(help)
+                tile(key, name, tally, hue, colors).tip(help)
             }),
             TILE_MIN_WIDTH,
         );

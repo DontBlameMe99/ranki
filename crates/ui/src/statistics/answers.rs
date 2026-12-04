@@ -1,6 +1,7 @@
 //! Answers card: how the window's reviews were graded, overall and by the state
 //! the card was in.
 
+use crate::components::Tip;
 use rune::{El, col, el, row, text};
 
 use crate::{
@@ -135,7 +136,7 @@ fn legend(state: &AppState, percents: &[usize; 4], total: usize) -> El {
                 .key(format!("stats-answers-legend-{index}"))
                 .items_center()
                 .gap_by(Space::GROUP)
-                .help(help)
+                .tip(help)
                 .child(
                     el().w(8.0)
                         .h(8.0)
@@ -171,7 +172,7 @@ fn state_row(
         .w_full()
         .items_center()
         .gap_by(Space::RELATED)
-        .help(state_help(index))
+        .tip(state_help(index))
         .child(
             row()
                 .w(58.0)

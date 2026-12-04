@@ -1,5 +1,6 @@
 //! The sync card: sign-in form, progress pill, conflict choice, and auto sync.
 
+use crate::components::Tip;
 use rune::{Color, Cursor, Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit as kit;
 
@@ -246,7 +247,7 @@ fn input_field(
         .label(label)
         .control(input.build(kit))
         .build(kit)
-        .help(help)
+        .tip(help)
 }
 
 fn activity_pill(activity: SyncActivity, colors: Palette) -> El {

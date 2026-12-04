@@ -1,5 +1,6 @@
 //! The desktop navigation rail: its resizable width and its destinations.
 
+use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
 use std::{cell::RefCell, collections::HashMap};
@@ -438,7 +439,7 @@ fn rail_header(state: &AppState, nav: &State, spring: Spring) -> El {
         .key("nav-mark")
         .live_offset(nav.mark_offset.smooth(spring));
     if compact {
-        mark = mark.help("Ranki");
+        mark = mark.tip("Ranki");
     }
     row()
         .pad_x(Space::GROUP)
@@ -488,7 +489,7 @@ fn add_entry(state: &AppState, nav: &State, spring: Spring) -> El {
             )),
     );
     if compact {
-        entry = entry.help("Add card");
+        entry = entry.tip("Add card");
     }
     entry
         .child(rail_word(
@@ -566,7 +567,7 @@ fn rail_item(
             )),
     );
     if compact {
-        entry = entry.help(item.label);
+        entry = entry.tip(item.label);
     }
     entry
         .child(rail_word(

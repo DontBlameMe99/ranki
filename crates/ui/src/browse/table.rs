@@ -1,5 +1,6 @@
 //! Rows, columns, and panels drawn by the browse screen.
 
+use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
 use ranki_model::Id;
@@ -436,7 +437,7 @@ pub(super) fn card_row(
                     .fill(Color::TRANSPARENT)
                     .role("button")
                     .label("Card actions")
-                    .help("Click to manage card")
+                    .tip("Click to manage card")
                     .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                         let at = press_point(state, tx);
                         open_card_menu(state, id, at);

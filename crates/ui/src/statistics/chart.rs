@@ -1,5 +1,6 @@
 //! Shared bar-chart pieces for the statistics cards.
 
+use crate::components::Tip;
 use rune::{Color, El, el, row, text};
 
 use crate::theme::{self, Bordered, Palette, Rounding};
@@ -119,17 +120,12 @@ pub(super) fn axis_cell(
     help: &'static str,
     colors: Palette,
 ) -> El {
-    row()
-        .grow(1.0)
-        .min_w(0.0)
-        .justify_center()
-        .help(help)
-        .child(
-            text(label)
-                .font(theme::text_style(11.0, 400.0))
-                .color(colors.subtext)
-                .max_lines(1),
-        )
+    row().grow(1.0).min_w(0.0).justify_center().tip(help).child(
+        text(label)
+            .font(theme::text_style(11.0, 400.0))
+            .color(colors.subtext)
+            .max_lines(1),
+    )
 }
 
 /// Dates at the two ends of a plot, for bars that cannot carry their own.

@@ -1,6 +1,7 @@
 //! Time card: how long you studied, how long each card took, and when in the
 //! day the studying happened.
 
+use crate::components::Tip;
 use rune::{El, col, el, row, text};
 
 use crate::{
@@ -88,7 +89,7 @@ fn tiles(colors: Palette, slice: &Slice) -> El {
                 .pad_y(Space::BLOCK)
                 .rounded(Rounding::Control)
                 .fill(colors.mantle)
-                .help(help)
+                .tip(help)
                 .child(label(name, 13.0, colors.subtext))
                 .child(
                     text(value)

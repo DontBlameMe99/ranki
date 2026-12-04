@@ -1,5 +1,6 @@
 //! The filtered deck dialog: saved searches, limits, order and preview delays.
 
+use crate::components::Tip;
 use ranki_model::FilteredDeck;
 use ranki_model::FilteredOrder;
 use ranki_model::FilteredSearchTerm;
@@ -434,7 +435,7 @@ where
                 .build(kit),
         )
         .build(kit)
-        .help(help)
+        .tip(help)
 }
 
 #[expect(
@@ -515,7 +516,7 @@ fn order_select(
         .label("Ordering")
         .control(select.build(kit, popups))
         .build(kit)
-        .help("The order the gathered cards come back in.")
+        .tip("The order the gathered cards come back in.")
 }
 
 #[expect(
@@ -540,7 +541,7 @@ where
         .items_center()
         .justify_between()
         .gap_by(Space::BLOCK)
-        .help(help)
+        .tip(help)
         .child(
             col().grow(1.0).min_w(0.0).child(
                 text(label)

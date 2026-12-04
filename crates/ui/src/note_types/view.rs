@@ -7,6 +7,7 @@
     reason = "the screen renders one tree of builder elements"
 )]
 
+use crate::components::Tip;
 use std::borrow::Cow;
 
 use ranki_model::NoteModel;
@@ -224,7 +225,7 @@ impl State {
                         "Cancel",
                     )
                     .key("note-types-create-cancel")
-                    .help("Close without creating a note type")
+                    .tip("Close without creating a note type")
                     .on_press_tx(
                         |state: &mut AppState, _tx: &mut Tx| {
                             close_create(state);
@@ -239,7 +240,7 @@ impl State {
                         "Create",
                     )
                     .key("note-types-create-submit")
-                    .help("Create this note type")
+                    .tip("Create this note type")
                     .on_press_tx(
                         |state: &mut AppState, _tx: &mut Tx| {
                             submit_create(state);
@@ -265,7 +266,7 @@ impl State {
             "New note type",
         )
         .key("note-types-new")
-        .help("Create a note type")
+        .tip("Create a note type")
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             open_create(state, tx);
         });
@@ -476,7 +477,7 @@ impl State {
             )
             .key("note-type-delete")
             .size(theme::MOBILE_TOUCH_TARGET, theme::MOBILE_TOUCH_TARGET)
-            .help("Delete this note type and every note and card of it")
+            .tip("Delete this note type and every note and card of it")
             .on_press_tx(
                 move |state: &mut AppState, _tx: &mut Tx| {
                     ask_remove(state, vec![id]);
@@ -504,7 +505,7 @@ impl State {
         let save =
             components::button(style, Tone::Primary, &icons::CHECK, "Save")
                 .key("note-type-save")
-                .help("Save this note type")
+                .tip("Save this note type")
                 .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state));
         let controls = row()
             .flex_wrap()
@@ -582,7 +583,7 @@ impl State {
                     "Add field",
                 )
                 .key("note-field-add")
-                .help("Add a field")
+                .tip("Add a field")
                 .on_press_tx(
                     |state: &mut AppState, _tx: &mut Tx| {
                         add_field(state);
@@ -672,7 +673,7 @@ impl State {
                         "Add card",
                     )
                     .key("note-card-add")
-                    .help("Add a card template")
+                    .tip("Add a card template")
                     .on_press_tx(
                         |state: &mut AppState, _tx: &mut Tx| {
                             add_card(state);

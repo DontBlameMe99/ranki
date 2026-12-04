@@ -1,5 +1,6 @@
 //! Markup toolbar that wraps the selected field text in Anki markup.
 
+use crate::components::Tip;
 use ranki_model::{MathSyntax, NoteModel};
 use rune::{Color, El, Icon, Span, Tx, el, rich, row, text};
 
@@ -143,7 +144,7 @@ pub(super) fn tool_button(
             .items_center()
             .justify_center()
             .gap_by(Space::GROUP)
-            .help(tip.into())
+            .tip(tip.into())
             .on_press_tx(on_press)
             .child(content),
     )
@@ -170,7 +171,7 @@ fn cloze_button(colors: Palette, index: usize, hints: bool) -> El {
             .items_center()
             .justify_center()
             .gap_by(Space::GROUP)
-            .help("Cloze")
+            .tip("Cloze")
             .cursor(rune::Cursor::Pointer)
             .on_press_tx(move |s: &mut AppState, _tx: &mut Tx| {
                 wrap_markup(s, index, "{{c1::", "}}");

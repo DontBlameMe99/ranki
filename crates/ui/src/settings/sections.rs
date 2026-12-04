@@ -1,5 +1,6 @@
 //! Settings cards: appearance, study, easy days, backup, and sync.
 
+use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
 use ranki_model::LeechAction;
@@ -72,7 +73,7 @@ pub(super) fn appearance_card(
                     app::dispatch(s, UiAction::SetTheme(choice), tx);
                 })
                 .build(colors)
-                .help("Light, dark, or whatever appearance the system uses."),
+                .tip("Light, dark, or whatever appearance the system uses."),
                 colors,
             ),
             setting_row(
@@ -353,7 +354,7 @@ pub(super) fn easy_days_card(
                     .items_center()
                     .justify_center()
                     .cursor(Cursor::Pointer)
-                    .help(easy_day_help(full_day, choice))
+                    .tip(easy_day_help(full_day, choice))
                     .on_press_tx(move |s: &mut AppState, _tx| {
                         study::set_easy_amount(s, day, choice);
                     })

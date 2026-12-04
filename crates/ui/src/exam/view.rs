@@ -1,5 +1,6 @@
 //! Exam date dialog layout: fields, the preview block, and the footer.
 
+use crate::components::Tip;
 use ranki_model::ExamPlan;
 use ranki_model::ExamStatus;
 use ranki_model::Projection;
@@ -89,7 +90,7 @@ fn text_field(
                 .build(kit),
         )
         .build(kit)
-        .help(help)
+        .tip(help)
 }
 
 fn buffer_field(kit: &kit::Kit, ui: &State) -> El {
@@ -113,7 +114,7 @@ fn buffer_field(kit: &kit::Kit, ui: &State) -> El {
         )
         .build(kit)
         .key("exam-buffer")
-        .help(
+        .tip(
             "Days before the exam that stop new cards and keep reviews, so what you learned settles.",
         )
 }

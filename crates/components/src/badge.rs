@@ -5,6 +5,7 @@ use crate::theme::Space;
 use rune::{Color, Cursor, El, Icon, TextStyle, el, row, text};
 
 use crate::theme::{Bordered, Palette, Rounding, Style, alpha, keycap_ink};
+use crate::tip::Tip;
 
 use super::tone::{Tone, interaction, shades};
 
@@ -134,7 +135,7 @@ pub fn icon_button_sized<S: 'static>(
             .rounded(Rounding::Chip)
             .fill(shades.fill)
             .label(name.clone())
-            .help(name)
+            .tip(name)
             .cursor(Cursor::Pointer)
             .child(icon(glyph, glyph_size, shades.ink)),
     )

@@ -1,5 +1,6 @@
 //! Card media: the images and sounds a field names, and how they draw.
 
+use crate::components::Tip;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -111,7 +112,7 @@ fn sound_row(state: &AppState, name: &str, colors: Palette) -> El {
         .rounded(Rounding::Pill)
         .fill(colors.surface0)
         .cursor(Cursor::Pointer)
-        .help(String::from("Play sound"))
+        .tip(String::from("Play sound"))
         .key(format!("sound-{name}"))
         .child(components::icon(&icons::PLAY, 14.0, colors.mauve))
         .child(

@@ -1,5 +1,6 @@
 //! Deck picker: the header button and the searchable deck list it opens.
 
+use crate::components::Tip;
 use rune::{El, Tx, col, row, text};
 use rune_kit as kit;
 
@@ -94,7 +95,7 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
                 .key(format!("add-deck-{index}"))
                 .role("button")
                 .label(components::deck_label(&deck.name))
-                .help(format!(
+                .tip(format!(
                     "Adds the card to {}.",
                     components::deck_label(&deck.name)
                 ))

@@ -490,17 +490,21 @@ fn decks_header_and_summary_match_the_redesign() -> Result<(), String> {
 fn deck_rows_explain_their_card_counts() -> Result<(), String> {
     let f = decks_fixture()?;
     let root = by_key(&f.rt, "deck-row-Seeded");
-    let mut counted: Vec<(f32, String)> = f
-        .rt
-        .elements()
-        .into_iter()
-        .filter(|element| !element.exiting && contains(root.rect, element.rect))
-        .filter_map(|element| {
-            let help = element.help?;
-            help.contains("in its subdecks")
-                .then_some((element.rect[0], help))
-        })
-        .collect();
+    let mut counted: Vec<(f32, String)> =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| {
+                !element.exiting
+                && contains(root.rect, element.rect)
+                // The tooltip hangs from a two-point anchor inside its cell.
+                && element.rect[2] > 2.0
+            })
+            .filter_map(|element| {
+                let help = element.help?;
+                help.contains("in its subdecks")
+                    .then_some((element.rect[0], help))
+            })
+            .collect();
     counted.sort_by(|left, right| left.0.total_cmp(&right.0));
     for (help, wanted) in counted.iter().zip([
         "New cards here and in its subdecks, not answered yet.",
