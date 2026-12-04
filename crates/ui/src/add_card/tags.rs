@@ -174,7 +174,6 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
                 })
                 .role("button")
                 .label(label.clone())
-                .tip(format!("Adds the tag {tag} to this note."))
                 .on_press_tx(move |s: &mut AppState, _| {
                     choose_tag(s, index);
                 })
@@ -182,7 +181,8 @@ pub(super) fn tag_popup(state: &AppState) -> Option<El> {
                     colors.mauve
                 } else {
                     colors.text
-                })),
+                }))
+                .tip(format!("Adds the tag {tag} to this note.")),
         );
     }
     let [anchor_x, y, anchor_w, h] = state.add.tag_anchor;

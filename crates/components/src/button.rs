@@ -36,6 +36,24 @@ pub fn button<S: 'static>(
     glyph: &'static Icon,
     label: impl Into<String>,
 ) -> El {
+    button_with_trailing::<S>(style, tone, glyph, label, None)
+}
+
+/// [`button`] with `trailing` art after its label, such as a keycap. It goes in
+/// before the tooltip, which the button's box closes: a tip added after content
+/// would move that content when the pointer arrives.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a button is its style, tone, glyph, label, and trailing art"
+)]
+pub fn button_with_trailing<S: 'static>(
+    style: Style,
+    tone: Tone,
+    glyph: &'static Icon,
+    label: impl Into<String>,
+    trailing: Option<El>,
+) -> El {
     let shades = shades(tone, style);
     let words = label.into();
     interaction::<S>(
@@ -49,6 +67,7 @@ pub fn button<S: 'static>(
                     .min_w(0.0)
                     .truncate(),
             )
+            .children(trailing)
             // The label is the tooltip, so a button explains itself on hover
             // without its screen passing anything.
             .tip(words),
@@ -143,22 +162,24 @@ pub fn dialog_button<S: 'static>(
     label: impl Into<String>,
     keycap: Option<&'static str>,
 ) -> El {
-    let action = button::<S>(style, tone, glyph, label).key(key);
-    if let Some(cap) = keycap {
-        action.child(button_keycap(style.colors, tone, cap))
-    } else {
-        action
-    }
+    button_with_trailing::<S>(
+        style,
+        tone,
+        glyph,
+        label,
+        keycap.map(|cap| button_keycap(style.colors, tone, cap)),
+    )
+    .key(key)
 }
 
 #[cfg(test)]
 mod tests {
-    use rune::{Cx, El, Env, Runtime, col, row};
+    use rune::{Cx, El, Env, HelpLook, Runtime, col, row};
 
     use crate::icons;
     use crate::theme::{self, Pad, Space};
 
-    use super::{Tone, button};
+    use super::{Tone, button, button_keycap, button_with_trailing};
 
     #[expect(
         clippy::trivially_copy_pass_by_ref,
@@ -216,5 +237,51 @@ mod tests {
             label.truncate || label.text_cut,
             "the label gives way: {label:?}"
         );
+    }
+
+    /// The keycap a button carries keeps its slot while the pointer rests on
+    /// the button: the tooltip anchor joins after it, so a hover moves nothing.
+    #[test]
+    fn a_hover_leaves_the_keycap_in_place() {
+        #[expect(
+            clippy::trivially_copy_pass_by_ref,
+            reason = "Rune view functions take the state by reference"
+        )]
+        fn view(_: &(), cx: &mut Cx<()>) -> El {
+            cx.help_look(HelpLook::system(true).delay(0.0));
+            let style = theme::Style::new(theme::mocha(), theme::Theme::Dark);
+            col().w(280.0).pad_x(Space::BLOCK).child(
+                button_with_trailing::<()>(
+                    style,
+                    Tone::Destructive,
+                    &icons::TRASH,
+                    "Delete",
+                    Some(button_keycap(
+                        style.colors,
+                        Tone::Destructive,
+                        "Enter",
+                    )),
+                )
+                .key("delete"),
+            )
+        }
+        let mut rt =
+            Runtime::new((), view, (320.0, 200.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let keycap = |rt: &Runtime<()>| {
+            rt.elements()
+                .into_iter()
+                .filter(|element| element.text.as_deref() == Some("Enter"))
+                .map(|element| (element.path, element.rect, element.exiting))
+                .collect::<Vec<_>>()
+        };
+        let at_rest = keycap(&rt);
+        assert_eq!(at_rest.len(), 1, "{at_rest:?}");
+        let (x, y) = rt.find("delete").expect("delete");
+        rt.pointer_move(x, y);
+        rt.frame(0.0);
+        rt.frame(0.0);
+        rt.help_tooltip().expect("tooltip on the button");
+        assert_eq!(keycap(&rt), at_rest, "the keycap keeps its slot on hover");
     }
 }

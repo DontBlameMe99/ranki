@@ -541,7 +541,6 @@ where
         .items_center()
         .justify_between()
         .gap_by(Space::BLOCK)
-        .tip(help)
         .child(
             col().grow(1.0).min_w(0.0).child(
                 text(label)
@@ -559,4 +558,5 @@ where
                 .cursor(Cursor::Pointer)
                 .key(format!("filtered-deck-toggle-{label}")),
         )
+        .tip(help)
 }

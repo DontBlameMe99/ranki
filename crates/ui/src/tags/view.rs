@@ -354,13 +354,13 @@ fn open_cell(tag: &TagUsage, selected: bool, style: Style) -> El {
     let name = tag.name.clone();
     let select = name.clone();
     let rename = name.clone();
+    let help = format!("Select tag {name}, double click to rename");
     components::pressable(
         row_shades(colors),
         row()
             .key(format!("tags-select-{name}"))
             .role("button")
             .label(format!("Select tag {name}"))
-            .tip(format!("Select tag {name}, double click to rename"))
             .checked(selected)
             .grow(1.0)
             .min_w(0.0)
@@ -401,7 +401,8 @@ fn open_cell(tag: &TagUsage, selected: bool, style: Style) -> El {
                             .min_w(0.0)
                             .help(notes_help(tag.notes)),
                     ),
-            ),
+            )
+            .tip(help),
     )
 }
 

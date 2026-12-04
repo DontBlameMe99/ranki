@@ -33,7 +33,6 @@ fn queue_counter(
         .items_center()
         .gap_by(Space::INLINE)
         .pad_b(Space::INLINE)
-        .tip(help)
         .rim_on(
             Edge::Bottom,
             if active { hue } else { theme::alpha(hue, 0.0) },
@@ -51,6 +50,7 @@ fn queue_counter(
                 .font(theme::text_style(13.0, 400.0))
                 .color(colors.subtext),
         )
+        .tip(help)
 }
 
 /// The New, Learning, and Review counters, sized by the active card's queue.
@@ -115,7 +115,6 @@ fn progress_header(state: &AppState, progress_width: f32) -> El {
                 .rounded(Rounding::Pill)
                 .fill(colors.surface0)
                 .clipped(Rounding::Pill)
-                .tip("How much of this session's queue you have answered.")
                 .child(
                     el().key("review-progress-fill")
                         .w(progress_width * progress_fraction(state))
@@ -123,7 +122,8 @@ fn progress_header(state: &AppState, progress_width: f32) -> El {
                         .rounded(Rounding::Pill)
                         .fill(colors.mauve)
                         .motion(land(animations().settle, state.animations())),
-                ),
+                )
+                .tip("How much of this session's queue you have answered."),
         )
 }
 

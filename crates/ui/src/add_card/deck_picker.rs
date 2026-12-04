@@ -95,10 +95,6 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
                 .key(format!("add-deck-{index}"))
                 .role("button")
                 .label(components::deck_label(&deck.name))
-                .tip(format!(
-                    "Adds the card to {}.",
-                    components::deck_label(&deck.name)
-                ))
                 .h(theme::COMPACT_BUTTON_HEIGHT)
                 .pad_x(Space::RELATED)
                 .gap_by(Space::GROUP)
@@ -125,7 +121,11 @@ pub(super) fn deck_popup(state: &AppState, kit: &kit::Kit) -> El {
                         .grow(1.0)
                         .truncate()
                         .color(ink),
-                ),
+                )
+                .tip(format!(
+                    "Adds the card to {}.",
+                    components::deck_label(&deck.name)
+                )),
         );
     }
     if visible == 0 {

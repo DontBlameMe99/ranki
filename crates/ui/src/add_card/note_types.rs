@@ -216,7 +216,6 @@ pub(super) fn note_cards(
         .role("radio")
         .label(label.clone())
         .focus_selected(selected)
-        .tip(tab_help(state, index))
         .cursor(rune::Cursor::Pointer)
         .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
             select_model(s, index, tx);
@@ -234,7 +233,8 @@ pub(super) fn note_cards(
                     colors.subtext
                 },
             ))
-            .child(note_name(label, ink)),
+            .child(note_name(label, ink))
+            .tip(tab_help(state, index)),
         );
     }
     bar

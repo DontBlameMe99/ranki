@@ -437,7 +437,6 @@ pub(super) fn card_row(
                     .fill(Color::TRANSPARENT)
                     .role("button")
                     .label("Card actions")
-                    .tip("Click to manage card")
                     .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                         let at = press_point(state, tx);
                         open_card_menu(state, id, at);
@@ -446,7 +445,8 @@ pub(super) fn card_row(
                         &MORE,
                         TILE_ICON_SIZE,
                         colors.subtext,
-                    )),
+                    ))
+                    .tip("Click to manage card"),
             )),
         )
         .children(

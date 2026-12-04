@@ -206,7 +206,6 @@ fn range_picker(colors: Palette, selected: Range) -> El {
                 .checked(picked)
                 .focusable(true)
                 .label(range.label())
-                .tip(range_help(range))
                 .h(30.0)
                 .pad_x(Space::BLOCK)
                 .rounded(Rounding::Chip)
@@ -235,7 +234,8 @@ fn range_picker(colors: Palette, selected: Range) -> El {
                         } else {
                             colors.subtext
                         }),
-                ),
+                )
+                .tip(range_help(range)),
         );
     }
     el().key("stats-range")

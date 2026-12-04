@@ -4,7 +4,9 @@
 //! tooltip opens under the button. Here the control carries a two-point anchor that follows the
 //! pointer and holds the help instead, which puts the tooltip under the cursor wherever the
 //! pointer entered. The anchor is there only while the pointer rests on that control, so the
-//! tooltip belongs to the control alone and a frame with no tooltip on it costs nothing.
+//! tooltip belongs to the control alone and a frame with no tooltip on it costs nothing. It is
+//! the control's last child, so a tip goes on after the control's children: one added after the
+//! tip would change slots when the pointer arrives, and the runtime animates that change.
 //!
 //! The anchor follows the pointer through a [`Live`] offset, so a pointer crossing a control
 //! costs no view run. Every control that explains itself with the same words mounts an anchor
@@ -27,7 +29,8 @@ pub trait Tip {
     /// Shows `words` in a tooltip under the pointer while it rests on this control.
     ///
     /// It takes the control's pointer-move handler and adds to its hover handler, so a control
-    /// takes one tip.
+    /// takes one tip. Add it after the control's children, which keep their slots as the anchor
+    /// comes and goes.
     fn tip(self, words: impl Into<String>) -> El;
 }
 

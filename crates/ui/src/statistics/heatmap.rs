@@ -408,9 +408,9 @@ fn metric(
 ) -> El {
     col()
         .key(key)
-        .tip(help)
         .child(label(name, 14.0, colors.subtext))
         .child(strong(value, 28.0, hue).margin_t(Space::INLINE))
+        .tip(help)
 }
 
 fn level_fill(colors: Palette, level: u8) -> rune::Color {

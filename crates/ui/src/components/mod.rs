@@ -37,6 +37,24 @@ pub fn button(
     ranki_components::button::<AppState>(style, tone, glyph, label)
 }
 
+/// An action button with `trailing` art after its label, such as a keycap.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a component takes its style, tone, glyph, label, and trailing art"
+)]
+pub fn button_with_trailing(
+    style: Style,
+    tone: Tone,
+    glyph: &'static Icon,
+    label: impl Into<String>,
+    trailing: Option<El>,
+) -> El {
+    ranki_components::button_with_trailing::<AppState>(
+        style, tone, glyph, label, trailing,
+    )
+}
+
 /// The quiet action in a screen's header: an icon, `label`, and key `key`.
 #[must_use]
 #[expect(

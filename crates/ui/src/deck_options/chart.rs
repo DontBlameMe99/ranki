@@ -105,13 +105,13 @@ fn bar(colors: Palette, index: usize, count: usize, peak: usize) -> El {
         .justify_end()
         .rounded(Rounding::Mark)
         .fill(colors.surface0)
-        .tip(bar_help(index, count))
         .child(
             el().w_full()
                 .h(height(count, peak))
                 .rounded(Rounding::Mark)
                 .fill(hue(count, colors)),
         )
+        .tip(bar_help(index, count))
 }
 
 /// What one day's bar counts: the reviews FSRS expects to hand over that day.

@@ -438,6 +438,7 @@ fn rail_header(state: &AppState, nav: &State, spring: Spring) -> El {
         .justify_center()
         .key("nav-mark")
         .live_offset(nav.mark_offset.smooth(spring));
+    mark = mark.child(brand_mark(state, 32.0));
     if compact {
         mark = mark.tip("Ranki");
     }
@@ -446,7 +447,7 @@ fn rail_header(state: &AppState, nav: &State, spring: Spring) -> El {
         .pad_b(Space::BLOCK)
         .gap_by(Space::GROUP)
         .items_center()
-        .child(mark.child(brand_mark(state, 32.0)))
+        .child(mark)
         .child(rail_word(
             text("Ranki")
                 .font(TextStyle::new(18.0, 700.0))
@@ -488,10 +489,7 @@ fn add_entry(state: &AppState, nav: &State, spring: Spring) -> El {
                 spring,
             )),
     );
-    if compact {
-        entry = entry.tip("Add card");
-    }
-    entry
+    entry = entry
         .child(rail_word(
             text("Add card").color(shades.ink),
             "nav-add-label",
@@ -506,7 +504,11 @@ fn add_entry(state: &AppState, nav: &State, spring: Spring) -> El {
             nav,
             spring,
             compact,
-        ))
+        ));
+    if compact {
+        entry = entry.tip("Add card");
+    }
+    entry
 }
 
 /// The badge a row shows for its shortcut, filled in when it opens the shown
@@ -566,10 +568,7 @@ fn rail_item(
                 spring,
             )),
     );
-    if compact {
-        entry = entry.tip(item.label);
-    }
-    entry
+    entry = entry
         .child(rail_word(
             text(item.label).color(shades.ink),
             format!("nav-label-{}", item.label),
@@ -584,5 +583,9 @@ fn rail_item(
             nav,
             spring,
             compact,
-        ))
+        ));
+    if compact {
+        entry = entry.tip(item.label);
+    }
+    entry
 }

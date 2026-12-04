@@ -144,9 +144,9 @@ pub(super) fn tool_button(
             .items_center()
             .justify_center()
             .gap_by(Space::GROUP)
-            .tip(tip.into())
             .on_press_tx(on_press)
-            .child(content),
+            .child(content)
+            .tip(tip.into()),
     )
 }
 
@@ -171,13 +171,13 @@ fn cloze_button(colors: Palette, index: usize, hints: bool) -> El {
             .items_center()
             .justify_center()
             .gap_by(Space::GROUP)
-            .tip("Cloze")
             .cursor(rune::Cursor::Pointer)
             .on_press_tx(move |s: &mut AppState, _tx: &mut Tx| {
                 wrap_markup(s, index, "{{c1::", "}}");
             })
             .child(text("Cloze").font(s::toolbar_button()).color(colors.crust))
-            .children(hints.then(|| accent_keycap(colors, "Ctrl+Shift+C"))),
+            .children(hints.then(|| accent_keycap(colors, "Ctrl+Shift+C")))
+            .tip("Cloze"),
     )
 }
 

@@ -163,7 +163,6 @@ pub(super) fn color_popup(
                 .items_center()
                 .role("button")
                 .label(swatch.name)
-                .tip(tip)
                 .cursor(Cursor::Pointer)
                 .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
                     apply_color(s, index, target, &value);
@@ -174,7 +173,8 @@ pub(super) fn color_popup(
                     text(swatch.name)
                         .font(TextStyle::new(10.0, 400.0))
                         .color(colors.subtext),
-                ),
+                )
+                .tip(tip),
         );
     }
     let [anchor_x, y, _w, h] = state

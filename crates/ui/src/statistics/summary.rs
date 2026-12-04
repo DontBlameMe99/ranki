@@ -57,12 +57,12 @@ impl State {
                     .pad_y(Space::BLOCK)
                     .rounded(Rounding::Control)
                     .fill(colors.mantle)
-                    .tip(help)
                     .child(dot_label(hue, name, colors.subtext))
                     .child(
                         strong(value.to_string(), 28.0, colors.text)
                             .margin_t(Space::GROUP),
-                    ),
+                    )
+                    .tip(help),
             );
         }
         card(colors, "stats-card-cards", "Cards", None, None).child(tiles)

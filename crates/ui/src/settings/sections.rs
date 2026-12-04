@@ -354,7 +354,6 @@ pub(super) fn easy_days_card(
                     .items_center()
                     .justify_center()
                     .cursor(Cursor::Pointer)
-                    .tip(easy_day_help(full_day, choice))
                     .on_press_tx(move |s: &mut AppState, _tx| {
                         study::set_easy_amount(s, day, choice);
                     })
@@ -368,7 +367,8 @@ pub(super) fn easy_days_card(
                         choice.saturating_add(1),
                         labels.len(),
                         colors,
-                    )),
+                    ))
+                    .tip(easy_day_help(full_day, choice)),
             );
         }
         table = table.child(column);

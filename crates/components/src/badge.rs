@@ -135,8 +135,8 @@ pub fn icon_button_sized<S: 'static>(
             .rounded(Rounding::Chip)
             .fill(shades.fill)
             .label(name.clone())
-            .tip(name)
             .cursor(Cursor::Pointer)
-            .child(icon(glyph, glyph_size, shades.ink)),
+            .child(icon(glyph, glyph_size, shades.ink))
+            .tip(name),
     )
 }

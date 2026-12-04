@@ -157,12 +157,10 @@ pub fn button<S: 'static>(
     min_w: Option<f32>,
     on_press_tx: impl Fn(&mut S, &mut Tx) + Clone + 'static,
 ) -> El {
-    let mut button = components::button(style, tone, glyph, label)
-        .key(key)
-        .on_press_tx(on_press_tx);
-    if let Some(art) = trailing {
-        button = button.child(art);
-    }
+    let mut button =
+        components::button_with_trailing(style, tone, glyph, label, trailing)
+            .key(key)
+            .on_press_tx(on_press_tx);
     if let Some(width) = min_w {
         button = button.min_w(width);
     }

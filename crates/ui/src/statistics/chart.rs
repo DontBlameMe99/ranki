@@ -120,12 +120,17 @@ pub(super) fn axis_cell(
     help: &'static str,
     colors: Palette,
 ) -> El {
-    row().grow(1.0).min_w(0.0).justify_center().tip(help).child(
-        text(label)
-            .font(theme::text_style(11.0, 400.0))
-            .color(colors.subtext)
-            .max_lines(1),
-    )
+    row()
+        .grow(1.0)
+        .min_w(0.0)
+        .justify_center()
+        .child(
+            text(label)
+                .font(theme::text_style(11.0, 400.0))
+                .color(colors.subtext)
+                .max_lines(1),
+        )
+        .tip(help)
 }
 
 /// Dates at the two ends of a plot, for bars that cannot carry their own.

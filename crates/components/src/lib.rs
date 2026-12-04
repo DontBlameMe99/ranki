@@ -29,7 +29,9 @@ pub use badge::{
     ICON_BUTTON_GLYPH, ICON_BUTTON_TARGET, icon, icon_button,
     icon_button_sized, icon_tile, keycap, keycap_tinted, status_dot,
 };
-pub use button::{button, button_keycap, dialog_button, toolbar_button};
+pub use button::{
+    button, button_keycap, button_with_trailing, dialog_button, toolbar_button,
+};
 pub use deck::{label as deck_label, path as deck_path};
 pub use field::{SearchBar, divider};
 pub use look::{

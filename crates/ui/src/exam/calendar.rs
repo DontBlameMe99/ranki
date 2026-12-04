@@ -132,11 +132,11 @@ fn step_button(
         .cursor(Cursor::Pointer)
         .role("button")
         .label(label)
-        .tip(label)
         .child(components::icon(glyph, 14.0, colors.subtext))
         .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
             shift_month(state, step);
         })
+        .tip(label)
 }
 
 #[expect(

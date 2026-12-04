@@ -89,14 +89,14 @@ fn tiles(colors: Palette, slice: &Slice) -> El {
                 .pad_y(Space::BLOCK)
                 .rounded(Rounding::Control)
                 .fill(colors.mantle)
-                .tip(help)
                 .child(label(name, 13.0, colors.subtext))
                 .child(
                     text(value)
                         .font(theme::text_style(22.0, 700.0))
                         .color(colors.text)
                         .margin_t(Space::GROUP),
-                ),
+                )
+                .tip(help),
         );
     }
     grid

@@ -35,14 +35,17 @@ fn summary_button(
     key: Option<String>,
     action: UiAction,
 ) -> El {
-    components::button(style, tone, glyph, label)
-        .key(format!("summary-{label}"))
-        .children(
-            key.map(|cap| components::button_keycap(style.colors, tone, cap)),
-        )
-        .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-            dispatch(state, action.clone(), tx);
-        })
+    components::button_with_trailing(
+        style,
+        tone,
+        glyph,
+        label,
+        key.map(|cap| components::button_keycap(style.colors, tone, cap)),
+    )
+    .key(format!("summary-{label}"))
+    .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+        dispatch(state, action.clone(), tx);
+    })
 }
 
 #[expect(

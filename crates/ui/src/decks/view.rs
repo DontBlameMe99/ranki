@@ -382,11 +382,6 @@ fn name_cell(
                 } else {
                     "Expand deck"
                 })
-                .tip(if deck_row.expanded {
-                    "Click to collapse"
-                } else {
-                    "Click to expand"
-                })
                 .child(components::icon(
                     if deck_row.expanded {
                         &icons::DECK_CHEVRON_DOWN
@@ -398,6 +393,11 @@ fn name_cell(
                 ))
                 .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                     toggle_deck(state, path.clone(), tx)
+                })
+                .tip(if deck_row.expanded {
+                    "Click to collapse"
+                } else {
+                    "Click to expand"
                 }),
         ));
     } else {
@@ -552,7 +552,6 @@ fn row_actions(
                 .fill(shades.fill)
                 .role("button")
                 .label("Deck actions")
-                .tip("Click to manage deck")
                 .child(
                     text("•••")
                         .font(theme::text_style(11.0, 400.0).tracking(2.0))
@@ -561,7 +560,8 @@ fn row_actions(
                 .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                     let at = tx.press_point().map(|press| press.window());
                     state.decks_ui.menu = Some(MenuState { id, at, lit: true });
-                }),
+                })
+                .tip("Click to manage deck"),
         ));
     }
     actions

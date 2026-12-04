@@ -136,7 +136,6 @@ fn legend(state: &AppState, percents: &[usize; 4], total: usize) -> El {
                 .key(format!("stats-answers-legend-{index}"))
                 .items_center()
                 .gap_by(Space::GROUP)
-                .tip(help)
                 .child(
                     el().w(8.0)
                         .h(8.0)
@@ -148,7 +147,8 @@ fn legend(state: &AppState, percents: &[usize; 4], total: usize) -> El {
                     text(share)
                         .font(theme::text_style(13.0, 600.0))
                         .color(theme::rating_label(code, state.theme())),
-                ),
+                )
+                .tip(help),
         );
     }
     items
@@ -172,7 +172,6 @@ fn state_row(
         .w_full()
         .items_center()
         .gap_by(Space::RELATED)
-        .tip(state_help(index))
         .child(
             row()
                 .w(58.0)
@@ -193,6 +192,7 @@ fn state_row(
                     .nowrap(),
             ),
         )
+        .tip(state_help(index))
 }
 
 /// The four ratings as whole percents, adding up to 100.
