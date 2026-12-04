@@ -10,8 +10,8 @@ use super::{State, View, start_startup_load};
 use crate::theme::Pad;
 use crate::theme::Space;
 use crate::{
-    components, deck_options, exam, filtered_deck, nav, sound, study_ahead,
-    theme,
+    components, components::tip_layer, deck_options, exam, filtered_deck, nav,
+    sound, study_ahead, theme,
 };
 
 /// Sets up the state that needs the app's waker and its process.
@@ -83,10 +83,12 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     // the layouts that read `root` (the study stage, the dialogs) size
     // themselves against it too.
     let keyboard = cx.keyboard_inset();
-    let layer: Vec<El> = overlays(state, cx)
+    let mut layer: Vec<El> = overlays(state, cx)
         .into_iter()
         .map(|overlay| in_band(overlay, keyboard, animations))
         .collect();
+    // Last, so the pointer's tooltip paints over every screen and dialog.
+    layer.push(tip_layer());
     // The status bar is not the app's to draw on: the shell gives up that strip
     // to the system and keeps the screens and their height math below it.
     let [system_top, _, _, _] = cx.safe_area();

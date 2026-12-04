@@ -1,24 +1,24 @@
 //! Hover tooltips, drawn under the pointer that rests on the control.
 //!
-//! Rune anchors a tooltip on the whole box of the element that carries its help, so a button's
-//! tooltip opens under the button. Here the control carries a two-point anchor that follows the
-//! pointer and holds the help instead, which puts the tooltip under the cursor wherever the
-//! pointer entered. The anchor is there only while the pointer rests on that control, so the
-//! tooltip belongs to the control alone and a frame with no tooltip on it costs nothing.
+//! Rune anchors a tooltip on the whole box of the element that carries its help, so a wide row's
+//! tooltip opens in the middle of the row, away from the pointer that found it. Here the app
+//! mounts one anchor at the pointer instead ([`layer`]): a control that explains itself records
+//! where the pointer rests on it and the words to show, and the anchor carries those words. It
+//! sits above the screens and their dialogs, so the tooltip opens under the cursor wherever the
+//! pointer is, and still only while it rests on a control.
 //!
-//! The anchor follows the pointer through a [`Live`] offset, so a pointer crossing a control
-//! costs no view run. Every control that explains itself with the same words mounts an anchor
-//! while any of them is hovered; they all carry that same tooltip, so whichever the pointer
-//! reaches shows it.
+//! The anchor follows the pointer through a [`Live`] offset, so moving across a control costs no
+//! view run. No control gains or loses a child on hover, which would shift the paint of its own
+//! content for a frame.
 
 use std::cell::RefCell;
 
 use rune::{El, Live, PointerEvent, Spring, Tx, el};
 
 thread_local! {
-    /// The words of the tooltip the pointer rests on, if any.
-    static SHOWN: RefCell<Option<String>> = const { RefCell::new(None) };
-    /// Where the pointer rests on that control, in its own points, for its anchor.
+    /// The words of the tooltips the pointer rests on, innermost last.
+    static SHOWN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Where the pointer is, in window points, for the anchor that shows them.
     static AT: Live<[f32; 2]> = Live::new([0.0; 2]);
 }
 
@@ -27,7 +27,7 @@ pub trait Tip {
     /// Shows `words` in a tooltip under the pointer while it rests on this control.
     ///
     /// It takes the control's pointer-move handler and adds to its hover handler, so a control
-    /// takes one tip.
+    /// takes one tip. A control inside another takes the tooltip while the pointer is on it.
     fn tip(self, words: impl Into<String>) -> El;
 }
 
@@ -35,51 +35,59 @@ impl Tip for El {
     fn tip(self, words: impl Into<String>) -> El {
         let label = words.into();
         let hovered = label.clone();
-        // The control keeps its own help, so the tooltip still names it while the anchor mounts
-        // and to a screen reader that reads the control.
-        let target = self
-            .help(label.clone())
+        // The control keeps its own help, so a screen reader still names it.
+        self.help(label)
             .on_pointer_move_any(|point: PointerEvent, tx: &mut Tx| {
                 // Rounding a one-point anchor can move it off the pointer, so it takes two.
-                let at = [(point.x - 1.0).max(0.0), (point.y - 1.0).max(0.0)];
+                let at = [
+                    (point.window_x - 1.0).max(0.0),
+                    (point.window_y - 1.0).max(0.0),
+                ];
                 AT.with(|live| live.set(at));
                 tx.live_only();
             })
             // A control that follows its own hover keeps doing so.
-            .chain_hover_change_any(move |inside, _tx| rest(&hovered, inside));
-        if rested(&label) {
-            let at = AT.with(Clone::clone);
-            target.child(
-                el().absolute(0.0, 0.0)
-                    .w(2.0)
-                    .h(2.0)
-                    .motion(Spring::NONE)
-                    .live_offset(&at)
-                    .help(label),
-            )
-        } else {
-            target
-        }
+            .chain_hover_change_any(move |inside, _tx| rest(&hovered, inside))
+    }
+}
+
+/// The tooltip under the pointer: one anchor for the window, above its screens and dialogs.
+///
+/// Without this, a control's tooltip opens under the control's own box. Mount it last in the
+/// window's root, after every screen and overlay.
+#[must_use]
+pub fn tip_layer() -> El {
+    let at = AT.with(Clone::clone);
+    let anchor = el()
+        .key("tip")
+        .absolute(0.0, 0.0)
+        .w(2.0)
+        .h(2.0)
+        .motion(Spring::NONE)
+        .live_offset(&at);
+    match SHOWN.with_borrow(|shown| shown.last().cloned()) {
+        Some(words) => anchor.help(words),
+        None => anchor,
     }
 }
 
 /// Records that the pointer reached, or left, the control that explains itself with `words`.
 ///
-/// A control that leaves after another arrived keeps the newer tooltip.
+/// The innermost control the pointer is on keeps the tooltip: a row's count names its own help
+/// while the row's own help waits under it.
 fn rest(words: &str, inside: bool) {
     SHOWN.with_borrow_mut(|shown| {
-        let mine = shown.as_deref() == Some(words);
-        if inside {
-            *shown = Some(words.to_owned());
-        } else if mine {
-            *shown = None;
+        let found = shown.iter().rposition(|held| held == words);
+        match found {
+            Some(at) if !inside => {
+                shown.remove(at);
+            }
+            _ if inside && found != Some(shown.len().saturating_sub(1)) => {
+                shown.push(words.to_owned());
+            }
+            _ => {}
         }
     });
-}
-
-/// Whether the pointer rests on the control that explains itself with `words`.
-fn rested(words: &str) -> bool {
-    SHOWN.with_borrow(|shown| shown.as_deref() == Some(words))
 }
 
 #[cfg(test)]
@@ -88,7 +96,7 @@ mod tests {
 
     use crate::theme::{Bordered, Pad, Space};
 
-    use super::Tip;
+    use super::{Tip, tip_layer};
 
     #[expect(
         clippy::trivially_copy_pass_by_ref,
@@ -96,20 +104,26 @@ mod tests {
     )]
     fn view(_: &(), cx: &mut Cx<()>) -> El {
         cx.help_look(HelpLook::system(true).delay(0.0));
-        col().w(400.0).h(300.0).pad(Space::SECTION).child(
-            // A wide control with its own padding and rim: its tooltip belongs to the pointer,
-            // not to its middle.
-            el().key("target")
-                .w(300.0)
-                .h(60.0)
-                .pad_x(Space::BLOCK)
-                .pad_y(Space::BLOCK)
-                .rim(rune::Color::WHITE)
-                .tip("Hello"),
-        )
+        col()
+            .w(400.0)
+            .h(300.0)
+            .pad(Space::SECTION)
+            .child(
+                // A wide control with its own padding and rim: its tooltip belongs to the pointer,
+                // not to its middle.
+                el().key("target")
+                    .w(300.0)
+                    .h(60.0)
+                    .pad_x(Space::BLOCK)
+                    .pad_y(Space::BLOCK)
+                    .rim(rune::Color::WHITE)
+                    .tip("Hello"),
+            )
+            .child(tip_layer())
     }
 
-    /// A resting pointer mounts the anchor on the next build, so the tooltip opens a frame later.
+    /// A resting pointer hands the anchor its words on the next build, so the tooltip opens a
+    /// frame later.
     fn rest_on(rt: &mut Runtime<()>, x: f32, y: f32) {
         rt.pointer_move(x, y);
         rt.frame(0.0);
