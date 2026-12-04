@@ -4,15 +4,18 @@ use crate::anki;
 use crate::conn::backend;
 use crate::conn::column_exists;
 use crate::conn::invalid;
+use crate::ids::placeholders;
 use crate::records;
 use ranki_model::Id;
 use ranki_model::StoreError;
 use rusqlite::Connection;
 use rusqlite::params;
+use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
 use serde_json::Value as Json;
 use serde_json::json;
 use std::collections::HashSet;
+use std::iter::once;
 use std::str;
 
 pub fn col_mod(conn: &Connection) -> Result<i64, StoreError> {
@@ -219,22 +222,36 @@ pub fn write_graves(
     stamp: &ColStamp,
     graves: &Graves,
 ) -> Result<(), StoreError> {
+    let mut bury = conn
+        .prepare_cached(
+            "INSERT INTO graves (oid, type, usn) VALUES (?1, ?2, ?3)",
+        )
+        .map_err(backend)?;
     for (kind, ids) in [
         (0_i64, graves.cards.as_slice()),
         (1_i64, graves.notes.as_slice()),
         (2_i64, graves.decks.as_slice()),
     ] {
+        if ids.is_empty() {
+            continue;
+        }
+        let list = placeholders(1, ids.len());
+        conn.execute(
+            &format!(
+                "DELETE FROM graves WHERE oid IN ({list}) AND type = ?{}",
+                ids.len().saturating_add(1)
+            ),
+            params_from_iter(
+                ids.iter()
+                    .copied()
+                    .map(SqlValue::Integer)
+                    .chain(once(SqlValue::Integer(kind))),
+            ),
+        )
+        .map_err(backend)?;
         for id in ids {
-            conn.execute(
-                "DELETE FROM graves WHERE oid = ?1 AND type = ?2",
-                params![id, kind],
-            )
-            .map_err(backend)?;
-            conn.execute(
-                "INSERT INTO graves (oid, type, usn) VALUES (?1, ?2, ?3)",
-                params![id, kind, stamp.usn],
-            )
-            .map_err(backend)?;
+            bury.execute(params![id, kind, stamp.usn])
+                .map_err(backend)?;
         }
     }
     Ok(())

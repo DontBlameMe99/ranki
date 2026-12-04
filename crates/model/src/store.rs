@@ -301,6 +301,19 @@ pub trait Store {
         ))
     }
 
+    /// Removes several tags and the tags under them, in one pass when the
+    /// store can. Returns how many notes changed.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if a write fails.
+    fn remove_tags(&mut self, tags: &[String]) -> Result<usize, StoreError> {
+        let mut changed = 0_usize;
+        for tag in tags {
+            changed = changed.saturating_add(self.remove_tag(tag)?);
+        }
+        Ok(changed)
+    }
+
     /// Registers a tag so completions offer it before any note carries it,
     /// and returns the name as stored.
     ///

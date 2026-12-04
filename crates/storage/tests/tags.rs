@@ -168,3 +168,44 @@ fn removing_a_parent_tag_removes_the_tags_under_it() {
         "the subtree leaves the registry too"
     );
 }
+
+#[test]
+fn removing_several_tags_clears_them_in_one_pass() {
+    let (_dir, mut store) = fixture();
+    note_with(&mut store, "nested", &["a", "a::x", "b"]);
+
+    let changed = store
+        .remove_tags(&[
+            String::from("a"),
+            String::from("b"),
+            String::from("missing"),
+        ])
+        .expect("remove");
+
+    assert_eq!(changed, 1, "a note with two removed tags changes once");
+    assert_eq!(
+        counts(&store),
+        [
+            (String::from("food"), 1),
+            (String::from("spanish"), 2),
+            (String::from("verbs"), 1),
+        ],
+        "every removed root leaves the registry"
+    );
+    assert_eq!(store.remove_tags(&[]).expect("nothing"), 0);
+}
+
+#[test]
+fn editing_the_same_note_twice_counts_once() {
+    let (_dir, mut store) = fixture();
+    let card = store.find_cards("").expect("find")[0];
+    let note_id = store.card(card).expect("card").expect("card").note_id;
+
+    let changed = store
+        .edit_note_tags(&[note_id, note_id], &[String::from("extra")], &[])
+        .expect("edit");
+
+    assert_eq!(changed, 1, "a repeated note is one note");
+    let note = store.note(note_id).expect("note").expect("exists");
+    assert_eq!(note.tags, ["extra", "spanish", "verbs"]);
+}

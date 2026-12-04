@@ -75,11 +75,31 @@ pub fn canonify_batch(
     conn: &Connection,
     usn: i32,
 ) -> Result<Vec<String>, StoreError> {
+    let lists = entries
+        .iter()
+        .map(|entry| {
+            split_tags(entry).map(ToOwned::to_owned).collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let canonified =
+        canonify_lists(lists.iter().map(Vec::as_slice), conn, usn)?;
+    Ok(canonified
+        .into_iter()
+        .map(|names| names.join(" "))
+        .collect())
+}
+
+/// Canonifies each tag list, returning its names sorted.
+fn canonify_lists<'a>(
+    lists: impl IntoIterator<Item = &'a [String]>,
+    conn: &Connection,
+    usn: i32,
+) -> Result<Vec<Vec<String>>, StoreError> {
     let mut registry = Registry::open(conn)?;
-    let mut result = Vec::with_capacity(entries.len());
-    for entry in entries {
+    let mut result = Vec::new();
+    for list in lists {
         let mut seen: HashSet<UniCase<String>> = HashSet::new();
-        for part in split_tags(entry) {
+        for part in list {
             let normalized = normalize_name(part);
             let name = registry.lookup(&normalized).map_or_else(
                 || registry.adjust_case(&normalized),
@@ -95,8 +115,7 @@ pub fn canonify_batch(
             sorted
                 .into_iter()
                 .map(UniCase::into_inner)
-                .collect::<Vec<_>>()
-                .join(" "),
+                .collect::<Vec<_>>(),
         );
     }
     registry.flush()?;
@@ -125,56 +144,69 @@ pub fn edit_note_tags(
     if add.is_empty() && remove.is_empty() {
         return Ok(0);
     }
-    let mut usn = None;
-    let mut changed: usize = 0;
-    for id in note_ids {
-        let stored: Option<(String, i64)> = conn
-            .query_row(
-                "SELECT tags, mod FROM notes WHERE id = ?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
+    let transaction = conn.unchecked_transaction().map_err(backend)?;
+    let mut edits: Vec<NoteTags> = Vec::new();
+    {
+        let mut statement = transaction
+            .prepare("SELECT tags, mod FROM notes WHERE id = ?1")
             .map_err(backend)?;
-        let Some((encoded, modified)) = stored else {
-            continue;
-        };
-        let mut tags = anki::decode_tags(&encoded);
-        let before = tags.len();
-        tags.retain(|tag| {
-            !remove.iter().any(|name| name.eq_ignore_ascii_case(tag))
-        });
-        let mut edited = tags.len() != before;
-        for name in add {
-            if !tags.iter().any(|tag| tag.eq_ignore_ascii_case(name)) {
-                tags.push(name.clone());
-                edited = true;
+        let mut seen_ids: HashSet<Id> = HashSet::with_capacity(note_ids.len());
+        for id in note_ids {
+            if !seen_ids.insert(*id) {
+                continue;
+            }
+            let stored: Option<(String, i64)> = statement
+                .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()
+                .map_err(backend)?;
+            let Some((encoded, modified)) = stored else {
+                continue;
+            };
+            let mut tags = anki::decode_tags(&encoded);
+            let before = tags.len();
+            tags.retain(|tag| {
+                !remove.iter().any(|name| name.eq_ignore_ascii_case(tag))
+            });
+            let mut edited = tags.len() != before;
+            for name in add {
+                if !tags.iter().any(|tag| tag.eq_ignore_ascii_case(name)) {
+                    tags.push(name.clone());
+                    edited = true;
+                }
+            }
+            if edited {
+                edits.push((*id, modified, tags));
             }
         }
-        if !edited {
-            continue;
-        }
-        let stamp = if let Some(value) = usn {
-            value
-        } else {
-            let value = update_col(conn, false)?;
-            usn = Some(value);
-            value
-        };
-        let canonified = canonify(&tags, conn, stamp)?;
-        conn.execute(
+    }
+    if edits.is_empty() {
+        return Ok(0);
+    }
+    let usn = update_col(&transaction, false)?;
+    let canonified = canonify_lists(
+        edits.iter().map(|(_, _, tags)| tags.as_slice()),
+        &transaction,
+        usn,
+    )?;
+    let mut update = transaction
+        .prepare_cached(
             "UPDATE notes SET tags = ?1, mod = ?2, usn = ?3 WHERE id = ?4",
-            params![
-                anki::encode_tags(&canonified),
-                next_stamp(modified, anki::now_ms()?),
-                stamp,
-                id
-            ],
         )
         .map_err(backend)?;
-        changed = changed.saturating_add(1);
+    let now = anki::now_ms()?;
+    for ((id, modified, _), tags) in edits.iter().zip(canonified) {
+        update
+            .execute(params![
+                anki::encode_tags(&tags),
+                next_stamp(*modified, now),
+                usn,
+                id
+            ])
+            .map_err(backend)?;
     }
-    Ok(changed)
+    drop(update);
+    transaction.commit().map_err(backend)?;
+    Ok(edits.len())
 }
 
 /// Returns the registered tag names in a stable order.
@@ -269,12 +301,13 @@ pub fn rename(
     if from.trim().is_empty() || to.trim().is_empty() {
         return Err(invalid("a tag needs a name"));
     }
-    let usn = update_col(conn, false)?;
-    let target = canonify(&[to.to_owned()], conn, usn)?
+    let transaction = conn.unchecked_transaction().map_err(backend)?;
+    let usn = update_col(&transaction, false)?;
+    let target = canonify(&[to.to_owned()], &transaction, usn)?
         .into_iter()
         .next()
         .ok_or_else(|| invalid("a tag needs a name"))?;
-    let changed = rewrite(conn, usn, |tag| {
+    let changed = rewrite(&transaction, usn, |tag| {
         under(tag, from).map(|rest| {
             if rest.is_empty() {
                 target.clone()
@@ -283,7 +316,8 @@ pub fn rename(
             }
         })
     })?;
-    retag_registry(conn, usn, from, Some(&target))?;
+    retag_registry(&transaction, usn, &[from], Some(&target))?;
+    transaction.commit().map_err(backend)?;
     Ok(changed)
 }
 
@@ -294,14 +328,38 @@ pub fn rename(
 /// # Errors
 /// Returns an error when the tag registry or a note cannot be written.
 pub fn remove(conn: &Connection, tag: &str) -> Result<usize, StoreError> {
-    if tag.trim().is_empty() {
+    remove_many(conn, &[tag.to_owned()])
+}
+
+/// Removes several tags and their children from every note in one pass.
+///
+/// Returns how many notes changed.
+///
+/// # Errors
+///
+/// Returns an error when a name is empty or the tag registry or a note cannot
+/// be written.
+pub fn remove_many(
+    conn: &Connection,
+    tags: &[String],
+) -> Result<usize, StoreError> {
+    if tags.is_empty() {
+        return Ok(0);
+    }
+    let roots = tags.iter().map(String::as_str).collect::<Vec<_>>();
+    if roots.iter().any(|root| root.trim().is_empty()) {
         return Err(invalid("a tag needs a name"));
     }
-    let usn = update_col(conn, false)?;
-    let changed = rewrite(conn, usn, |existing| {
-        under(existing, tag).map(|_| String::new())
+    let transaction = conn.unchecked_transaction().map_err(backend)?;
+    let usn = update_col(&transaction, false)?;
+    let changed = rewrite(&transaction, usn, |existing| {
+        roots
+            .iter()
+            .any(|root| under(existing, root).is_some())
+            .then(String::new)
     })?;
-    retag_registry(conn, usn, tag, None)?;
+    retag_registry(&transaction, usn, &roots, None)?;
+    transaction.commit().map_err(backend)?;
     Ok(changed)
 }
 
@@ -319,6 +377,9 @@ pub fn register(conn: &Connection, tag: &str) -> Result<String, StoreError> {
         .next()
         .ok_or_else(|| invalid("a tag needs a name"))
 }
+
+/// One note's tag list, with the stamp it was read at.
+type NoteTags = (Id, i64, Vec<String>);
 
 /// Rewrites the tag list of every note through `map`, where a `Some` name
 /// replaces the tag and `None` keeps it. An empty name drops the tag.
@@ -373,37 +434,43 @@ fn rewrite(
         edits.push((id, anki::encode_tags(&replaced), modified));
     }
     drop(statement);
-    let changed = edits.len();
-    for (id, tags, modified) in edits {
-        conn.execute(
+    let mut update = conn
+        .prepare_cached(
             "UPDATE notes SET tags = ?1, mod = ?2, usn = ?3 WHERE id = ?4",
-            params![tags, next_stamp(modified, anki::now_ms()?), usn, id],
         )
         .map_err(backend)?;
+    let now = anki::now_ms()?;
+    let changed = edits.len();
+    for (id, tags, modified) in edits {
+        update
+            .execute(params![tags, next_stamp(modified, now), usn, id])
+            .map_err(backend)?;
     }
     Ok(changed)
 }
 
-/// Drops or moves every registry entry under `root`, in either collection
+/// Drops or moves every registry entry under `roots`, in either collection
 /// layout. `to` names the new root, or `None` drops the entries.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the collection, the stamp, the root and its new name belong together"
+    reason = "the collection, the stamp, the roots and their new name belong together"
 )]
 fn retag_registry(
     conn: &Connection,
     usn: i32,
-    root: &str,
+    roots: &[&str],
     to: Option<&str>,
 ) -> Result<(), StoreError> {
     let moved = |name: &str| -> Option<Option<String>> {
-        under(name, root).map(|rest| {
-            to.map(|target| {
-                if rest.is_empty() {
-                    target.to_owned()
-                } else {
-                    format!("{target}::{rest}")
-                }
+        roots.iter().find_map(|root| {
+            under(name, root).map(|rest| {
+                to.map(|target| {
+                    if rest.is_empty() {
+                        target.to_owned()
+                    } else {
+                        format!("{target}::{rest}")
+                    }
+                })
             })
         })
     };
@@ -617,18 +684,18 @@ impl<'a> Registry<'a> {
     }
 
     fn register(&mut self, name: &str, usn: i32) -> Result<(), StoreError> {
-        if self.table {
-            self.conn
-                .execute(
-                    "INSERT OR IGNORE INTO tags (tag, usn, collapsed) VALUES (?1, ?2, 0)",
-                    params![name, usn],
-                )
-                .map_err(backend)?;
-        } else if self.lookup(name).is_none()
-            && let Some(tags) = self.col_tags.as_mut()
-        {
-            tags.insert(name.to_owned(), json!(usn));
-            self.dirty = true;
+        if self.lookup(name).is_none() {
+            if self.table {
+                self.conn
+                    .execute(
+                        "INSERT OR IGNORE INTO tags (tag, usn, collapsed) VALUES (?1, ?2, 0)",
+                        params![name, usn],
+                    )
+                    .map_err(backend)?;
+            } else if let Some(tags) = self.col_tags.as_mut() {
+                tags.insert(name.to_owned(), json!(usn));
+                self.dirty = true;
+            }
         }
         if let Entry::Vacant(entry) =
             self.names.entry(UniCase::new(name.to_owned()))
