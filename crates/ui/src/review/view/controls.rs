@@ -54,8 +54,6 @@ pub(super) fn reveal_button(state: &AppState, card_width: f32) -> El {
                     },
                 )
             })
-                )
-            })
             .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
                 dispatch(app, UiAction::Reveal, tx);
             }),

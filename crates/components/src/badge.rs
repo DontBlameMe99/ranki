@@ -97,12 +97,37 @@ pub fn icon_button<S: 'static>(
     glyph: &'static Icon,
     label: impl Into<String>,
 ) -> El {
+    icon_button_sized::<S>(
+        style,
+        tone,
+        glyph,
+        ICON_BUTTON_TARGET,
+        ICON_BUTTON_GLYPH,
+        label,
+    )
+}
+
+/// The same control at a size the caller picks, for a dense row that holds a
+/// smaller mark than a panel header does.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an icon control is its style, tone, glyph, size, mark, and label"
+)]
+pub fn icon_button_sized<S: 'static>(
+    style: Style,
+    tone: Tone,
+    glyph: &'static Icon,
+    target: f32,
+    glyph_size: f32,
+    label: impl Into<String>,
+) -> El {
     let shades = shades(tone, style);
     let name = label.into();
     interaction::<S>(
         shades,
-        el().w(ICON_BUTTON_TARGET)
-            .h(ICON_BUTTON_TARGET)
+        el().w(target)
+            .h(target)
             .items_center()
             .justify_center()
             .focusable(true)
@@ -111,6 +136,6 @@ pub fn icon_button<S: 'static>(
             .label(name.clone())
             .help(name)
             .cursor(Cursor::Pointer)
-            .child(icon(glyph, ICON_BUTTON_GLYPH, shades.ink)),
+            .child(icon(glyph, glyph_size, shades.ink)),
     )
 }

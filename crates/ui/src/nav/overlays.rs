@@ -3,10 +3,8 @@
 use crate::theme::Pad;
 use crate::theme::Space;
 use ranki_motion::{AttentionState, RejectedState};
-use rune::{
-    Align, Cx, El, ScrollSpec, TextStyle, Tx, col, edit_access, el, row, text,
-};
-use rune_kit::{Dialog, ScrollBar, ScrollBarStyle};
+use rune::{Align, Cx, El, TextStyle, Tx, col, edit_access, el, row, text};
+use rune_kit::Dialog;
 
 use crate::{
     app::{
@@ -130,7 +128,7 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
                 "Every shortcut goes back to its default key. Your other settings stay as they are.",
             ),
             String::from("Restore defaults"),
-            ButtonTone::Primary,
+            Tone::Primary,
         ),
     };
 
@@ -193,7 +191,6 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     let colors = state.colors();
     let style = theme::Style::new(colors, state.theme());
     let kit = state.kit();
-    let style = theme::Style::new(colors, state.theme());
     let mobile = theme::is_mobile_width(state.width);
     let reserved = if mobile {
         theme::MOBILE_NAV_HEIGHT
@@ -220,7 +217,7 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
             components::button(
                 style,
                 Tone::Neutral,
-                &crate::icons::UNDO,
+                &icons::UNDO,
                 "Restore defaults",
             )
             .key("help-restore")
@@ -231,7 +228,7 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         );
     }
     actions = actions.child(
-        components::button(style, Tone::Neutral, &crate::icons::CHECK, "Done")
+        components::button(style, Tone::Neutral, &icons::CHECK, "Done")
             .key("help-done")
             .on_press_tx(|state: &mut AppState, _tx| close_help(state)),
     );
@@ -262,18 +259,16 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         body,
         close_help,
     )
-    .keys(
-        |app: &mut AppState, event: &rune::KeyEvent, tx: &mut Tx| {
-            if app.nav.help_capture.is_none() {
-                return false;
-            }
-            let consumed = keymap::capture(app, event);
-            if consumed {
-                tx.instant();
-            }
-            consumed
-        },
-    )
+    .keys(|app: &mut AppState, event: &rune::KeyEvent, tx: &mut Tx| {
+        if app.nav.help_capture.is_none() {
+            return false;
+        }
+        let consumed = keymap::capture(app, event);
+        if consumed {
+            tx.instant();
+        }
+        consumed
+    })
     .footer(footer);
     if mobile {
         dialog = dialog.inset(Space::nearest(theme::MOBILE_NAV_HEIGHT));
@@ -368,7 +363,7 @@ fn shortcut_row(
         }
     } else {
         if changed {
-            row = row.child(reset_button(colors, action));
+            row = row.child(reset_button(state, colors, action));
         }
         row = row.child(keycap_button(colors, action, sequence));
     }
@@ -590,22 +585,25 @@ fn cancel_capture(colors: theme::Palette) -> El {
 }
 
 /// The reset arrow a changed row shows, so a key can go back to its default.
-fn reset_button(colors: theme::Palette, action: Action) -> El {
-    components::icon_button(
-        format!("help-reset-{}", action.id()),
+fn reset_button(
+    state: &AppState,
+    colors: theme::Palette,
+    action: Action,
+) -> El {
+    let style = theme::Style::new(colors, state.theme());
+    components::icon_button_sized(
+        style,
+        Tone::Ghost,
         &icons::UNDO,
         22.0,
         13.0,
-        theme::muted_ink(colors),
-        colors.surface0,
+        format!(
+            "Reset {} to {}",
+            action.label(),
+            keycap_text(action.default_key())
+        ),
     )
-    .role("button")
-    .focusable(true)
-    .label(format!(
-        "Reset {} to {}",
-        action.label(),
-        keycap_text(action.default_key())
-    ))
+    .key(format!("help-reset-{}", action.id()))
     .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
         keymap::reset(state, action);
         tx.instant();

@@ -89,6 +89,25 @@ pub fn icon_button(
     ranki_components::icon_button::<AppState>(style, tone, glyph, label)
 }
 
+/// A square icon-only control at the size the caller picks.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an icon control is its style, tone, glyph, size, mark, and label"
+)]
+pub fn icon_button_sized(
+    style: Style,
+    tone: Tone,
+    glyph: &'static Icon,
+    target: f32,
+    glyph_size: f32,
+    label: impl Into<String>,
+) -> El {
+    ranki_components::icon_button_sized::<AppState>(
+        style, tone, glyph, target, glyph_size, label,
+    )
+}
+
 /// Applies one interaction's rest, hover, pressed, and focus visuals.
 #[must_use]
 pub fn interaction(shades: Shades, element: El) -> El {

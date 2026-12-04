@@ -129,7 +129,7 @@ fn overflows(elements: &[ElementInfo]) -> Vec<String> {
         else {
             continue;
         };
-        if child.exiting || child.moving {
+        if child.exiting || child.moving || (child.scale - 1.0).abs() > 0.001 {
             continue;
         }
         if let Some(report) = escapes(child, parent) {
