@@ -1218,11 +1218,17 @@ fn a_relearning_card_graduates_from_the_model_like_a_learning_card() {
         data,
         ..base_card()
     };
+    let batched = scheduler.preview_all(&relearning, NOW, COLLECTION_START);
     for rating in [Rating::Good, Rating::Easy] {
         let graduated = scheduler
             .schedule(&relearning, rating, NOW, COLLECTION_START)
             .card
             .interval;
+        let index = RATINGS.iter().position(|item| *item == rating).unwrap();
+        assert_eq!(
+            graduated, batched[index],
+            "{rating:?} batched preview differs"
+        );
         let expected =
             scheduler.preview(&learning, rating, NOW, COLLECTION_START);
         assert_eq!(graduated, expected, "{rating:?} graduation differs");
