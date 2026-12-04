@@ -127,17 +127,11 @@ impl State {
         let compact = theme::compact_content(state.width);
         let add = add_button(style);
         let search = self.search_field(style);
-        let subtitle = self.count_label();
         if compact {
             col()
                 .w_full()
                 .gap_by(Space::RELATED)
-                .child(components::page_header(
-                    style,
-                    "Tags",
-                    Some(subtitle),
-                    vec![add],
-                ))
+                .child(components::page_header(style, "Tags", None, vec![add]))
                 .child(search.w_full())
         } else {
             // The search sits between the title and the one filled action, so
@@ -147,12 +141,7 @@ impl State {
                 .gap_by(Space::RELATED)
                 .child(search.w(SEARCH_WIDTH))
                 .child(add);
-            components::page_header(
-                style,
-                "Tags",
-                Some(subtitle),
-                vec![actions],
-            )
+            components::page_header(style, "Tags", None, vec![actions])
         }
     }
 
@@ -178,21 +167,6 @@ impl State {
             )),
             clear_selection,
         ))
-    }
-
-    /// How many tags the list holds, and how many the search lets through.
-    fn count_label(&self) -> String {
-        let total = self.tags.len();
-        let (shown, _) = self.visible();
-        if total == 0 {
-            return String::from("0 tags");
-        }
-        let noun = if total == 1 { "tag" } else { "tags" };
-        if shown == total {
-            format!("{total} {noun}")
-        } else {
-            format!("{shown} of {total} {noun}")
-        }
     }
 
     fn search_field(&self, style: Style) -> El {
