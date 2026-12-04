@@ -6,8 +6,9 @@ use ranki_model::{Id, NewNote, Note, NoteKind, StockModelKind};
 use rune::{Color, ElementInfo, Key, Mods};
 
 use super::{
-    EPS, Fixture, Rt, STEP, assert_near, by_key, click_key, click_key_with,
-    create_collection, no_save, press, runtime_at, seed, style, text, text_in,
+    EPS, Fixture, Rt, STEP, assert_menu_rows, assert_near, by_key, click_key,
+    click_key_with, click_label, create_collection, no_save, press, runtime_at,
+    seed, style, text, text_in,
 };
 use crate::{
     Options,
@@ -360,23 +361,6 @@ fn saving_an_empty_name_shows_an_error_inside_the_screen() -> Result<(), String>
 }
 
 #[test]
-fn reverting_reads_the_stored_type_again() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    let before = stored_names(&f);
-    open_screen(&mut f.rt);
-    click_key(&mut f.rt, "note-type-name")?;
-    select_all(&mut f.rt);
-    text(&mut f.rt, "Discarded");
-    click_key(&mut f.rt, "note-type-revert")?;
-    f.rt.frame(STEP);
-
-    let draft = f.rt.state.note_types.draft.as_ref().ok_or("a draft")?;
-    assert_eq!(draft.name.text, "Basic");
-    assert_eq!(stored_names(&f), before);
-    Ok(())
-}
-
-#[test]
 fn adding_a_field_starts_it_empty_on_existing_notes() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     open_screen(&mut f.rt);
@@ -649,18 +633,16 @@ fn the_screen_stacks_the_list_above_the_editor_on_a_phone() -> Result<(), String
 }
 
 #[test]
-fn the_name_rows_keep_the_buttons_on_the_screen_on_a_phone()
+fn the_name_row_keeps_the_save_button_on_the_screen_on_a_phone()
 -> Result<(), String> {
     let (_dir, rt) = phone_screen()?;
     let save = by_key(&rt, "note-type-save");
-    let revert = by_key(&rt, "note-type-revert");
     let width = rt.state.width;
-    for (label, rect) in [("Save", save.rect), ("Revert", revert.rect)] {
-        assert!(
-            rect[0] + rect[2] <= width + EPS,
-            "{label} stays on screen: {rect:?} in {width}"
-        );
-    }
+    assert!(
+        save.rect[0] + save.rect[2] <= width + EPS,
+        "Save stays on screen: {:?} in {width}",
+        save.rect
+    );
     assert!(
         save.rect[3] >= theme::MOBILE_TOUCH_TARGET - EPS,
         "Save is a touch target: {:?}",
@@ -794,6 +776,108 @@ fn the_delete_control_sits_at_the_top_right_of_the_editor() -> Result<(), String
     Ok(())
 }
 
+/// Right-clicks the list row of the type named `name` and returns its id.
+fn right_click_row(f: &mut Fixture, name: &str) -> Result<Id, String> {
+    open_screen(&mut f.rt);
+    let id =
+        f.rt.state
+            .models
+            .iter()
+            .find(|model| model.name == name)
+            .map(|model| model.id)
+            .ok_or_else(|| format!("no type named {name}"))?;
+    let row = by_key(&f.rt, &format!("note-types-row-{id}")).rect;
+    let (x, y) = (row[0] + 40.0, row[1] + row[3] * 0.5);
+    f.rt.secondary_down(x, y);
+    f.rt.secondary_up(x, y);
+    f.rt.frame(STEP);
+    Ok(id)
+}
+
+#[test]
+fn a_right_click_opens_the_menu_of_the_row_under_it() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let id = right_click_row(&mut f, "Cloze")?;
+
+    assert_eq!(
+        f.rt.state.note_types.selection.primary(),
+        Some(&id),
+        "the editor shows the type the press landed on"
+    );
+    let menu = f.rt.state.note_types.menu.as_ref().ok_or("a menu")?;
+    assert_eq!(menu.id, id, "the menu acts on that row");
+    assert_menu_rows(&f.rt, &format!("note-types-menu-{id}"));
+
+    click_key(&mut f.rt, "note-type-name")?;
+    assert!(
+        f.rt.state.note_types.menu.is_none(),
+        "a press outside the menu closes it"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_row_menu_removes_the_type_it_was_opened_on() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let id = right_click_row(&mut f, "Cloze")?;
+    click_label(&mut f.rt, "Remove")?;
+
+    assert!(
+        f.rt.state.note_types.menu.is_none(),
+        "the menu closes on its choice"
+    );
+    match f.rt.state.confirmation.as_ref() {
+        Some(Confirmation::RemoveNoteType { ids, .. }) => {
+            assert_eq!(ids, &[id], "the confirmation names that type");
+        }
+        _ => {
+            return Err(String::from("the menu asks before removing the type"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_row_menu_browses_the_cards_of_its_type() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let _ = right_click_row(&mut f, "Cloze")?;
+    click_label(&mut f.rt, "Browse cards")?;
+
+    assert_eq!(f.rt.state.view, View::Browse, "the choice opens Browse");
+    assert_eq!(f.rt.state.browse.search.text, "note:\"Cloze\"");
+    Ok(())
+}
+
+#[test]
+fn the_row_menu_hides_remove_with_one_note_type() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    for model in stored(&f).into_iter().skip(1) {
+        f.rt.state
+            .store
+            .remove_model(model.id)
+            .map_err(|error| error.to_string())?;
+    }
+    f.rt.update(|state, _tx| state.reload_collection());
+    let id = right_click_row(&mut f, "Basic")?;
+
+    let menu = format!("note-types-menu-{id}");
+    let labels =
+        f.rt.elements()
+            .iter()
+            .filter(|element| {
+                element.role == "menuitem"
+                    && element.path.split('/').any(|seg| seg.starts_with(&menu))
+            })
+            .filter_map(|element| element.label.clone())
+            .collect::<Vec<_>>();
+    assert_eq!(
+        labels,
+        ["Browse cards"],
+        "the last note type cannot be removed"
+    );
+    Ok(())
+}
+
 #[test]
 fn every_action_explains_itself_on_hover() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
@@ -803,7 +887,6 @@ fn every_action_explains_itself_on_hover() -> Result<(), String> {
     for key in [
         "note-types-new",
         "note-type-save",
-        "note-type-revert",
         "note-type-browse",
         "note-type-delete",
         "note-field-add",

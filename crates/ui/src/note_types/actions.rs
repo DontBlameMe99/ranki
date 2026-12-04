@@ -116,13 +116,6 @@ pub fn save(state: &mut AppState) {
     }
 }
 
-/// Drops the draft and reads the stored type again.
-pub fn revert(state: &mut AppState) {
-    state.reload_collection();
-    refresh(state);
-    state.toast(ToastKind::Success, "Changes reverted");
-}
-
 /// Opens Browse on every card the note type has.
 pub fn browse_cards(state: &mut AppState, tx: &mut Tx) {
     let Some(id) = state.note_types.draft.as_ref().map(Draft::id) else {
