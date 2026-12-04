@@ -1,7 +1,12 @@
+// Maven Central rate-limits the addresses GitHub's runners share, and the
+// Gradle Plugin Portal redirects what it does not host there. Google's mirror
+// of Maven Central serves first, and Maven Central, then the Plugin Portal,
+// are the fallbacks for what the mirror has not copied yet.
 pluginManagement {
     repositories {
         google()
-        mavenCentral()
+        maven { url = "https://maven-central.storage-download.googleapis.com/maven2/" }
+        maven { url = "https://repo.maven.apache.org/maven2/" }
         gradlePluginPortal()
     }
 }
@@ -9,7 +14,8 @@ pluginManagement {
 dependencyResolutionManagement {
     repositories {
         google()
-        mavenCentral()
+        maven { url = "https://maven-central.storage-download.googleapis.com/maven2/" }
+        maven { url = "https://repo.maven.apache.org/maven2/" }
     }
 }
 
