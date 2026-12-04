@@ -178,6 +178,24 @@ fn a_long_note_type_name_truncates_inside_its_row() -> Result<(), String> {
     Ok(())
 }
 
+/// The line under a name says card templates, not cards: the number counts
+/// the type's templates, which every type has even when it has no cards.
+#[test]
+fn a_row_counts_fields_and_card_templates() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    open_screen(&mut f.rt);
+
+    assert!(
+        element_with_text(&f.rt, "2 fields / 1 card template").is_some(),
+        "Basic has two fields and one card template"
+    );
+    assert!(
+        element_with_text(&f.rt, "2 fields / 2 card templates").is_some(),
+        "Basic (and reversed card) has two card templates"
+    );
+    Ok(())
+}
+
 #[test]
 fn creating_a_note_type_through_the_dialog() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
