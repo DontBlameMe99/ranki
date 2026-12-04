@@ -503,6 +503,73 @@ fn a_long_tag_name_truncates_inside_its_row() -> Result<(), String> {
     Ok(())
 }
 
+/// The note count's help hangs from its own words: resting on the numbers
+/// names what they count, and the tooltip opens under the pointer.
+#[test]
+fn the_note_count_tooltip_opens_under_its_numbers() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    tag_card(&mut f, 0, &["language::verbs"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    let count = row_text(&f.rt, "tags-row-language::verbs", "1 note")
+        .ok_or("the row shows its note count")?;
+    let row = by_key(&f.rt, "tags-row-language::verbs");
+    assert!(
+        count.rect[2] < row.rect[2] * 0.5,
+        "the count hugs its words, so its help does not cover the row: {:?} in {:?}",
+        count.rect,
+        row.rect
+    );
+
+    let at = [count.rect[0] + 6.0, count.rect[1] + count.rect[3] * 0.5];
+    f.rt.pointer_move(at[0], at[1]);
+    for _ in 0..30 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    let (tip, rect) =
+        f.rt.help_tooltip()
+            .ok_or("the resting count showed no tooltip")?;
+    assert_eq!(tip, "1 note carries this tag");
+    let centre = rect[0] + rect[2] * 0.5;
+    assert!(
+        (centre - at[0]).abs() <= 2.0,
+        "the tooltip hangs under the pointer at {}, not {}: {rect:?}",
+        at[0],
+        centre
+    );
+    Ok(())
+}
+
+/// Hovering a row leaves its children where they are. A control that gains or
+/// loses a child on hover repaints the rest of its content one slot over, which
+/// draws the row's icon at the pointer and its count where the icon belongs.
+#[test]
+fn a_hovered_row_keeps_its_content_slots() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    tag_card(&mut f, 0, &["exam"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    let count = row_text(&f.rt, "tags-row-exam", "1 note")
+        .ok_or("the row shows its note count")?;
+    let row = by_key(&f.rt, "tags-row-exam");
+    f.rt.pointer_move(
+        row.rect[0] + row.rect[2] * 0.5,
+        row.rect[1] + row.rect[3] * 0.5,
+    );
+    for _ in 0..30 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    let hovered = row_text(&f.rt, "tags-row-exam", "1 note")
+        .ok_or("the row still shows its note count")?;
+    assert_eq!(
+        hovered.path, count.path,
+        "the row's content keeps its paint slots while the tooltip anchor mounts"
+    );
+    Ok(())
+}
+
 #[test]
 fn the_search_action_opens_browse_on_the_cards_that_carry_it()
 -> Result<(), String> {

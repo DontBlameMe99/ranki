@@ -386,13 +386,14 @@ fn open_cell(tag: &TagUsage, selected: bool, style: Style) -> El {
                             .help_when_truncated(name),
                     )
                     .child(
+                        // The count hugs its words and names its own tooltip, so
+                        // resting on the numbers says what they count.
                         text(notes_label(tag.notes))
                             .font(theme::text_style(12.0, 400.0))
                             .color(colors.subtext)
                             .truncate()
-                            .w_full()
-                            .min_w(0.0)
-                            .help(notes_help(tag.notes)),
+                            .w_fit()
+                            .tip(notes_help(tag.notes)),
                     ),
             ),
     )
