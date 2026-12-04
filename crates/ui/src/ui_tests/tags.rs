@@ -177,6 +177,24 @@ fn the_tags_screen_opens_from_the_rail() -> Result<(), String> {
 }
 
 #[test]
+fn the_tags_heading_carries_no_count() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    tag_card(&mut f, 0, &["exam", "grammar"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    assert!(
+        element_with_text(&f.rt, "2 tags").is_none(),
+        "the heading says the title alone"
+    );
+    assert!(
+        by_key(&f.rt, "tags-row-exam").rect[3] > 0.0,
+        "the list draws"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_tag_paints_its_own_hue() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     tag_card(&mut f, 0, &["exam", "language::verbs"])?;
