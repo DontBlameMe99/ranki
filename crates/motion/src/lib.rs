@@ -26,7 +26,6 @@
 //! | `overlay` | A dialog, menu, sheet, or popup opening and leaving |
 //! | `toast` | A notification arriving and being dismissed |
 //! | `stage` | The study card and its answer swapping |
-//! | `attention` | A control that wants the eye, such as a recording keycap |
 //! | `rejected` | A refused action, such as a key that is already taken |
 //!
 //! The app's animations switch (`Animations: Off` in Settings) lands every one
@@ -155,48 +154,6 @@ impl Fold {
     }
 }
 
-/// Whether a control holds the eye.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AttentionState {
-    Rest,
-    Attentive,
-}
-
-/// A control asking for the eye without looping: while it holds attention it
-/// rests slightly larger, and it grows there on a short spring.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Attention {
-    /// The scale it rests at while it wants attention.
-    pub scale: f32,
-    pub spring: Spring,
-}
-
-impl Attention {
-    /// Settles `element` into or out of its attentive size. Pass the state on
-    /// every build so both directions use `spring`; off, it lands at once.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a preset takes the element, its state, and the app's switch"
-    )]
-    #[must_use]
-    pub fn apply(
-        self,
-        element: El,
-        state: AttentionState,
-        animations: bool,
-    ) -> El {
-        let spring = land(self.spring, animations);
-        let scale = match state {
-            AttentionState::Rest => 1.0,
-            AttentionState::Attentive => self.scale,
-        };
-        element
-            .scale(scale)
-            .scale_motion(spring)
-            .motion_intent(MotionIntent::OVERSHOOT)
-    }
-}
-
 /// Whether a control's action was just refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RejectedState {
@@ -257,8 +214,6 @@ pub struct Animations {
     pub toast: Presence,
     /// The study card and its answer.
     pub stage: Presence,
-    /// A control asking for the eye.
-    pub attention: Attention,
     /// A refused action.
     pub rejected: Rejected,
 }
@@ -297,10 +252,6 @@ pub fn animations() -> Animations {
             enter: Anim::new(Curve::ease_in_out(0.12)),
             exit: Anim::new(Curve::ease_in_out(0.12)),
         },
-        attention: Attention {
-            scale: 1.03,
-            spring: motion::POP,
-        },
         rejected: Rejected {
             distance: REJECTED_NUDGE,
             spring: motion::SNAP,
@@ -328,7 +279,6 @@ mod tests {
         assert!(list.fold.layout.duration > 0.0);
         assert!(list.fold.enter.duration > 0.0);
         assert!(list.fold.exit.duration > 0.0);
-        assert!(list.attention.scale > 1.0);
         assert!(list.rejected.distance > 0.0);
         for curve in [
             list.hover.exit,

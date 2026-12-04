@@ -496,3 +496,81 @@ fn a_modified_enter_can_bind_in_review() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// A refusal moves the keycap, never the row: the row's text sits against the
+/// sheet's edge, so a nudge there would carry it out of the frame.
+#[test]
+fn a_refused_row_keeps_its_content_inside_the_sheet() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    // The nudge is a motion, so pin animations on to draw its offsets.
+    f.rt.update(|state, _| state.options.reduce_motion = Some(false));
+    open_help(&mut f);
+    click_row(&mut f.rt, "help-key-browse")?;
+    press(&mut f.rt, Key::Text(String::from("1")), Mods::default());
+    assert!(
+        f.rt.state.nav.help_refused_at.is_some(),
+        "the refusal is still nudging"
+    );
+
+    let clip = by_key(&f.rt, "help-scroll");
+    let row = by_key(&f.rt, "help-row-browse");
+    let prefix = format!("{}/", row.path);
+    let inside = |element: &ElementInfo| {
+        element.rect[0] >= clip.rect[0]
+            && element.rect[0] + element.rect[2] <= clip.rect[0] + clip.rect[2]
+    };
+    let keycap = |rt: &Rt| {
+        rt.elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element.role == "text"
+                    && element.path.starts_with(&prefix)
+                    && element.text.as_deref() == Some("1")
+            })
+            .ok_or_else(|| String::from("the row loses its refused keycap"))
+    };
+    assert!(inside(&row), "the row stays in the sheet: {:?}", row.rect);
+    let nudged = keycap(&f.rt)?;
+    let children: Vec<_> = f
+        .rt
+        .elements()
+        .into_iter()
+        .filter(|element| !element.exiting && element.path.starts_with(&prefix))
+        .collect();
+    assert!(!children.is_empty(), "the row draws something");
+    for element in children {
+        assert!(
+            inside(&element),
+            "{:?} leaves the sheet: {:?} in {:?}",
+            element
+                .text
+                .as_deref()
+                .or(element.key.as_deref())
+                .unwrap_or(element.role),
+            element.rect,
+            clip.rect
+        );
+    }
+
+    // The nudge lands on the keycap alone, and the row holds its spot.
+    for _ in 0..4 {
+        f.rt.frame(STEP);
+    }
+    assert!(
+        f.rt.state.nav.help_refused_at.is_none(),
+        "the nudge lands on its own"
+    );
+    let rest = keycap(&f.rt)?;
+    let moved = rest.rect[0] - nudged.rect[0];
+    assert!(
+        (moved - 6.0).abs() < 0.5,
+        "the keycap returns {moved} points, not 6"
+    );
+    assert_eq!(
+        by_key(&f.rt, "help-row-browse").rect,
+        row.rect,
+        "the row never moves"
+    );
+    Ok(())
+}

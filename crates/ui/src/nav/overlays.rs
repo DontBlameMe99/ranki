@@ -2,7 +2,7 @@
 
 use crate::theme::Pad;
 use crate::theme::Space;
-use ranki_motion::{AttentionState, RejectedState};
+use ranki_motion::RejectedState;
 use rune::{Align, Cx, El, TextStyle, Tx, col, edit_access, el, row, text};
 use rune_kit::Dialog;
 
@@ -364,7 +364,10 @@ fn shortcut_row(
                 .child(cancel_capture(colors));
         } else if let Some(refusal) = &listening.refusal {
             line = line
-                .child(refused_keycap(colors, refusal.sequence()))
+                .child(nudged(
+                    state,
+                    refused_keycap(colors, refusal.sequence()),
+                ))
                 .child(cancel_capture(colors));
         } else {
             line = line
@@ -391,30 +394,20 @@ fn shortcut_row(
     {
         row = row.child(refusal_text(colors, reason)).pad_b(Space::GROUP);
     }
+    row
+}
 
-    // The preset holds its away offset until the next commit returns it, so
-    // the row nudges only while the refusal is fresh.
-    let refused = capture.is_some_and(|listening| listening.refusal.is_some())
-        && state.nav.help_refused_at.is_some();
-    let playing = state.animations();
-    let motion = ranki_motion::animations();
-    let nudged = motion.rejected.apply(
-        row,
-        if refused {
+/// Nudges a refused keycap away and back. The sheet's rows carry their text at
+/// its left edge, so the nudge lives on the chip instead of the whole row.
+fn nudged(state: &AppState, keycap: El) -> El {
+    ranki_motion::animations().rejected.apply(
+        keycap,
+        if state.nav.help_refused_at.is_some() {
             RejectedState::Rejected
         } else {
             RejectedState::Clear
         },
-        playing,
-    );
-    motion.attention.apply(
-        nudged,
-        if capture.is_some() {
-            AttentionState::Attentive
-        } else {
-            AttentionState::Rest
-        },
-        playing,
+        state.animations(),
     )
 }
 
