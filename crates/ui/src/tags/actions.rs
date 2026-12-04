@@ -1,6 +1,6 @@
 //! Tag actions: the collection's tag list, the store writes, and the dialog.
 
-use rune::{TextEdit, Tx};
+use rune::{PointerPress, TextEdit, Tx};
 
 use crate::app::{Confirmation, State as AppState, ToastKind, View};
 
@@ -35,7 +35,7 @@ fn tag_query(tag: &str) -> String {
 }
 
 /// Applies a click on one tag: a plain click selects it alone, and a Ctrl or
-/// Shift click grows the selection a bulk action applies to.
+/// Shift click grows the selection the row menu acts on.
 pub fn click_tag(state: &mut AppState, tag: &str, tx: &Tx) {
     let mods = tx.mods();
     // A toggle takes no range, so it needs none of the list.
@@ -47,9 +47,13 @@ pub fn click_tag(state: &mut AppState, tag: &str, tx: &Tx) {
     state.tags.selection.click(tag.to_owned(), &order, mods);
 }
 
-/// Drops the selection the bulk action would apply to.
-pub fn clear_selection(state: &mut AppState) {
-    state.tags.selection.clear();
+/// Opens the menu a right click asked for, picking the tag first when the
+/// selection did not already hold it.
+pub fn open_menu(state: &mut AppState, tag: &str, at: PointerPress) {
+    if !state.tags.selection.contains(&tag.to_owned()) {
+        state.tags.selection.select(tag.to_owned());
+    }
+    state.tags.menu = Some(at);
 }
 
 /// Opens the tag dialog on an empty name, with the name ready to type.

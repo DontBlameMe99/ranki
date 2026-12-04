@@ -224,7 +224,8 @@ pub struct Menu {
 #[derive(Default)]
 pub struct State {
     /// The types the list highlights. The anchor is the one the editor shows,
-    /// and a Ctrl or Shift click grows the rest into a bulk action's set.
+    /// and a Ctrl or Shift click grows the rest into the set the row menu acts
+    /// on.
     pub selection: Selection<Id>,
     pub draft: Option<Draft>,
     /// The menu a right-click on a list row opened.

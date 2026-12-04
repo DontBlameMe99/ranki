@@ -537,6 +537,18 @@ fn assert_menu_rows(rt: &Rt, menu: &str) {
     }
 }
 
+/// The labels of the open menu under `menu`, in draw order.
+fn menu_labels(rt: &Rt, menu: &str) -> Vec<String> {
+    rt.elements()
+        .iter()
+        .filter(|element| {
+            element.role == "menuitem"
+                && element.path.split('/').any(|seg| seg.starts_with(menu))
+        })
+        .filter_map(|element| element.label.clone())
+        .collect()
+}
+
 fn row_count(rt: &Rt, prefix: &str) -> usize {
     rt.elements()
         .iter()

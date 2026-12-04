@@ -119,21 +119,3 @@ pub fn interaction(shades: Shades, element: El) -> El {
 pub fn pressable(shades: Shades, element: El) -> El {
     ranki_components::pressable::<AppState>(shades, element)
 }
-
-/// A bar above a list: what the selection holds, and the action it enables.
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a component takes its style, tone, glyph, label, and handler"
-)]
-pub fn selection_bar(
-    style: Style,
-    key: &'static str,
-    summary: String,
-    action: Option<SelectionAction<AppState>>,
-    on_clear: impl Fn(&mut AppState) + 'static,
-) -> El {
-    ranki_components::selection_bar::<AppState>(
-        style, key, summary, action, on_clear,
-    )
-}

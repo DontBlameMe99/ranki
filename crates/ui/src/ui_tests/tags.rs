@@ -8,8 +8,8 @@ use rune::{Color, ElementInfo, Key, Mods};
 
 use super::{
     EPS, Fixture, Rt, STEP, assert_near, by_key, click_key, click_key_with,
-    contains, create_collection, double_click_key, near, no_save, press,
-    row_count, runtime_at, seed, style, text, text_in,
+    click_label, contains, create_collection, double_click_key, menu_labels,
+    near, no_save, press, row_count, runtime_at, seed, style, text, text_in,
 };
 
 use crate::{
@@ -97,6 +97,15 @@ fn row_text(rt: &Rt, key: &str, value: &str) -> Option<ElementInfo> {
             && element.path.starts_with(&prefix)
             && element.text.as_deref() == Some(value)
     })
+}
+
+/// Right-clicks the row of the tag named `name`.
+fn right_click_tag(rt: &mut Rt, name: &str) {
+    let row = by_key(rt, &format!("tags-row-{name}")).rect;
+    let (x, y) = (row[0] + 60.0, row[1] + row[3] * 0.5);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(STEP);
 }
 
 /// A phone window at the tags screen, with one note carrying `tags`.
@@ -678,13 +687,14 @@ fn ctrl_click_selects_tags_and_one_removal_takes_them_all() -> Result<(), String
         ["exam", "school"],
         "both rows are selected"
     );
-    by_key(&f.rt, "tags-selection");
-    assert!(
-        row_text(&f.rt, "tags-selection", "2 tags selected").is_some(),
-        "the bar counts the selection"
+    right_click_tag(&mut f.rt, "school");
+    assert_eq!(
+        menu_labels(&f.rt, "tags-menu"),
+        ["Remove 2 tags"],
+        "a menu on the selection offers only the removal"
     );
 
-    click_key(&mut f.rt, "tags-selection-delete")?;
+    click_label(&mut f.rt, "Remove 2 tags")?;
     f.rt.frame(STEP);
     assert!(
         element_with_text(&f.rt, "Remove 2 tags?").is_some(),
@@ -710,10 +720,6 @@ fn ctrl_click_selects_tags_and_one_removal_takes_them_all() -> Result<(), String
     assert!(
         f.rt.find("tags-row-school").is_none(),
         "the second row is gone"
-    );
-    assert!(
-        f.rt.find("tags-selection").is_none(),
-        "the bar goes with it"
     );
     assert!(
         f.rt.state
@@ -795,7 +801,40 @@ fn a_plain_click_selects_the_tag_and_a_double_click_renames_it()
 }
 
 #[test]
-fn clearing_the_bar_drops_the_picked_tags() -> Result<(), String> {
+fn a_right_click_picks_the_tag_under_it_and_renames_it() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    tag_card(&mut f, 0, &["exam", "school"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    right_click_tag(&mut f.rt, "school");
+    assert_eq!(
+        f.rt.state.tags.selection.items(),
+        ["school"],
+        "the press picks the row under it alone"
+    );
+    assert_eq!(
+        menu_labels(&f.rt, "tags-menu"),
+        ["Rename", "Remove"],
+        "one picked tag offers both actions"
+    );
+
+    click_label(&mut f.rt, "Rename")?;
+    f.rt.frame(STEP);
+    assert!(
+        element_with_text(&f.rt, "Rename tag").is_some(),
+        "the rename dialog opens on the tag"
+    );
+    assert_eq!(
+        f.rt.state.view,
+        View::Tags,
+        "the rename stays on the screen"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_plain_click_collapses_the_picks() -> Result<(), String> {
     let mut f = seed(2, no_save())?;
     tag_card(&mut f, 0, &["exam"])?;
     tag_card(&mut f, 1, &["school"])?;
@@ -809,23 +848,20 @@ fn clearing_the_bar_drops_the_picked_tags() -> Result<(), String> {
     click_key_with(&mut f.rt, "tags-select-exam", ctrl)?;
     click_key_with(&mut f.rt, "tags-select-school", ctrl)?;
     f.rt.frame(STEP);
-    click_key(&mut f.rt, "tags-selection-clear")?;
+    click_key(&mut f.rt, "tags-select-exam")?;
     f.rt.frame(STEP);
 
-    assert!(
-        f.rt.state.tags.selection.items().is_empty(),
-        "nothing stays"
+    assert_eq!(f.rt.state.view, View::Tags, "the click stays on the list");
+    assert_eq!(
+        f.rt.state.tags.selection.items(),
+        ["exam"],
+        "a plain click keeps that tag alone"
     );
-    assert!(
-        f.rt.find("tags-selection").is_none(),
-        "the bar goes with the selection"
-    );
-    by_key(&f.rt, "tags-row-exam");
     Ok(())
 }
 
 #[test]
-fn the_bar_counts_only_the_tags_the_search_shows() -> Result<(), String> {
+fn the_row_menu_acts_only_on_the_tags_the_search_shows() -> Result<(), String> {
     let mut f = seed(2, no_save())?;
     tag_card(&mut f, 0, &["exam"])?;
     tag_card(&mut f, 1, &["school"])?;
@@ -843,11 +879,13 @@ fn the_bar_counts_only_the_tags_the_search_shows() -> Result<(), String> {
     text(&mut f.rt, "school");
     f.rt.frame(STEP);
 
-    assert!(
-        row_text(&f.rt, "tags-selection", "1 tag selected").is_some(),
-        "the bar counts the row the search leaves"
+    right_click_tag(&mut f.rt, "school");
+    assert_eq!(
+        menu_labels(&f.rt, "tags-menu"),
+        ["Rename", "Remove"],
+        "the search leaves one name, so its menu offers both actions"
     );
-    click_key(&mut f.rt, "tags-selection-delete")?;
+    click_label(&mut f.rt, "Remove")?;
     f.rt.frame(STEP);
     assert!(
         matches!(

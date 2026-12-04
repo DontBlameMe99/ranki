@@ -15,11 +15,8 @@ use crate::theme::{
     TEXT_SECTION, alpha, page_padding, text_style,
 };
 
-use crate::icons;
-
-use super::badge::{icon, icon_button};
+use super::badge::icon;
 use super::look::page_scroll_bar;
-use super::tone::Tone;
 
 type Layout<S> = Box<dyn Fn(&mut S, [f32; 4], &mut Tx)>;
 
@@ -234,60 +231,6 @@ pub fn empty_state(
                 .align(rune::Align::Center),
         )
         .children(action)
-}
-
-/// The label and handler of a selection bar's action.
-pub type SelectionAction<S> =
-    (String, &'static Icon, Box<dyn Fn(&mut S, &mut Tx)>);
-
-/// A bar above a list: what the selection holds, and the action it enables.
-/// Its buttons key off `key`, so `tags-selection` gives
-/// `tags-selection-delete` beside it.
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the bar is its key, summary, action, and clear handler"
-)]
-pub fn selection_bar<S: 'static>(
-    style: Style,
-    key: &'static str,
-    summary: String,
-    action: Option<SelectionAction<S>>,
-    on_clear: impl Fn(&mut S) + 'static,
-) -> El {
-    let colors = style.colors;
-    let mut bar = row()
-        .key(key)
-        .w_full()
-        .flex_wrap()
-        .items_center()
-        .gap_by(Space::RELATED)
-        .pad_l(Space::SECTION)
-        .pad_r(Space::GROUP)
-        .pad_y(Space::GROUP)
-        .rounded(Rounding::Control)
-        .fill(alpha(colors.mauve, 0.16))
-        .rim(alpha(colors.mauve, 0.5))
-        .child(
-            text(summary)
-                .font(text_style(14.0, 600.0))
-                .color(colors.text)
-                .grow(1.0)
-                .min_w(96.0)
-                .truncate(),
-        );
-    if let Some((label, glyph, on_action)) = action {
-        bar = bar.child(
-            super::button::<S>(style, Tone::Destructive, glyph, label)
-                .key(format!("{key}-delete"))
-                .on_press_tx(on_action),
-        );
-    }
-    bar.child(
-        icon_button::<S>(style, Tone::Ghost, &icons::X, "Clear selection")
-            .key(format!("{key}-clear"))
-            .on_press_tx(move |state: &mut S, _tx: &mut Tx| on_clear(state)),
-    )
 }
 
 #[cfg(test)]

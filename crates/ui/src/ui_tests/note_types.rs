@@ -7,8 +7,8 @@ use rune::{Color, ElementInfo, Key, Mods};
 
 use super::{
     EPS, Fixture, Rt, STEP, assert_menu_rows, assert_near, by_key, click_key,
-    click_key_with, click_label, create_collection, no_save, press, runtime_at,
-    seed, style, text, text_in,
+    click_key_with, click_label, create_collection, menu_labels, no_save,
+    press, runtime_at, seed, style, text, text_in,
 };
 use crate::{
     Options,
@@ -853,6 +853,29 @@ fn the_row_menu_browses_the_cards_of_its_type() -> Result<(), String> {
 }
 
 #[test]
+fn the_row_menu_renames_the_type_in_the_editor() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let id = right_click_row(&mut f, "Cloze")?;
+    click_label(&mut f.rt, "Rename")?;
+    f.rt.frame(STEP);
+
+    assert!(
+        f.rt.state.note_types.menu.is_none(),
+        "the menu closes on its choice"
+    );
+    assert_eq!(
+        f.rt.state.note_types.selection.primary(),
+        Some(&id),
+        "the editor shows the type"
+    );
+    assert!(
+        by_key(&f.rt, "note-type-name").focused,
+        "the name field takes the keyboard"
+    );
+    Ok(())
+}
+
+#[test]
 fn the_row_menu_hides_remove_with_one_note_type() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     for model in stored(&f).into_iter().skip(1) {
@@ -865,19 +888,10 @@ fn the_row_menu_hides_remove_with_one_note_type() -> Result<(), String> {
     let id = right_click_row(&mut f, "Basic")?;
 
     let menu = format!("note-types-menu-{id}");
-    let labels =
-        f.rt.elements()
-            .iter()
-            .filter(|element| {
-                element.role == "menuitem"
-                    && element.path.split('/').any(|seg| seg.starts_with(&menu))
-            })
-            .filter_map(|element| element.label.clone())
-            .collect::<Vec<_>>();
     assert_eq!(
-        labels,
-        ["Browse cards"],
-        "the last note type cannot be removed"
+        menu_labels(&f.rt, &menu),
+        ["Browse cards", "Rename"],
+        "the last note type can be renamed but cannot be removed"
     );
     Ok(())
 }
@@ -962,13 +976,14 @@ fn ctrl_click_selects_note_types_and_one_delete_takes_them_all()
         [spare, other],
         "both rows are selected"
     );
-    by_key(&f.rt, "note-types-selection");
-    assert!(
-        element_with_text(&f.rt, "2 note types selected").is_some(),
-        "the bar counts the selection"
+    right_click_row(&mut f, "Other")?;
+    assert_eq!(
+        menu_labels(&f.rt, "note-types-menu"),
+        ["Remove 2 note types"],
+        "a menu on several picks offers only the removal"
     );
 
-    click_key(&mut f.rt, "note-types-selection-delete")?;
+    click_label(&mut f.rt, "Remove 2 note types")?;
     f.rt.frame(STEP);
     assert!(
         element_with_text(&f.rt, "Remove 2 note types?").is_some(),
@@ -999,7 +1014,6 @@ fn ctrl_click_selects_note_types_and_one_delete_takes_them_all()
         f.rt.find(&format!("note-types-row-{other}")).is_none(),
         "the second row is gone"
     );
-    assert!(f.rt.find("note-types-selection").is_none(), "the bar goes");
     assert!(
         f.rt.state
             .toasts
@@ -1026,26 +1040,22 @@ fn a_bulk_delete_keeps_the_last_note_type() -> Result<(), String> {
     }
     f.rt.frame(STEP);
     assert_eq!(
-        f.rt.state.note_types.selection.len(),
+        f.rt.state.note_types.selection.items().len(),
         ids.len(),
         "every type is selected"
     );
 
-    by_key(&f.rt, "note-types-selection");
-    assert!(
-        element_with_text(&f.rt, "A collection keeps at least one note type")
-            .is_some(),
-        "the bar says why nothing can go"
-    );
-    assert!(
-        f.rt.find("note-types-selection-delete").is_none(),
-        "every type selected leaves nothing to delete"
+    right_click_row(&mut f, "Basic")?;
+    assert_eq!(
+        menu_labels(&f.rt, "note-types-menu"),
+        ["A collection keeps at least one note type"],
+        "the menu says why nothing can go"
     );
     Ok(())
 }
 
 #[test]
-fn clearing_the_bar_keeps_the_editor_on_its_type() -> Result<(), String> {
+fn a_plain_click_collapses_the_selection() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     let spare = add_stored_type(&mut f, "Spare")?;
     let other = add_stored_type(&mut f, "Other")?;
@@ -1062,22 +1072,20 @@ fn clearing_the_bar_keeps_the_editor_on_its_type() -> Result<(), String> {
         },
     )?;
     f.rt.frame(STEP);
-    by_key(&f.rt, "note-types-selection");
 
-    click_key(&mut f.rt, "note-types-selection-clear")?;
+    click_key(&mut f.rt, &format!("note-types-row-{other}"))?;
     f.rt.frame(STEP);
 
     assert_eq!(
         f.rt.state.note_types.selection.items(),
         [other],
-        "clearing keeps the type the editor shows"
+        "a plain click keeps that type alone"
     );
     assert!(
         f.rt.state.note_types.draft.is_some(),
         "the editor keeps a draft"
     );
     by_key(&f.rt, "note-type-name");
-    assert!(f.rt.find("note-types-selection").is_none(), "the bar goes");
     Ok(())
 }
 
@@ -1112,5 +1120,30 @@ fn a_ctrl_click_on_the_only_pick_keeps_the_editor() -> Result<(), String> {
         "the editor keeps its draft"
     );
     by_key(&f.rt, "note-type-name");
+    Ok(())
+}
+
+#[test]
+fn the_menu_key_opens_the_row_menu_on_the_focused_type() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    let cloze = stored(&f)
+        .iter()
+        .find(|model| model.name == "Cloze")
+        .map(|model| model.id)
+        .ok_or("the seeded note type")?;
+    click_key(&mut f.rt, &format!("note-types-row-{cloze}"))?;
+    f.rt.frame(STEP);
+    assert!(
+        by_key(&f.rt, &format!("note-types-row-{cloze}")).focused,
+        "the click focuses the row"
+    );
+
+    press(&mut f.rt, Key::ContextMenu, Mods::default());
+
+    let menu = f.rt.state.note_types.menu.as_ref().ok_or("a menu")?;
+    assert_eq!(menu.id, cloze, "the menu acts on the focused row");
     Ok(())
 }

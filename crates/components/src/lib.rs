@@ -39,10 +39,7 @@ pub use popup::{
     Modal, close_on_outside_press, modal_actions, modal_header, modal_layer,
     modal_scrim, popup, popup_backdrop,
 };
-pub use screen::{
-    Page, SelectionAction, card_header, empty_state, page_header, page_title,
-    selection_bar,
-};
+pub use screen::{Page, card_header, empty_state, page_header, page_title};
 pub use segmented::Segmented;
 pub use tags::{CHIP_H, MIN_H, PAD_X, PAD_Y};
 pub use tone::{Shades, Tone, interaction, pressable, shades};
