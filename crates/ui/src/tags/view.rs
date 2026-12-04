@@ -286,17 +286,16 @@ fn row_key(state: &AppState, index: usize) -> Cow<'_, str> {
 
 /// The button that opens the add dialog.
 fn add_button(style: Style) -> El {
-    components::button_icon(
+    components::toolbar_button(
         style,
-        ButtonTone::Primary,
         &icons::PLUS_THIN,
         "Add tag",
+        "tags-add",
+        |state: &mut AppState, tx: &mut Tx| {
+            open_add(state, tx);
+        },
     )
-    .key("tags-add")
     .help("Add a tag")
-    .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-        open_add(state, tx);
-    })
 }
 
 /// One tag: its icon and its name over its note count, then its actions. A

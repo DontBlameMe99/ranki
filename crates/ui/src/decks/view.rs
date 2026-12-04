@@ -12,7 +12,7 @@ use rune::{
 
 use crate::{
     app::{RowHit, State as AppState, on_row},
-    components::{self, ButtonTone},
+    components::{self, ButtonTone, toolbar_button},
     exam, icons,
     theme::{self, Bordered, Style},
 };
@@ -20,7 +20,6 @@ use crate::{
 use super::{
     MenuState, State,
     actions::{open_create, study, toggle_deck},
-    screen::toolbar_button,
     style::contains_lowercase,
     tree::{DeckRow, build_rows},
 };

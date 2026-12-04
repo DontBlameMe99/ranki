@@ -1,17 +1,18 @@
 //! Action buttons and the keycaps they carry.
 
+use crate::app::State as AppState;
 use crate::theme::Pad;
 use crate::theme::Space;
-use rune::{Cursor, El, Icon, TextStyle, row, text};
+use rune::{Cursor, El, Icon, TextStyle, Tx, row, text};
 
 use crate::theme::{
-    BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_TEXT_SIZE, Bordered, Palette,
+    self, BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_TEXT_SIZE, Bordered, Palette,
     Rounding, Style,
 };
 
 use super::{
     badge::{icon as badge_icon, keycap},
-    look::{ButtonTone, interaction, tone_shades},
+    look::{ButtonTone, interaction, pressable, tone_shades},
 };
 
 /// A filled action button `label` wide. Attach its handler with `.on_press`.
@@ -61,6 +62,43 @@ fn action(
         content = content.child(badge_icon(leading, 18.0, shades.ink));
     }
     interaction(shades, content.child(text(label).color(shades.ink)))
+}
+
+/// The neutral action in a screen's header: a leading icon, `label` text, and
+/// key `key`, painted like a surface rather than a filled button.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a toolbar button is its style, icon, label, key, and handler"
+)]
+pub fn toolbar_button(
+    style: Style,
+    glyph: &'static Icon,
+    label: &'static str,
+    key: &'static str,
+    handler: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    let colors = style.colors;
+    let shades = tone_shades(ButtonTone::Neutral, style);
+    let text_style = theme::text_style(BUTTON_TEXT_SIZE, 500.0);
+    pressable(
+        shades,
+        row()
+            .key(key)
+            .h(BUTTON_HEIGHT)
+            .items_center()
+            .justify_center()
+            .gap_by(Space::GROUP)
+            .pad_x(Space::units(5))
+            .rounded(Rounding::Control)
+            .fill(shades.fill)
+            .font(text_style)
+            .color(colors.text)
+            .child(badge_icon(glyph, 18.0, colors.text))
+            .child(text(label).font(text_style).color(colors.text))
+            .on_press_tx(handler),
+    )
+    .rim(colors.surface0)
 }
 
 /// Keycap tinted for the ink of a button with this tone.

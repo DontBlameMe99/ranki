@@ -7,7 +7,7 @@ use rune_kit as kit;
 
 use crate::{
     app::{Confirmation, State as AppState},
-    components::{self, ButtonTone},
+    components::{self, ButtonTone, toolbar_button},
     icons, menu,
     theme::{self, Bordered, Style},
 };
@@ -511,39 +511,6 @@ impl State {
                 bars.margin_t(Space::units(5))
             })
     }
-}
-
-pub(super) fn toolbar_button(
-    style: Style,
-    glyph: &'static rune::Icon,
-    label: &'static str,
-    key: &'static str,
-    handler: impl Fn(&mut AppState, &mut Tx) + 'static,
-) -> El {
-    let colors = style.colors;
-    let shades = components::tone_shades(ButtonTone::Neutral, style);
-    components::pressable(
-        shades,
-        row()
-            .key(key)
-            .h(44.0)
-            .items_center()
-            .justify_center()
-            .gap_by(Space::GROUP)
-            .pad_x(Space::units(5))
-            .rounded(theme::Rounding::Control)
-            .fill(shades.fill)
-            .font(theme::text_style(14.0, 500.0))
-            .color(colors.text)
-            .child(components::icon(glyph, 18.0, colors.text))
-            .child(
-                text(label)
-                    .font(theme::text_style(14.0, 500.0))
-                    .color(colors.text),
-            )
-            .on_press_tx(handler),
-    )
-    .rim(colors.surface0)
 }
 
 fn queue_stat(

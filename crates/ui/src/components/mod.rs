@@ -9,7 +9,9 @@ mod segmented;
 mod surface;
 pub mod tags;
 
-pub use action::{button, button_icon, button_keycap, dialog_button};
+pub use action::{
+    button, button_icon, button_keycap, dialog_button, toolbar_button,
+};
 pub use badge::{
     icon, icon_button, icon_tile, keycap, keycap_tinted, status_dot,
 };
