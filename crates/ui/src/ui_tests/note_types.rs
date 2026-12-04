@@ -526,10 +526,10 @@ fn the_more_tab_reaches_note_types_on_a_phone() -> Result<(), String> {
     click_key(&mut rt, "bottom-nav-More")?;
     rt.frame(STEP);
     for key in [
-        "more-shortcuts",
-        "more-settings",
         "more-note-types",
         "more-tags",
+        "more-shortcuts",
+        "more-settings",
     ] {
         by_key(&rt, key);
     }

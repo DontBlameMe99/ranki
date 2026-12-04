@@ -129,20 +129,6 @@ pub fn more_sheet(state: &AppState, layer: &mut Vec<El>) {
         .rim(colors.surface0)
         .child(more_item(
             style,
-            "more-shortcuts",
-            &icons::KEYBOARD,
-            "Shortcuts",
-            UiAction::ToggleHelp,
-        ))
-        .child(more_item(
-            style,
-            "more-settings",
-            &icons::SETTINGS,
-            "Settings",
-            UiAction::OpenSettings,
-        ))
-        .child(more_item(
-            style,
             "more-note-types",
             &icons::DECK_LAYERS,
             "Note types",
@@ -154,6 +140,20 @@ pub fn more_sheet(state: &AppState, layer: &mut Vec<El>) {
             &icons::TAG_THIN,
             "Tags",
             UiAction::OpenTags,
+        ))
+        .child(more_item(
+            style,
+            "more-shortcuts",
+            &icons::KEYBOARD,
+            "Shortcuts",
+            UiAction::ToggleHelp,
+        ))
+        .child(more_item(
+            style,
+            "more-settings",
+            &icons::SETTINGS,
+            "Settings",
+            UiAction::OpenSettings,
         ));
     if theme::is_mobile_width(state.width) {
         panel = panel.margin_b(Space::nearest(theme::MOBILE_NAV_HEIGHT));

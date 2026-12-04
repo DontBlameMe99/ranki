@@ -392,13 +392,6 @@ const NAV_ITEMS: [RailItem; 5] = [
         action: UiAction::OpenBrowse,
     },
     RailItem {
-        label: "Statistics",
-        glyph: &icons::CHART,
-        shortcut: Action::Statistics,
-        view: Some(View::Statistics),
-        action: UiAction::OpenStatistics,
-    },
-    RailItem {
         label: "Note types",
         glyph: &icons::DECK_LAYERS,
         shortcut: Action::NoteTypes,
@@ -411,6 +404,13 @@ const NAV_ITEMS: [RailItem; 5] = [
         shortcut: Action::Tags,
         view: Some(View::Tags),
         action: UiAction::OpenTags,
+    },
+    RailItem {
+        label: "Statistics",
+        glyph: &icons::CHART,
+        shortcut: Action::Statistics,
+        view: Some(View::Statistics),
+        action: UiAction::OpenStatistics,
     },
 ];
 /// The Ranki wordmark, drawn from the bundled SVG.
