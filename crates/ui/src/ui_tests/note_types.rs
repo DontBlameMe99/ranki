@@ -6,8 +6,8 @@ use ranki_model::{Id, NewNote, Note, NoteKind, StockModelKind};
 use rune::{Color, ElementInfo, Key, Mods};
 
 use super::{
-    EPS, Fixture, Rt, STEP, by_key, click_key, create_collection, no_save,
-    press, runtime_at, seed, text,
+    EPS, Fixture, Rt, STEP, assert_near, by_key, click_key, create_collection,
+    no_save, press, runtime_at, seed, style, text, text_in,
 };
 use crate::{
     Options,
@@ -142,6 +142,24 @@ fn the_note_types_screen_opens_from_the_rail() -> Result<(), String> {
         by_key(&f.rt, "note-type-name").focused,
         "the name input takes focus"
     );
+
+    let colors = f.rt.state.colors();
+    let button = by_key(&f.rt, "note-types-new");
+    assert_near(button.rect[3], 44.0, "the header button height");
+    assert_near(button.radius, 12.0, "the header button radius");
+    assert_eq!(
+        button.fill, colors.surface0,
+        "the header button is filled like Create deck"
+    );
+    assert_eq!(
+        button.border_color,
+        Some(colors.surface0),
+        "the header button rim matches Create deck"
+    );
+    let label_element = text_in(&f.rt, "New note type", &button);
+    let label = style(&label_element);
+    assert_near(label.size, 14.0, "the header button label size");
+    assert_near(label.weight, 500.0, "the header button label weight");
     Ok(())
 }
 

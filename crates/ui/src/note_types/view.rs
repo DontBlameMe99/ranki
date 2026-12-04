@@ -201,17 +201,16 @@ impl State {
     }
 
     fn header(&self, style: Style) -> El {
-        let new_type = components::button_icon(
+        let new_type = components::toolbar_button(
             style,
-            ButtonTone::Primary,
             &icons::PLUS,
             "New note type",
+            "note-types-new",
+            |state: &mut AppState, tx: &mut Tx| {
+                open_create(state, tx);
+            },
         )
-        .key("note-types-new")
-        .help("Create a note type")
-        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-            open_create(state, tx);
-        });
+        .help("Create a note type");
         row()
             .w_full()
             .flex_wrap()
