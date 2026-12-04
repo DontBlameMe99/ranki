@@ -302,7 +302,7 @@ fn add_button(style: Style) -> El {
 fn delete_unused_button(style: Style) -> El {
     components::button(style, Tone::Ghost, &icons::TRASH, "Delete unused")
         .key("tags-delete-unused")
-        .help("Delete every tag no note uses")
+        .tip("Delete every tag no note uses")
         .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
             ask_remove_unused(state);
         })

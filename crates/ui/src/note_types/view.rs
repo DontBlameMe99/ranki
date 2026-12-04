@@ -277,7 +277,7 @@ impl State {
             "Delete unused",
         )
         .key("note-types-delete-unused")
-        .help("Delete every note type no card uses")
+        .tip("Delete every note type no card uses")
         .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
             ask_remove_unused(state);
         });
