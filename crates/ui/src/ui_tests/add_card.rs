@@ -1351,6 +1351,36 @@ fn occlusion_modes_show_their_titles_and_switch() -> Result<(), String> {
 }
 
 #[test]
+fn occlusion_mode_titles_sit_in_the_middle_of_their_boxes() -> Result<(), String>
+{
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| add_card::seed_occlusion_scene(state));
+    f.rt.frame(STEP);
+
+    for (key, title) in [
+        ("io-mode-hide-all", "Hide all, guess one"),
+        ("io-mode-hide-one", "Hide one, guess one"),
+    ] {
+        let button = by_key(&f.rt, key);
+        let heading =
+            f.rt.elements()
+                .into_iter()
+                .find(|element| element.text.as_deref() == Some(title))
+                .ok_or_else(|| format!("no mode title {title}"))?;
+        let above = heading.rect[1] - button.rect[1];
+        let below = button.rect[1] + button.rect[3]
+            - (heading.rect[1] + heading.rect[3]);
+        assert!(
+            near(above, below),
+            "{title} leaves {above} above and {below} below"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn duplicate_stock_kind_models_stay_selectable() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| {

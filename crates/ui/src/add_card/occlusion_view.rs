@@ -346,6 +346,7 @@ pub(super) fn occlusion_editor(
                 .min_h(s::MODE_MIN_H)
                 .pad_x(s::MODE_PAD_X)
                 .pad_y(s::MODE_PAD_Y)
+                .justify_center()
                 .rounded(theme::Rounding::Control)
                 .rim(if selected {
                     colors.mauve
