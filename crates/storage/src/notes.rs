@@ -35,6 +35,7 @@ use rusqlite::params;
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
 use serde_json::Value as Json;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::str;
 
@@ -126,6 +127,26 @@ pub fn note_has_card_in(
         }
     }
     Ok(false)
+}
+
+/// Every note type with the number of notes it has, leaving out types with
+/// no notes.
+///
+/// # Errors
+/// Returns an error when the notes cannot be read.
+pub fn model_counts(
+    conn: &Connection,
+) -> Result<HashMap<Id, usize>, StoreError> {
+    let mut statement = conn
+        .prepare("SELECT mid, COUNT(*) FROM notes GROUP BY mid")
+        .map_err(backend)?;
+    let rows = statement
+        .query_map([], |row| {
+            let notes: i64 = row.get(1)?;
+            Ok((row.get::<_, Id>(0)?, usize::try_from(notes).unwrap_or(0)))
+        })
+        .map_err(backend)?;
+    rows.map(|row| row.map_err(backend)).collect()
 }
 
 pub fn delete_orphan_notes(

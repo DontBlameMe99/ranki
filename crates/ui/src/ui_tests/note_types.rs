@@ -13,6 +13,7 @@ use super::{
 use crate::{
     Options,
     app::{Confirmation, Launch, State, UiAction, View, dispatch},
+    components::TOOLTIP_DELAY,
     note_types as note_types_ui, theme,
 };
 
@@ -201,20 +202,60 @@ fn a_long_note_type_name_truncates_inside_its_row() -> Result<(), String> {
     Ok(())
 }
 
-/// The line under a name says card templates, not cards: the number counts
-/// the type's templates, which every type has even when it has no cards.
+/// The line under a name says how many notes carry that type, so each row
+/// keeps its own count rather than the collection's.
 #[test]
-fn a_row_counts_fields_and_card_templates() -> Result<(), String> {
+fn a_row_counts_notes() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
+    let basic =
+        f.rt.state
+            .models
+            .iter()
+            .find(|model| model.name == "Basic")
+            .map(|model| model.id)
+            .ok_or("the stock basic type")?;
+    let cloze =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Cloze)
+            .map_err(|error| error.to_string())?;
+    for (model, fields) in [
+        (
+            basic,
+            vec![String::from("Question 1?"), String::from("Answer 1!")],
+        ),
+        (
+            cloze.id,
+            vec![
+                String::from("The {{c1::capital}} is Paris."),
+                String::from("Remember it"),
+            ],
+        ),
+    ] {
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id: model,
+                deck_id: f.deck,
+                fields,
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    }
+    f.rt.update(|state, _tx| state.reload_collection());
     open_screen(&mut f.rt);
 
     assert!(
-        element_with_text(&f.rt, "2 fields / 1 card template").is_some(),
-        "Basic has two fields and one card template"
+        element_with_text(&f.rt, "2 notes").is_some(),
+        "the two Basic notes count on the Basic row"
     );
     assert!(
-        element_with_text(&f.rt, "2 fields / 2 card templates").is_some(),
-        "Basic (and reversed card) has two card templates"
+        element_with_text(&f.rt, "1 note").is_some(),
+        "the Cloze note counts on the Cloze row"
+    );
+    assert!(
+        element_with_text(&f.rt, "0 notes").is_some(),
+        "a stock type with no notes says so"
     );
     Ok(())
 }
@@ -637,7 +678,7 @@ fn the_screen_stacks_the_list_above_the_editor_on_a_phone() -> Result<(), String
 }
 
 #[test]
-fn the_name_row_keeps_the_save_button_on_the_screen_on_a_phone()
+fn the_heading_keeps_the_save_button_on_the_screen_on_a_phone()
 -> Result<(), String> {
     let (_dir, rt) = phone_screen()?;
     let save = by_key(&rt, "note-type-save");
@@ -917,6 +958,15 @@ fn every_action_explains_itself_on_hover() -> Result<(), String> {
             "{key} shows a tooltip"
         );
     }
+    let save = by_key(&f.rt, "note-type-save");
+    f.rt.pointer_move(
+        save.rect[0] + save.rect[2] * 0.5,
+        save.rect[1] + save.rect[3] * 0.5,
+    );
+    f.rt.frame(0.05);
+    f.rt.frame(TOOLTIP_DELAY + 0.05);
+    let (tip, _) = f.rt.help_tooltip().expect("a tooltip on Save");
+    assert_eq!(tip, "Save this note type", "Save explains what it saves");
     Ok(())
 }
 

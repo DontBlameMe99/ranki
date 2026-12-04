@@ -54,6 +54,7 @@ use crate::ids::models_in_tables;
 use crate::ids::models_json_installing;
 use crate::ids::placeholders;
 use crate::load_balance;
+use crate::notes;
 use crate::notes::delete_orphan_notes;
 use crate::notes::duplicate_exists;
 use crate::notes::normalize_note_text;
@@ -419,6 +420,10 @@ impl Store for Collection {
 
     fn models_with_cards(&self) -> Result<Vec<Id>, StoreError> {
         models_with_cards(&self.conn)
+    }
+
+    fn model_note_counts(&self) -> Result<HashMap<Id, usize>, StoreError> {
+        notes::model_counts(&self.conn)
     }
 
     fn tags(&self) -> Result<Vec<String>, StoreError> {

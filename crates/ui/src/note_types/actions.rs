@@ -25,6 +25,11 @@ pub fn refresh(state: &mut AppState) {
         .primary()
         .and_then(|id| draft_for(state, *id));
     state.note_types.error = None;
+    // A type's note count labels its row; a store that cannot answer leaves
+    // the last counts, and no banner over a decorative number.
+    if let Ok(counts) = state.store.model_note_counts() {
+        state.note_types.notes = counts;
+    }
     state.note_types.revision = state.note_types.revision.wrapping_add(1);
 }
 
