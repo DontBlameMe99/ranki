@@ -12,7 +12,10 @@ use rune::{
 use rune_kit::{ScrollBar, ScrollBarStyle};
 
 use crate::{
-    app::{State as AppState, UiAction, View, dispatch, keymap::Capture},
+    app::{
+        Action, State as AppState, UiAction, View, dispatch, keymap,
+        keymap::Capture,
+    },
     brand::RAI,
     components::{self, pressable},
     icons,
@@ -347,7 +350,7 @@ fn toggle_nav(state: &mut AppState) {
 struct RailItem {
     label: &'static str,
     glyph: &'static Icon,
-    key: &'static str,
+    shortcut: Action,
     /// The screen the row reads as the current one, for rows that open a
     /// screen rather than a dialog.
     view: Option<View>,
@@ -357,7 +360,7 @@ struct RailItem {
 const SHORTCUTS: RailItem = RailItem {
     label: "Shortcuts",
     glyph: &icons::KEYBOARD,
-    key: "?",
+    shortcut: Action::Shortcuts,
     view: None,
     action: UiAction::ToggleHelp,
 };
@@ -365,7 +368,7 @@ const SHORTCUTS: RailItem = RailItem {
 const SETTINGS: RailItem = RailItem {
     label: "Settings",
     glyph: &icons::SETTINGS,
-    key: ",",
+    shortcut: Action::Settings,
     view: Some(View::Settings),
     action: UiAction::OpenSettings,
 };
@@ -374,35 +377,35 @@ const NAV_ITEMS: [RailItem; 5] = [
     RailItem {
         label: "Decks",
         glyph: &icons::GRID,
-        key: "D",
+        shortcut: Action::Decks,
         view: Some(View::Decks),
         action: UiAction::OpenDecks,
     },
     RailItem {
         label: "Browse",
         glyph: &icons::BOOK,
-        key: "B",
+        shortcut: Action::Browse,
         view: Some(View::Browse),
         action: UiAction::OpenBrowse,
     },
     RailItem {
         label: "Statistics",
         glyph: &icons::CHART,
-        key: "T",
+        shortcut: Action::Statistics,
         view: Some(View::Statistics),
         action: UiAction::OpenStatistics,
     },
     RailItem {
         label: "Note types",
         glyph: &icons::DECK_LAYERS,
-        key: "N",
+        shortcut: Action::NoteTypes,
         view: Some(View::NoteTypes),
         action: UiAction::OpenNoteTypes,
     },
     RailItem {
         label: "Tags",
         glyph: &icons::TAG_THIN,
-        key: "G",
+        shortcut: Action::Tags,
         view: Some(View::Tags),
         action: UiAction::OpenTags,
     },
@@ -494,7 +497,7 @@ fn add_entry(state: &AppState, nav: &State, spring: Spring) -> El {
         ))
         .child(el().grow(1.0))
         .child(rail_word(
-            components::keycap(colors, active, "A"),
+            rail_keycap(state, colors, active, Action::AddCard),
             "nav-add-keycap",
             nav,
             spring,
@@ -505,6 +508,25 @@ fn add_entry(state: &AppState, nav: &State, spring: Spring) -> El {
 #[expect(
     clippy::too_many_arguments,
     reason = "the row needs its state, item, nav bindings, and motion"
+)]
+/// The badge a row shows for its shortcut, filled in when it opens the shown
+/// screen, and empty when the shortcut is turned off.
+fn rail_keycap(
+    state: &AppState,
+    colors: theme::Palette,
+    active: bool,
+    action: Action,
+) -> El {
+    let key = keymap::hint(state, action);
+    if key.is_empty() {
+        return row();
+    }
+    components::keycap(colors, active, key)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a rail row carries the state, its item, the rail motion, and its spring"
 )]
 fn rail_item(
     state: &AppState,
@@ -553,7 +575,7 @@ fn rail_item(
         ))
         .child(el().grow(1.0))
         .child(rail_word(
-            components::keycap(colors, false, item.key),
+            rail_keycap(state, colors, false, item.shortcut),
             format!("nav-keycap-{}", item.label),
             nav,
             spring,

@@ -294,5 +294,6 @@ fn a_phone_types_the_sequence_into_the_row() -> Result<(), String> {
         "the typed sequence binds"
     );
     assert!(f.rt.state.nav.help_capture.is_none());
+    assert!(f.rt.state.help_open, "submitting keeps the sheet up");
     Ok(())
 }

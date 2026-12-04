@@ -884,23 +884,20 @@ fn desktop_rating_cells_keep_their_keycaps() -> Result<(), String> {
 
 /// Every shortcut badge the review screen owns, in the order it draws them.
 fn shortcut_hints(rt: &Rt) -> Vec<String> {
-    let mut hints = vec![
-        String::from("Space"),
-        String::from("Esc"),
-        String::from("Ctrl Z"),
-        String::from("?"),
-        String::from("E"),
-        String::from("A"),
-    ];
+    let mut hints = [
+        Action::ShowAnswer,
+        Action::EndSession,
+        Action::Undo,
+        Action::Shortcuts,
+        Action::EditCard,
+        Action::AddCard,
+    ]
+    .into_iter()
+    .map(|action| keymap::hint(&rt.state, action))
+    .collect::<Vec<_>>();
     hints.extend(
-        [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy].map(
-            |rating| {
-                display_key(keymap::key(
-                    &rt.state.options.shortcuts,
-                    Action::for_rating(rating),
-                ))
-            },
-        ),
+        [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy]
+            .map(|rating| keymap::hint(&rt.state, Action::for_rating(rating))),
     );
     hints
 }

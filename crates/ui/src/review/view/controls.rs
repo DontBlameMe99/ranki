@@ -42,13 +42,18 @@ pub(super) fn reveal_button(state: &AppState, card_width: f32) -> El {
                     .font(theme::text_style(17.0, 600.0))
                     .color(style.ink()),
             )
-            .children((!theme::is_mobile_width(state.width)).then(|| {
-                components::button_keycap(
-                    style.colors,
-                    components::ButtonTone::Primary,
-                    "Space",
+            .children({
+                let hint = keymap::hint(state, Action::ShowAnswer);
+                (!theme::is_mobile_width(state.width) && !hint.is_empty()).then(
+                    || {
+                        components::button_keycap(
+                            style.colors,
+                            components::ButtonTone::Primary,
+                            hint,
+                        )
+                    },
                 )
-            }))
+            })
             .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
                 dispatch(app, UiAction::Reveal, tx);
             }),
@@ -156,7 +161,7 @@ fn footer_action<F>(
     spring: rune::Spring,
     id: &'static str,
     label: &'static str,
-    key: Option<&'static str>,
+    key: Option<String>,
     icon: Option<&'static Icon>,
     enabled: bool,
     on_press: F,
@@ -194,7 +199,7 @@ where
         .children(icon.map(|glyph| components::icon(glyph, 16.0, ink)))
         .child(text(label).color(ink))
         .children(
-            key.filter(|_| enabled)
+            key.filter(|badge| enabled && !badge.is_empty())
                 .map(|badge| components::keycap(style.colors, false, badge)),
         );
     if enabled {
@@ -222,6 +227,10 @@ pub(super) fn footer(state: &AppState) -> El {
     } else {
         ("Edit", "Add")
     };
+    let hint = |action: Action| {
+        keys.then(|| keymap::hint(state, action))
+            .filter(|key| !key.is_empty())
+    };
     row()
         .h(theme::FOOTER_HEIGHT)
         .w_full()
@@ -234,7 +243,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 spring,
                 "Undo",
                 "Undo",
-                keys.then_some("Ctrl Z"),
+                hint(Action::Undo),
                 Some(&icons::UNDO),
                 state.review.last_grade.is_some(),
                 |app: &mut AppState, tx: &mut Tx| {
@@ -246,7 +255,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 spring,
                 "Shortcuts",
                 "Shortcuts",
-                keys.then_some("?"),
+                hint(Action::Shortcuts),
                 None,
                 true,
                 |app: &mut AppState, _tx: &mut Tx| {
@@ -260,7 +269,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 spring,
                 "Edit",
                 edit,
-                keys.then_some("E"),
+                hint(Action::EditCard),
                 Some(&icons::PENCIL),
                 state.review.current.is_some(),
                 |app: &mut AppState, tx: &mut Tx| {
@@ -272,7 +281,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 spring,
                 "Add",
                 add,
-                keys.then_some("A"),
+                hint(Action::AddCard),
                 Some(&icons::PLUS),
                 true,
                 |app: &mut AppState, tx: &mut Tx| {

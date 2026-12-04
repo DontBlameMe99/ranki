@@ -297,6 +297,12 @@ pub fn key(shortcuts: &Shortcuts, action: Action) -> &str {
         .unwrap_or_else(|| action.default_key())
 }
 
+/// The key label a control shows for an action, empty when it is off.
+#[must_use]
+pub fn hint(state: &State, action: Action) -> String {
+    display(key(&state.options.shortcuts, action))
+}
+
 /// The action a key event raises, if the view offers one.
 #[must_use]
 pub fn action_for(state: &State, event: &KeyEvent) -> Option<Action> {
@@ -309,13 +315,11 @@ pub fn action_for(state: &State, event: &KeyEvent) -> Option<Action> {
 /// Whether another action already uses `sequence`.
 #[must_use]
 pub fn holder(state: &State, action: Action, sequence: &str) -> Option<Action> {
-    if sequence.is_empty() {
-        return None;
-    }
+    let wanted = canonical(sequence)?;
     Action::ALL.into_iter().find(|other| {
         *other != action
-            && key(&state.options.shortcuts, *other)
-                .eq_ignore_ascii_case(sequence)
+            && canonical(key(&state.options.shortcuts, *other))
+                .is_some_and(|taken| taken == wanted)
     })
 }
 
@@ -373,6 +377,11 @@ pub enum Refusal {
     TooLong(String),
     /// The typed text is not one key with optional modifiers.
     NotAKey(String),
+    /// The app takes this key before any shortcut can see it.
+    Reserved {
+        sequence: String,
+        reason: &'static str,
+    },
 }
 
 impl Refusal {
@@ -384,6 +393,7 @@ impl Refusal {
             Self::NeedsModifier(_) => String::from("Needs Ctrl or Alt"),
             Self::TooLong(_) => String::from("Too long"),
             Self::NotAKey(_) => String::from("Use one key"),
+            Self::Reserved { reason, .. } => String::from(*reason),
         }
     }
 
@@ -394,7 +404,8 @@ impl Refusal {
             Self::Held { sequence, .. }
             | Self::NeedsModifier(sequence)
             | Self::TooLong(sequence)
-            | Self::NotAKey(sequence) => sequence,
+            | Self::NotAKey(sequence)
+            | Self::Reserved { sequence, .. } => sequence,
         }
     }
 }
@@ -439,26 +450,39 @@ pub fn capture(state: &mut State, event: &KeyEvent) -> bool {
 
 /// Binds one written sequence, reporting why it was refused.
 pub fn bind(state: &mut State, action: Action, text: &str) -> Option<Refusal> {
-    let sequence = text.trim();
-    let Some((mods, _)) = split_sequence(sequence) else {
-        return Some(Refusal::NotAKey(sequence.to_owned()));
+    let typed = text.trim();
+    let Some((mods, key)) = split_sequence(typed) else {
+        return Some(Refusal::NotAKey(typed.to_owned()));
     };
-    if !is_key(sequence) {
-        return Some(Refusal::NotAKey(sequence.to_owned()));
+    if !is_key(typed) {
+        return Some(Refusal::NotAKey(typed.to_owned()));
     }
-    // Save note runs before a focused field edits keys, so a bare letter
-    // would make that letter impossible to type.
-    if action == Action::SaveNote && !(mods.cmd || mods.ctrl || mods.alt) {
-        return Some(Refusal::NeedsModifier(sequence.to_owned()));
-    }
-    if let Some(holder) = holder(state, action, sequence) {
-        return Some(Refusal::Held {
-            sequence: sequence.to_owned(),
-            holder,
+    let sequence = canonical(typed)?;
+    if key.eq_ignore_ascii_case("tab") {
+        return Some(Refusal::Reserved {
+            sequence,
+            reason: "Tab moves focus",
         });
     }
-    if !set_key(state, action, sequence) {
-        return Some(Refusal::TooLong(sequence.to_owned()));
+    // Save note runs before a focused field edits keys, so a bare letter
+    // would make that letter impossible to type, and Escape cancels the edit.
+    if action == Action::SaveNote {
+        if !(mods.cmd || mods.ctrl || mods.alt) {
+            return Some(Refusal::NeedsModifier(sequence));
+        }
+        if key.eq_ignore_ascii_case("escape") || key.eq_ignore_ascii_case("esc")
+        {
+            return Some(Refusal::Reserved {
+                sequence,
+                reason: "Esc cancels the edit",
+            });
+        }
+    }
+    if let Some(holder) = holder(state, action, &sequence) {
+        return Some(Refusal::Held { sequence, holder });
+    }
+    if !set_key(state, action, &sequence) {
+        return Some(Refusal::TooLong(sequence));
     }
     None
 }
@@ -467,6 +491,7 @@ pub fn bind(state: &mut State, action: Action, text: &str) -> Option<Refusal> {
 pub fn submit_typed(state: &mut State, action: Action) {
     let typed = state.nav.help_draft.text.trim().to_owned();
     if typed.is_empty() {
+        set_key(state, action, "");
         state.nav.help_capture = None;
         return;
     }
@@ -569,6 +594,33 @@ fn sequence(event: &KeyEvent) -> Option<String> {
         Key::PageDown => String::from("pagedown"),
         _ => return None,
     });
+    Some(parts.join("+"))
+}
+
+/// One spelling of a binding, so `esc` and `escape`, or `cmd+k` and
+/// `ctrl+k`, compare and store as the same key.
+#[must_use]
+pub fn canonical(sequence: &str) -> Option<String> {
+    let (mods, key) = split_sequence(sequence)?;
+    let mut parts = Vec::new();
+    if mods.cmd || mods.ctrl {
+        parts.push(String::from("ctrl"));
+    }
+    if mods.alt {
+        parts.push(String::from("alt"));
+    }
+    if mods.shift {
+        parts.push(String::from("shift"));
+    }
+    let lower = key.to_ascii_lowercase();
+    let name = if key.chars().count() == 1 {
+        lower
+    } else if let Some(number) = function_key_number(&lower) {
+        format!("f{number}")
+    } else {
+        String::from(*named_key(&lower)?.aliases.first()?)
+    };
+    parts.push(name);
     Some(parts.join("+"))
 }
 
@@ -972,6 +1024,21 @@ mod tests {
             assert!(matches(binding, &event), "{binding}");
             assert!(!display(binding).is_empty(), "{binding} has a label");
         }
+    }
+
+    #[test]
+    fn aliases_share_one_canonical_binding() {
+        for (left, right) in [
+            ("esc", "escape"),
+            ("return", "enter"),
+            ("del", "delete"),
+            ("cmd+k", "ctrl+k"),
+            ("control+k", "ctrl+k"),
+            ("option+x", "alt+x"),
+        ] {
+            assert_eq!(super::canonical(left), super::canonical(right));
+        }
+        assert_eq!(super::canonical("esc"), Some(String::from("escape")));
     }
 
     #[test]
