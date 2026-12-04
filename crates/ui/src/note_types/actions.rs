@@ -1,22 +1,29 @@
 //! Note type actions: the draft's edits, the store writes, and the dialogs.
 
 use ranki_model::Id;
-use rune::{TextEdit, Tx};
+use rune::{Mods, TextEdit, Tx};
 
-use crate::app::{State as AppState, ToastKind, View};
+use crate::app::{Confirmation, State as AppState, ToastKind, View};
 
 use super::state::{Create, Draft, Template};
 
 /// Loads the screen: keeps the selection on a stored type and reloads its
 /// draft, so entering the screen drops an unsaved edit.
 pub fn refresh(state: &mut AppState) {
-    let selected = state
+    state
         .note_types
-        .selected
-        .filter(|id| state.models.iter().any(|model| model.id == *id))
-        .or_else(|| state.models.first().map(|model| model.id));
-    state.note_types.selected = selected;
-    state.note_types.draft = selected.and_then(|id| draft_for(state, id));
+        .selection
+        .retain(|id| state.models.iter().any(|model| model.id == *id));
+    if state.note_types.selection.primary().is_none()
+        && let Some(first) = state.models.first()
+    {
+        state.note_types.selection.select(first.id);
+    }
+    state.note_types.draft = state
+        .note_types
+        .selection
+        .primary()
+        .and_then(|id| draft_for(state, *id));
     state.note_types.error = None;
     state.note_types.revision = state.note_types.revision.wrapping_add(1);
 }
@@ -29,15 +36,62 @@ fn draft_for(state: &AppState, id: Id) -> Option<Draft> {
         .map(Draft::load)
 }
 
-/// Shows one stored type in the editor, dropping the draft of the last one.
-pub fn select(state: &mut AppState, id: Id) {
-    if state.note_types.selected == Some(id) && state.note_types.draft.is_some()
+/// Applies a click on one type: a plain click edits it, and a Ctrl or Shift
+/// click grows the selection a bulk action applies to.
+pub fn click(state: &mut AppState, id: Id, mods: Mods) {
+    let order = state
+        .models
+        .iter()
+        .map(|model| model.id)
+        .collect::<Vec<_>>();
+    state.note_types.selection.click(id, &order, mods);
+    // The screen always edits one type, so a toggle that drops the last pick
+    // keeps it.
+    if state.note_types.selection.is_empty() {
+        state.note_types.selection.select(id);
+    }
+    follow(state);
+}
+
+/// Loads the anchor's draft, keeping the one already open for it.
+fn follow(state: &mut AppState) {
+    let anchor = state.note_types.selection.primary().copied();
+    if anchor.is_some()
+        && anchor == state.note_types.draft.as_ref().map(Draft::id)
     {
         return;
     }
-    state.note_types.selected = Some(id);
-    state.note_types.draft = draft_for(state, id);
+    state.note_types.draft = anchor.and_then(|id| draft_for(state, id));
     state.note_types.error = None;
+}
+
+/// Drops the picks the bar's action would take, leaving the anchor in the list
+/// and its draft in the editor.
+pub fn clear_selection(state: &mut AppState) {
+    if let Some(id) = state.note_types.selection.primary().copied() {
+        state.note_types.selection.select(id);
+    }
+}
+
+/// Asks first, then deletes `ids` with every note and card of them.
+pub fn ask_remove(state: &mut AppState, ids: Vec<Id>) {
+    if ids.is_empty() {
+        return;
+    }
+    let names = ids
+        .iter()
+        .map(|id| {
+            state
+                .models
+                .iter()
+                .find(|model| model.id == *id)
+                .map_or_else(
+                    || format!("Note type {id}"),
+                    |model| model.name.clone(),
+                )
+        })
+        .collect();
+    state.confirmation = Some(Confirmation::RemoveNoteType { ids, names });
 }
 
 /// Writes the draft over its stored note type.
@@ -197,7 +251,7 @@ pub fn submit_create(state: &mut AppState) {
     match state.store.create_model(&model) {
         Ok(stored) => {
             state.note_types.create = None;
-            state.note_types.selected = Some(stored.id);
+            state.note_types.selection.select(stored.id);
             state.reload_collection();
             refresh(state);
             state.toast(ToastKind::Success, "Note type created");
@@ -211,21 +265,34 @@ pub fn submit_create(state: &mut AppState) {
     }
 }
 
-/// Deletes a note type with every note and card of it.
-pub fn remove_note_type(state: &mut AppState, id: Id, _tx: &mut Tx) {
-    match state.store.remove_model(id) {
-        Ok(()) => {
-            state.confirmation = None;
-            state.note_types.selected = None;
-            state.reload_collection();
-            refresh(state);
-            state.toast(ToastKind::Success, "Note type removed");
+/// Deletes the note types with every note and card of them.
+pub fn remove_note_types(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
+    let mut count = 0_usize;
+    let mut failure = None;
+    for id in ids {
+        match state.store.remove_model(*id) {
+            Ok(()) => count = count.saturating_add(1),
+            Err(error) => {
+                failure = Some(format!("Could not remove note type: {error}"));
+                break;
+            }
         }
-        Err(error) => {
-            state.toast(
-                ToastKind::Error,
-                format!("Could not remove note type: {error}"),
-            );
-        }
+    }
+    state.confirmation = None;
+    state.note_types.selection.clear();
+    state.reload_collection();
+    refresh(state);
+    match failure {
+        Some(message) => state.toast(ToastKind::Error, message),
+        None => state.toast(ToastKind::Success, removed(count)),
+    }
+}
+
+/// What a removal says, whichever count of types it took.
+fn removed(types: usize) -> String {
+    if types == 1 {
+        String::from("Note type removed")
+    } else {
+        format!("{types} note types removed")
     }
 }

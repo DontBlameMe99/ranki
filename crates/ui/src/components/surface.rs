@@ -4,16 +4,20 @@ use crate::theme::Pad;
 use crate::theme::Space;
 
 use rune::{
-    Color, Cursor, El, Icon, PointerButton, PointerEvent, col, el, row, text,
+    Color, Cursor, El, Icon, PointerButton, PointerEvent, Tx, col, el, row,
+    text,
 };
 
 use crate::{
     icons,
     theme::{
-        BUTTON_HEIGHT, Bordered, Palette, Rounding, TEXT_HEADING, TEXT_SECTION,
-        alpha, text_style,
+        BUTTON_HEIGHT, Bordered, Palette, Rounding, Style, TEXT_HEADING,
+        TEXT_SECTION, alpha, text_style,
     },
 };
+
+use super::{action::button, badge::icon_button, look::ButtonTone};
+
 /// The search bar shell: 44 pt, rounded, flat `surface0` fill. Add the
 /// leading icon, the `text_input` and an optional trailing keycap.
 #[must_use]
@@ -201,6 +205,67 @@ pub fn modal_layer(key: impl Into<String>, scrim: El, panel: El) -> El {
         .center()
         .child(scrim)
         .child(panel)
+}
+
+/// The label and handler of a selection bar's action.
+pub type SelectionAction<S> = (String, Box<dyn Fn(&mut S, &mut Tx)>);
+
+/// A bar above a list: what the selection holds, and the action it enables.
+/// Its buttons key off `key`, so `tags-selection` gives
+/// `tags-selection-delete` beside it.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the bar is its key, summary, action, and clear handler"
+)]
+pub fn selection_bar<S: 'static>(
+    style: Style,
+    key: &'static str,
+    summary: String,
+    action: Option<SelectionAction<S>>,
+    on_clear: impl Fn(&mut S) + 'static,
+) -> El {
+    let colors = style.colors;
+    let mut bar = row()
+        .key(key)
+        .w_full()
+        .flex_wrap()
+        .items_center()
+        .gap_by(Space::RELATED)
+        .pad_l(Space::SECTION)
+        .pad_r(Space::GROUP)
+        .pad_y(Space::GROUP)
+        .rounded(Rounding::Control)
+        .fill(alpha(colors.mauve, 0.16))
+        .rim(alpha(colors.mauve, 0.5))
+        .child(
+            text(summary)
+                .font(text_style(14.0, 600.0))
+                .color(colors.text)
+                .grow(1.0)
+                .min_w(96.0)
+                .truncate(),
+        );
+    if let Some((label, on_action)) = action {
+        bar = bar.child(
+            button(style, ButtonTone::Danger, label)
+                .key(format!("{key}-delete"))
+                .on_press_tx(on_action),
+        );
+    }
+    bar.child(
+        icon_button(
+            format!("{key}-clear"),
+            &icons::X,
+            32.0,
+            16.0,
+            colors.subtext,
+            colors.surface1,
+        )
+        .label("Clear selection")
+        .help("Clear the selection")
+        .on_press_tx(move |state: &mut S, _tx: &mut Tx| on_clear(state)),
+    )
 }
 
 #[cfg(test)]

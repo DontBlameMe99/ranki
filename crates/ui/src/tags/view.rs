@@ -14,14 +14,17 @@ use rune::{
 use rune_kit as kit;
 
 use crate::{
-    app::{Confirmation, State as AppState},
+    app::State as AppState,
     components::{self, ButtonTone, Shades},
     icons,
     theme::{self, Bordered, Edge, Palette, Rounding, Style},
 };
 
-use super::actions::{browse_tag, close_dialog, open_add, open_rename, submit};
-use super::state::{State, is_child_of};
+use super::actions::{
+    ask_remove, clear_selection, click_tag, close_dialog, open_add,
+    open_rename, submit,
+};
+use super::state::State;
 use crate::theme::Pad;
 use crate::theme::Space;
 
@@ -59,6 +62,7 @@ impl State {
                         .pad_t(pt)
                         .pad_b(pb)
                         .child(self.header(state, style))
+                        .children(self.selection_bar(style))
                         .child(self.body(style)),
                 ),
             &kit,
@@ -168,6 +172,29 @@ impl State {
                         .child(add),
                 )
         }
+    }
+
+    /// What a bulk action has selected, above the list. Nothing is drawn while
+    /// the selection is empty.
+    fn selection_bar(&self, style: Style) -> Option<El> {
+        let picked = self.visible_selection();
+        if picked.is_empty() {
+            return None;
+        }
+        let count = picked.len();
+        let noun = if count == 1 { "tag" } else { "tags" };
+        Some(components::selection_bar(
+            style,
+            "tags-selection",
+            format!("{count} {noun} selected"),
+            Some((
+                format!("Remove {noun}"),
+                Box::new(|state: &mut AppState, _tx: &mut Tx| {
+                    ask_remove(state, state.tags.visible_selection());
+                }),
+            )),
+            clear_selection,
+        ))
     }
 
     /// The page title, with the count of the tags the list shows under it.
@@ -304,6 +331,8 @@ fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
     let Some(tag) = state.tags.tag(index) else {
         return el().h(ROW_HEIGHT).w_full();
     };
+    let colors = style.colors;
+    let selected = state.tags.selection.contains(&tag.name);
     row()
         .key(format!("tags-row-{}", tag.name))
         .w_full()
@@ -312,16 +341,21 @@ fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
         .items_center()
         .gap_by(Space::RELATED)
         .pad_x(Space::RELATED)
+        .fill(if selected {
+            theme::alpha(colors.mauve, 0.16)
+        } else {
+            theme::alpha(colors.text, 0.0)
+        })
         // A rule between rows, never under the last one, so the list reads as
         // one panel.
-        .rim_on(last_rule(index, count), style.colors.surface0)
-        .child(open_cell(tag, style))
+        .rim_on(last_rule(index, count), colors.surface0)
+        .child(open_cell(tag, selected, style))
         .child(rename_action(tag, style))
         .child(remove_action(tag, style))
 }
 
 /// The tag's tile and its name over its note count, as one press target.
-fn open_cell(tag: &TagUsage, style: Style) -> El {
+fn open_cell(tag: &TagUsage, selected: bool, style: Style) -> El {
     let colors = style.colors;
     let name = tag.name.clone();
     let open = name.clone();
@@ -332,6 +366,7 @@ fn open_cell(tag: &TagUsage, style: Style) -> El {
             .role("button")
             .label(format!("Browse cards tagged {name}"))
             .help(format!("Browse cards tagged {name}"))
+            .checked(selected)
             .grow(1.0)
             .min_w(0.0)
             .items_center()
@@ -341,7 +376,7 @@ fn open_cell(tag: &TagUsage, style: Style) -> El {
             .rounded(Rounding::Control)
             .fill(theme::alpha(colors.text, 0.0))
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                browse_tag(state, &open, tx);
+                click_tag(state, &open, tx);
             })
             .child(
                 row()
@@ -401,7 +436,6 @@ fn rename_action(tag: &TagUsage, style: Style) -> El {
 /// The action that removes the tag, once the confirmation asks.
 fn remove_action(tag: &TagUsage, style: Style) -> El {
     let name = tag.name.clone();
-    let notes = tag.notes;
     let remove = name.clone();
     icon_action(
         style,
@@ -409,17 +443,7 @@ fn remove_action(tag: &TagUsage, style: Style) -> El {
         &icons::TRASH,
         "Remove tag",
         move |state: &mut AppState, _tx: &mut Tx| {
-            let children = state
-                .tags
-                .tags
-                .iter()
-                .filter(|tag| is_child_of(&tag.name, &remove))
-                .count();
-            state.confirmation = Some(Confirmation::RemoveTag {
-                name: remove.clone(),
-                notes,
-                children,
-            });
+            ask_remove(state, vec![remove.clone()]);
         },
     )
 }

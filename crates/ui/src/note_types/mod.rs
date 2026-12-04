@@ -9,6 +9,6 @@ mod state;
 mod view;
 
 pub use self::{
-    actions::{refresh, remove_note_type},
+    actions::{refresh, remove_note_types},
     state::State,
 };

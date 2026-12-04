@@ -341,7 +341,7 @@ impl super::State {
                             card_row(
                                 id,
                                 row,
-                                app.browse.selected.contains(id),
+                                app.browse.selection.contains(&id),
                                 line_columns,
                                 colors,
                                 exit_offset,

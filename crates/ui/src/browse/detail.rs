@@ -39,7 +39,7 @@ impl super::State {
         let colors = state.colors();
         let kit = state.kit();
         let detail_key = self
-            .selected
+            .selection
             .primary()
             .map_or_else(String::new, |id| format!("-{id}"));
         let mut detail = col()
@@ -62,14 +62,14 @@ impl super::State {
             .min_w(0.0)
             .gap_by(PREVIEW_GAP)
             .pad(theme::PANEL_PADDING);
-        let Some(id) = self.selected.primary() else {
+        let Some(id) = self.selection.primary() else {
             return preview_panel(
                 detail.child(content),
                 components::page_scroll_bar(&kit, colors),
                 wide,
             );
         };
-        let Some(card) = self.rows.get(&id) else {
+        let Some(card) = self.rows.get(id) else {
             return preview_panel(
                 detail.child(content),
                 components::page_scroll_bar(&kit, colors),
@@ -85,7 +85,7 @@ impl super::State {
         let path = self
             .hits
             .iter()
-            .find(|hit| hit.card_id == id)
+            .find(|hit| hit.card_id == *id)
             .map_or(card.deck.as_str(), |hit| hit.deck_path.as_str());
         content.push_child(fact(
             "Deck",

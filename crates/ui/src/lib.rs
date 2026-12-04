@@ -23,6 +23,7 @@ mod note_types;
 mod persist;
 mod pointer;
 mod review;
+mod selection;
 mod settings;
 mod sound;
 mod statistics;

@@ -85,7 +85,7 @@ pub fn capture(state: &State) -> UiState {
         deck_query: decks_ui.search.text.clone(),
         browse_query: browse.search.text.clone(),
         browse_expanded: browse.expanded.iter().cloned().collect(),
-        browse_selected: browse.selected.primary(),
+        browse_selected: browse.selection.primary().copied(),
         review_all_decks: review.scope_all,
         add_card: add.draft(),
     }

@@ -18,15 +18,16 @@ use rune::{
 use rune_kit as kit;
 
 use crate::{
-    app::{Confirmation, State as AppState},
+    app::State as AppState,
     components::{self, ButtonTone, Shades},
     icons,
     theme::{self, Bordered, Palette, Style},
 };
 
 use super::actions::{
-    add_card, add_field, browse_cards, close_create, open_create, remove_card,
-    remove_field, revert, save, select, submit_create,
+    add_card, add_field, ask_remove, browse_cards, clear_selection, click,
+    close_create, open_create, remove_card, remove_field, revert, save,
+    submit_create,
 };
 use super::state::{Draft, Shape, State};
 use crate::theme::Pad;
@@ -81,6 +82,7 @@ impl State {
                         .pad_t(pt)
                         .pad_b(pb)
                         .child(self.header(style))
+                        .children(self.selection_bar(state, style))
                         .child(body),
                 ),
             &kit,
@@ -278,6 +280,44 @@ impl State {
         panel
     }
 
+    /// What a bulk action has selected, above the list. One selected type is
+    /// the one the editor shows, so the bar waits for a second.
+    fn selection_bar(&self, state: &AppState, style: Style) -> Option<El> {
+        let count = self.selection.len();
+        if count < 2 {
+            return None;
+        }
+        // A collection keeps one note type to add cards with, so the action
+        // waits for a selection that leaves one behind.
+        let removable = count < state.models.len();
+        let summary = if removable {
+            format!("{count} note types selected")
+        } else {
+            String::from("A collection keeps at least one note type")
+        };
+        let action: Option<components::SelectionAction<AppState>> = if removable
+        {
+            Some((
+                String::from("Delete"),
+                Box::new(|state: &mut AppState, _tx: &mut Tx| {
+                    ask_remove(
+                        state,
+                        state.note_types.selection.items().to_vec(),
+                    );
+                }),
+            ))
+        } else {
+            None
+        };
+        Some(components::selection_bar(
+            style,
+            "note-types-selection",
+            summary,
+            action,
+            clear_selection,
+        ))
+    }
+
     fn editor(&self, state: &AppState, style: Style) -> El {
         let colors = style.colors;
         let Some(draft) = self.draft.as_ref() else {
@@ -375,7 +415,6 @@ impl State {
         }
         let colors = style.colors;
         let id = draft.id();
-        let name = stored_name(state, draft);
         Some(
             components::icon_button(
                 "note-type-delete",
@@ -389,10 +428,7 @@ impl State {
             .help("Delete this note type and every note and card of it")
             .on_press_tx(
                 move |state: &mut AppState, _tx: &mut Tx| {
-                    state.confirmation = Some(Confirmation::RemoveNoteType {
-                        id,
-                        name: name.clone(),
-                    });
+                    ask_remove(state, vec![id]);
                 },
             ),
         )
@@ -634,7 +670,7 @@ impl State {
 /// One entry of the type list: its name over its field and card template counts.
 fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
     let colors = style.colors;
-    let selected = state.note_types.selected == Some(model.id);
+    let selected = state.note_types.selection.contains(&model.id);
     let shades = row_shades(style, selected);
     let ink = if selected { colors.mauve } else { colors.text };
     let id = model.id;
@@ -644,6 +680,7 @@ fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
             .key(format!("note-types-row-{id}"))
             .role("button")
             .label(model.name.clone())
+            .checked(selected)
             .w_full()
             .min_w(0.0)
             .min_h(theme::MOBILE_TOUCH_TARGET)
@@ -652,8 +689,8 @@ fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
             .pad(Space::RELATED)
             .rounded(theme::Rounding::Control)
             .fill(shades.fill)
-            .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-                select(state, id);
+            .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                click(state, id, tx.mods());
             })
             .child(
                 text(model.name.clone())

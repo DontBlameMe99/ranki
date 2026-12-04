@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 use ranki_model::{CardTemplate, Id, NoteKind, NoteModel, StockModelKind};
 use rune::TextEdit;
 
+use crate::selection::Selection;
+
 /// Shape a new note type starts from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Shape {
@@ -213,7 +215,9 @@ fn free_ordinal(used: &mut BTreeSet<u16>) -> u16 {
 /// Everything the note types screen draws.
 #[derive(Default)]
 pub struct State {
-    pub selected: Option<Id>,
+    /// The types the list highlights. The anchor is the one the editor shows,
+    /// and a Ctrl or Shift click grows the rest into a bulk action's set.
+    pub selection: Selection<Id>,
     pub draft: Option<Draft>,
     /// Why the last save was refused, shown inside the screen.
     pub error: Option<String>,
