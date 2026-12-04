@@ -49,9 +49,8 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         | UiAction::EndSession
         | UiAction::EditCard
         | UiAction::NextDeck => review::handle(state, action, tx),
-        UiAction::CreateDeck | UiAction::FocusDeckSearch => {
-            decks::handle(state, action, tx);
-        }
+        UiAction::CreateDeck => decks::handle(state, action, tx),
+        UiAction::FocusSearch => focus_search(state, tx),
         UiAction::ClearBrowseSearch
         | UiAction::BrowseUp
         | UiAction::BrowseDown => {
@@ -115,4 +114,19 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         }
         UiAction::Reload => request_reload(state, tx),
     }
+}
+
+/// Moves the keyboard to the search field of the screen on top.
+fn focus_search(state: &State, tx: &mut Tx) {
+    let key = match state.view {
+        View::Decks => "decks-search-input",
+        View::Browse => "browse-search-input",
+        View::Tags => "tags-search-input",
+        View::Review
+        | View::AddCard
+        | View::Settings
+        | View::Statistics
+        | View::NoteTypes => return,
+    };
+    tx.focus(key, true);
 }

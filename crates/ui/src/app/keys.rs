@@ -33,11 +33,17 @@ pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if let Some(action) = keymap::action_for(state, event) {
         return dispatch_key(state, action.ui_action(), tx);
     }
-    // Keys the sheet leaves out: the platform's confirm key, and the two
-    // locals that only make sense while the decks screen is up.
+    // Keys the sheet leaves out: the search shortcut every searching screen
+    // shares, and the one local key the decks screen owns.
     let action = match &event.key {
-        Key::Text(text) if state.view == View::Decks && text == "/" => {
-            UiAction::FocusDeckSearch
+        Key::Text(text)
+            if text == "/"
+                && matches!(
+                    state.view,
+                    View::Decks | View::Browse | View::Tags
+                ) =>
+        {
+            UiAction::FocusSearch
         }
         Key::Text(text) if state.view == View::Decks && text == "c" => {
             UiAction::CreateDeck

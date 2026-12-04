@@ -198,22 +198,16 @@ impl State {
         let colors = style.colors;
         let compact = theme::compact_content(viewport);
         let mobile = theme::is_mobile_width(viewport);
-        let content = viewport - theme::page_padding(compact).0.times(2).px();
         let title = components::page_title("Decks", colors.text);
         let search = components::SearchBar::new(
             style,
             "decks-search",
-            "Search decks",
-            "Search decks",
             &self.search,
+            mobile,
         )
         .on_edit(|s: &mut AppState| &mut s.decks_ui.search)
-        .on_change(|s: &mut AppState, _| s.decks_ui.replace());
-        let search = if mobile {
-            search.build().w_full().max_w(content)
-        } else {
-            search.cap("/").width(320.0_f32.min(content)).build()
-        };
+        .on_change(|s: &mut AppState, _| s.decks_ui.replace())
+        .build();
         let import = toolbar_button(
             style,
             &icons::DECK_UPLOAD,

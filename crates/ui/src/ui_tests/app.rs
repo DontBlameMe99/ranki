@@ -2,8 +2,9 @@
 //! scrolling.
 
 use super::{
-    EPS, Fixture, Rt, STEP, by_key, click_key, click_label, create_collection,
-    expand_browse_decks, no_save, press, runtime_at, seed, start_review,
+    EPS, Fixture, Rt, STEP, by_key, click_key, click_label, contains,
+    create_collection, expand_browse_decks, no_save, press, runtime_at, seed,
+    start_review,
 };
 use crate::{
     Options, SettingsSaver, ThemeChoice,
@@ -194,6 +195,46 @@ fn shortcuts_switch_between_decks_browse_add_and_settings() -> Result<(), String
         f.rt.update(|_, tx| tx.blur());
         press(&mut f.rt, Key::Text(key.to_string()), Mods::default());
         assert_eq!(f.rt.state.view, view, "shortcut {key}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_search_shortcut_focuses_the_search_on_every_screen() -> Result<(), String>
+{
+    let mut f = seed(1, no_save())?;
+    for (view, input) in [
+        (View::Decks, "decks-search-input"),
+        (View::Browse, "browse-search-input"),
+        (View::Tags, "tags-search-input"),
+    ] {
+        f.rt.update(|state, tx| {
+            state.goto(view, tx);
+            tx.blur();
+        });
+        f.rt.frame(STEP);
+        press(&mut f.rt, Key::Text(String::from("/")), Mods::default());
+        assert!(by_key(&f.rt, input).focused, "the slash focuses {input}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_search_bar_shows_the_slash_cap_only_outside_phones() -> Result<(), String>
+{
+    for (viewport, has_cap) in
+        [((1280.0, 800.0), true), ((390.0, 844.0), false)]
+    {
+        let f = seed(1, no_save())?;
+        let mut rt = runtime_at(f.rt.state, viewport);
+        rt.frame(STEP);
+        let shell = by_key(&rt, "decks-search");
+        let cap = rt.elements().into_iter().any(|element| {
+            element.role == "text"
+                && element.text.as_deref() == Some("/")
+                && contains(shell.rect, element.rect)
+        });
+        assert_eq!(cap, has_cap, "the slash cap at {viewport:?}");
     }
     Ok(())
 }

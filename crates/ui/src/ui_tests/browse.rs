@@ -141,7 +141,7 @@ fn a_press_on_the_page_header_opens_no_card_menu() -> Result<(), String> {
         search.rect[1] < table.rect[1],
         "the search field is above the table"
     );
-    let x = search.rect[0] + 12.0;
+    let x = table.rect[0] + table.rect[2] - 12.0;
     let y = search.rect[1] + 12.0;
     let covers = f.rt.elements().iter().any(|element| {
         let [left, top, width, height] = element.rect;

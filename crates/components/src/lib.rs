@@ -31,7 +31,7 @@ pub use badge::{
 };
 pub use button::{button, button_keycap, dialog_button, toolbar_button};
 pub use deck::{label as deck_label, path as deck_path};
-pub use field::{SearchBar, divider};
+pub use field::{SEARCH_WIDTH, SearchBar, divider};
 pub use look::{
     SCROLL_BAR_GAP, TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY, kit, page_scroll_bar,
     tooltip_look,

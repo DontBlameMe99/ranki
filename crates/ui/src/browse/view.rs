@@ -33,8 +33,8 @@ use super::{
         FIELD_PAD_X, GRID_GAP, HEADER_GAP, MOBILE_PREVIEW_MAX_RATIO,
         MOBILE_PREVIEW_MIN_HEIGHT, PAGE_GAP, PAGE_PAD_BOTTOM_DESKTOP,
         PAGE_PAD_BOTTOM_MOBILE, PAGE_PAD_TOP_DESKTOP, PAGE_PAD_TOP_MOBILE,
-        PREVIEW_WIDTH, ROW_MIN_HEIGHT, SEARCH_WIDTH, TABLE_MIN_HEIGHT,
-        TITLE_SIZE, TITLE_TRACKING, columns, is_wide,
+        PREVIEW_WIDTH, ROW_MIN_HEIGHT, TABLE_MIN_HEIGHT, TITLE_SIZE,
+        TITLE_TRACKING, columns, is_wide,
     },
     query::schedule_refresh,
     table::{card_row, empty_state, group_row, header_row, row_offsets},
@@ -67,8 +67,9 @@ impl super::State {
         let (pad_x, pt, pb) = theme::page_padding(compact);
         let mobile = theme::is_mobile_width(state.width);
         let content_width = content_width(state, pad_x.px());
-        let header_inline =
-            content_width >= SEARCH_WIDTH + HEADER_GAP.px() + 100.0;
+        let header_inline = !mobile
+            && content_width
+                >= components::SEARCH_WIDTH + HEADER_GAP.px() + 100.0;
         let table_width = content_width - PREVIEW_WIDTH - GRID_GAP.px();
         let wide = is_wide(state.width) && table_width >= MIN_WIDE_TABLE_WIDTH;
         let header_height = if header_inline {
@@ -115,7 +116,7 @@ impl super::State {
         let table_room = body_height - GRID_GAP.px() - preview_max;
         let page_scroll = !wide && table_room < TABLE_MIN_HEIGHT;
         let title = Self::title(colors);
-        let search = self.search_field(style, content_width);
+        let search = self.search_field(style, mobile);
         let header = if header_inline {
             row()
                 .w_full()
@@ -190,19 +191,11 @@ impl super::State {
     }
 
     /// The one search bar the app draws, sized to the header.
-    fn search_field(&self, style: Style, content_width: f32) -> El {
-        let width = SEARCH_WIDTH.min(content_width);
-        components::SearchBar::new(
-            style,
-            "browse-search",
-            "Search decks and cards",
-            "Search fields, tags, decks, note types",
-            &self.search,
-        )
-        .on_edit(|state: &mut AppState| &mut state.browse.search)
-        .on_change(schedule_refresh)
-        .width(width)
-        .build()
+    fn search_field(&self, style: Style, mobile: bool) -> El {
+        components::SearchBar::new(style, "browse-search", &self.search, mobile)
+            .on_edit(|state: &mut AppState| &mut state.browse.search)
+            .on_change(schedule_refresh)
+            .build()
     }
 
     #[expect(

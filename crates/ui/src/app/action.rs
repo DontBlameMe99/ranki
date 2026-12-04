@@ -58,7 +58,7 @@ pub enum UiAction {
     Confirm,
     CancelDialog,
     NextDeck,
-    FocusDeckSearch,
+    FocusSearch,
     ClearBrowseSearch,
     BrowseUp,
     BrowseDown,

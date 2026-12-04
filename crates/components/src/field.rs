@@ -26,46 +26,42 @@ const ICON_PAD: Space = Space::RELATED;
 type Edit<S> = Arc<dyn for<'b> Fn(&'b mut S) -> &'b mut TextEdit + 'static>;
 type Change<S> = Arc<dyn Fn(&mut S, &mut Tx) + 'static>;
 
-/// A search bar: an icon, a single-line field, and an optional keycap.
+/// The bar's width when it shows the `/` keycap.
+pub const SEARCH_WIDTH: f32 = 320.0;
+
+/// A search bar: an icon, a single-line field, and a keycap.
 pub struct SearchBar<'a, S: 'static> {
     style: Style,
     key: String,
-    label: String,
-    placeholder: String,
     glyph: &'static Icon,
     input: &'a TextEdit,
     on_edit: Option<Edit<S>>,
     on_change: Option<Change<S>>,
-    cap: Option<&'static str>,
-    width: Option<f32>,
+    mobile: bool,
 }
 
 impl<'a, S: 'static> SearchBar<'a, S> {
-    /// The bar for the field `input`, keyed `key` and named `label` for
-    /// assistive technology. `placeholder` is what an empty field shows.
+    /// The bar for the field `input`, keyed `key`. A mobile bar fills its row
+    /// and drops the keycap, since a phone has no `/` key to press.
     #[must_use]
     #[expect(
         clippy::too_many_arguments,
-        reason = "a search bar is its style, key, name, placeholder, and field"
+        reason = "a search bar is its style, key, field, and density"
     )]
     pub fn new(
         style: Style,
         key: impl Into<String>,
-        label: impl Into<String>,
-        placeholder: impl Into<String>,
         input: &'a TextEdit,
+        mobile: bool,
     ) -> Self {
         Self {
             style,
             key: key.into(),
-            label: label.into(),
-            placeholder: placeholder.into(),
             glyph: &icons::DECK_SEARCH,
             input,
             on_edit: None,
             on_change: None,
-            cap: None,
-            width: None,
+            mobile,
         }
     }
 
@@ -97,20 +93,6 @@ impl<'a, S: 'static> SearchBar<'a, S> {
         self
     }
 
-    /// A trailing keycap that names the key which focuses the field.
-    #[must_use]
-    pub const fn cap(mut self, cap: &'static str) -> Self {
-        self.cap = Some(cap);
-        self
-    }
-
-    /// A fixed width. Without one the bar fills the row it sits in.
-    #[must_use]
-    pub const fn width(mut self, width: f32) -> Self {
-        self.width = Some(width);
-        self
-    }
-
     /// The bar, its icon, its field, and its keycap.
     #[must_use]
     pub fn build(self) -> El {
@@ -119,16 +101,13 @@ impl<'a, S: 'static> SearchBar<'a, S> {
         // on the element that owns the input, not on the row around it.
         let mut field = text_input(self.input, SEARCH_TEXT)
             .key(format!("{}-input", self.key))
-            .label(self.label.clone())
+            .label("Search")
             .single_line()
             .align_y(Align::Center)
             .grow(1.0)
             .min_w(0.0)
             .color(colors.text)
-            .placeholder(
-                self.placeholder.clone(),
-                placeholder_color(self.style.theme),
-            )
+            .placeholder("Search", placeholder_color(self.style.theme))
             .caret(colors.text, alpha(colors.mauve, 0.3));
         if let Some(edit) = self.on_edit.clone() {
             field = field.on_edit(move |state: &mut S| edit(state));
@@ -137,7 +116,7 @@ impl<'a, S: 'static> SearchBar<'a, S> {
             let hook = move |state: &mut S, tx: &mut Tx| change(state, tx);
             field = field.on_input_change(hook);
         }
-        let mut shell = row()
+        let shell = row()
             .key(self.key.clone())
             .h(BUTTON_HEIGHT)
             .min_w(0.0)
@@ -150,13 +129,13 @@ impl<'a, S: 'static> SearchBar<'a, S> {
             .focus_within_ring(1.0, -1.0, colors.mauve)
             .child(icon(self.glyph, 18.0, colors.subtext))
             .child(field);
-        if let Some(cap) = self.cap {
-            shell = shell.child(keycap(colors, false, cap));
+        if self.mobile {
+            return shell.w_full();
         }
-        match self.width {
-            Some(width) => shell.w(width).max_w(width),
-            None => shell.w_full(),
-        }
+        shell
+            .child(keycap(colors, false, "/"))
+            .w(SEARCH_WIDTH)
+            .max_w(SEARCH_WIDTH)
     }
 }
 
