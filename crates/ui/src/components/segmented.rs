@@ -70,7 +70,8 @@ impl<S: 'static> Segmented<S> {
     }
 
     /// The track, its pill, and its segments. The pill carries from one
-    /// segment to the next on the app's settle animation.
+    /// segment to the next on the app's settle animation; the shell lands it
+    /// at once when animations are off.
     #[expect(
         clippy::excessive_nesting,
         reason = "a segment is its row, its ink, and its states in one chain"

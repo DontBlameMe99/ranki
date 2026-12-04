@@ -1,4 +1,4 @@
-//! Ranki's motion vocabulary: every animation the app plays, in one list.
+//! Ranki's motion vocabulary: every animation ranki-ui draws, in one list.
 //!
 //! Screen and component code never picks a spring. It asks [`animations`] for
 //! the named behavior and hands the element to that behavior:
@@ -13,8 +13,9 @@
 //! # let _ = (row, dialog, button);
 //! ```
 //!
-//! The list below is the whole tuning surface. Change a value here and every
-//! component that uses that behavior changes with it.
+//! The list below is the whole tuning surface for ranki-ui's own animations:
+//! kit widgets keep the motion their `Kit` theme gives them. Change a value
+//! here and every ranki-ui component that uses that behavior changes with it.
 //!
 //! | Behavior | What it is for |
 //! |---|---|
@@ -154,6 +155,13 @@ impl Fold {
     }
 }
 
+/// Whether a control holds the eye.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttentionState {
+    Rest,
+    Attentive,
+}
+
 /// A control asking for the eye without looping: while it holds attention it
 /// rests slightly larger, and it grows there on a short spring.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -164,16 +172,36 @@ pub struct Attention {
 }
 
 impl Attention {
-    /// Settles `element` into or out of its attentive size. The size is a
-    /// state and always applies; off, it lands at once.
+    /// Settles `element` into or out of its attentive size. Pass the state on
+    /// every build so both directions use `spring`; off, it lands at once.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a preset takes the element, its state, and the app's switch"
+    )]
     #[must_use]
-    pub fn apply(self, element: El, animations: bool) -> El {
+    pub fn apply(
+        self,
+        element: El,
+        state: AttentionState,
+        animations: bool,
+    ) -> El {
         let spring = land(self.spring, animations);
+        let scale = match state {
+            AttentionState::Rest => 1.0,
+            AttentionState::Attentive => self.scale,
+        };
         element
-            .scale(self.scale)
+            .scale(scale)
             .scale_motion(spring)
             .motion_intent(MotionIntent::OVERSHOOT)
     }
+}
+
+/// Whether a control's action was just refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RejectedState {
+    Clear,
+    Rejected,
 }
 
 /// A refused action: a short out-and-back nudge the eye reads once.
@@ -185,21 +213,34 @@ pub struct Rejected {
 }
 
 impl Rejected {
-    /// Nudges `element` away from rest. Clear it on the next commit to bring
-    /// the control back; both legs use the same spring.
+    /// Nudges `element` away while `state` is rejected, and back when it
+    /// clears. Pass the state on every build so the return leg keeps `spring`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a preset takes the element, its state, and the app's switch"
+    )]
     #[must_use]
-    pub fn apply(self, element: El, animations: bool) -> El {
+    pub fn apply(
+        self,
+        element: El,
+        state: RejectedState,
+        animations: bool,
+    ) -> El {
         if !animations {
             return element;
         }
+        let away = match state {
+            RejectedState::Clear => 0.0,
+            RejectedState::Rejected => -self.distance,
+        };
         element
-            .offset(-self.distance, 0.0)
+            .offset(away, 0.0)
             .offset_motion(self.spring)
             .motion_intent(MotionIntent::RECOIL | MotionIntent::JIGGLE)
     }
 }
 
-/// Every animation the app plays, named by what it is for.
+/// Every animation ranki-ui draws, named by what it is for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Animations {
     /// Pointer arrivals and leaves on interactive controls.
@@ -231,7 +272,7 @@ pub fn animations() -> Animations {
             exit: Anim::new(Curve::tween(0.1, Easing::EASE_OUT)),
         },
         press: Pair {
-            enter: Anim::INSTANT,
+            enter: Anim::new(Curve::Spring(motion::INSTANT)),
             exit: Anim::new(Curve::Spring(motion::SNAP)),
         },
         settle: motion::SETTLE,
@@ -285,22 +326,31 @@ mod tests {
         let list = animations();
         assert!(list.settle.duration > 0.0);
         assert!(list.fold.layout.duration > 0.0);
+        assert!(list.fold.enter.duration > 0.0);
+        assert!(list.fold.exit.duration > 0.0);
         assert!(list.attention.scale > 1.0);
         assert!(list.rejected.distance > 0.0);
         for curve in [
-            list.hover.enter,
             list.hover.exit,
             list.press.enter,
             list.press.exit,
-            list.overlay.enter,
             list.overlay.exit,
             list.toast.enter,
             list.toast.exit,
             list.stage.enter,
             list.stage.exit,
         ] {
-            assert!(curve.curve.logical_duration() >= 0.0);
+            assert!(
+                curve.curve.logical_duration() > 0.0,
+                "{curve:?} does not move"
+            );
         }
+        for instant in [list.hover.enter, list.overlay.enter] {
+            assert_eq!(instant, Anim::INSTANT, "{instant:?} should be a cut");
+        }
+        assert_eq!(list.overlay.effect, Transition::opacity());
+        assert_eq!(list.stage.effect, Transition::opacity());
+        assert_ne!(list.toast.effect, Transition::identity());
     }
 
     #[test]
