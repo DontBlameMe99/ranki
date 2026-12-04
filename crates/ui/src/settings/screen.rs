@@ -40,8 +40,6 @@ impl State {
                 .child(
                     col()
                         .w_full()
-                        .max_w(760.0)
-                        .self_center()
                         .pad_x(page_x)
                         .pad_t(page_top)
                         .pad_b(page_bottom)
@@ -156,9 +154,17 @@ mod tests {
         let mut previous_bottom = None;
         for (key, y, height) in cards {
             let card = by_key(&rt, key);
-            near(card.rect[0], theme::NAV_WIDTH + 176.0, key);
+            near(
+                card.rect[0],
+                theme::NAV_WIDTH + theme::page_padding(false).0.px(),
+                key,
+            );
             near(card.rect[1], y, key);
-            near(card.rect[2], 696.0, key);
+            near(
+                card.rect[2],
+                theme::page_width(1280.0, theme::NAV_WIDTH),
+                key,
+            );
             near(card.rect[3], height, key);
             near(card.radius, 20.0, key);
             assert_eq!(card.fill.hex(), "#1e1e2eff", "{key} fill");
@@ -263,6 +269,14 @@ mod tests {
             sign_out.border_color.map_or(0.0, |edge| edge.a),
             0.0,
             "a ghost action paints no rim"
+        );
+
+        let wide = settings_runtime((1920.0, 1080.0), true)?;
+        let wide_card = by_key(&wide, "settings-appearance");
+        near(
+            wide_card.rect[2],
+            theme::page_width(1920.0, theme::NAV_WIDTH),
+            "wide card width",
         );
 
         let rt = settings_runtime((390.0, 844.0), true)?;

@@ -114,8 +114,6 @@ impl State {
             .child(
                 col()
                     .w_full()
-                    .max_w(1240.0)
-                    .self_center()
                     .gap_by(Space::SECTION)
                     .pad_x(page_x)
                     .pad_t(page_top)

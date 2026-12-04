@@ -2,9 +2,6 @@
 
 use crate::theme::Space;
 
-pub(super) const PAGE_MAX_WIDTH: f32 = 1240.0;
-pub(super) const PAGE_PAD_X_DESKTOP: Space = Space::GUTTER;
-pub(super) const PAGE_PAD_X_MOBILE: Space = Space::BLOCK;
 pub(super) const PAGE_PAD_TOP_DESKTOP: Space = Space::units(10);
 pub(super) const PAGE_PAD_TOP_MOBILE: Space = Space::SECTION;
 pub(super) const PAGE_PAD_BOTTOM_DESKTOP: Space = Space::units(16);

@@ -30,9 +30,8 @@ use super::{
     data::{BrowseEntry, load_visible_rows},
     metrics::{
         FIELD_PAD_X, GRID_GAP, HEADER_GAP, MOBILE_PREVIEW_MAX_RATIO,
-        MOBILE_PREVIEW_MIN_HEIGHT, PAGE_GAP, PAGE_MAX_WIDTH,
-        PAGE_PAD_BOTTOM_DESKTOP, PAGE_PAD_BOTTOM_MOBILE, PAGE_PAD_TOP_DESKTOP,
-        PAGE_PAD_TOP_MOBILE, PAGE_PAD_X_DESKTOP, PAGE_PAD_X_MOBILE,
+        MOBILE_PREVIEW_MIN_HEIGHT, PAGE_GAP, PAGE_PAD_BOTTOM_DESKTOP,
+        PAGE_PAD_BOTTOM_MOBILE, PAGE_PAD_TOP_DESKTOP, PAGE_PAD_TOP_MOBILE,
         PREVIEW_WIDTH, ROW_MIN_HEIGHT, SEARCH_WIDTH, TABLE_MIN_HEIGHT,
         TITLE_SIZE, TITLE_TRACKING, columns, is_wide,
     },
@@ -128,18 +127,7 @@ impl super::State {
             col().w_full().gap_by(HEADER_GAP).child(title).child(search)
         };
         let table = self.table(state, &kit, table_columns, page_scroll);
-        let page_cap = PAGE_MAX_WIDTH
-            - 2.0
-                * (if mobile {
-                    PAGE_PAD_X_MOBILE.px()
-                } else {
-                    PAGE_PAD_X_DESKTOP.px()
-                });
-        let panel_width = if wide {
-            PREVIEW_WIDTH
-        } else {
-            content_width.min(page_cap)
-        };
+        let panel_width = if wide { PREVIEW_WIDTH } else { content_width };
         // The field border is painted inside the box, so the last term is a
         // margin rather than layout room.
         let field_width = (panel_width
@@ -173,7 +161,6 @@ impl super::State {
         };
         let page = col()
             .w_full()
-            .max_w(page_cap)
             .grow(1.0)
             .min_h(0.0)
             .min_w(0.0)
@@ -188,7 +175,6 @@ impl super::State {
             .pad_t(pt)
             .pad_b(pb)
             .gap_by(PAGE_GAP)
-            .items_center()
             .focusable(true)
             .on_key(shortcut_keys)
             .on_key_preview(navigation_keys)
