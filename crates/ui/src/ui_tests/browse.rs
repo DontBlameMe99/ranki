@@ -3469,3 +3469,278 @@ fn the_card_preview_scroll_bar_shows_over_its_panel() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// The picker's position of a stock type, which is the option key the listbox
+/// draws it under.
+fn note_type_choice(
+    rt: &Rt,
+    kind: StockModelKind,
+) -> Result<(usize, ranki_model::Id), String> {
+    rt.state
+        .models
+        .iter()
+        .filter(|model| !model.is_image_occlusion())
+        .enumerate()
+        .find(|(_, model)| StockModelKind::of(model) == Some(kind))
+        .map(|(index, model)| (index, model.id))
+        .ok_or_else(|| format!("{} is missing from the picker", kind.name()))
+}
+
+#[test]
+fn browse_changes_the_note_type_of_every_selected_note() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    let notes =
+        f.rt.state
+            .store
+            .cards_with_notes(&ids)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .map(|(_, note)| note.id)
+            .collect::<Vec<_>>();
+    click_key(&mut f.rt, &format!("browse-row-{}", ids[0]))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{}", ids[1]),
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    )?;
+    let (choice, reversed) =
+        note_type_choice(&f.rt, StockModelKind::BasicAndReversed)?;
+
+    click_key(&mut f.rt, &format!("browse-menu-{}", ids[0]))?;
+    click_key(&mut f.rt, "browse-note-type")?;
+    click_key(&mut f.rt, "browse-note-type-change")?;
+    assert!(
+        f.rt.find("browse-note-type-prompt-dialog").is_some(),
+        "Change waits for a chosen type instead of closing"
+    );
+    click_key(&mut f.rt, "browse-note-type-select-trigger")?;
+    click_key(&mut f.rt, &format!("option{choice}"))?;
+    let trigger = by_key(&f.rt, "browse-note-type-select-trigger");
+    text_in(&f.rt, "Basic (and reversed card)", &trigger);
+    click_key(&mut f.rt, "browse-note-type-change")?;
+
+    for note_id in &notes {
+        let note = f.rt.state.store.note(*note_id).unwrap().unwrap();
+        assert_eq!(note.model_id, reversed, "the note took the new type");
+    }
+    assert_eq!(
+        f.rt.state.browse.hits.len(),
+        4,
+        "the reversed type adds a card per note and the table reloads"
+    );
+    assert!(f.rt.state.toasts.iter().any(|toast| {
+        toast.kind == ToastKind::Success
+            && toast.text == "2 notes changed to Basic (and reversed card)"
+    }));
+    assert!(
+        f.rt.find("browse-note-type-prompt").is_none(),
+        "the prompt closes after the change"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_note_type_change_skips_a_note_the_type_would_leave_without_cards()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let card = f.rt.state.browse.hits[0].card_id;
+    let note_id = f.rt.state.store.card(card).unwrap().unwrap().note_id;
+    let model_id = f.rt.state.store.note(note_id).unwrap().unwrap().model_id;
+    click_key(&mut f.rt, &format!("browse-row-{card}"))?;
+    let (choice, _) = note_type_choice(&f.rt, StockModelKind::Cloze)?;
+
+    click_key(&mut f.rt, &format!("browse-menu-{card}"))?;
+    click_key(&mut f.rt, "browse-note-type")?;
+    click_key(&mut f.rt, "browse-note-type-select-trigger")?;
+    click_key(&mut f.rt, &format!("option{choice}"))?;
+    click_key(&mut f.rt, "browse-note-type-change")?;
+
+    let note = f.rt.state.store.note(note_id).unwrap().unwrap();
+    assert_eq!(
+        note.model_id, model_id,
+        "a note with no cloze marker keeps its type and its card"
+    );
+    assert_eq!(f.rt.state.browse.hits.len(), 1);
+    assert!(f.rt.state.toasts.iter().any(|toast| {
+        toast.kind == ToastKind::Warning
+            && toast.text == "Nothing changed: 1 note would make no cards"
+    }));
+    Ok(())
+}
+
+#[test]
+fn browse_note_type_picker_offers_installed_types_only() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let typing =
+        f.rt.state
+            .models
+            .iter()
+            .find(|model| {
+                StockModelKind::of(model) == Some(StockModelKind::BasicTyping)
+            })
+            .map(|model| model.id)
+            .ok_or("the typing type is missing")?;
+    f.rt.state
+        .store
+        .remove_model(typing)
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| state.reload_collection());
+    f.rt.update(|state, tx| state.goto(View::AddCard, tx));
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.state.models.iter().any(|model| model.id == 0),
+        "the add form lists the uninstalled stock type as a placeholder"
+    );
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let card = f.rt.state.browse.hits[0].card_id;
+    click_key(&mut f.rt, &format!("browse-row-{card}"))?;
+    click_key(&mut f.rt, &format!("browse-menu-{card}"))?;
+    click_key(&mut f.rt, "browse-note-type")?;
+    click_key(&mut f.rt, "browse-note-type-select-trigger")?;
+
+    let offered =
+        f.rt.state
+            .models
+            .iter()
+            .filter(|model| model.id != 0 && !model.is_image_occlusion())
+            .count();
+    assert!(offered > 0);
+    assert!(
+        f.rt.find(&format!("option{}", offered - 1)).is_some(),
+        "every installed type has an option"
+    );
+    assert!(
+        f.rt.find(&format!("option{offered}")).is_none(),
+        "an uninstalled stock type is not offered"
+    );
+    let occlusion =
+        f.rt.state
+            .models
+            .iter()
+            .find(|model| model.is_image_occlusion())
+            .map(|model| model.name.clone())
+            .ok_or("the occlusion type is missing")?;
+    let prompt = by_key(&f.rt, "browse-note-type-prompt-dialog");
+    assert!(
+        !f.rt.elements().into_iter().any(|element| {
+            !element.exiting
+                && element.text.as_deref() == Some(occlusion.as_str())
+                && contains(prompt.rect, element.rect)
+        }),
+        "the image occlusion type is not offered"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_note_type_change_renders_a_staged_card_again() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    start_review(&mut f);
+    let staged =
+        f.rt.state
+            .review
+            .current
+            .as_ref()
+            .map(|card| card.id)
+            .ok_or("no staged card")?;
+    let note_id = f.rt.state.store.card(staged).unwrap().unwrap().note_id;
+    assert_eq!(
+        f.rt.state.review.note.as_ref().map(|note| note.id),
+        Some(note_id)
+    );
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let (choice, reversed) =
+        note_type_choice(&f.rt, StockModelKind::BasicAndReversed)?;
+    click_key(&mut f.rt, &format!("browse-row-{staged}"))?;
+    click_key(&mut f.rt, &format!("browse-menu-{staged}"))?;
+    click_key(&mut f.rt, "browse-note-type")?;
+    click_key(&mut f.rt, "browse-note-type-select-trigger")?;
+    click_key(&mut f.rt, &format!("option{choice}"))?;
+    click_key(&mut f.rt, "browse-note-type-change")?;
+
+    assert_eq!(
+        f.rt.state.review.note.as_ref().map(|note| note.model_id),
+        Some(reversed),
+        "the stage draws the new type when Review returns"
+    );
+    f.rt.update(|state, tx| state.goto(View::Review, tx));
+    f.rt.frame(STEP);
+    assert_eq!(
+        f.rt.state.review.note.as_ref().map(|note| note.model_id),
+        Some(reversed)
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_note_type_change_forgets_a_dropped_sibling_card() -> Result<(), String>
+{
+    let mut f = seed(1, no_save())?;
+    let reversed =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::BasicAndReversed)
+            .map_err(|error| error.to_string())?;
+    let pair =
+        f.rt.state
+            .store
+            .add_note(&NewNote {
+                model_id: reversed.id,
+                deck_id: f.deck,
+                fields: vec![String::from("pair?"), String::from("pair!")],
+                tags: Vec::new(),
+            })
+            .map_err(|error| error.to_string())?;
+    assert_eq!(pair.len(), 2, "the reversed type makes two cards");
+    let sibling = pair[1];
+    f.rt.update(|state, _| state.reload_collection());
+    start_review(&mut f);
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let (choice, basic) = note_type_choice(&f.rt, StockModelKind::Basic)?;
+    click_key(&mut f.rt, &format!("browse-row-{}", pair[0]))?;
+    click_key(&mut f.rt, &format!("browse-menu-{}", pair[0]))?;
+    click_key(&mut f.rt, "browse-note-type")?;
+    click_key(&mut f.rt, "browse-note-type-select-trigger")?;
+    click_key(&mut f.rt, &format!("option{choice}"))?;
+    click_key(&mut f.rt, "browse-note-type-change")?;
+
+    let note_id = f.rt.state.store.card(pair[0]).unwrap().unwrap().note_id;
+    assert_eq!(
+        f.rt.state.store.note(note_id).unwrap().unwrap().model_id,
+        basic
+    );
+    let session =
+        f.rt.state
+            .review
+            .queue
+            .iter()
+            .chain(f.rt.state.review.pending.iter())
+            .chain(f.rt.state.review.current.iter());
+    assert!(
+        !session.into_iter().any(|card| card.id == sibling),
+        "a sibling card the new type dropped leaves the session"
+    );
+    Ok(())
+}

@@ -761,6 +761,27 @@ pub trait Store {
         ))
     }
 
+    /// Replaces a note's fields, tags, and note type, leaving its cards in the
+    /// decks they are in.
+    ///
+    /// A new note type keeps the cards whose ordinal it still produces, drops
+    /// the rest, and adds the ordinals it asks for. Returns the cards it
+    /// dropped, so a caller holding a study session can forget them.
+    /// Implementations that cannot edit notes return
+    /// [`StoreError::Unsupported`].
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the note or model is missing, the field count
+    /// does not match the model, or the write fails.
+    fn update_note_type(
+        &mut self,
+        _note: &Note,
+    ) -> Result<Vec<Id>, StoreError> {
+        Err(StoreError::Unsupported(
+            "update_note_type is not supported by this store".to_owned(),
+        ))
+    }
+
     /// Adds and removes tags on notes, leaving their cards where they are.
     ///
     /// Tag names are matched without case. Returns the number of notes whose

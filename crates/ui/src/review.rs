@@ -31,7 +31,7 @@ use self::{
 
 pub use self::{
     grade::reveal,
-    session::{next_deck, resume, start},
+    session::{next_deck, reload_stage_for, resume, start},
     store::end_store_session,
 };
 

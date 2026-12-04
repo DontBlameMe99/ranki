@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use crate::theme::Pad;
 use crate::theme::Space;
-use ranki_model::Id;
+use ranki_model::{Id, NoteModel};
 use rune::{
     Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, row,
 };
@@ -15,7 +15,8 @@ use crate::{
     app::{Confirmation, State as AppState, on_row},
     components::{self, Tone},
     icons::{
-        BURY, DECK_BOOK, PAUSE, PENCIL, PLAY, SAVE, TAG_THIN, TRASH, UNBURY,
+        BURY, CARD_BASIC, DECK_BOOK, PAUSE, PENCIL, PLAY, SAVE, TAG_THIN,
+        TRASH, UNBURY,
     },
     menu,
     theme::{self, Bordered, Style},
@@ -24,8 +25,8 @@ use crate::{
 use super::{
     MIN_WIDE_TABLE_WIDTH, Prompt,
     actions::{
-        bury_cards, edit_card, edit_tags, move_cards, navigation_keys,
-        open_card_menu, shortcut_keys, suspend_cards,
+        bury_cards, change_note_types, edit_card, edit_tags, move_cards,
+        navigation_keys, open_card_menu, shortcut_keys, suspend_cards,
     },
     data::{BrowseEntry, load_visible_rows},
     metrics::{
@@ -337,6 +338,9 @@ impl super::State {
             Some(Prompt::Deck { ids, choice, open }) => {
                 deck_prompt(state, ids, *choice, *open, layer, kit);
             }
+            Some(Prompt::NoteType { ids, choice, open }) => {
+                note_type_prompt(state, ids, *choice, *open, layer, kit);
+            }
             Some(Prompt::Tags { remove, .. }) => {
                 tag_prompt(state, *remove, layer, kit);
             }
@@ -367,6 +371,7 @@ impl super::State {
             .item(tags_item(ids.clone(), false))
             .item(tags_item(ids.clone(), true))
             .item(deck_item(ids.clone()))
+            .item(note_type_item(ids.clone()))
             .separator()
             .item(remove_item(ids, menu.front.clone()))
             .on_close(|state: &mut AppState| state.browse.menu = None)
@@ -374,17 +379,23 @@ impl super::State {
     }
 }
 
-/// Shuts the deck dropdown, after a choice or a press outside it.
-const fn close_deck_dropdown(state: &mut AppState) {
-    if let Some(Prompt::Deck { open, .. }) = &mut state.browse.prompt {
-        *open = false;
+/// Shuts whichever dropdown is open, after a choice or a press outside it.
+const fn close_dropdown(state: &mut AppState) {
+    match &mut state.browse.prompt {
+        Some(Prompt::Deck { open, .. } | Prompt::NoteType { open, .. }) => {
+            *open = false;
+        }
+        Some(Prompt::Tags { .. }) | None => {}
     }
 }
 
-/// Opens or shuts the deck dropdown, as its trigger's press does.
-const fn toggle_deck_dropdown(state: &mut AppState) {
-    if let Some(Prompt::Deck { open, .. }) = &mut state.browse.prompt {
-        *open = !*open;
+/// Opens or shuts the prompt's dropdown, as its trigger's press does.
+const fn toggle_dropdown(state: &mut AppState) {
+    match &mut state.browse.prompt {
+        Some(Prompt::Deck { open, .. } | Prompt::NoteType { open, .. }) => {
+            *open = !*open;
+        }
+        Some(Prompt::Tags { .. }) | None => {}
     }
 }
 
@@ -420,8 +431,8 @@ fn deck_prompt(
         .placeholder("Choose a deck")
         .open(open)
         .menu_width(width - 2.0 * Space::SECTION.px())
-        .on_toggle(toggle_deck_dropdown)
-        .on_close(close_deck_dropdown)
+        .on_toggle(toggle_dropdown)
+        .on_close(close_dropdown)
         .on_choose(|state: &mut AppState, name: &str, _tx: &mut Tx| {
             let chosen = state
                 .decks
@@ -432,7 +443,7 @@ fn deck_prompt(
             {
                 *choice = chosen;
             }
-            close_deck_dropdown(state);
+            close_dropdown(state);
         });
     let field = kit::Field::new()
         .label("Deck")
@@ -471,6 +482,114 @@ fn deck_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
             button.on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
                 state.browse.prompt = None;
                 move_cards(state, &ids, deck_id);
+            })
+        }
+        None => button.disabled(true).dim(DISABLED_ALPHA),
+    };
+    row()
+        .w_full()
+        .gap_by(Space::GROUP)
+        .justify_end()
+        .child(confirm)
+}
+
+/// The installed note types a selection can turn into, leaving out the image
+/// occlusion type the editor cannot open. The add form lists uninstalled stock
+/// types with id 0 in the same cache, and those have no model to write.
+fn note_type_choices(state: &AppState) -> Vec<&NoteModel> {
+    state
+        .models
+        .iter()
+        .filter(|model| model.id != 0 && !model.is_image_occlusion())
+        .collect()
+}
+
+/// The note-type picker the change action opens.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an overlay needs its state, cards, choice, open state, layer,
+              and kit"
+)]
+fn note_type_prompt(
+    state: &AppState,
+    ids: &[Id],
+    choice: Option<Id>,
+    open: bool,
+    layer: &mut Vec<El>,
+    kit: &kit::Kit,
+) {
+    let width = prompt_width(state);
+    let models = note_type_choices(state);
+    let names = models
+        .iter()
+        .map(|model| model.name.clone())
+        .collect::<Vec<_>>();
+    let current = choice
+        .and_then(|id| models.iter().find(|model| model.id == id))
+        .map(|model| model.name.clone());
+    // The listbox opens as wide as the field it hangs under.
+    let select = kit::Select::new("browse-note-type-select", &names)
+        .label("Note type")
+        .appearance(kit::SelectAppearance::Field)
+        .fill()
+        .current(current.as_deref())
+        .placeholder("Choose a type")
+        .open(open)
+        .menu_width(width - 2.0 * Space::SECTION.px())
+        .on_toggle(toggle_dropdown)
+        .on_close(close_dropdown)
+        .on_choose(|state: &mut AppState, name: &str, _tx: &mut Tx| {
+            let chosen = note_type_choices(state)
+                .iter()
+                .find(|model| model.name == name)
+                .map(|model| model.id);
+            if let Some(Prompt::NoteType { choice, .. }) =
+                &mut state.browse.prompt
+            {
+                *choice = chosen;
+            }
+            close_dropdown(state);
+        });
+    let field = kit::Field::new()
+        .label("Note type")
+        .control(select.build(kit, layer))
+        .build(kit);
+    let body = col()
+        .w_full()
+        .pad_x(Space::SECTION)
+        .pad_b(Space::SECTION)
+        .gap_by(Space::BLOCK)
+        .child(field)
+        .child(note_type_actions(state, ids.to_vec(), choice));
+    Dialog::new("browse-note-type-prompt", "Change note type")
+        .description(
+            "The selected notes become this type. Fields carry over by \
+             position, and a note that would make no cards is skipped.",
+        )
+        .width(width)
+        .fit()
+        .open(true)
+        .on_close(|app: &mut AppState| app.browse.prompt = None)
+        .child(body)
+        .build(kit, layer);
+}
+
+/// The note-type prompt's footer: Change, once a type is chosen.
+fn note_type_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
+    let style = Style::new(state.colors(), state.theme());
+    let button = components::dialog_button(
+        style,
+        Tone::Primary,
+        &CARD_BASIC,
+        "browse-note-type-change",
+        "Change",
+        None,
+    );
+    let confirm = match choice {
+        Some(model_id) => {
+            button.on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
+                state.browse.prompt = None;
+                change_note_types(state, &ids, model_id);
             })
         }
         None => button.disabled(true).dim(DISABLED_ALPHA),
@@ -674,6 +793,19 @@ fn deck_item(ids: Vec<Id>) -> kit::MenuItem {
         .on_select_tx(move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.menu = None;
             state.browse.prompt = Some(Prompt::Deck {
+                ids: ids.clone(),
+                choice: None,
+                open: false,
+            });
+        })
+}
+
+fn note_type_item(ids: Vec<Id>) -> kit::MenuItem {
+    menu::item("Change note type", &CARD_BASIC)
+        .key("browse-note-type")
+        .on_select_tx(move |state: &mut AppState, _tx: &mut Tx| {
+            state.browse.menu = None;
+            state.browse.prompt = Some(Prompt::NoteType {
                 ids: ids.clone(),
                 choice: None,
                 open: false,

@@ -225,6 +225,105 @@ pub(super) fn open_selection_menu(state: &mut AppState, at: PointerPress) {
     });
 }
 
+/// Changes the note type of every note behind `ids`, carrying fields over by
+/// position the way the edit form does.
+///
+/// A note the new type would leave without cards is skipped instead of losing
+/// its cards, and the conversion reshapes the cards it keeps, so Ctrl Z has
+/// nothing to put back. The study stage renders again when it draws one of
+/// these notes.
+pub(super) fn change_note_types(
+    state: &mut AppState,
+    ids: &[Id],
+    model_id: Id,
+) {
+    let Some(model) = state
+        .models
+        .iter()
+        .find(|model| model.id == model_id)
+        .cloned()
+    else {
+        return;
+    };
+    let cards = load_cards(state, ids);
+    let mut changed = 0_usize;
+    let mut skipped = 0_usize;
+    let mut converted = Vec::new();
+    let mut dropped = Vec::new();
+    let mut failure = None;
+    for note_id in distinct_notes(&cards) {
+        let mut note = match state.store.note(note_id) {
+            Ok(Some(note)) => note,
+            Ok(None) => continue,
+            Err(error) => {
+                failure = Some(error);
+                continue;
+            }
+        };
+        if note.model_id == model.id {
+            continue;
+        }
+        note.fields = carry_fields(&note.fields, model.fields.len());
+        note.model_id = model.id;
+        let mut kept = model.card_ordinals(&note.fields);
+        kept.sort_unstable();
+        if kept.is_empty() {
+            skipped = skipped.saturating_add(1);
+            continue;
+        }
+        match state.store.update_note_type(&note) {
+            Ok(removed) => {
+                converted.push(note_id);
+                changed = changed.saturating_add(1);
+                dropped.extend(removed);
+            }
+            Err(error) => failure = Some(error),
+        }
+    }
+    if changed > 0 {
+        // The type change reshaped the cards, so an older entry no longer
+        // describes what is on screen.
+        state.browse.undo = None;
+    }
+    let failed = failure.is_some();
+    let _ = finish(state, &dropped, failure);
+    review::reload_stage_for(state, &converted);
+    if failed {
+        // The error toast stands alone instead of hiding behind a result.
+        return;
+    }
+    let noun = if changed == 1 { "note" } else { "notes" };
+    if changed == 0 {
+        let message = if skipped == 0 {
+            String::from("Nothing to change")
+        } else {
+            format!(
+                "Nothing changed: {skipped} {} would make no cards",
+                if skipped == 1 { "note" } else { "notes" }
+            )
+        };
+        state.toast(ToastKind::Warning, message);
+        return;
+    }
+    let skipped_note = if skipped == 0 {
+        String::new()
+    } else {
+        format!(", {skipped} skipped")
+    };
+    state.toast(
+        ToastKind::Success,
+        format!("{changed} {noun} changed to {}{skipped_note}", model.name),
+    );
+}
+
+/// Carries fields over by position, so a type with fewer fields drops the
+/// text past the last one and a type with more leaves the new ones empty.
+fn carry_fields(fields: &[String], count: usize) -> Vec<String> {
+    (0..count)
+        .map(|index| fields.get(index).cloned().unwrap_or_default())
+        .collect()
+}
+
 /// Moves the cards to `deck_id`, restoring a filtered card's home first the
 /// way the CLI's `card move` does.
 pub(super) fn move_cards(state: &mut AppState, ids: &[Id], deck_id: Id) {
@@ -402,8 +501,13 @@ fn load_cards(state: &AppState, ids: &[Id]) -> Vec<Card> {
 
 /// The distinct notes behind `ids`, which is what a tag edit writes.
 fn note_ids(state: &AppState, ids: &[Id]) -> Vec<Id> {
+    distinct_notes(&load_cards(state, ids))
+}
+
+/// The distinct notes behind `cards`, in the order they first appear.
+fn distinct_notes(cards: &[Card]) -> Vec<Id> {
     let mut notes = Vec::new();
-    for card in load_cards(state, ids) {
+    for card in cards {
         if !notes.contains(&card.note_id) {
             notes.push(card.note_id);
         }

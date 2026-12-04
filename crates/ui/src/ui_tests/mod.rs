@@ -206,6 +206,10 @@ impl Store for CountingStore {
         self.inner.update_note(note, deck_id)
     }
 
+    fn update_note_type(&mut self, note: &Note) -> Result<Vec<Id>, StoreError> {
+        self.inner.update_note_type(note)
+    }
+
     fn apply_review(
         &mut self,
         decision: &ReviewDecision,

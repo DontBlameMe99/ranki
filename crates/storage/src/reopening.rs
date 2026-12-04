@@ -315,6 +315,7 @@ impl Store for ReopeningCollection {
         add_note_with_options(note: &NewNote, options: &AddNoteOptions)
             -> Result<Vec<Id>, StoreError>;
         update_note(note: &Note, deck_id: Id) -> Result<(), StoreError>;
+        update_note_type(note: &Note) -> Result<Vec<Id>, StoreError>;
         remove_card(id: Id) -> Result<(), StoreError>;
         remove_cards(ids: &[Id]) -> Result<RemovedCards, StoreError>;
         restore_removed(removed: &RemovedCards) -> Result<(), StoreError>;

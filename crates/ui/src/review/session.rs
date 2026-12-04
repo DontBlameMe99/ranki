@@ -127,6 +127,19 @@ fn reload_stage(state: &mut AppState) {
     }
 }
 
+/// Re-reads the stage when an edit changed the note it draws, so the study
+/// screen shows the new note type instead of the template it staged.
+pub fn reload_stage_for(state: &mut AppState, notes: &[Id]) {
+    if state
+        .review
+        .note
+        .as_ref()
+        .is_some_and(|staged| notes.contains(&staged.id))
+    {
+        reload_stage(state);
+    }
+}
+
 /// Leaves the study screen and clears everything owned by the session.
 pub fn end(state: &mut AppState, tx: &mut Tx) {
     end_store_session(state);

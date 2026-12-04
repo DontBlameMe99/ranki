@@ -3089,6 +3089,79 @@ fn changing_the_note_type_reshapes_the_note_cards() {
 }
 
 #[test]
+fn changing_the_note_type_leaves_each_card_in_its_deck() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let ids = store
+        .add_note(&note(&["front", "back"], &[]))
+        .expect("add note");
+    let first = store.card(ids[0]).expect("card").expect("exists");
+    let other = store.create_deck("Other").expect("deck");
+    Connection::open(&path)
+        .expect("open sqlite")
+        .execute(
+            "UPDATE cards SET did = ?1 WHERE id = ?2",
+            [other.id, first.id],
+        )
+        .expect("move card");
+
+    let reversed = store
+        .ensure_model(StockModelKind::BasicAndReversed)
+        .expect("reversed model");
+    let mut edited = store.note(first.note_id).expect("note").expect("exists");
+    edited.model_id = reversed.id;
+    store.update_note_type(&edited).expect("change type");
+
+    let cards = store.card_ids_for_note(first.note_id).expect("cards");
+    assert_eq!(cards.len(), 2, "the reversed type adds its second card");
+    let kept = store.card(first.id).expect("card").expect("exists");
+    assert_eq!(kept.deck_id, other.id, "the kept card stays where it was");
+    let added = store.card(cards[1]).expect("card").expect("exists");
+    assert_eq!(
+        added.deck_id, other.id,
+        "the new card joins the note's cards"
+    );
+}
+
+#[test]
+fn changing_the_note_type_adds_cards_to_a_filtered_cards_home_deck() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let ids = store
+        .add_note(&note(&["front", "back"], &[]))
+        .expect("add note");
+    let first = store.card(ids[0]).expect("card").expect("exists");
+    let home = store.create_deck("Home").expect("home deck");
+    let filtered = store.create_deck("Filtered").expect("filtered deck");
+    Connection::open(&path)
+        .expect("open sqlite")
+        .execute(
+            "UPDATE cards SET did = ?1, odid = ?2 WHERE id = ?3",
+            [filtered.id, home.id, first.id],
+        )
+        .expect("filter card");
+
+    let reversed = store
+        .ensure_model(StockModelKind::BasicAndReversed)
+        .expect("reversed model");
+    let mut edited = store.note(first.note_id).expect("note").expect("exists");
+    edited.model_id = reversed.id;
+    store.update_note_type(&edited).expect("change type");
+
+    let kept = store.card(first.id).expect("card").expect("exists");
+    assert_eq!(
+        kept.deck_id, filtered.id,
+        "the filtered card stays in its filtered deck"
+    );
+    let cards = store.card_ids_for_note(first.note_id).expect("cards");
+    let added = store.card(cards[1]).expect("card").expect("exists");
+    assert_eq!(
+        added.deck_id, home.id,
+        "the new card lands in the home deck instead of the filtered one"
+    );
+}
+
+#[test]
 fn normalize_note_text_can_be_disabled() {
     let (_directory, path) = fixture();
     Connection::open(&path)
