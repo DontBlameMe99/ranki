@@ -1,11 +1,14 @@
 //! The shortcuts sheet: rebinding, refusing, clearing, and resetting.
 
-use super::{Fixture, Rt, STEP, by_key, click_key, no_save, press, seed};
+use super::{
+    Fixture, Rt, STEP, by_key, click_key, no_save, press, seed, start_review,
+};
 use crate::app::keymap::Refusal;
 use crate::app::{
     Confirmation, UiAction, View, dispatch,
     keymap::{self, Action},
 };
+use crate::review::Phase;
 use rune::{ElementInfo, Key, Mods};
 
 fn open_help(f: &mut Fixture) {
@@ -338,5 +341,64 @@ fn a_phone_accepts_the_displayed_page_key() -> Result<(), String> {
         Some("pageup"),
         "the displayed label parses"
     );
+    Ok(())
+}
+
+#[test]
+fn reset_refuses_a_default_another_row_uses() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, _| {
+        state.options.shortcuts.insert("again", "q");
+        state.options.shortcuts.insert("hard", "1");
+    });
+    open_help(&mut f);
+    click_row(&mut f.rt, "help-reset-again")?;
+    assert_eq!(
+        f.rt.state.options.shortcuts.get("again"),
+        Some("q"),
+        "the reset is refused"
+    );
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.text == "1 is used by Hard"),
+        "the sheet says why"
+    );
+    click_row(&mut f.rt, "help-reset-hard")?;
+    assert_eq!(f.rt.state.options.shortcuts.get("hard"), None);
+    Ok(())
+}
+
+#[test]
+fn a_plain_enter_binding_is_refused() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    open_help(&mut f);
+    click_row(&mut f.rt, "help-key-browse")?;
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(f.rt.state.options.shortcuts.get("browse"), None);
+    assert_eq!(
+        f.rt.state
+            .nav
+            .help_capture
+            .as_ref()
+            .and_then(|listening| listening.refusal.clone()),
+        Some(Refusal::Reserved {
+            sequence: String::from("enter"),
+            reason: "Enter shows the answer",
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn enter_reveals_even_with_a_browse_binding() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, _| {
+        state.options.shortcuts.insert("browse", "enter");
+    });
+    start_review(&mut f);
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(f.rt.state.review.phase, Phase::Answer);
     Ok(())
 }

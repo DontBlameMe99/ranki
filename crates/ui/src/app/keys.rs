@@ -20,13 +20,17 @@ pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if state.view == View::AddCard && matches!(event.key, Key::Escape) {
         return dispatch_key(state, UiAction::CancelAdd, tx);
     }
+    // Enter shows the answer in Review and confirms dialogs. It stays fixed,
+    // so it runs before a configurable key.
+    if state.view == View::Review && matches!(event.key, Key::Enter) {
+        return dispatch_key(state, UiAction::Reveal, tx);
+    }
     if let Some(action) = keymap::action_for(state, event) {
         return dispatch_key(state, action.ui_action(), tx);
     }
     // Keys the sheet leaves out: the platform's confirm key, and the two
     // locals that only make sense while the decks screen is up.
     let action = match &event.key {
-        Key::Enter if state.view == View::Review => UiAction::Reveal,
         Key::Text(text) if state.view == View::Decks && text == "/" => {
             UiAction::FocusDeckSearch
         }

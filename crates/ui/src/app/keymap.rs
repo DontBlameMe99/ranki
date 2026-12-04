@@ -315,12 +315,46 @@ pub fn action_for(state: &State, event: &KeyEvent) -> Option<Action> {
 /// Whether another action already uses `sequence`.
 #[must_use]
 pub fn holder(state: &State, action: Action, sequence: &str) -> Option<Action> {
-    let wanted = canonical(sequence)?;
     Action::ALL.into_iter().find(|other| {
         *other != action
-            && canonical(key(&state.options.shortcuts, *other))
-                .is_some_and(|taken| taken == wanted)
+            && overlaps(key(&state.options.shortcuts, *other), sequence)
     })
+}
+
+/// Whether one key event could raise both bindings. A bare symbol matches
+/// whatever produced it, Shift+2 or AltGr+Q, so it overlaps the same symbol
+/// with any modifiers.
+#[must_use]
+pub fn overlaps(left: &str, right: &str) -> bool {
+    let Some((left_mods, left_key)) = split_sequence(left) else {
+        return false;
+    };
+    let Some((right_mods, right_key)) = split_sequence(right) else {
+        return false;
+    };
+    if (left_mods.cmd || left_mods.ctrl) != (right_mods.cmd || right_mods.ctrl)
+    {
+        return false;
+    }
+    if canonical_key(left_key) != canonical_key(right_key) {
+        return false;
+    }
+    let symbol = |key: &str| {
+        key.chars().count() == 1
+            && key
+                .chars()
+                .next()
+                .is_some_and(|ch| !ch.is_ascii_alphanumeric())
+    };
+    if symbol(left_key) && symbol(right_key) {
+        let left_bare = !left_mods.shift && !left_mods.alt;
+        let right_bare = !right_mods.shift && !right_mods.alt;
+        return left_bare
+            || right_bare
+            || (left_mods.shift == right_mods.shift
+                && left_mods.alt == right_mods.alt);
+    }
+    left_mods.shift == right_mods.shift && left_mods.alt == right_mods.alt
 }
 
 /// Saves a shortcut, unless it is already its default. Returns whether the
@@ -335,8 +369,17 @@ pub fn set_key(state: &mut State, action: Action, sequence: &str) -> bool {
     true
 }
 
-/// Returns one shortcut to its default key.
+/// Returns one shortcut to its default key, unless another action has taken
+/// that default since this one was bound elsewhere.
 pub fn reset(state: &mut State, action: Action) {
+    let default = action.default_key();
+    if let Some(taken) = holder(state, action, default) {
+        state.toast(
+            super::ToastKind::Error,
+            format!("{} is used by {}", display(default), taken.label()),
+        );
+        return;
+    }
     state.options.shortcuts.remove(action.id());
     save(state);
 }
@@ -476,6 +519,12 @@ pub fn bind(state: &mut State, action: Action, text: &str) -> Option<Refusal> {
         return Some(Refusal::Reserved {
             sequence,
             reason: "Tab moves focus",
+        });
+    }
+    if sequence == "enter" {
+        return Some(Refusal::Reserved {
+            sequence,
+            reason: "Enter shows the answer",
         });
     }
     // Save note runs before a focused field edits keys, so a bare letter
@@ -626,16 +675,19 @@ pub fn canonical(sequence: &str) -> Option<String> {
     if mods.shift {
         parts.push(String::from("shift"));
     }
-    let lower = key.to_ascii_lowercase();
-    let name = if key.chars().count() == 1 {
-        lower
-    } else if let Some(number) = function_key_number(&lower) {
-        format!("f{number}")
-    } else {
-        String::from(*named_key(&lower)?.aliases.first()?)
-    };
-    parts.push(name);
+    parts.push(canonical_key(key)?);
     Some(parts.join("+"))
+}
+
+fn canonical_key(key: &str) -> Option<String> {
+    let lower = key.to_ascii_lowercase();
+    if key.chars().count() == 1 {
+        return Some(lower);
+    }
+    if let Some(number) = function_key_number(&lower) {
+        return Some(format!("f{number}"));
+    }
+    Some(String::from(*named_key(&lower)?.aliases.first()?))
 }
 
 /// Parses the modifier names of one `QKeySequence`, in order.
@@ -1054,6 +1106,12 @@ mod tests {
         }
         assert_eq!(super::canonical("esc"), Some(String::from("escape")));
         assert_eq!(super::canonical("page up"), super::canonical("pageup"));
+        assert!(super::overlaps("@", "alt+@"));
+        assert!(super::overlaps("@", "shift+@"));
+        assert!(!super::overlaps("alt+@", "shift+@"));
+        assert!(!super::overlaps("k", "shift+k"));
+        assert!(super::overlaps("escape", "esc"));
+        assert!(!super::overlaps("f5", "ctrl+f5"));
         assert_eq!(super::canonical("Page Down"), super::canonical("pagedown"));
     }
 
