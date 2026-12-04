@@ -437,10 +437,23 @@ pub fn remove_many(
 /// Registers a tag name and returns it as stored.
 ///
 /// # Errors
-/// Returns an error when the name is empty or the registry cannot be written.
+/// Returns an error when the name is empty, the collection already holds that
+/// tag without case, or the registry cannot be written.
 pub fn register(conn: &Connection, tag: &str) -> Result<String, StoreError> {
     if tag.trim().is_empty() {
         return Err(invalid("a tag needs a name"));
+    }
+    let held = counts(conn)?;
+    for part in split_tags(tag) {
+        let name = normalize_name(part);
+        if let Some(existing) = held.iter().find(|usage| {
+            UniCase::new(usage.name.as_str()) == UniCase::new(name.as_str())
+        }) {
+            return Err(invalid(format!(
+                "A tag named {} already exists",
+                existing.name
+            )));
+        }
     }
     let usn = update_col(conn, false)?;
     canonify(&[tag.to_owned()], conn, usn)?

@@ -97,7 +97,12 @@ impl State {
                     .font(theme::text_style(12.0, 600.0))
                     .color(colors.subtext),
             )
-            .child(line_input(style, &dialog.name, format!("{prefix}-name")));
+            .child(line_input(
+                style,
+                &dialog.name,
+                format!("{prefix}-name"),
+                dialog.error.is_some(),
+            ));
         if let Some(error) = &dialog.error {
             body = body.child(
                 text(error.clone())
@@ -524,8 +529,8 @@ fn icon_action(
 }
 
 /// A one-line input in its box. The key sits on the text itself, so a press
-/// focuses the field.
-fn line_input(style: Style, edit: &TextEdit, key: String) -> El {
+/// focuses the field. A refused name draws the box in red.
+fn line_input(style: Style, edit: &TextEdit, key: String, refused: bool) -> El {
     let colors = style.colors;
     row()
         .w_full()
@@ -536,7 +541,7 @@ fn line_input(style: Style, edit: &TextEdit, key: String) -> El {
         .gap_by(Space::GROUP)
         .rounded(Rounding::Control)
         .fill(colors.surface0)
-        .rim(colors.surface1)
+        .rim(if refused { colors.red } else { colors.surface1 })
         .child(
             rune::text_input(edit, theme::text_style(14.0, 400.0))
                 .key(key)

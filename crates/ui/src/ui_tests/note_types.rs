@@ -7,8 +7,8 @@ use rune::{Color, ElementInfo, Key, Mods};
 
 use super::{
     EPS, Fixture, Rt, STEP, assert_menu_rows, assert_near, by_key, click_key,
-    click_key_with, click_label, create_collection, menu_labels, no_save,
-    press, runtime_at, seed, style, text, text_in,
+    click_key_with, click_label, create_collection, field_box, menu_labels,
+    no_save, press, runtime_at, seed, style, text, text_in,
 };
 use crate::{
     Options,
@@ -292,6 +292,44 @@ fn creating_a_note_type_through_the_dialog() -> Result<(), String> {
             .any(|toast| toast.text == "Note type created")
     );
     by_key(&f.rt, "note-card-0");
+    Ok(())
+}
+
+#[test]
+fn a_note_type_that_already_exists_stays_in_the_dialog_as_an_error()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    open_screen(&mut f.rt);
+    let before = stored_names(&f);
+    click_key(&mut f.rt, "note-types-new")?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "note-types-create-name")?;
+    text(&mut f.rt, "basic");
+    click_key(&mut f.rt, "note-types-create-submit")?;
+    // The refused box fades to red, so the color settles over a few frames.
+    for _ in 0..4 {
+        f.rt.frame(STEP);
+    }
+    let create = f.rt.state.note_types.create.as_ref().ok_or("still open")?;
+    assert_eq!(
+        create.error.as_deref(),
+        Some("A note type named Basic already exists"),
+        "the dialog names the type that is already there"
+    );
+    assert_eq!(
+        field_box(&f.rt, "note-types-create-name").border_color,
+        Some(f.rt.state.colors().red),
+        "the name box draws in red"
+    );
+    assert_eq!(stored_names(&f), before, "no note type is added");
+    assert!(
+        !f.rt
+            .state
+            .toasts
+            .iter()
+            .any(|toast| toast.text == "Note type created"),
+        "a refused note type does not report a write"
+    );
     Ok(())
 }
 

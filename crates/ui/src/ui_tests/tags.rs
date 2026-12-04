@@ -8,8 +8,9 @@ use rune::{Color, ElementInfo, Key, Mods};
 
 use super::{
     EPS, Fixture, Rt, STEP, assert_near, by_key, click_key, click_key_with,
-    click_label, contains, create_collection, double_click_key, menu_labels,
-    near, no_save, press, row_count, runtime_at, seed, style, text, text_in,
+    click_label, contains, create_collection, double_click_key, field_box,
+    menu_labels, near, no_save, press, row_count, runtime_at, seed, style,
+    text, text_in,
 };
 
 use crate::{
@@ -321,6 +322,46 @@ fn an_empty_name_stays_in_the_dialog_as_an_error() -> Result<(), String> {
         "the error shows inside the dialog"
     );
     assert!(stored_tags(&f).is_empty(), "nothing was stored");
+    Ok(())
+}
+
+#[test]
+fn a_tag_that_already_exists_stays_in_the_dialog_as_an_error()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    tag_card(&mut f, 0, &["travel"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+    click_key(&mut f.rt, "tags-add")?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "tags-add-name")?;
+    text(&mut f.rt, "Travel");
+    click_key(&mut f.rt, "tags-add-submit")?;
+    // The refused box fades to red, so the color settles over a few frames.
+    for _ in 0..4 {
+        f.rt.frame(STEP);
+    }
+
+    let dialog = f.rt.state.tags.dialog.as_ref().ok_or("still open")?;
+    assert_eq!(
+        dialog.error.as_deref(),
+        Some("A tag named travel already exists"),
+        "the dialog names the tag that is already there"
+    );
+    assert_eq!(
+        field_box(&f.rt, "tags-add-name").border_color,
+        Some(f.rt.state.colors().red),
+        "the name box draws in red"
+    );
+    assert_eq!(stored_tags(&f).len(), 1, "nothing new is stored");
+    assert!(
+        !f.rt
+            .state
+            .toasts
+            .iter()
+            .any(|toast| toast.text == "Tag added"),
+        "a refused tag does not report a write"
+    );
     Ok(())
 }
 

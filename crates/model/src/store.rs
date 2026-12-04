@@ -372,7 +372,8 @@ pub trait Store {
     /// and returns the name as stored.
     ///
     /// # Errors
-    /// Returns [`StoreError`] if the name is empty or the write fails.
+    /// Returns [`StoreError`] if the name is empty, the collection already
+    /// holds that tag without case, or the write fails.
     fn register_tag(&mut self, _tag: &str) -> Result<String, StoreError> {
         Err(StoreError::Unsupported(
             "tag registration is not supported by this store".to_owned(),
@@ -401,15 +402,16 @@ pub trait Store {
 
     /// Creates a note type and returns it with its stored id and name.
     ///
-    /// `model.id` is ignored. The name is made unique within the collection,
-    /// so a duplicate comes back with a `+` appended.
+    /// `model.id` is ignored. The name must be free: the collection compares
+    /// it without case, so a duplicate is refused.
     ///
     /// Implementations without note type writes return
     /// [`StoreError::Unsupported`].
     ///
     /// # Errors
     /// Returns [`StoreError`] when the definition is invalid, for an empty
-    /// name, no field, no card template, or a write failure.
+    /// name, a name already in use, no field, no card template, or a write
+    /// failure.
     fn create_model(
         &mut self,
         _model: &NoteModel,

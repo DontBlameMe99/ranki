@@ -67,6 +67,31 @@ fn registering_a_tag_makes_it_available_before_a_note_uses_it() {
 }
 
 #[test]
+fn registering_a_tag_the_collection_holds_is_refused() {
+    let (_dir, mut store) = fixture();
+    store.register_tag("Español").expect("register");
+    assert!(store.register_tag("spanish").is_err());
+    assert!(
+        store.register_tag("SPANISH").is_err(),
+        "the stored spelling is matched without case"
+    );
+    assert!(
+        store.register_tag("ESPAÑOL").is_err(),
+        "the fold is not ASCII only"
+    );
+    assert!(
+        store.register_tag("verbs").is_err(),
+        "a tag on a note counts"
+    );
+    assert!(
+        store.register_tag("travel spanish").is_err(),
+        "every name a field holds is checked, and a new one beside a held \
+         one stores nothing"
+    );
+    assert_eq!(counts(&store).len(), 4, "nothing new is stored");
+}
+
+#[test]
 fn renaming_a_tag_moves_every_note_and_merges_into_an_existing_name() {
     let (_dir, mut store) = fixture();
     let changed = store.rename_tag("verbs", "grammar").expect("rename");

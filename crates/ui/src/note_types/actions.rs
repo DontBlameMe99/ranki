@@ -1,6 +1,6 @@
 //! Note type actions: the draft's edits, the store writes, and the dialogs.
 
-use ranki_model::Id;
+use ranki_model::{Id, StoreError};
 use rune::{Mods, PointerPress, TextEdit, Tx};
 
 use crate::app::{Confirmation, State as AppState, ToastKind, View};
@@ -314,6 +314,12 @@ pub fn submit_create(state: &mut AppState) {
             state.reload_collection();
             refresh(state);
             state.toast(ToastKind::Success, "Note type created");
+        }
+        // A name the store refuses reads as the dialog's own message.
+        Err(StoreError::InvalidData(message)) => {
+            if let Some(create) = state.note_types.create.as_mut() {
+                create.error = Some(message);
+            }
         }
         Err(error) => {
             if let Some(create) = state.note_types.create.as_mut() {

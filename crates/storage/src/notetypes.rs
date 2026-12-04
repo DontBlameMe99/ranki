@@ -19,6 +19,7 @@ use rusqlite::OptionalExtension;
 use rusqlite::Transaction;
 use rusqlite::params;
 use rusqlite::types::Value;
+use unicase::UniCase;
 
 use crate::Collection;
 use crate::anki;
@@ -44,7 +45,7 @@ use crate::scheduling::next_position;
 use crate::scheduling::set_next_position;
 
 impl Collection {
-    /// Creates a note type under a fresh id and a unique name.
+    /// Creates a note type under a fresh id.
     pub(crate) fn add_model(
         &mut self,
         model: &NoteModel,
@@ -52,8 +53,16 @@ impl Collection {
         let existing = self.model_list()?;
         let mut stored = model.clone();
         stored.id = fresh_model_id(&self.conn, &existing)?;
-        stored.name = unique_model_name(&existing, &stored.name, None);
         normalize_model(&mut stored)?;
+        if let Some(kept) = existing.iter().find(|entry| {
+            UniCase::new(entry.name.as_str())
+                == UniCase::new(stored.name.as_str())
+        }) {
+            return Err(invalid(format!(
+                "A note type named {} already exists",
+                kept.name
+            )));
+        }
         validate_model(&stored)?;
         let col = records::read_col(&self.conn)?;
         let stamp = col_stamp(&col)?;
