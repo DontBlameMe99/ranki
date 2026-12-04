@@ -146,10 +146,10 @@ mod tests {
         let cards = [
             ("settings-appearance", 102.0, 331.0),
             ("settings-study", 457.0, 495.0),
-            ("settings-easy-days", 976.0, 359.0),
-            ("settings-backup", 1359.0, 389.0),
-            ("settings-sync", 1772.0, 235.0),
-            ("settings-about", 2031.0, 311.0),
+            ("settings-easy-days", 976.0, 331.0),
+            ("settings-backup", 1331.0, 389.0),
+            ("settings-sync", 1744.0, 235.0),
+            ("settings-about", 2003.0, 311.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
@@ -283,7 +283,7 @@ mod tests {
         let appearance = by_key(&rt, "settings-appearance");
         near(appearance.rect[0], 16.0, "phone card x");
         near(appearance.rect[2], 358.0, "phone card width");
-        near(appearance.rect[3], 500.0, "phone appearance height");
+        near(appearance.rect[3], 520.0, "phone appearance height");
 
         let theme = by_key(&rt, "appearance-theme");
         near(theme.rect[0], 45.0, "phone theme x");
@@ -686,11 +686,22 @@ mod tests {
             rt.frame(0.2);
             bottom_room(&rt, "sync-keep-local", size);
 
-            // Polling clears a running step it did not start, so the activity
-            // body renders from the state alone.
+            // Polling clears a running step it did not start, so the rows
+            // render from the state alone.
             rt.poll = None;
             rt.update(|state, _tx| state.sync.conflict = None);
             rt.state.sync.running = Some(SyncActivity::Syncing);
+            rt.frame(0.2);
+            assert!(
+                rt.elements().iter().any(
+                    |element| element.text.as_deref() == Some("Syncing...")
+                ),
+                "a running sync says so in the status row at {size:?}"
+            );
+            bottom_room(&rt, "sync-auto", size);
+
+            // A sign-in keeps its own step on screen instead of the rows.
+            rt.update(|state, _tx| state.sync.signed_in = false);
             rt.frame(0.2);
             bottom_room(&rt, "sync-panel-activity", size);
         }

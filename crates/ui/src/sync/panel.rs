@@ -1,6 +1,5 @@
 //! The sync card: sign-in form, progress pill, conflict choice, and auto sync.
 
-use ranki_sync::MediaProgress;
 use rune::{Color, Cursor, Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit as kit;
 
@@ -102,10 +101,14 @@ fn sync_body(
     let colors = style.colors;
     let sync = &state.sync;
 
-    if let Some(activity) = sync.running {
+    // A sign-in form or a conflict choice replaces these rows, so a running
+    // one keeps its own step on screen instead.
+    if let Some(activity) = sync.running
+        && (!sync.signed_in || sync.conflict.is_some())
+    {
         return col()
             .pad_b(widgets::ROW_PADDING_Y)
-            .child(activity_pill(activity, sync.media, colors));
+            .child(activity_pill(activity, colors));
     }
     if !sync.signed_in {
         return sign_in_body(sync, style, kit);
@@ -114,17 +117,29 @@ fn sync_body(
         return conflict_body(reason, style);
     }
 
-    let last = sync.last_success.map_or_else(
-        || String::from("Not synced yet"),
-        |stamp| format!("Last synced {}", relative_time(now_secs(), stamp)),
-    );
+    let busy = sync.busy();
+    let status = if busy {
+        String::from("Syncing...")
+    } else {
+        sync.last_success.map_or_else(
+            || String::from("Not synced yet"),
+            |stamp| format!("Last synced {}", relative_time(now_secs(), stamp)),
+        )
+    };
     let last_label = row()
         .items_center()
         .child(
-            components::status_dot(colors.green, Space::GROUP.px())
-                .margin_t(Space::INLINE),
+            components::status_dot(
+                if busy {
+                    Color::TRANSPARENT
+                } else {
+                    colors.green
+                },
+                Space::GROUP.px(),
+            )
+            .margin_t(Space::INLINE),
         )
-        .child(text(last).font(TEXT_LABEL).color(colors.text));
+        .child(text(status).font(TEXT_LABEL).color(colors.text));
     let sync_now = widgets::button(
         "sync-now",
         &icons::REFRESH_CW,
@@ -234,29 +249,14 @@ fn input_field(
         .help(help)
 }
 
-fn activity_text(
-    activity: SyncActivity,
-    media: Option<MediaProgress>,
-) -> String {
-    let mut label = activity.label().to_owned();
-    if let Some(progress) = media.filter(|progress| progress.total > 0) {
-        label = format!("{} ({} of {})", label, progress.done, progress.total);
-    }
-    format!("{label}...")
-}
-
-fn activity_pill(
-    activity: SyncActivity,
-    media: Option<MediaProgress>,
-    colors: Palette,
-) -> El {
+fn activity_pill(activity: SyncActivity, colors: Palette) -> El {
     row()
         .key("sync-panel-activity")
         .items_center()
         .gap_by(Space::GROUP)
         .child(components::status_dot(colors.mauve, 0.0))
         .child(
-            text(activity_text(activity, media))
+            text(format!("{}...", activity.label()))
                 .font(TEXT_CAPTION)
                 .color(colors.text),
         )
