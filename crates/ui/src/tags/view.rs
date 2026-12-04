@@ -317,9 +317,6 @@ fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
         .w_full()
         .min_w(0.0)
         .h(ROW_HEIGHT)
-        .items_center()
-        .gap_by(Space::RELATED)
-        .pad_x(Space::RELATED)
         .fill(if selected {
             theme::alpha(colors.mauve, 0.16)
         } else {
@@ -333,36 +330,33 @@ fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
                 open_menu(state, &name, press);
             },
         )
-        .child(open_cell(tag, selected, style))
-        .child(search_action(tag, style))
-        .child(rename_action(tag, style))
-        .child(remove_action(tag, style))
+        .child(tag_card(tag, selected, style))
 }
 
-/// The tag's tile and its name over its note count, as one press target. A
-/// click selects the tag, and a double click renames it.
-fn open_cell(tag: &TagUsage, selected: bool, style: Style) -> El {
+/// The card a tag fills: its tile and its name over its note count, then its
+/// actions. The card's body is one press target, so a click on it selects the
+/// tag and a double click renames it, while the actions keep their own clicks.
+/// Its outline follows the pointer, and no fill marks it.
+fn tag_card(tag: &TagUsage, selected: bool, style: Style) -> El {
     let colors = style.colors;
     let hue = theme::tag_hue(&tag.name, colors);
     let name = tag.name.clone();
     let select = name.clone();
     let rename = name.clone();
     components::pressable(
-        row_shades(colors),
+        card_shades(colors),
         row()
             .key(format!("tags-select-{name}"))
             .role("button")
             .label(format!("Select tag {name}"))
-            .tip(format!("Select tag {name}, double click to rename"))
             .checked(selected)
             .grow(1.0)
+            .w_full()
             .min_w(0.0)
+            .h(ROW_HEIGHT)
             .items_center()
-            .gap_by(Space::GROUP)
-            .pad_x(Space::GROUP)
-            .pad_y(Space::INLINE)
-            .rounded(Rounding::Control)
-            .fill(theme::alpha(colors.text, 0.0))
+            .gap_by(Space::RELATED)
+            .pad_x(Space::RELATED)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                 click_tag(state, &select, tx);
             })
@@ -395,8 +389,12 @@ fn open_cell(tag: &TagUsage, selected: bool, style: Style) -> El {
                             .w_fit()
                             .tip(notes_help(tag.notes)),
                     ),
-            ),
+            )
+            .child(search_action(tag, style))
+            .child(rename_action(tag, style))
+            .child(remove_action(tag, style)),
     )
+    .hover_border(colors.surface1)
 }
 
 /// The action that opens Browse on the cards carrying the tag.
@@ -451,14 +449,15 @@ const fn last_rule(index: usize, count: usize) -> Edge {
     }
 }
 
-/// A row's interaction: no fill at rest, a quiet one under the pointer.
-fn row_shades(colors: Palette) -> Shades {
+/// A card's interaction: no fill at rest or under the pointer, so its outline
+/// is the only mark the pointer leaves.
+fn card_shades(colors: Palette) -> Shades {
     Shades {
         border: theme::alpha(colors.text, 0.0),
         fill: theme::alpha(colors.text, 0.0),
         ink: colors.text,
-        hover: colors.surface0,
-        press: colors.surface1,
+        hover: theme::alpha(colors.text, 0.0),
+        press: theme::alpha(colors.text, 0.0),
         focus: colors.mauve,
     }
 }
