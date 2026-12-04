@@ -8,9 +8,10 @@ use rune::{Color, ElementInfo, Key, Mods};
 
 use super::{
     EPS, Fixture, Rt, STEP, assert_near, by_key, click_key, click_key_with,
-    contains, create_collection, near, no_save, press, row_count, runtime_at,
-    seed, style, text, text_in,
+    contains, create_collection, double_click_key, near, no_save, press,
+    row_count, runtime_at, seed, style, text, text_in,
 };
+
 use crate::{
     Options,
     app::{Confirmation, Launch, State, UiAction, View, dispatch},
@@ -494,20 +495,21 @@ fn a_long_tag_name_truncates_inside_its_row() -> Result<(), String> {
 }
 
 #[test]
-fn a_tag_row_opens_browse_on_the_cards_that_carry_it() -> Result<(), String> {
+fn the_search_action_opens_browse_on_the_cards_that_carry_it()
+-> Result<(), String> {
     let mut f = seed(2, no_save())?;
     tag_card(&mut f, 0, &["language::verbs"])?;
     tag_card(&mut f, 1, &["exam"])?;
     f.rt.update(|state, _tx| state.reload_collection());
     open_screen(&mut f.rt);
 
-    click_key(&mut f.rt, "tags-open-language::verbs")?;
+    click_key(&mut f.rt, "tags-search-language::verbs")?;
     f.rt.frame(STEP);
 
-    assert_eq!(f.rt.state.view, View::Browse, "the row opens Browse");
+    assert_eq!(f.rt.state.view, View::Browse, "the search opens Browse");
     assert_eq!(
         f.rt.state.browse.search.text, "tag:language::verbs",
-        "Browse searches the tag the row names"
+        "Browse searches the tag the action names"
     );
     assert_eq!(
         f.rt.state.browse.hits.len(),
@@ -574,23 +576,26 @@ fn the_phone_rows_keep_their_touch_target_and_actions() -> Result<(), String> {
             "the row is a touch target: {:?}",
             row.rect
         );
-        let open = by_key(&rt, &format!("tags-open-{name}"));
+        let select = by_key(&rt, &format!("tags-select-{name}"));
         assert!(
-            open.rect[3] >= theme::MOBILE_TOUCH_TARGET - EPS,
-            "the tag itself opens Browse as a touch target: {:?}",
-            open.rect
+            select.rect[3] >= theme::MOBILE_TOUCH_TARGET - EPS,
+            "the tag itself is a touch target: {:?}",
+            select.rect
         );
         assert!(
-            open.rect[0] <= row.rect[0] + Space::RELATED.px() + EPS,
+            select.rect[0] <= row.rect[0] + Space::RELATED.px() + EPS,
             "the tag's tile is part of the press target: {:?} in {:?}",
-            open.rect,
+            select.rect,
             row.rect
         );
+        let search = by_key(&rt, &format!("tags-search-{name}"));
         let rename = by_key(&rt, &format!("tags-rename-{name}"));
         let delete = by_key(&rt, &format!("tags-delete-{name}"));
-        for (label, action) in
-            [("rename", rename.rect), ("delete", delete.rect)]
-        {
+        for (label, action) in [
+            ("search", search.rect),
+            ("rename", rename.rect),
+            ("delete", delete.rect),
+        ] {
             assert!(
                 action[3] >= theme::MOBILE_TOUCH_TARGET - EPS,
                 "the {label} action is a touch target: {action:?}"
@@ -664,8 +669,8 @@ fn ctrl_click_selects_tags_and_one_removal_takes_them_all() -> Result<(), String
         ctrl: true,
         ..Mods::default()
     };
-    click_key_with(&mut f.rt, "tags-open-exam", ctrl)?;
-    click_key_with(&mut f.rt, "tags-open-school", ctrl)?;
+    click_key_with(&mut f.rt, "tags-select-exam", ctrl)?;
+    click_key_with(&mut f.rt, "tags-select-school", ctrl)?;
     f.rt.frame(STEP);
 
     assert_eq!(
@@ -728,7 +733,7 @@ fn shift_click_selects_the_tags_between_two_rows() -> Result<(), String> {
 
     click_key_with(
         &mut f.rt,
-        "tags-open-alpha",
+        "tags-select-alpha",
         Mods {
             ctrl: true,
             ..Mods::default()
@@ -736,7 +741,7 @@ fn shift_click_selects_the_tags_between_two_rows() -> Result<(), String> {
     )?;
     click_key_with(
         &mut f.rt,
-        "tags-open-gamma",
+        "tags-select-gamma",
         Mods {
             shift: true,
             ..Mods::default()
@@ -758,20 +763,34 @@ fn shift_click_selects_the_tags_between_two_rows() -> Result<(), String> {
 }
 
 #[test]
-fn a_plain_click_still_opens_browse_on_the_tag() -> Result<(), String> {
+fn a_plain_click_selects_the_tag_and_a_double_click_renames_it()
+-> Result<(), String> {
     let mut f = seed(1, no_save())?;
     tag_card(&mut f, 0, &["exam"])?;
     f.rt.update(|state, _tx| state.reload_collection());
     open_screen(&mut f.rt);
 
-    click_key(&mut f.rt, "tags-open-exam")?;
+    click_key(&mut f.rt, "tags-select-exam")?;
     f.rt.frame(STEP);
 
-    assert_eq!(f.rt.state.view, View::Browse);
-    assert!(
-        f.rt.state.tags.selection.items().is_empty(),
-        "a plain click does not select"
+    assert_eq!(f.rt.state.view, View::Tags, "a plain click stays here");
+    assert_eq!(
+        f.rt.state.tags.selection.items().to_vec(),
+        ["exam"],
+        "a plain click selects the tag alone"
     );
+
+    double_click_key(&mut f.rt, "tags-select-exam")?;
+    f.rt.frame(STEP);
+
+    let dialog =
+        f.rt.state
+            .tags
+            .dialog
+            .as_ref()
+            .ok_or("a double click opens the rename dialog")?;
+    assert_eq!(dialog.name.text, "exam", "the dialog starts from the tag");
+    by_key(&f.rt, "tags-rename-name");
     Ok(())
 }
 
@@ -787,8 +806,8 @@ fn clearing_the_bar_drops_the_picked_tags() -> Result<(), String> {
         ctrl: true,
         ..Mods::default()
     };
-    click_key_with(&mut f.rt, "tags-open-exam", ctrl)?;
-    click_key_with(&mut f.rt, "tags-open-school", ctrl)?;
+    click_key_with(&mut f.rt, "tags-select-exam", ctrl)?;
+    click_key_with(&mut f.rt, "tags-select-school", ctrl)?;
     f.rt.frame(STEP);
     click_key(&mut f.rt, "tags-selection-clear")?;
     f.rt.frame(STEP);
@@ -817,8 +836,8 @@ fn the_bar_counts_only_the_tags_the_search_shows() -> Result<(), String> {
         ctrl: true,
         ..Mods::default()
     };
-    click_key_with(&mut f.rt, "tags-open-exam", ctrl)?;
-    click_key_with(&mut f.rt, "tags-open-school", ctrl)?;
+    click_key_with(&mut f.rt, "tags-select-exam", ctrl)?;
+    click_key_with(&mut f.rt, "tags-select-school", ctrl)?;
     f.rt.frame(STEP);
     click_key(&mut f.rt, "tags-search")?;
     text(&mut f.rt, "school");

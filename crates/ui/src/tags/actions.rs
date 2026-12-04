@@ -34,19 +34,17 @@ fn tag_query(tag: &str) -> String {
     format!("tag:{}", tag.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Applies a click on one tag: Browse on the cards that carry it, or a Ctrl or
-/// Shift click that grows the selection a bulk action applies to.
-pub fn click_tag(state: &mut AppState, tag: &str, tx: &mut Tx) {
+/// Applies a click on one tag: a plain click selects it alone, and a Ctrl or
+/// Shift click grows the selection a bulk action applies to.
+pub fn click_tag(state: &mut AppState, tag: &str, tx: &Tx) {
     let mods = tx.mods();
-    if mods.shift {
-        let order = state.tags.visible_names();
-        state.tags.selection.click(tag.to_owned(), &order, mods);
-    } else if mods.cmd || mods.ctrl {
-        // A toggle takes no range, so it needs none of the list.
-        state.tags.selection.click(tag.to_owned(), &[], mods);
+    // A toggle takes no range, so it needs none of the list.
+    let order = if mods.shift {
+        state.tags.visible_names()
     } else {
-        browse_tag(state, tag, tx);
-    }
+        Vec::new()
+    };
+    state.tags.selection.click(tag.to_owned(), &order, mods);
 }
 
 /// Drops the selection the bulk action would apply to.

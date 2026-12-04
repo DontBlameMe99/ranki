@@ -80,8 +80,8 @@ pub struct State {
     /// Why the collection could not be read, shown inside the screen.
     pub error: Option<String>,
     pub dialog: Option<Dialog>,
-    /// The tags a bulk action applies to. A plain click opens Browse instead,
-    /// so only a Ctrl or Shift click grows it.
+    /// The tags a bulk action applies to. A plain click selects one tag, and a
+    /// Ctrl or Shift click grows the selection.
     pub selection: Selection<String>,
     /// A scratch editor the view's accessor returns when a stale frame still
     /// asks for one after the dialog closed.

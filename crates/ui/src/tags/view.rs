@@ -20,7 +20,7 @@ use crate::{
 };
 
 use super::actions::{
-    ask_remove, clear_selection, click_tag, close_dialog, open_add,
+    ask_remove, browse_tag, clear_selection, click_tag, close_dialog, open_add,
     open_rename, submit,
 };
 use super::state::State;
@@ -145,11 +145,12 @@ impl State {
         }
     }
 
-    /// What a bulk action has selected, above the list. Nothing is drawn while
-    /// the selection is empty.
+    /// What a bulk action has selected, above the list. One tag is the row
+    /// itself, so the bar waits for a second pick and stays away while it does
+    /// not show any of them.
     fn selection_bar(&self, style: Style) -> Option<El> {
         let picked = self.visible_selection();
-        if picked.is_empty() {
+        if self.selection.len() < 2 || picked.is_empty() {
             return None;
         }
         let count = picked.len();
@@ -252,7 +253,8 @@ fn add_button(style: Style) -> El {
 }
 
 /// One tag: its icon and its name over its note count, then its actions. A
-/// press on the tile or the name opens Browse on the cards carrying the tag.
+/// press on the tile or the name selects the tag and a double click renames
+/// it, while the row's search action opens Browse on the cards it tags.
 fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
     let Some(tag) = state.tags.tag(index) else {
         return el().h(ROW_HEIGHT).w_full();
@@ -276,23 +278,26 @@ fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
         // one panel.
         .rim_on(last_rule(index, count), colors.surface0)
         .child(open_cell(tag, selected, style))
+        .child(search_action(tag, style))
         .child(rename_action(tag, style))
         .child(remove_action(tag, style))
 }
 
-/// The tag's tile and its name over its note count, as one press target.
+/// The tag's tile and its name over its note count, as one press target. A
+/// click selects the tag, and a double click renames it.
 fn open_cell(tag: &TagUsage, selected: bool, style: Style) -> El {
     let colors = style.colors;
     let hue = theme::tag_hue(&tag.name, colors);
     let name = tag.name.clone();
-    let open = name.clone();
+    let select = name.clone();
+    let rename = name.clone();
     components::pressable(
         row_shades(colors),
         row()
-            .key(format!("tags-open-{name}"))
+            .key(format!("tags-select-{name}"))
             .role("button")
-            .label(format!("Browse cards tagged {name}"))
-            .help(format!("Browse cards tagged {name}"))
+            .label(format!("Select tag {name}"))
+            .help(format!("Select tag {name}, double click to rename"))
             .checked(selected)
             .grow(1.0)
             .min_w(0.0)
@@ -303,7 +308,10 @@ fn open_cell(tag: &TagUsage, selected: bool, style: Style) -> El {
             .rounded(Rounding::Control)
             .fill(theme::alpha(colors.text, 0.0))
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                click_tag(state, &open, tx);
+                click_tag(state, &select, tx);
+            })
+            .on_double_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                open_rename(state, &rename, tx);
             })
             .child(components::icon_tile(hue, &icons::TAG_THIN))
             .child(
@@ -331,6 +339,20 @@ fn open_cell(tag: &TagUsage, selected: bool, style: Style) -> El {
                             .help(notes_help(tag.notes)),
                     ),
             ),
+    )
+}
+
+/// The action that opens Browse on the cards carrying the tag.
+fn search_action(tag: &TagUsage, style: Style) -> El {
+    let name = tag.name.clone();
+    icon_action(
+        style,
+        format!("tags-search-{name}"),
+        &icons::DECK_SEARCH,
+        "Browse this tag's cards",
+        move |state: &mut AppState, tx: &mut Tx| {
+            browse_tag(state, &name, tx);
+        },
     )
 }
 
