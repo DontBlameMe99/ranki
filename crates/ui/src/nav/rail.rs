@@ -164,6 +164,8 @@ pub struct State {
     pub help_capture: Option<Capture>,
     /// The sequence a touch device types into a listening row.
     pub help_draft: TextEdit,
+    /// When the last refused key arrived, so its nudge can return.
+    pub help_refused_at: Option<f64>,
     /// One countdown handle per visible toast, keyed by its sequence number.
     pub(super) progress: ProgressCache,
     icon_offset: Live<[f32; 2]>,
@@ -181,6 +183,7 @@ impl Default for State {
             more_open: false,
             help_capture: None,
             help_draft: TextEdit::new(String::new()),
+            help_refused_at: None,
             progress: RefCell::new(HashMap::new()),
             icon_offset: Live::new([0.0; 2]),
             mark_offset: Live::new([0.0; 2]),

@@ -364,7 +364,10 @@ fn shortcut_row(
         row = row.child(keycap_button(colors, action, sequence));
     }
 
-    let refused = capture.is_some_and(|listening| listening.refusal.is_some());
+    // The preset holds its away offset until the next commit returns it, so
+    // the row nudges only while the refusal is fresh.
+    let refused = capture.is_some_and(|listening| listening.refusal.is_some())
+        && state.nav.help_refused_at.is_some();
     let playing = state.animations();
     let motion = ranki_motion::animations();
     let nudged = motion.rejected.apply(
