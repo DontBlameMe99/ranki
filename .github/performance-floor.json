@@ -135,14 +135,14 @@
     },
     "mcp/startup": {
       "budget_ms": 1000.0,
-      "median_ms": 3.401902,
+      "median_ms": 3.339264,
       "method": 1,
       "repeat": 1,
       "samples": 5,
-      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
-      "updated_at": "2026-12-03T23:41:14.419209+00:00",
+      "sha": "9b0c8a3e17c565c4e9c4c689c1ac5184ec729f85",
+      "updated_at": "2026-12-04T19:00:36.311951+00:00",
       "warmup": 1,
-      "worst_median_ms": 3.480539
+      "worst_median_ms": 3.35186
     },
     "process/cli/decks": {
       "budget_ms": 500.0,
@@ -233,7 +233,7 @@
       "worst_median_ms": 0.039509999999999997
     }
   },
-  "sha": "7dca6d6fb60f7551ccb9af00ee70eaf690ac04e9",
+  "sha": "9b0c8a3e17c565c4e9c4c689c1ac5184ec729f85",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
