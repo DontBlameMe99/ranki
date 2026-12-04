@@ -193,6 +193,53 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  math:
+    name: Math parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      # What Anki draws is recorded, so these checks run without node or the
+      # network. The recording itself is checked below against MathJax.
+      - name: Check the math Anki draws
+        run: |
+          nix develop .#ci --command bash -c '
+            set -euo pipefail
+            cargo test -p ranki-math --test parity
+            cargo test -p ranki-ui --lib math_parity
+          '
+
+      # MathJax is pinned to the version Anki ships, so this catches a stale
+      # recording or a hand-edited table. A newer MathJax is a decision: bump
+      # the version here and in scripts/mathjax-oracle.mjs, then re-record.
+      - name: Re-record MathJax
+        run: |
+          set -euo pipefail
+          npm install --prefix .tmp mathjax-full@3.2.2
+          MATHJAX_FULL="$PWD/.tmp/package.json" node scripts/mathjax-oracle.mjs
+
+      - name: Check the recording
+        run: |
+          set -euo pipefail
+          if ! git diff --exit-code -- \
+            crates/math/tests/parity/mathjax.json \
+            crates/math/src/glyphs.tsv; then
+            echo 'MathJax no longer makes what is recorded. Commit the new' >&2
+            echo 'recording and the glyph table from scripts/mathjax-oracle.mjs.' >&2
+            exit 1
+          fi
+
+  # The math job keeps its own result: its checks are tests, so a failure is
+  # the report, and there is no parity summary to aggregate.
   aggregate:
     name: Aggregate parity results
     needs: [plan, stage]

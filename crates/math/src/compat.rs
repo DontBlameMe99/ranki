@@ -23,6 +23,8 @@ enum Rule {
     Arrow(&'static str),
     /// A `\begin` or `\end` whose environment has another name.
     Environment(&'static str),
+    /// Copy the delimited argument of `\verb` as literal text.
+    Verbatim,
 }
 
 /// Every command the renderer needs spelled differently.
@@ -51,7 +53,9 @@ const RULES: &[(&str, Rule)] = &[
     ("pmod", Rule::Modulo(true)),
     ("pod", Rule::Modulo(false)),
     // Relations and operators spelled differently.
+    ("hom", Rule::Text("\\operatorname{hom}")),
     ("And", Rule::Text("\\&")),
+    ("verb", Rule::Verbatim),
     ("smallsetminus", Rule::Text("\\setminus")),
     ("nin", Rule::Text("\\notin")),
     ("nequiv", Rule::Text("\\not\\equiv")),
@@ -201,6 +205,12 @@ fn command(latex: &str, start: usize, output: &mut String) -> usize {
     let name = after.get(..letters).unwrap_or_default();
     let cursor = start.saturating_add(1).saturating_add(letters);
     let Some(rule) = rule(name) else {
+        // A command the renderer has no name for still has the character
+        // `MathJax` draws, and the font carries every one of them.
+        if let Some(glyph) = glyph(name) {
+            output.push(glyph);
+            return cursor;
+        }
         output.push('\\');
         output.push_str(name);
         // `\operatorname*` draws upright like the plain form.
@@ -238,6 +248,113 @@ fn rule(name: &str) -> Option<&'static Rule> {
         .map(|(_, rule)| rule)
 }
 
+/// The character to draw for a command the renderer has no rule for.
+///
+/// Every entry is a `MathJax` symbol the renderer's parser does not know, so
+/// the note would otherwise fall back to its source text. `tests/parity.rs`
+/// fails when a symbol `MathJax` draws cannot be drawn at all.
+fn glyph(name: &str) -> Option<char> {
+    GLYPH_COMMANDS
+        .contains(&name)
+        .then(|| crate::mathjax_glyph(name))
+        .flatten()
+}
+
+/// Commands drawn as the character `MathJax` draws for them.
+const GLYPH_COMMANDS: &[&str] = &[
+    "Arrowvert",
+    "arrowvert",
+    "bracevert",
+    "lgroup",
+    "lmoustache",
+    "rgroup",
+    "rmoustache",
+    "cdotp",
+    "celsius",
+    "cp",
+    "cross",
+    "crossproduct",
+    "divsymbol",
+    "Doteq",
+    "dotproduct",
+    "doublecap",
+    "doublecup",
+    "gggtr",
+    "gradientnabla",
+    "gt",
+    "gvertneqq",
+    "iiiint",
+    "imaginary",
+    "ldotp",
+    "llless",
+    "lt",
+    "lvertneqq",
+    "micro",
+    "ngeqslant",
+    "nleqslant",
+    "notChar",
+    "ohm",
+    "perthousand",
+    "real",
+    "upalpha",
+    "upbeta",
+    "upchi",
+    "updelta",
+    "Updelta",
+    "upepsilon",
+    "upeta",
+    "upgamma",
+    "Upgamma",
+    "upiota",
+    "upkappa",
+    "uplambda",
+    "Uplambda",
+    "uplus",
+    "upmu",
+    "upnu",
+    "upomega",
+    "Upomega",
+    "upomicron",
+    "upphi",
+    "Upphi",
+    "uppi",
+    "Uppi",
+    "uppsi",
+    "Upsi",
+    "Uppsi",
+    "uprho",
+    "upsigma",
+    "Upsigma",
+    "uptau",
+    "uptheta",
+    "Uptheta",
+    "upupsilon",
+    "Upupsilon",
+    "upvarepsilon",
+    "upvarphi",
+    "upvarpi",
+    "upvarrho",
+    "upvarsigma",
+    "upvartheta",
+    "upxi",
+    "Upxi",
+    "upzeta",
+    "varDelta",
+    "varGamma",
+    "varLambda",
+    "varOmega",
+    "varPhi",
+    "varPi",
+    "varPsi",
+    "varSigma",
+    "varsubsetneqq",
+    "varsupsetneqq",
+    "varTheta",
+    "varUpsilon",
+    "varXi",
+    "vdot",
+];
+
 /// The text one rule stands for, and the index after its arguments.
 fn apply(rule: &Rule, latex: &str, cursor: usize) -> (String, usize) {
     match rule {
@@ -273,6 +390,7 @@ fn apply(rule: &Rule, latex: &str, cursor: usize) -> (String, usize) {
             )
         }
         Rule::Environment(open) => environment(latex, cursor, open),
+        Rule::Verbatim => verbatim(latex, cursor),
     }
 }
 
@@ -280,10 +398,18 @@ fn apply(rule: &Rule, latex: &str, cursor: usize) -> (String, usize) {
 fn environment_name(name: &str) -> &str {
     match name {
         "rcases" | "drcases" => "cases",
-        "smallmatrix" => "matrix",
-        "eqnarray" => "align",
+        "smallmatrix" | "subarray" => "matrix",
+        "eqnarray" | "alignat" => "align",
         other => other,
     }
+}
+
+/// How many arguments in front of an environment the renderer must not see.
+///
+/// `alignat` counts its columns and `subarray` names its one alignment, and
+/// neither count nor name belongs to the environment the renderer is given.
+fn environment_arguments(name: &str) -> usize {
+    usize::from(matches!(name, "alignat" | "subarray"))
 }
 
 /// `\begin{...}` or `\end{...}` with the environment the renderer knows.
@@ -301,8 +427,51 @@ fn environment(latex: &str, cursor: usize, open: &str) -> (String, usize) {
     };
     let name = rest.get(..end).unwrap_or_default();
     let text = format!("\\{open}{{{}}}", environment_name(name));
-    let next = start.saturating_add(end).saturating_add(2);
+    let mut next = start.saturating_add(end).saturating_add(2);
+    for _ in 0..environment_arguments(name) {
+        next = skip_group(latex, skip_spaces(latex, next));
+    }
     (text, next)
+}
+
+/// `\verb|text|` as upright text, which is how `MathJax` draws it.
+fn verbatim(latex: &str, cursor: usize) -> (String, usize) {
+    let start = skip_star(latex, cursor);
+    let Some(source) = latex.get(start..) else {
+        return (String::from("\\verb"), cursor);
+    };
+    let Some(delimiter) = source.chars().next() else {
+        return (String::from("\\verb"), cursor);
+    };
+    let after = start.saturating_add(delimiter.len_utf8());
+    let Some(rest) = latex.get(after..) else {
+        return (String::from("\\verb"), cursor);
+    };
+    let Some(end) = rest.find(delimiter) else {
+        return (String::from("\\verb"), cursor);
+    };
+    let content = rest.get(..end).unwrap_or_default();
+    let mut text = String::from("\\text{");
+    for character in content.chars() {
+        match character {
+            '\\' => text.push_str("\\textbackslash "),
+            '{' => text.push_str("\\{"),
+            '}' => text.push_str("\\}"),
+            '#' => text.push_str("\\#"),
+            '%' => text.push_str("\\%"),
+            '&' => text.push_str("\\&"),
+            '$' => text.push_str("\\$"),
+            '_' => text.push_str("\\_"),
+            other => text.push(other),
+        }
+    }
+    text.push('}');
+    (
+        text,
+        after
+            .saturating_add(end)
+            .saturating_add(delimiter.len_utf8()),
+    )
 }
 
 /// The next space command as `\hspace`, with `mu` folded into `em`.

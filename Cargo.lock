@@ -3784,6 +3784,7 @@ version = "0.2.1"
 dependencies = [
  "latex-rust",
  "ranki-model",
+ "serde_json",
  "tylax",
  "typst-syntax",
 ]
