@@ -4,13 +4,14 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ranki_model::{Card, CardQueue, Id, StoreError};
+use ranki_motion::animations;
 use rune::{Key, KeyEvent, PointerPress, Tx};
 
 use crate::app::{
     SetAside, State as AppState, ToastKind, UiAction, View, dispatch,
     set_aside_for_key,
 };
-use crate::{add_card, components::fold, review};
+use crate::{add_card, review};
 
 use super::{
     CardMenu, UndoEntry,
@@ -150,7 +151,7 @@ pub(super) fn toggle_group(state: &mut AppState, path: &str, tx: &mut Tx) {
     if opening {
         tx.instant();
     } else {
-        tx.motion(fold::MOTION);
+        tx.motion(animations().fold.layout);
     }
 }
 

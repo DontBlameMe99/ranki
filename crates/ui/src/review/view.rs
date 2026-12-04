@@ -1,8 +1,8 @@
 //! Study screen: top bar, card stage, controls, and the session summary.
 
-use rune::{
-    Curve, Cx, El, ScrollSpec, TextStyle, Transition, col, el, row, text,
-};
+use ranki_motion::animations as motion;
+use ranki_motion::land;
+use rune::{Cx, El, ScrollSpec, TextStyle, Transition, col, el, row, text};
 
 use crate::{
     app::State as AppState,
@@ -167,17 +167,8 @@ impl State {
             .unwrap_or(800.0);
         let stage_height = fitted_stage_height(viewport_height, parent_width);
         let animations = state.animations();
-        let spring = theme::spring(animations);
-        // The stage and the answer it reveals: no presence at all when
-        // animations are off.
-        let (presence, answer_motion) = if animations {
-            (
-                Transition::opacity(),
-                rune::Anim::from(Curve::ease_in_out(0.12)),
-            )
-        } else {
-            (Transition::none(), rune::Anim::INSTANT)
-        };
+        let spring = land(motion().settle, animations);
+        let swap = motion().stage;
 
         let body = if review.current.is_none()
             && review.answered == 0
@@ -298,8 +289,11 @@ impl State {
                     });
                 } else {
                     answer_group = answer_group
-                        .transition(presence)
-                        .transition_motion(answer_motion, answer_motion)
+                        .transition(swap.effect_at(animations))
+                        .transition_motion(
+                            swap.enter_at(animations),
+                            swap.exit_at(animations),
+                        )
                         .enter_in_instant();
                 }
                 let answer_body = col()
@@ -343,7 +337,7 @@ impl State {
                 .rounded(Rounding::Stage)
                 .clipped(Rounding::Stage)
                 .fill(colors.surface0)
-                .transition(presence)
+                .transition(swap.effect_at(animations))
                 .motion(spring)
                 .child(scroll);
             col()

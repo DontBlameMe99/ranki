@@ -1,0 +1,12 @@
+[package]
+name = "ranki-motion"
+version.workspace = true
+repository.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rune.workspace = true
+
+[lints]
+workspace = true

@@ -1,6 +1,7 @@
 //! Study controls: the reveal button, the rating row, and the footer actions.
 
 use ranki_model::Rating;
+use ranki_motion::{animations, land};
 use rune::{Color, Cursor, El, Icon, Tx, col, row, text};
 
 use crate::{
@@ -20,7 +21,7 @@ const FULL_FOOTER_WIDTH: f32 = 600.0;
 
 pub(super) fn reveal_button(state: &AppState, card_width: f32) -> El {
     let style = Style::new(state.colors(), state.theme());
-    let spring = theme::spring(state.animations());
+    let spring = land(animations().settle, state.animations());
     components::pressable(
         components::tone_shades(components::ButtonTone::Primary, style),
         row()
@@ -113,7 +114,7 @@ pub(super) fn rating_row(
                 .gap_by(Space::INLINE)
                 .rounded(Rounding::Panel)
                 .fill(shades.fill)
-                .motion(theme::spring(state.animations()))
+                .motion(land(animations().settle, state.animations()))
                 .child(
                     text(theme::preview_label(interval))
                         .font(theme::text_style(12.0, 400.0))
@@ -212,7 +213,7 @@ where
 
 pub(super) fn footer(state: &AppState) -> El {
     let style = Style::new(state.colors(), state.theme());
-    let spring = theme::spring(state.animations());
+    let spring = land(animations().settle, state.animations());
     let full = state.width >= FULL_FOOTER_WIDTH;
     let keys = full && !theme::is_mobile_width(state.width);
     let (edit, add) = if full {

@@ -1,6 +1,7 @@
 //! Study top bar: deck name, session progress, queue counters, and end action.
 
 use ranki_model::CardType;
+use ranki_motion::{animations, land};
 use rune::{Cursor, El, Tx, col, el, row, text};
 
 use crate::{
@@ -120,14 +121,14 @@ fn progress_header(state: &AppState, progress_width: f32) -> El {
                         .h_full()
                         .rounded(Rounding::Pill)
                         .fill(colors.mauve)
-                        .motion(theme::spring(state.animations())),
+                        .motion(land(animations().settle, state.animations())),
                 ),
         )
 }
 
 pub(super) fn topbar(state: &AppState, width: f32) -> El {
     let colors = state.colors();
-    let spring = theme::spring(state.animations());
+    let spring = land(animations().settle, state.animations());
     let topbar_compact = width < theme::NAV_AUTO_COMPACT_WIDTH;
     let progress_width = balanced_progress_width(width);
     let end_button = pointer::watch::<AppState>(row())

@@ -9,7 +9,7 @@ mod swatches;
 use ranki_model::ThemeChoice;
 use rune::Color;
 use rune::color::{hex, srgb_decode, srgb_encode};
-use rune::tok::{TextStyle, motion};
+use rune::tok::TextStyle;
 use std::sync::OnceLock;
 
 pub use border::{BORDER_WIDTH, Bordered, Edge, Rounding};
@@ -144,26 +144,6 @@ pub fn accent_ink(theme: Theme) -> Color {
     match theme {
         Theme::Dark => mocha().crust,
         Theme::Light => h("#ffffff"),
-    }
-}
-
-/// Motion durations for the two purposeful transitions. Both stay under the
-/// 150 ms ceiling the mockup spec allows for a state swap.
-#[cfg(test)]
-pub const MOTION_QUICK_MS: u64 = 120;
-#[cfg(test)]
-pub const MOTION_PROGRESS_MS: u64 = 180;
-
-/// Spring for the app's explicit state changes.
-pub const SPRING: rune::Spring = motion::DEFAULT;
-
-/// The app's spring, or none at all when animations are off.
-#[must_use]
-pub const fn spring(animations: bool) -> rune::Spring {
-    if animations {
-        SPRING
-    } else {
-        rune::Spring::NONE
     }
 }
 
@@ -598,17 +578,17 @@ mod tests {
         BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_TEXT_SIZE,
         COMPACT_BUTTON_HEIGHT, CONTENT_COMPACT_WIDTH, MOBILE_NAV_HEIGHT,
         MOBILE_NAV_INSET, MOBILE_TOUCH_TARGET, MOBILE_WIDTH,
-        MOTION_PROGRESS_MS, MOTION_QUICK_MS, NAV_AUTO_COMPACT_WIDTH,
-        NAV_COMPACT_WIDTH, NAV_WIDTH, NAV_WIDTH_MAX, NAV_WIDTH_MIN,
-        NAV_WORD_FADE_WIDTH, PAGE_X, PANEL_PADDING, PROGRESS_HEIGHT,
-        PROGRESS_WIDTH, RATING_GAP, STAGE_HEIGHT, STAGE_PADDING, STAGE_WIDTH,
-        TEXT_CAPTION, TEXT_HEADING, TEXT_LABEL, TEXT_OVERLINE, TEXT_SECTION,
-        Theme, accent_hover, accent_press, alpha, blend, compact_content,
-        contrast, control_border, deck_hue, h, interval_label, is_mobile_width,
-        keycap_ink, latte, mocha, muted_ink, nav_width, nav_word_alpha,
-        page_padding, page_width, palette, parse_hex_color, placeholder_color,
-        rating_fill, rating_label, resolve_theme, stage_width, tag_hue,
-        tag_ink, text_style, visible_nav_width,
+        NAV_AUTO_COMPACT_WIDTH, NAV_COMPACT_WIDTH, NAV_WIDTH, NAV_WIDTH_MAX,
+        NAV_WIDTH_MIN, NAV_WORD_FADE_WIDTH, PAGE_X, PANEL_PADDING,
+        PROGRESS_HEIGHT, PROGRESS_WIDTH, RATING_GAP, STAGE_HEIGHT,
+        STAGE_PADDING, STAGE_WIDTH, TEXT_CAPTION, TEXT_HEADING, TEXT_LABEL,
+        TEXT_OVERLINE, TEXT_SECTION, Theme, accent_hover, accent_press, alpha,
+        blend, compact_content, contrast, control_border, deck_hue, h,
+        interval_label, is_mobile_width, keycap_ink, latte, mocha, muted_ink,
+        nav_width, nav_word_alpha, page_padding, page_width, palette,
+        parse_hex_color, placeholder_color, rating_fill, rating_label,
+        resolve_theme, stage_width, tag_hue, tag_ink, text_style,
+        visible_nav_width,
     };
     use crate::ThemeChoice;
 
@@ -962,12 +942,6 @@ mod tests {
                 "{theme:?} muted ink"
             );
         }
-    }
-
-    #[test]
-    fn motion_durations_stay_under_the_spec_ceiling() {
-        const { assert!(MOTION_QUICK_MS <= 150) };
-        const { assert!(MOTION_PROGRESS_MS <= 200) };
     }
 
     #[test]

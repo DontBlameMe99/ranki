@@ -4,6 +4,7 @@ use crate::theme::Pad;
 use crate::theme::Space;
 use std::{cell::RefCell, collections::HashMap};
 
+use ranki_motion::{animations, land};
 use rune::{
     Cx, Drag, El, Icon, Live, Phase, ScrollSpec, Spring, TextStyle, Tween, Tx,
     col, el, row, text,
@@ -218,7 +219,7 @@ impl State {
 
     pub fn rail(&self, state: &AppState, _cx: &Cx<AppState>) -> El {
         let colors = state.colors();
-        let spring = theme::spring(state.animations());
+        let spring = land(animations().settle, state.animations());
         let width = self.publish_motion(state);
         let auto_compact = state.width < theme::NAV_AUTO_COMPACT_WIDTH;
         let mut rows = col()

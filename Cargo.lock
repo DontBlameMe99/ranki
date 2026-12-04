@@ -3800,6 +3800,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ranki-motion"
+version = "0.2.1"
+dependencies = [
+ "rune",
+]
+
+[[package]]
 name = "ranki-storage"
 version = "0.2.1"
 dependencies = [
@@ -3850,6 +3857,7 @@ dependencies = [
  "ranki-format",
  "ranki-math",
  "ranki-model",
+ "ranki-motion",
  "ranki-storage",
  "ranki-sync",
  "rune",

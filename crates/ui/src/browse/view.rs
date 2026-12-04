@@ -323,9 +323,13 @@ impl super::State {
                     let exit_offset =
                         exit_offsets.get(index).copied().unwrap_or(0.0);
                     match entry {
-                        BrowseEntry::Group(group) => {
-                            group_row(group, line_columns, colors, exit_offset)
-                        }
+                        BrowseEntry::Group(group) => group_row(
+                            group,
+                            line_columns,
+                            colors,
+                            exit_offset,
+                            app.animations(),
+                        ),
                         BrowseEntry::Card { row } => {
                             let Some(id) = app
                                 .browse
@@ -345,6 +349,7 @@ impl super::State {
                                 line_columns,
                                 colors,
                                 exit_offset,
+                                app.animations(),
                             )
                         }
                     }

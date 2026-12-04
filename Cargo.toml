@@ -18,6 +18,7 @@ ranki-core = { path = "crates/core" }
 ranki-storage = { path = "crates/storage" }
 ranki-format = { path = "crates/format" }
 ranki-math = { path = "crates/math" }
+ranki-motion = { path = "crates/motion" }
 ranki-ui = { path = "crates/ui" }
 ranki-sync = { path = "crates/sync" }
 

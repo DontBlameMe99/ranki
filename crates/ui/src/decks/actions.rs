@@ -3,10 +3,10 @@
 use std::collections::HashSet;
 
 use ranki_model::Id;
+use ranki_motion::animations;
 use rune::{TextEdit, Tx};
 
 use crate::app::{State as AppState, ToastKind, UiAction};
-use crate::components::fold;
 
 use super::{refresh, tree::due_total};
 
@@ -137,7 +137,7 @@ pub(super) fn toggle_deck(state: &mut AppState, path: String, tx: &mut Tx) {
     if opening {
         tx.instant();
     } else {
-        tx.motion(fold::MOTION);
+        tx.motion(animations().fold.layout);
     }
 }
 
