@@ -61,7 +61,11 @@ pub(super) fn add_shortcuts(
         }
         return false;
     }
-    if state.add.color_picker.is_none()
+    // The field keeps bare keys: a modified Save note is the only one that
+    // runs before typing.
+    let modified = event.mods.cmd || event.mods.ctrl || event.mods.alt;
+    if modified
+        && state.add.color_picker.is_none()
         && keymap::matches(
             keymap::key(&state.options.shortcuts, Action::SaveNote),
             event,

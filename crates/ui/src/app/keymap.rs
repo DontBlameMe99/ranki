@@ -34,8 +34,8 @@ pub enum Action {
     SaveNote,
 }
 
-/// The section a shortcut belongs to. A key may repeat in another section,
-/// because the two are never on screen at once.
+/// The section a shortcut belongs to, for the sheet's headings. A key is
+/// unique across every section, so the section is presentation only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Review,
@@ -319,14 +319,16 @@ pub fn holder(state: &State, action: Action, sequence: &str) -> Option<Action> {
     })
 }
 
-/// Saves a shortcut, unless it is empty or already its default.
-pub fn set_key(state: &mut State, action: Action, sequence: &str) {
+/// Saves a shortcut, unless it is already its default. Returns whether the
+/// sequence fit the stored limit.
+pub fn set_key(state: &mut State, action: Action, sequence: &str) -> bool {
     if sequence == action.default_key() {
         state.options.shortcuts.remove(action.id());
-    } else {
-        state.options.shortcuts.insert(action.id(), sequence);
+    } else if !state.options.shortcuts.insert(action.id(), sequence) {
+        return false;
     }
     save(state);
+    true
 }
 
 /// Returns one shortcut to its default key.
@@ -354,8 +356,47 @@ fn save(state: &mut State) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Capture {
     pub action: Action,
-    /// The refused key and the action that already holds it.
-    pub conflict: Option<(String, Action)>,
+    /// Why the last key did not bind, if it did not.
+    pub refusal: Option<Refusal>,
+    /// A touch device types the sequence into a field instead of pressing it.
+    pub typed: bool,
+}
+
+/// Why a listening row kept listening.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Another action already uses the key.
+    Held { sequence: String, holder: Action },
+    /// The action needs a modifier so typing stays in a text field.
+    NeedsModifier(String),
+    /// The sequence is longer than a stored binding may be.
+    TooLong(String),
+    /// The typed text is not one key with optional modifiers.
+    NotAKey(String),
+}
+
+impl Refusal {
+    /// What the row says beside the refused key.
+    #[must_use]
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Held { holder, .. } => format!("Used by {}", holder.label()),
+            Self::NeedsModifier(_) => String::from("Needs Ctrl or Alt"),
+            Self::TooLong(_) => String::from("Too long"),
+            Self::NotAKey(_) => String::from("Use one key"),
+        }
+    }
+
+    /// The refused key itself.
+    #[must_use]
+    pub fn sequence(&self) -> &str {
+        match self {
+            Self::Held { sequence, .. }
+            | Self::NeedsModifier(sequence)
+            | Self::TooLong(sequence)
+            | Self::NotAKey(sequence) => sequence,
+        }
+    }
 }
 
 /// Handles a key while a row listens. Returns whether the key was consumed.
@@ -363,6 +404,10 @@ pub fn capture(state: &mut State, event: &KeyEvent) -> bool {
     let Some(listening) = state.nav.help_capture.clone() else {
         return false;
     };
+    // A typed sequence arrives through the row's field, not as a key event.
+    if listening.typed {
+        return false;
+    }
     let action = listening.action;
     if matches!(event.key, Key::Escape) {
         state.nav.help_capture = None;
@@ -385,20 +430,80 @@ pub fn capture(state: &mut State, event: &KeyEvent) -> bool {
     let Some(sequence) = sequence(event) else {
         return true;
     };
-    if let Some(taken) = holder(state, action, &sequence) {
-        state.nav.help_capture = Some(Capture {
-            action,
-            conflict: Some((sequence, taken)),
-        });
-        return true;
+    if let Some(refusal) = bind(state, action, &sequence) {
+        return refuse(state, action, false, refusal);
     }
-    set_key(state, action, &sequence);
     state.nav.help_capture = None;
     true
 }
 
-/// Starts or stops listening for a row's new key.
-pub fn listen(state: &mut State, action: Action) {
+/// Binds one written sequence, reporting why it was refused.
+pub fn bind(state: &mut State, action: Action, text: &str) -> Option<Refusal> {
+    let sequence = text.trim();
+    let Some((mods, _)) = split_sequence(sequence) else {
+        return Some(Refusal::NotAKey(sequence.to_owned()));
+    };
+    if !is_key(sequence) {
+        return Some(Refusal::NotAKey(sequence.to_owned()));
+    }
+    // Save note runs before a focused field edits keys, so a bare letter
+    // would make that letter impossible to type.
+    if action == Action::SaveNote && !(mods.cmd || mods.ctrl || mods.alt) {
+        return Some(Refusal::NeedsModifier(sequence.to_owned()));
+    }
+    if let Some(holder) = holder(state, action, sequence) {
+        return Some(Refusal::Held {
+            sequence: sequence.to_owned(),
+            holder,
+        });
+    }
+    if !set_key(state, action, sequence) {
+        return Some(Refusal::TooLong(sequence.to_owned()));
+    }
+    None
+}
+
+/// Binds the sequence a touch device typed into the row's field.
+pub fn submit_typed(state: &mut State, action: Action) {
+    let typed = state.nav.help_draft.text.trim().to_owned();
+    if typed.is_empty() {
+        state.nav.help_capture = None;
+        return;
+    }
+    if let Some(refusal) = bind(state, action, &typed) {
+        state.nav.help_capture = Some(Capture {
+            action,
+            refusal: Some(refusal),
+            typed: true,
+        });
+    } else {
+        state.nav.help_capture = None;
+        state.nav.help_draft = rune::TextEdit::new(String::new());
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a refusal knows its action, its mode, and why it was refused"
+)]
+fn refuse(
+    state: &mut State,
+    action: Action,
+    typed: bool,
+    refusal: Refusal,
+) -> bool {
+    state.nav.help_capture = Some(Capture {
+        action,
+        refusal: Some(refusal),
+        typed,
+    });
+    true
+}
+
+/// Starts or stops listening for a row's new key. A touch device types the
+/// sequence instead, because it has no key to press.
+pub fn listen(state: &mut State, action: Action, typed: bool) {
+    state.nav.help_draft = rune::TextEdit::new(String::new());
     state.nav.help_capture = (state.nav.help_capture.is_none()
         || state
             .nav
@@ -408,7 +513,8 @@ pub fn listen(state: &mut State, action: Action) {
             != Some(action))
     .then_some(Capture {
         action,
-        conflict: None,
+        refusal: None,
+        typed,
     });
 }
 
@@ -636,6 +742,19 @@ fn named_key(name: &str) -> Option<&'static NamedEntry> {
 
 fn function_key_number(lower_name: &str) -> Option<u8> {
     lower_name.strip_prefix('f')?.parse().ok()
+}
+
+/// Whether a sequence names one key, with optional modifiers.
+#[must_use]
+pub fn is_key(sequence: &str) -> bool {
+    let Some((_, key)) = split_sequence(sequence) else {
+        return false;
+    };
+    if key.chars().count() == 1 {
+        return true;
+    }
+    let lower = key.to_ascii_lowercase();
+    function_key_number(&lower).is_some() || named_key(&lower).is_some()
 }
 
 /// Matches one `QKeySequence` against a key event. The modifiers the sequence

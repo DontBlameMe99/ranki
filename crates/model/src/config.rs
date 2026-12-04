@@ -144,9 +144,27 @@ fn migrate_moved_answer_keys(root: &toml::Table, shortcuts: &mut Shortcuts) {
         let Some(key) = study.get(*id).and_then(toml::Value::as_str) else {
             continue;
         };
+        // A default never moved in practice, so storing it would mark the row
+        // as changed and offer a reset for nothing.
+        if key.trim() == moved_answer_default(id) {
+            continue;
+        }
         if shortcuts.insert(*id, key) {
             warn(&format!("study.{id} moved to [shortcuts] {id}; using it"));
         }
+    }
+}
+
+/// The default an answer key had while it lived in `[study]`. The window owns
+/// the action table, so the six that moved keep their defaults here.
+fn moved_answer_default(id: &str) -> &'static str {
+    match id {
+        "again" => "1",
+        "hard" => "2",
+        "good" => "3",
+        "easy" => "4",
+        "suspend" => "@",
+        _ => "-",
     }
 }
 
@@ -273,6 +291,12 @@ mod tests {
         let config = parse("[study]\nagain = 'q'\nleech_enabled = false");
         assert_eq!(config.shortcuts.get("again"), Some("q"));
         assert!(!config.study.leech_enabled);
+    }
+
+    #[test]
+    fn a_default_old_answer_key_is_not_stored_again() {
+        let config = parse("[study]\nagain = '1'\nbury = '-'");
+        assert!(config.shortcuts.is_empty());
     }
 
     #[test]

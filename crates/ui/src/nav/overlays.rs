@@ -2,7 +2,9 @@
 
 use crate::theme::Pad;
 use crate::theme::Space;
-use rune::{Cx, El, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune::{
+    Align, Cx, El, ScrollSpec, TextStyle, Tx, col, edit_access, el, row, text,
+};
 use rune_kit::{Dialog, ScrollBar, ScrollBarStyle};
 
 use crate::{
@@ -166,6 +168,13 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
         .build(&kit, layer);
 }
 
+/// Closes the sheet and drops a row that was still listening.
+pub fn close_help(state: &mut AppState) {
+    state.help_open = false;
+    state.nav.help_capture = None;
+    state.nav.help_draft = rune::TextEdit::new(String::new());
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the sheet's frame, list, and footer read as one dialog"
@@ -206,7 +215,7 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
             components::button(style, ButtonTone::Neutral, "Restore defaults")
                 .key("help-restore")
                 .on_press_tx(|state: &mut AppState, _tx| {
-                    state.help_open = false;
+                    close_help(state);
                     state.confirmation = Some(Confirmation::RestoreShortcuts);
                 }),
         );
@@ -214,7 +223,7 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     actions = actions.child(
         components::button(style, ButtonTone::Neutral, "Done")
             .key("help-done")
-            .on_press_tx(|state: &mut AppState, _tx| state.help_open = false),
+            .on_press_tx(|state: &mut AppState, _tx| close_help(state)),
     );
     let mut panel = col()
         .key("help-modal")
@@ -227,7 +236,7 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         .rounded(Rounding::Sheet)
         .fill(colors.mantle)
         .rim(colors.surface0)
-        .modal(true, |app: &mut AppState| app.help_open = false)
+        .modal(true, close_help)
         .on_key_preview(
             |app: &mut AppState, event: &rune::KeyEvent, tx: &mut Tx| {
                 if app.nav.help_capture.is_none() {
@@ -240,16 +249,16 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
                 consumed
             },
         )
-        .child(components::modal_header(
-            colors,
-            "Shortcuts",
-            |app: &mut AppState| app.help_open = false,
-        ))
+        .child(components::modal_header(colors, "Shortcuts", close_help))
         .child(
-            text("Click a key to change it. Backspace clears it, Esc cancels.")
-                .w_full()
-                .font(TextStyle::new(12.0, 400.0))
-                .color(colors.subtext),
+            text(if mobile {
+                "Tap a key to type a new one. Cancel keeps the old key."
+            } else {
+                "Click a key to change it. Backspace clears it, Esc cancels."
+            })
+            .w_full()
+            .font(TextStyle::new(12.0, 400.0))
+            .color(colors.subtext),
         )
         .child(rows)
         .child(components::divider(colors.surface0))
@@ -295,6 +304,10 @@ fn group_heading(colors: theme::Palette, label: &str) -> El {
 }
 
 /// One shortcut: its name, its key, and the state of a rebind.
+#[expect(
+    clippy::excessive_nesting,
+    reason = "the row's key, refusal, and listening states nest one level"
+)]
 fn shortcut_row(
     state: &AppState,
     colors: theme::Palette,
@@ -321,23 +334,30 @@ fn shortcut_row(
         )
         .child(el().grow(1.0));
     if let Some(listening) = capture {
-        match &listening.conflict {
-            Some((sequence, taken)) => {
-                row = row
-                    .child(
-                        text(format!("Used by {}", taken.label()))
-                            .font(TextStyle::new(11.0, 400.0))
-                            .color(colors.red),
-                    )
-                    .child(refused_keycap(colors, sequence))
-                    .child(cancel_capture(colors));
+        if listening.typed {
+            if let Some(refusal) = &listening.refusal {
+                row = row.child(refusal_text(colors, refusal.reason()));
             }
-            None => {
-                row = row
-                    .child(listening_keycap(colors, action))
-                    .child(cancel_capture(colors));
-            }
+            row = row
+                .child(typed_field(
+                    state,
+                    colors,
+                    action,
+                    listening.refusal.is_some(),
+                ))
+                .child(cancel_capture(colors));
+            return row;
         }
+        if let Some(refusal) = &listening.refusal {
+            row = row
+                .child(refusal_text(colors, refusal.reason()))
+                .child(refused_keycap(colors, refusal.sequence()))
+                .child(cancel_capture(colors));
+            return row;
+        }
+        row = row
+            .child(listening_keycap(colors, action))
+            .child(cancel_capture(colors));
         return row;
     }
     if changed {
@@ -391,7 +411,11 @@ fn keycap_button(colors: theme::Palette, action: Action, sequence: &str) -> El {
             .justify_center()
             .focusable(true)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                keymap::listen(state, action);
+                keymap::listen(
+                    state,
+                    action,
+                    theme::is_mobile_width(state.width),
+                );
                 tx.instant();
             })
             .child(text(keycap_text(sequence)).font(font).color(ink)),
@@ -415,7 +439,11 @@ fn listening_keycap(colors: theme::Palette, action: Action) -> El {
             .justify_center()
             .focusable(true)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
-                keymap::listen(state, action);
+                keymap::listen(
+                    state,
+                    action,
+                    theme::is_mobile_width(state.width),
+                );
                 tx.instant();
             })
             .child(
@@ -442,6 +470,58 @@ fn refused_keycap(colors: theme::Palette, sequence: &str) -> El {
                 .font(TextStyle::new(11.0, 600.0).mono())
                 .color(colors.red),
         )
+}
+
+fn refusal_text(colors: theme::Palette, reason: String) -> El {
+    text(reason)
+        .shrink()
+        .font(TextStyle::new(11.0, 400.0))
+        .color(colors.red)
+}
+
+/// The field a touch device types its sequence into. Keys land in the field,
+/// not in the sheet's key handler, so the soft keyboard can open.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the field needs its state, palette, action, and refused flag"
+)]
+fn typed_field(
+    state: &AppState,
+    colors: theme::Palette,
+    action: Action,
+    refused: bool,
+) -> El {
+    let current = keymap::key(&state.options.shortcuts, action);
+    let field = rune::text_input(
+        &state.nav.help_draft,
+        TextStyle::new(13.0, 500.0).mono(),
+    )
+    .single_line()
+    .focusable(true)
+    .autofocus()
+    .key("help-capture")
+    .label(format!("New key for {}", action.label()))
+    .placeholder(keycap_text(current), colors.overlay)
+    .align(Align::Center)
+    .grow(1.0)
+    .shrink()
+    .min_w(90.0)
+    .h(30.0)
+    .on_edit(edit_access(|state: &mut AppState| {
+        &mut state.nav.help_draft
+    }))
+    .on_input_change(|app: &mut AppState, _tx| {
+        if let Some(listening) = app.nav.help_capture.as_mut() {
+            listening.refusal = None;
+        }
+    })
+    .on_submit(move |app: &mut AppState, _tx| {
+        keymap::submit_typed(app, action);
+    });
+    if refused {
+        return field.rim(colors.red);
+    }
+    field
 }
 
 /// The way back out of a listening row, for touch and pointer.

@@ -6,8 +6,8 @@ use std::{cell::RefCell, collections::HashMap};
 
 use ranki_motion::{animations, land};
 use rune::{
-    Cx, Drag, El, Icon, Live, Phase, ScrollSpec, Spring, TextStyle, Tween, Tx,
-    col, el, row, text,
+    Cx, Drag, El, Icon, Live, Phase, ScrollSpec, Spring, TextEdit, TextStyle,
+    Tween, Tx, col, el, row, text,
 };
 use rune_kit::{ScrollBar, ScrollBarStyle};
 
@@ -159,6 +159,8 @@ pub struct State {
     pub more_open: bool,
     /// The shortcut row listening for its new key.
     pub help_capture: Option<Capture>,
+    /// The sequence a touch device types into a listening row.
+    pub help_draft: TextEdit,
     /// One countdown handle per visible toast, keyed by its sequence number.
     pub(super) progress: ProgressCache,
     icon_offset: Live<[f32; 2]>,
@@ -175,6 +177,7 @@ impl Default for State {
             divider_tip: None,
             more_open: false,
             help_capture: None,
+            help_draft: TextEdit::new(String::new()),
             progress: RefCell::new(HashMap::new()),
             icon_offset: Live::new([0.0; 2]),
             mark_offset: Live::new([0.0; 2]),

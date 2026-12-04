@@ -3,6 +3,7 @@
 use rune::{Key, KeyEvent, Tx};
 
 use super::{State, UiAction, View, dispatch, keymap, keymap::Action};
+use crate::nav::close_help;
 
 /// Keys the app handles once no focused control takes them.
 #[expect(
@@ -10,7 +11,7 @@ use super::{State, UiAction, View, dispatch, keymap, keymap::Action};
     reason = "keys without a shortcut are deliberately ignored"
 )]
 pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if keymap::capture(state, event) {
+    if state.help_open && keymap::capture(state, event) {
         return true;
     }
     if let Some(handled) = modal_key(state, event, tx) {
@@ -58,13 +59,11 @@ fn modal_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> Option<bool> {
         return Some(true);
     }
     if state.help_open {
-        let closes = match &event.key {
-            Key::Escape | Key::Enter => true,
-            Key::Text(text) => text == "?",
-            _ => false,
-        };
+        let toggle = keymap::key(&state.options.shortcuts, Action::Shortcuts);
+        let closes = matches!(event.key, Key::Escape | Key::Enter)
+            || keymap::matches(toggle, event);
         if closes {
-            state.help_open = false;
+            close_help(state);
         }
         return Some(true);
     }

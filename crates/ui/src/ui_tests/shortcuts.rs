@@ -1,6 +1,7 @@
 //! The shortcuts sheet: rebinding, refusing, clearing, and resetting.
 
 use super::{Fixture, Rt, STEP, by_key, click_key, no_save, press, seed};
+use crate::app::keymap::Refusal;
 use crate::app::{
     Confirmation, UiAction, View, dispatch,
     keymap::{self, Action},
@@ -31,6 +32,12 @@ fn row_in_view(rt: &mut Rt, key: &str) -> Result<ElementInfo, String> {
         );
         rt.frame(0.05);
         steps = steps.saturating_add(1);
+    }
+}
+
+fn press_text(rt: &mut Rt, value: &str) {
+    for ch in value.chars() {
+        press(rt, Key::Text(ch.to_string()), Mods::default());
     }
 }
 
@@ -102,8 +109,11 @@ fn a_taken_key_is_refused_and_names_its_holder() -> Result<(), String> {
             .as_ref()
             .ok_or("the row keeps listening")?;
     assert_eq!(
-        listening.conflict.as_ref().map(|(_, taken)| *taken),
-        Some(Action::Again)
+        listening.refusal,
+        Some(Refusal::Held {
+            sequence: String::from("1"),
+            holder: Action::Again,
+        })
     );
     assert!(
         f.rt.elements()
@@ -212,5 +222,77 @@ fn every_row_lists_the_key_its_action_uses() -> Result<(), String> {
             .any(|element| element.text.as_deref() == Some(expected.as_str())),
         "Again shows {expected}"
     );
+    Ok(())
+}
+
+#[test]
+fn closing_the_sheet_drops_a_listening_row() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    open_help(&mut f);
+    click_row(&mut f.rt, "help-key-again")?;
+    click_row(&mut f.rt, "help-done")?;
+    assert!(!f.rt.state.help_open);
+    assert!(
+        f.rt.state.nav.help_capture.is_none(),
+        "closing the sheet drops the listening row"
+    );
+    press_text(&mut f.rt, "q");
+    assert_eq!(
+        f.rt.state.options.shortcuts.get("again"),
+        None,
+        "a key typed after closing changes nothing"
+    );
+    Ok(())
+}
+
+#[test]
+fn save_note_refuses_a_bare_key() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    open_help(&mut f);
+    click_row(&mut f.rt, "help-key-save_note")?;
+    press_text(&mut f.rt, "q");
+    assert_eq!(
+        f.rt.state.options.shortcuts.get("save_note"),
+        None,
+        "a bare key stays in the field"
+    );
+    assert_eq!(
+        f.rt.state
+            .nav
+            .help_capture
+            .as_ref()
+            .and_then(|listening| listening.refusal.clone()),
+        Some(Refusal::NeedsModifier(String::from("q")))
+    );
+    assert!(
+        f.rt.elements()
+            .iter()
+            .any(|element| element.text.as_deref() == Some("Needs Ctrl or Alt"))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_phone_types_the_sequence_into_the_row() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    let state = f.rt.state;
+    f.rt = super::runtime_at(state, (390.0, 844.0));
+    f.rt.frame(STEP);
+    open_help(&mut f);
+    click_row(&mut f.rt, "help-key-again")?;
+    assert!(
+        f.rt.elements()
+            .iter()
+            .any(|element| element.key.as_deref() == Some("help-capture")),
+        "a touch row shows a field instead of a key chip"
+    );
+    press_text(&mut f.rt, "ctrl+k");
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(
+        f.rt.state.options.shortcuts.get("again"),
+        Some("ctrl+k"),
+        "the typed sequence binds"
+    );
+    assert!(f.rt.state.nav.help_capture.is_none());
     Ok(())
 }
