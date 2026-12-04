@@ -5,6 +5,7 @@ use ranki_model::Store;
 pub use ranki_model::UiState;
 #[cfg(feature = "desktop")]
 pub use ranki_model::config::apply_shortcuts_settings;
+#[cfg(feature = "desktop")]
 pub use ranki_model::config::apply_ui_settings;
 use ranki_model::config::parse;
 pub use ranki_model::{Config, DataPaths, DefaultsConfig, Settings};
