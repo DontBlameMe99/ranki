@@ -9,7 +9,7 @@ use rune_kit::Dialog;
 use crate::{
     app::{
         Confirmation, State as AppState, UiAction, dispatch, keymap,
-        keymap::{Action, Group},
+        keymap::{Action, Group, Refusal},
     },
     browse,
     components::{self, Tone},
@@ -327,10 +327,6 @@ fn group_heading(colors: theme::Palette, label: &str) -> El {
 }
 
 /// One shortcut: its name, its key, and the state of a rebind.
-#[expect(
-    clippy::excessive_nesting,
-    reason = "the row's key, refusal, and listening states nest one level"
-)]
 fn shortcut_row(
     state: &AppState,
     colors: theme::Palette,
@@ -343,25 +339,22 @@ fn shortcut_row(
         .help_capture
         .as_ref()
         .filter(|live| live.action == action);
-    let mut row = row()
-        .key(format!("help-row-{}", action.id()))
+    let mut line = row()
         .w_full()
         .h(34.0)
         .items_center()
         .gap_by(Space::GROUP)
-        .pad_x(Space::GROUP)
         .child(
             text(action.label())
                 .font(TextStyle::new(13.0, 400.0))
-                .color(colors.text),
+                .color(colors.text)
+                .truncate()
+                .help_when_truncated(action.label()),
         )
         .child(el().grow(1.0));
     if let Some(listening) = capture {
         if listening.typed {
-            if let Some(refusal) = &listening.refusal {
-                row = row.child(refusal_text(colors, refusal.reason()));
-            }
-            row = row
+            line = line
                 .child(typed_field(
                     state,
                     colors,
@@ -370,20 +363,33 @@ fn shortcut_row(
                 ))
                 .child(cancel_capture(colors));
         } else if let Some(refusal) = &listening.refusal {
-            row = row
-                .child(refusal_text(colors, refusal.reason()))
+            line = line
                 .child(refused_keycap(colors, refusal.sequence()))
                 .child(cancel_capture(colors));
         } else {
-            row = row
+            line = line
                 .child(listening_keycap(colors, action))
                 .child(cancel_capture(colors));
         }
     } else {
         if changed {
-            row = row.child(reset_button(state, colors, action));
+            line = line.child(reset_button(state, colors, action));
         }
-        row = row.child(keycap_button(colors, action, sequence));
+        line = line.child(keycap_button(colors, action, sequence));
+    }
+
+    // Why a key did not bind takes a line of its own, so a long action name
+    // and a long holder name never squeeze the row's text out of the sheet.
+    let mut row = col()
+        .key(format!("help-row-{}", action.id()))
+        .w_full()
+        .pad_x(Space::GROUP)
+        .child(line);
+    if let Some(reason) = capture
+        .and_then(|listening| listening.refusal.as_ref())
+        .map(Refusal::reason)
+    {
+        row = row.child(refusal_text(colors, reason)).pad_b(Space::GROUP);
     }
 
     // The preset holds its away offset until the next commit returns it, so
@@ -519,10 +525,11 @@ fn refused_keycap(colors: theme::Palette, sequence: &str) -> El {
 }
 
 fn refusal_text(colors: theme::Palette, reason: String) -> El {
-    text(reason)
-        .shrink()
+    text(reason.as_str())
+        .truncate()
         .font(TextStyle::new(11.0, 400.0))
         .color(colors.red)
+        .help_when_truncated(reason)
 }
 
 /// The field a touch device types its sequence into. Keys land in the field,

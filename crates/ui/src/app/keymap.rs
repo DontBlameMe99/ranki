@@ -433,7 +433,7 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// What the row says beside the refused key.
+    /// What the row says under its refused key.
     #[must_use]
     pub fn reason(&self) -> String {
         match self {
