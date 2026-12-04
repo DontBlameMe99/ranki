@@ -91,25 +91,25 @@
     },
     "gui/frame/idle": {
       "budget_ms": 100.0,
-      "median_ms": 0.271914,
+      "median_ms": 0.14528,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "d3a7185f389dc08f7f097fc4f93929a742231794",
+      "updated_at": "2026-12-04T01:13:43.953247+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.553074
+      "worst_median_ms": 0.146651
     },
     "gui/frame/reveal": {
       "budget_ms": 100.0,
-      "median_ms": 1.933726,
+      "median_ms": 1.453806,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "d3a7185f389dc08f7f097fc4f93929a742231794",
+      "updated_at": "2026-12-04T01:13:43.953247+00:00",
       "warmup": 2,
-      "worst_median_ms": 3.749866
+      "worst_median_ms": 1.462038
     },
     "mcp/roundtrip/list-decks": {
       "budget_ms": 100.0,
@@ -201,14 +201,14 @@
     },
     "storage/search/common": {
       "budget_ms": 50.0,
-      "median_ms": 0.396443,
+      "median_ms": 0.319503,
       "method": 1,
       "repeat": 2,
       "samples": 10,
-      "sha": "d2598def7323226ce6a4755ab60fa3006e33478f",
-      "updated_at": "2026-12-03T23:25:06.429055+00:00",
+      "sha": "d3a7185f389dc08f7f097fc4f93929a742231794",
+      "updated_at": "2026-12-04T01:13:43.953247+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.666616
+      "worst_median_ms": 0.323328
     },
     "storage/search/missing": {
       "budget_ms": 20.0,
@@ -233,7 +233,7 @@
       "worst_median_ms": 0.04154
     }
   },
-  "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
+  "sha": "d3a7185f389dc08f7f097fc4f93929a742231794",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
