@@ -28,8 +28,6 @@ use super::state::State;
 use crate::theme::Pad;
 use crate::theme::Space;
 
-/// Width of the search field in the wide header.
-const SEARCH_WIDTH: f32 = 280.0;
 /// Height of one row, so the virtual list places and measures it exactly.
 const ROW_HEIGHT: f32 = 64.0;
 
@@ -158,7 +156,8 @@ impl State {
         let compact = theme::compact_content(state.width);
         let add = add_button(style);
         let unused = delete_unused_button(style);
-        let search = self.search_field(style);
+        let search =
+            self.search_field(style, theme::is_mobile_width(state.width));
         if compact {
             col()
                 .w_full()
@@ -169,30 +168,24 @@ impl State {
                     None,
                     vec![unused, add],
                 ))
-                .child(search.w_full())
+                .child(search)
         } else {
             // The search sits between the title and the actions, so the
             // filled action keeps the row's trailing edge.
             let actions = row()
                 .items_center()
                 .gap_by(Space::RELATED)
-                .child(search.w(SEARCH_WIDTH))
+                .child(search)
                 .child(unused)
                 .child(add);
             components::page_header(style, "Tags", None, vec![actions])
         }
     }
 
-    fn search_field(&self, style: Style) -> El {
-        components::SearchBar::new(
-            style,
-            "tags-search",
-            "Search tags",
-            "Search tags",
-            &self.search,
-        )
-        .on_edit(|state: &mut AppState| &mut state.tags.search)
-        .build()
+    fn search_field(&self, style: Style, mobile: bool) -> El {
+        components::SearchBar::new(style, "tags-search", &self.search, mobile)
+            .on_edit(|state: &mut AppState| &mut state.tags.search)
+            .build()
     }
 
     fn body(&self, style: Style) -> El {
