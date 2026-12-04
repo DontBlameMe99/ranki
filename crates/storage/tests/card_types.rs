@@ -750,11 +750,20 @@ fn a_created_note_type_takes_a_fresh_id_and_a_free_name() {
     );
 
     let stored = store.models().expect("models").len();
-    assert!(
-        store.create_model(&custom_model("VOCAB")).is_err(),
-        "a name the collection holds is refused"
+    let refused = store
+        .create_model(&custom_model("VOCAB"))
+        .expect_err("a name the collection holds is refused")
+        .to_string();
+    assert_eq!(
+        refused, "invalid data: A note type named Vocab already exists",
+        "the refusal names the note type that holds the name"
     );
     assert_eq!(store.models().expect("models").len(), stored);
+    store.create_model(&custom_model("Café")).expect("create");
+    assert!(
+        store.create_model(&custom_model("CAFÉ")).is_err(),
+        "the fold is not ASCII only"
+    );
 }
 
 #[test]

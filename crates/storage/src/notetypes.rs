@@ -19,6 +19,7 @@ use rusqlite::OptionalExtension;
 use rusqlite::Transaction;
 use rusqlite::params;
 use rusqlite::types::Value;
+use unicase::UniCase;
 
 use crate::Collection;
 use crate::anki;
@@ -53,10 +54,10 @@ impl Collection {
         let mut stored = model.clone();
         stored.id = fresh_model_id(&self.conn, &existing)?;
         normalize_model(&mut stored)?;
-        if let Some(kept) = existing
-            .iter()
-            .find(|entry| entry.name.eq_ignore_ascii_case(&stored.name))
-        {
+        if let Some(kept) = existing.iter().find(|entry| {
+            UniCase::new(entry.name.as_str())
+                == UniCase::new(stored.name.as_str())
+        }) {
             return Err(invalid(format!(
                 "A note type named {} already exists",
                 kept.name
