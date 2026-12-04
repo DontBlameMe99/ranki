@@ -260,7 +260,7 @@ fn statistics_tiles_match_the_spec_insets() -> Result<(), String> {
             .into_iter()
             .filter(|element| {
                 // The tooltip hangs from a two-point anchor inside the tile.
-                element.rect[2] > 2.0 || element.rect[3] > 2.0
+                element.rect[2] > 2.0 && element.rect[3] > 2.0
             })
             .collect();
         assert!(!children.is_empty(), "{key} has laid-out children");

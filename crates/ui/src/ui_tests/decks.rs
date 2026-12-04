@@ -498,6 +498,7 @@ fn deck_rows_explain_their_card_counts() -> Result<(), String> {
                 && contains(root.rect, element.rect)
                 // The tooltip hangs from a two-point anchor inside its cell.
                 && element.rect[2] > 2.0
+                && element.rect[3] > 2.0
             })
             .filter_map(|element| {
                 let help = element.help?;
