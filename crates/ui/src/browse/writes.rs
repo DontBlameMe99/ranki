@@ -133,6 +133,20 @@ impl Queue {
         Some(outcome)
     }
 
+    /// How many finished writes wait for the window to read their report.
+    #[cfg(test)]
+    pub fn queued(&self) -> usize {
+        let Mode::Threaded(threaded) = &self.mode else {
+            return 0;
+        };
+        threaded
+            .shared
+            .done
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
     /// How many writes are still owed, counting one the window has not read
     /// the report of yet.
     #[must_use]
@@ -286,10 +300,11 @@ mod tests {
         let deadline = Instant::now()
             .checked_add(Duration::from_secs(20))
             .expect("deadline");
-        while !finished.load(Ordering::SeqCst) {
-            assert!(Instant::now() < deadline, "the job never ran");
-            thread::sleep(Duration::from_millis(5));
+        while queue.queued() == 0 {
+            assert!(Instant::now() < deadline, "the report never arrived");
+            thread::sleep(Duration::from_millis(2));
         }
+        assert!(finished.load(Ordering::SeqCst), "the job ran");
         assert_eq!(
             queue.pending(),
             1,
