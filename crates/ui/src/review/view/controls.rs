@@ -128,15 +128,15 @@ pub(super) fn rating_row(
                 .child(grade_children(
                     rating_name(rating),
                     label,
-                    hints.then(|| {
-                        components::keycap_tinted(
-                            hue,
+                    hints
+                        .then(|| {
                             display_key(keymap::key(
                                 &state.options.shortcuts,
                                 Action::for_rating(rating),
-                            )),
-                        )
-                    }),
+                            ))
+                        })
+                        .filter(|cap| !cap.is_empty())
+                        .map(|cap| components::keycap_tinted(hue, cap)),
                 ))
                 .on_press_tx(move |app: &mut AppState, tx: &mut Tx| {
                     dispatch(app, UiAction::Grade(rating), tx);

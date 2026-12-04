@@ -864,7 +864,7 @@ fn compact_rating_cells_center_names_without_keycaps() -> Result<(), String> {
 
 #[test]
 fn desktop_rating_cells_keep_their_keycaps() -> Result<(), String> {
-    let f = answer_fixture_at(1, (1280.0, 800.0))?;
+    let mut f = answer_fixture_at(1, (1280.0, 800.0))?;
     for rating in [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy] {
         let cell =
             stats_element(&f.rt, &format!("review-rating-{}", rating.code()));
@@ -879,6 +879,19 @@ fn desktop_rating_cells_keep_their_keycaps() -> Result<(), String> {
             "desktop {rating:?} keeps its {key} keycap"
         );
     }
+
+    f.rt.update(|state, _| {
+        state.options.shortcuts.insert("good", "");
+    });
+    f.rt.frame(STEP);
+    let cell =
+        stats_element(&f.rt, &format!("review-rating-{}", Rating::Good.code()));
+    assert!(
+        !stats_descendants(&f.rt, &cell)
+            .iter()
+            .any(|element| element.text.as_deref() == Some("")),
+        "a cleared rating draws no empty keycap"
+    );
     Ok(())
 }
 

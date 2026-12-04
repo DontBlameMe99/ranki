@@ -505,12 +505,12 @@ fn add_entry(state: &AppState, nav: &State, spring: Spring) -> El {
         ))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the row needs its state, item, nav bindings, and motion"
-)]
 /// The badge a row shows for its shortcut, filled in when it opens the shown
 /// screen, and empty when the shortcut is turned off.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a badge needs the state, palette, active flag, and action"
+)]
 fn rail_keycap(
     state: &AppState,
     colors: theme::Palette,

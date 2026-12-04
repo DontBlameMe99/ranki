@@ -377,6 +377,8 @@ pub enum Refusal {
     TooLong(String),
     /// The typed text is not one key with optional modifiers.
     NotAKey(String),
+    /// A shifted symbol names the character it types, not the key it is on.
+    ShiftedSymbol(String),
     /// The app takes this key before any shortcut can see it.
     Reserved {
         sequence: String,
@@ -393,6 +395,7 @@ impl Refusal {
             Self::NeedsModifier(_) => String::from("Needs Ctrl or Alt"),
             Self::TooLong(_) => String::from("Too long"),
             Self::NotAKey(_) => String::from("Use one key"),
+            Self::ShiftedSymbol(_) => String::from("Type the symbol itself"),
             Self::Reserved { reason, .. } => String::from(*reason),
         }
     }
@@ -405,6 +408,7 @@ impl Refusal {
             | Self::NeedsModifier(sequence)
             | Self::TooLong(sequence)
             | Self::NotAKey(sequence)
+            | Self::ShiftedSymbol(sequence)
             | Self::Reserved { sequence, .. } => sequence,
         }
     }
@@ -456,6 +460,16 @@ pub fn bind(state: &mut State, action: Action, text: &str) -> Option<Refusal> {
     };
     if !is_key(typed) {
         return Some(Refusal::NotAKey(typed.to_owned()));
+    }
+    // A shifted digit already names the symbol it types: "@", not "shift+2".
+    if mods.shift && key.chars().count() == 1 {
+        let shifted = key
+            .chars()
+            .next()
+            .is_some_and(|ch| !ch.is_ascii_alphabetic());
+        if shifted {
+            return Some(Refusal::ShiftedSymbol(typed.to_owned()));
+        }
     }
     let sequence = canonical(typed)?;
     if key.eq_ignore_ascii_case("tab") {
@@ -775,12 +789,12 @@ const NAMED_KEYS: &[NamedEntry] = &[
         label: "End",
     },
     NamedEntry {
-        aliases: &["pageup"],
+        aliases: &["pageup", "page up"],
         key: NamedKey::PageUp,
         label: "Page Up",
     },
     NamedEntry {
-        aliases: &["pagedown"],
+        aliases: &["pagedown", "page down"],
         key: NamedKey::PageDown,
         label: "Page Down",
     },
@@ -1039,6 +1053,8 @@ mod tests {
             assert_eq!(super::canonical(left), super::canonical(right));
         }
         assert_eq!(super::canonical("esc"), Some(String::from("escape")));
+        assert_eq!(super::canonical("page up"), super::canonical("pageup"));
+        assert_eq!(super::canonical("Page Down"), super::canonical("pagedown"));
     }
 
     #[test]

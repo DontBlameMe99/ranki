@@ -297,3 +297,46 @@ fn a_phone_types_the_sequence_into_the_row() -> Result<(), String> {
     assert!(f.rt.state.help_open, "submitting keeps the sheet up");
     Ok(())
 }
+
+#[test]
+fn a_phone_refuses_a_shifted_digit() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    let state = f.rt.state;
+    f.rt = super::runtime_at(state, (390.0, 844.0));
+    f.rt.frame(STEP);
+    open_help(&mut f);
+    click_row(&mut f.rt, "help-key-again")?;
+    press_text(&mut f.rt, "shift+2");
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(f.rt.state.options.shortcuts.get("again"), None);
+    assert_eq!(
+        f.rt.state
+            .nav
+            .help_capture
+            .as_ref()
+            .and_then(|listening| listening.refusal.clone()),
+        Some(Refusal::ShiftedSymbol(String::from("shift+2")))
+    );
+    assert!(f.rt.elements().iter().any(
+        |element| element.text.as_deref() == Some("Type the symbol itself")
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_phone_accepts_the_displayed_page_key() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    let state = f.rt.state;
+    f.rt = super::runtime_at(state, (390.0, 844.0));
+    f.rt.frame(STEP);
+    open_help(&mut f);
+    click_row(&mut f.rt, "help-key-again")?;
+    press_text(&mut f.rt, "Page Up");
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(
+        f.rt.state.options.shortcuts.get("again"),
+        Some("pageup"),
+        "the displayed label parses"
+    );
+    Ok(())
+}
