@@ -135,7 +135,7 @@ pub(super) fn section(root: &toml::Table) -> SyncConfig {
     let declared_auto = table.get("auto_sync").and_then(toml::Value::as_bool);
     let explicit_enabled = table.contains_key("enabled");
     let mut sync: SyncConfig =
-        section_value(&toml::Value::Table(table), "sync", SYNC_KEYS);
+        section_value(&toml::Value::Table(table), "sync", SYNC_KEYS, &[]);
     let credential_configured =
         sync.key_file.is_some() || sync.username.is_some();
     if !explicit_enabled

@@ -36,6 +36,7 @@ pub const SCENES: &[Scene] = &[
     ("statistics-all", scene_statistics_all),
     ("settings", scene_settings),
     ("help", scene_help),
+    ("help-editing", scene_help_editing),
     ("deck-options", scene_deck_options),
     ("filtered-deck", scene_filtered_deck),
     ("study-ahead", scene_study_ahead),
@@ -241,6 +242,16 @@ fn scene_settings(state: &mut State) {
 
 const fn scene_help(state: &mut State) {
     state.help_open = true;
+}
+
+fn scene_help_editing(state: &mut State) {
+    state.help_open = true;
+    state.options.shortcuts.insert("again", "q");
+    state.options.shortcuts.insert("suspend", "");
+    state.nav.help_capture = Some(super::keymap::Capture {
+        action: super::keymap::Action::Hard,
+        conflict: Some((String::from("q"), super::keymap::Action::Again)),
+    });
 }
 
 fn scene_deck_options(state: &mut State) {

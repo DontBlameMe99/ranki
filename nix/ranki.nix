@@ -37,12 +37,31 @@ self: {
     ];
     study = [
       "leech_enabled"
+    ];
+    shortcuts = [
+      "show_answer"
       "again"
       "hard"
       "good"
       "easy"
       "suspend"
       "bury"
+      "flip_card"
+      "study_again"
+      "next_deck"
+      "edit_card"
+      "end_session"
+      "browse"
+      "add_card"
+      "decks"
+      "note_types"
+      "tags"
+      "statistics"
+      "settings"
+      "reload"
+      "undo"
+      "shortcuts"
+      "save_note"
     ];
     backup = [
       "enabled"
@@ -187,7 +206,7 @@ in {
       description = ''
         Freeform TOML attribute set written to ~/.config/ranki/config.toml.
         Sections and keys are the ones Ranki reads from that file, in snake_case:
-        ui, scheduler, sync, study, backup, and defaults. An unknown key fails
+        ui, scheduler, sync, study, shortcuts, backup, and defaults. An unknown key fails
         the build.
         `ui.math_syntax` is "latex" or "typst" and sets how math is written in
         note fields.

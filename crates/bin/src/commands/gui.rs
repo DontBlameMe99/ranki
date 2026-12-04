@@ -54,15 +54,21 @@ pub fn open_gui(
         let backup_changed =
             config::apply_backup_settings(&mut updated, current);
         let ui_changed = config::apply_ui_settings(&mut updated, current);
-        let config_result =
-            if sync_changed || study_changed || backup_changed || ui_changed {
-                updated.sync.enabled = current.sync.enabled;
-                updated.sync.auto_sync = current.sync.auto;
-                updated.sync.username.clone_from(&current.sync.username);
-                config::save(&updated).map(|()| *config_guard = updated)
-            } else {
-                Ok(())
-            };
+        let shortcuts_changed =
+            config::apply_shortcuts_settings(&mut updated, current);
+        let config_result = if sync_changed
+            || study_changed
+            || backup_changed
+            || ui_changed
+            || shortcuts_changed
+        {
+            updated.sync.enabled = current.sync.enabled;
+            updated.sync.auto_sync = current.sync.auto;
+            updated.sync.username.clone_from(&current.sync.username);
+            config::save(&updated).map(|()| *config_guard = updated)
+        } else {
+            Ok(())
+        };
         state_result
             .and(config_result)
             .map_err(|error| error.to_string())

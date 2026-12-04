@@ -11,6 +11,7 @@ mod note_types;
 mod popups;
 mod review;
 mod settings;
+mod shortcuts;
 mod sound;
 mod statistics;
 mod tags;

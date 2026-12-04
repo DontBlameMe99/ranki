@@ -12,7 +12,7 @@ use rune::{
 use rune_kit::{ScrollBar, ScrollBarStyle};
 
 use crate::{
-    app::{State as AppState, UiAction, View, dispatch},
+    app::{State as AppState, UiAction, View, dispatch, keymap::Capture},
     brand::RAI,
     components::{self, pressable},
     icons,
@@ -157,6 +157,8 @@ pub struct State {
     pub divider_tip: Option<[f32; 2]>,
     /// Whether the phone's More sheet is up.
     pub more_open: bool,
+    /// The shortcut row listening for its new key.
+    pub help_capture: Option<Capture>,
     /// One countdown handle per visible toast, keyed by its sequence number.
     pub(super) progress: ProgressCache,
     icon_offset: Live<[f32; 2]>,
@@ -172,6 +174,7 @@ impl Default for State {
             expanded_width: None,
             divider_tip: None,
             more_open: false,
+            help_capture: None,
             progress: RefCell::new(HashMap::new()),
             icon_offset: Live::new([0.0; 2]),
             mark_offset: Live::new([0.0; 2]),

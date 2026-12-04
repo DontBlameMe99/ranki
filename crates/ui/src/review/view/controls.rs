@@ -5,7 +5,7 @@ use ranki_motion::{animations, land};
 use rune::{Color, Cursor, El, Icon, Tx, col, row, text};
 
 use crate::{
-    app::{State as AppState, UiAction, dispatch, display_answer_key},
+    app::{Action, State as AppState, UiAction, dispatch, display_key, keymap},
     components, icons, pointer,
     review::progress::rating_name,
     theme::{self, Bordered, Rounding, Style},
@@ -126,9 +126,10 @@ pub(super) fn rating_row(
                     hints.then(|| {
                         components::keycap_tinted(
                             hue,
-                            display_answer_key(
-                                state.options.study.answer_key(rating),
-                            ),
+                            display_key(keymap::key(
+                                &state.options.shortcuts,
+                                Action::for_rating(rating),
+                            )),
                         )
                     }),
                 ))

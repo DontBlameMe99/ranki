@@ -214,6 +214,7 @@ fn save_settings(
     config.sync.username.clone_from(&current.sync.username);
     // Android writes the whole file on every save, so the change flag is moot.
     let _ = ranki_model::config::apply_ui_settings(&mut config, current);
+    let _ = ranki_model::config::apply_shortcuts_settings(&mut config, current);
     write_toml(&config_path, &config)?;
     match cache_dir {
         Some(dir) => write_json(&dir.join("ui-state.json"), &current.ui_state),

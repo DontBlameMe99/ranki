@@ -2,17 +2,17 @@
 
 use crate::theme::Pad;
 use crate::theme::Space;
-use ranki_model::Rating;
 use rune::{Cx, El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Dialog, ScrollBar, ScrollBarStyle};
 
 use crate::{
     app::{
-        Confirmation, State as AppState, UiAction, dispatch, display_answer_key,
+        Confirmation, State as AppState, UiAction, dispatch, keymap,
+        keymap::{Action, Group},
     },
     browse,
     components::{self, ButtonTone},
-    decks, note_types, tags,
+    decks, icons, note_types, tags,
     theme::{self, Bordered, Rounding},
 };
 
@@ -121,6 +121,14 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
             String::from("Reload"),
             ButtonTone::Primary,
         ),
+        Confirmation::RestoreShortcuts => (
+            String::from("Restore default shortcuts?"),
+            String::from(
+                "Every shortcut goes back to its default key. Your other settings stay as they are.",
+            ),
+            String::from("Restore defaults"),
+            ButtonTone::Primary,
+        ),
     };
 
     let colors = state.colors();
@@ -158,12 +166,17 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
         .build(&kit, layer);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the sheet's frame, list, and footer read as one dialog"
+)]
 fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     if !state.help_open {
         return;
     }
     let colors = state.colors();
     let kit = state.kit();
+    let style = theme::Style::new(colors, state.theme());
     let mobile = theme::is_mobile_width(state.width);
     let reserved = if mobile {
         theme::MOBILE_NAV_HEIGHT
@@ -171,33 +184,76 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         0.0
     };
     let viewport = cx.layout("root").map_or(state.height, |rect| rect[3]);
-    let height = (viewport - 32.0 - reserved).clamp(0.0, 520.0);
+    let height = (viewport - 32.0 - reserved).clamp(0.0, 640.0);
     let rows = col()
         .key("help-rows")
         .grow(1.0)
         .min_h(0.0)
-        .gap_by(Space::GROUP)
+        .gap_by(Space::RELATED)
         .scroll(ScrollSpec::default())
-        .children(help_rows_el(help_rows(state), colors))
+        .children(shortcut_sections(state, colors))
         .scroll_bar_styled(ScrollBarStyle::from_kit(&kit));
+    let changed = Action::ALL
+        .into_iter()
+        .any(|action| state.options.shortcuts.get(action.id()).is_some());
+    let mut actions = row()
+        .w_full()
+        .items_center()
+        .justify_end()
+        .gap_by(Space::GROUP);
+    if changed {
+        actions = actions.child(
+            components::button(style, ButtonTone::Neutral, "Restore defaults")
+                .key("help-restore")
+                .on_press_tx(|state: &mut AppState, _tx| {
+                    state.help_open = false;
+                    state.confirmation = Some(Confirmation::RestoreShortcuts);
+                }),
+        );
+    }
+    actions = actions.child(
+        components::button(style, ButtonTone::Neutral, "Done")
+            .key("help-done")
+            .on_press_tx(|state: &mut AppState, _tx| state.help_open = false),
+    );
     let mut panel = col()
         .key("help-modal")
         .role("dialog")
-        .label("Keyboard")
+        .label("Shortcuts")
         .w((state.width - 32.0).clamp(0.0, 560.0))
         .h(height)
         .gap_by(Space::GROUP)
         .pad(Space::SECTION)
-        .rounded(Rounding::Panel)
+        .rounded(Rounding::Sheet)
         .fill(colors.mantle)
         .rim(colors.surface0)
         .modal(true, |app: &mut AppState| app.help_open = false)
+        .on_key_preview(
+            |app: &mut AppState, event: &rune::KeyEvent, tx: &mut Tx| {
+                if app.nav.help_capture.is_none() {
+                    return false;
+                }
+                let consumed = keymap::capture(app, event);
+                if consumed {
+                    tx.instant();
+                }
+                consumed
+            },
+        )
         .child(components::modal_header(
             colors,
-            "Keyboard",
+            "Shortcuts",
             |app: &mut AppState| app.help_open = false,
         ))
-        .child(rows);
+        .child(
+            text("Click a key to change it. Backspace clears it, Esc cancels.")
+                .w_full()
+                .font(TextStyle::new(12.0, 400.0))
+                .color(colors.subtext),
+        )
+        .child(rows)
+        .child(components::divider(colors.surface0))
+        .child(actions);
     if mobile {
         panel = panel.margin_b(Space::nearest(theme::MOBILE_NAV_HEIGHT));
     }
@@ -206,99 +262,311 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     layer.push(components::modal_layer("help-layer", scrim, panel));
 }
 
-/// Rows with a computed key leave theirs empty: `help_rows` fills the grade
-/// row and the suspend and bury rows from `[study]`.
-const HELP_ROWS: [(&str, &str); 20] = [
-    ("Space", "Reveal / Good"),
-    ("", "Grade card"),
-    ("", "Suspend card"),
-    ("", "Bury card"),
-    ("Ctrl Z", "Undo last action"),
-    ("R", "Flip card"),
-    ("S", "Study again"),
-    ("Esc", "End session"),
-    ("B", "Browse"),
-    (",", "Settings"),
-    ("N", "Next deck"),
-    ("F5", "Reload collection"),
-    ("A / D", "Add card / Decks"),
-    ("E", "Edit card"),
-    ("T", "Statistics"),
-    ("G", "Tags"),
-    ("Ctrl/Cmd Enter", "Save note"),
-    ("Tab", "Next control"),
-    ("Shift Tab", "Previous control"),
-    ("?", "This sheet"),
-];
-
-/// The help sheet rows, showing the configured shortcuts and hiding the ones a
-/// reviewer turned off.
-fn help_rows(state: &AppState) -> Vec<(String, &'static str)> {
-    let study = &state.options.study;
-    let grade = [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy]
-        .into_iter()
-        .map(|rating| display_answer_key(study.answer_key(rating)))
-        .filter(|key| !key.is_empty())
-        .collect::<Vec<_>>()
-        .join(" / ");
-    HELP_ROWS
-        .iter()
-        .filter_map(|&(key, label)| {
-            let shown = match label {
-                "Grade card" => grade.clone(),
-                "Suspend card" => display_answer_key(&study.suspend),
-                "Bury card" => display_answer_key(&study.bury),
-                _ => key.to_owned(),
-            };
-            (!shown.is_empty()).then_some((shown, label))
-        })
-        .collect()
+/// The groups of rebindable shortcuts, then the keys the system owns.
+fn shortcut_sections(state: &AppState, colors: theme::Palette) -> Vec<El> {
+    let mut sections = Vec::new();
+    for group in Group::ALL {
+        let mut list = col().w_full().gap_by(Space::INLINE);
+        for action in Action::ALL
+            .into_iter()
+            .filter(|action| action.group() == group)
+        {
+            list = list.child(shortcut_row(state, colors, action));
+        }
+        sections.push(
+            col()
+                .key(format!("help-group-{}", group.id()))
+                .w_full()
+                .gap_by(Space::INLINE)
+                .child(group_heading(colors, group.label()))
+                .child(list),
+        );
+    }
+    sections.push(system_section(colors));
+    sections
 }
 
-/// Lays the rows out with a key column wide enough for the longest key.
-fn help_rows_el(
-    rows: Vec<(String, &'static str)>,
-    colors: theme::Palette,
-) -> Vec<El> {
-    let longest = rows
-        .iter()
-        .map(|(key, _)| key.chars().count())
-        .max()
-        .unwrap_or(0);
-    let key_width =
-        (f32::from(u16::try_from(longest).unwrap_or(u16::MAX)) * 7.0 + 20.0)
-            .clamp(120.0, 260.0);
-    rows.into_iter()
-        .map(|(key, label)| help_row(key, label, colors, key_width))
-        .collect()
+fn group_heading(colors: theme::Palette, label: &str) -> El {
+    text(label.to_uppercase())
+        .w_full()
+        .pad_x(Space::GROUP)
+        .font(TextStyle::new(11.0, 600.0))
+        .color(colors.overlay)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a row is its key, its description, the palette and the column width"
-)]
-fn help_row(
-    key: String,
-    label: &'static str,
+/// One shortcut: its name, its key, and the state of a rebind.
+fn shortcut_row(
+    state: &AppState,
     colors: theme::Palette,
-    key_width: f32,
+    action: Action,
 ) -> El {
+    let sequence = keymap::key(&state.options.shortcuts, action);
+    let changed = state.options.shortcuts.get(action.id()).is_some();
+    let capture = state
+        .nav
+        .help_capture
+        .as_ref()
+        .filter(|live| live.action == action);
+    let mut row = row()
+        .key(format!("help-row-{}", action.id()))
+        .w_full()
+        .h(34.0)
+        .items_center()
+        .gap_by(Space::GROUP)
+        .pad_x(Space::GROUP)
+        .child(
+            text(action.label())
+                .font(TextStyle::new(13.0, 400.0))
+                .color(colors.text),
+        )
+        .child(el().grow(1.0));
+    if let Some(listening) = capture {
+        match &listening.conflict {
+            Some((sequence, taken)) => {
+                row = row
+                    .child(
+                        text(format!("Used by {}", taken.label()))
+                            .font(TextStyle::new(11.0, 400.0))
+                            .color(colors.red),
+                    )
+                    .child(refused_keycap(colors, sequence))
+                    .child(cancel_capture(colors));
+            }
+            None => {
+                row = row
+                    .child(listening_keycap(colors, action))
+                    .child(cancel_capture(colors));
+            }
+        }
+        return row;
+    }
+    if changed {
+        row = row.child(reset_button(colors, action));
+    }
+    row.child(keycap_button(colors, action, sequence))
+}
+
+/// The key that rebinds an action when pressed.
+fn keycap_button(colors: theme::Palette, action: Action, sequence: &str) -> El {
+    let empty = sequence.is_empty();
+    let ink = if empty {
+        colors.overlay
+    } else {
+        theme::keycap_ink(colors)
+    };
+    let shades = components::Shades {
+        border: colors.surface1,
+        fill: if empty {
+            theme::alpha(colors.surface1, 0.0)
+        } else {
+            colors.surface1
+        },
+        ink,
+        hover: theme::blend(colors.surface1, colors.overlay, 0.18),
+        press: theme::blend(colors.surface1, colors.crust, 0.12),
+        focus: colors.mauve,
+    };
+    let font = if empty {
+        TextStyle::new(11.0, 400.0)
+    } else {
+        TextStyle::new(11.0, 600.0).mono()
+    };
+    let label = format!(
+        "{}: {}. Press to change.",
+        action.label(),
+        keycap_text(sequence)
+    );
+    components::pressable(
+        shades,
+        row()
+            .key(format!("help-key-{}", action.id()))
+            .role("button")
+            .label(label)
+            .h(24.0)
+            .min_w(28.0)
+            .pad_x(Space::GROUP)
+            .rounded(Rounding::Chip)
+            .fill(shades.fill)
+            .items_center()
+            .justify_center()
+            .focusable(true)
+            .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                keymap::listen(state, action);
+                tx.instant();
+            })
+            .child(text(keycap_text(sequence)).font(font).color(ink)),
+    )
+}
+
+/// The keycap a listening row shows until a key arrives.
+fn listening_keycap(colors: theme::Palette, action: Action) -> El {
+    let shades = capture_shades(colors.mauve);
+    components::pressable(
+        shades,
+        row()
+            .key(format!("help-listening-{}", action.id()))
+            .role("button")
+            .label(format!("{}: press a key to change it.", action.label()))
+            .h(24.0)
+            .pad_x(Space::GROUP)
+            .rounded(Rounding::Chip)
+            .fill(theme::alpha(colors.mauve, 0.14))
+            .items_center()
+            .justify_center()
+            .focusable(true)
+            .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+                keymap::listen(state, action);
+                tx.instant();
+            })
+            .child(
+                text("Press keys…")
+                    .font(TextStyle::new(12.0, 500.0))
+                    .color(colors.mauve),
+            ),
+    )
+}
+
+/// The refused keycap, showing the key another action already holds.
+fn refused_keycap(colors: theme::Palette, sequence: &str) -> El {
+    row()
+        .h(24.0)
+        .min_w(28.0)
+        .pad_x(Space::GROUP)
+        .rounded(Rounding::Chip)
+        .fill(theme::alpha(colors.red, 0.12))
+        .rim(colors.red)
+        .items_center()
+        .justify_center()
+        .child(
+            text(keycap_text(sequence))
+                .font(TextStyle::new(11.0, 600.0).mono())
+                .color(colors.red),
+        )
+}
+
+/// The way back out of a listening row, for touch and pointer.
+fn cancel_capture(colors: theme::Palette) -> El {
+    let shades = components::Shades {
+        border: theme::alpha(colors.surface0, 0.0),
+        fill: theme::alpha(colors.surface0, 0.0),
+        ink: colors.subtext,
+        hover: colors.surface0,
+        press: colors.surface1,
+        focus: colors.mauve,
+    };
+    components::pressable(
+        shades,
+        row()
+            .key("help-cancel")
+            .role("button")
+            .label("Cancel")
+            .h(24.0)
+            .pad_x(Space::GROUP)
+            .rounded(Rounding::Chip)
+            .items_center()
+            .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+                state.nav.help_capture = None;
+                tx.instant();
+            })
+            .child(
+                text("Cancel")
+                    .font(TextStyle::new(12.0, 400.0))
+                    .color(colors.subtext),
+            ),
+    )
+}
+
+/// The reset arrow a changed row shows, so a key can go back to its default.
+fn reset_button(colors: theme::Palette, action: Action) -> El {
+    components::icon_button(
+        format!("help-reset-{}", action.id()),
+        &icons::UNDO,
+        22.0,
+        13.0,
+        theme::muted_ink(colors),
+        colors.surface0,
+    )
+    .role("button")
+    .focusable(true)
+    .label(format!(
+        "Reset {} to {}",
+        action.label(),
+        keycap_text(action.default_key())
+    ))
+    .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
+        keymap::reset(state, action);
+        tx.instant();
+    })
+}
+
+fn capture_shades(accent: rune::Color) -> components::Shades {
+    components::Shades {
+        border: accent,
+        fill: theme::alpha(accent, 0.14),
+        ink: accent,
+        hover: theme::alpha(accent, 0.2),
+        press: theme::alpha(accent, 0.26),
+        focus: accent,
+    }
+}
+
+fn keycap_text(sequence: &str) -> String {
+    let shown = keymap::display(sequence);
+    if shown.is_empty() {
+        String::from("None")
+    } else {
+        shown
+    }
+}
+
+/// The keys that move focus, which cannot be rebound.
+fn system_section(colors: theme::Palette) -> El {
+    let mut list = col()
+        .w_full()
+        .gap_by(Space::INLINE)
+        .child(group_heading(colors, "System"))
+        .child(
+            text("Tab moves focus, so it always works and cannot be changed.")
+                .w_full()
+                .pad_x(Space::GROUP)
+                .font(TextStyle::new(11.0, 400.0))
+                .color(colors.overlay),
+        );
+    for (label, key) in
+        [("Next control", "Tab"), ("Previous control", "Shift+Tab")]
+    {
+        list = list.child(system_row(colors, label, key));
+    }
+    list
+}
+
+fn system_row(colors: theme::Palette, label: &str, key: &str) -> El {
     row()
         .w_full()
-        .gap_by(Space::GROUP)
+        .h(34.0)
         .items_center()
-        .child(
-            col()
-                .w(key_width)
-                .shrink()
-                .min_w(0.0)
-                .items_start()
-                .child(components::keycap(colors, false, key)),
-        )
+        .gap_by(Space::GROUP)
+        .pad_x(Space::GROUP)
         .child(
             text(label)
-                .font(TextStyle::new(12.0, 400.0))
-                .color(colors.subtext),
+                .font(TextStyle::new(13.0, 400.0))
+                .color(colors.text),
+        )
+        .child(el().grow(1.0))
+        .child(
+            row()
+                .h(24.0)
+                .min_w(28.0)
+                .pad_x(Space::GROUP)
+                .rounded(Rounding::Chip)
+                .fill(colors.surface0)
+                .items_center()
+                .justify_center()
+                .child(
+                    text(key)
+                        .font(TextStyle::new(11.0, 600.0).mono())
+                        .color(colors.overlay),
+                ),
         )
 }
 
@@ -378,6 +646,7 @@ pub fn confirm(state: &mut AppState, tx: &mut Tx) {
             tags::remove_tags(state, &names, tx);
         }
         Confirmation::Reload => state.reload_collection(),
+        Confirmation::RestoreShortcuts => keymap::restore_defaults(state),
     }
 }
 
