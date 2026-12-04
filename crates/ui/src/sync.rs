@@ -27,7 +27,7 @@ pub fn read_state(state_path: &Path) -> Option<SyncState> {
     SyncState::load(state_path).ok()
 }
 
-/// The step a running sync is on, shown in place of the panel's actions.
+/// The step a running sync is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncActivity {
     SigningIn,

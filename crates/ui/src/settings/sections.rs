@@ -20,9 +20,7 @@ use super::study::{
     self, DAYS, MAX_LEECH_THRESHOLD, easy_day_choice, set_leech_action,
     set_leech_enabled, set_leech_threshold, set_rollover,
 };
-use super::widgets::{
-    STEPPER_WIDTH, card, card_kit, note, setting_row, subsection,
-};
+use super::widgets::{STEPPER_WIDTH, card, card_kit, setting_row, subsection};
 
 /// The appearance card.
 #[expect(
@@ -58,7 +56,7 @@ pub(super) fn appearance_card(
             setting_row(
                 compact,
                 "Theme",
-                None,
+                Some("Change the appearance of the app."),
                 components::Segmented::new(
                     "appearance-theme",
                     "Theme",
@@ -293,7 +291,6 @@ pub(super) fn easy_days_card(
     let mut first = col()
         .w(96.0)
         .shrink()
-        .pad_r(Space::RELATED)
         .items_start()
         .child(el().h(28.5).role("columnheader").label("Load"));
     for (index, label) in labels.into_iter().enumerate() {
@@ -390,7 +387,7 @@ pub(super) fn easy_days_card(
             without_border(setting_row(
                 compact,
                 "Load balancing",
-                Some("Spread reviews across the days near their interval."),
+                Some("Choose how many reviews Ranki schedules on each day."),
                 kit::Switch::new(balancing)
                     .label("Load balancing")
                     .hide_label()
@@ -402,11 +399,6 @@ pub(super) fn easy_days_card(
                     .key("study-load-balancing"),
                 colors,
             )),
-            note(
-                "Choose how many reviews Anki schedules on each day.",
-                colors,
-                0.0,
-            ),
             table,
         ],
     )
