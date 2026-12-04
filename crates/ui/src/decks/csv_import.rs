@@ -12,7 +12,8 @@ use rune_kit as kit;
 
 use crate::{
     app::{State as AppState, ToastKind},
-    components::{self, ButtonTone},
+    components::{self, Tone},
+    icons,
     theme::{self, Bordered, TEXT_CAPTION, TEXT_LABEL},
 };
 
@@ -379,7 +380,7 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
         .pad_x(Space::SECTION)
         .pad_b(Space::SECTION)
         .child(
-            components::button(style, ButtonTone::Primary, "Import")
+            components::button(style, Tone::Primary, &icons::UPLOAD, "Import")
                 .key("csv-import-submit")
                 .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
                     submit(state)

@@ -62,6 +62,7 @@ pub fn pop(input: &TextEdit, chips: &mut Vec<String>) -> bool {
 }
 
 /// The chips, followed by whatever is still half typed in the field.
+#[must_use]
 pub fn collected(chips: &[String], input: &TextEdit) -> Vec<String> {
     let mut tags = chips.to_vec();
     for tag in input.text.split_whitespace() {

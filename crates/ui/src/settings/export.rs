@@ -12,7 +12,8 @@ use rune::{El, FileDialogOptions, Tx};
 
 use crate::{
     app::{State as AppState, ToastKind},
-    components::ButtonTone,
+    components::Tone,
+    icons,
     theme::{Palette, Style, TEXT_CAPTION, muted_ink},
 };
 
@@ -64,8 +65,9 @@ pub(super) fn export_row(
     } else {
         button(
             "export-collection",
+            &icons::DOWNLOAD,
             "Export collection",
-            ButtonTone::Neutral,
+            Tone::Neutral,
             Style::new(colors, state.theme()),
             None,
             None,

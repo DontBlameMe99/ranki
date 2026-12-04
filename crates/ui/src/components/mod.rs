@@ -10,27 +10,27 @@ use rune::{El, Icon, Tx};
 
 pub use ranki_components::*;
 
-use ranki_components::surface::SelectionAction as SharedSelectionAction;
-
-/// A filled action button `label` wide. Attach its handler with `.on_press`.
+/// An action button with a leading icon, `label` wide.
 #[must_use]
-pub fn button(style: Style, tone: ButtonTone, label: impl Into<String>) -> El {
-    ranki_components::button::<AppState>(style, tone, label)
-}
-
-/// A filled action button with a leading icon, `label` wide.
-#[must_use]
-pub fn button_icon(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a component takes its style, tone, glyph, label, and handler"
+)]
+pub fn button(
     style: Style,
-    tone: ButtonTone,
+    tone: Tone,
     glyph: &'static Icon,
     label: impl Into<String>,
 ) -> El {
-    ranki_components::button_icon::<AppState>(style, tone, glyph, label)
+    ranki_components::button::<AppState>(style, tone, glyph, label)
 }
 
-/// The neutral action in a screen's header: an icon, `label`, and key `key`.
+/// The quiet action in a screen's header: an icon, `label`, and key `key`.
 #[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a component takes its style, tone, glyph, label, and handler"
+)]
 pub fn toolbar_button(
     style: Style,
     glyph: &'static Icon,
@@ -45,16 +45,36 @@ pub fn toolbar_button(
 
 /// A dialog action with its key and optional trailing keycap.
 #[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a component takes its style, tone, glyph, label, and handler"
+)]
 pub fn dialog_button(
     style: Style,
-    tone: ButtonTone,
+    tone: Tone,
+    glyph: &'static Icon,
     key: impl Into<String>,
     label: impl Into<String>,
     keycap: Option<&'static str>,
 ) -> El {
     ranki_components::dialog_button::<AppState>(
-        style, tone, key, label, keycap,
+        style, tone, glyph, key, label, keycap,
     )
+}
+
+/// A square icon-only control, named for assistive technology and its tooltip.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a component takes its style, tone, glyph, label, and handler"
+)]
+pub fn icon_button(
+    style: Style,
+    tone: Tone,
+    glyph: &'static Icon,
+    label: impl Into<String>,
+) -> El {
+    ranki_components::icon_button::<AppState>(style, tone, glyph, label)
 }
 
 /// Applies one interaction's rest, hover, pressed, and focus visuals.
@@ -69,11 +89,12 @@ pub fn pressable(shades: Shades, element: El) -> El {
     ranki_components::pressable::<AppState>(shades, element)
 }
 
-/// The label and handler of a selection bar's action.
-pub type SelectionAction<S> = SharedSelectionAction<S>;
-
 /// A bar above a list: what the selection holds, and the action it enables.
 #[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a component takes its style, tone, glyph, label, and handler"
+)]
 pub fn selection_bar(
     style: Style,
     key: &'static str,

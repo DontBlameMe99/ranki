@@ -4,7 +4,9 @@ use crate::theme::Pad;
 use crate::theme::Space;
 use rune::{Color, Cursor, El, Icon, TextStyle, el, row, text};
 
-use crate::theme::{Bordered, Palette, Rounding, alpha, keycap_ink};
+use crate::theme::{Bordered, Palette, Rounding, Style, alpha, keycap_ink};
+
+use super::tone::{Tone, interaction, shades};
 
 /// The keycap box: padding, radius, fill, ink, and the label it carries.
 #[expect(
@@ -77,27 +79,37 @@ pub fn icon_tile(hue: Color, glyph: &'static Icon) -> El {
         .child(icon(glyph, 18.0, hue))
 }
 
-/// A square icon-only control. Callers supply its key, help, and handler.
+/// The square an icon-only control takes, and the icon inside it.
+pub const ICON_BUTTON_TARGET: f32 = 36.0;
+pub const ICON_BUTTON_GLYPH: f32 = 18.0;
+
+/// A square icon-only control in one of the button tones. `label` names the
+/// action for assistive technology and for the tooltip, so an icon never
+/// stands alone without words. Attach its handler with `.on_press`.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
-    reason = "an icon control needs its key, glyph, size, ink, and hover color"
+    reason = "an icon control is its style, tone, glyph, and label"
 )]
-pub fn icon_button(
-    key: impl Into<String>,
+pub fn icon_button<S: 'static>(
+    style: Style,
+    tone: Tone,
     glyph: &'static Icon,
-    target: f32,
-    glyph_size: f32,
-    ink: Color,
-    hover: Color,
+    label: impl Into<String>,
 ) -> El {
-    el().key(key)
-        .w(target)
-        .h(target)
-        .items_center()
-        .justify_center()
-        .rounded(Rounding::Chip)
-        .hover_fill(hover)
-        .cursor(Cursor::Pointer)
-        .child(icon(glyph, glyph_size, ink))
+    let shades = shades(tone, style);
+    let name = label.into();
+    interaction::<S>(
+        shades,
+        el().w(ICON_BUTTON_TARGET)
+            .h(ICON_BUTTON_TARGET)
+            .items_center()
+            .justify_center()
+            .rounded(Rounding::Chip)
+            .fill(shades.fill)
+            .label(name.clone())
+            .help(name)
+            .cursor(Cursor::Pointer)
+            .child(icon(glyph, ICON_BUTTON_GLYPH, shades.ink)),
+    )
 }

@@ -20,18 +20,15 @@ use ranki_model::FilteredSearchTerm;
 use ranki_model::Id;
 use rune::Cx;
 use rune::El;
-use rune::ScrollSpec;
 use rune::TextEdit;
 use rune_kit::NumberFieldState;
-use rune_kit::ScrollBar;
 
 use crate::app::State as AppState;
 use crate::app::ToastKind;
 use crate::components;
 use crate::decks;
-use crate::theme::Pad;
 use crate::theme::Space;
-use crate::theme::{self, Bordered, Rounding};
+use crate::theme::{self};
 
 /// Days a new plan starts with.
 const DEFAULT_DAYS: i64 = 30;
@@ -473,52 +470,21 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     let error = preview
         .and_then(|result| result.as_ref().err())
         .or(state.exam.error.as_ref());
-    let mut panel = rune::col()
-        .key("exam-modal")
-        .role("dialog")
-        .label(title.clone())
-        .w(width)
-        .h(height)
-        .min_w(0.0)
-        .gap_by(Space::GROUP)
-        .pad(Space::SECTION)
-        .rounded(Rounding::Sheet)
-        .fill(colors.mantle)
-        .rim(colors.surface0)
-        .on_key_preview(view::key_preview)
-        .modal(true, close)
-        .child(components::modal_header(colors, title, close))
-        .child(ScrollBar::scroll_bar(
-            rune::col()
-                .key("exam-scroll")
-                .w_full()
-                .grow(1.0)
-                .shrink()
-                .min_h(0.0)
-                .min_w(0.0)
-                .scroll(ScrollSpec::default())
-                .child(view::body(
-                    &state.exam,
-                    &kit,
-                    colors,
-                    preview.and_then(|result| result.as_ref().ok()),
-                )),
-            &kit,
-        ));
-    if let Some(message) = error {
-        panel = panel.child(
-            rune::text(message.clone())
-                .font(theme::text_style(13.0, 400.0))
-                .color(colors.red),
-        );
-    }
+    let body = view::body(
+        &state.exam,
+        &kit,
+        colors,
+        preview.and_then(|result| result.as_ref().ok()),
+    );
+    let mut dialog =
+        components::Modal::new("exam", title, width, height, body, close)
+            .keys(view::key_preview)
+            .footer(view::footer(style, state.exam.stored))
+            .error(error.cloned());
     if mobile {
-        panel = panel.margin_b(Space::nearest(theme::MOBILE_NAV_HEIGHT));
+        dialog = dialog.inset(Space::nearest(theme::MOBILE_NAV_HEIGHT));
     }
-    panel = panel.child(view::footer(style, state.exam.stored));
-
-    let backdrop = components::modal_scrim("exam-backdrop", colors);
-    Some(components::modal_layer("exam-layer", backdrop, panel))
+    Some(dialog.build(style, &kit))
 }
 
 #[cfg(test)]

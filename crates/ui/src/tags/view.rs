@@ -15,7 +15,7 @@ use rune_kit as kit;
 
 use crate::{
     app::State as AppState,
-    components::{self, ButtonTone, Shades},
+    components::{self, Shades, Tone},
     icons,
     theme::{self, Bordered, Edge, Palette, Rounding, Style},
 };
@@ -34,8 +34,6 @@ const SEARCH_WIDTH: f32 = 280.0;
 const ROW_HEIGHT: f32 = 64.0;
 /// Side of the icon tile every row opens with.
 const TILE: f32 = 36.0;
-/// Side of an action's glyph.
-const ACTION_GLYPH: f32 = 18.0;
 
 impl State {
     pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
@@ -109,16 +107,24 @@ impl State {
                 .justify_end()
                 .gap_by(Space::RELATED)
                 .child(
-                    components::button(style, ButtonTone::Neutral, "Cancel")
-                        .key(format!("{prefix}-cancel"))
-                        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+                    components::button(
+                        style,
+                        Tone::Neutral,
+                        &icons::X,
+                        "Cancel",
+                    )
+                    .key(format!("{prefix}-cancel"))
+                    .on_press_tx(
+                        |state: &mut AppState, _tx: &mut Tx| {
                             close_dialog(state);
-                        }),
+                        },
+                    ),
                 )
                 .child(
                     components::button(
                         style,
-                        ButtonTone::Primary,
+                        Tone::Primary,
+                        dialog.kind.glyph(),
                         dialog.kind.submit(),
                     )
                     .key(format!("{prefix}-submit"))
@@ -189,6 +195,7 @@ impl State {
             format!("{count} {noun} selected"),
             Some((
                 format!("Remove {noun}"),
+                &icons::TRASH,
                 Box::new(|state: &mut AppState, _tx: &mut Tx| {
                     ask_remove(state, state.tags.visible_selection());
                 }),
@@ -313,16 +320,12 @@ fn row_key(state: &AppState, index: usize) -> Cow<'_, str> {
 
 /// The button that opens the add dialog.
 fn add_button(style: Style) -> El {
-    components::toolbar_button(
-        style,
-        &icons::PLUS_THIN,
-        "Add tag",
-        "tags-add",
-        |state: &mut AppState, tx: &mut Tx| {
+    components::button(style, Tone::Primary, &icons::PLUS_THIN, "Add tag")
+        .key("tags-add")
+        .help("Add a tag")
+        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             open_add(state, tx);
-        },
-    )
-    .help("Add a tag")
+        })
 }
 
 /// One tag: its icon and its name over its note count, then its actions. A
@@ -545,18 +548,10 @@ fn icon_action(
     label: &'static str,
     handler: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let colors = style.colors;
-    components::icon_button(
-        key,
-        glyph,
-        theme::MOBILE_TOUCH_TARGET,
-        ACTION_GLYPH,
-        colors.subtext,
-        colors.surface1,
-    )
-    .label(label)
-    .help(label)
-    .on_press_tx(handler)
+    components::icon_button(style, Tone::Ghost, glyph, label)
+        .key(key)
+        .size(theme::MOBILE_TOUCH_TARGET, theme::MOBILE_TOUCH_TARGET)
+        .on_press_tx(handler)
 }
 
 /// A one-line input in its box. The key sits on the text itself, so a press

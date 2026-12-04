@@ -28,6 +28,7 @@ pub fn press(button: PointerButton) {
 
 /// Makes `el` and its controls record the button of every press that lands on
 /// them, before Rune builds the frame that paints the press.
+#[must_use]
 pub fn watch<S: 'static>(el: El) -> El {
     el.on_any_press(|_: &mut S, button, _press, _tx| press(button))
 }

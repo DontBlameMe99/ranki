@@ -21,7 +21,8 @@ use super::{
 };
 use crate::{
     app::{RowHit, State as AppState, UiAction, dispatch},
-    components::{self, ButtonTone},
+    components::{self, Tone},
+    icons,
     theme::{self, Bordered, Style},
 };
 
@@ -509,14 +510,14 @@ pub(super) fn empty_state(
         );
     if !query.is_empty() {
         empty = empty.child(
-            components::button(style, ButtonTone::Neutral, "Clear search")
+            components::button(style, Tone::Neutral, &icons::X, "Clear search")
                 .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
                     dispatch(state, UiAction::ClearBrowseSearch, tx);
                 }),
         );
     } else if problem.is_none() {
         empty = empty.child(
-            components::button(style, ButtonTone::Primary, "Add card")
+            components::button(style, Tone::Primary, &icons::PLUS, "Add card")
                 .key("browse-empty-add")
                 .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
                     dispatch(state, UiAction::OpenAdd, tx);

@@ -362,15 +362,28 @@ fn decks_header_and_summary_match_the_redesign() -> Result<(), String> {
     assert_type(&title, 28.0, 700.0, "header title");
     assert_tracking(&title, -0.28, "header title");
 
+    // The page leads with one filled action. The quiet ones beside it keep no
+    // box until the pointer reaches them.
+    let create = by_key(&f.rt, "decks-create-button");
+    assert_near(create.rect[3], 44.0, "decks-create-button height");
+    assert_near(create.radius, 12.0, "decks-create-button radius");
+    assert_eq!(create.fill, colors.mauve, "decks-create-button fill");
+    assert_eq!(create.border_color, None, "decks-create-button border");
+    assert_type(
+        &text_in(&f.rt, "Create deck", &create),
+        14.0,
+        600.0,
+        "create",
+    );
     for (key, label) in [
         ("decks-import", "Import deck"),
-        ("decks-create-button", "Create deck"),
+        ("decks-filtered-button", "Filtered deck"),
     ] {
         let button = by_key(&f.rt, key);
         assert_near(button.rect[3], 44.0, &format!("{key} height"));
         assert_near(button.radius, 12.0, &format!("{key} radius"));
-        assert_eq!(button.fill, colors.surface0, "{key} fill");
-        assert_eq!(button.border_color, Some(colors.surface0), "{key} border");
+        assert_eq!(button.fill.hex(), "#00000000", "{key} fill");
+        assert_eq!(button.border_color, None, "{key} border");
         assert_type(&text_in(&f.rt, label, &button), 14.0, 500.0, label);
     }
 

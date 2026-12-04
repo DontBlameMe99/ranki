@@ -19,7 +19,7 @@ use rune_kit as kit;
 
 use crate::{
     app::{RowHit, State as AppState, on_row},
-    components::{self, ButtonTone, Shades},
+    components::{self, Shades, Tone},
     icons, menu,
     theme::{self, Bordered, Palette, Style},
 };
@@ -209,9 +209,9 @@ impl State {
                 .justify_end()
                 .gap_by(Space::RELATED)
                 .child(
-                    components::button_icon(
+                    components::button(
                         style,
-                        ButtonTone::Neutral,
+                        Tone::Neutral,
                         &icons::X,
                         "Cancel",
                     )
@@ -224,9 +224,9 @@ impl State {
                     ),
                 )
                 .child(
-                    components::button_icon(
+                    components::button(
                         style,
-                        ButtonTone::Primary,
+                        Tone::Primary,
                         &icons::CHECK,
                         "Create",
                     )
@@ -250,16 +250,17 @@ impl State {
     }
 
     fn header(&self, style: Style) -> El {
-        let new_type = components::toolbar_button(
+        let new_type = components::button(
             style,
+            Tone::Primary,
             &icons::PLUS,
             "New note type",
-            "note-types-new",
-            |state: &mut AppState, tx: &mut Tx| {
-                open_create(state, tx);
-            },
         )
-        .help("Create a note type");
+        .key("note-types-new")
+        .help("Create a note type")
+        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+            open_create(state, tx);
+        });
         row()
             .w_full()
             .flex_wrap()
@@ -365,6 +366,7 @@ impl State {
         {
             Some((
                 String::from("Delete"),
+                &icons::TRASH,
                 Box::new(|state: &mut AppState, _tx: &mut Tx| {
                     ask_remove(
                         state,
@@ -479,18 +481,16 @@ impl State {
         if state.models.len() <= 1 {
             return None;
         }
-        let colors = style.colors;
         let id = draft.id();
         Some(
             components::icon_button(
-                "note-type-delete",
+                style,
+                Tone::Destructive,
                 &icons::TRASH,
-                theme::MOBILE_TOUCH_TARGET,
-                18.0,
-                colors.subtext,
-                theme::alpha(colors.red, 0.16),
+                "Delete note type",
             )
-            .label("Delete note type")
+            .key("note-type-delete")
+            .size(theme::MOBILE_TOUCH_TARGET, theme::MOBILE_TOUCH_TARGET)
             .help("Delete this note type and every note and card of it")
             .on_press_tx(
                 move |state: &mut AppState, _tx: &mut Tx| {
@@ -516,15 +516,11 @@ impl State {
             "Name",
             name_of,
         );
-        let save = components::button_icon(
-            style,
-            ButtonTone::Primary,
-            &icons::CHECK,
-            "Save",
-        )
-        .key("note-type-save")
-        .help("Save this note type")
-        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state));
+        let save =
+            components::button(style, Tone::Primary, &icons::CHECK, "Save")
+                .key("note-type-save")
+                .help("Save this note type")
+                .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state));
         let controls = row()
             .flex_wrap()
             .items_center()
@@ -594,9 +590,9 @@ impl State {
         }
         section.child(
             row().w_full().child(
-                components::button_icon(
+                components::button(
                     style,
-                    ButtonTone::Neutral,
+                    Tone::Neutral,
                     &icons::PLUS,
                     "Add field",
                 )
@@ -684,9 +680,9 @@ impl State {
         if !draft.is_cloze() {
             section = section.child(
                 row().w_full().child(
-                    components::button_icon(
+                    components::button(
                         style,
-                        ButtonTone::Neutral,
+                        Tone::Neutral,
                         &icons::PLUS,
                         "Add card",
                     )
@@ -981,18 +977,10 @@ fn icon_action(
     label: &'static str,
     handler: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let colors = style.colors;
-    components::icon_button(
-        key,
-        glyph,
-        theme::MOBILE_TOUCH_TARGET,
-        18.0,
-        colors.subtext,
-        colors.surface1,
-    )
-    .label(label)
-    .help(label)
-    .on_press_tx(handler)
+    components::icon_button(style, Tone::Ghost, glyph, label)
+        .key(key)
+        .size(theme::MOBILE_TOUCH_TARGET, theme::MOBILE_TOUCH_TARGET)
+        .on_press_tx(handler)
 }
 
 /// A one-line input in its box. The key sits on the text itself, so a press

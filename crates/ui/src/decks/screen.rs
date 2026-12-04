@@ -7,7 +7,7 @@ use rune_kit as kit;
 
 use crate::{
     app::{Confirmation, State as AppState},
-    components::{self, ButtonTone, toolbar_button},
+    components::{self, Tone, toolbar_button},
     icons, menu,
     theme::{self, Bordered, Style},
 };
@@ -189,6 +189,7 @@ impl State {
                 &self.create_edit,
                 self.create_error.as_deref(),
                 "Create deck",
+                &icons::PLUS,
                 |s: &mut AppState| &mut s.decks_ui.create_edit,
                 |s: &mut AppState, tx: &mut Tx| submit_create(s, tx),
                 |s: &mut AppState| s.decks_ui.create_open = false,
@@ -205,6 +206,7 @@ impl State {
                 &self.rename_edit,
                 None,
                 "Save",
+                &icons::SAVE,
                 |s: &mut AppState| &mut s.decks_ui.rename_edit,
                 move |s: &mut AppState, tx: &mut Tx| submit_rename(s, id, tx),
                 |s: &mut AppState| s.decks_ui.rename = None,
@@ -256,15 +258,16 @@ impl State {
             "decks-import",
             import_deck,
         );
-        let create = toolbar_button(
+        let create = components::button(
             style,
+            Tone::Primary,
             &icons::DECK_PLUS,
             "Create deck",
-            "decks-create-button",
-            |state: &mut AppState, _tx: &mut Tx| {
-                open_create(state);
-            },
-        );
+        )
+        .key("decks-create-button")
+        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+            open_create(state);
+        });
         let filtered = toolbar_button(
             style,
             &icons::DECK_SEARCH,
@@ -324,7 +327,7 @@ impl State {
             due_label
         };
         let study_all = components::interaction(
-            components::tone_shades(ButtonTone::Primary, style),
+            components::shades(Tone::Primary, style),
             row()
                 .key("decks-study-all")
                 .h(56.0)
@@ -553,6 +556,7 @@ fn dialog<F, C, S>(
     edit: &TextEdit,
     error: Option<&str>,
     submit_label: &'static str,
+    glyph: &'static rune::Icon,
     access: F,
     submit: C,
     close: S,
@@ -593,7 +597,8 @@ fn dialog<F, C, S>(
         row().w_full().justify_end().gap_by(Space::RELATED).child(
             components::button(
                 state_colors(state),
-                ButtonTone::Primary,
+                Tone::Primary,
+                glyph,
                 submit_label,
             )
             .key(commit_key)

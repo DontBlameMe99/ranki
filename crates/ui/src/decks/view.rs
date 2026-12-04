@@ -12,7 +12,7 @@ use rune::{
 
 use crate::{
     app::{RowHit, State as AppState, on_row},
-    components::{self, ButtonTone, toolbar_button},
+    components::{self, Tone, toolbar_button},
     exam, icons,
     theme::{self, Bordered, Style},
 };
@@ -687,19 +687,25 @@ fn pending(style: Style) -> El {
 
 fn empty(state: &AppState, style: Style) -> El {
     let colors = style.colors;
-    let (title, detail, label) = if state.decks.is_empty() {
+    let (title, detail, label, glyph) = if state.decks.is_empty() {
         (
             "No decks yet",
             "Create a deck to start studying",
             "Create deck",
+            &icons::DECK_PLUS,
         )
     } else {
-        ("No decks match", "Try a different search", "Clear search")
+        (
+            "No decks match",
+            "Try a different search",
+            "Clear search",
+            &icons::X,
+        )
     };
     let action = if state.decks.is_empty() {
         toolbar_button(
             style,
-            &icons::DECK_PLUS,
+            glyph,
             label,
             "decks-empty-action",
             |state: &mut AppState, _tx| {
@@ -707,7 +713,7 @@ fn empty(state: &AppState, style: Style) -> El {
             },
         )
     } else {
-        components::button(style, ButtonTone::Primary, label)
+        components::button(style, Tone::Primary, glyph, label)
             .key("decks-empty-action")
             .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
                 state.decks_ui.search = TextEdit::new("");

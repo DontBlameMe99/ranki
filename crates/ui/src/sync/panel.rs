@@ -6,7 +6,7 @@ use rune_kit as kit;
 
 use crate::{
     app::{self, State as AppState, UiAction},
-    components::{self, ButtonTone},
+    components::{self, Tone},
     icons,
     settings::widgets,
     sync::State as SyncState,
@@ -29,6 +29,7 @@ pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
     let header = if sync.signed_in && !sync.busy() {
         let sign_out_button = widgets::ghost_button(
             "sync-sign-out",
+            &icons::LOG_OUT,
             "Sign out",
             style,
             None,
@@ -126,8 +127,9 @@ fn sync_body(
         .child(text(last).font(TEXT_LABEL).color(colors.text));
     let sync_now = widgets::button(
         "sync-now",
+        &icons::REFRESH_CW,
         "Sync now",
-        ButtonTone::Primary,
+        Tone::Primary,
         style,
         None,
         None,
@@ -182,8 +184,9 @@ fn sign_in_body(sync: &SyncState, style: Style, kit: &kit::Kit) -> El {
         ))
         .child(widgets::button(
             "sync-sign-in",
+            &icons::LOG_IN,
             "Sign in",
-            ButtonTone::Primary,
+            Tone::Primary,
             style,
             None,
             None,
@@ -272,8 +275,9 @@ fn conflict_body(reason: &str, style: Style) -> El {
         );
     let keep_remote = widgets::button(
         "sync-keep-remote",
+        &icons::DOWNLOAD,
         "Keep remote",
-        ButtonTone::Primary,
+        Tone::Primary,
         style,
         None,
         None,
@@ -283,8 +287,9 @@ fn conflict_body(reason: &str, style: Style) -> El {
     );
     let keep_local = widgets::button(
         "sync-keep-local",
+        &icons::UPLOAD,
         "Keep local",
-        ButtonTone::Neutral,
+        Tone::Neutral,
         style,
         None,
         None,

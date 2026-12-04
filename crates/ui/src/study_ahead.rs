@@ -12,7 +12,8 @@ use rune::{Cx, El, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit as kit;
 
 use crate::app::{State as AppState, ToastKind};
-use crate::components::{self, ButtonTone};
+use crate::components::{self, Tone};
+use crate::icons;
 use crate::review;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -642,7 +643,8 @@ fn footer(state: &AppState, style: Style) -> El {
     row().w_full().justify_end().gap_by(Space::RELATED).child(
         components::dialog_button(
             style,
-            ButtonTone::Primary,
+            Tone::Primary,
+            &icons::PLAY,
             "study-ahead-start",
             label,
             None,

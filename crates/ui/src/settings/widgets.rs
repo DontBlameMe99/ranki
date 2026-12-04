@@ -2,16 +2,15 @@
 
 use crate::theme::Pad;
 use crate::theme::Space;
-use rune::{Color, Cursor, El, Tx, col, row};
+use rune::{El, Tx, col, row};
 use rune_kit as kit;
 
 use crate::{
     app::State as AppState,
-    components::ButtonTone,
+    components::{self, Tone},
     theme::{
-        BUTTON_HEIGHT, BUTTON_TEXT_SIZE, Bordered, Edge, Palette, Rounding,
-        Style, TEXT_CAPTION, TEXT_LABEL, TEXT_OVERLINE, control_border,
-        muted_ink, text_style,
+        Bordered, Edge, Palette, Rounding, Style, TEXT_CAPTION, TEXT_LABEL,
+        TEXT_OVERLINE, control_border, muted_ink,
     },
 };
 
@@ -141,120 +140,60 @@ pub fn note(text: &'static str, colors: Palette, top: f32) -> El {
         .margin_b(Space::RELATED)
 }
 
-/// A compact action button with a tone, label, and optional trailing art.
+/// An action button from the shared kit, with the trailing art and minimum
+/// width a settings row may ask of it.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a button is its key, label, tone, style, content, and handler"
+    reason = "a button is its key, icon, label, tone, style, art, and handler"
 )]
 #[must_use]
 pub fn button<S: 'static>(
     key: &'static str,
+    glyph: &'static rune::Icon,
     label: impl Into<String>,
-    tone: ButtonTone,
+    tone: Tone,
     style: Style,
     trailing: Option<El>,
     min_w: Option<f32>,
     on_press_tx: impl Fn(&mut S, &mut Tx) + Clone + 'static,
 ) -> El {
-    let colors = style.colors;
-    let (fill, border, ink, weight) = match tone {
-        ButtonTone::Primary => (colors.mauve, colors.mauve, style.ink(), 600.0),
-        ButtonTone::Neutral => {
-            let border = control_border(colors);
-            (colors.surface0, border, colors.text, 500.0)
-        }
-        ButtonTone::Danger => (colors.red, colors.red, style.ink(), 600.0),
-    };
-    action_button(
-        key,
-        label,
-        fill,
-        border,
-        ink,
-        weight,
-        style,
-        trailing,
-        min_w,
-        on_press_tx,
-    )
+    let mut button = components::button(style, tone, glyph, label)
+        .key(key)
+        .on_press_tx(on_press_tx);
+    if let Some(art) = trailing {
+        button = button.child(art);
+    }
+    if let Some(width) = min_w {
+        button = button.min_w(width);
+    }
+    button
 }
 
-/// A bordered button with a transparent fill.
+/// A quiet action for a card header: the ghost tone, no box until hovered.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a ghost button is its key, label, style, content, and handler"
+    reason = "a ghost button is its key, icon, label, style, art, and handler"
 )]
 #[must_use]
 pub fn ghost_button<S: 'static>(
     key: &'static str,
+    glyph: &'static rune::Icon,
     label: impl Into<String>,
     style: Style,
     trailing: Option<El>,
     min_w: Option<f32>,
     on_press_tx: impl Fn(&mut S, &mut Tx) + Clone + 'static,
 ) -> El {
-    let colors = style.colors;
-    action_button(
+    button(
         key,
+        glyph,
         label,
-        Color::TRANSPARENT,
-        control_border(colors),
-        colors.text,
-        500.0,
+        Tone::Ghost,
         style,
         trailing,
         min_w,
         on_press_tx,
     )
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a button is its paint, label, content, and handler"
-)]
-fn action_button<S: 'static>(
-    key: &'static str,
-    label: impl Into<String>,
-    fill: Color,
-    border: Color,
-    ink: Color,
-    weight: f32,
-    style: Style,
-    trailing: Option<El>,
-    min_w: Option<f32>,
-    on_press_tx: impl Fn(&mut S, &mut Tx) + Clone + 'static,
-) -> El {
-    let name = label.into();
-    let has_trailing = trailing.is_some();
-    let mut button = row()
-        .role("button")
-        .key(key)
-        .label(name.clone())
-        .focusable(true)
-        .h(BUTTON_HEIGHT)
-        .pad_x(Space::units(5))
-        .rounded(Rounding::Control)
-        .fill(fill)
-        .rim(border)
-        .border_layout()
-        .items_center()
-        .gap_by(Space::GROUP)
-        .cursor(Cursor::Pointer)
-        .focus_ring(2.0, 2.0, style.colors.mauve)
-        .on_press_tx(on_press_tx)
-        .child(
-            rune::text(name)
-                .font(text_style(BUTTON_TEXT_SIZE, weight))
-                .color(ink),
-        )
-        .children(trailing);
-    if has_trailing {
-        button.set_justify_between();
-    }
-    if let Some(width) = min_w {
-        button.set_min_w(width);
-    }
-    button
 }
 
 #[expect(

@@ -259,7 +259,7 @@ mod tests {
 
         let sign_out = by_key(&rt, "sync-sign-out");
         assert_eq!(sign_out.fill.hex(), "#00000000");
-        assert_eq!(sign_out.border_color.unwrap().hex(), "#6c7086ff");
+        assert_eq!(sign_out.border_color, None, "a ghost action draws no rim");
 
         let rt = settings_runtime((390.0, 844.0), true)?;
         let appearance = by_key(&rt, "settings-appearance");

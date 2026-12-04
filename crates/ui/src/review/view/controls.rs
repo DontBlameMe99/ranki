@@ -23,7 +23,7 @@ pub(super) fn reveal_button(state: &AppState, card_width: f32) -> El {
     let style = Style::new(state.colors(), state.theme());
     let spring = land(animations().settle, state.animations());
     components::pressable(
-        components::tone_shades(components::ButtonTone::Primary, style),
+        components::shades(components::Tone::Primary, style),
         row()
             .key("review-reveal")
             .role("button")
@@ -48,10 +48,12 @@ pub(super) fn reveal_button(state: &AppState, card_width: f32) -> El {
                     || {
                         components::button_keycap(
                             style.colors,
-                            components::ButtonTone::Primary,
+                            components::Tone::Primary,
                             hint,
                         )
                     },
+                )
+            })
                 )
             })
             .on_press_tx(|app: &mut AppState, tx: &mut Tx| {

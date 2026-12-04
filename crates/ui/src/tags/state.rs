@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use ranki_model::TagUsage;
 use rune::TextEdit;
 
+use crate::icons;
 use crate::selection::Selection;
 /// Whether the dialog adds a tag or renames one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +33,15 @@ impl DialogKind {
         match self {
             Self::Add => "Add tag",
             Self::Rename { .. } => "Rename tag",
+        }
+    }
+
+    /// The mark the dialog's submit button carries.
+    #[must_use]
+    pub const fn glyph(&self) -> &'static rune::Icon {
+        match self {
+            Self::Add => &icons::PLUS,
+            Self::Rename { .. } => &icons::PENCIL,
         }
     }
 

@@ -15,8 +15,10 @@ use rune_kit::{self as kit, Dialog, ScrollBar};
 use crate::{
     app::{Confirmation, State as AppState, on_row},
     browse::icons::SEARCH,
-    components::{self, ButtonTone},
-    icons::{BURY, DECK_BOOK, PAUSE, PENCIL, PLAY, TAG_THIN, TRASH, UNBURY},
+    components::{self, Tone},
+    icons::{
+        BURY, DECK_BOOK, PAUSE, PENCIL, PLAY, SAVE, TAG_THIN, TRASH, UNBURY,
+    },
     menu,
     theme::{self, Bordered, Style},
 };
@@ -509,7 +511,8 @@ fn deck_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
     let style = Style::new(state.colors(), state.theme());
     let button = components::dialog_button(
         style,
-        ButtonTone::Primary,
+        Tone::Primary,
+        &DECK_BOOK,
         "browse-deck-move",
         "Move",
         None,
@@ -573,7 +576,8 @@ fn tag_prompt(
         );
     let save = components::dialog_button(
         style,
-        ButtonTone::Primary,
+        Tone::Primary,
+        &SAVE,
         "browse-tags-save",
         "Save",
         (!theme::is_mobile_width(state.width)).then_some("Enter"),

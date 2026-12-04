@@ -5,7 +5,8 @@ use rune_kit as kit;
 
 use crate::{
     app::State as AppState,
-    components::{self, ButtonTone},
+    components::{self, Tone},
+    icons,
     theme::{self, Style},
 };
 
@@ -119,7 +120,8 @@ fn fsrs_fields(
 pub(super) fn footer(style: Style) -> El {
     let save = components::dialog_button(
         style,
-        ButtonTone::Primary,
+        Tone::Primary,
+        &icons::SAVE,
         "deck-options-save",
         "Save",
         None,
