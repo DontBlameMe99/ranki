@@ -1195,6 +1195,15 @@ fn browse_preview_lists_tags_in_their_own_section() -> Result<(), String> {
         .filter_map(|element| element.text.clone())
         .collect::<Vec<_>>();
     assert_eq!(tags, ["spanish", "verbs"], "the preview lists every tag");
+    let colors = f.rt.state.colors();
+    let chips = descendants(&f.rt, "browse-preview-tags");
+    for tag in ["spanish", "verbs"] {
+        let hue = theme::alpha(theme::tag_hue(tag, colors), 0.16);
+        assert!(
+            chips.iter().any(|element| element.fill == hue),
+            "the {tag} chip paints the hue its name picks"
+        );
+    }
 
     let untagged = *f.cards.first().ok_or("the seeded card is missing")?;
     click_key(&mut f.rt, &format!("browse-row-{untagged}"))?;

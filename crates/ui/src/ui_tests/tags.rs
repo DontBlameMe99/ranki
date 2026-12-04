@@ -8,8 +8,8 @@ use rune::{Color, ElementInfo, Key, Mods};
 
 use super::{
     EPS, Fixture, Rt, STEP, assert_near, by_key, click_key, click_key_with,
-    create_collection, no_save, press, row_count, runtime_at, seed, style,
-    text, text_in,
+    contains, create_collection, near, no_save, press, row_count, runtime_at,
+    seed, style, text, text_in,
 };
 use crate::{
     Options,
@@ -170,6 +170,38 @@ fn the_tags_screen_opens_from_the_rail() -> Result<(), String> {
     assert_near(label.size, 14.0, "the header button label size");
     assert_near(label.weight, 500.0, "the header button label weight");
     Ok(())
+}
+
+#[test]
+fn a_tag_paints_its_own_hue() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    tag_card(&mut f, 0, &["exam", "language::verbs"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    let colors = f.rt.state.colors();
+    let exam = theme::tag_hue("exam", colors);
+    let verbs = theme::tag_hue("language::verbs", colors);
+    assert_ne!(exam, verbs, "two names take their own hues");
+    for (name, hue) in [("exam", exam), ("language::verbs", verbs)] {
+        let row = by_key(&f.rt, &format!("tags-row-{name}"));
+        assert!(
+            tag_tile(&f.rt, &row, hue).is_some(),
+            "the {name} row paints its tile in its hue"
+        );
+    }
+    Ok(())
+}
+
+/// The tile a row opens with: a tinted square in `hue`.
+fn tag_tile(rt: &Rt, row: &ElementInfo, hue: Color) -> Option<ElementInfo> {
+    rt.elements().into_iter().find(|element| {
+        !element.exiting
+            && near(element.rect[2], element.rect[3])
+            && element.rect[2] >= 24.0
+            && element.fill == theme::alpha(hue, 0.16)
+            && contains(row.rect, element.rect)
+    })
 }
 
 #[test]
