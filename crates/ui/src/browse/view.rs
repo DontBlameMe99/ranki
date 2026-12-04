@@ -7,14 +7,12 @@ use crate::theme::Pad;
 use crate::theme::Space;
 use ranki_model::Id;
 use rune::{
-    Align, Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col,
-    el, row, text_input,
+    Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, row,
 };
 use rune_kit::{self as kit, Dialog, ScrollBar};
 
 use crate::{
     app::{Confirmation, State as AppState, on_row},
-    browse::icons::SEARCH,
     components::{self, Tone},
     icons::{
         BURY, DECK_BOOK, PAUSE, PENCIL, PLAY, SAVE, TAG_THIN, TRASH, UNBURY,
@@ -35,9 +33,8 @@ use super::{
         MOBILE_PREVIEW_MIN_HEIGHT, PAGE_GAP, PAGE_MAX_WIDTH,
         PAGE_PAD_BOTTOM_DESKTOP, PAGE_PAD_BOTTOM_MOBILE, PAGE_PAD_TOP_DESKTOP,
         PAGE_PAD_TOP_MOBILE, PAGE_PAD_X_DESKTOP, PAGE_PAD_X_MOBILE,
-        PREVIEW_WIDTH, ROW_MIN_HEIGHT, SEARCH_HEIGHT, SEARCH_ICON_X,
-        SEARCH_TEXT_X, SEARCH_WIDTH, TABLE_MIN_HEIGHT, TITLE_SIZE,
-        TITLE_TRACKING, columns, is_wide,
+        PREVIEW_WIDTH, ROW_MIN_HEIGHT, SEARCH_WIDTH, TABLE_MIN_HEIGHT,
+        TITLE_SIZE, TITLE_TRACKING, columns, is_wide,
     },
     query::schedule_refresh,
     table::{card_row, empty_state, group_row, header_row, row_offsets},
@@ -64,7 +61,7 @@ impl super::State {
     )]
     pub fn view(&self, state: &AppState, cx: &mut Cx<AppState>) -> El {
         let colors = state.colors();
-        let appearance = state.theme();
+        let style = Style::new(colors, state.theme());
         let kit = state.kit();
         let compact = theme::compact_content(state.width);
         let (pad_x, pt, pb) = theme::page_padding(compact);
@@ -75,9 +72,9 @@ impl super::State {
         let table_width = content_width - PREVIEW_WIDTH - GRID_GAP.px();
         let wide = is_wide(state.width) && table_width >= MIN_WIDE_TABLE_WIDTH;
         let header_height = if header_inline {
-            SEARCH_HEIGHT
+            theme::BUTTON_HEIGHT
         } else {
-            35.0 + HEADER_GAP.px() + SEARCH_HEIGHT
+            35.0 + HEADER_GAP.px() + theme::BUTTON_HEIGHT
         };
         let table_columns = columns(wide);
         // The band the shell keeps visible, not the window: the status bar and
@@ -118,7 +115,7 @@ impl super::State {
         let table_room = body_height - GRID_GAP.px() - preview_max;
         let page_scroll = !wide && table_room < TABLE_MIN_HEIGHT;
         let title = Self::title(colors);
-        let search = self.search_field(state, appearance, content_width);
+        let search = self.search_field(style, content_width);
         let header = if header_inline {
             row()
                 .w_full()
@@ -205,54 +202,20 @@ impl super::State {
             .color(colors.text)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the search field needs state, appearance, and measured width"
-    )]
-    fn search_field(
-        &self,
-        state: &AppState,
-        appearance: theme::Theme,
-        content_width: f32,
-    ) -> El {
-        let colors = state.colors();
+    /// The one search bar the app draws, sized to the header.
+    fn search_field(&self, style: Style, content_width: f32) -> El {
         let width = SEARCH_WIDTH.min(content_width);
-        let mut shell = components::search_shell(colors, width)
-            .key("browse-search")
-            .h(SEARCH_HEIGHT)
-            .w(width)
-            .max_w(SEARCH_WIDTH)
-            .pad_x(Space::NONE)
-            .gap_by(Space::NONE)
-            .items_center()
-            .rounded(theme::Rounding::Control)
-            .fill(colors.base)
-            .rim(colors.surface0)
-            .focus_within_ring(1.0, -1.0, colors.mauve)
-            .child(
-                el().absolute(SEARCH_ICON_X, (SEARCH_HEIGHT - 18.0) / 2.0)
-                    .child(components::icon(&SEARCH, 18.0, colors.subtext)),
-            );
-        shell = shell.child(
-            text_input(&self.search, theme::text_style(15.0, 400.0))
-                .key("browse-search-input")
-                .label("Search decks and cards")
-                .single_line()
-                .align_y(Align::Center)
-                .grow(1.0)
-                .min_w(0.0)
-                .pad_l(SEARCH_TEXT_X)
-                .pad_r(Space::BLOCK)
-                .color(colors.text)
-                .placeholder(
-                    "Search fields, tags, decks, note types",
-                    theme::placeholder_color(appearance),
-                )
-                .caret(colors.text, theme::alpha(colors.mauve, 0.3))
-                .on_edit(|state: &mut AppState| &mut state.browse.search)
-                .on_input_change(schedule_refresh),
-        );
-        shell
+        components::SearchBar::new(
+            style,
+            "browse-search",
+            "Search decks and cards",
+            "Search fields, tags, decks, note types",
+            &self.search,
+        )
+        .on_edit(|state: &mut AppState| &mut state.browse.search)
+        .on_change(schedule_refresh)
+        .width(width)
+        .build()
     }
 
     #[expect(

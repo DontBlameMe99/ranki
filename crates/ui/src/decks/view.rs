@@ -686,7 +686,6 @@ fn pending(style: Style) -> El {
 }
 
 fn empty(state: &AppState, style: Style) -> El {
-    let colors = style.colors;
     let (title, detail, label, glyph) = if state.decks.is_empty() {
         (
             "No decks yet",
@@ -720,26 +719,15 @@ fn empty(state: &AppState, style: Style) -> El {
                 state.decks_ui.replace();
             })
     };
-    col()
-        .w_full()
-        .min_h(260.0)
-        .items_center()
-        .justify_center()
-        .gap_by(Space::GROUP)
-        .rounded(theme::Rounding::Panel)
-        .fill(colors.base)
-        .rim(colors.surface0)
-        .child(
-            text(title)
-                .font(theme::text_style(24.0, 700.0))
-                .color(colors.text),
-        )
-        .child(
-            text(detail)
-                .font(theme::text_style(14.0, 400.0))
-                .color(colors.subtext),
-        )
-        .child(action.margin_t(Space::RELATED))
+    components::empty_state(
+        style,
+        "decks-empty",
+        glyph,
+        title,
+        detail,
+        Some(action.margin_t(Space::RELATED)),
+    )
+    .min_h(260.0)
 }
 
 #[cfg(test)]

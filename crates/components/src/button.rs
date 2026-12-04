@@ -36,17 +36,21 @@ pub fn button<S: 'static>(
     label: impl Into<String>,
 ) -> El {
     let shades = shades(tone, style);
+    let words = label.into();
     interaction::<S>(
         shades,
         boxed(shades.fill, shades.ink)
             .child(badge_icon(glyph, GLYPH, shades.ink))
             .child(
-                text(label)
+                text(words.clone())
                     .font(TextStyle::new(BUTTON_TEXT_SIZE, 600.0))
                     .color(shades.ink)
                     .min_w(0.0)
                     .truncate(),
-            ),
+            )
+            // The label is the tooltip, so a button explains itself on hover
+            // without its screen passing anything.
+            .help(words),
     )
 }
 
@@ -107,6 +111,7 @@ pub fn toolbar_button<S: 'static>(
                     .min_w(0.0)
                     .truncate(),
             )
+            .help(label)
             .on_press_tx(handler),
     )
 }

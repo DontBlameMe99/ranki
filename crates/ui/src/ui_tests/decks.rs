@@ -387,26 +387,19 @@ fn decks_header_and_summary_match_the_redesign() -> Result<(), String> {
         assert_type(&text_in(&f.rt, label, &button), 14.0, 500.0, label);
     }
 
-    let search = by_key(&f.rt, "decks-search");
-    let shell_path = search
-        .path
-        .rsplit_once('/')
-        .map(|(path, _)| path.to_owned())
-        .ok_or("no search shell path")?;
-    let shell =
-        f.rt.elements()
-            .into_iter()
-            .find(|element| element.path == shell_path)
-            .ok_or("no search shell")?;
+    // The one search bar: its shell carries the inset, and its field sits at
+    // the shell's own edge.
+    let shell = by_key(&f.rt, "decks-search");
     assert!(
         near(shell.inset[0], 12.0),
         "search shell left inset: {:?}",
         shell.inset
     );
+    let field = by_key(&f.rt, "decks-search-input");
     assert!(
-        near(search.inset[2], 0.0),
-        "search right inset: {:?}",
-        search.inset
+        near(field.inset[2], 0.0),
+        "search field right inset: {:?}",
+        field.inset
     );
 
     let study_all = by_key(&f.rt, "decks-study-all");
@@ -1175,17 +1168,7 @@ fn decks_search_width_follows_the_breakpoint() -> Result<(), String> {
         let mut rt = runtime_at(f.rt.state, viewport);
         rt.frame(0.05);
 
-        let search = by_key(&rt, "decks-search");
-        let shell_path = search
-            .path
-            .rsplit_once('/')
-            .map(|(path, _)| path.to_owned())
-            .ok_or("no search shell path")?;
-        let shell = rt
-            .elements()
-            .into_iter()
-            .find(|element| element.path == shell_path)
-            .ok_or("no search shell")?;
+        let shell = by_key(&rt, "decks-search");
         assert_near(
             shell.rect[2],
             expected,

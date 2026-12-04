@@ -11,13 +11,14 @@ use rune_kit::{self as kit, ScrollBar};
 use crate::theme::Pad;
 use crate::theme::Space;
 use crate::theme::{
-    Bordered, Palette, Rounding, Style, TEXT_HEADING, TEXT_SECTION, alpha,
-    compact_content, page_padding, text_style,
+    Bordered, Palette, Rounding, Style, TEXT_CAPTION, TEXT_HEADING,
+    TEXT_SECTION, alpha, page_padding, text_style,
 };
 
 use crate::icons;
 
 use super::badge::{icon, icon_button};
+use super::look::page_scroll_bar;
 use super::tone::Tone;
 
 type Layout<S> = Box<dyn Fn(&mut S, [f32; 4], &mut Tx)>;
@@ -90,14 +91,11 @@ impl<S: 'static> Page<S> {
         if let Some(run) = self.on_layout {
             viewport = viewport.on_layout_tx(run);
         }
-        ScrollBar::scroll_bar(viewport, kit_theme)
+        ScrollBar::scroll_bar_styled(
+            viewport,
+            page_scroll_bar(kit_theme, self.style.colors),
+        )
     }
-}
-
-/// True when this window width uses a page's compact padding.
-#[must_use]
-pub const fn page_is_compact(width: f32) -> bool {
-    compact_content(width)
 }
 
 /// A page's title row: the title, an optional line under it, and the actions
@@ -150,17 +148,6 @@ pub fn page_title(label: impl Into<String>, ink: Color) -> El {
     text(label).font(TEXT_HEADING).color(ink)
 }
 
-/// A panel: the base fill, the raised rim, and the panel rounding.
-#[must_use]
-pub fn panel(colors: Palette) -> El {
-    col()
-        .w_full()
-        .min_w(0.0)
-        .rounded(Rounding::Panel)
-        .fill(colors.base)
-        .rim(colors.surface0)
-}
-
 /// A card title with an optional control pushed to the right edge.
 #[must_use]
 #[expect(
@@ -190,15 +177,18 @@ pub fn card_header(
     header.children(trailing)
 }
 
-/// What an empty or filtered list says, with the one action that can fill it.
+/// What an empty or filtered list says: one tinted mark, a title, a line of
+/// what to do, and the one action that fills the list. Every list that can be
+/// empty draws this, so an empty screen reads the same wherever it appears.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
-    reason = "an empty state is its style, key, title, detail, and action"
+    reason = "an empty state is its style, key, glyph, title, detail, and action"
 )]
 pub fn empty_state(
     style: Style,
     key: impl Into<String>,
+    glyph: &'static Icon,
     title: impl Into<String>,
     detail: impl Into<String>,
     action: Option<El>,
@@ -210,11 +200,20 @@ pub fn empty_state(
         .min_w(0.0)
         .items_center()
         .justify_center()
-        .gap_by(Space::GROUP)
+        .gap_by(Space::RELATED)
         .pad(Space::SECTION)
         .rounded(Rounding::Panel)
         .fill(colors.base)
         .rim(colors.surface0)
+        .child(
+            row()
+                .size(36.0, 36.0)
+                .items_center()
+                .justify_center()
+                .rounded(Rounding::Control)
+                .fill(alpha(colors.mauve, 0.16))
+                .child(icon(glyph, 18.0, colors.mauve)),
+        )
         .child(
             text(title)
                 .font(text_style(20.0, 700.0))
@@ -226,9 +225,10 @@ pub fn empty_state(
         )
         .child(
             text(detail)
-                .font(TEXT_SECTION)
+                .font(TEXT_CAPTION)
                 .color(colors.subtext)
                 .w_full()
+                .max_w(420.0)
                 .min_w(0.0)
                 .wrap()
                 .align(rune::Align::Center),

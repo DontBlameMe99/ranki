@@ -13,7 +13,7 @@ use ranki_model::NoteModel;
 use rune::tok::{Family, TextStyle};
 use rune::{
     Cx, El, GrowthSpec, Key, KeyEvent, Mods, PointerButton, PointerEvent,
-    ScrollSpec, TextCase, TextEdit, Tx, col, el, row, text,
+    TextCase, TextEdit, Tx, col, el, row, text,
 };
 use rune_kit as kit;
 
@@ -47,7 +47,6 @@ impl State {
         let style = Style::new(state.colors(), state.theme());
         let kit = state.kit();
         let compact = theme::compact_content(state.width);
-        let (px, pt, pb) = theme::page_padding(compact);
         let body = if compact {
             col()
                 .w_full()
@@ -62,30 +61,13 @@ impl State {
                 .child(self.list(state, style).w(LIST_WIDTH).shrink())
                 .child(self.editor(state, style).grow(1.0).min_w(0.0))
         };
-        kit::ScrollBar::scroll_bar(
-            col()
-                .key("note-types-scroll")
-                .w_full()
-                .h_full()
-                .min_h(0.0)
-                .fill(style.colors.mantle)
-                .scroll(ScrollSpec::default())
-                // The page inset sits on the content: a scroll viewport sizes
-                // its scrollable height to its last child, so its own bottom
-                // padding would never show at the end of the scroll.
-                .child(
-                    col()
-                        .w_full()
-                        .gap_by(Space::SECTION)
-                        .pad_x(px)
-                        .pad_t(pt)
-                        .pad_b(pb)
-                        .child(self.header(style))
-                        .children(self.selection_bar(state, style))
-                        .child(body),
-                ),
-            &kit,
-        )
+        let mut page =
+            components::Page::new(style, "note-types-scroll", compact)
+                .child(self.header(style));
+        if let Some(bar) = self.selection_bar(state, style) {
+            page = page.child(bar);
+        }
+        page.child(body).build(&kit)
     }
 
     /// The new-note-type dialog and the list's right-click menu, mounted above

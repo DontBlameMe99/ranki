@@ -148,7 +148,7 @@ fn the_tags_screen_opens_from_the_rail() -> Result<(), String> {
         "the seeded tag has its row"
     );
     assert!(
-        by_key(&f.rt, "tags-search").focused,
+        by_key(&f.rt, "tags-search-input").focused,
         "the search takes focus"
     );
 

@@ -486,6 +486,8 @@ fn chips(
                 .checked(*picked)
                 .focusable(true)
                 .h(34.0)
+                .min_w(0.0)
+                .shrink()
                 .pad_x(Space::RELATED)
                 .rounded(theme::Rounding::Chip)
                 .items_center()
@@ -503,7 +505,9 @@ fn chips(
                 .child(
                     text(label.clone())
                         .font(TextStyle::new(13.0, 500.0))
-                        .color(ink),
+                        .color(ink)
+                        .min_w(0.0)
+                        .truncate(),
                 ),
         );
     }

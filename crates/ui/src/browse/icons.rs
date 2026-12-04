@@ -2,12 +2,6 @@
 
 use rune::Icon;
 
-pub static SEARCH: Icon = Icon {
-    name: "browse-icon-search",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></g>"#,
-};
-
 pub static CHEVRON_RIGHT: Icon = Icon {
     name: "browse-icon-chevron-right",
     view: 24.0,

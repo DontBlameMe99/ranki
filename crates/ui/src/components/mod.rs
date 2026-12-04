@@ -10,6 +10,18 @@ use rune::{El, Icon, Tx};
 
 pub use ranki_components::*;
 
+/// A scrolling page bound to this app's state.
+pub type Page = ranki_components::Page<AppState>;
+
+/// A modal dialog bound to this app's state.
+pub type Modal = ranki_components::Modal<AppState>;
+
+/// A row of exclusive options bound to this app's state.
+pub type Segmented = ranki_components::Segmented<AppState>;
+
+/// The one search bar, bound to this app's state.
+pub type SearchBar<'a> = ranki_components::SearchBar<'a, AppState>;
+
 /// An action button with a leading icon, `label` wide.
 #[must_use]
 #[expect(

@@ -8,8 +8,7 @@ use std::borrow::Cow;
 
 use ranki_model::TagUsage;
 use rune::{
-    Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row,
-    text,
+    Cx, El, GrowthSpec, Key, KeyEvent, TextEdit, Tx, col, el, row, text,
 };
 use rune_kit as kit;
 
@@ -32,39 +31,18 @@ use crate::theme::Space;
 const SEARCH_WIDTH: f32 = 280.0;
 /// Height of one row, so the virtual list places and measures it exactly.
 const ROW_HEIGHT: f32 = 64.0;
-/// Side of the icon tile every row opens with.
-const TILE: f32 = 36.0;
 
 impl State {
     pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
         let style = Style::new(state.colors(), state.theme());
         let kit = state.kit();
         let compact = theme::compact_content(state.width);
-        let (px, pt, pb) = theme::page_padding(compact);
-        kit::ScrollBar::scroll_bar(
-            col()
-                .key("tags-scroll")
-                .w_full()
-                .h_full()
-                .min_h(0.0)
-                .fill(style.colors.mantle)
-                .scroll(ScrollSpec::default())
-                // The page inset sits on the content: a scroll viewport sizes
-                // its scrollable height to its last child, so its own bottom
-                // padding would never show at the end of the scroll.
-                .child(
-                    col()
-                        .w_full()
-                        .gap_by(Space::SECTION)
-                        .pad_x(px)
-                        .pad_t(pt)
-                        .pad_b(pb)
-                        .child(self.header(state, style))
-                        .children(self.selection_bar(style))
-                        .child(self.body(style)),
-                ),
-            &kit,
-        )
+        let mut page = components::Page::new(style, "tags-scroll", compact)
+            .child(self.header(state, style));
+        if let Some(bar) = self.selection_bar(style) {
+            page = page.child(bar);
+        }
+        page.child(self.body(style)).build(&kit)
     }
 
     /// The add and rename dialog, mounted above the shell.
@@ -237,25 +215,15 @@ impl State {
     }
 
     fn search_field(&self, style: Style) -> El {
-        let colors = style.colors;
-        components::search_shell(colors, 0.0)
-            .focus_within_ring(1.0, -1.0, colors.mauve)
-            .child(components::icon(&icons::DECK_SEARCH, 18.0, colors.subtext))
-            .child(
-                rune::text_input(&self.search, theme::text_style(15.0, 400.0))
-                    .key("tags-search")
-                    .label("Search tags")
-                    .single_line()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .color(colors.text)
-                    .placeholder(
-                        "Search tags",
-                        theme::placeholder_color(style.theme),
-                    )
-                    .caret(colors.text, theme::alpha(colors.mauve, 0.3))
-                    .on_edit(|state: &mut AppState| &mut state.tags.search),
-            )
+        components::SearchBar::new(
+            style,
+            "tags-search",
+            "Search tags",
+            "Search tags",
+            &self.search,
+        )
+        .on_edit(|state: &mut AppState| &mut state.tags.search)
+        .build()
     }
 
     fn body(&self, style: Style) -> El {
@@ -489,39 +457,7 @@ fn empty_state(
     detail: &str,
     style: Style,
 ) -> El {
-    let colors = style.colors;
-    col()
-        .key(key)
-        .w_full()
-        .items_center()
-        .gap_by(Space::RELATED)
-        .pad(Space::SECTION)
-        .rounded(Rounding::Panel)
-        .fill(colors.base)
-        .rim(colors.surface0)
-        .child(
-            row()
-                .size(TILE, TILE)
-                .items_center()
-                .justify_center()
-                .rounded(Rounding::Control)
-                .fill(theme::alpha(colors.mauve, 0.16))
-                .child(components::icon(&icons::TAG_THIN, 18.0, colors.mauve)),
-        )
-        .child(
-            text(title.to_owned())
-                .font(theme::text_style(15.0, 600.0))
-                .color(colors.text),
-        )
-        .child(
-            text(detail.to_owned())
-                .font(theme::text_style(13.0, 400.0))
-                .color(colors.subtext)
-                .align(rune::Align::Center)
-                .wrap()
-                .max_w(420.0)
-                .w_full(),
-        )
+    components::empty_state(style, key, &icons::TAG_THIN, title, detail, None)
 }
 
 /// A tag's note count as its row's quiet line shows it.

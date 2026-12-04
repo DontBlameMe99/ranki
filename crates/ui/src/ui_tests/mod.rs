@@ -9,6 +9,7 @@ mod exam;
 mod filtered_deck;
 mod math_parity;
 mod note_types;
+mod overflow;
 mod popups;
 mod review;
 mod settings;

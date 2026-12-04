@@ -282,8 +282,8 @@ pub(super) fn occlusion_editor(
             mask_el = mask_el.child(
                 row()
                     .absolute(
-                        w - s::MASK_HANDLE_SIZE / 2.0,
-                        -s::MASK_HANDLE_SIZE / 2.0,
+                        (w - s::MASK_HANDLE_SIZE).max(0.0),
+                        Space::INLINE.px() * 0.5,
                     )
                     .size(s::MASK_HANDLE_SIZE, s::MASK_HANDLE_SIZE)
                     .center()

@@ -11,8 +11,7 @@ use rune::{Align, El, Icon, TextEdit, TextStyle, Tx, el, row, text_input};
 use crate::theme::Pad;
 use crate::theme::Space;
 use crate::theme::{
-    BUTTON_HEIGHT, Bordered, Palette, Rounding, Style, alpha,
-    placeholder_color, text_style,
+    BUTTON_HEIGHT, Bordered, Rounding, Style, alpha, placeholder_color,
 };
 
 use crate::icons;
@@ -116,6 +115,28 @@ impl<'a, S: 'static> SearchBar<'a, S> {
     #[must_use]
     pub fn build(self) -> El {
         let colors = self.style.colors;
+        // The edit binding belongs on the field itself: Rune keeps the access
+        // on the element that owns the input, not on the row around it.
+        let mut field = text_input(self.input, SEARCH_TEXT)
+            .key(format!("{}-input", self.key))
+            .label(self.label.clone())
+            .single_line()
+            .align_y(Align::Center)
+            .grow(1.0)
+            .min_w(0.0)
+            .color(colors.text)
+            .placeholder(
+                self.placeholder.clone(),
+                placeholder_color(self.style.theme),
+            )
+            .caret(colors.text, alpha(colors.mauve, 0.3));
+        if let Some(edit) = self.on_edit.clone() {
+            field = field.on_edit(move |state: &mut S| edit(state));
+        }
+        if let Some(change) = self.on_change.clone() {
+            let hook = move |state: &mut S, tx: &mut Tx| change(state, tx);
+            field = field.on_input_change(hook);
+        }
         let mut shell = row()
             .key(self.key.clone())
             .h(BUTTON_HEIGHT)
@@ -128,28 +149,7 @@ impl<'a, S: 'static> SearchBar<'a, S> {
             .fill(colors.surface0)
             .focus_within_ring(1.0, -1.0, colors.mauve)
             .child(icon(self.glyph, 18.0, colors.subtext))
-            .child(
-                text_input(self.input, SEARCH_TEXT)
-                    .key(format!("{}-input", self.key))
-                    .label(self.label.clone())
-                    .single_line()
-                    .align_y(Align::Center)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .color(colors.text)
-                    .placeholder(
-                        self.placeholder.clone(),
-                        placeholder_color(self.style.theme),
-                    )
-                    .caret(colors.text, alpha(colors.mauve, 0.3)),
-            );
-        if let Some(edit) = self.on_edit.clone() {
-            shell = shell.on_edit(move |state: &mut S| edit(state));
-        }
-        if let Some(change) = self.on_change.clone() {
-            let hook = move |state: &mut S, tx: &mut Tx| change(state, tx);
-            shell = shell.on_input_change(hook);
-        }
+            .child(field);
         if let Some(cap) = self.cap {
             shell = shell.child(keycap(colors, false, cap));
         }
@@ -158,50 +158,6 @@ impl<'a, S: 'static> SearchBar<'a, S> {
             None => shell.w_full(),
         }
     }
-}
-
-/// A single-line text field on the raised surface, for a name or a number.
-/// Attach its binding, label, and handlers where the form lives.
-#[must_use]
-pub fn text_field(
-    style: Style,
-    input: &TextEdit,
-    key: impl Into<String>,
-) -> El {
-    let colors = style.colors;
-    row()
-        .key(key)
-        .min_h(BUTTON_HEIGHT)
-        .min_w(0.0)
-        .shrink()
-        .items_center()
-        .pad_x(Space::RELATED)
-        .rounded(Rounding::Control)
-        .fill(colors.surface0)
-        .focus_within_ring(1.0, -1.0, colors.mauve)
-        .child(
-            text_input(input, text_style(14.0, 400.0))
-                .single_line()
-                .align_y(Align::Center)
-                .grow(1.0)
-                .min_w(0.0)
-                .color(colors.text)
-                .placeholder("", placeholder_color(style.theme)),
-        )
-}
-
-/// The one search shell the app draws, for a caller that supplies the field.
-#[must_use]
-pub fn search_shell(colors: Palette, width: f32) -> El {
-    row()
-        .h(BUTTON_HEIGHT)
-        .w(width)
-        .max_w(460.0)
-        .pad_x(Space::RELATED)
-        .gap_by(Space::GROUP)
-        .items_center()
-        .rounded(Rounding::Control)
-        .fill(colors.surface0)
 }
 
 /// A one point divider that fills its row.

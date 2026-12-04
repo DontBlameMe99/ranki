@@ -17,9 +17,7 @@ use rune_kit::{self as kit, ScrollBar};
 use crate::icons;
 use crate::theme::Pad;
 use crate::theme::Space;
-use crate::theme::{
-    Bordered, Palette, Rounding, Style, TEXT_SECTION, alpha, text_style,
-};
+use crate::theme::{Bordered, Palette, Rounding, Style, alpha, text_style};
 
 use super::badge::icon_button;
 use super::tone::Tone;
@@ -305,18 +303,6 @@ pub fn modal_actions(actions: Vec<El>) -> El {
         .justify_end()
         .gap_by(Space::RELATED)
         .children(actions)
-}
-
-/// The lead-in a dialog's title row uses when it needs one icon for its body.
-#[must_use]
-pub fn dialog_body(children: Vec<El>) -> El {
-    col().w_full().gap_by(Space::BLOCK).children(children)
-}
-
-/// A section title inside a dialog body.
-#[must_use]
-pub fn section_label(colors: Palette, label: impl Into<String>) -> El {
-    text(label).font(TEXT_SECTION).color(colors.text)
 }
 
 /// A dialog action built from a tone, an icon, a label, and a handler.

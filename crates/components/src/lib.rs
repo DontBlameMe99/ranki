@@ -30,19 +30,19 @@ pub use badge::{
 };
 pub use button::{button, button_keycap, dialog_button, toolbar_button};
 pub use deck::{label as deck_label, path as deck_path};
-pub use field::{SearchBar, divider, search_shell, text_field};
+pub use field::{SearchBar, divider};
 pub use look::{
     SCROLL_BAR_GAP, TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY, kit, page_scroll_bar,
     tooltip_look,
 };
 pub use popup::{
     KeyPreview, Modal, action as dialog_action, close_on_outside_press,
-    dialog_body, modal_actions, modal_header, modal_layer, modal_scrim, popup,
-    popup_backdrop, section_label,
+    modal_actions, modal_header, modal_layer, modal_scrim, popup,
+    popup_backdrop,
 };
 pub use screen::{
-    Page, SelectionAction, card_header, empty_state, page_header,
-    page_is_compact, page_title, panel, selection_bar,
+    Page, SelectionAction, card_header, empty_state, page_header, page_title,
+    selection_bar,
 };
 pub use segmented::Segmented;
 pub use tags::{CHIP_H, MIN_H, PAD_X, PAD_Y};

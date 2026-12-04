@@ -153,7 +153,7 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
             open_create(state);
         }
         UiAction::FocusDeckSearch => {
-            tx.focus("decks-search", true);
+            tx.focus("decks-search-input", true);
         }
         UiAction::Space => {
             if crate::review::space_settled(state) {
