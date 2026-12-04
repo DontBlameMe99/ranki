@@ -121,8 +121,10 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
         .pad_x(Space::SECTION)
         .pad_b(Space::SECTION)
         .child(accept_button);
+    // A tag or a card front can arrive as one long word, and the dialog breaks
+    // its description at spaces only.
     Dialog::new("confirm", title)
-        .description(detail)
+        .description(breakable(&detail))
         .width((state.width - 32.0).clamp(0.0, 420.0))
         .fit()
         .open(true)
@@ -277,6 +279,46 @@ fn help_row(
         )
 }
 
+/// A zero-width space: the dialog's word wrap breaks at it and it draws nothing.
+const BREAK: char = '\u{200b}';
+
+/// A word this long can pass a dialog's width before word wrap finds a space.
+const LONG_WORD: usize = 24;
+
+/// Characters between the break opportunities a long word gets.
+const BREAK_EVERY: usize = 8;
+
+/// `detail` with a break opportunity inside every word too long to wrap.
+///
+/// The confirmation's description wraps at spaces, so a tag name or a card
+/// front without one runs past the panel. Shorter words are left alone, and
+/// the text on screen is unchanged: a zero-width space takes no room.
+fn breakable(detail: &str) -> String {
+    detail
+        .split(' ')
+        .map(breakable_word)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// One word, broken every [`BREAK_EVERY`] characters when it can outrun a
+/// dialog's width.
+fn breakable_word(word: &str) -> String {
+    if word.chars().count() <= LONG_WORD {
+        return word.to_owned();
+    }
+    let mut out = String::new();
+    let mut position: usize = 0;
+    for ch in word.chars() {
+        if position > 0 && position.is_multiple_of(BREAK_EVERY) {
+            out.push(BREAK);
+        }
+        out.push(ch);
+        position = position.saturating_add(1);
+    }
+    out
+}
+
 /// What a tag removal does, spelled out for the confirmation.
 ///
 /// Removing a tag takes the tags under it with it, so the note count only
@@ -313,5 +355,36 @@ pub fn confirm(state: &mut AppState, tx: &mut Tx) {
             tags::remove_tag(state, &name, tx);
         }
         Confirmation::Reload => state.reload_collection(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BREAK, breakable};
+
+    #[test]
+    fn a_sentence_of_short_words_is_left_alone() {
+        let detail = "exam carries no notes and will be deleted.";
+        assert_eq!(breakable(detail), detail);
+    }
+
+    #[test]
+    fn a_long_name_breaks_inside_itself() {
+        let name = "a".repeat(72);
+        let detail = breakable(&format!("{name} carries no notes."));
+        assert!(detail.starts_with(&format!("aaaaaaaa{BREAK}aaaaaaaa{BREAK}")));
+        assert_eq!(
+            detail.replace(BREAK, ""),
+            format!("{name} carries no notes.")
+        );
+        assert_eq!(detail.matches(BREAK).count(), 8);
+    }
+
+    #[test]
+    fn the_longest_word_left_alone_is_untouched() {
+        let fitting = "a".repeat(super::LONG_WORD);
+        assert_eq!(breakable(&fitting), fitting);
+        let overlong = "a".repeat(super::LONG_WORD + 1);
+        assert_eq!(breakable(&overlong).matches(BREAK).count(), 3);
     }
 }
