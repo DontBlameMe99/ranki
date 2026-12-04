@@ -43,5 +43,5 @@ pub use popup::{
 pub use screen::{Page, card_header, empty_state, page_header, page_title};
 pub use segmented::Segmented;
 pub use tags::{CHIP_H, MIN_H, PAD_X, PAD_Y};
-pub use tip::Tip;
+pub use tip::{Tip, tip_layer};
 pub use tone::{Shades, Tone, interaction, pressable, shades};
