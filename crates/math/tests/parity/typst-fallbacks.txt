@@ -1,0 +1,65 @@
+# Math the Typst editor keeps as LaTeX, one body per line.
+# Every entry is math the conversion cannot carry: a box, a color, a
+# delimiter, or a symbol `Tylax` writes without reading back. The list
+# only shrinks, and `the_typst_editor_keeps_the_pinned_math_as_latex`
+# fails when an entry stops falling back or a new one starts.
+9 \bmod 4
+9 \pmod{4}
+\Bigl[ x \Bigr]
+\S \P \dag \ddag
+\acute{x} \grave{x} \breve{x} \check{x} \mathring{x}
+\bcancel{x}
+\begin{Vmatrix} a & b \\ c & d \end{Vmatrix}
+\begin{alignat}{2} a &= b & c &= d \end{alignat}
+\begin{array}{c|c} a & b \\ \hline c & d \end{array}
+\begin{array}{lr} a & b \end{array}
+\begin{subarray}{l} a \\ b \end{subarray}
+\biggl\{ x \biggr\}
+\bigl( x \bigr)
+\boxed{x + y}
+\color{red}{x}
+\copyright \circledR \yen \pounds \cent
+\dbinom{n}{k}
+\dddot{x}
+\ddot{x}
+\dotsc
+\genfrac{(}{)}{0pt}{}{a}{b}
+\hphantom{x} y
+\iff
+\impliedby
+\implies
+\lbrack x \rbrack
+\left[ \begin{matrix} a \end{matrix} \right]
+\lvert x \rvert
+\mathbf{v}
+\mathbf{x}
+\mathellipsis
+\mathscr{F}
+\mathstrut x
+\overset{a}{b}
+\phantom{x} + y
+\raisebox{1em}{x}
+\smash{\frac{a}{b}}
+\stackrel{a}{b}
+\substack{a \\ b}
+\tbinom{n}{k}
+\textcolor{blue}{y}
+\underset{a}{b}
+\verb|x|
+\vert x \Vert x
+\vphantom{\frac{a}{b}} y
+\xcancel{x}
+a \hspace*{2pt} b
+a \hspace{1em} b
+a \kern{0.2em} b
+a \medspace b
+a \mkern{18mu} b
+a \not\equiv b
+a \not\subset b
+a \sim b
+a \xRightarrow{y} b
+a \xleftarrow{x} b
+a \xrightarrow{n \to \infty} b
+p \iff q
+p \implies q
+p \implies q \impliedby r

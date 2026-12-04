@@ -7,6 +7,7 @@ mod browse;
 mod decks;
 mod exam;
 mod filtered_deck;
+mod math_parity;
 mod note_types;
 mod popups;
 mod review;

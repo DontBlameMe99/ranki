@@ -64,6 +64,14 @@
               pkgs.lib.hasInfix "/tests/fixtures/" (toString path)
               && type == "regular"
             )
+            # The parity corpus and its MathJax recording, read by the tests.
+            || (
+              pkgs.lib.hasInfix "/tests/parity/" (toString path)
+              && type == "regular"
+            )
+            # The glyph and Typst identifier tables, embedded with
+            # `include_str!`.
+            || (pkgs.lib.hasSuffix ".tsv" path && type == "regular")
             # The window icon and the Windows executable icon, embedded with
             # `include_bytes!` and the build script.
             || (
@@ -218,10 +226,18 @@
             ripsecrets.enable = true;
             typos = {
               enable = true;
+              # The generated glyph table and oracle record TeX command names,
+              # not prose.
+              settings.config.files.extend-exclude = [
+                "crates/math/src/glyphs.tsv"
+                "crates/math/tests/parity/mathjax.json"
+              ];
               settings.config.default.extend-words = {
                 PN = "PN";
-                # `\nin` is an amssymb alias for `\notin`.
+                # `\nin` is an amssymb alias for `\notin`, and `\hom` is the
+                # TeX operator for a hom-set.
                 nin = "nin";
+                hom = "hom";
               };
             };
             check-toml.enable = true;
