@@ -5925,6 +5925,42 @@ fn the_gui_store_edits_tags_on_the_selected_notes() {
 }
 
 #[test]
+fn the_gui_store_buries_and_unburies_selected_cards() {
+    let (_directory, path) = fixture();
+    let mut collection = Collection::open(&path).expect("open");
+    let first = collection
+        .add_note(&note(&["first", "back"], &[]))
+        .expect("first note")[0];
+    let second = collection
+        .add_note(&note(&["second", "back"], &[]))
+        .expect("second note")[0];
+    drop(collection);
+
+    let mut store = ReopeningCollection::new(&path);
+    assert_eq!(
+        store.bury_cards(&[first, second]).expect("bury"),
+        2,
+        "the reopened store forwards the bury instead of refusing it"
+    );
+    assert!(is_buried(&store, first), "the first card is buried");
+    assert_eq!(
+        store.unbury_cards(&[first]).expect("unbury"),
+        1,
+        "one card comes back"
+    );
+    assert!(!is_buried(&store, first), "the first card is back");
+    assert!(is_buried(&store, second), "the second card stays buried");
+}
+
+/// Whether the stored card sits in a buried queue.
+fn is_buried(store: &ReopeningCollection, id: ranki_model::Id) -> bool {
+    matches!(
+        store.card(id).expect("card").expect("exists").queue,
+        CardQueue::Buried | CardQueue::ManuallyBuried
+    )
+}
+
+#[test]
 fn public_canonify_refreshes_the_tag_cache_without_bumping_mod() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");

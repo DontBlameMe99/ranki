@@ -8,9 +8,11 @@ mod metrics;
 mod query;
 mod table;
 mod view;
+mod writes;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use ranki_model::{BrowseCard, Card, Id, RemovedCards};
@@ -20,11 +22,15 @@ use crate::app::{State as AppState, View};
 use crate::selection::Selection;
 
 use self::{
+    actions::{finish_write, refresh_writes},
     data::{BrowseEntry, BrowseHit, BrowserRow},
     query::{dispatch_query, poll, refresh_browse},
 };
 
 pub use self::actions::{handle, remove_cards};
+pub use self::writes::Queue;
+#[cfg(test)]
+pub use self::writes::{Job, Outcome};
 
 #[cfg(test)]
 pub use self::query::queue_result;
@@ -37,6 +43,8 @@ const INITIAL_ROWS: usize = 64;
 const MIN_WIDE_TABLE_WIDTH: f32 = 420.0;
 /// How often a visible Browse screen asks to be woken while a query is in flight.
 const IN_FLIGHT_POLL_SECONDS: f64 = 0.05;
+/// How often the window asks to be woken while a write is still owed.
+const WRITE_POLL_SECONDS: f64 = 0.05;
 
 pub type BrowseResult = Result<Vec<BrowseCard>, String>;
 
@@ -132,6 +140,8 @@ pub struct State {
     prompt: Option<Prompt>,
     tag_input: TextEdit,
     tag_chips: Vec<String>,
+    /// Writes the window runs off its own thread.
+    pub queue: Queue,
     /// The last write this screen made, until Ctrl Z reverses it.
     undo: Option<UndoEntry>,
 }
@@ -169,7 +179,34 @@ pub fn tick(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     changed
 }
 
+/// Called from the app's poll loop. Commits the writes the worker finished, so
+/// the screen reads the collection again, and keeps asking for wakes while a
+/// write is still owed.
+pub fn poll_writes(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    while let Some(outcome) = state.browse.queue.poll() {
+        finish_write(state, outcome);
+        changed = true;
+    }
+    if changed {
+        refresh_writes(state);
+    }
+    if state.browse.queue.pending() > 0 {
+        tx.wake_at(now + WRITE_POLL_SECONDS);
+    }
+    changed
+}
+
 impl State {
+    /// Writes that run beside the window, on the collection at `path`.
+    #[must_use]
+    pub fn with_background_writes(path: &Path) -> Self {
+        Self {
+            queue: Queue::background(path),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn restore_ui(
         &mut self,
         expanded: &[String],

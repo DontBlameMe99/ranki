@@ -329,6 +329,8 @@ impl Store for ReopeningCollection {
         apply_review_with_effects(decision: &ReviewDecision, options: &ApplyReviewOptions)
             -> Result<AppliedReview, StoreError>;
         update_card(card: &Card, now_secs: i64) -> Result<(), StoreError>;
+        bury_cards(ids: &[Id]) -> Result<usize, StoreError>;
+        unbury_cards(ids: &[Id]) -> Result<usize, StoreError>;
         suspend_card(card: &Card) -> Result<(), StoreError>;
         bury_card(card: &Card) -> Result<(), StoreError>;
         create_filtered_deck(name: &str, definition: &FilteredDeck, allow_empty: bool)
