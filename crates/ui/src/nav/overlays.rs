@@ -228,7 +228,7 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         );
     }
     actions = actions.child(
-        components::button(style, Tone::Neutral, &icons::CHECK, "Done")
+        components::button(style, Tone::Primary, &icons::CHECK, "Done")
             .key("help-done")
             .on_press_tx(|state: &mut AppState, _tx| close_help(state)),
     );
