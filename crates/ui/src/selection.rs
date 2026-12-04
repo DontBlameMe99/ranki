@@ -38,10 +38,6 @@ impl<T: PartialEq + Clone> Selection<T> {
         self.anchor.as_ref()
     }
 
-    pub const fn len(&self) -> usize {
-        self.items.len()
-    }
-
     pub const fn is_empty(&self) -> bool {
         self.items.is_empty()
     }

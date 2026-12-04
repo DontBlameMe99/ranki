@@ -15,12 +15,12 @@ use rune_kit as kit;
 use crate::{
     app::State as AppState,
     components::{self, Shades, Tone},
-    icons,
+    icons, menu,
     theme::{self, Bordered, Edge, Palette, Rounding, Style},
 };
 
 use super::actions::{
-    ask_remove, browse_tag, clear_selection, click_tag, close_dialog, open_add,
+    ask_remove, browse_tag, click_tag, close_dialog, open_add, open_menu,
     open_rename, submit,
 };
 use super::state::State;
@@ -37,16 +37,46 @@ impl State {
         let style = Style::new(state.colors(), state.theme());
         let kit = state.kit();
         let compact = theme::compact_content(state.width);
-        let mut page = components::Page::new(style, "tags-scroll", compact)
-            .child(self.header(state, style));
-        if let Some(bar) = self.selection_bar(style) {
-            page = page.child(bar);
-        }
-        page.child(self.body(style)).build(&kit)
+        components::Page::new(style, "tags-scroll", compact)
+            .child(self.header(state, style))
+            .child(self.body(style))
+            .build(&kit)
     }
 
-    /// The add and rename dialog, mounted above the shell.
+    /// The row menu and the add and rename dialog, mounted above the shell.
     pub fn overlays(
+        &self,
+        state: &AppState,
+        layer: &mut Vec<El>,
+        kit: &kit::Kit,
+    ) {
+        self.menu_overlay(layer, kit);
+        self.dialog_overlay(state, layer, kit);
+    }
+
+    /// The menu a right click on a row opened, anchored at the press. It acts
+    /// on what the search leaves of the selection: one name offers a rename,
+    /// several only a removal.
+    fn menu_overlay(&self, layer: &mut Vec<El>, kit: &kit::Kit) {
+        let Some(at) = self.menu else {
+            return;
+        };
+        let picked = self.visible_selection();
+        let mut builder = kit::Menu::new("tags-menu")
+            .label("Tag actions")
+            .open(true)
+            .at(at.x, at.y)
+            .on_close(|state: &mut AppState| state.tags.menu = None);
+        builder = match picked.as_slice() {
+            [name] => one_tag_menu(builder, name),
+            [] => return,
+            many => many_tags_menu(builder, many.len()),
+        };
+        let _ = builder.build(kit, layer);
+    }
+
+    /// The add and rename dialog.
+    fn dialog_overlay(
         &self,
         state: &AppState,
         layer: &mut Vec<El>,
@@ -145,31 +175,6 @@ impl State {
         }
     }
 
-    /// What a bulk action has selected, above the list. One tag is the row
-    /// itself, so the bar waits for a second pick and stays away while it does
-    /// not show any of them.
-    fn selection_bar(&self, style: Style) -> Option<El> {
-        let picked = self.visible_selection();
-        if self.selection.len() < 2 || picked.is_empty() {
-            return None;
-        }
-        let count = picked.len();
-        let noun = if count == 1 { "tag" } else { "tags" };
-        Some(components::selection_bar(
-            style,
-            "tags-selection",
-            format!("{count} {noun} selected"),
-            Some((
-                format!("Remove {noun}"),
-                &icons::TRASH,
-                Box::new(|state: &mut AppState, _tx: &mut Tx| {
-                    ask_remove(state, state.tags.visible_selection());
-                }),
-            )),
-            clear_selection,
-        ))
-    }
-
     fn search_field(&self, style: Style) -> El {
         components::SearchBar::new(
             style,
@@ -231,6 +236,39 @@ impl State {
     }
 }
 
+/// The menu of one picked tag: a rename, and its removal.
+fn one_tag_menu(builder: kit::Menu, name: &str) -> kit::Menu {
+    let rename = name.to_owned();
+    let remove = name.to_owned();
+    builder
+        .item(menu::item("Rename", &icons::PENCIL).on_select_tx(
+            move |state: &mut AppState, tx: &mut Tx| {
+                state.tags.menu = None;
+                open_rename(state, &rename, tx);
+            },
+        ))
+        .separator()
+        .item(
+            menu::item("Remove", &icons::TRASH)
+                .danger(true)
+                .on_select_tx(move |state: &mut AppState, _tx| {
+                    state.tags.menu = None;
+                    ask_remove(state, vec![remove.clone()]);
+                }),
+        )
+}
+
+/// The menu of several picked tags: only their removal.
+fn many_tags_menu(builder: kit::Menu, count: usize) -> kit::Menu {
+    builder.item(
+        menu::item(format!("Remove {count} tags"), &icons::TRASH)
+            .danger(true)
+            .on_select_tx(move |state: &mut AppState, _tx| {
+                state.tags.menu = None;
+                ask_remove(state, state.tags.visible_selection());
+            }),
+    )
+}
 /// The key a row of the list carries, so a row keeps its measured height while
 /// the tags around it change.
 fn row_key(state: &AppState, index: usize) -> Cow<'_, str> {
@@ -254,13 +292,15 @@ fn add_button(style: Style) -> El {
 
 /// One tag: its icon and its name over its note count, then its actions. A
 /// press on the tile or the name selects the tag and a double click renames
-/// it, while the row's search action opens Browse on the cards it tags.
+/// it, the row's search action opens Browse on the cards it tags, and a right
+/// click anywhere on the row opens its menu.
 fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
     let Some(tag) = state.tags.tag(index) else {
         return el().h(ROW_HEIGHT).w_full();
     };
     let colors = style.colors;
     let selected = state.tags.selection.contains(&tag.name);
+    let name = tag.name.clone();
     row()
         .key(format!("tags-row-{}", tag.name))
         .w_full()
@@ -277,6 +317,11 @@ fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
         // A rule between rows, never under the last one, so the list reads as
         // one panel.
         .rim_on(last_rule(index, count), colors.surface0)
+        .on_secondary_press(
+            move |state: &mut AppState, press: rune::PointerPress, _tx| {
+                open_menu(state, &name, press);
+            },
+        )
         .child(open_cell(tag, selected, style))
         .child(search_action(tag, style))
         .child(rename_action(tag, style))

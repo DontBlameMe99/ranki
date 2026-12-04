@@ -441,8 +441,9 @@ fn scene_note_types(state: &mut State) {
     note_types::refresh(state);
 }
 
-/// The type list with two more types picked, so the bulk bar shows. The range
-/// grows from the type the editor already shows, as a Shift-click would.
+/// The type list with three types picked and their menu open. The range grows
+/// from the type the editor already shows, as a Shift-click would, and the
+/// press that opens the menu lands on the last row of it.
 fn scene_note_types_selected(state: &mut State) {
     scene_note_types(state);
     let order = state
@@ -456,6 +457,11 @@ fn scene_note_types_selected(state: &mut State) {
             ..rune::Mods::default()
         };
         state.note_types.selection.click(*id, &order, shift);
+        note_types::open_menu(
+            state,
+            *id,
+            rune::PointerPress { x: 300.0, y: 290.0 },
+        );
     }
 }
 
@@ -479,8 +485,9 @@ fn scene_tags(state: &mut State) {
     state.tags.changed();
 }
 
-/// The tag list with two tags picked, so the bulk bar shows: a Ctrl-click
-/// starts the pick and a Shift-click takes the row beside it.
+/// The tag list with two tags picked and their menu open: a Ctrl-click starts
+/// the pick, a Shift-click takes the row beside it, and the press that opens
+/// the menu lands on the row the range ended on.
 fn scene_tags_selected(state: &mut State) {
     scene_tags(state);
     let order = state.tags.visible_names();
@@ -497,6 +504,7 @@ fn scene_tags_selected(state: &mut State) {
     };
     if let Some(name) = order.get(2) {
         state.tags.selection.click(name.clone(), &order, shift);
+        state.tags.menu = Some(rune::PointerPress { x: 300.0, y: 320.0 });
     }
 }
 

@@ -1,11 +1,11 @@
 //! Note type actions: the draft's edits, the store writes, and the dialogs.
 
 use ranki_model::Id;
-use rune::{Mods, TextEdit, Tx};
+use rune::{Mods, PointerPress, TextEdit, Tx};
 
 use crate::app::{Confirmation, State as AppState, ToastKind, View};
 
-use super::state::{Create, Draft, Template};
+use super::state::{Create, Draft, Menu, Template};
 
 /// Loads the screen: keeps the selection on a stored type and reloads its
 /// draft, so entering the screen drops an unsaved edit.
@@ -37,7 +37,7 @@ fn draft_for(state: &AppState, id: Id) -> Option<Draft> {
 }
 
 /// Applies a click on one type: a plain click edits it, and a Ctrl or Shift
-/// click grows the selection a bulk action applies to.
+/// click grows the selection the row menu acts on.
 pub fn click(state: &mut AppState, id: Id, mods: Mods) {
     let order = state
         .models
@@ -53,6 +53,16 @@ pub fn click(state: &mut AppState, id: Id, mods: Mods) {
     follow(state);
 }
 
+/// Opens the row menu on `id`, picking it first when the selection did not
+/// already hold it. A press inside the selection keeps every pick, so the menu
+/// speaks for all of them.
+pub fn open_menu(state: &mut AppState, id: Id, at: PointerPress) {
+    if !state.note_types.selection.contains(&id) {
+        click(state, id, Mods::default());
+    }
+    state.note_types.menu = Some(Menu { id, at });
+}
+
 /// Loads the anchor's draft, keeping the one already open for it.
 fn follow(state: &mut AppState) {
     let anchor = state.note_types.selection.primary().copied();
@@ -63,14 +73,6 @@ fn follow(state: &mut AppState) {
     }
     state.note_types.draft = anchor.and_then(|id| draft_for(state, id));
     state.note_types.error = None;
-}
-
-/// Drops the picks the bar's action would take, leaving the anchor in the list
-/// and its draft in the editor.
-pub fn clear_selection(state: &mut AppState) {
-    if let Some(id) = state.note_types.selection.primary().copied() {
-        state.note_types.selection.select(id);
-    }
 }
 
 /// Asks first, then deletes `ids` with every note and card of them.

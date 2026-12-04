@@ -12,8 +12,8 @@ use std::borrow::Cow;
 use ranki_model::NoteModel;
 use rune::tok::{Family, TextStyle};
 use rune::{
-    Cx, El, GrowthSpec, Key, KeyEvent, Mods, PointerButton, PointerEvent,
-    TextCase, TextEdit, Tx, col, el, row, text,
+    Cx, El, GrowthSpec, Key, KeyEvent, PointerButton, PointerEvent, TextCase,
+    TextEdit, Tx, col, el, row, text,
 };
 use rune_kit as kit;
 
@@ -25,10 +25,10 @@ use crate::{
 };
 
 use super::actions::{
-    add_card, add_field, ask_remove, browse_cards, clear_selection, click,
-    close_create, open_create, remove_card, remove_field, save, submit_create,
+    add_card, add_field, ask_remove, browse_cards, click, close_create,
+    open_create, open_menu, remove_card, remove_field, save, submit_create,
 };
-use super::state::{Draft, Menu, Shape, State};
+use super::state::{Draft, Shape, State};
 use crate::theme::Pad;
 use crate::theme::Space;
 
@@ -61,13 +61,10 @@ impl State {
                 .child(self.list(state, style).w(LIST_WIDTH).shrink())
                 .child(self.editor(state, style).grow(1.0).min_w(0.0))
         };
-        let mut page =
-            components::Page::new(style, "note-types-scroll", compact)
-                .child(self.header(style));
-        if let Some(bar) = self.selection_bar(state, style) {
-            page = page.child(bar);
-        }
-        page.child(body).build(&kit)
+        components::Page::new(style, "note-types-scroll", compact)
+            .child(self.header(style))
+            .child(body)
+            .build(&kit)
     }
 
     /// The new-note-type dialog and the list's right-click menu, mounted above
@@ -93,26 +90,54 @@ impl State {
             return;
         };
         let id = menu.id;
+        let picked = state.note_types.selection.items();
+        let many = picked.len() > 1;
+        // A collection keeps one note type to add cards with.
+        let removable = picked.len() < state.models.len();
         let mut builder = kit::Menu::new(format!("note-types-menu-{id}"))
             .label("Note type actions")
             .open(true)
             .at(menu.at.x, menu.at.y)
-            .on_close(|state: &mut AppState| state.note_types.menu = None)
-            .item(menu::item("Browse cards", &icons::GRID).on_select_tx(
-                move |state: &mut AppState, tx: &mut Tx| {
-                    state.note_types.menu = None;
-                    browse_cards(state, tx);
-                },
-            ));
-        // A collection keeps one note type to add cards with.
-        if state.models.len() > 1 {
-            builder = builder.separator().item(
-                menu::item("Remove", &icons::TRASH)
-                    .danger(true)
-                    .on_select_tx(move |state: &mut AppState, _tx: &mut Tx| {
+            .on_close(|state: &mut AppState| state.note_types.menu = None);
+        // One type is the one the editor shows, so its menu reaches the cards
+        // and the name field. Several only share a removal.
+        if !many {
+            builder = builder
+                .item(menu::item("Browse cards", &icons::GRID).on_select_tx(
+                    move |state: &mut AppState, tx: &mut Tx| {
                         state.note_types.menu = None;
-                        ask_remove(state, vec![id]);
-                    }),
+                        browse_cards(state, tx);
+                    },
+                ))
+                .item(menu::item("Rename", &icons::PENCIL).on_select_tx(
+                    move |state: &mut AppState, tx: &mut Tx| {
+                        state.note_types.menu = None;
+                        tx.focus("note-type-name", true);
+                    },
+                ));
+        }
+        if removable {
+            let label = if many {
+                format!("Remove {} note types", picked.len())
+            } else {
+                String::from("Remove")
+            };
+            let ids = picked.to_vec();
+            builder = builder.separator().item(
+                menu::item(label, &icons::TRASH).danger(true).on_select_tx(
+                    move |state: &mut AppState, _tx: &mut Tx| {
+                        state.note_types.menu = None;
+                        ask_remove(state, ids.clone());
+                    },
+                ),
+            );
+        } else if many {
+            builder = builder.separator().item(
+                menu::item(
+                    "A collection keeps at least one note type",
+                    &icons::INFO,
+                )
+                .disabled(true),
             );
         }
         let _ = builder.build(kit, layer);
@@ -276,16 +301,7 @@ impl State {
                   button: PointerButton,
                   press: PointerEvent,
                   tx: &mut Tx| {
-                on_row(
-                    tx,
-                    "note-types-list",
-                    button,
-                    press,
-                    |state, id, at| {
-                        click(state, id, Mods::default());
-                        state.note_types.menu = Some(Menu { id, at });
-                    },
-                );
+                on_row(tx, "note-types-list", button, press, open_menu);
             },
         );
         // A row is built again on every commit, so a list longer than the
@@ -327,45 +343,6 @@ impl State {
             );
         }
         panel
-    }
-
-    /// What a bulk action has selected, above the list. One selected type is
-    /// the one the editor shows, so the bar waits for a second.
-    fn selection_bar(&self, state: &AppState, style: Style) -> Option<El> {
-        let count = self.selection.len();
-        if count < 2 {
-            return None;
-        }
-        // A collection keeps one note type to add cards with, so the action
-        // waits for a selection that leaves one behind.
-        let removable = count < state.models.len();
-        let summary = if removable {
-            format!("{count} note types selected")
-        } else {
-            String::from("A collection keeps at least one note type")
-        };
-        let action: Option<components::SelectionAction<AppState>> = if removable
-        {
-            Some((
-                String::from("Delete"),
-                &icons::TRASH,
-                Box::new(|state: &mut AppState, _tx: &mut Tx| {
-                    ask_remove(
-                        state,
-                        state.note_types.selection.items().to_vec(),
-                    );
-                }),
-            ))
-        } else {
-            None
-        };
-        Some(components::selection_bar(
-            style,
-            "note-types-selection",
-            summary,
-            action,
-            clear_selection,
-        ))
     }
 
     fn editor(&self, state: &AppState, style: Style) -> El {
@@ -714,6 +691,7 @@ fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
             .key(format!("note-types-row-{id}"))
             .role("button")
             .label(model.name.clone())
+            .focusable(true)
             .checked(selected)
             .w_full()
             .min_w(0.0)
@@ -725,6 +703,11 @@ fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
             .fill(shades.fill)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                 click(state, id, tx.mods());
+            })
+            // A right click opens the menu on the press release, and the Menu
+            // key or Shift+F10 opens it from the focused row.
+            .on_secondary_press(move |state: &mut AppState, press, _tx| {
+                open_menu(state, id, press);
             })
             .child(
                 text(model.name.clone())
