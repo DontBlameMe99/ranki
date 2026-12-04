@@ -121,7 +121,6 @@ impl ToastLayout {
 /// the card holds its countdown, and a press anywhere on it dismisses it.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "a card needs state, its toast, its index, the stack layout, and motion"
 )]
 fn toast_card(
@@ -143,14 +142,13 @@ fn toast_card(
     let width = layout.widths.get(index).copied().unwrap_or(0.0);
     let offset = layout.offsets.get(index).copied().unwrap_or(0.0);
     let height = toast_height(&toast.text, layout.width);
-    let progress_width = (width - 22.0).max(0.0);
     let left = ((toast.expires - state.clock) / TOAST_LIFETIME).clamp(0.0, 1.0);
     #[expect(
         clippy::cast_possible_truncation,
         reason = "the remaining fraction is clamped to 0..=1"
     )]
     let fraction = left as f32;
-    let bar_width = progress_width * fraction;
+    let bar_width = width * fraction;
     // A held card shows its frozen remainder; releasing it starts the bar over
     // from that remainder, so the countdown resumes where the hover stopped it.
     let counting = animations && index >= held;
@@ -203,13 +201,7 @@ fn toast_card(
                         .wrap(),
                 ),
         )
-        .child(toast_progress(
-            seq,
-            progress_width,
-            bar_width,
-            hue,
-            tween.as_ref(),
-        ));
+        .child(toast_progress(seq, width, bar_width, hue, tween.as_ref()));
     let card_wrapper = el()
         .key(format!("toast-{seq}"))
         .pin(None, None, Some(0.0), Some(offset))
@@ -222,7 +214,8 @@ fn toast_card(
     motion().toast.fade(settled_wrapper, animations).child(body)
 }
 
-/// The dim track and the tone-colored countdown that drains over its lifetime.
+/// The dim track and the tone-colored countdown that drains along the card's
+/// bottom edge. The card rounds and clips both, so the ends stay inside it.
 #[expect(
     clippy::too_many_arguments,
     reason = "the bar needs its identity, track, fill, tone, and countdown"
@@ -245,10 +238,7 @@ fn toast_progress(
     };
     el().w(track_width)
         .h(3.0)
-        .margin_x(Space::RELATED)
-        .rounded(Rounding::Pill)
         .fill(theme::alpha(hue, 0.18))
-        .clipped(Rounding::Pill)
         .child(presented_fill)
 }
 

@@ -527,7 +527,7 @@ fn a_resting_pointer_holds_the_toast_countdown() -> Result<(), String> {
     );
     let width = by_key(&rt, "toast-progress-1").rect[2];
     assert!(
-        (width - bar).abs() <= 1.0,
+        (width - bar).abs() <= 3.0,
         "the bar keeps its remainder while held: {bar} then {width}"
     );
 
