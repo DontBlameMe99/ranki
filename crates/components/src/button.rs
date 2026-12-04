@@ -67,7 +67,6 @@ fn boxed(fill: rune::Color, ink: rune::Color) -> El {
         .rounded(Rounding::Control)
         .fill(fill)
         .color(ink)
-        .font(TextStyle::new(BUTTON_TEXT_SIZE, 600.0))
         .cursor(Cursor::Pointer)
 }
 

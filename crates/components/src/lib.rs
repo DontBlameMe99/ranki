@@ -36,9 +36,8 @@ pub use look::{
     tooltip_look,
 };
 pub use popup::{
-    KeyPreview, Modal, action as dialog_action, close_on_outside_press,
-    modal_actions, modal_header, modal_layer, modal_scrim, popup,
-    popup_backdrop,
+    Modal, close_on_outside_press, modal_actions, modal_header, modal_layer,
+    modal_scrim, popup, popup_backdrop,
 };
 pub use screen::{
     Page, SelectionAction, card_header, empty_state, page_header, page_title,

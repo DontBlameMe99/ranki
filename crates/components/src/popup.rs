@@ -147,7 +147,7 @@ pub fn modal_layer(key: impl Into<String>, scrim: El, panel: El) -> El {
 }
 
 /// The keys a modal answers before the screen sees them.
-pub type KeyPreview<S> = Box<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
+type KeyPreview<S> = Box<dyn Fn(&mut S, &KeyEvent, &mut Tx) -> bool>;
 /// What closes a modal, and how it was built.
 type Close<S> = Box<dyn Fn(&mut S)>;
 

@@ -1,4 +1,4 @@
-//! Text fields: the one search bar every screen uses, and plain fields.
+//! The one search bar every screen uses.
 //!
 //! A search bar is the same row everywhere: one icon, one field, and an
 //! optional keycap, on the raised surface. The field gives way to the row and

@@ -524,7 +524,7 @@ fn chart(state: &AppState, style: Style) -> El {
 
 fn day_label(day: u32) -> String {
     match day {
-        0 => String::from("Today"),
+        0 => String::from("Now"),
         day => format!("+{day}d"),
     }
 }
