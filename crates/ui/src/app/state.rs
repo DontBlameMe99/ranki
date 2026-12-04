@@ -12,6 +12,8 @@ use ranki_sync::SyncOutcome;
 use rune::Tx;
 use rune_kit as kit;
 
+#[cfg(feature = "frame-hud")]
+use super::Hud;
 use super::{
     Confirmation, MAX_TOASTS, StartupLoad, TOAST_LIFETIME, Toast, ToastHold,
     ToastKind,
@@ -174,6 +176,9 @@ pub struct State {
     pub startup_load: StartupLoad,
     /// Weights the optimizer fitted while the window was open.
     pub scheduler_update: SchedulerUpdate,
+    /// The frame-time readout, in builds that compile it in.
+    #[cfg(feature = "frame-hud")]
+    pub hud: Hud,
 }
 /// Scene work that needs the frame's `Tx`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -298,6 +303,8 @@ impl State {
             kit_cache: RefCell::new(None),
             startup_load: StartupLoad::default(),
             scheduler_update: SchedulerUpdate::default(),
+            #[cfg(feature = "frame-hud")]
+            hud: Hud::default(),
         }
     }
 

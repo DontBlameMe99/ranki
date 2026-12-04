@@ -22,6 +22,8 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 default = ["desktop"]
 desktop = ["cli", "dep:ranki-ui"]
 cli     = []
+# The window's frame-time readout, for a development build: `cargo build --features frame-hud`.
+frame-hud = ["ranki-ui?/frame-hud"]
 
 [dependencies]
 ranki-model.workspace   = true

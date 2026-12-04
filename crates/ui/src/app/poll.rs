@@ -29,6 +29,16 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= poll_toast_expiry(state, now, tx);
     changed |= poll_shortcut_nudge(state, now, tx);
     changed |= poll_subsystems(state, now, tx);
+    // The readout takes a new line twice a second, and only that line commits, and only on a
+    // window that is already drawing: the frames behind it are read, never requested.
+    #[cfg(feature = "frame-hud")]
+    {
+        let screen = super::hud::Screen {
+            size: [state.width, state.height],
+            scale: tx.scale(),
+        };
+        changed |= state.hud.poll(now, screen);
+    }
     if let Some(due) = state.persist_if_changed() {
         tx.wake_at(due);
     }
