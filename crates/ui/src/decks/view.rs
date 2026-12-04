@@ -489,7 +489,6 @@ fn chip_pill(key: String, label: &str, colors: theme::Palette) -> El {
     row()
         .key(key)
         .shrink()
-        .min_w(0.0)
         .pad_x(Space::GROUP)
         .pad_y(Space::INLINE)
         .rounded(theme::Rounding::Chip)
@@ -497,9 +496,7 @@ fn chip_pill(key: String, label: &str, colors: theme::Palette) -> El {
         .child(
             text(label)
                 .font(theme::text_style(11.0, 600.0))
-                .color(colors.mauve)
-                .min_w(0.0)
-                .truncate(),
+                .color(colors.mauve),
         )
 }
 
@@ -588,7 +585,7 @@ impl Columns {
                 learning: 56.0,
                 review: 52.0,
                 compact: true,
-                action: theme::ACTION_COLUMN_WIDTH,
+                action: theme::MOBILE_TOUCH_TARGET,
                 max_indent: 0.0,
             }
         } else {

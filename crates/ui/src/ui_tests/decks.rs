@@ -1259,7 +1259,8 @@ fn decks_phone_table_hides_queue_columns() -> Result<(), String> {
                     })
             })
             .ok_or("no long nested deck label")?;
-    let actions_left = menu.rect[0] + menu.rect[2] - theme::ACTION_COLUMN_WIDTH;
+    // A phone row holds a touch-sized trigger, not the desktop action column.
+    let actions_left = menu.rect[0] + menu.rect[2] - theme::MOBILE_TOUCH_TARGET;
     assert!(
         name.rect[0] + name.rect[2] <= actions_left + 1.0,
         "long nested name ends at {}, actions column starts at {}",

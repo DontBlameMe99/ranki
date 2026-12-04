@@ -1,10 +1,14 @@
-//! Every screen keeps what it draws inside the box that draws it.
+//! A screen keeps what it draws inside the box that draws it.
 //!
 //! A layout that overflows is invisible in a passing frame: the text clips, a
 //! control slides under its neighbour, or a row pushes a button past the page
-//! edge. This renders every scene at the narrowest window the app supports, at
+//! edge. This renders each scene at the narrowest window the app supports, at
 //! phone width, and at desktop width, and fails when a box leaves the box it
 //! sits in.
+//!
+//! A scene is audited unless [`OUT_OF_SCOPE`] names it with the reason. Every
+//! scene the app declares must appear in one of the two lists, so a new screen
+//! is audited by default and a skipped one has to say why.
 
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -19,26 +23,26 @@ const SLACK: f32 = 0.5;
 
 type Size = (&'static str, (f32, f32));
 
-/// The scenes this guard owns: the screens whose shell and components this
-/// kit draws. Settings, Statistics, and Add Card still build their own shells,
-/// so their layout audit rides along with the screen that replaces them.
-const OWNED_SCENES: [&str; 16] = [
-    "decks",
-    "browse",
-    "tags",
-    "tags-selected",
-    "tags-many",
-    "tags-confirm",
-    "note-types",
-    "note-types-selected",
-    "deck-options",
-    "filtered-deck",
-    "study-ahead",
-    "exam-dialog",
-    "confirm",
-    "help",
-    "toast",
-    "caught-up",
+/// Scenes this guard does not audit yet, each with the reason. A screen leaves
+/// this list when it draws with the shared page shell.
+const OUT_OF_SCOPE: [(&str, &str); 8] = [
+    ("settings", "its own scroll shell with centered cards"),
+    ("statistics", "its own scroll shell with fixed chart widths"),
+    (
+        "statistics-all",
+        "the statistics shell, on its widest range",
+    ),
+    ("add", "the add-card page owns its own field column"),
+    ("add-long", "the add-card page owns its own field column"),
+    ("add-typst", "the add-card page owns its own field column"),
+    (
+        "add-typst-error",
+        "the add-card page owns its own field column",
+    ),
+    (
+        "add-occlusion",
+        "the add-card page owns its own field column",
+    ),
 ];
 
 const SIZES: [Size; 3] = [
@@ -82,21 +86,19 @@ fn runtime_for(scene: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
     rt
 }
 
-/// True when the parent lets a child out on its own: a parent that scrolls on
-/// both axes takes one wider and taller than itself, and an inline run may sit
-/// taller than the line it decorates. A parent that only clips hides the
-/// overflow instead of making room for it, so it stays checked.
-fn contains(parent: &ElementInfo) -> bool {
-    parent.scroll_axes[0] && parent.scroll_axes[1] || parent.role == "text"
-}
-
 fn escapes(child: &ElementInfo, parent: &ElementInfo) -> Option<String> {
+    // An inline run may sit taller than the line it decorates: a link's box in
+    // a paragraph is the paragraph's business.
+    if parent.role == "text" {
+        return None;
+    }
     let [x, y, w, h] = child.rect;
     let [px, py, pw, ph] = parent.rect;
     let right = x + w;
     let bottom = y + h;
-    // A scrolling axis makes room on that axis alone, so the other one is
-    // still checked.
+    // A scrolling axis makes room for a child on that axis alone, so the other
+    // one is still checked. A parent that only clips hides the overflow
+    // instead of making room for it, so it stays checked.
     let sideways =
         !parent.scroll_axes[0] && (x < px - SLACK || right > px + pw + SLACK);
     let upright =
@@ -127,7 +129,7 @@ fn overflows(elements: &[ElementInfo]) -> Vec<String> {
         else {
             continue;
         };
-        if child.exiting || child.moving || contains(parent) {
+        if child.exiting || child.moving {
             continue;
         }
         if let Some(report) = escapes(child, parent) {
@@ -143,10 +145,17 @@ fn overflows(elements: &[ElementInfo]) -> Vec<String> {
     reason = "the guard walks the scenes, the sizes, and each box inside them"
 )]
 fn no_screen_draws_a_child_outside_its_parent() {
+    let unknown: Vec<&str> = OUT_OF_SCOPE
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| SCENES.iter().all(|(scene, _)| scene != name))
+        .collect();
+    assert!(unknown.is_empty(), "no such scene: {unknown:?}");
+
     let mut failures = Vec::new();
     for (name, scene) in SCENES
         .iter()
-        .filter(|(name, _)| OWNED_SCENES.contains(name))
+        .filter(|(name, _)| OUT_OF_SCOPE.iter().all(|(skip, _)| skip != name))
     {
         for (label, size) in SIZES {
             let rt = runtime_for(*scene, size);
