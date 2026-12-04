@@ -25,14 +25,14 @@
   "metrics": {
     "connect/roundtrip/find-cards": {
       "budget_ms": 100.0,
-      "median_ms": 0.568324,
+      "median_ms": 0.52829,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
-      "updated_at": "2026-12-03T23:41:14.419209+00:00",
+      "sha": "28799e54cb265e318e12d2d07ec0e70e20e15653",
+      "updated_at": "2026-12-04T12:14:54.122067+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.625459
+      "worst_median_ms": 0.56142
     },
     "connect/roundtrip/version": {
       "budget_ms": 100.0,
@@ -58,14 +58,14 @@
     },
     "core/fsrs/schedule": {
       "budget_ms": 10.0,
-      "median_ms": 0.0020080000000000002,
+      "median_ms": 0.001832,
       "method": 1,
       "repeat": 20,
       "samples": 10,
-      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
-      "updated_at": "2026-12-03T23:41:14.419209+00:00",
+      "sha": "28799e54cb265e318e12d2d07ec0e70e20e15653",
+      "updated_at": "2026-12-04T12:14:54.122067+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.002026
+      "worst_median_ms": 0.0019429999999999998
     },
     "format/export-apkg": {
       "budget_ms": 500.0,
@@ -113,14 +113,14 @@
     },
     "mcp/roundtrip/list-decks": {
       "budget_ms": 100.0,
-      "median_ms": 0.719655,
+      "median_ms": 0.629084,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
-      "updated_at": "2026-12-03T23:41:14.419209+00:00",
+      "sha": "28799e54cb265e318e12d2d07ec0e70e20e15653",
+      "updated_at": "2026-12-04T12:14:54.122067+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.733664
+      "worst_median_ms": 0.647875
     },
     "mcp/roundtrip/tools-list": {
       "budget_ms": 100.0,
@@ -179,14 +179,14 @@
     },
     "storage/due/50": {
       "budget_ms": 50.0,
-      "median_ms": 0.291218,
+      "median_ms": 0.246533,
       "method": 1,
       "repeat": 2,
       "samples": 10,
-      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
-      "updated_at": "2026-12-03T23:41:14.419209+00:00",
+      "sha": "28799e54cb265e318e12d2d07ec0e70e20e15653",
+      "updated_at": "2026-12-04T12:14:54.122067+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.29895900000000003
+      "worst_median_ms": 0.254847
     },
     "storage/review/write": {
       "budget_ms": 100.0,
@@ -212,28 +212,28 @@
     },
     "storage/search/missing": {
       "budget_ms": 20.0,
-      "median_ms": 0.267154,
+      "median_ms": 0.230759,
       "method": 1,
       "repeat": 5,
       "samples": 10,
-      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
-      "updated_at": "2026-12-03T23:41:14.419209+00:00",
+      "sha": "28799e54cb265e318e12d2d07ec0e70e20e15653",
+      "updated_at": "2026-12-04T12:14:54.122067+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.268187
+      "worst_median_ms": 0.23718
     },
     "storage/stats": {
       "budget_ms": 20.0,
-      "median_ms": 0.04009,
+      "median_ms": 0.038037999999999995,
       "method": 1,
       "repeat": 5,
       "samples": 10,
-      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
-      "updated_at": "2026-12-03T23:41:14.419209+00:00",
+      "sha": "28799e54cb265e318e12d2d07ec0e70e20e15653",
+      "updated_at": "2026-12-04T12:14:54.122067+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.04154
+      "worst_median_ms": 0.039509999999999997
     }
   },
-  "sha": "eb36a6168042159e77d5003f0b61911386700105",
+  "sha": "28799e54cb265e318e12d2d07ec0e70e20e15653",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
