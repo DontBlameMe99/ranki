@@ -907,3 +907,46 @@ fn the_row_menu_acts_only_on_the_tags_the_search_shows() -> Result<(), String> {
     assert!(note_tags(&f, 1)?.is_empty(), "the shown tag is removed");
     Ok(())
 }
+
+#[test]
+fn deleting_unused_tags_leaves_the_tags_on_notes() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    tag_card(&mut f, 0, &["exam"])?;
+    f.rt.state
+        .store
+        .register_tag("travel")
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    click_key(&mut f.rt, "tags-delete-unused")?;
+    f.rt.frame(STEP);
+    assert!(
+        matches!(
+            f.rt.state.confirmation,
+            Some(Confirmation::RemoveUnusedTags { tags }) if tags == 1
+        ),
+        "{:?}",
+        f.rt.state.confirmation
+    );
+    assert!(
+        element_with_text(&f.rt, "1 tag that no note uses will be deleted.")
+            .is_some(),
+        "the dialog says what goes"
+    );
+    click_key(&mut f.rt, "confirm-primary")?;
+    f.rt.frame(STEP);
+
+    let left: Vec<String> =
+        stored_tags(&f).into_iter().map(|tag| tag.name).collect();
+    assert_eq!(left, [String::from("exam")], "{left:?}");
+    assert_eq!(note_tags(&f, 0)?, ["exam"], "the note keeps its tag");
+    assert!(f.rt.find("tags-row-travel").is_none(), "the row is gone");
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.text == "1 unused tag deleted")
+    );
+    Ok(())
+}

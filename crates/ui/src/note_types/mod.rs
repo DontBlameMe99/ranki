@@ -9,6 +9,6 @@ mod state;
 mod view;
 
 pub use self::{
-    actions::{open_menu, refresh, remove_note_types},
+    actions::{open_menu, refresh, remove_note_types, remove_unused},
     state::State,
 };

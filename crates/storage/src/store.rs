@@ -57,6 +57,7 @@ use crate::load_balance;
 use crate::notes::delete_orphan_notes;
 use crate::notes::duplicate_exists;
 use crate::notes::normalize_note_text;
+use crate::notetypes::models_with_cards;
 use crate::options;
 use crate::options::f32_to_ease;
 use crate::queue;
@@ -416,6 +417,10 @@ impl Store for Collection {
         self.model_list()
     }
 
+    fn models_with_cards(&self) -> Result<Vec<Id>, StoreError> {
+        models_with_cards(&self.conn)
+    }
+
     fn tags(&self) -> Result<Vec<String>, StoreError> {
         let modified = col_mod(&self.conn)?;
         let registry = tags::registry_names(&self.conn)?;
@@ -448,6 +453,10 @@ impl Store for Collection {
         tags::counts(&self.conn)
     }
 
+    fn unused_tags(&self) -> Result<Vec<String>, StoreError> {
+        tags::unused(&self.conn)
+    }
+
     fn rename_tag(
         &mut self,
         from: &str,
@@ -462,6 +471,10 @@ impl Store for Collection {
 
     fn remove_tags(&mut self, names: &[String]) -> Result<usize, StoreError> {
         tags::remove_many(&self.conn, names)
+    }
+
+    fn remove_unused_tags(&mut self) -> Result<usize, StoreError> {
+        tags::remove_unused(&self.conn)
     }
 
     fn register_tag(&mut self, tag: &str) -> Result<String, StoreError> {

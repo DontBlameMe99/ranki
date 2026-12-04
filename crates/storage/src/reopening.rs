@@ -178,8 +178,10 @@ impl Store for ReopeningCollection {
     read_methods! {
         decks() -> Result<Vec<Deck>, StoreError>;
         models() -> Result<Vec<NoteModel>, StoreError>;
+        models_with_cards() -> Result<Vec<Id>, StoreError>;
         tags() -> Result<Vec<String>, StoreError>;
         tag_counts() -> Result<Vec<ranki_model::TagUsage>, StoreError>;
+        unused_tags() -> Result<Vec<String>, StoreError>;
         find_cards(query: &str) -> Result<Vec<Id>, StoreError>;
         due_cards(deck_id: Option<Id>, limit: usize, now_secs: i64)
             -> Result<Vec<Card>, StoreError>;
@@ -304,6 +306,7 @@ impl Store for ReopeningCollection {
         remove_tags(tags: &[String]) -> Result<usize, StoreError>;
         edit_note_tags(note_ids: &[Id], add: &[String], remove: &[String])
             -> Result<usize, StoreError>;
+        remove_unused_tags() -> Result<usize, StoreError>;
         register_tag(tag: &str) -> Result<String, StoreError>;
         update_model(model: &NoteModel) -> Result<(), StoreError>;
         remove_model(id: Id) -> Result<(), StoreError>;

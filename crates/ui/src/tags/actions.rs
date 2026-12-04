@@ -162,6 +162,52 @@ pub fn remove_tags(state: &mut AppState, names: &[String], _tx: &mut Tx) {
     }
 }
 
+/// Asks first, then deletes every tag that no note carries.
+pub fn ask_remove_unused(state: &mut AppState) {
+    let tags = match state.store.unused_tags() {
+        Ok(tags) => tags.len(),
+        Err(error) => {
+            state.toast(
+                ToastKind::Error,
+                format!("Could not read tags: {error}"),
+            );
+            return;
+        }
+    };
+    if tags == 0 {
+        state.toast(ToastKind::Warning, String::from("No unused tags"));
+        return;
+    }
+    state.confirmation = Some(Confirmation::RemoveUnusedTags { tags });
+}
+
+/// Deletes every tag that no note carries, once the screen asked first.
+pub fn remove_unused(state: &mut AppState) {
+    match state.store.remove_unused_tags() {
+        Ok(tags) => {
+            state.confirmation = None;
+            state.reload_collection();
+            refresh(state);
+            state.toast(ToastKind::Success, removing_unused(tags));
+        }
+        Err(error) => {
+            state.confirmation = None;
+            state.toast(
+                ToastKind::Error,
+                format!("Could not remove tags: {error}"),
+            );
+        }
+    }
+}
+
+/// What a delete of unused tags says, whichever count it took.
+fn removing_unused(tags: usize) -> String {
+    match tags {
+        1 => String::from("1 unused tag deleted"),
+        tags => format!("{tags} unused tags deleted"),
+    }
+}
+
 /// What a write says when it succeeded.
 fn saved(kind: &DialogKind, notes: usize) -> String {
     match kind {

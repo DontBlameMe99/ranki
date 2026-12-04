@@ -250,6 +250,19 @@ pub trait Store {
     /// Returns [`StoreError`] if the collection cannot be read.
     fn models(&self) -> Result<Vec<NoteModel>, StoreError>;
 
+    /// Lists the ids of the note types that at least one card belongs to.
+    ///
+    /// Implementations without note type storage return
+    /// [`StoreError::Unsupported`].
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection cannot be read.
+    fn models_with_cards(&self) -> Result<Vec<Id>, StoreError> {
+        Err(StoreError::Unsupported(
+            "note type usage is not supported by this store".to_owned(),
+        ))
+    }
+
     /// Lists distinct tags already used by notes in the collection.
     ///
     /// Implementations without tag storage return
@@ -312,6 +325,31 @@ pub trait Store {
             changed = changed.saturating_add(self.remove_tag(tag)?);
         }
         Ok(changed)
+    }
+
+    /// Lists the tags that no note carries, leaving a parent tag while a note
+    /// carries a tag under it.
+    ///
+    /// Implementations without tag storage return
+    /// [`StoreError::Unsupported`].
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection cannot be read.
+    fn unused_tags(&self) -> Result<Vec<String>, StoreError> {
+        Err(StoreError::Unsupported(
+            "tag reads are not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Deletes every tag that no note carries, and returns how many were
+    /// deleted. A parent tag stays while a note carries a tag under it.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the write fails.
+    fn remove_unused_tags(&mut self) -> Result<usize, StoreError> {
+        Err(StoreError::Unsupported(
+            "tag removal is not supported by this store".to_owned(),
+        ))
     }
 
     /// Registers a tag so completions offer it before any note carries it,

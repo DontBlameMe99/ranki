@@ -1013,6 +1013,27 @@ fn the_last_note_type_is_kept() {
 }
 
 #[test]
+fn models_with_cards_lists_only_the_types_a_card_belongs_to() {
+    let (_dir, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let used = store.ensure_model(StockModelKind::Basic).expect("model");
+    let unused = store.create_model(&custom_model("Vocab")).expect("create");
+    store
+        .add_note(&NewNote {
+            model_id: used.id,
+            deck_id: 1,
+            fields: vec!["front".into(), "back".into()],
+            tags: Vec::new(),
+        })
+        .expect("add");
+
+    let ids = store.models_with_cards().expect("usage");
+
+    assert!(ids.contains(&used.id), "the seeded card's type is in use");
+    assert!(!ids.contains(&unused.id), "a type without cards is not");
+}
+
+#[test]
 fn a_schema18_collection_keeps_note_type_edits_in_its_tables() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("table-edits.anki2");

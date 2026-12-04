@@ -218,6 +218,23 @@ impl Collection {
     }
 }
 
+/// The note type ids at least one card belongs to.
+pub fn models_with_cards(conn: &Connection) -> Result<Vec<Id>, StoreError> {
+    let mut statement = conn
+        .prepare(
+            "SELECT DISTINCT n.mid FROM cards c JOIN notes n ON n.id = c.nid",
+        )
+        .map_err(backend)?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, Id>(0))
+        .map_err(backend)?;
+    let mut ids = Vec::new();
+    for row in rows {
+        ids.push(row.map_err(backend)?);
+    }
+    Ok(ids)
+}
+
 /// One note type row write, in either collection layout.
 struct ModelRow<'a> {
     model: &'a NoteModel,

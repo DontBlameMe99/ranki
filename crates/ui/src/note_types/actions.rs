@@ -96,6 +96,65 @@ pub fn ask_remove(state: &mut AppState, ids: Vec<Id>) {
     state.confirmation = Some(Confirmation::RemoveNoteType { ids, names });
 }
 
+/// Asks first, then deletes every note type no card uses. One type stays so
+/// the collection still has a note type to add cards with.
+pub fn ask_remove_unused(state: &mut AppState) {
+    let used = match state.store.models_with_cards() {
+        Ok(used) => used,
+        Err(error) => {
+            state.toast(
+                ToastKind::Error,
+                format!("Could not read note types: {error}"),
+            );
+            return;
+        }
+    };
+    let mut unused: Vec<Id> = state
+        .models
+        .iter()
+        .map(|model| model.id)
+        .filter(|id| !used.contains(id))
+        .collect();
+    if unused.len() == state.models.len()
+        && let Some(keep) = state.models.first()
+    {
+        unused.retain(|id| *id != keep.id);
+    }
+    if unused.is_empty() {
+        state.toast(ToastKind::Warning, String::from("No unused note types"));
+        return;
+    }
+    state.confirmation =
+        Some(Confirmation::RemoveUnusedNoteTypes { ids: unused });
+}
+
+/// Deletes the unused note types a confirmation accepted, keeping any that
+/// gained cards while the dialog was open.
+pub fn remove_unused(state: &mut AppState, ids: &[Id], tx: &mut Tx) {
+    let used = match state.store.models_with_cards() {
+        Ok(used) => used,
+        Err(error) => {
+            state.confirmation = None;
+            state.toast(
+                ToastKind::Error,
+                format!("Could not read note types: {error}"),
+            );
+            return;
+        }
+    };
+    let unused: Vec<Id> = ids
+        .iter()
+        .copied()
+        .filter(|id| !used.contains(id))
+        .collect();
+    if unused.is_empty() {
+        state.confirmation = None;
+        state.toast(ToastKind::Warning, String::from("No unused note types"));
+        return;
+    }
+    remove_note_types(state, &unused, tx);
+}
+
 /// Writes the draft over its stored note type.
 pub fn save(state: &mut AppState) {
     let Some(model) = state.note_types.draft.as_ref().map(Draft::model) else {

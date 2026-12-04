@@ -1147,3 +1147,145 @@ fn the_menu_key_opens_the_row_menu_on_the_focused_type() -> Result<(), String> {
     assert_eq!(menu.id, cloze, "the menu acts on the focused row");
     Ok(())
 }
+
+#[test]
+fn deleting_unused_note_types_keeps_the_one_with_cards() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    add_stored_type(&mut f, "Vocab")?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    let unused = stored(&f).len() - 1;
+    click_key(&mut f.rt, "note-types-delete-unused")?;
+    f.rt.frame(STEP);
+    assert!(
+        matches!(
+            f.rt.state.confirmation,
+            Some(Confirmation::RemoveUnusedNoteTypes { ref ids })
+                if ids.len() == unused
+        ),
+        "{:?}",
+        f.rt.state.confirmation
+    );
+    click_key(&mut f.rt, "confirm-primary")?;
+    f.rt.frame(STEP);
+
+    assert_eq!(
+        stored_names(&f),
+        [String::from("Basic")],
+        "the type with the seeded card stays"
+    );
+    assert!(f.rt.state.confirmation.is_none());
+    assert_eq!(
+        f.rt.state
+            .store
+            .find_cards("")
+            .map_err(|error| error.to_string())?,
+        f.cards,
+        "the seeded card is still there"
+    );
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.text == format!("{unused} note types removed"))
+    );
+    Ok(())
+}
+
+#[test]
+fn deleting_unused_note_types_keeps_one_when_none_has_cards()
+-> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    let unused = stored(&f).len() - 1;
+    click_key(&mut f.rt, "note-types-delete-unused")?;
+    f.rt.frame(STEP);
+    assert!(
+        matches!(
+            f.rt.state.confirmation,
+            Some(Confirmation::RemoveUnusedNoteTypes { ref ids })
+                if ids.len() == unused
+        ),
+        "{:?}",
+        f.rt.state.confirmation
+    );
+    assert!(
+        element_with_text(
+            &f.rt,
+            &format!("Delete {unused} unused note types?")
+        )
+        .is_some(),
+        "the dialog names the unused types"
+    );
+    click_key(&mut f.rt, "confirm-primary")?;
+    f.rt.frame(STEP);
+
+    assert_eq!(stored(&f).len(), 1, "the collection keeps one note type");
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.text == format!("{unused} note types removed"))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_type_that_gains_a_card_while_the_dialog_is_open_stays()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+    let cloze = stored(&f)
+        .iter()
+        .find(|model| model.name == "Cloze")
+        .map(|model| model.id)
+        .ok_or("the stock cloze type")?;
+
+    click_key(&mut f.rt, "note-types-delete-unused")?;
+    f.rt.frame(STEP);
+    assert!(
+        matches!(
+            f.rt.state.confirmation,
+            Some(Confirmation::RemoveUnusedNoteTypes { ref ids })
+                if ids.contains(&cloze)
+        ),
+        "{:?}",
+        f.rt.state.confirmation
+    );
+
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id: cloze,
+            deck_id: f.deck,
+            fields: vec![
+                String::from("The {{c1::capital}} is Paris."),
+                String::from("Remember it"),
+            ],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+
+    click_key(&mut f.rt, "confirm-primary")?;
+    f.rt.frame(STEP);
+
+    let names = stored_names(&f);
+    assert!(
+        names.contains(&String::from("Cloze")),
+        "the type that gained a card stays: {names:?}"
+    );
+    assert_eq!(
+        f.rt.state
+            .store
+            .find_cards("")
+            .map_err(|error| error.to_string())?
+            .len(),
+        2,
+        "the seeded card and the one added while the dialog was open"
+    );
+    Ok(())
+}

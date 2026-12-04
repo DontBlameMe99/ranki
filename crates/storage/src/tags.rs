@@ -286,6 +286,77 @@ pub fn counts(conn: &Connection) -> Result<Vec<TagUsage>, StoreError> {
     Ok(list)
 }
 
+/// Every registered tag that no note carries.
+///
+/// A tag stays while a note carries it, and a parent stays while a note
+/// carries a tag under it, since dropping the parent would take the children
+/// with it.
+///
+/// # Errors
+/// Returns an error when the notes or the tag registry cannot be read.
+pub fn unused(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    let carried = carried_names(conn)?;
+    let registry = Registry::open(conn)?;
+    Ok(unused_names(&registry, &carried))
+}
+
+/// Drops every tag that no note carries, and returns how many were dropped.
+///
+/// # Errors
+/// Returns an error when the notes or the tag registry cannot be read or
+/// written.
+pub fn remove_unused(conn: &Connection) -> Result<usize, StoreError> {
+    let transaction = conn.unchecked_transaction().map_err(backend)?;
+    let carried = carried_names(&transaction)?;
+    let mut registry = Registry::open(&transaction)?;
+    let unused = unused_names(&registry, &carried);
+    if unused.is_empty() {
+        return Ok(0);
+    }
+    let _usn = update_col(&transaction, false)?;
+    for name in &unused {
+        registry.forget(name)?;
+    }
+    registry.flush()?;
+    transaction.commit().map_err(backend)?;
+    Ok(unused.len())
+}
+
+/// The registry's names that `carried` holds neither directly nor above.
+fn unused_names(
+    registry: &Registry<'_>,
+    carried: &HashSet<UniCase<String>>,
+) -> Vec<String> {
+    registry
+        .names()
+        .into_iter()
+        .filter(|name| !carried.contains(&UniCase::new(name.clone())))
+        .collect()
+}
+
+/// Every tag a note carries and every tag above it, without case.
+fn carried_names(
+    conn: &Connection,
+) -> Result<HashSet<UniCase<String>>, StoreError> {
+    let mut carried = HashSet::new();
+    let mut statement =
+        conn.prepare("SELECT tags FROM notes").map_err(backend)?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(backend)?;
+    for row in rows {
+        let encoded = row.map_err(backend)?;
+        for tag in split_tags(&encoded) {
+            let mut name = Some(tag);
+            while let Some(part) = name {
+                let _ = carried.insert(UniCase::new(part.to_owned()));
+                name = parent_name(part);
+            }
+        }
+    }
+    Ok(carried)
+}
+
 /// Renames a tag and its children on every note and merges them into an
 /// existing tag.
 ///
@@ -702,6 +773,19 @@ impl<'a> Registry<'a> {
         {
             let _ = entry.insert(name.to_owned());
         }
+        Ok(())
+    }
+
+    fn forget(&mut self, name: &str) -> Result<(), StoreError> {
+        if self.table {
+            self.conn
+                .execute("DELETE FROM tags WHERE tag = ?1", [name])
+                .map_err(backend)?;
+        } else if let Some(tags) = self.col_tags.as_mut() {
+            let _ = tags.remove(name);
+            self.dirty = true;
+        }
+        let _ = self.names.remove(&UniCase::new(name.to_owned()));
         Ok(())
     }
 

@@ -25,8 +25,9 @@ use crate::{
 };
 
 use super::actions::{
-    add_card, add_field, ask_remove, browse_cards, click, close_create,
-    open_create, open_menu, remove_card, remove_field, save, submit_create,
+    add_card, add_field, ask_remove, ask_remove_unused, browse_cards, click,
+    close_create, open_create, open_menu, remove_card, remove_field, save,
+    submit_create,
 };
 use super::state::{Draft, Shape, State};
 use crate::theme::Pad;
@@ -62,7 +63,7 @@ impl State {
                 .child(self.editor(state, style).grow(1.0).min_w(0.0))
         };
         components::Page::new(style, "note-types-scroll", compact)
-            .child(self.header(style))
+            .child(self.header(state, style))
             .child(body)
             .build(&kit)
     }
@@ -256,7 +257,7 @@ impl State {
             .build(kit, layer);
     }
 
-    fn header(&self, style: Style) -> El {
+    fn header(&self, state: &AppState, style: Style) -> El {
         let new_type = components::button(
             style,
             Tone::Primary,
@@ -268,18 +269,43 @@ impl State {
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             open_create(state, tx);
         });
-        row()
-            .w_full()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_by(Space::BLOCK)
-            .child(
-                components::page_title("Note types", style.colors.text)
-                    .role("heading")
-                    .level(1),
+        let unused = components::button(
+            style,
+            Tone::Ghost,
+            &icons::TRASH,
+            "Delete unused",
+        )
+        .key("note-types-delete-unused")
+        .help("Delete every note type no card uses")
+        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+            ask_remove_unused(state);
+        });
+        if theme::compact_content(state.width) {
+            col()
+                .w_full()
+                .gap_by(Space::RELATED)
+                .child(
+                    components::page_title("Note types", style.colors.text)
+                        .role("heading")
+                        .level(1),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap_by(Space::RELATED)
+                        .child(unused)
+                        .child(new_type),
+                )
+        } else {
+            components::page_header(
+                style,
+                "Note types",
+                None,
+                vec![unused, new_type],
             )
-            .child(new_type)
+        }
     }
 
     fn list(&self, state: &AppState, style: Style) -> El {

@@ -20,8 +20,8 @@ use crate::{
 };
 
 use super::actions::{
-    ask_remove, browse_tag, click_tag, close_dialog, open_add, open_menu,
-    open_rename, submit,
+    ask_remove, ask_remove_unused, browse_tag, click_tag, close_dialog,
+    open_add, open_menu, open_rename, submit,
 };
 use super::state::State;
 use crate::theme::Pad;
@@ -156,20 +156,27 @@ impl State {
     fn header(&self, state: &AppState, style: Style) -> El {
         let compact = theme::compact_content(state.width);
         let add = add_button(style);
+        let unused = delete_unused_button(style);
         let search = self.search_field(style);
         if compact {
             col()
                 .w_full()
                 .gap_by(Space::RELATED)
-                .child(components::page_header(style, "Tags", None, vec![add]))
+                .child(components::page_header(
+                    style,
+                    "Tags",
+                    None,
+                    vec![unused, add],
+                ))
                 .child(search.w_full())
         } else {
-            // The search sits between the title and the one filled action, so
-            // the action keeps the row's trailing edge.
+            // The search sits between the title and the actions, so the
+            // filled action keeps the row's trailing edge.
             let actions = row()
                 .items_center()
                 .gap_by(Space::RELATED)
                 .child(search.w(SEARCH_WIDTH))
+                .child(unused)
                 .child(add);
             components::page_header(style, "Tags", None, vec![actions])
         }
@@ -287,6 +294,16 @@ fn add_button(style: Style) -> El {
         .help("Add a tag")
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             open_add(state, tx);
+        })
+}
+
+/// The button that deletes every tag no note carries.
+fn delete_unused_button(style: Style) -> El {
+    components::button(style, Tone::Ghost, &icons::TRASH, "Delete unused")
+        .key("tags-delete-unused")
+        .help("Delete every tag no note uses")
+        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+            ask_remove_unused(state);
         })
 }
 
