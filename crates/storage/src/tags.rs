@@ -446,10 +446,9 @@ pub fn register(conn: &Connection, tag: &str) -> Result<String, StoreError> {
     let held = counts(conn)?;
     for part in split_tags(tag) {
         let name = normalize_name(part);
-        if let Some(existing) = held
-            .iter()
-            .find(|usage| usage.name.eq_ignore_ascii_case(&name))
-        {
+        if let Some(existing) = held.iter().find(|usage| {
+            UniCase::new(usage.name.as_str()) == UniCase::new(name.as_str())
+        }) {
             return Err(invalid(format!(
                 "A tag named {} already exists",
                 existing.name
