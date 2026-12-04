@@ -617,6 +617,78 @@ fn browse_async_tick_reports_a_worker_query_error() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn browse_no_match_panel_holds_until_the_unfiltered_cards_return()
+-> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| {
+        state.browse.search = rune::TextEdit::new("Question 9");
+    });
+    let generation = f.rt.state.browse.generation;
+    let modified = f.rt.state.collection_modified;
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation,
+            query: String::from("Question 9"),
+            modified,
+            result: Ok(Vec::new()),
+        },
+    );
+    let now = f.rt.state.clock;
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    f.rt.frame(STEP);
+    assert!(f.rt.state.browse.hits.is_empty());
+    let panel = by_key(&f.rt, "browse-empty");
+    text_in(&f.rt, "No cards match", &panel);
+    assert!(
+        descendants(&f.rt, "browse-empty")
+            .iter()
+            .all(|element| element.text.as_deref()
+                != Some("Try a different search")),
+        "the panel drops the subtext"
+    );
+
+    click_key(&mut f.rt, "browse-empty-clear")?;
+    assert_eq!(f.rt.state.browse.search.text, "");
+    assert!(
+        f.rt.find("browse-empty-add").is_none(),
+        "a cleared search does not claim the collection is empty"
+    );
+    text_in(&f.rt, "No cards match", &by_key(&f.rt, "browse-empty"));
+
+    let generation = f.rt.state.browse.generation;
+    let matches =
+        f.rt.state
+            .store
+            .browse_cards("")
+            .map_err(|error| error.to_string())?;
+    browse::queue_result(
+        &f.rt.state,
+        QueryResult {
+            generation,
+            query: String::new(),
+            modified,
+            result: Ok(matches),
+        },
+    );
+    let now = f.rt.state.clock;
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.browse.hits.len(), 3);
+    assert!(
+        f.rt.find("browse-empty").is_none(),
+        "the cards replace the panel"
+    );
+    Ok(())
+}
+
 fn browse_collapse_fixture() -> Result<Fixture, String> {
     let mut f = seed(1, no_save())?;
     let model =

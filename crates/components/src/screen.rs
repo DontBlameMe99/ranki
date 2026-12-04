@@ -191,6 +191,7 @@ pub fn empty_state(
     action: Option<El>,
 ) -> El {
     let colors = style.colors;
+    let caption = detail.into();
     col()
         .key(key)
         .w_full()
@@ -220,16 +221,16 @@ pub fn empty_state(
                 .wrap()
                 .align(rune::Align::Center),
         )
-        .child(
-            text(detail)
+        .children((!caption.is_empty()).then(|| {
+            text(caption)
                 .font(TEXT_CAPTION)
                 .color(colors.subtext)
                 .w_full()
                 .max_w(420.0)
                 .min_w(0.0)
                 .wrap()
-                .align(rune::Align::Center),
-        )
+                .align(rune::Align::Center)
+        }))
         .children(action)
 }
 
