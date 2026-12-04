@@ -25,6 +25,8 @@ use crate::app::ToastKind;
 pub struct Outcome {
     /// The cards the write changed, which leave the review session.
     pub cards: Vec<Id>,
+    /// The cards the write put back, which return to the review session.
+    pub restored: Vec<Card>,
     /// The notes the write changed, so a staged one renders again.
     pub notes: Vec<Id>,
     /// The cards' state before the write, for Ctrl Z.
@@ -124,10 +126,15 @@ impl Queue {
             .done
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        done.pop_front()
+        let outcome = done.pop_front()?;
+        // A write stays owed until the window reads its report, so no action
+        // sees the entry of the write before it while this one is unapplied.
+        threaded.shared.pending.fetch_sub(1, Ordering::SeqCst);
+        Some(outcome)
     }
 
-    /// How many writes are still owed.
+    /// How many writes are still owed, counting one the window has not read
+    /// the report of yet.
     #[must_use]
     pub fn pending(&self) -> usize {
         match &self.mode {
@@ -194,13 +201,14 @@ fn run(mut store: ReopeningCollection, jobs: &Receiver<Job>, shared: &Shared) {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push_back(outcome);
-        shared.pending.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -260,6 +268,36 @@ mod tests {
                 .err(),
             ..Outcome::default()
         }
+    }
+
+    #[test]
+    fn an_unread_outcome_still_counts_as_owed() {
+        let (_directory, path, note) = seeded();
+        let mut queue = Queue::background(&path);
+        let mut window = Collection::open(&path).expect("open");
+        let finished = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&finished);
+        let job: Job = Box::new(move |store| {
+            let outcome = tag_note(store, note);
+            flag.store(true, Ordering::SeqCst);
+            outcome
+        });
+        assert!(queue.submit(&mut window, job).is_none());
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(20))
+            .expect("deadline");
+        while !finished.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "the job never ran");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            queue.pending(),
+            1,
+            "a report the window has not read still counts as owed"
+        );
+        let outcome = wait(&queue);
+        assert!(outcome.error.is_none(), "{:?}", outcome.error);
+        assert_eq!(queue.pending(), 0);
     }
 
     /// Waits for the worker to finish the next write.

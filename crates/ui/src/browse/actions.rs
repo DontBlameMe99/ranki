@@ -101,13 +101,11 @@ fn set_aside(state: &mut AppState, action: SetAside) {
     }
 }
 
-/// Reverses the last write this screen made, once the writes it has to run
-/// behind have landed.
-pub(super) fn undo(state: &mut AppState) {
+/// Reverses the last write this screen made.
+fn undo(state: &mut AppState) {
     if state.browse.queue.pending() > 0 {
-        // The newest write is still owed, so the entry to reverse is not the
-        // one on record yet. Ctrl Z runs when that write reports back.
-        state.browse.undo_owed = true;
+        // The entry on record describes the write before the one still owed,
+        // so there is nothing safe to reverse until that one reports.
         return;
     }
     let Some(entry) = state.browse.undo.take() else {
@@ -116,15 +114,17 @@ pub(super) fn undo(state: &mut AppState) {
     state.browse.menu = None;
     match entry {
         UndoEntry::Cards { before, session } => {
-            review::restore_cards(state, &session);
-            queue_write(state, move |store| restore_cards(store, &before));
+            queue_write(state, move |store| {
+                restore_cards(store, &before, session)
+            });
         }
         UndoEntry::Tags { before } => {
             queue_write(state, move |store| restore_tags(store, &before));
         }
         UndoEntry::Removed { removed, session } => {
-            review::restore_cards(state, &session);
-            queue_write(state, move |store| restore_removed(store, &removed));
+            queue_write(state, move |store| {
+                restore_removed(store, &removed, session)
+            });
         }
     }
 }
@@ -297,7 +297,11 @@ fn change_note_types_in(
     let mut seen = HashSet::new();
     let mut changed = 0_usize;
     let mut skipped = 0_usize;
-    for (_, note) in load_notes(store, ids) {
+    let loaded = match load_notes(store, ids) {
+        Ok(loaded) => loaded,
+        Err(error) => return failed(error),
+    };
+    for (_, note) in loaded {
         if !seen.insert(note.id) || note.model_id == model.id {
             continue;
         }
@@ -402,7 +406,11 @@ pub(super) fn move_cards(state: &mut AppState, ids: &[Id], deck_id: Id) {
 /// Moves the cards behind `ids` to `deck_id`, which is what the worker writes.
 fn move_cards_in(store: &mut dyn Store, ids: &[Id], deck_id: Id) -> Outcome {
     let mut outcome = Outcome::default();
-    for card in load_cards(store, ids) {
+    let loaded = match load_cards(store, ids) {
+        Ok(loaded) => loaded,
+        Err(error) => return failed(error),
+    };
+    for card in loaded {
         if card.deck_id == deck_id && card.original_deck_id == 0 {
             continue;
         }
@@ -456,7 +464,11 @@ fn suspend_cards_in(
     suspend: bool,
 ) -> Outcome {
     let mut outcome = Outcome::default();
-    for card in load_cards(store, ids) {
+    let loaded = match load_cards(store, ids) {
+        Ok(loaded) => loaded,
+        Err(error) => return failed(error),
+    };
+    for card in loaded {
         if (card.queue == CardQueue::Suspended) == suspend {
             continue;
         }
@@ -499,7 +511,11 @@ pub(super) fn bury_cards(state: &mut AppState, ids: &[Id], bury: bool) {
 fn bury_cards_in(store: &mut dyn Store, ids: &[Id], bury: bool) -> Outcome {
     let mut outcome = Outcome::default();
     let mut candidates = Vec::new();
-    for card in load_cards(store, ids) {
+    let loaded = match load_cards(store, ids) {
+        Ok(loaded) => loaded,
+        Err(error) => return failed(error),
+    };
+    for card in loaded {
         if bury != is_buried(card.queue) {
             candidates.push(card.id);
             outcome.before.push(card);
@@ -572,7 +588,11 @@ fn edit_tags_in(
     let mut outcome = Outcome::default();
     let mut notes = Vec::new();
     let mut seen = HashSet::new();
-    for (_, note) in load_notes(store, ids) {
+    let loaded = match load_notes(store, ids) {
+        Ok(loaded) => loaded,
+        Err(error) => return failed(error),
+    };
+    for (_, note) in loaded {
         if seen.insert(note.id) {
             notes.push(note.id);
             outcome.tags.push((note.id, note.tags));
@@ -695,6 +715,7 @@ where
         state.browse.queue.submit(&mut *state.store, Box::new(job))
     {
         finish_write(state, outcome);
+        refresh_writes(state);
     }
 }
 
@@ -703,6 +724,7 @@ where
 pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
     let Outcome {
         cards,
+        restored,
         notes,
         before,
         tags,
@@ -712,11 +734,8 @@ pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
         error: failure,
     } = outcome;
     let session = review::forget_cards(state, &cards);
+    review::restore_cards(state, &restored);
     review::reload_stage_for(state, &notes);
-    let recorded = reshaped
-        || removed_set.is_some()
-        || !tags.is_empty()
-        || !before.is_empty();
     if reshaped {
         state.browse.undo = None;
     } else if let Some(removed) = removed_set {
@@ -726,20 +745,6 @@ pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
     } else if !before.is_empty() {
         state.browse.undo = Some(UndoEntry::Cards { before, session });
     }
-    if failure.is_some() && !recorded {
-        // A write that failed before changing anything has nothing to
-        // reverse, so a Ctrl Z that arrived while it was owed must not reach
-        // back to an older entry.
-        state.browse.undo_owed = false;
-    }
-    // A prompt the user opened for the next action stays open through the
-    // reload, so a landing write never closes it mid-typing.
-    let prompt = state.browse.prompt.take();
-    state.reload_collection();
-    state.browse.prompt = prompt;
-    // The write landed, so the table reads it back instead of keeping what
-    // the screen showed while it was owed.
-    refresh_browse(state);
     if let Some(error) = failure {
         // The error toast stands alone instead of hiding behind a result.
         state.toast(
@@ -753,19 +758,46 @@ pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
     }
 }
 
+/// Reads the collection back after the writes that reported, so the table
+/// shows what landed instead of what it expected.
+pub(super) fn refresh_writes(state: &mut AppState) {
+    // A prompt the user opened for the next action stays open through the
+    // reload, so a landing write never closes it mid-typing.
+    let prompt = state.browse.prompt.take();
+    state.reload_collection();
+    state.browse.prompt = prompt;
+    // A hidden screen keeps its invalidation and reads when it opens, and a
+    // write still owed keeps its change on screen until it reports.
+    if state.view == View::Browse && state.browse.queue.pending() == 0 {
+        refresh_browse(state);
+    }
+}
+
+/// What a worker reports when it could not read the cards it was asked about.
+fn failed(error: StoreError) -> Outcome {
+    Outcome {
+        error: Some(error),
+        ..Outcome::default()
+    }
+}
+
 /// The cards behind `ids`, read in one call so the worker never opens the
 /// collection per card.
-fn load_cards(store: &dyn Store, ids: &[Id]) -> Vec<Card> {
+fn load_cards(store: &dyn Store, ids: &[Id]) -> Result<Vec<Card>, StoreError> {
     store
         .cards_with_notes(ids)
         .map(|loaded| loaded.into_iter().map(|(card, _)| card).collect())
-        .unwrap_or_default()
 }
 
 /// The cards behind `ids` with their notes, which is what a tag or type write
 /// reads.
-fn load_notes(store: &dyn Store, ids: &[Id]) -> Vec<(Card, Note)> {
-    store.cards_with_notes(ids).unwrap_or_default()
+type LoadedNotes = Vec<(Card, Note)>;
+
+fn load_notes(
+    store: &dyn Store,
+    ids: &[Id],
+) -> Result<LoadedNotes, StoreError> {
+    store.cards_with_notes(ids)
 }
 
 /// `ids` as a membership test for the rows on screen.
@@ -773,15 +805,26 @@ fn picked(ids: &[Id]) -> HashSet<Id> {
     ids.iter().copied().collect()
 }
 
-/// Keeps the cards a write changes, so Ctrl Z can put them back.
-fn restore_cards(store: &mut dyn Store, before: &[Card]) -> Outcome {
+/// Puts every card back, and returns the ones that landed to the session.
+fn restore_cards(
+    store: &mut dyn Store,
+    before: &[Card],
+    session: Vec<Card>,
+) -> Outcome {
     let mut outcome = Outcome::default();
+    let mut restored = Vec::new();
     for card in before {
-        if let Err(error) = restore_card(store, card) {
-            outcome.error = Some(error);
-            break;
+        match restore_card(store, card) {
+            Ok(()) => restored.push(card.id),
+            Err(error) => {
+                outcome.error.get_or_insert(error);
+            }
         }
     }
+    outcome.restored = session
+        .into_iter()
+        .filter(|card| restored.contains(&card.id))
+        .collect();
     outcome
 }
 
@@ -807,11 +850,17 @@ fn restore_card(
     store.update_card(&card, now_secs())
 }
 
-/// Puts back every card, note, and log a removal deleted.
-fn restore_removed(store: &mut dyn Store, removed: &RemovedCards) -> Outcome {
+/// Puts back every card, note, and log a removal deleted, and returns the
+/// restored cards to the session.
+fn restore_removed(
+    store: &mut dyn Store,
+    removed: &RemovedCards,
+    session: Vec<Card>,
+) -> Outcome {
     let mut outcome = Outcome::default();
-    if let Err(error) = store.restore_removed(removed) {
-        outcome.error = Some(error);
+    match store.restore_removed(removed) {
+        Ok(()) => outcome.restored = session,
+        Err(error) => outcome.error = Some(error),
     }
     outcome
 }

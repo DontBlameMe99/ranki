@@ -20,6 +20,7 @@ use rune::{Color, Key, Mods, TextStyle, accesskit::Toggled};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -3897,11 +3898,11 @@ fn settle_writes(rt: &mut Rt) {
     panic!("the writes never landed");
 }
 
-/// Ctrl Z pressed while a write is still owed reverses that write, not the
-/// one before it.
+/// Ctrl Z reverses only the write it can see: while the newest one is still
+/// owed, the entry on record describes the write before it.
 #[test]
-fn browse_ctrl_z_reverses_the_write_it_arrived_behind() -> Result<(), String> {
-    let mut f = seed(300, no_save())?;
+fn browse_ctrl_z_waits_for_the_write_it_cannot_see() -> Result<(), String> {
+    let mut f = seed(8, no_save())?;
     let collection = f.rt.state.options.paths.collection.clone();
     f.rt.state.browse.queue = browse::Queue::background(&collection);
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
@@ -3914,8 +3915,7 @@ fn browse_ctrl_z_reverses_the_write_it_arrived_behind() -> Result<(), String> {
             .iter()
             .map(|hit| hit.card_id)
             .collect::<Vec<_>>();
-    // A row click moves the keyboard off the search field, as it does for a
-    // user reaching for the table.
+    // A row click moves the keyboard off the search field.
     click_key(&mut f.rt, &format!("browse-row-{}", ids[0]))?;
     select_every_card(&mut f.rt, &ids);
     let id = *f
@@ -3938,22 +3938,49 @@ fn browse_ctrl_z_reverses_the_write_it_arrived_behind() -> Result<(), String> {
         "the first write buried every selected card"
     );
 
-    // The second write is still owed when Ctrl Z arrives.
+    // A job the test holds open keeps the suspend behind it owed.
+    let (release, gate) = mpsc::channel();
+    let (entered, started) = mpsc::channel();
+    let job: browse::Job = Box::new(move |_store| {
+        let _ = entered.send(());
+        let _ = gate.recv();
+        browse::Outcome::default()
+    });
+    f.rt.update(|state, _| {
+        assert!(
+            state.browse.queue.submit(&mut *state.store, job).is_none(),
+            "the held job runs on the worker"
+        );
+    });
+    started
+        .recv_timeout(Duration::from_secs(10))
+        .map_err(|error| error.to_string())?;
     f.rt.update(|state, tx| {
         dispatch(state, UiAction::SetAside(SetAside::Suspend), tx);
     });
-    assert!(
-        f.rt.state.browse.queue.pending() > 0,
-        "300 card writes are still owed when Ctrl Z arrives"
+
+    ctrl_z(&mut f.rt);
+    assert_eq!(
+        stored_queue(&collection, id)?,
+        buried,
+        "Ctrl Z reversed a write it cannot see yet"
     );
+
+    release.send(()).map_err(|error| error.to_string())?;
+    settle_writes(&mut f.rt);
+    assert_eq!(
+        stored_queue(&collection, id)?,
+        CardQueue::Suspended,
+        "the suspend landed"
+    );
+
+    // Now the entry on record is the suspend's, and Ctrl Z reverses it.
     ctrl_z(&mut f.rt);
     settle_writes(&mut f.rt);
-
     assert_eq!(
-        f.rt.state.store.card(id).unwrap().unwrap().queue,
+        stored_queue(&collection, id)?,
         buried,
-        "the suspend Ctrl Z arrived behind is the one it reversed, so the \
-         earlier bury stays"
+        "the suspend is reversed and the bury stays"
     );
     Ok(())
 }

@@ -22,13 +22,15 @@ use crate::app::{State as AppState, View};
 use crate::selection::Selection;
 
 use self::{
-    actions::{finish_write, undo},
+    actions::{finish_write, refresh_writes},
     data::{BrowseEntry, BrowseHit, BrowserRow},
     query::{dispatch_query, poll, refresh_browse},
 };
 
 pub use self::actions::{handle, remove_cards};
 pub use self::writes::Queue;
+#[cfg(test)]
+pub use self::writes::{Job, Outcome};
 
 #[cfg(test)]
 pub use self::query::queue_result;
@@ -107,10 +109,6 @@ pub enum UndoEntry {
     },
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "loading and the owed undo are independent screen flags"
-)]
 #[derive(Default)]
 pub struct State {
     pub search: TextEdit,
@@ -146,9 +144,6 @@ pub struct State {
     pub queue: Queue,
     /// The last write this screen made, until Ctrl Z reverses it.
     undo: Option<UndoEntry>,
-    /// Whether Ctrl Z arrived while the write it should reverse was still
-    /// owed, so it runs when the newest write reports back.
-    undo_owed: bool,
 }
 
 /// Invalidates the cached result set and rebuilds it from the current query.
@@ -193,12 +188,8 @@ pub fn poll_writes(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         finish_write(state, outcome);
         changed = true;
     }
-    // Ctrl Z pressed while a write was owed reverses that write, now that the
-    // entry describing it exists.
-    if state.browse.undo_owed && state.browse.queue.pending() == 0 {
-        state.browse.undo_owed = false;
-        undo(state);
-        changed = true;
+    if changed {
+        refresh_writes(state);
     }
     if state.browse.queue.pending() > 0 {
         tx.wake_at(now + WRITE_POLL_SECONDS);
