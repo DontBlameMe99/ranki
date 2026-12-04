@@ -2534,7 +2534,14 @@ fn suspend_and_bury_keys_hit_the_focused_browse_card() -> Result<(), String> {
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
     expand_browse_decks(&mut f.rt)?;
-    let first = f.rt.state.browse.hits[0].card_id;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    let (first, second) = (ids[0], ids[1]);
     click_key(&mut f.rt, &format!("browse-row-{first}"))?;
     assert_eq!(f.rt.state.browse.selection.primary().copied(), Some(first));
 
@@ -2562,16 +2569,112 @@ fn suspend_and_bury_keys_hit_the_focused_browse_card() -> Result<(), String> {
     );
 
     press(&mut f.rt, Key::Text("-".into()), Mods::default());
-    let buried =
+    let still =
         f.rt.state
             .store
             .card(first)
             .map_err(|error| error.to_string())?
             .ok_or("missing card")?;
     assert_eq!(
+        still.queue,
+        ranki_model::CardQueue::Suspended,
+        "burying a suspended card leaves the suspension alone"
+    );
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| { toast.text == "Nothing to bury" }),
+        "the toast says the bury parked nothing"
+    );
+
+    click_key(&mut f.rt, &format!("browse-row-{second}"))?;
+    press(&mut f.rt, Key::Text("-".into()), Mods::default());
+    let buried =
+        f.rt.state
+            .store
+            .card(second)
+            .map_err(|error| error.to_string())?
+            .ok_or("missing card")?;
+    assert_eq!(
         buried.queue,
         ranki_model::CardQueue::ManuallyBuried,
-        "the second shortcut buries the same card"
+        "the shortcut buries the focused card"
+    );
+    Ok(())
+}
+
+#[test]
+fn burying_a_mixed_selection_leaves_the_suspended_card_alone()
+-> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    let card = |f: &Fixture, id: ranki_model::Id| {
+        f.rt.state.store.card(id).unwrap().unwrap()
+    };
+
+    // Seeded on the store so the two clicks below land on one unrefreshed
+    // table, the way a user picks the rows before choosing Bury.
+    let mut suspended = card(&f, ids[0]);
+    suspended.queue = CardQueue::Suspended;
+    f.rt.state
+        .store
+        .update_card(&suspended, 1)
+        .map_err(|error| error.to_string())?;
+    let stamp = card(&f, ids[0]).modified;
+
+    click_key(&mut f.rt, &format!("browse-row-{}", ids[0]))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{}", ids[1]),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    )?;
+    press(&mut f.rt, Key::Text("-".into()), Mods::default());
+
+    assert_eq!(
+        card(&f, ids[0]).queue,
+        CardQueue::Suspended,
+        "the suspended card keeps its suspension"
+    );
+    assert_eq!(card(&f, ids[1]).queue, CardQueue::ManuallyBuried);
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| { toast.text == "1 card buried" }),
+        "the toast counts only the card the bury parked"
+    );
+
+    press(
+        &mut f.rt,
+        Key::Text("z".into()),
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    assert_eq!(
+        card(&f, ids[1]).queue,
+        CardQueue::New,
+        "undo brings the buried card back"
+    );
+    assert_eq!(
+        card(&f, ids[0]).modified,
+        stamp,
+        "undo never touches the suspended card"
     );
     Ok(())
 }
@@ -2999,6 +3102,31 @@ fn browse_context_menu_suspends_buries_and_restores_one_card()
     f.rt.secondary_down(x, y);
     f.rt.secondary_up(x, y);
     f.rt.frame(STEP);
+    let stamp =
+        f.rt.state
+            .store
+            .collection_modified()
+            .map_err(|error| error.to_string())?;
+    click_key(&mut f.rt, "browse-bury")?;
+    assert_eq!(
+        queue(&f, id),
+        CardQueue::Suspended,
+        "burying a suspended card leaves the suspension alone"
+    );
+    assert_eq!(
+        f.rt.state.store.collection_modified().unwrap(),
+        stamp,
+        "burying a suspended card writes nothing"
+    );
+    assert!(f.rt.state.toasts.iter().any(|toast| {
+        toast.kind == ToastKind::Warning && toast.text == "Nothing to bury"
+    }));
+
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    click_key(&mut f.rt, "browse-unsuspend")?;
+    assert_eq!(queue(&f, id), CardQueue::New, "unsuspend brings it back");
+
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
     click_key(&mut f.rt, "browse-bury")?;
     assert_eq!(queue(&f, id), CardQueue::ManuallyBuried);
 
