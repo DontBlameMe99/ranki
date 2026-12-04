@@ -9,7 +9,7 @@ use super::{
 };
 use crate::theme::Space;
 use crate::{
-    app::{self, Confirmation, ToastKind, UiAction, View, dispatch},
+    app::{self, Confirmation, SetAside, ToastKind, UiAction, View, dispatch},
     browse::{self, QueryResult},
     components::SCROLL_BAR_GAP,
     theme,
@@ -17,9 +17,11 @@ use crate::{
 use ranki_model::{CardQueue, NewNote, StockModelKind};
 use rune::text::primary_extents;
 use rune::{Color, Key, Mods, TextStyle, accesskit::Toggled};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::thread;
+use std::time::{Duration, Instant};
 
 fn scroll_browse_to(rt: &mut Rt, row: usize) {
     let row_f = f32::from(u16::try_from(row).unwrap_or(u16::MAX));
@@ -3871,6 +3873,160 @@ fn browse_note_type_change_forgets_a_dropped_sibling_card() -> Result<(), String
     assert!(
         !session.into_iter().any(|card| card.id == sibling),
         "a sibling card the new type dropped leaves the session"
+    );
+    Ok(())
+}
+
+/// Runs frames until the background write queue has nothing left to finish.
+fn settle_writes(rt: &mut Rt) {
+    let mut quiet: u8 = 0;
+    for _ in 0..2000 {
+        thread::sleep(Duration::from_millis(2));
+        rt.frame(STEP);
+        if rt.state.browse.queue.pending() > 0 {
+            quiet = 0;
+            continue;
+        }
+        // A frame that finds the queue empty after one that did too has
+        // drained every outcome the worker pushed.
+        quiet = quiet.saturating_add(1);
+        if quiet == 2 {
+            return;
+        }
+    }
+    panic!("the writes never landed");
+}
+
+/// Ctrl Z pressed while a write is still owed reverses that write, not the
+/// one before it.
+#[test]
+fn browse_ctrl_z_reverses_the_write_it_arrived_behind() -> Result<(), String> {
+    let mut f = seed(300, no_save())?;
+    let collection = f.rt.state.options.paths.collection.clone();
+    f.rt.state.browse.queue = browse::Queue::background(&collection);
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let ids =
+        f.rt.state
+            .browse
+            .hits
+            .iter()
+            .map(|hit| hit.card_id)
+            .collect::<Vec<_>>();
+    // A row click moves the keyboard off the search field, as it does for a
+    // user reaching for the table.
+    click_key(&mut f.rt, &format!("browse-row-{}", ids[0]))?;
+    select_every_card(&mut f.rt, &ids);
+    let id = *f
+        .rt
+        .state
+        .browse
+        .selection
+        .items()
+        .first()
+        .ok_or("nothing selected")?;
+
+    // The first write lands, so its entry is the one on record.
+    f.rt.update(|state, tx| {
+        dispatch(state, UiAction::SetAside(SetAside::Bury), tx);
+    });
+    settle_writes(&mut f.rt);
+    let buried = stored_queue(&collection, id)?;
+    assert!(
+        matches!(buried, CardQueue::Buried | CardQueue::ManuallyBuried),
+        "the first write buried every selected card"
+    );
+
+    // The second write is still owed when Ctrl Z arrives.
+    f.rt.update(|state, tx| {
+        dispatch(state, UiAction::SetAside(SetAside::Suspend), tx);
+    });
+    assert!(
+        f.rt.state.browse.queue.pending() > 0,
+        "300 card writes are still owed when Ctrl Z arrives"
+    );
+    ctrl_z(&mut f.rt);
+    settle_writes(&mut f.rt);
+
+    assert_eq!(
+        f.rt.state.store.card(id).unwrap().unwrap().queue,
+        buried,
+        "the suspend Ctrl Z arrived behind is the one it reversed, so the \
+         earlier bury stays"
+    );
+    Ok(())
+}
+
+/// Reads a card's queue from the collection file the worker writes.
+fn stored_queue(path: &Path, id: ranki_model::Id) -> Result<CardQueue, String> {
+    let store = ranki_storage::Collection::open(path)
+        .map_err(|error| error.to_string())?;
+    Ok(ranki_model::Store::card(&store, id)
+        .map_err(|error| error.to_string())?
+        .ok_or("the card is missing")?
+        .queue)
+}
+
+/// Selects every card in `ids`, as a run of Ctrl clicks does.
+fn select_every_card(rt: &mut Rt, ids: &[ranki_model::Id]) {
+    rt.update(|state, _| {
+        for id in ids {
+            state.browse.selection.click(
+                *id,
+                ids,
+                Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            );
+        }
+    });
+}
+
+/// A write the worker cannot run reports after the fact, and the table reads
+/// the collection again instead of keeping what it showed.
+#[test]
+fn browse_reports_a_write_the_worker_could_not_run() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    let missing = f.dir.path().join("missing.anki2");
+    f.rt.state.browse.queue = browse::Queue::background(&missing);
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id =
+        f.rt.state
+            .browse
+            .hits
+            .first()
+            .map(|hit| hit.card_id)
+            .ok_or("no card row")?;
+
+    click_key(&mut f.rt, &format!("browse-row-{id}"))?;
+    click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+    click_key(&mut f.rt, "browse-remove")?;
+    click_key(&mut f.rt, "confirm-primary")?;
+    assert!(
+        f.rt.state.browse.hits.iter().all(|hit| hit.card_id != id),
+        "the row leaves the table at once"
+    );
+
+    settle_writes(&mut f.rt);
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.kind == ToastKind::Error
+                && toast.text.contains("Could not save the change")),
+        "the failure arrives as a toast"
+    );
+    assert!(
+        f.rt.state.browse.hits.iter().any(|hit| hit.card_id == id),
+        "the table reads the collection again"
+    );
+    assert!(
+        f.rt.state.store.card(id).unwrap().is_some(),
+        "the card is still in the collection"
     );
     Ok(())
 }

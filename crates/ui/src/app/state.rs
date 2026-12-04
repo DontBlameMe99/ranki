@@ -237,6 +237,9 @@ impl State {
         let scheduler = ranki_core::from_settings(&options);
         let saved = options.ui_state.clone();
         let last_saved = options.clone();
+        // Bulk writes run beside the window, on the collection it opens.
+        let browse =
+            browse::State::with_background_writes(&options.paths.collection);
         // What the first frame draws: the default appearance until the window
         // reports its own.
         let drawn_theme = theme::resolve_theme(true, options.theme);
@@ -276,7 +279,7 @@ impl State {
             study_ahead: study_ahead::State::default(),
             exam: exam::State::default(),
             decks_ui: decks::State::default(),
-            browse: browse::State::default(),
+            browse,
             review: review::State::default(),
             add: add_card::State::new(),
             statistics: statistics::State::default(),

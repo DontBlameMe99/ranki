@@ -126,8 +126,13 @@ fn poll_collection_stamp(state: &mut State) -> bool {
     }
     state.collection_checked_at = state.clock + 1.0;
     // An import writes the collection from its own handle, and its own poll
-    // reloads the screen when the file is done.
-    if state.stale_external || state.import_running {
+    // reloads the screen when the file is done. A browse write moves the
+    // stamp from another connection too, and its report is what reads it
+    // back.
+    if state.stale_external
+        || state.import_running
+        || state.browse.queue.pending() > 0
+    {
         return false;
     }
     let stamp = current_stamp(state);
@@ -177,6 +182,7 @@ fn poll_shortcut_nudge(state: &mut State, now: f64, tx: &mut Tx) -> bool {
 fn poll_subsystems(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     changed |= state.view == View::Review && review::tick(state, now);
+    changed |= browse::poll_writes(state, now, tx);
     changed |= browse::tick(state, now, tx);
     changed |= sync::poll(state, now, tx);
     changed |= decks::poll(state);

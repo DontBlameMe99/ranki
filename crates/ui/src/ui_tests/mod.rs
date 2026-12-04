@@ -26,6 +26,7 @@ use statistics::{
 use crate::{
     Options, SettingsSaver,
     app::{Launch, State, on_key, poll, view},
+    browse::Queue,
     review::start,
     theme,
 };
@@ -420,7 +421,10 @@ fn runtime_on_light(state: State) -> Rt {
     runtime_in(state, (1280.0, 800.0), false)
 }
 
-fn runtime_in(state: State, viewport: (f32, f32), dark: bool) -> Rt {
+fn runtime_in(mut state: State, viewport: (f32, f32), dark: bool) -> Rt {
+    // A test asserts on the collection right after an action, so the write
+    // lands before the action returns.
+    state.browse.queue = Queue::inline();
     let mut rt = Runtime::new(state, view, viewport, Env::new(dark, 1.0));
     rt.poll = Some(poll);
     rt.on_key = Some(on_key);
