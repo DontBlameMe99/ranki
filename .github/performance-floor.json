@@ -124,14 +124,14 @@
     },
     "mcp/roundtrip/tools-list": {
       "budget_ms": 100.0,
-      "median_ms": 0.488135,
+      "median_ms": 0.348516,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "1608e0d9541ef3314773e2ec30d45a8fda89e116",
-      "updated_at": "2026-12-04T11:07:19.018691+00:00",
+      "sha": "870e6a2a601d672938c658a795bed070b7b1e40d",
+      "updated_at": "2026-12-04T11:39:21.837901+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.49653800000000003
+      "worst_median_ms": 0.37028
     },
     "mcp/startup": {
       "budget_ms": 1000.0,
@@ -233,7 +233,7 @@
       "worst_median_ms": 0.04154
     }
   },
-  "sha": "dedd47cf882a8375da41781aebbc8cdc3717d858",
+  "sha": "870e6a2a601d672938c658a795bed070b7b1e40d",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
