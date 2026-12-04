@@ -105,6 +105,7 @@ pub fn icon_button<S: 'static>(
             .h(ICON_BUTTON_TARGET)
             .items_center()
             .justify_center()
+            .focusable(true)
             .rounded(Rounding::Chip)
             .fill(shades.fill)
             .label(name.clone())

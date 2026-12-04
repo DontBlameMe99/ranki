@@ -425,12 +425,14 @@ impl State {
                     )
                     .child(
                         text(weekday)
-                            .font(theme::text_style(12.0, 400.0))
+                            .font(theme::text_style(11.0, 400.0))
                             .color(if index == 0 {
                                 colors.mauve
                             } else {
                                 colors.subtext
-                            }),
+                            })
+                            .min_w(0.0)
+                            .truncate(),
                     ),
             );
         }

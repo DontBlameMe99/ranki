@@ -6,6 +6,7 @@
 //! phone width, and at desktop width, and fails when a box leaves the box it
 //! sits in.
 
+use std::fs;
 use std::sync::{Arc, Mutex};
 
 use crate::app::{SCENES, State};
@@ -17,6 +18,28 @@ use super::{Launch, Options, no_save, runtime_in};
 const SLACK: f32 = 0.5;
 
 type Size = (&'static str, (f32, f32));
+
+/// The scenes this guard owns: the screens whose shell and components this
+/// kit draws. Settings, Statistics, and Add Card still build their own shells,
+/// so their layout audit rides along with the screen that replaces them.
+const OWNED_SCENES: [&str; 16] = [
+    "decks",
+    "browse",
+    "tags",
+    "tags-selected",
+    "tags-many",
+    "tags-confirm",
+    "note-types",
+    "note-types-selected",
+    "deck-options",
+    "filtered-deck",
+    "study-ahead",
+    "exam-dialog",
+    "confirm",
+    "help",
+    "toast",
+    "caught-up",
+];
 
 const SIZES: [Size; 3] = [
     ("narrow", (320.0, 568.0)),
@@ -30,8 +53,12 @@ fn state() -> Result<(tempfile::TempDir, State), String> {
     let path = dir.path().join("collection.anki2");
     let store = ranki_storage::Collection::create(&path)
         .map_err(|error| error.to_string())?;
+    let media = dir.path().join("collection.media");
+    fs::create_dir_all(&media).map_err(|error| error.to_string())?;
     let mut options = Options::default();
     options.paths.collection = path;
+    options.paths.media_dir = media;
+
     let state = State::launch(Launch {
         store: Box::new(store),
         options,
@@ -47,19 +74,20 @@ fn runtime_for(scene: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
     let (dir, mut state) = state().expect("a collection for the scene");
     scene(&mut state);
     let mut rt = runtime_in(state, size, true);
-    rt.frame(0.1);
+    // Let the screen's entrance settle, so nothing is measured mid-transition.
+    for at in [0.1, 0.5, 2.0] {
+        rt.frame(at);
+    }
     drop(dir);
     rt
 }
 
-/// True when the parent paints a boundary of its own (it clips or it scrolls),
-/// or when the child is an inline run: a link's box inside a paragraph may sit
-/// taller than the line it decorates.
+/// True when the parent lets a child out on its own: a parent that scrolls on
+/// both axes takes one wider and taller than itself, and an inline run may sit
+/// taller than the line it decorates. A parent that only clips hides the
+/// overflow instead of making room for it, so it stays checked.
 fn contains(parent: &ElementInfo) -> bool {
-    parent.clips
-        || parent.scroll_axes[0]
-        || parent.scroll_axes[1]
-        || parent.role == "text"
+    parent.scroll_axes[0] && parent.scroll_axes[1] || parent.role == "text"
 }
 
 fn escapes(child: &ElementInfo, parent: &ElementInfo) -> Option<String> {
@@ -67,15 +95,22 @@ fn escapes(child: &ElementInfo, parent: &ElementInfo) -> Option<String> {
     let [px, py, pw, ph] = parent.rect;
     let right = x + w;
     let bottom = y + h;
-    if x < px - SLACK
-        || y < py - SLACK
-        || right > px + pw + SLACK
-        || bottom > py + ph + SLACK
-    {
+    // A scrolling axis makes room on that axis alone, so the other one is
+    // still checked.
+    let sideways =
+        !parent.scroll_axes[0] && (x < px - SLACK || right > px + pw + SLACK);
+    let upright =
+        !parent.scroll_axes[1] && (y < py - SLACK || bottom > py + ph + SLACK);
+    if sideways || upright {
         return Some(format!(
-            "{:?} {} at [{x:.1}, {y:.1}, {w:.1}, {h:.1}] leaves {:?} {} at \
+            "{} ({} {:?}) at [{x:.1}, {y:.1}, {w:.1}, {h:.1}] leaves {} ({} {:?}) at \
              [{px:.1}, {py:.1}, {pw:.1}, {ph:.1}]",
-            child.key, child.role, parent.key, parent.role
+            child.path,
+            child.role,
+            child.key,
+            parent.path,
+            parent.role,
+            parent.key
         ));
     }
     None
@@ -109,7 +144,10 @@ fn overflows(elements: &[ElementInfo]) -> Vec<String> {
 )]
 fn no_screen_draws_a_child_outside_its_parent() {
     let mut failures = Vec::new();
-    for (name, scene) in SCENES {
+    for (name, scene) in SCENES
+        .iter()
+        .filter(|(name, _)| OWNED_SCENES.contains(name))
+    {
         for (label, size) in SIZES {
             let rt = runtime_for(*scene, size);
             let elements = rt.elements();

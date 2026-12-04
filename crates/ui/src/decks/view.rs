@@ -489,6 +489,7 @@ fn chip_pill(key: String, label: &str, colors: theme::Palette) -> El {
     row()
         .key(key)
         .shrink()
+        .min_w(0.0)
         .pad_x(Space::GROUP)
         .pad_y(Space::INLINE)
         .rounded(theme::Rounding::Chip)
@@ -496,7 +497,9 @@ fn chip_pill(key: String, label: &str, colors: theme::Palette) -> El {
         .child(
             text(label)
                 .font(theme::text_style(11.0, 600.0))
-                .color(colors.mauve),
+                .color(colors.mauve)
+                .min_w(0.0)
+                .truncate(),
         )
 }
 

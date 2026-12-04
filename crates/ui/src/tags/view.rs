@@ -126,24 +126,32 @@ impl State {
     fn header(&self, state: &AppState, style: Style) -> El {
         let compact = theme::compact_content(state.width);
         let add = add_button(style);
-        let title = components::page_header(
-            style,
-            "Tags",
-            Some(self.count_label()),
-            vec![add],
-        );
+        let search = self.search_field(style);
+        let subtitle = self.count_label();
         if compact {
             col()
                 .w_full()
                 .gap_by(Space::RELATED)
-                .child(title)
-                .child(self.search_field(style).w_full())
+                .child(components::page_header(
+                    style,
+                    "Tags",
+                    Some(subtitle),
+                    vec![add],
+                ))
+                .child(search.w_full())
         } else {
-            title.child(
-                row()
-                    .items_center()
-                    .gap_by(Space::RELATED)
-                    .child(self.search_field(style).w(SEARCH_WIDTH)),
+            // The search sits between the title and the one filled action, so
+            // the action keeps the row's trailing edge.
+            let actions = row()
+                .items_center()
+                .gap_by(Space::RELATED)
+                .child(search.w(SEARCH_WIDTH))
+                .child(add);
+            components::page_header(
+                style,
+                "Tags",
+                Some(subtitle),
+                vec![actions],
             )
         }
     }
