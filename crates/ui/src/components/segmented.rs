@@ -7,7 +7,8 @@
 
 use std::sync::Arc;
 
-use rune::{Cursor, El, Spring, Tx, el, row, text};
+use ranki_motion::animations;
+use rune::{Cursor, El, Tx, el, row, text};
 
 use crate::pointer;
 use crate::theme::Pad;
@@ -68,15 +69,16 @@ impl<S: 'static> Segmented<S> {
         self
     }
 
-    /// The track, its pill, and its segments. `spring` carries the pill from
-    /// one segment to the next and lands it at once when it is
-    /// [`Spring::NONE`].
+    /// The track, its pill, and its segments. The pill carries from one
+    /// segment to the next on the app's settle animation; the shell lands it
+    /// at once when animations are off.
     #[expect(
         clippy::excessive_nesting,
         reason = "a segment is its row, its ink, and its states in one chain"
     )]
     #[must_use]
-    pub fn build(self, colors: Palette, spring: Spring) -> El {
+    pub fn build(self, colors: Palette) -> El {
+        let spring = animations().settle;
         let count = self.labels.len().max(1);
         let mut track = row()
             .key(self.key)

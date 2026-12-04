@@ -12,7 +12,7 @@ use crate::{
     app::{self, State as AppState, UiAction},
     components, icons,
     theme::{
-        self, BUTTON_HEIGHT, Bordered, Edge, Palette, Rounding, control_border,
+        BUTTON_HEIGHT, Bordered, Edge, Palette, Rounding, control_border,
         muted_ink, text_style,
     },
 };
@@ -75,7 +75,7 @@ pub(super) fn appearance_card(
                     };
                     app::dispatch(s, UiAction::SetTheme(choice), tx);
                 })
-                .build(colors, theme::spring(state.animations()))
+                .build(colors)
                 .help("Light, dark, or whatever appearance the system uses."),
                 colors,
             ),
@@ -97,7 +97,7 @@ pub(super) fn appearance_card(
                     };
                     app::dispatch(s, UiAction::SetReduceMotion(choice), tx);
                 })
-                .build(colors, theme::spring(state.animations())),
+                .build(colors),
                 colors,
             ),
             setting_row(
@@ -117,7 +117,7 @@ pub(super) fn appearance_card(
                     };
                     app::dispatch(s, UiAction::SetMathSyntax(choice), tx);
                 })
-                .build(colors, theme::spring(state.animations())),
+                .build(colors),
                 colors,
             ),
         ],
@@ -185,7 +185,7 @@ pub(super) fn study_card(
         };
         set_leech_action(s, action);
     })
-    .build(colors, theme::spring(state.animations()));
+    .build(colors);
 
     let rollover_control = kit::NumberField::new(&state.settings.rollover_hour)
         .label("Next day starts at")

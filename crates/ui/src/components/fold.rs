@@ -1,12 +1,8 @@
 //! Deck rows that fold: the rows a deck holds travel into it and fade as it
 //! closes. Both deck tables move them the same way.
 
-use rune::{El, Spring, SpringPair, Transition};
-
-/// Layout spring for a deck's rows moving as its subdecks open or close.
-pub const MOTION: Spring = Spring::new(0.2, 0.0);
-/// Presence spring for the rows a closing deck takes with it.
-const EXIT_MOTION: Spring = Spring::new(0.16, 0.0);
+use ranki_motion::animations as motion;
+use rune::{El, Transition};
 
 fn under(path: &str, parent: &str) -> bool {
     path == parent
@@ -47,16 +43,14 @@ pub fn offsets<'a>(
 /// Folds `row` into its deck: it travels toward the header above it and fades
 /// as the deck closes, and its own height changes glide on the fold's spring.
 #[must_use]
-pub fn row(element: El, offset: f32) -> El {
-    element
-        .transition(
-            Transition::asymmetric(
-                Transition::opacity(),
-                Transition::offset(0.0, offset).combined(Transition::opacity()),
-            )
-            .springs(SpringPair::new(MOTION, EXIT_MOTION)),
-        )
-        .fold_glide(MOTION)
+pub fn row(element: El, offset: f32, animations: bool) -> El {
+    motion().fold.apply(
+        element.transition(Transition::asymmetric(
+            Transition::opacity(),
+            Transition::offset(0.0, offset).combined(Transition::opacity()),
+        )),
+        animations,
+    )
 }
 
 #[cfg(test)]

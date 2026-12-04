@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use ranki_motion::animations as motion;
 use rune::{Cx, El, col, row};
 use rune_kit as kit;
 
@@ -12,10 +13,6 @@ use crate::{
     components, deck_options, exam, filtered_deck, nav, sound, study_ahead,
     theme,
 };
-
-/// How long an overlay takes to fade out, in seconds: the same 0.25 s rune-kit's
-/// own popover fades a closing menu on.
-const OUT_FADE: f32 = 0.25;
 
 /// Sets up the state that needs the app's waker and its process.
 pub fn setup(state: &mut State, waker: rune::Waker) {
@@ -133,27 +130,21 @@ fn in_band(held: El, keyboard: f32, animations: bool) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(keyboard))
         .motion(rune::Spring::NONE)
         .child(held);
-    at_once(band, animations).transition(if animations {
-        rune::Transition::opacity().springs(rune::SpringPair::new(
-            rune::Spring::NONE,
-            rune::Spring::new(OUT_FADE, 0.0),
-        ))
-    } else {
-        rune::Transition::none()
-    })
+    at_once(motion().overlay.apply(band, animations), animations)
 }
 
 /// Lands every change inside `el` at once when animations are off: layout,
 /// opacity, transforms, the elements it gains or loses, its presence, and the
 /// pointer's own hover tracks.
 fn at_once(el: El, animations: bool) -> El {
+    let hover = motion().hover;
     if animations {
-        el
+        el.hover_motion_within(hover.enter, hover.exit)
     } else {
-        el.instant_changes()
+        el.hover_motion_within(rune::Anim::INSTANT, rune::Anim::INSTANT)
+            .instant_changes()
             .motion(rune::Spring::NONE)
             .transition(rune::Transition::none())
-            .hover_motion_within(rune::Anim::INSTANT, rune::Anim::INSTANT)
     }
 }
 

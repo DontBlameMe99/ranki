@@ -276,7 +276,7 @@ fn deck_row(
             ),
     )
     .rim_on(theme::Edge::Top, colors.surface0);
-    let mut line = components::fold::row(line, exit_offset);
+    let mut line = components::fold::row(line, exit_offset, state.animations());
     if let Some(id) = row_id {
         line = line.data(RowHit(id));
     }

@@ -195,6 +195,7 @@ pub(super) fn group_row(
     columns: (f32, f32, f32),
     colors: theme::Palette,
     exit_offset: f32,
+    animations: bool,
 ) -> El {
     let wide = columns.0 > 0.0;
     let path = group.path.clone();
@@ -301,7 +302,7 @@ pub(super) fn group_row(
     for level in 0..depth {
         line = line.child(marker(rule_x(wide, level), colors));
     }
-    components::fold::row(line, exit_offset)
+    components::fold::row(line, exit_offset, animations)
 }
 
 fn selected_fill(colors: theme::Palette) -> Color {
@@ -341,6 +342,7 @@ fn question_element(
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
+    clippy::fn_params_excessive_bools,
     reason = "one card row builds the question, cells, and action button"
 )]
 pub(super) fn card_row(
@@ -350,6 +352,7 @@ pub(super) fn card_row(
     columns: (f32, f32, f32),
     colors: theme::Palette,
     exit_offset: f32,
+    animations: bool,
 ) -> El {
     let wide = columns.0 > 0.0;
     let question = row_data.question.clone();
@@ -448,7 +451,7 @@ pub(super) fn card_row(
             (0..rule_count(depth))
                 .map(|level| marker(rule_x(wide, level), colors)),
         );
-    components::fold::row(line, exit_offset)
+    components::fold::row(line, exit_offset, animations)
 }
 
 /// How far each visible row travels toward its deck header when that deck

@@ -4,9 +4,9 @@ use crate::theme::Pad;
 use crate::theme::Space;
 use std::time::Duration;
 
-use rune::{
-    Cursor, Cx, El, Icon, TextStyle, Transition, Tween, Tx, col, el, row, text,
-};
+use ranki_motion::animations as motion;
+use ranki_motion::land;
+use rune::{Cursor, Cx, El, Icon, TextStyle, Tween, Tx, col, el, row, text};
 
 use crate::{
     app::{State as AppState, TOAST_LIFETIME, Toast, ToastKind},
@@ -28,7 +28,7 @@ static ERROR: Icon = Icon {
 
 pub fn toasts(state: &AppState, _cx: &mut Cx<AppState>) -> El {
     let animations = state.animations();
-    let spring = theme::spring(animations);
+    let spring = land(motion().settle, animations);
     let layout = ToastLayout::new(state);
     let held = state.held_toasts();
     prune_countdowns(state, held);
@@ -179,12 +179,11 @@ fn toast_card(
             }
         })
         .motion(spring)
-        .transition(if animations {
-            Transition::offset(0.0, 12.0).combined(Transition::opacity())
-        } else {
-            Transition::none()
-        })
-        .transition_motion(spring, spring)
+        .transition(motion().toast.effect_at(animations))
+        .transition_motion(
+            motion().toast.enter_at(animations),
+            motion().toast.exit_at(animations),
+        )
         .child(
             row()
                 .w_full()
@@ -220,14 +219,7 @@ fn toast_card(
     } else {
         card_wrapper.instant_changes()
     };
-    settled_wrapper
-        .transition(if animations {
-            Transition::opacity()
-        } else {
-            Transition::none()
-        })
-        .transition_motion(spring, spring)
-        .child(body)
+    motion().toast.fade(settled_wrapper, animations).child(body)
 }
 
 /// The dim track and the tone-colored countdown that drains over its lifetime.

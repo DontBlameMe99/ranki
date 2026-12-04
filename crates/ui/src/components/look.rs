@@ -1,5 +1,6 @@
 //! Shared visual language: kit theme, tooltip look, and interaction shades.
 
+use ranki_motion::animations;
 use rune::{Color, El, HelpLook, TextStyle};
 use rune_kit as kit;
 
@@ -193,11 +194,16 @@ fn neutral_shades(colors: Palette) -> Shades {
 /// pressed fill.
 #[must_use]
 pub fn interaction(shades: Shades, element: El) -> El {
-    pointer::watch::<State>(element)
-        .rim(shades.border)
-        .focus_ring(2.0, 2.0, shades.focus)
-        .hover_fill(shades.hover)
-        .press_fill(pointer::press_fill(shades.hover, shades.press))
+    let motion = animations();
+    motion.press.press(
+        motion.hover.hover(
+            pointer::watch::<State>(element)
+                .rim(shades.border)
+                .focus_ring(2.0, 2.0, shades.focus)
+                .hover_fill(shades.hover)
+                .press_fill(pointer::press_fill(shades.hover, shades.press)),
+        ),
+    )
 }
 
 /// Applies one interaction and the pointer cursor used by pressable controls.
