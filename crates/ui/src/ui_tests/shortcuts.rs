@@ -327,6 +327,77 @@ fn a_phone_refuses_a_shifted_digit() -> Result<(), String> {
 }
 
 #[test]
+fn a_phone_puts_a_refusal_on_its_own_line() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    let state = f.rt.state;
+    f.rt = super::runtime_at(state, (390.0, 844.0));
+    f.rt.frame(STEP);
+    open_help(&mut f);
+    click_row(&mut f.rt, "help-key-hard")?;
+    press_text(&mut f.rt, "space");
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(
+        f.rt.state
+            .nav
+            .help_capture
+            .as_ref()
+            .and_then(|listening| listening.refusal.clone()),
+        Some(Refusal::Held {
+            sequence: String::from("space"),
+            holder: Action::ShowAnswer,
+        })
+    );
+
+    let row = by_key(&f.rt, "help-row-hard");
+    let sheet = by_key(&f.rt, "help-modal");
+    let in_row = |text: &str| {
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element.role == "text"
+                    && element.path.starts_with(&format!("{}/", row.path))
+                    && element.text.as_deref() == Some(text)
+            })
+            .ok_or_else(|| format!("the row loses {text:?}"))
+    };
+    let label = in_row("Hard")?;
+    let reason = in_row("Used by Show answer / Good")?;
+    let field = by_key(&f.rt, "help-capture");
+    assert!(
+        reason.rect[1] >= label.rect[1] + label.rect[3],
+        "the refusal sits under the label: {:?} below {:?}",
+        reason.rect,
+        label.rect
+    );
+    for (name, element) in [("label", &label), ("reason", &reason)] {
+        assert!(
+            element.rect[0] >= row.rect[0]
+                && element.rect[0] + element.rect[2]
+                    <= row.rect[0] + row.rect[2],
+            "the {name} stays inside its row: {:?} in {:?}",
+            element.rect,
+            row.rect
+        );
+        assert!(
+            element.rect[1] >= sheet.rect[1]
+                && element.rect[1] + element.rect[3]
+                    <= sheet.rect[1] + sheet.rect[3],
+            "the {name} stays inside the sheet: {:?} in {:?}",
+            element.rect,
+            sheet.rect
+        );
+    }
+    assert!(
+        reason.rect[1] >= field.rect[1] + field.rect[3],
+        "the refusal clears the field: {:?} below {:?}",
+        reason.rect,
+        field.rect
+    );
+    Ok(())
+}
+
+#[test]
 fn a_phone_accepts_the_displayed_page_key() -> Result<(), String> {
     let mut f = seed(0, no_save())?;
     let state = f.rt.state;
