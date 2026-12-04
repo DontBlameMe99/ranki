@@ -248,7 +248,7 @@ pub fn selection_bar<S: 'static>(
         );
     if let Some((label, on_action)) = action {
         bar = bar.child(
-            button(style, ButtonTone::Danger, label)
+            button::<S>(style, ButtonTone::Danger, label)
                 .key(format!("{key}-delete"))
                 .on_press_tx(on_action),
         );

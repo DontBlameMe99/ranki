@@ -1,6 +1,5 @@
 //! Action buttons and the keycaps they carry.
 
-use crate::app::State as AppState;
 use crate::theme::Pad;
 use crate::theme::Space;
 use rune::{Cursor, El, Icon, TextStyle, Tx, row, text};
@@ -17,8 +16,12 @@ use super::{
 
 /// A filled action button `label` wide. Attach its handler with `.on_press`.
 #[must_use]
-pub fn button(style: Style, tone: ButtonTone, label: impl Into<String>) -> El {
-    action(style, tone, None, label)
+pub fn button<S: 'static>(
+    style: Style,
+    tone: ButtonTone,
+    label: impl Into<String>,
+) -> El {
+    action::<S>(style, tone, None, label)
 }
 
 /// A filled action button with a leading icon, `label` wide.
@@ -27,20 +30,20 @@ pub fn button(style: Style, tone: ButtonTone, label: impl Into<String>) -> El {
     clippy::too_many_arguments,
     reason = "a button is its style, tone, icon, and label"
 )]
-pub fn button_icon(
+pub fn button_icon<S: 'static>(
     style: Style,
     tone: ButtonTone,
     glyph: &'static Icon,
     label: impl Into<String>,
 ) -> El {
-    action(style, tone, Some(glyph), label)
+    action::<S>(style, tone, Some(glyph), label)
 }
 
 #[expect(
     clippy::too_many_arguments,
     reason = "a button is its style, tone, icon, and label"
 )]
-fn action(
+fn action<S: 'static>(
     style: Style,
     tone: ButtonTone,
     glyph: Option<&'static Icon>,
@@ -61,7 +64,7 @@ fn action(
     if let Some(leading) = glyph {
         content = content.child(badge_icon(leading, 18.0, shades.ink));
     }
-    interaction(shades, content.child(text(label).color(shades.ink)))
+    interaction::<S>(shades, content.child(text(label).color(shades.ink)))
 }
 
 /// The neutral action in a screen's header: a leading icon, `label` text, and
@@ -71,17 +74,17 @@ fn action(
     clippy::too_many_arguments,
     reason = "a toolbar button is its style, icon, label, key, and handler"
 )]
-pub fn toolbar_button(
+pub fn toolbar_button<S: 'static>(
     style: Style,
     glyph: &'static Icon,
     label: &'static str,
     key: &'static str,
-    handler: impl Fn(&mut AppState, &mut Tx) + 'static,
+    handler: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let colors = style.colors;
     let shades = tone_shades(ButtonTone::Neutral, style);
     let text_style = theme::text_style(BUTTON_TEXT_SIZE, 500.0);
-    pressable(
+    pressable::<S>(
         shades,
         row()
             .key(key)
@@ -117,14 +120,14 @@ pub fn button_keycap(
     clippy::too_many_arguments,
     reason = "a dialog button is its style, tone, key, label, and keycap"
 )]
-pub fn dialog_button(
+pub fn dialog_button<S: 'static>(
     style: Style,
     tone: ButtonTone,
     key: impl Into<String>,
     label: impl Into<String>,
     keycap: Option<&'static str>,
 ) -> El {
-    let action = button(style, tone, label).key(key);
+    let action = button::<S>(style, tone, label).key(key);
     if let Some(cap) = keycap {
         action.child(button_keycap(style.colors, tone, cap))
     } else {

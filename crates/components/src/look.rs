@@ -4,7 +4,6 @@ use ranki_motion::animations;
 use rune::{Color, El, HelpLook, TextStyle};
 use rune_kit as kit;
 
-use crate::app::State;
 use crate::pointer;
 use crate::theme::Space;
 use crate::theme::{
@@ -187,30 +186,6 @@ fn neutral_shades(colors: Palette) -> Shades {
         press: blend(colors.surface0, colors.surface1, 0.75),
         focus: colors.mauve,
     }
-}
-
-/// Applies one interaction's rest, hover, pressed, and focus visuals. The
-/// element records the button that presses it, so only the left one shows the
-/// pressed fill.
-#[must_use]
-pub fn interaction(shades: Shades, element: El) -> El {
-    let motion = animations();
-    motion.press.press(
-        motion.hover.hover(
-            pointer::watch::<State>(element)
-                .rim(shades.border)
-                .focus_ring(2.0, 2.0, shades.focus)
-                .hover_fill(shades.hover)
-                .press_fill(pointer::press_fill(shades.hover, shades.press)),
-        ),
-    )
-}
-
-/// Applies one interaction and the pointer cursor used by pressable controls.
-/// Controls that keep the default cursor call `interaction` directly.
-#[must_use]
-pub fn pressable(shades: Shades, element: El) -> El {
-    interaction(shades, element).cursor(rune::Cursor::Pointer)
 }
 
 #[cfg(test)]
