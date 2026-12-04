@@ -59,13 +59,20 @@ struct CardMenu {
     at: PointerPress,
 }
 
-/// A prompt the selection opens: the deck to move to, or the tags to add or
-/// remove.
+/// A prompt the selection opens: the deck to move to, the note type to
+/// become, or the tags to add or remove.
 #[derive(Clone, Debug)]
 enum Prompt {
     Deck {
         ids: Vec<Id>,
         /// The deck chosen in the dropdown, if one is.
+        choice: Option<Id>,
+        /// Whether the dropdown's listbox is open.
+        open: bool,
+    },
+    NoteType {
+        ids: Vec<Id>,
+        /// The note type chosen in the dropdown, if one is.
         choice: Option<Id>,
         /// Whether the dropdown's listbox is open.
         open: bool,

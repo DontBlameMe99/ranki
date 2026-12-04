@@ -171,13 +171,16 @@ fn select_card_ids(
     rows.collect::<Result<Vec<_>, _>>().map_err(backend)
 }
 
-/// Deck of a note's first card, used when a write does not name one.
+/// Deck of a note's first card, used when a write does not name one. A card
+/// in a filtered deck names its home deck, so new cards do not land in the
+/// filtered deck.
 pub fn first_card_deck(
     conn: &Connection,
     note_id: Id,
 ) -> Result<Option<Id>, StoreError> {
     conn.query_row(
-        "SELECT did FROM cards WHERE nid = ?1 LIMIT 1",
+        "SELECT CASE WHEN odid != 0 THEN odid ELSE did END FROM cards \
+         WHERE nid = ?1 LIMIT 1",
         [note_id],
         |row| row.get(0),
     )
@@ -202,7 +205,7 @@ fn reshape_cards(
     deck_id: Id,
     modified: i64,
     usn: i32,
-) -> Result<(), StoreError> {
+) -> Result<Vec<Id>, StoreError> {
     let removed = stored
         .iter()
         .filter(|(_, ordinal)| !expected.contains(ordinal))
@@ -216,7 +219,7 @@ fn reshape_cards(
             transaction,
             &stamp,
             &Graves {
-                cards: removed,
+                cards: removed.clone(),
                 notes: Vec::new(),
                 decks: Vec::new(),
             },
@@ -227,7 +230,7 @@ fn reshape_cards(
         .filter(|ordinal| !stored.iter().any(|(_, kept)| kept == *ordinal))
         .collect::<Vec<_>>();
     if added.is_empty() {
-        return Ok(());
+        return Ok(removed);
     }
     let next_position = next_position(transaction)?;
     for (offset, ordinal) in added.iter().enumerate() {
@@ -260,7 +263,8 @@ fn reshape_cards(
         transaction,
         next_position
             .saturating_add(i64::try_from(added.len()).unwrap_or_default()),
-    )
+    )?;
+    Ok(removed)
 }
 
 /// Anki's `normalize_note_text` preference, enabled by default.
@@ -359,7 +363,7 @@ impl Collection {
         deck_id: Option<Id>,
         expected_modified: Option<i64>,
     ) -> Result<(), StoreError> {
-        self.write_note(note, deck_id, expected_modified)
+        self.write_note(note, deck_id, expected_modified).map(drop)
     }
 
     #[expect(
@@ -375,7 +379,7 @@ impl Collection {
         note: &Note,
         deck_id: Option<Id>,
         expected_modified: Option<i64>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Vec<Id>, StoreError> {
         let model = self
             .model_list()?
             .into_iter()
@@ -480,13 +484,14 @@ impl Collection {
                 )
                 .map_err(backend)?;
         }
+        let mut removed = Vec::new();
         if model_changed && expected != stored_ordinals {
             let Some(deck) =
                 deck_id.or(first_card_deck(&transaction, note.id)?)
             else {
                 return Err(invalid("no deck to add the new cards to"));
             };
-            reshape_cards(
+            removed = reshape_cards(
                 &transaction,
                 note.id,
                 &stored,
@@ -496,7 +501,8 @@ impl Collection {
                 usn,
             )?;
         }
-        transaction.commit().map_err(backend)
+        transaction.commit().map_err(backend)?;
+        Ok(removed)
     }
 
     /// Updates every card in one transaction. Each card uses a savepoint, so a

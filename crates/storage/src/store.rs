@@ -752,7 +752,11 @@ impl Store for Collection {
         note: &Note,
         deck_id: Id,
     ) -> Result<(), StoreError> {
-        self.write_note(note, Some(deck_id), None)
+        self.write_note(note, Some(deck_id), None).map(drop)
+    }
+
+    fn update_note_type(&mut self, note: &Note) -> Result<Vec<Id>, StoreError> {
+        self.write_note(note, None, None)
     }
 
     fn edit_note_tags(
