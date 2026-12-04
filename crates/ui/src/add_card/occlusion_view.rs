@@ -45,11 +45,11 @@ fn picture_size(state: &AppState, name: &str) -> Option<(f32, f32)> {
 )]
 fn header_button(
     style: theme::Style,
-    tone: components::ButtonTone,
+    tone: components::Tone,
     label: &'static str,
     font: TextStyle,
 ) -> El {
-    let shades = components::tone_shades(tone, style);
+    let shades = components::shades(tone, style);
     components::interaction(
         shades,
         row()
@@ -93,27 +93,23 @@ pub(super) fn occlusion_editor(
         && content_width >= s::NARROW_WIDTH;
 
     let add_font = s::font(14.0, 600.0);
-    let add_mask = header_button(
-        style,
-        components::ButtonTone::Primary,
-        "Add mask",
-        add_font,
-    )
-    .key("io-add-mask")
-    .children((!theme::is_mobile_width(state.width)).then(|| {
-        row()
-            .key("io-add-mask-keycap")
-            .pad_x(Space::GROUP)
-            .pad_y(Space::INLINE)
-            .rounded(theme::Rounding::Chip)
-            .fill(theme::alpha(colors.crust, 0.18))
-            .child(text("Ctrl+M").font(s::keycap()).color(colors.crust))
-    }))
-    .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-        s.add.occlusion.add_mask();
-        s.add.errors.remove("masks");
-        tx.instant();
-    });
+    let add_mask =
+        header_button(style, components::Tone::Primary, "Add mask", add_font)
+            .key("io-add-mask")
+            .children((!theme::is_mobile_width(state.width)).then(|| {
+                row()
+                    .key("io-add-mask-keycap")
+                    .pad_x(Space::GROUP)
+                    .pad_y(Space::INLINE)
+                    .rounded(theme::Rounding::Chip)
+                    .fill(theme::alpha(colors.crust, 0.18))
+                    .child(text("Ctrl+M").font(s::keycap()).color(colors.crust))
+            }))
+            .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                s.add.occlusion.add_mask();
+                s.add.errors.remove("masks");
+                tx.instant();
+            });
     let image_label = if images.image.is_some() {
         "Remove image"
     } else {
@@ -122,7 +118,7 @@ pub(super) fn occlusion_editor(
     let ghost_font = s::font(14.0, 500.0);
     let image_button = header_button(
         style,
-        components::ButtonTone::Neutral,
+        components::Tone::Neutral,
         image_label,
         ghost_font,
     )
@@ -286,8 +282,8 @@ pub(super) fn occlusion_editor(
             mask_el = mask_el.child(
                 row()
                     .absolute(
-                        w - s::MASK_HANDLE_SIZE / 2.0,
-                        -s::MASK_HANDLE_SIZE / 2.0,
+                        (w - s::MASK_HANDLE_SIZE).max(0.0),
+                        Space::INLINE.px() * 0.5,
                     )
                     .size(s::MASK_HANDLE_SIZE, s::MASK_HANDLE_SIZE)
                     .center()

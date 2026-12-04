@@ -3745,6 +3745,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ranki-components"
+version = "0.2.1"
+dependencies = [
+ "ranki-model",
+ "ranki-motion",
+ "rune",
+ "rune-kit",
+]
+
+[[package]]
 name = "ranki-core"
 version = "0.2.1"
 dependencies = [
@@ -3854,6 +3864,7 @@ dependencies = [
  "imagesize",
  "latex-rust",
  "opuscule",
+ "ranki-components",
  "ranki-core",
  "ranki-format",
  "ranki-math",

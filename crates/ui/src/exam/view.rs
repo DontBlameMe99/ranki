@@ -15,8 +15,9 @@ use rune::text;
 use rune_kit as kit;
 
 use crate::app::State as AppState;
-use crate::components::ButtonTone;
+use crate::components::Tone;
 use crate::components::dialog_button;
+use crate::icons;
 use crate::settings::widgets::STEPPER_WIDTH;
 use crate::theme::Palette;
 use crate::theme::Style;
@@ -252,7 +253,8 @@ pub(super) fn footer(style: Style, stored: bool) -> El {
         actions = actions.child(
             dialog_button(
                 style,
-                ButtonTone::Danger,
+                Tone::Destructive,
+                &icons::TRASH,
                 "exam-remove",
                 "Remove",
                 None,
@@ -261,8 +263,15 @@ pub(super) fn footer(style: Style, stored: bool) -> El {
         );
     }
     actions.child(
-        dialog_button(style, ButtonTone::Primary, "exam-save", "Save", None)
-            .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state)),
+        dialog_button(
+            style,
+            Tone::Primary,
+            &icons::SAVE,
+            "exam-save",
+            "Save",
+            None,
+        )
+        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state)),
     )
 }
 

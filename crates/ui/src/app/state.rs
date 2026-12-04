@@ -399,7 +399,7 @@ impl State {
             }
             View::Tags => {
                 tags::refresh(self);
-                tx.focus("tags-search", true);
+                tx.focus("tags-search-input", true);
             }
         }
     }

@@ -308,7 +308,7 @@ pub(super) fn footer(
         .items_center()
         .child(el().grow(1.0))
         .child(components::interaction(
-            components::tone_shades(components::ButtonTone::Primary, style),
+            components::shades(components::Tone::Primary, style),
             row()
                 .key("add-save")
                 .role("button")

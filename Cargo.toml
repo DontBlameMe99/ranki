@@ -14,6 +14,7 @@ license    = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 ranki-model = { path = "crates/model" }
+ranki-components = { path = "crates/components" }
 ranki-core = { path = "crates/core" }
 ranki-storage = { path = "crates/storage" }
 ranki-format = { path = "crates/format" }

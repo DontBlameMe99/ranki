@@ -2,12 +2,12 @@
 
 use crate::theme::Pad;
 use crate::theme::Space;
-use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
 use rune_kit as kit;
 
 use crate::{
     app::{Confirmation, State as AppState},
-    components::{self, ButtonTone, toolbar_button},
+    components::{self, Tone, toolbar_button},
     icons, menu,
     theme::{self, Bordered, Style},
 };
@@ -32,40 +32,20 @@ impl State {
             state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH);
         let width = theme::page_width(state.width, nav_width);
         let compact = theme::compact_content(state.width);
-        let (px, pt, pb) = theme::page_padding(compact);
+        let (px, _, _) = theme::page_padding(compact);
         let content = state.width
             - theme::visible_nav_width(state.width, nav_width)
             - px.times(2).px();
-        let scroll = kit::ScrollBar::scroll_bar_styled(
-            col()
-                .key("decks-scroll")
-                .w_full()
-                .h_full()
-                .min_h(0.0)
-                .fill(colors.mantle)
-                .scroll(ScrollSpec::default())
-                .on_layout_tx(|s: &mut AppState, _, _| {
-                    if s.decks_ui.stale {
-                        refresh(s);
-                    }
-                })
-                // The page inset sits on the content: a scroll viewport sizes
-                // its scrollable height to its last child, so its own bottom
-                // padding would never show at the end of the scroll.
-                .child(
-                    col()
-                        .w_full()
-                        .gap_by(Space::SECTION)
-                        .pad_x(px)
-                        .pad_t(pt)
-                        .pad_b(pb)
-                        .child(self.header(style, state.width))
-                        .child(self.summary(state, style, compact, width))
-                        .child(self.table(state, style, compact, content)),
-                ),
-            components::page_scroll_bar(&kit, colors),
-        );
-        scroll
+        components::Page::new(style, "decks-scroll", compact)
+            .on_layout(|s: &mut AppState, _, _| {
+                if s.decks_ui.stale {
+                    refresh(s);
+                }
+            })
+            .child(self.header(style, state.width))
+            .child(self.summary(state, style, compact, width))
+            .child(self.table(state, style, compact, content))
+            .build(&kit)
     }
 
     pub fn overlays(
@@ -189,6 +169,7 @@ impl State {
                 &self.create_edit,
                 self.create_error.as_deref(),
                 "Create deck",
+                &icons::PLUS,
                 |s: &mut AppState| &mut s.decks_ui.create_edit,
                 |s: &mut AppState, tx: &mut Tx| submit_create(s, tx),
                 |s: &mut AppState| s.decks_ui.create_open = false,
@@ -205,6 +186,7 @@ impl State {
                 &self.rename_edit,
                 None,
                 "Save",
+                &icons::SAVE,
                 |s: &mut AppState| &mut s.decks_ui.rename_edit,
                 move |s: &mut AppState, tx: &mut Tx| submit_rename(s, id, tx),
                 |s: &mut AppState| s.decks_ui.rename = None,
@@ -218,36 +200,19 @@ impl State {
         let mobile = theme::is_mobile_width(viewport);
         let content = viewport - theme::page_padding(compact).0.times(2).px();
         let title = components::page_title("Decks", colors.text);
-        let search = components::search_shell(colors, 0.0)
-            .focus_within_ring(1.0, -1.0, colors.mauve)
-            .child(components::icon(&icons::DECK_SEARCH, 18.0, colors.subtext))
-            .child(
-                rune::text_input(&self.search, theme::text_style(15.0, 400.0))
-                    .key("decks-search")
-                    .label("Search decks")
-                    .single_line()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .color(colors.text)
-                    .placeholder(
-                        "Search decks",
-                        theme::placeholder_color(style.theme),
-                    )
-                    .caret(colors.text, theme::alpha(colors.mauve, 0.3))
-                    .on_edit(|s: &mut AppState| &mut s.decks_ui.search)
-                    .on_input_change(|s: &mut AppState, _| {
-                        s.decks_ui.replace()
-                    }),
-            )
-            .children(
-                (!mobile).then(|| components::keycap(colors, false, "/")),
-            );
+        let search = components::SearchBar::new(
+            style,
+            "decks-search",
+            "Search decks",
+            "Search decks",
+            &self.search,
+        )
+        .on_edit(|s: &mut AppState| &mut s.decks_ui.search)
+        .on_change(|s: &mut AppState, _| s.decks_ui.replace());
         let search = if mobile {
-            search.w_full().max_w(content)
-        } else if compact {
-            search.w_full().max_w(320.0)
+            search.build().w_full().max_w(content)
         } else {
-            search.w(320.0)
+            search.cap("/").width(320.0_f32.min(content)).build()
         };
         let import = toolbar_button(
             style,
@@ -256,15 +221,16 @@ impl State {
             "decks-import",
             import_deck,
         );
-        let create = toolbar_button(
+        let create = components::button(
             style,
+            Tone::Primary,
             &icons::DECK_PLUS,
             "Create deck",
-            "decks-create-button",
-            |state: &mut AppState, _tx: &mut Tx| {
-                open_create(state);
-            },
-        );
+        )
+        .key("decks-create-button")
+        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+            open_create(state);
+        });
         let filtered = toolbar_button(
             style,
             &icons::DECK_SEARCH,
@@ -324,7 +290,7 @@ impl State {
             due_label
         };
         let study_all = components::interaction(
-            components::tone_shades(ButtonTone::Primary, style),
+            components::shades(Tone::Primary, style),
             row()
                 .key("decks-study-all")
                 .h(56.0)
@@ -459,12 +425,14 @@ impl State {
                     )
                     .child(
                         text(weekday)
-                            .font(theme::text_style(12.0, 400.0))
+                            .font(theme::text_style(11.0, 400.0))
                             .color(if index == 0 {
                                 colors.mauve
                             } else {
                                 colors.subtext
-                            }),
+                            })
+                            .min_w(0.0)
+                            .truncate(),
                     ),
             );
         }
@@ -553,6 +521,7 @@ fn dialog<F, C, S>(
     edit: &TextEdit,
     error: Option<&str>,
     submit_label: &'static str,
+    glyph: &'static rune::Icon,
     access: F,
     submit: C,
     close: S,
@@ -593,7 +562,8 @@ fn dialog<F, C, S>(
         row().w_full().justify_end().gap_by(Space::RELATED).child(
             components::button(
                 state_colors(state),
-                ButtonTone::Primary,
+                Tone::Primary,
+                glyph,
                 submit_label,
             )
             .key(commit_key)

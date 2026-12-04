@@ -3,7 +3,7 @@
 use crate::theme::Pad;
 use crate::theme::Space;
 use ranki_model::Id;
-use rune::{Align, Color, El, Span, TextStyle, Tx, col, el, rich, row, text};
+use rune::{Align, Color, El, Span, TextStyle, Tx, el, rich, row, text};
 
 use super::{
     actions::{
@@ -21,7 +21,8 @@ use super::{
 };
 use crate::{
     app::{RowHit, State as AppState, UiAction, dispatch},
-    components::{self, ButtonTone},
+    components::{self, Tone},
+    icons,
     theme::{self, Bordered, Style},
 };
 
@@ -475,7 +476,6 @@ pub(super) fn empty_state(
     style: Style,
     problem: Option<&str>,
 ) -> El {
-    let colors = style.colors;
     let query = state.browse.search.text.trim();
     let (title, detail) = problem.map_or_else(
         || {
@@ -490,40 +490,31 @@ pub(super) fn empty_state(
         },
         |message| ("Could not search", message),
     );
-    let mut empty = col()
-        .grow(1.0)
-        .w_full()
-        .items_center()
-        .justify_center()
-        .gap_by(Space::RELATED)
-        .pad_y(Space::RELATED)
-        .child(
-            text(title)
-                .font(theme::text_style(18.0, 600.0))
-                .color(colors.text),
-        )
-        .child(
-            text(detail.to_owned())
-                .font(theme::TEXT_CAPTION)
-                .color(colors.subtext),
-        );
-    if !query.is_empty() {
-        empty = empty.child(
-            components::button(style, ButtonTone::Neutral, "Clear search")
-                .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-                    dispatch(state, UiAction::ClearBrowseSearch, tx);
-                }),
-        );
-    } else if problem.is_none() {
-        empty = empty.child(
-            components::button(style, ButtonTone::Primary, "Add card")
+    let glyph = if problem.is_some() {
+        &icons::INFO
+    } else {
+        &icons::CARD_BASIC
+    };
+    let action = if query.is_empty() && problem.is_none() {
+        Some(
+            components::button(style, Tone::Primary, &icons::PLUS, "Add card")
                 .key("browse-empty-add")
                 .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
                     dispatch(state, UiAction::OpenAdd, tx);
                 }),
-        );
-    }
-    empty
+        )
+    } else if query.is_empty() {
+        None
+    } else {
+        Some(
+            components::button(style, Tone::Neutral, &icons::X, "Clear search")
+                .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+                    dispatch(state, UiAction::ClearBrowseSearch, tx);
+                }),
+        )
+    };
+    components::empty_state(style, "browse-empty", glyph, title, detail, action)
+        .grow(1.0)
 }
 
 #[cfg(test)]

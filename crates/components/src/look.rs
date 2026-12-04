@@ -1,16 +1,10 @@
 //! Shared visual language: kit theme, tooltip look, and interaction shades.
 
-use ranki_motion::animations;
-use rune::{Color, El, HelpLook, TextStyle};
+use rune::{HelpLook, TextStyle};
 use rune_kit as kit;
 
-use crate::app::State;
-use crate::pointer;
 use crate::theme::Space;
-use crate::theme::{
-    BORDER_WIDTH, Bordered, Palette, Rounding, Style, Theme, accent_hover,
-    accent_press, alpha, blend, danger_hover, danger_press,
-};
+use crate::theme::{BORDER_WIDTH, Palette, Rounding, Theme, alpha, blend};
 
 /// The Rune component theme for one appearance.
 #[must_use]
@@ -124,99 +118,10 @@ pub fn tooltip_look(colors: Palette, theme: Theme) -> HelpLook {
         .fade(0.0, 0.0, 1.0)
 }
 
-/// Visual weight of an action button.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ButtonTone {
-    Primary,
-    Neutral,
-    Danger,
-}
-
-impl ButtonTone {
-    /// Whether a keycap sits on the accent ink used by filled accent buttons.
-    #[must_use]
-    pub const fn uses_accent_ink(self) -> bool {
-        !matches!(self, Self::Neutral)
-    }
-}
-
-/// Outline, rest fill, ink, hover fill, pressed fill, and focus ring.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shades {
-    pub border: Color,
-    pub fill: Color,
-    pub ink: Color,
-    pub hover: Color,
-    pub press: Color,
-    pub focus: Color,
-}
-
-/// The shades a tone paints with.
-#[must_use]
-pub fn tone_shades(tone: ButtonTone, style: Style) -> Shades {
-    let colors = style.colors;
-    match tone {
-        ButtonTone::Primary => Shades {
-            border: alpha(colors.text, 0.0),
-            fill: colors.mauve,
-            ink: style.ink(),
-            hover: accent_hover(style.theme),
-            press: accent_press(style.theme),
-            focus: style.ink(),
-        },
-        ButtonTone::Neutral => neutral_shades(colors),
-        ButtonTone::Danger => Shades {
-            border: alpha(colors.text, 0.0),
-            fill: colors.red,
-            ink: style.ink(),
-            hover: danger_hover(style.theme),
-            press: danger_press(style.theme),
-            focus: style.ink(),
-        },
-    }
-}
-
-fn neutral_shades(colors: Palette) -> Shades {
-    // The hover stops short of surface1: Latte body text only clears 4.5:1
-    // on a fill that stays between surface0 and surface1.
-    Shades {
-        border: colors.surface1,
-        fill: colors.surface0,
-        ink: colors.text,
-        hover: blend(colors.surface0, colors.surface1, 0.5),
-        press: blend(colors.surface0, colors.surface1, 0.75),
-        focus: colors.mauve,
-    }
-}
-
-/// Applies one interaction's rest, hover, pressed, and focus visuals. The
-/// element records the button that presses it, so only the left one shows the
-/// pressed fill.
-#[must_use]
-pub fn interaction(shades: Shades, element: El) -> El {
-    let motion = animations();
-    motion.press.press(
-        motion.hover.hover(
-            pointer::watch::<State>(element)
-                .rim(shades.border)
-                .focus_ring(2.0, 2.0, shades.focus)
-                .hover_fill(shades.hover)
-                .press_fill(pointer::press_fill(shades.hover, shades.press)),
-        ),
-    )
-}
-
-/// Applies one interaction and the pointer cursor used by pressable controls.
-/// Controls that keep the default cursor call `interaction` directly.
-#[must_use]
-pub fn pressable(shades: Shades, element: El) -> El {
-    interaction(shades, element).cursor(rune::Cursor::Pointer)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{ButtonTone, kit, tone_shades};
-    use crate::theme::{Style, Theme, palette};
+    use super::kit;
+    use crate::theme::{Theme, palette};
 
     /// A knob that takes the appearance's text color turns dark in the light
     /// theme and the switch reads as pressed in, not raised.
@@ -227,23 +132,6 @@ mod tests {
             assert_eq!(kit.c.knob_on, kit.c.knob, "{theme:?}");
             let luminance = kit.c.knob.luminance();
             assert!(luminance > 0.5, "{theme:?} knob is {luminance} light");
-        }
-    }
-
-    #[test]
-    fn accent_ink_flag_matches_button_shades() {
-        let tones =
-            [ButtonTone::Primary, ButtonTone::Neutral, ButtonTone::Danger];
-        for (theme, tone) in [Theme::Dark, Theme::Light]
-            .into_iter()
-            .flat_map(|theme| tones.map(|tone| (theme, tone)))
-        {
-            let style = Style::new(palette(theme), theme);
-            assert_eq!(
-                tone.uses_accent_ink(),
-                tone_shades(tone, style).ink == style.ink(),
-                "{tone:?} on {theme:?}"
-            );
         }
     }
 }

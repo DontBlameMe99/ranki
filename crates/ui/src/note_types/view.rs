@@ -13,13 +13,13 @@ use ranki_model::NoteModel;
 use rune::tok::{Family, TextStyle};
 use rune::{
     Cx, El, GrowthSpec, Key, KeyEvent, Mods, PointerButton, PointerEvent,
-    ScrollSpec, TextCase, TextEdit, Tx, col, el, row, text,
+    TextCase, TextEdit, Tx, col, el, row, text,
 };
 use rune_kit as kit;
 
 use crate::{
     app::{RowHit, State as AppState, on_row},
-    components::{self, ButtonTone, Shades},
+    components::{self, Shades, Tone},
     icons, menu,
     theme::{self, Bordered, Palette, Style},
 };
@@ -47,7 +47,6 @@ impl State {
         let style = Style::new(state.colors(), state.theme());
         let kit = state.kit();
         let compact = theme::compact_content(state.width);
-        let (px, pt, pb) = theme::page_padding(compact);
         let body = if compact {
             col()
                 .w_full()
@@ -62,30 +61,13 @@ impl State {
                 .child(self.list(state, style).w(LIST_WIDTH).shrink())
                 .child(self.editor(state, style).grow(1.0).min_w(0.0))
         };
-        kit::ScrollBar::scroll_bar(
-            col()
-                .key("note-types-scroll")
-                .w_full()
-                .h_full()
-                .min_h(0.0)
-                .fill(style.colors.mantle)
-                .scroll(ScrollSpec::default())
-                // The page inset sits on the content: a scroll viewport sizes
-                // its scrollable height to its last child, so its own bottom
-                // padding would never show at the end of the scroll.
-                .child(
-                    col()
-                        .w_full()
-                        .gap_by(Space::SECTION)
-                        .pad_x(px)
-                        .pad_t(pt)
-                        .pad_b(pb)
-                        .child(self.header(style))
-                        .children(self.selection_bar(state, style))
-                        .child(body),
-                ),
-            &kit,
-        )
+        let mut page =
+            components::Page::new(style, "note-types-scroll", compact)
+                .child(self.header(style));
+        if let Some(bar) = self.selection_bar(state, style) {
+            page = page.child(bar);
+        }
+        page.child(body).build(&kit)
     }
 
     /// The new-note-type dialog and the list's right-click menu, mounted above
@@ -209,9 +191,9 @@ impl State {
                 .justify_end()
                 .gap_by(Space::RELATED)
                 .child(
-                    components::button_icon(
+                    components::button(
                         style,
-                        ButtonTone::Neutral,
+                        Tone::Neutral,
                         &icons::X,
                         "Cancel",
                     )
@@ -224,9 +206,9 @@ impl State {
                     ),
                 )
                 .child(
-                    components::button_icon(
+                    components::button(
                         style,
-                        ButtonTone::Primary,
+                        Tone::Primary,
                         &icons::CHECK,
                         "Create",
                     )
@@ -250,16 +232,17 @@ impl State {
     }
 
     fn header(&self, style: Style) -> El {
-        let new_type = components::toolbar_button(
+        let new_type = components::button(
             style,
+            Tone::Primary,
             &icons::PLUS,
             "New note type",
-            "note-types-new",
-            |state: &mut AppState, tx: &mut Tx| {
-                open_create(state, tx);
-            },
         )
-        .help("Create a note type");
+        .key("note-types-new")
+        .help("Create a note type")
+        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+            open_create(state, tx);
+        });
         row()
             .w_full()
             .flex_wrap()
@@ -365,6 +348,7 @@ impl State {
         {
             Some((
                 String::from("Delete"),
+                &icons::TRASH,
                 Box::new(|state: &mut AppState, _tx: &mut Tx| {
                     ask_remove(
                         state,
@@ -479,18 +463,16 @@ impl State {
         if state.models.len() <= 1 {
             return None;
         }
-        let colors = style.colors;
         let id = draft.id();
         Some(
             components::icon_button(
-                "note-type-delete",
+                style,
+                Tone::Destructive,
                 &icons::TRASH,
-                theme::MOBILE_TOUCH_TARGET,
-                18.0,
-                colors.subtext,
-                theme::alpha(colors.red, 0.16),
+                "Delete note type",
             )
-            .label("Delete note type")
+            .key("note-type-delete")
+            .size(theme::MOBILE_TOUCH_TARGET, theme::MOBILE_TOUCH_TARGET)
             .help("Delete this note type and every note and card of it")
             .on_press_tx(
                 move |state: &mut AppState, _tx: &mut Tx| {
@@ -516,15 +498,11 @@ impl State {
             "Name",
             name_of,
         );
-        let save = components::button_icon(
-            style,
-            ButtonTone::Primary,
-            &icons::CHECK,
-            "Save",
-        )
-        .key("note-type-save")
-        .help("Save this note type")
-        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state));
+        let save =
+            components::button(style, Tone::Primary, &icons::CHECK, "Save")
+                .key("note-type-save")
+                .help("Save this note type")
+                .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state));
         let controls = row()
             .flex_wrap()
             .items_center()
@@ -594,9 +572,9 @@ impl State {
         }
         section.child(
             row().w_full().child(
-                components::button_icon(
+                components::button(
                     style,
-                    ButtonTone::Neutral,
+                    Tone::Neutral,
                     &icons::PLUS,
                     "Add field",
                 )
@@ -684,9 +662,9 @@ impl State {
         if !draft.is_cloze() {
             section = section.child(
                 row().w_full().child(
-                    components::button_icon(
+                    components::button(
                         style,
-                        ButtonTone::Neutral,
+                        Tone::Neutral,
                         &icons::PLUS,
                         "Add card",
                     )
@@ -981,18 +959,10 @@ fn icon_action(
     label: &'static str,
     handler: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let colors = style.colors;
-    components::icon_button(
-        key,
-        glyph,
-        theme::MOBILE_TOUCH_TARGET,
-        18.0,
-        colors.subtext,
-        colors.surface1,
-    )
-    .label(label)
-    .help(label)
-    .on_press_tx(handler)
+    components::icon_button(style, Tone::Ghost, glyph, label)
+        .key(key)
+        .size(theme::MOBILE_TOUCH_TARGET, theme::MOBILE_TOUCH_TARGET)
+        .on_press_tx(handler)
 }
 
 /// A one-line input in its box. The key sits on the text itself, so a press

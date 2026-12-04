@@ -4,7 +4,7 @@ use rune::{El, Tx, col, row, text};
 
 use crate::{
     app::{Action, State as AppState, UiAction, dispatch, keymap},
-    components,
+    components, icons,
     review::progress::{duration_label, session_elapsed, skipped_copy},
     theme::{self, Bordered, Rounding, Style},
 };
@@ -29,12 +29,13 @@ fn summary_hint(
 )]
 fn summary_button(
     style: Style,
-    tone: components::ButtonTone,
+    tone: components::Tone,
+    glyph: &'static rune::Icon,
     label: &'static str,
     key: Option<String>,
     action: UiAction,
 ) -> El {
-    components::button(style, tone, label)
+    components::button(style, tone, glyph, label)
         .key(format!("summary-{label}"))
         .children(
             key.map(|cap| components::button_keycap(style.colors, tone, cap)),
@@ -151,7 +152,8 @@ pub(super) fn summary_view(
     }
     let mut buttons = vec![summary_button(
         style,
-        components::ButtonTone::Neutral,
+        components::Tone::Outline,
+        &icons::ARROW_LEFT,
         "Back to decks",
         summary_hint(state, hints, Action::EndSession),
         UiAction::EndSession,
@@ -159,7 +161,8 @@ pub(super) fn summary_view(
     if review.more_due {
         buttons.push(summary_button(
             style,
-            components::ButtonTone::Primary,
+            components::Tone::Primary,
+            &icons::PLAY,
             "Study again",
             summary_hint(state, hints, Action::StudyAgain),
             UiAction::StudyAgain,
@@ -182,15 +185,9 @@ pub(super) fn caught_up_view(
     // and only a `surface1` rim, under 1.5:1, marks it. One button keeps the
     // accent fill, which clears 3:1 at rest against this surface.
     let (offer_tone, exit_tone) = if offered {
-        (
-            components::ButtonTone::Primary,
-            components::ButtonTone::Neutral,
-        )
+        (components::Tone::Primary, components::Tone::Neutral)
     } else {
-        (
-            components::ButtonTone::Neutral,
-            components::ButtonTone::Primary,
-        )
+        (components::Tone::Neutral, components::Tone::Primary)
     };
     let mut buttons = col().items_center().gap_by(Space::RELATED);
     if offered {
@@ -198,6 +195,7 @@ pub(super) fn caught_up_view(
             components::dialog_button(
                 style,
                 offer_tone,
+                &icons::PLAY,
                 "caught-up-study-ahead",
                 "Study ahead",
                 None,
@@ -211,6 +209,7 @@ pub(super) fn caught_up_view(
     buttons = buttons.child(summary_button(
         style,
         exit_tone,
+        &icons::ARROW_LEFT,
         "Back to decks",
         summary_hint(state, hints, Action::EndSession),
         UiAction::EndSession,
@@ -245,14 +244,16 @@ pub(super) fn load_failure_view(state: &AppState, message: &str) -> El {
             row().gap_by(Space::GROUP).children(vec![
                 summary_button(
                     style,
-                    components::ButtonTone::Neutral,
+                    components::Tone::Outline,
+                    &icons::ARROW_LEFT,
                     "Back to decks",
                     summary_hint(state, hints, Action::EndSession),
                     UiAction::EndSession,
                 ),
                 summary_button(
                     style,
-                    components::ButtonTone::Primary,
+                    components::Tone::Primary,
+                    &icons::REFRESH_CW,
                     "Try again",
                     summary_hint(state, hints, Action::StudyAgain),
                     UiAction::StudyAgain,

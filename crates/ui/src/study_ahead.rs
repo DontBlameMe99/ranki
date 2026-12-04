@@ -12,7 +12,8 @@ use rune::{Cx, El, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit as kit;
 
 use crate::app::{State as AppState, ToastKind};
-use crate::components::{self, ButtonTone};
+use crate::components::{self, Tone};
+use crate::icons;
 use crate::review;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -348,7 +349,7 @@ pub fn seed_scene(
 }
 
 /// Mounts the dialog above the shell while it is open.
-pub fn overlays(state: &AppState, _cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
+pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     if !state.study_ahead.is_open() {
         return;
     }
@@ -356,12 +357,21 @@ pub fn overlays(state: &AppState, _cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
     let style = Style::new(colors, state.theme());
     let kit = state.kit();
     let width = (state.width - 32.0).clamp(0.0, 460.0);
+    let viewport = cx.layout("root").map_or(state.height, |rect| rect[3]);
+    let mobile = theme::is_mobile_width(state.width);
+    let reserved = if mobile {
+        theme::MOBILE_NAV_HEIGHT
+    } else {
+        0.0
+    };
+    let height = (viewport - 32.0 - reserved).clamp(0.0, 720.0);
     let title = format!("Study ahead: {}", state.study_ahead.name);
 
+    // The body scrolls: the split, the fields, and the footer do not fit a
+    // short window, and a dialog that grew past it would push its own actions
+    // off the screen.
     let mut body = col()
         .w_full()
-        .pad(Space::SECTION)
-        .pad_t(Space::NONE)
         .gap_by(Space::SECTION)
         .child(
             text(format!(
@@ -383,15 +393,20 @@ pub fn overlays(state: &AppState, _cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
                 .wrap(),
         );
     }
-    body = body.child(footer(state, style));
-
-    kit::Dialog::new("study-ahead", title)
-        .width(width)
-        .fit()
-        .open(true)
-        .on_close(close)
-        .child(body)
-        .build(&kit, layer);
+    let mut dialog = components::Modal::new(
+        "study-ahead",
+        title,
+        width,
+        height,
+        body,
+        close,
+    )
+    .fit()
+    .footer(footer(state, style));
+    if mobile {
+        dialog = dialog.inset(Space::nearest(theme::MOBILE_NAV_HEIGHT));
+    }
+    layer.push(dialog.build(style, &kit));
 }
 
 fn fields(app: &AppState, kit: &kit::Kit) -> El {
@@ -510,7 +525,7 @@ fn chart(state: &AppState, style: Style) -> El {
 
 fn day_label(day: u32) -> String {
     match day {
-        0 => String::from("Today"),
+        0 => String::from("Now"),
         day => format!("+{day}d"),
     }
 }
@@ -580,7 +595,9 @@ fn count_bar(
                 .child(
                     text(label.to_owned())
                         .font(TextStyle::new(11.0, 400.0))
-                        .color(colors.subtext),
+                        .color(colors.subtext)
+                        .min_w(0.0)
+                        .truncate(),
                 ),
         )
 }
@@ -642,7 +659,8 @@ fn footer(state: &AppState, style: Style) -> El {
     row().w_full().justify_end().gap_by(Space::RELATED).child(
         components::dialog_button(
             style,
-            ButtonTone::Primary,
+            Tone::Primary,
+            &icons::PLAY,
             "study-ahead-start",
             label,
             None,

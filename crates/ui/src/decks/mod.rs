@@ -2,7 +2,6 @@
 #![expect(
     clippy::absolute_paths,
     clippy::excessive_nesting,
-    clippy::let_and_return,
     clippy::map_unwrap_or,
     clippy::missing_const_for_fn,
     clippy::needless_pass_by_value,

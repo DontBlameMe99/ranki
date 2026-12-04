@@ -100,6 +100,7 @@ fn links(style: Style) -> El {
         .border_layout()
         .child(ghost_button(
             "about-report-issue",
+            &icons::INFO,
             "Report an issue",
             style,
             None,
@@ -110,6 +111,7 @@ fn links(style: Style) -> El {
         ))
         .child(ghost_button(
             "about-source",
+            &icons::BOOK,
             "Source",
             style,
             None,

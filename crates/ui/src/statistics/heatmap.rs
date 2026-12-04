@@ -6,7 +6,8 @@ use rune::{El, Tx, col, el, row, text};
 
 use crate::{
     app::{State as AppState, UiAction, dispatch},
-    components::{self, ButtonTone},
+    components::{self, Tone},
+    icons,
     theme::{self, Bordered, Palette, Rounding, Style, alpha},
 };
 
@@ -382,7 +383,8 @@ fn error_state(state: &AppState, error: &str) -> El {
         .child(
             components::button(
                 Style::new(colors, state.theme()),
-                ButtonTone::Primary,
+                Tone::Primary,
+                &icons::REFRESH_CW,
                 "Retry",
             )
             .on_press_tx(|app: &mut AppState, tx: &mut Tx| {

@@ -8,14 +8,13 @@ use std::borrow::Cow;
 
 use ranki_model::TagUsage;
 use rune::{
-    Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row,
-    text,
+    Cx, El, GrowthSpec, Key, KeyEvent, TextEdit, Tx, col, el, row, text,
 };
 use rune_kit as kit;
 
 use crate::{
     app::State as AppState,
-    components::{self, ButtonTone, Shades},
+    components::{self, Shades, Tone},
     icons,
     theme::{self, Bordered, Edge, Palette, Rounding, Style},
 };
@@ -32,41 +31,18 @@ use crate::theme::Space;
 const SEARCH_WIDTH: f32 = 280.0;
 /// Height of one row, so the virtual list places and measures it exactly.
 const ROW_HEIGHT: f32 = 64.0;
-/// Side of the icon tile every row opens with.
-const TILE: f32 = 36.0;
-/// Side of an action's glyph.
-const ACTION_GLYPH: f32 = 18.0;
 
 impl State {
     pub fn view(&self, state: &AppState, _cx: &mut Cx<AppState>) -> El {
         let style = Style::new(state.colors(), state.theme());
         let kit = state.kit();
         let compact = theme::compact_content(state.width);
-        let (px, pt, pb) = theme::page_padding(compact);
-        kit::ScrollBar::scroll_bar(
-            col()
-                .key("tags-scroll")
-                .w_full()
-                .h_full()
-                .min_h(0.0)
-                .fill(style.colors.mantle)
-                .scroll(ScrollSpec::default())
-                // The page inset sits on the content: a scroll viewport sizes
-                // its scrollable height to its last child, so its own bottom
-                // padding would never show at the end of the scroll.
-                .child(
-                    col()
-                        .w_full()
-                        .gap_by(Space::SECTION)
-                        .pad_x(px)
-                        .pad_t(pt)
-                        .pad_b(pb)
-                        .child(self.header(state, style))
-                        .children(self.selection_bar(style))
-                        .child(self.body(style)),
-                ),
-            &kit,
-        )
+        let mut page = components::Page::new(style, "tags-scroll", compact)
+            .child(self.header(state, style));
+        if let Some(bar) = self.selection_bar(style) {
+            page = page.child(bar);
+        }
+        page.child(self.body(style)).build(&kit)
     }
 
     /// The add and rename dialog, mounted above the shell.
@@ -109,16 +85,24 @@ impl State {
                 .justify_end()
                 .gap_by(Space::RELATED)
                 .child(
-                    components::button(style, ButtonTone::Neutral, "Cancel")
-                        .key(format!("{prefix}-cancel"))
-                        .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+                    components::button(
+                        style,
+                        Tone::Neutral,
+                        &icons::X,
+                        "Cancel",
+                    )
+                    .key(format!("{prefix}-cancel"))
+                    .on_press_tx(
+                        |state: &mut AppState, _tx: &mut Tx| {
                             close_dialog(state);
-                        }),
+                        },
+                    ),
                 )
                 .child(
                     components::button(
                         style,
-                        ButtonTone::Primary,
+                        Tone::Primary,
+                        dialog.kind.glyph(),
                         dialog.kind.submit(),
                     )
                     .key(format!("{prefix}-submit"))
@@ -142,35 +126,33 @@ impl State {
     fn header(&self, state: &AppState, style: Style) -> El {
         let compact = theme::compact_content(state.width);
         let add = add_button(style);
+        let search = self.search_field(style);
+        let subtitle = self.count_label();
         if compact {
             col()
                 .w_full()
                 .gap_by(Space::RELATED)
-                .child(
-                    row()
-                        .w_full()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_by(Space::BLOCK)
-                        .child(self.title(style))
-                        .child(add),
-                )
-                .child(self.search_field(style).w_full())
+                .child(components::page_header(
+                    style,
+                    "Tags",
+                    Some(subtitle),
+                    vec![add],
+                ))
+                .child(search.w_full())
         } else {
-            row()
-                .w_full()
+            // The search sits between the title and the one filled action, so
+            // the action keeps the row's trailing edge.
+            let actions = row()
                 .items_center()
-                .justify_between()
-                .gap_by(Space::BLOCK)
-                .child(self.title(style))
-                .child(
-                    row()
-                        .items_center()
-                        .gap_by(Space::RELATED)
-                        .child(self.search_field(style).w(SEARCH_WIDTH))
-                        .child(add),
-                )
+                .gap_by(Space::RELATED)
+                .child(search.w(SEARCH_WIDTH))
+                .child(add);
+            components::page_header(
+                style,
+                "Tags",
+                Some(subtitle),
+                vec![actions],
+            )
         }
     }
 
@@ -189,29 +171,13 @@ impl State {
             format!("{count} {noun} selected"),
             Some((
                 format!("Remove {noun}"),
+                &icons::TRASH,
                 Box::new(|state: &mut AppState, _tx: &mut Tx| {
                     ask_remove(state, state.tags.visible_selection());
                 }),
             )),
             clear_selection,
         ))
-    }
-
-    /// The page title, with the count of the tags the list shows under it.
-    fn title(&self, style: Style) -> El {
-        let colors = style.colors;
-        col()
-            .gap_by(Space::INLINE)
-            .child(
-                components::page_title("Tags", colors.text)
-                    .role("heading")
-                    .level(1),
-            )
-            .child(
-                text(self.count_label())
-                    .font(theme::text_style(12.0, 400.0))
-                    .color(colors.subtext),
-            )
     }
 
     /// How many tags the list holds, and how many the search lets through.
@@ -230,25 +196,15 @@ impl State {
     }
 
     fn search_field(&self, style: Style) -> El {
-        let colors = style.colors;
-        components::search_shell(colors, 0.0)
-            .focus_within_ring(1.0, -1.0, colors.mauve)
-            .child(components::icon(&icons::DECK_SEARCH, 18.0, colors.subtext))
-            .child(
-                rune::text_input(&self.search, theme::text_style(15.0, 400.0))
-                    .key("tags-search")
-                    .label("Search tags")
-                    .single_line()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .color(colors.text)
-                    .placeholder(
-                        "Search tags",
-                        theme::placeholder_color(style.theme),
-                    )
-                    .caret(colors.text, theme::alpha(colors.mauve, 0.3))
-                    .on_edit(|state: &mut AppState| &mut state.tags.search),
-            )
+        components::SearchBar::new(
+            style,
+            "tags-search",
+            "Search tags",
+            "Search tags",
+            &self.search,
+        )
+        .on_edit(|state: &mut AppState| &mut state.tags.search)
+        .build()
     }
 
     fn body(&self, style: Style) -> El {
@@ -313,16 +269,12 @@ fn row_key(state: &AppState, index: usize) -> Cow<'_, str> {
 
 /// The button that opens the add dialog.
 fn add_button(style: Style) -> El {
-    components::toolbar_button(
-        style,
-        &icons::PLUS_THIN,
-        "Add tag",
-        "tags-add",
-        |state: &mut AppState, tx: &mut Tx| {
+    components::button(style, Tone::Primary, &icons::PLUS_THIN, "Add tag")
+        .key("tags-add")
+        .help("Add a tag")
+        .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             open_add(state, tx);
-        },
-    )
-    .help("Add a tag")
+        })
 }
 
 /// One tag: its icon and its name over its note count, then its actions. A
@@ -486,39 +438,7 @@ fn empty_state(
     detail: &str,
     style: Style,
 ) -> El {
-    let colors = style.colors;
-    col()
-        .key(key)
-        .w_full()
-        .items_center()
-        .gap_by(Space::RELATED)
-        .pad(Space::SECTION)
-        .rounded(Rounding::Panel)
-        .fill(colors.base)
-        .rim(colors.surface0)
-        .child(
-            row()
-                .size(TILE, TILE)
-                .items_center()
-                .justify_center()
-                .rounded(Rounding::Control)
-                .fill(theme::alpha(colors.mauve, 0.16))
-                .child(components::icon(&icons::TAG_THIN, 18.0, colors.mauve)),
-        )
-        .child(
-            text(title.to_owned())
-                .font(theme::text_style(15.0, 600.0))
-                .color(colors.text),
-        )
-        .child(
-            text(detail.to_owned())
-                .font(theme::text_style(13.0, 400.0))
-                .color(colors.subtext)
-                .align(rune::Align::Center)
-                .wrap()
-                .max_w(420.0)
-                .w_full(),
-        )
+    components::empty_state(style, key, &icons::TAG_THIN, title, detail, None)
 }
 
 /// A tag's note count as its row's quiet line shows it.
@@ -545,18 +465,10 @@ fn icon_action(
     label: &'static str,
     handler: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let colors = style.colors;
-    components::icon_button(
-        key,
-        glyph,
-        theme::MOBILE_TOUCH_TARGET,
-        ACTION_GLYPH,
-        colors.subtext,
-        colors.surface1,
-    )
-    .label(label)
-    .help(label)
-    .on_press_tx(handler)
+    components::icon_button(style, Tone::Ghost, glyph, label)
+        .key(key)
+        .size(theme::MOBILE_TOUCH_TARGET, theme::MOBILE_TOUCH_TARGET)
+        .on_press_tx(handler)
 }
 
 /// A one-line input in its box. The key sits on the text itself, so a press

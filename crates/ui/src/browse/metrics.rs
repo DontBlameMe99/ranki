@@ -16,9 +16,6 @@ pub(super) const HEADER_GAP: Space = Space::SECTION;
 pub(super) const TITLE_SIZE: f32 = 28.0;
 pub(super) const TITLE_TRACKING: f32 = -0.28;
 pub(super) const SEARCH_WIDTH: f32 = 420.0;
-pub(super) const SEARCH_HEIGHT: f32 = 48.0;
-pub(super) const SEARCH_ICON_X: f32 = 16.0;
-pub(super) const SEARCH_TEXT_X: Space = Space::units(12);
 
 pub(super) const GRID_GAP: Space = Space::SECTION;
 pub(super) const PREVIEW_WIDTH: f32 = 340.0;

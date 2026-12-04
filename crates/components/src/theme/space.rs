@@ -193,7 +193,7 @@ mod tests {
     ];
 
     /// Rune paints its tooltips through its own builder, which takes pixels.
-    const FOREIGN_BUILDERS: [&str; 1] = ["components/look.rs"];
+    const FOREIGN_BUILDERS: [&str; 1] = ["look.rs"];
 
     /// One directory entry: a directory to walk, or a source file to keep.
     fn entry(path: &Path, found: &mut Vec<PathBuf>) {
@@ -256,14 +256,24 @@ mod tests {
             .collect()
     }
 
+    /// The kit and the screens that draw with it, so one guard covers both.
+    fn roots() -> Vec<PathBuf> {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        vec![manifest.join("src"), manifest.join("../ui/src")]
+    }
+
     #[test]
     fn views_space_elements_only_through_this_module() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut files = Vec::new();
-        sources(&root, &mut files);
-        assert!(!files.is_empty(), "no sources under {}", root.display());
+        let mut found = 0_usize;
+        let mut offenders = Vec::new();
+        for root in roots() {
+            let mut files = Vec::new();
+            sources(&root, &mut files);
+            found = found.saturating_add(files.len());
+            offenders.extend(scan(&root, &files));
+        }
+        assert!(found > 0, "no sources under the kit and the ui");
 
-        let offenders = scan(&root, &files);
         assert!(
             offenders.is_empty(),
             "spacing goes through theme::Pad with a theme::Space, which is \

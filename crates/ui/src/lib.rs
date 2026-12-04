@@ -16,12 +16,10 @@ mod deck_options;
 mod decks;
 mod exam;
 mod filtered_deck;
-mod icons;
 mod menu;
 mod nav;
 mod note_types;
 mod persist;
-mod pointer;
 mod review;
 mod selection;
 mod settings;
@@ -31,9 +29,10 @@ mod stock_types;
 mod study_ahead;
 mod sync;
 mod tags;
-mod theme;
 #[cfg(test)]
 mod ui_tests;
+
+pub(crate) use ranki_components::{icons, pointer, theme};
 
 use ranki_model::{Settings, Store};
 use ranki_sync::SyncOutcome;

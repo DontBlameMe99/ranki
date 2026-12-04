@@ -12,7 +12,8 @@ use rune_kit as kit;
 
 use crate::{
     app::{State as AppState, ToastKind},
-    components::{self, ButtonTone},
+    components::{self, Tone},
+    icons,
     theme::{self, Bordered, TEXT_CAPTION, TEXT_LABEL},
 };
 
@@ -379,7 +380,7 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
         .pad_x(Space::SECTION)
         .pad_b(Space::SECTION)
         .child(
-            components::button(style, ButtonTone::Primary, "Import")
+            components::button(style, Tone::Primary, &icons::UPLOAD, "Import")
                 .key("csv-import-submit")
                 .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
                     submit(state)
@@ -485,6 +486,8 @@ fn chips(
                 .checked(*picked)
                 .focusable(true)
                 .h(34.0)
+                .min_w(0.0)
+                .shrink()
                 .pad_x(Space::RELATED)
                 .rounded(theme::Rounding::Chip)
                 .items_center()
@@ -502,7 +505,9 @@ fn chips(
                 .child(
                     text(label.clone())
                         .font(TextStyle::new(13.0, 500.0))
-                        .color(ink),
+                        .color(ink)
+                        .min_w(0.0)
+                        .truncate(),
                 ),
         );
     }

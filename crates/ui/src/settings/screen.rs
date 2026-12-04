@@ -259,7 +259,11 @@ mod tests {
 
         let sign_out = by_key(&rt, "sync-sign-out");
         assert_eq!(sign_out.fill.hex(), "#00000000");
-        assert_eq!(sign_out.border_color.unwrap().hex(), "#6c7086ff");
+        assert_eq!(
+            sign_out.border_color.map_or(0.0, |edge| edge.a),
+            0.0,
+            "a ghost action paints no rim"
+        );
 
         let rt = settings_runtime((390.0, 844.0), true)?;
         let appearance = by_key(&rt, "settings-appearance");
@@ -518,7 +522,8 @@ mod tests {
             let controls =
                 ["textbox", "spinbutton", "button", "radio", "radiogroup"];
             let ring = self.ring_of(element);
-            let edge = element.border_color.or(ring);
+            let edge =
+                element.border_color.filter(|edge| edge.a > 0.0).or(ring);
             if !controls.contains(&element.role) || edge.is_none() {
                 return;
             }

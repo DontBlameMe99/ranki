@@ -7,7 +7,7 @@ use rune_kit as kit;
 
 use crate::{
     app::{State as AppState, ToastKind},
-    components::{self, ButtonTone},
+    components::{self, Tone},
     icons,
     theme::{BUTTON_HEIGHT, Palette, Style},
 };
@@ -89,8 +89,9 @@ pub(super) fn backup_card(
                 Some("Writes a copy of the collection."),
                 button(
                     "backup-now",
+                    &icons::ARCHIVE,
                     "Back up now",
-                    ButtonTone::Neutral,
+                    Tone::Neutral,
                     style,
                     None,
                     None,

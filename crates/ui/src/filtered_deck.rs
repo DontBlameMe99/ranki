@@ -4,16 +4,17 @@ use ranki_model::FilteredDeck;
 use ranki_model::FilteredOrder;
 use ranki_model::FilteredSearchTerm;
 use ranki_model::Id;
-use rune::{Cursor, Cx, El, ScrollSpec, TextEdit, Tx, col, row, text};
+use rune::{Cursor, Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::app::{State as AppState, ToastKind};
 use crate::components;
-use crate::components::ButtonTone;
+use crate::components::Tone;
 use crate::decks;
+use crate::icons;
 use crate::theme::Pad;
 use crate::theme::Space;
-use crate::theme::{self, Bordered, Rounding, Style};
+use crate::theme::{self, Style};
 
 /// The dialog's editable form.
 #[derive(Debug)]
@@ -347,59 +348,25 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
                     )),
             );
     }
-    if let Some(error) = &form.error {
-        body = body.child(
-            text(error.clone())
-                .font(theme::text_style(12.0, 400.0))
-                .color(colors.red),
-        );
-    }
-
-    let mut panel = col()
-        .key("filtered-deck-modal")
-        .role("dialog")
-        .label(title)
-        .w(width)
-        .h(height)
-        .min_w(0.0)
-        .gap_by(Space::GROUP)
-        .pad(Space::SECTION)
-        .rounded(Rounding::Sheet)
-        .fill(colors.mantle)
-        .rim(colors.surface0)
-        .modal(true, |state: &mut AppState| close(state))
-        .child(components::modal_header(colors, title, |state| {
-            close(state);
-        }))
-        .child(kit::ScrollBar::scroll_bar(
-            col()
-                .key("filtered-deck-scroll")
-                .w_full()
-                .grow(1.0)
-                .shrink()
-                .min_h(0.0)
-                .gap_by(Space::BLOCK)
-                .scroll(ScrollSpec::default())
-                .child(body),
-            &kit,
-        ))
-        .child(
-            row().w_full().justify_end().gap_by(Space::RELATED).child(
-                components::button(style, ButtonTone::Primary, "Create deck")
-                    .key("filtered-deck-create")
-                    .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-                        save(state, tx);
-                    }),
-            ),
-        );
+    let footer = components::modal_actions(vec![
+        components::button(style, Tone::Primary, &icons::PLUS, "Create deck")
+            .key("filtered-deck-create")
+            .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+                save(state, tx);
+            }),
+    ]);
+    let mut dialog =
+        components::Modal::new("filtered-deck", title, width, height, body, {
+            |state: &mut AppState| close(state)
+        })
+        .footer(footer);
     if mobile {
-        panel = panel.margin_b(Space::nearest(theme::MOBILE_NAV_HEIGHT));
+        dialog = dialog.inset(Space::nearest(theme::MOBILE_NAV_HEIGHT));
     }
-    layer.push(components::modal_layer(
-        "filtered-deck-layer",
-        components::modal_scrim("filtered-deck-backdrop", colors),
-        panel,
-    ));
+    if let Some(error) = form.error.clone() {
+        dialog = dialog.error(Some(error));
+    }
+    layer.push(dialog.build(style, &kit));
     layer.append(&mut popups);
 }
 

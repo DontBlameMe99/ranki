@@ -3,10 +3,8 @@
 use crate::theme::Pad;
 use crate::theme::Space;
 use ranki_motion::{AttentionState, RejectedState};
-use rune::{
-    Align, Cx, El, ScrollSpec, TextStyle, Tx, col, edit_access, el, row, text,
-};
-use rune_kit::{Dialog, ScrollBar, ScrollBarStyle};
+use rune::{Align, Cx, El, TextStyle, Tx, col, edit_access, el, row, text};
+use rune_kit::Dialog;
 
 use crate::{
     app::{
@@ -14,7 +12,7 @@ use crate::{
         keymap::{Action, Group},
     },
     browse,
-    components::{self, ButtonTone},
+    components::{self, Tone},
     decks, icons, note_types, tags,
     theme::{self, Bordered, Rounding},
 };
@@ -60,13 +58,13 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
             String::from("Remove card?"),
             format!("{front} will be deleted with its review history."),
             String::from("Remove card"),
-            ButtonTone::Danger,
+            Tone::Destructive,
         ),
         Confirmation::RemoveCards { ids, .. } => (
             format!("Remove {} cards?", ids.len()),
             String::from("They will be deleted with their review history."),
             format!("Remove {} cards", ids.len()),
-            ButtonTone::Danger,
+            Tone::Destructive,
         ),
         Confirmation::RemoveDeck { name, .. } => (
             String::from("Remove deck?"),
@@ -75,7 +73,7 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
                 components::deck_label(name)
             ),
             String::from("Remove deck"),
-            ButtonTone::Danger,
+            Tone::Destructive,
         ),
         Confirmation::RemoveNoteType { names, .. } if names.len() == 1 => (
             String::from("Remove note type?"),
@@ -84,7 +82,7 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
                 names.first().map_or("", String::as_str)
             ),
             String::from("Remove note type"),
-            ButtonTone::Danger,
+            Tone::Destructive,
         ),
         Confirmation::RemoveNoteType { names, .. } => (
             format!("Remove {} note types?", names.len()),
@@ -92,7 +90,7 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
                 "They will be deleted with every note and card of them.",
             ),
             format!("Remove {} note types", names.len()),
-            ButtonTone::Danger,
+            Tone::Destructive,
         ),
         Confirmation::RemoveTag {
             names,
@@ -106,7 +104,7 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
                 *children,
             ),
             String::from("Remove tag"),
-            ButtonTone::Danger,
+            Tone::Destructive,
         ),
         Confirmation::RemoveTag { names, .. } => (
             format!("Remove {} tags?", names.len()),
@@ -114,7 +112,7 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
                 "They and the tags under them will be removed from your notes.",
             ),
             format!("Remove {} tags", names.len()),
-            ButtonTone::Danger,
+            Tone::Destructive,
         ),
         Confirmation::Reload => (
             String::from("Reload collection?"),
@@ -122,7 +120,7 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
                 "This ends the current review session and loads the latest collection.",
             ),
             String::from("Reload"),
-            ButtonTone::Primary,
+            Tone::Primary,
         ),
         Confirmation::RestoreShortcuts => (
             String::from("Restore default shortcuts?"),
@@ -130,7 +128,7 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
                 "Every shortcut goes back to its default key. Your other settings stay as they are.",
             ),
             String::from("Restore defaults"),
-            ButtonTone::Primary,
+            Tone::Primary,
         ),
     };
 
@@ -138,9 +136,15 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
     let kit = state.kit();
     let style = theme::Style::new(colors, state.theme());
     let hints = !theme::is_mobile_width(state.width);
+    let glyph = if tone == Tone::Destructive {
+        &icons::TRASH
+    } else {
+        &icons::CHECK
+    };
     let accept_button = components::dialog_button(
         style,
         tone,
+        glyph,
         "confirm-primary",
         accept,
         hints.then_some("Enter"),
@@ -185,8 +189,8 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         return;
     }
     let colors = state.colors();
-    let kit = state.kit();
     let style = theme::Style::new(colors, state.theme());
+    let kit = state.kit();
     let mobile = theme::is_mobile_width(state.width);
     let reserved = if mobile {
         theme::MOBILE_NAV_HEIGHT
@@ -197,12 +201,9 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     let height = (viewport - 32.0 - reserved).clamp(0.0, 640.0);
     let rows = col()
         .key("help-rows")
-        .grow(1.0)
-        .min_h(0.0)
+        .w_full()
         .gap_by(Space::RELATED)
-        .scroll(ScrollSpec::default())
-        .children(shortcut_sections(state, colors))
-        .scroll_bar_styled(ScrollBarStyle::from_kit(&kit));
+        .children(shortcut_sections(state, colors));
     let changed = Action::ALL
         .into_iter()
         .any(|action| state.options.shortcuts.get(action.id()).is_some());
@@ -213,44 +214,27 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         .gap_by(Space::GROUP);
     if changed {
         actions = actions.child(
-            components::button(style, ButtonTone::Neutral, "Restore defaults")
-                .key("help-restore")
-                .on_press_tx(|state: &mut AppState, _tx| {
-                    close_help(state);
-                    state.confirmation = Some(Confirmation::RestoreShortcuts);
-                }),
+            components::button(
+                style,
+                Tone::Neutral,
+                &icons::UNDO,
+                "Restore defaults",
+            )
+            .key("help-restore")
+            .on_press_tx(|state: &mut AppState, _tx| {
+                close_help(state);
+                state.confirmation = Some(Confirmation::RestoreShortcuts);
+            }),
         );
     }
     actions = actions.child(
-        components::button(style, ButtonTone::Neutral, "Done")
+        components::button(style, Tone::Neutral, &icons::CHECK, "Done")
             .key("help-done")
             .on_press_tx(|state: &mut AppState, _tx| close_help(state)),
     );
-    let mut panel = col()
-        .key("help-modal")
-        .role("dialog")
-        .label("Shortcuts")
-        .w((state.width - 32.0).clamp(0.0, 560.0))
-        .h(height)
+    let body = col()
+        .w_full()
         .gap_by(Space::GROUP)
-        .pad(Space::SECTION)
-        .rounded(Rounding::Sheet)
-        .fill(colors.mantle)
-        .rim(colors.surface0)
-        .modal(true, close_help)
-        .on_key_preview(
-            |app: &mut AppState, event: &rune::KeyEvent, tx: &mut Tx| {
-                if app.nav.help_capture.is_none() {
-                    return false;
-                }
-                let consumed = keymap::capture(app, event);
-                if consumed {
-                    tx.instant();
-                }
-                consumed
-            },
-        )
-        .child(components::modal_header(colors, "Shortcuts", close_help))
         .child(
             text(if mobile {
                 "Tap a key to type a new one. Cancel keeps the old key."
@@ -261,15 +245,35 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
             .font(TextStyle::new(12.0, 400.0))
             .color(colors.subtext),
         )
-        .child(rows)
+        .child(rows);
+    let footer = col()
+        .w_full()
+        .gap_by(Space::GROUP)
         .child(components::divider(colors.surface0))
         .child(actions);
+    let mut dialog = components::Modal::new(
+        "help",
+        "Shortcuts",
+        (state.width - 32.0).clamp(0.0, 560.0),
+        height,
+        body,
+        close_help,
+    )
+    .keys(|app: &mut AppState, event: &rune::KeyEvent, tx: &mut Tx| {
+        if app.nav.help_capture.is_none() {
+            return false;
+        }
+        let consumed = keymap::capture(app, event);
+        if consumed {
+            tx.instant();
+        }
+        consumed
+    })
+    .footer(footer);
     if mobile {
-        panel = panel.margin_b(Space::nearest(theme::MOBILE_NAV_HEIGHT));
+        dialog = dialog.inset(Space::nearest(theme::MOBILE_NAV_HEIGHT));
     }
-
-    let scrim = components::modal_scrim("help-scrim", colors);
-    layer.push(components::modal_layer("help-layer", scrim, panel));
+    layer.push(dialog.build(style, &kit));
 }
 
 /// The groups of rebindable shortcuts, then the keys the system owns.
@@ -359,7 +363,7 @@ fn shortcut_row(
         }
     } else {
         if changed {
-            row = row.child(reset_button(colors, action));
+            row = row.child(reset_button(state, colors, action));
         }
         row = row.child(keycap_button(colors, action, sequence));
     }
@@ -581,22 +585,25 @@ fn cancel_capture(colors: theme::Palette) -> El {
 }
 
 /// The reset arrow a changed row shows, so a key can go back to its default.
-fn reset_button(colors: theme::Palette, action: Action) -> El {
-    components::icon_button(
-        format!("help-reset-{}", action.id()),
+fn reset_button(
+    state: &AppState,
+    colors: theme::Palette,
+    action: Action,
+) -> El {
+    let style = theme::Style::new(colors, state.theme());
+    components::icon_button_sized(
+        style,
+        Tone::Ghost,
         &icons::UNDO,
         22.0,
         13.0,
-        theme::muted_ink(colors),
-        colors.surface0,
+        format!(
+            "Reset {} to {}",
+            action.label(),
+            keycap_text(action.default_key())
+        ),
     )
-    .role("button")
-    .focusable(true)
-    .label(format!(
-        "Reset {} to {}",
-        action.label(),
-        keycap_text(action.default_key())
-    ))
+    .key(format!("help-reset-{}", action.id()))
     .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
         keymap::reset(state, action);
         tx.instant();

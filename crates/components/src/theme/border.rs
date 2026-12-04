@@ -232,22 +232,29 @@ mod tests {
         found
     }
 
+    /// The kit and the screens that draw with it, so one guard covers both.
+    fn roots() -> [PathBuf; 2] {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        [manifest.join("src"), manifest.join("../ui/src")]
+    }
+
     #[test]
     fn every_border_and_corner_names_a_shared_token() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = Vec::new();
-        for file in sources(&root).expect("the UI sources are readable") {
-            let name = file.to_string_lossy();
-            if name.ends_with("theme/border.rs") {
-                continue;
+        for root in roots() {
+            for file in sources(&root).expect("the UI sources are readable") {
+                let name = file.to_string_lossy();
+                if name.ends_with("theme/border.rs") {
+                    continue;
+                }
+                let source =
+                    fs::read_to_string(&file).expect("a source is readable");
+                let hits = SHAPES
+                    .iter()
+                    .flat_map(|(shape, field)| numbers(&source, shape, *field))
+                    .map(|hit| format!("{name}:{hit}"));
+                found.extend(hits);
             }
-            let source =
-                fs::read_to_string(&file).expect("a source is readable");
-            let hits = SHAPES
-                .iter()
-                .flat_map(|(shape, field)| numbers(&source, shape, *field))
-                .map(|hit| format!("{name}:{hit}"));
-            found.extend(hits);
         }
         assert!(
             found.is_empty(),

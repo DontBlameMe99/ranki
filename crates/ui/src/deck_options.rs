@@ -6,20 +6,18 @@ mod view;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::theme::Pad;
 use crate::theme::Space;
 use ranki_core::{
     CardMemory, FsrsParams, FsrsPreset, card_memories, clamp_desired_retention,
     estimated_reviews,
 };
 use ranki_model::{Id, Timing, format_steps};
-use rune::{Cx, El, ScrollSpec, TextEdit, TextStyle, col, text};
-use rune_kit::ScrollBar;
+use rune::{Cx, El, TextEdit};
 
 use crate::{
     app::State as AppState,
     components,
-    theme::{self, Bordered, Rounding, Style},
+    theme::{self, Style},
 };
 
 /// Open dialog state. Closed while `deck` is `None`.
@@ -140,51 +138,22 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     let height = (viewport - 32.0 - reserved).clamp(0.0, 752.0);
     let title = format!("Options: {}", state.deck_options.name);
 
-    let mut panel = col()
-        .key("deck-options-modal")
-        .role("dialog")
-        .label(title.clone())
-        .w(width)
-        .h(height)
-        .min_w(0.0)
-        .gap_by(Space::GROUP)
-        .pad(Space::SECTION)
-        .rounded(Rounding::Sheet)
-        .fill(colors.mantle)
-        .rim(colors.surface0)
-        .on_key_preview(view::key_preview)
-        .modal(true, close)
-        .child(components::modal_header(colors, title, close))
-        .child(ScrollBar::scroll_bar(
-            col()
-                .key("deck-options-scroll")
-                .w_full()
-                .grow(1.0)
-                .shrink()
-                .min_h(0.0)
-                .min_w(0.0)
-                .scroll(ScrollSpec::default())
-                .child(view::body(&state.deck_options, &kit, colors, width)),
-            &kit,
-        ));
-    if let Some(error) = &state.deck_options.error {
-        panel = panel.child(
-            text(error.clone())
-                .font(TextStyle::new(13.0, 400.0))
-                .color(colors.red),
-        );
-    }
+    let body = view::body(&state.deck_options, &kit, colors, width);
+    let mut dialog = components::Modal::new(
+        "deck-options",
+        title,
+        width,
+        height,
+        body,
+        close,
+    )
+    .keys(view::key_preview)
+    .footer(view::footer(style))
+    .error(state.deck_options.error.clone());
     if mobile {
-        panel = panel.margin_b(Space::nearest(theme::MOBILE_NAV_HEIGHT));
+        dialog = dialog.inset(Space::nearest(theme::MOBILE_NAV_HEIGHT));
     }
-    panel = panel.child(view::footer(style));
-
-    let backdrop = components::modal_scrim("deck-options-backdrop", colors);
-    Some(components::modal_layer(
-        "deck-options-layer",
-        backdrop,
-        panel,
-    ))
+    Some(dialog.build(style, &kit))
 }
 
 pub const fn close(state: &mut AppState) {

@@ -244,7 +244,8 @@ pub(super) fn color_popup(
                 .child(
                     components::button(
                         theme::Style::new(colors, state.theme()),
-                        components::ButtonTone::Primary,
+                        components::Tone::Primary,
+                        &icons::CHECK,
                         "Apply",
                     )
                     .h(theme::COMPACT_BUTTON_HEIGHT)

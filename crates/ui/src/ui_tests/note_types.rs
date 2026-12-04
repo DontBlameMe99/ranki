@@ -149,18 +149,22 @@ fn the_note_types_screen_opens_from_the_rail() -> Result<(), String> {
     assert_near(button.rect[3], 44.0, "the header button height");
     assert_near(button.radius, 12.0, "the header button radius");
     assert_eq!(
-        button.fill, colors.surface0,
-        "the header button is filled like Create deck"
+        button.fill, colors.mauve,
+        "the page leads with one filled accent action"
     );
     assert_eq!(
-        button.border_color,
-        Some(colors.surface0),
-        "the header button rim matches Create deck"
+        button.border_color.map_or(0.0, |edge| edge.a),
+        0.0,
+        "a filled action draws no painted rim of its own"
     );
     let label_element = text_in(&f.rt, "New note type", &button);
     let label = style(&label_element);
     assert_near(label.size, 14.0, "the header button label size");
-    assert_near(label.weight, 500.0, "the header button label weight");
+    assert_near(
+        label.weight,
+        600.0,
+        "the filled action label keeps its weight",
+    );
     Ok(())
 }
 

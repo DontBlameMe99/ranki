@@ -558,7 +558,7 @@ pub fn interval_label(interval: i32) -> String {
 
 /// WCAG 2.1 relative luminance ratio for two opaque roles. Rune colors are
 /// linear light already, so their luminance is the WCAG relative luminance.
-#[cfg(test)]
+#[must_use]
 pub fn contrast(a: Color, b: Color) -> f32 {
     let (high, low) = {
         let (left, right) = (a.luminance(), b.luminance());
@@ -590,7 +590,7 @@ mod tests {
         resolve_theme, stage_width, tag_hue, tag_ink, text_style,
         visible_nav_width,
     };
-    use crate::ThemeChoice;
+    use ranki_model::ThemeChoice;
 
     #[test]
     fn mocha_matches_the_mockup_exactly() {
