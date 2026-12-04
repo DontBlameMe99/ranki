@@ -2784,6 +2784,53 @@ fn tags_are_registered_in_schema18_without_rowid_tags_table() {
 }
 
 #[test]
+fn removing_several_tags_clears_the_schema18_registry() {
+    let (_directory, path) = fixture();
+    {
+        let conn = Connection::open(&path).expect("open");
+        ranki_storage::register_collations(&conn).expect("collations");
+        conn.execute_batch(
+            "CREATE TABLE tags (
+                 tag TEXT NOT NULL PRIMARY KEY COLLATE unicase,
+                 usn INTEGER NOT NULL,
+                 collapsed INTEGER NOT NULL,
+                 config BLOB
+             ) WITHOUT ROWID;
+             INSERT INTO tags (tag, usn, collapsed) VALUES ('a', 1, 0);
+             INSERT INTO tags (tag, usn, collapsed) VALUES ('a::x', 1, 0);
+             INSERT INTO tags (tag, usn, collapsed) VALUES ('b', 1, 0);
+             UPDATE col SET ver = 18 WHERE id = 1;",
+        )
+        .expect("schema-18 tags table");
+    }
+    let mut store = Collection::open(&path).expect("open");
+    store
+        .add_note(&note(&["front", "back"], &["a", "a::x", "b", "keep"]))
+        .expect("add note");
+
+    let changed = store
+        .remove_tags(&[String::from("a"), String::from("a::x")])
+        .expect("remove");
+
+    assert_eq!(changed, 1, "one note carried both roots");
+    let card = store.find_cards("").expect("find")[0];
+    let saved = store.card(card).expect("card").expect("exists");
+    let note = store.note(saved.note_id).expect("note").expect("exists");
+    assert_eq!(note.tags, ["b", "keep"], "a tag outside the roots survives");
+
+    let conn = read_only(&path);
+    ranki_storage::register_collations(&conn).expect("collations");
+    let mut statement = conn
+        .prepare("SELECT tag FROM tags ORDER BY tag")
+        .expect("prepare");
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect("query");
+    let registered: Vec<String> = rows.map(|row| row.expect("row")).collect();
+    assert_eq!(registered, ["b", "keep"], "both roots leave the registry");
+}
+
+#[test]
 fn batch_canonify_adjusts_case_deduplicates_and_sorts_legacy_tags() {
     let (_directory, path) = fixture();
     let conn = Connection::open(&path).expect("open");
@@ -5768,6 +5815,40 @@ fn reopening_cards_with_notes_batches_and_preserves_order() {
     for (_, note) in &loaded[1..] {
         assert_eq!(note.id, shared_first.note_id);
     }
+}
+
+#[test]
+fn the_gui_store_edits_tags_on_the_selected_notes() {
+    let (_directory, path) = fixture();
+    let mut collection = Collection::open(&path).expect("open");
+    let card = collection
+        .add_note(&note(&["front", "back"], &["old"]))
+        .expect("add note")[0];
+    let note_id = collection
+        .card(card)
+        .expect("card")
+        .expect("exists")
+        .note_id;
+    drop(collection);
+
+    let mut store = ReopeningCollection::new(&path);
+    let changed = store
+        .edit_note_tags(
+            &[note_id],
+            &[String::from("new")],
+            &[String::from("old")],
+        )
+        .expect("edit");
+    assert_eq!(changed, 1);
+
+    let note = store.note(note_id).expect("note").expect("exists");
+    assert_eq!(note.tags, ["new"]);
+    assert_eq!(
+        store
+            .remove_tags(&[String::from("new")])
+            .expect("remove tags"),
+        1
+    );
 }
 
 #[test]

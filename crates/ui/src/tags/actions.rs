@@ -141,27 +141,20 @@ pub fn ask_remove(state: &mut AppState, names: Vec<String>) {
 /// Removes the tags from every note that carries them, once the screen asked
 /// first. A tag takes the tags under it with it.
 pub fn remove_tags(state: &mut AppState, names: &[String], _tx: &mut Tx) {
-    let mut removed = 0_usize;
-    let mut notes = 0_usize;
-    let mut failure = None;
-    for name in names {
-        match state.store.remove_tag(name) {
-            Ok(count) => {
-                removed = removed.saturating_add(1);
-                notes = notes.saturating_add(count);
-            }
-            Err(error) => {
-                failure = Some(format!("Could not remove tag: {error}"));
-                break;
-            }
-        }
-    }
     state.confirmation = None;
+    let written = state.store.remove_tags(names);
     state.reload_collection();
     refresh(state);
-    match failure {
-        Some(message) => state.toast(ToastKind::Error, message),
-        None => state.toast(ToastKind::Success, removing(removed, notes)),
+    match written {
+        Ok(notes) => {
+            state.toast(ToastKind::Success, removing(names.len(), notes));
+        }
+        Err(error) => {
+            state.toast(
+                ToastKind::Error,
+                format!("Could not remove tag: {error}"),
+            );
+        }
     }
 }
 

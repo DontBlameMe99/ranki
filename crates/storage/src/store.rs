@@ -113,6 +113,7 @@ use std::cell::Cell;
 use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs::File;
 use std::io;
 use std::path::Path;
@@ -459,6 +460,10 @@ impl Store for Collection {
         tags::remove(&self.conn, tag)
     }
 
+    fn remove_tags(&mut self, names: &[String]) -> Result<usize, StoreError> {
+        tags::remove_many(&self.conn, names)
+    }
+
     fn register_tag(&mut self, tag: &str) -> Result<String, StoreError> {
         tags::register(&self.conn, tag)
     }
@@ -756,11 +761,7 @@ impl Store for Collection {
         add: &[String],
         remove: &[String],
     ) -> Result<usize, StoreError> {
-        let transaction = self.conn.transaction().map_err(backend)?;
-        let changed =
-            tags::edit_note_tags(&transaction, note_ids, add, remove)?;
-        transaction.commit().map_err(backend)?;
-        Ok(changed)
+        tags::edit_note_tags(&self.conn, note_ids, add, remove)
     }
 
     fn bury_cards(&mut self, ids: &[Id]) -> Result<usize, StoreError> {
@@ -803,9 +804,34 @@ impl Store for Collection {
         if ids.is_empty() {
             return Ok(RemovedCards::default());
         }
-        let mut cards = Vec::with_capacity(ids.len());
+        let mut unique: Vec<Id> = Vec::with_capacity(ids.len());
+        let mut seen: HashSet<Id> = HashSet::with_capacity(ids.len());
         for id in ids {
-            let Some(card) = self.card(*id)? else {
+            if seen.insert(*id) {
+                unique.push(*id);
+            }
+        }
+        let list = placeholders(1, unique.len());
+        let sql = format!(
+            "SELECT id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, \
+             left, odue, odid, flags, data FROM cards WHERE id IN ({list})"
+        );
+        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let rows = statement
+            .query_map(
+                params_from_iter(sql_params(&unique)),
+                records::card_from_row,
+            )
+            .map_err(backend)?;
+        let mut found = HashMap::with_capacity(unique.len());
+        for row in rows {
+            let card: Card = row.map_err(backend)?;
+            let _ = found.insert(card.id, card);
+        }
+        drop(statement);
+        let mut cards = Vec::with_capacity(unique.len());
+        for id in unique {
+            let Some(card) = found.remove(&id) else {
                 return Err(StoreError::NotFound(format!("card {id}")));
             };
             cards.push(card);

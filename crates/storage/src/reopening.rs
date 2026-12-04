@@ -301,6 +301,9 @@ impl Store for ReopeningCollection {
         create_model(model: &NoteModel) -> Result<NoteModel, StoreError>;
         rename_tag(from: &str, to: &str) -> Result<usize, StoreError>;
         remove_tag(tag: &str) -> Result<usize, StoreError>;
+        remove_tags(tags: &[String]) -> Result<usize, StoreError>;
+        edit_note_tags(note_ids: &[Id], add: &[String], remove: &[String])
+            -> Result<usize, StoreError>;
         register_tag(tag: &str) -> Result<String, StoreError>;
         update_model(model: &NoteModel) -> Result<(), StoreError>;
         remove_model(id: Id) -> Result<(), StoreError>;

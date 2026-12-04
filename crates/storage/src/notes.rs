@@ -16,6 +16,7 @@ use crate::decks::deck_list_from;
 use crate::decks::deck_subtree_ids;
 use crate::decks::delete_cards;
 use crate::ids::fresh_id;
+use crate::ids::placeholders;
 use crate::queue;
 use crate::records;
 use crate::scheduling::next_position;
@@ -131,20 +132,28 @@ pub fn delete_orphan_notes(
     conn: &Connection,
     note_ids: &[Id],
 ) -> Result<Vec<Id>, StoreError> {
-    let mut deleted = Vec::new();
-    for note_id in note_ids {
-        let remaining: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM cards WHERE nid = ?1",
-                [*note_id],
-                |row| row.get(0),
-            )
-            .map_err(backend)?;
-        if remaining == 0 {
-            conn.execute("DELETE FROM notes WHERE id = ?1", [*note_id])
-                .map_err(backend)?;
-            deleted.push(*note_id);
-        }
+    if note_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = placeholders(1, note_ids.len());
+    let mut statement = conn
+        .prepare(&format!(
+            "SELECT id FROM notes WHERE id IN ({list}) AND NOT EXISTS \
+             (SELECT 1 FROM cards WHERE cards.nid = notes.id)"
+        ))
+        .map_err(backend)?;
+    let rows = statement
+        .query_map(params_from_iter(note_ids), |row| row.get::<_, Id>(0))
+        .map_err(backend)?;
+    let deleted = rows.collect::<Result<Vec<_>, _>>().map_err(backend)?;
+    drop(statement);
+    if !deleted.is_empty() {
+        let list = placeholders(1, deleted.len());
+        conn.execute(
+            &format!("DELETE FROM notes WHERE id IN ({list})"),
+            params_from_iter(&deleted),
+        )
+        .map_err(backend)?;
     }
     Ok(deleted)
 }

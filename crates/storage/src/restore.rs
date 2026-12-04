@@ -7,7 +7,6 @@ use ranki_model::RemovedCards;
 use ranki_model::RevLog;
 use ranki_model::StoreError;
 use rusqlite::Connection;
-use rusqlite::OptionalExtension;
 use rusqlite::params;
 use rusqlite::params_from_iter;
 
@@ -32,17 +31,14 @@ pub fn take_removed(
 ) -> Result<RemovedCards, StoreError> {
     let card_ids = cards.iter().map(|card| card.id).collect::<Vec<_>>();
     let logs = revlogs_for(conn, &card_ids)?;
-    let mut notes = Vec::new();
+    let mut note_ids: Vec<Id> = Vec::new();
     for card in cards {
-        if notes.iter().any(|note: &Note| note.id == card.note_id) {
-            continue;
-        }
-        if let Some(note) = note_by_id(conn, card.note_id)? {
-            notes.push(note);
+        if !note_ids.contains(&card.note_id) {
+            note_ids.push(card.note_id);
         }
     }
+    let notes = notes_by_ids(conn, &note_ids)?;
     delete_cards(conn, &card_ids)?;
-    let note_ids = notes.iter().map(|note| note.id).collect::<Vec<_>>();
     let deleted = delete_orphan_notes(conn, &note_ids)?;
     Ok(RemovedCards {
         cards: cards.to_vec(),
@@ -200,15 +196,26 @@ fn drop_graves(
     Ok(())
 }
 
-fn note_by_id(conn: &Connection, id: Id) -> Result<Option<Note>, StoreError> {
-    conn.query_row(
+fn notes_by_ids(
+    conn: &Connection,
+    note_ids: &[Id],
+) -> Result<Vec<Note>, StoreError> {
+    if note_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = placeholders(1, note_ids.len());
+    let sql = format!(
         "SELECT id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data \
-         FROM notes WHERE id = ?1",
-        [id],
-        records::note_from_row,
-    )
-    .optional()
-    .map_err(backend)
+         FROM notes WHERE id IN ({list})"
+    );
+    let mut statement = conn.prepare(&sql).map_err(backend)?;
+    let rows = statement
+        .query_map(
+            params_from_iter(sql_params(note_ids)),
+            records::note_from_row,
+        )
+        .map_err(backend)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(backend)
 }
 
 fn revlogs_for(
