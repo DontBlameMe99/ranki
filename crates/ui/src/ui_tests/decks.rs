@@ -368,7 +368,11 @@ fn decks_header_and_summary_match_the_redesign() -> Result<(), String> {
     assert_near(create.rect[3], 44.0, "decks-create-button height");
     assert_near(create.radius, 12.0, "decks-create-button radius");
     assert_eq!(create.fill, colors.mauve, "decks-create-button fill");
-    assert_eq!(create.border_color, None, "decks-create-button border");
+    assert_eq!(
+        create.border_color.map_or(0.0, |edge| edge.a),
+        0.0,
+        "decks-create-button draws no painted rim"
+    );
     assert_type(
         &text_in(&f.rt, "Create deck", &create),
         14.0,
@@ -383,7 +387,11 @@ fn decks_header_and_summary_match_the_redesign() -> Result<(), String> {
         assert_near(button.rect[3], 44.0, &format!("{key} height"));
         assert_near(button.radius, 12.0, &format!("{key} radius"));
         assert_eq!(button.fill.hex(), "#00000000", "{key} fill");
-        assert_eq!(button.border_color, None, "{key} border");
+        assert_eq!(
+            button.border_color.map_or(0.0, |edge| edge.a),
+            0.0,
+            "{key} draws no painted rim"
+        );
         assert_type(&text_in(&f.rt, label, &button), 14.0, 500.0, label);
     }
 

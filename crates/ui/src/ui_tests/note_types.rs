@@ -153,8 +153,9 @@ fn the_note_types_screen_opens_from_the_rail() -> Result<(), String> {
         "the page leads with one filled accent action"
     );
     assert_eq!(
-        button.border_color, None,
-        "a filled action draws no rim of its own"
+        button.border_color.map_or(0.0, |edge| edge.a),
+        0.0,
+        "a filled action draws no painted rim of its own"
     );
     let label_element = text_in(&f.rt, "New note type", &button);
     let label = style(&label_element);

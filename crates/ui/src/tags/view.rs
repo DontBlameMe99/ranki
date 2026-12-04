@@ -126,35 +126,25 @@ impl State {
     fn header(&self, state: &AppState, style: Style) -> El {
         let compact = theme::compact_content(state.width);
         let add = add_button(style);
+        let title = components::page_header(
+            style,
+            "Tags",
+            Some(self.count_label()),
+            vec![add],
+        );
         if compact {
             col()
                 .w_full()
                 .gap_by(Space::RELATED)
-                .child(
-                    row()
-                        .w_full()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_by(Space::BLOCK)
-                        .child(self.title(style))
-                        .child(add),
-                )
+                .child(title)
                 .child(self.search_field(style).w_full())
         } else {
-            row()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .gap_by(Space::BLOCK)
-                .child(self.title(style))
-                .child(
-                    row()
-                        .items_center()
-                        .gap_by(Space::RELATED)
-                        .child(self.search_field(style).w(SEARCH_WIDTH))
-                        .child(add),
-                )
+            title.child(
+                row()
+                    .items_center()
+                    .gap_by(Space::RELATED)
+                    .child(self.search_field(style).w(SEARCH_WIDTH)),
+            )
         }
     }
 
@@ -180,23 +170,6 @@ impl State {
             )),
             clear_selection,
         ))
-    }
-
-    /// The page title, with the count of the tags the list shows under it.
-    fn title(&self, style: Style) -> El {
-        let colors = style.colors;
-        col()
-            .gap_by(Space::INLINE)
-            .child(
-                components::page_title("Tags", colors.text)
-                    .role("heading")
-                    .level(1),
-            )
-            .child(
-                text(self.count_label())
-                    .font(theme::text_style(12.0, 400.0))
-                    .color(colors.subtext),
-            )
     }
 
     /// How many tags the list holds, and how many the search lets through.

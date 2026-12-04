@@ -167,6 +167,7 @@ pub struct Modal<S: 'static> {
     error: Option<String>,
     preview: Option<KeyPreview<S>>,
     inset: Space,
+    fit: bool,
     close: Close<S>,
 }
 
@@ -196,6 +197,7 @@ impl<S: 'static> Modal<S> {
             error: None,
             preview: None,
             inset: Space::NONE,
+            fit: false,
             close: Box::new(close),
         }
     }
@@ -231,18 +233,40 @@ impl<S: 'static> Modal<S> {
         self
     }
 
+    /// Size the panel to its body, under the height it was given as a cap.
+    /// A dialog whose content fits opens short instead of leaving dead space
+    /// above its footer.
+    #[must_use]
+    pub const fn fit(mut self) -> Self {
+        self.fit = true;
+        self
+    }
+
     /// The layer, its scrim, and the panel.
     #[must_use]
     pub fn build(self, style: Style, kit_theme: &kit::Kit) -> El {
         let colors = style.colors;
         let close = Arc::new(self.close);
         let panel_key = format!("{}-modal", self.key);
+        // A dialog sized to its body lets the body set the height. One with a
+        // fixed height gives the body the room that is left.
+        let mut scroll = col()
+            .key(format!("{}-scroll", self.key))
+            .w_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .shrink()
+            .gap_by(Space::BLOCK)
+            .scroll(ScrollSpec::default());
+        if !self.fit {
+            scroll = scroll.grow(1.0);
+        }
+        scroll = scroll.child(self.body);
         let mut panel = col()
             .key(panel_key)
             .role("dialog")
             .label(self.title.clone())
             .w(self.width)
-            .h(self.height)
             .min_w(0.0)
             .gap_by(Space::GROUP)
             .pad(Space::SECTION)
@@ -260,19 +284,12 @@ impl<S: 'static> Modal<S> {
                     close(state);
                 },
             ))
-            .child(ScrollBar::scroll_bar(
-                col()
-                    .key(format!("{}-scroll", self.key))
-                    .w_full()
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0)
-                    .min_h(0.0)
-                    .gap_by(Space::BLOCK)
-                    .scroll(ScrollSpec::default())
-                    .child(self.body),
-                kit_theme,
-            ));
+            .child(ScrollBar::scroll_bar(scroll, kit_theme));
+        panel = if self.fit {
+            panel.max_h(self.height)
+        } else {
+            panel.h(self.height)
+        };
         if let Some(preview) = self.preview {
             panel = panel.on_key_preview(preview);
         }

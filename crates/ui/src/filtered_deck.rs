@@ -348,14 +348,6 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
                     )),
             );
     }
-    if let Some(error) = &form.error {
-        body = body.child(
-            text(error.clone())
-                .font(theme::text_style(12.0, 400.0))
-                .color(colors.red),
-        );
-    }
-
     let footer = components::modal_actions(vec![
         components::button(style, Tone::Primary, &icons::PLUS, "Create deck")
             .key("filtered-deck-create")

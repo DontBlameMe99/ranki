@@ -62,6 +62,7 @@ fn boxed(fill: rune::Color, ink: rune::Color) -> El {
         .items_center()
         .justify_center()
         .gap_by(Space::GROUP)
+        .focusable(true)
         .h(BUTTON_HEIGHT)
         .pad_x(BUTTON_PADDING_X)
         .rounded(Rounding::Control)

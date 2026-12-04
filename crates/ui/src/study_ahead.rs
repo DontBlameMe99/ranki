@@ -401,6 +401,7 @@ pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         body,
         close,
     )
+    .fit()
     .footer(footer(state, style));
     if mobile {
         dialog = dialog.inset(Space::nearest(theme::MOBILE_NAV_HEIGHT));

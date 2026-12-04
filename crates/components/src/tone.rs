@@ -125,17 +125,14 @@ fn neutral(colors: Palette) -> Shades {
 /// pressed fill.
 #[must_use]
 pub fn interaction<S: 'static>(shades: Shades, element: El) -> El {
-    let styled = pointer::watch::<S>(element)
+    // Every tone draws its rim, even the transparent one: the border is part
+    // of the box, so a label sits the same distance from the edge whichever
+    // tone it carries.
+    let sized = pointer::watch::<S>(element)
+        .rim(shades.border)
         .focus_ring(2.0, 2.0, shades.focus)
         .hover_fill(shades.hover)
         .press_fill(pointer::press_fill(shades.hover, shades.press));
-    // A tone with no rim leaves the border off, so a control that draws one
-    // is the control that has an edge.
-    let sized = if shades.border.a > 0.0 {
-        styled.rim(shades.border)
-    } else {
-        styled
-    };
     let motion = animations();
     motion.press.press(motion.hover.hover(sized))
 }

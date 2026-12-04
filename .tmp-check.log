@@ -1,5 +1,0 @@
-    Checking accesskit_unix v0.24.1
-    Checking rune-staging v0.0.1 (https://github.com/anomalyco/rune?rev=911058d72b96ae49664bee8b5afd9222012acd4e#911058d7)
-    Checking rune-media v0.0.1 (https://github.com/anomalyco/rune?rev=911058d72b96ae49664bee8b5afd9222012acd4e#911058d7)
-    Checking ranki-bench v0.2.1 (/home/user/.worktrees/ranki/t3-5ccda0b8-3e5321491b229ea3/crates/bench)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 44.81s
