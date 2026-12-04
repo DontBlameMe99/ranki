@@ -410,7 +410,7 @@ impl State {
             );
         }
         panel = panel
-            .child(self.name_section(state, draft, style))
+            .child(self.name_section(draft, style))
             .child(self.fields_section(draft, style))
             .child(self.cards_section(draft, style))
             .child(self.css_section(draft, style));
@@ -442,6 +442,14 @@ impl State {
                     .min_w(0.0)
                     .truncate()
                     .help_when_truncated(name),
+            )
+            .child(
+                components::button(style, Tone::Primary, &icons::CHECK, "Save")
+                    .key("note-type-save")
+                    .tip("Save this note type")
+                    .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+                        save(state);
+                    }),
             )
             .child(icon_action(
                 style,
@@ -486,54 +494,21 @@ impl State {
         )
     }
 
-    fn name_section(
-        &self,
-        state: &AppState,
-        draft: &Draft,
-        style: Style,
-    ) -> El {
+    fn name_section(&self, draft: &Draft, style: Style) -> El {
         let colors = style.colors;
-        let phone = theme::is_mobile_width(state.width);
-        let input = line_input(
-            style,
-            &draft.name,
-            "note-type-name",
-            "Note type name",
-            "Name",
-            name_of,
-        );
-        let save =
-            components::button(style, Tone::Primary, &icons::CHECK, "Save")
-                .key("note-type-save")
-                .tip("Save this note type")
-                .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state));
-        let controls = row()
-            .flex_wrap()
-            .items_center()
-            .gap_by(Space::RELATED)
-            .child(save);
-        let fields = if phone {
-            col()
-                .w_full()
-                .min_w(0.0)
-                .gap_by(Space::RELATED)
-                .child(input)
-                .child(controls)
-        } else {
-            row()
-                .w_full()
-                .min_w(0.0)
-                .items_center()
-                .gap_by(Space::RELATED)
-                .child(input.grow(1.0).min_w(0.0))
-                .child(controls)
-        };
         col()
             .w_full()
             .min_w(0.0)
             .gap_by(Space::RELATED)
             .child(section_title(colors, "Name"))
-            .child(fields)
+            .child(line_input(
+                style,
+                &draft.name,
+                "note-type-name",
+                "Note type name",
+                "Name",
+                name_of,
+            ))
     }
 
     fn fields_section(&self, draft: &Draft, style: Style) -> El {
@@ -670,7 +645,7 @@ impl State {
                         style,
                         Tone::Neutral,
                         &icons::PLUS,
-                        "Add card",
+                        "Add template",
                     )
                     .key("note-card-add")
                     .tip("Add a card template")
@@ -705,13 +680,14 @@ impl State {
     }
 }
 
-/// One entry of the type list: its name over its field and card template counts.
+/// One entry of the type list: its name over how many notes it has.
 fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
     let colors = style.colors;
     let selected = state.note_types.selection.contains(&model.id);
     let shades = row_shades(style, selected);
     let ink = if selected { colors.mauve } else { colors.text };
     let id = model.id;
+    let notes = state.note_types.notes.get(&id).copied().unwrap_or(0);
     components::pressable(
         shades,
         col()
@@ -746,16 +722,12 @@ fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
                     .help_when_truncated(model.name.clone()),
             )
             .child(
-                text(format!(
-                    "{} / {}",
-                    counted(model.fields.len(), "field"),
-                    counted(model.templates.len(), "card template"),
-                ))
-                .font(theme::text_style(12.0, 400.0))
-                .color(colors.subtext)
-                .truncate()
-                .w_full()
-                .min_w(0.0),
+                text(counted(notes, "note"))
+                    .font(theme::text_style(12.0, 400.0))
+                    .color(colors.subtext)
+                    .truncate()
+                    .w_full()
+                    .min_w(0.0),
             ),
     )
     .data(RowHit(id))

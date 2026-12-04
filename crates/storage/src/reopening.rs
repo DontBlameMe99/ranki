@@ -179,6 +179,7 @@ impl Store for ReopeningCollection {
         decks() -> Result<Vec<Deck>, StoreError>;
         models() -> Result<Vec<NoteModel>, StoreError>;
         models_with_cards() -> Result<Vec<Id>, StoreError>;
+        model_note_counts() -> Result<HashMap<Id, usize>, StoreError>;
         tags() -> Result<Vec<String>, StoreError>;
         tag_counts() -> Result<Vec<ranki_model::TagUsage>, StoreError>;
         unused_tags() -> Result<Vec<String>, StoreError>;

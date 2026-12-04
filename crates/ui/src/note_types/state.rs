@@ -1,6 +1,6 @@
 //! Note types screen state: the selected type and the draft the editor holds.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use ranki_model::{CardTemplate, Id, NoteKind, NoteModel, StockModelKind};
 use rune::{PointerPress, TextEdit};
@@ -228,6 +228,9 @@ pub struct State {
     /// on.
     pub selection: Selection<Id>,
     pub draft: Option<Draft>,
+    /// How many notes each stored type has, by id. A type with no notes is
+    /// left out of the store's list.
+    pub notes: HashMap<Id, usize>,
     /// The menu a right-click on a list row opened.
     pub menu: Option<Menu>,
     /// Why the last save was refused, shown inside the screen.

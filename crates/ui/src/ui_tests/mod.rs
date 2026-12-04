@@ -35,6 +35,7 @@ use ranki_model::{
     StoreError, Timing,
 };
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -130,6 +131,10 @@ impl Store for CountingStore {
 
     fn models(&self) -> Result<Vec<NoteModel>, StoreError> {
         self.inner.models()
+    }
+
+    fn model_note_counts(&self) -> Result<HashMap<Id, usize>, StoreError> {
+        self.inner.model_note_counts()
     }
 
     fn due_cards(

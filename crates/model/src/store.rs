@@ -1,5 +1,7 @@
 //! Synchronous collection access shared by storage and the UI.
 
+use std::collections::HashMap;
+
 use crate::AppliedReview;
 use crate::Card;
 use crate::CardWithNote;
@@ -260,6 +262,20 @@ pub trait Store {
     fn models_with_cards(&self) -> Result<Vec<Id>, StoreError> {
         Err(StoreError::Unsupported(
             "note type usage is not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Lists every note type with the number of notes it has, leaving out
+    /// types with none.
+    ///
+    /// Implementations without note storage return
+    /// [`StoreError::Unsupported`].
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection cannot be read.
+    fn model_note_counts(&self) -> Result<HashMap<Id, usize>, StoreError> {
+        Err(StoreError::Unsupported(
+            "note counts are not supported by this store".to_owned(),
         ))
     }
 
