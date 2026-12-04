@@ -415,6 +415,9 @@ fn deck_prompt(
     let current = choice
         .and_then(|id| state.decks.iter().find(|deck| deck.id == id))
         .map(|deck| components::deck_label(&deck.name));
+    // The listbox is mounted after the panel below: before it, it would take the
+    // panel's place in the layer, and Rune would remount the dialog on each open.
+    let mut popups = Vec::new();
     // The listbox opens as wide as the field it hangs under.
     let select = kit::Select::new("browse-deck-select", &names)
         .label("Deck")
@@ -440,7 +443,7 @@ fn deck_prompt(
         });
     let field = kit::Field::new()
         .label("Deck")
-        .control(select.build(kit, layer))
+        .control(select.build(kit, &mut popups))
         .build(kit);
     let body = col()
         .w_full()
@@ -457,6 +460,7 @@ fn deck_prompt(
         .on_close(|app: &mut AppState| app.browse.prompt = None)
         .child(body)
         .build(kit, layer);
+    layer.append(&mut popups);
 }
 
 /// The prompt's footer: Move, once a deck is chosen.
@@ -520,6 +524,9 @@ fn note_type_prompt(
     let current = choice
         .and_then(|id| models.iter().find(|model| model.id == id))
         .map(|model| model.name.clone());
+    // The listbox is mounted after the panel below: before it, it would take the
+    // panel's place in the layer, and Rune would remount the dialog on each open.
+    let mut popups = Vec::new();
     // The listbox opens as wide as the field it hangs under.
     let select = kit::Select::new("browse-note-type-select", &names)
         .label("Note type")
@@ -545,7 +552,7 @@ fn note_type_prompt(
         });
     let field = kit::Field::new()
         .label("Note type")
-        .control(select.build(kit, layer))
+        .control(select.build(kit, &mut popups))
         .build(kit);
     let body = col()
         .w_full()
@@ -565,6 +572,7 @@ fn note_type_prompt(
         .on_close(|app: &mut AppState| app.browse.prompt = None)
         .child(body)
         .build(kit, layer);
+    layer.append(&mut popups);
 }
 
 /// The note-type prompt's footer: Change, once a type is chosen.

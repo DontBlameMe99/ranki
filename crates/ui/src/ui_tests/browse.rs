@@ -2729,6 +2729,64 @@ fn browse_move_prompt_waits_for_a_chosen_deck() -> Result<(), String> {
     Ok(())
 }
 
+/// Opening a prompt's listbox keeps the dialog behind it mounted in place. The
+/// listbox mounts after the panel; before it, the panel would shift down the
+/// layer and Rune would read the moved panel as new and fade it in again.
+#[test]
+fn browse_prompt_listboxes_open_without_remounting_the_dialog()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id = f.rt.state.browse.hits[0].card_id;
+    for (action, trigger, panel, listbox) in [
+        (
+            "browse-note-type",
+            "browse-note-type-select-trigger",
+            "browse-note-type-prompt-dialog",
+            "browse-note-type-select-content",
+        ),
+        (
+            "browse-move",
+            "browse-deck-select-trigger",
+            "browse-deck-prompt-dialog",
+            "browse-deck-select-content",
+        ),
+    ] {
+        click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
+        click_key(&mut f.rt, action)?;
+        f.rt.frame(STEP);
+        let mounted = |rt: &Rt| {
+            rt.elements()
+                .into_iter()
+                .filter(|element| element.key.as_deref() == Some(panel))
+                .collect::<Vec<_>>()
+        };
+        let before = mounted(&f.rt);
+        assert_eq!(before.len(), 1, "{action}: the dialog starts mounted once");
+
+        click_key(&mut f.rt, trigger)?;
+        f.rt.frame(STEP);
+        by_key(&f.rt, listbox);
+        let after = mounted(&f.rt);
+        assert_eq!(after.len(), 1, "{action}: the listbox reopened the dialog");
+        assert!(
+            !after[0].exiting,
+            "{action}: the listbox sent the dialog out"
+        );
+        assert_eq!(
+            after[0].path, before[0].path,
+            "{action}: the dialog moved in the layer, so it remounts and flickers"
+        );
+
+        click_key(&mut f.rt, trigger)?;
+        f.rt.frame(STEP);
+        press(&mut f.rt, Key::Escape, Mods::default());
+    }
+    Ok(())
+}
+
 #[test]
 fn browse_tag_prompt_takes_tags_on_each_space() -> Result<(), String> {
     let mut f = seed(2, no_save())?;
