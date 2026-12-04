@@ -6,7 +6,6 @@ mod detail;
 mod icons;
 mod metrics;
 mod query;
-mod selection;
 mod table;
 mod view;
 
@@ -18,6 +17,7 @@ use ranki_model::{BrowseCard, Card, Id, RemovedCards};
 use rune::{PointerPress, TextEdit, Tx};
 
 use crate::app::{State as AppState, View};
+use crate::selection::Selection;
 
 use self::{
     data::{BrowseEntry, BrowseHit, BrowserRow},
@@ -28,8 +28,6 @@ pub use self::actions::{handle, remove_cards};
 
 #[cfg(test)]
 pub use self::query::queue_result;
-
-pub use self::selection::Selection;
 
 /// Delay between a search edit and running the query, in seconds.
 const DEBOUNCE: f64 = 0.120;
@@ -104,7 +102,7 @@ pub struct State {
     pub rows: HashMap<Id, BrowserRow>,
     pub expanded: HashSet<String>,
     pub last_query: Option<String>,
-    pub selected: Selection,
+    pub selection: Selection<Id>,
     pub error: Option<String>,
     /// Bumped whenever a new query or a reload starts, so old results are dropped.
     pub generation: u64,
@@ -171,7 +169,7 @@ impl State {
         selected: Option<Id>,
     ) {
         self.expanded = expanded.iter().cloned().collect();
-        self.selected = Selection::from_saved(selected);
+        self.selection = Selection::from_saved(selected);
     }
 
     pub fn mark_stale(&mut self) {

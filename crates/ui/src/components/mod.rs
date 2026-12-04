@@ -24,6 +24,7 @@ pub use look::{
 pub use look::{SCROLL_BAR_GAP, TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY};
 pub use segmented::Segmented;
 pub use surface::{
-    card_header, close_on_outside_press, divider, modal_header, modal_layer,
-    modal_scrim, page_title, popup, popup_backdrop, search_shell,
+    SelectionAction, card_header, close_on_outside_press, divider,
+    modal_header, modal_layer, modal_scrim, page_title, popup, popup_backdrop,
+    search_shell, selection_bar,
 };

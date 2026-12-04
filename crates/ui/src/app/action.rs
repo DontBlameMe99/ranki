@@ -74,11 +74,11 @@ pub enum Confirmation {
         name: String,
     },
     RemoveNoteType {
-        id: Id,
-        name: String,
+        ids: Vec<Id>,
+        names: Vec<String>,
     },
     RemoveTag {
-        name: String,
+        names: Vec<String>,
         notes: usize,
         children: usize,
     },

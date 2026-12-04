@@ -74,20 +74,43 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
             String::from("Remove deck"),
             ButtonTone::Danger,
         ),
-        Confirmation::RemoveNoteType { name, .. } => (
+        Confirmation::RemoveNoteType { names, .. } if names.len() == 1 => (
             String::from("Remove note type?"),
-            format!("{name} and every note and card of it will be deleted."),
+            format!(
+                "{} and every note and card of it will be deleted.",
+                names.first().map_or("", String::as_str)
+            ),
             String::from("Remove note type"),
             ButtonTone::Danger,
         ),
+        Confirmation::RemoveNoteType { names, .. } => (
+            format!("Remove {} note types?", names.len()),
+            String::from(
+                "They will be deleted with every note and card of them.",
+            ),
+            format!("Remove {} note types", names.len()),
+            ButtonTone::Danger,
+        ),
         Confirmation::RemoveTag {
-            name,
+            names,
             notes,
             children,
-        } => (
+        } if names.len() == 1 => (
             String::from("Remove tag?"),
-            removed_detail(name, *notes, *children),
+            removed_detail(
+                names.first().map_or("", String::as_str),
+                *notes,
+                *children,
+            ),
             String::from("Remove tag"),
+            ButtonTone::Danger,
+        ),
+        Confirmation::RemoveTag { names, .. } => (
+            format!("Remove {} tags?", names.len()),
+            String::from(
+                "They and the tags under them will be removed from your notes.",
+            ),
+            format!("Remove {} tags", names.len()),
             ButtonTone::Danger,
         ),
         Confirmation::Reload => (
@@ -348,11 +371,11 @@ pub fn confirm(state: &mut AppState, tx: &mut Tx) {
         Confirmation::RemoveCards { ids, .. } => {
             browse::remove_cards(state, &ids, tx);
         }
-        Confirmation::RemoveNoteType { id, .. } => {
-            note_types::remove_note_type(state, id, tx);
+        Confirmation::RemoveNoteType { ids, .. } => {
+            note_types::remove_note_types(state, &ids, tx);
         }
-        Confirmation::RemoveTag { name, .. } => {
-            tags::remove_tag(state, &name, tx);
+        Confirmation::RemoveTag { names, .. } => {
+            tags::remove_tags(state, &names, tx);
         }
         Confirmation::Reload => state.reload_collection(),
     }

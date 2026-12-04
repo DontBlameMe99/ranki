@@ -166,7 +166,7 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
             if query_changed {
                 state.browse.expanded.clear();
             }
-            state.browse.selected.clear();
+            state.browse.selection.clear();
             state.browse.error =
                 Some(format!("Could not search cards: {error}"));
             state.browse.query = None;
@@ -193,11 +193,11 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
         .collect::<Vec<_>>();
 
     let found = hits.iter().map(|hit| hit.card_id).collect::<HashSet<_>>();
-    state.browse.selected.retain(|id| found.contains(&id));
-    if state.browse.selected.primary().is_none()
+    state.browse.selection.retain(|id| found.contains(id));
+    if state.browse.selection.primary().is_none()
         && let Some(first) = hits.first()
     {
-        state.browse.selected.select(first.card_id);
+        state.browse.selection.select(first.card_id);
     }
     state.browse.hits = hits;
     if query_changed {
@@ -209,8 +209,8 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
     rebuild_browse_entries(state);
     state.browse.error = None;
     let _ = load_visible_rows(state, 0..INITIAL_ROWS);
-    if let Some(id) = state.browse.selected.primary() {
-        let _ = ensure_card_loaded(state, id);
+    if let Some(id) = state.browse.selection.primary() {
+        let _ = ensure_card_loaded(state, *id);
     }
     if state.browse.generation != generation {
         return;
@@ -222,12 +222,12 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
 
 /// Opens the decks above the selected card, so its row is in the table.
 fn reveal_selected_card(state: &mut AppState) {
-    let Some(path) = state.browse.selected.primary().and_then(|id| {
+    let Some(path) = state.browse.selection.primary().and_then(|id| {
         state
             .browse
             .hits
             .iter()
-            .find(|hit| hit.card_id == id)
+            .find(|hit| hit.card_id == *id)
             .map(|hit| hit.deck_path.clone())
     }) else {
         return;

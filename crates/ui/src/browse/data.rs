@@ -152,9 +152,9 @@ pub(super) fn ensure_card_loaded(state: &mut AppState, id: Id) -> bool {
 fn pinned_rows(state: &AppState) -> Vec<Id> {
     let mut pinned = state
         .browse
-        .selected
+        .selection
         .primary()
-        .map_or_else(Vec::new, |id| vec![id]);
+        .map_or_else(Vec::new, |id| vec![*id]);
     if let Some(id) = state.browse.menu.as_ref().map(|menu| menu.id) {
         pinned.push(id);
     }

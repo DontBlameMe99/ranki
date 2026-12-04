@@ -2,10 +2,9 @@
 
 use rune::{TextEdit, Tx};
 
-use crate::app::{State as AppState, ToastKind, View};
+use crate::app::{Confirmation, State as AppState, ToastKind, View};
 
-use super::state::{Dialog, DialogKind};
-
+use super::state::{Dialog, DialogKind, is_child_of};
 /// Loads the screen: reads every tag with the notes that carry it.
 pub fn refresh(state: &mut AppState) {
     state.tags.error = None;
@@ -16,6 +15,11 @@ pub fn refresh(state: &mut AppState) {
             state.tags.error = Some(format!("Could not read tags: {error}"));
         }
     }
+    // A tag that left the collection leaves the selection with it.
+    state
+        .tags
+        .selection
+        .retain(|name| state.tags.tags.iter().any(|tag| &tag.name == name));
     state.tags.changed();
 }
 
@@ -28,6 +32,26 @@ pub fn browse_tag(state: &mut AppState, tag: &str, tx: &mut Tx) {
 /// The Browse search that finds the cards carrying exactly one tag.
 fn tag_query(tag: &str) -> String {
     format!("tag:{}", tag.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Applies a click on one tag: Browse on the cards that carry it, or a Ctrl or
+/// Shift click that grows the selection a bulk action applies to.
+pub fn click_tag(state: &mut AppState, tag: &str, tx: &mut Tx) {
+    let mods = tx.mods();
+    if mods.shift {
+        let order = state.tags.visible_names();
+        state.tags.selection.click(tag.to_owned(), &order, mods);
+    } else if mods.cmd || mods.ctrl {
+        // A toggle takes no range, so it needs none of the list.
+        state.tags.selection.click(tag.to_owned(), &[], mods);
+    } else {
+        browse_tag(state, tag, tx);
+    }
+}
+
+/// Drops the selection the bulk action would apply to.
+pub fn clear_selection(state: &mut AppState) {
+    state.tags.selection.clear();
 }
 
 /// Opens the tag dialog on an empty name, with the name ready to type.
@@ -84,21 +108,62 @@ pub fn submit(state: &mut AppState) {
     }
 }
 
-/// Removes a tag from every note that carries it, once the screen asked first.
-pub fn remove_tag(state: &mut AppState, name: &str, _tx: &mut Tx) {
-    match state.store.remove_tag(name) {
-        Ok(notes) => {
-            state.confirmation = None;
-            state.reload_collection();
-            refresh(state);
-            state.toast(ToastKind::Success, removed(notes));
+/// Asks first, then removes `names` from every note that carries them.
+///
+/// The counts the dialog reads are sums, so only a single name takes its own
+/// note and child counts.
+pub fn ask_remove(state: &mut AppState, names: Vec<String>) {
+    if names.is_empty() {
+        return;
+    }
+    let (notes, children) = state
+        .tags
+        .tags
+        .iter()
+        .filter(|tag| names.contains(&tag.name))
+        .fold((0_usize, 0_usize), |(notes, children), tag| {
+            let under = state
+                .tags
+                .tags
+                .iter()
+                .filter(|other| is_child_of(&other.name, &tag.name))
+                .count();
+            (
+                notes.saturating_add(tag.notes),
+                children.saturating_add(under),
+            )
+        });
+    state.confirmation = Some(Confirmation::RemoveTag {
+        names,
+        notes,
+        children,
+    });
+}
+
+/// Removes the tags from every note that carries them, once the screen asked
+/// first. A tag takes the tags under it with it.
+pub fn remove_tags(state: &mut AppState, names: &[String], _tx: &mut Tx) {
+    let mut removed = 0_usize;
+    let mut notes = 0_usize;
+    let mut failure = None;
+    for name in names {
+        match state.store.remove_tag(name) {
+            Ok(count) => {
+                removed = removed.saturating_add(1);
+                notes = notes.saturating_add(count);
+            }
+            Err(error) => {
+                failure = Some(format!("Could not remove tag: {error}"));
+                break;
+            }
         }
-        Err(error) => {
-            state.toast(
-                ToastKind::Error,
-                format!("Could not remove tag: {error}"),
-            );
-        }
+    }
+    state.confirmation = None;
+    state.reload_collection();
+    refresh(state);
+    match failure {
+        Some(message) => state.toast(ToastKind::Error, message),
+        None => state.toast(ToastKind::Success, removing(removed, notes)),
     }
 }
 
@@ -111,6 +176,14 @@ fn saved(kind: &DialogKind, notes: usize) -> String {
             format!("Tag renamed on {}", notes_count(notes))
         }
     }
+}
+
+/// What one removal says, whichever count of tags it took.
+fn removing(tags: usize, notes: usize) -> String {
+    if tags == 1 {
+        return removed(notes);
+    }
+    format!("{tags} tags removed")
 }
 
 fn removed(notes: usize) -> String {

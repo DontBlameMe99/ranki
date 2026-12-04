@@ -202,7 +202,7 @@ fn every_window_change_is_saved_once_and_restored() -> Result<(), String> {
         state.options.sync.auto = false;
         state.decks_ui.search = rune::TextEdit::new("deck needle");
         state.browse.search = rune::TextEdit::new("card needle");
-        state.browse.selected.select(deck);
+        state.browse.selection.select(deck);
         state.browse.expanded.insert("group".into());
         state.nav.set_expanded_width(Some(222.0));
         state.add.restore_draft(&ranki_model::AddCardUi {
@@ -264,7 +264,7 @@ fn every_window_change_is_saved_once_and_restored() -> Result<(), String> {
     assert!(!restored.options.sync.auto);
     assert_eq!(restored.decks_ui.search.text, "deck needle");
     assert_eq!(restored.browse.search.text, "card needle");
-    assert_eq!(restored.browse.selected.primary(), Some(deck));
+    assert_eq!(restored.browse.selection.primary().copied(), Some(deck));
     assert!(restored.browse.expanded.contains("group"));
     assert_eq!(restored.nav.expanded_width(), Some(222.0));
     assert_eq!(restored.add.draft().fields, ["front"]);

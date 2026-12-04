@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use ranki_model::TagUsage;
 use rune::TextEdit;
 
+use crate::selection::Selection;
 /// Whether the dialog adds a tag or renames one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DialogKind {
@@ -69,6 +70,9 @@ pub struct State {
     /// Why the collection could not be read, shown inside the screen.
     pub error: Option<String>,
     pub dialog: Option<Dialog>,
+    /// The tags a bulk action applies to. A plain click opens Browse instead,
+    /// so only a Ctrl or Shift click grows it.
+    pub selection: Selection<String>,
     /// A scratch editor the view's accessor returns when a stale frame still
     /// asks for one after the dialog closed.
     pub fallback: TextEdit,
@@ -99,6 +103,36 @@ impl State {
         self.filter_if_stale();
         let at = *self.filtered.borrow().indices.get(index)?;
         self.tags.get(at)
+    }
+
+    /// The selected tag names the search still shows, so the bulk bar and its
+    /// removal speak for the rows on screen rather than for a name typed away.
+    #[must_use]
+    pub fn visible_selection(&self) -> Vec<String> {
+        if self.selection.is_empty() {
+            return Vec::new();
+        }
+        let needle = self.search.text.trim().to_lowercase();
+        self.selection
+            .items()
+            .iter()
+            .filter(|name| matches(&needle, name))
+            .cloned()
+            .collect()
+    }
+
+    /// The visible tag names, in the order the list shows them, so a
+    /// Shift-click selects the range between two rows.
+    #[must_use]
+    pub fn visible_names(&self) -> Vec<String> {
+        self.filter_if_stale();
+        let filtered = self.filtered.borrow();
+        filtered
+            .indices
+            .iter()
+            .filter_map(|at| self.tags.get(*at))
+            .map(|tag| tag.name.clone())
+            .collect()
     }
 
     /// Marks the list as changed, so the next frame filters again and the

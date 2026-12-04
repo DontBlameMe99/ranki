@@ -10,6 +10,6 @@ mod state;
 mod view;
 
 pub use self::{
-    actions::{refresh, remove_tag},
+    actions::{refresh, remove_tags},
     state::State,
 };

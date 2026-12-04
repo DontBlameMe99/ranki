@@ -46,7 +46,9 @@ pub const SCENES: &[Scene] = &[
     ("exam-dialog-infeasible", scene_exam_dialog_infeasible),
     ("exam-consolidate", scene_exam_consolidate),
     ("note-types", scene_note_types),
+    ("note-types-selected", scene_note_types_selected),
     ("tags", scene_tags),
+    ("tags-selected", scene_tags_selected),
     ("tags-many", scene_tags_many),
     ("tags-confirm", scene_tags_confirm),
     ("toast", scene_toast),
@@ -409,6 +411,24 @@ fn scene_note_types(state: &mut State) {
     note_types::refresh(state);
 }
 
+/// The type list with two more types picked, so the bulk bar shows. The range
+/// grows from the type the editor already shows, as a Shift-click would.
+fn scene_note_types_selected(state: &mut State) {
+    scene_note_types(state);
+    let order = state
+        .models
+        .iter()
+        .map(|model| model.id)
+        .collect::<Vec<_>>();
+    if let Some(id) = order.get(2) {
+        let shift = rune::Mods {
+            shift: true,
+            ..rune::Mods::default()
+        };
+        state.note_types.selection.click(*id, &order, shift);
+    }
+}
+
 /// The tag list with real counts, including one name long enough to truncate
 /// inside its row on a phone.
 fn scene_tags(state: &mut State) {
@@ -429,6 +449,27 @@ fn scene_tags(state: &mut State) {
     state.tags.changed();
 }
 
+/// The tag list with two tags picked, so the bulk bar shows: a Ctrl-click
+/// starts the pick and a Shift-click takes the row beside it.
+fn scene_tags_selected(state: &mut State) {
+    scene_tags(state);
+    let order = state.tags.visible_names();
+    let ctrl = rune::Mods {
+        ctrl: true,
+        ..rune::Mods::default()
+    };
+    if let Some(name) = order.get(1) {
+        state.tags.selection.click(name.clone(), &order, ctrl);
+    }
+    let shift = rune::Mods {
+        shift: true,
+        ..rune::Mods::default()
+    };
+    if let Some(name) = order.get(2) {
+        state.tags.selection.click(name.clone(), &order, shift);
+    }
+}
+
 /// The tag list a collection of thousands fills: the screen draws the rows in
 /// its window and no more, so this renders and scrolls like the five-tag one.
 fn scene_tags_many(state: &mut State) {
@@ -446,9 +487,9 @@ fn scene_tags_many(state: &mut State) {
 fn scene_tags_confirm(state: &mut State) {
     scene_tags(state);
     state.confirmation = Some(Confirmation::RemoveTag {
-        name: String::from(
+        names: vec![String::from(
             "uni_ai_concept_01ed5a8e90387263752fb53fea6696af244295d8f6f7082a39616d4272cc05a8",
-        ),
+        )],
         notes: 0,
         children: 0,
     });

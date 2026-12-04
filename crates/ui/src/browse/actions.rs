@@ -83,7 +83,7 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
 /// Suspends or buries the selected cards, so the shortcut and the menu share
 /// one write.
 fn set_aside(state: &mut AppState, action: SetAside) {
-    let ids = state.browse.selected.ids().to_vec();
+    let ids = state.browse.selection.items().to_vec();
     if ids.is_empty() {
         return;
     }
@@ -101,7 +101,7 @@ fn move_selection(state: &mut AppState, step: isize, tx: &mut Tx) {
     }
     let selected = cards
         .iter()
-        .position(|id| Some(*id) == state.browse.selected.primary());
+        .position(|id| state.browse.selection.primary() == Some(id));
     let last = cards.len().saturating_sub(1);
     let next = match selected {
         Some(position) if step < 0 => {
@@ -115,10 +115,10 @@ fn move_selection(state: &mut AppState, step: isize, tx: &mut Tx) {
     };
     if let Some(id) = cards.get(next) {
         // The sound belonged to the preview the table leaves behind.
-        if state.browse.selected.primary() != Some(*id) {
+        if state.browse.selection.primary() != Some(id) {
             state.sound.stop();
         }
-        state.browse.selected.select(*id);
+        state.browse.selection.select(*id);
         let _ = ensure_card_loaded(state, *id);
         tx.scroll_into_view_in("browse-rows", format!("browse-row-{id}"));
     }
@@ -158,10 +158,10 @@ pub(super) fn select_card(state: &mut AppState, id: Id, tx: &Tx) {
     // The sound belonged to the preview that is being replaced.
     state.sound.stop();
     let order = visible_cards(state);
-    state.browse.selected.click(id, &order, tx.mods());
+    state.browse.selection.click(id, &order, tx.mods());
     let _ = ensure_card_loaded(state, id);
-    if let Some(anchor) = state.browse.selected.primary() {
-        let _ = ensure_card_loaded(state, anchor);
+    if let Some(anchor) = state.browse.selection.primary() {
+        let _ = ensure_card_loaded(state, *anchor);
     }
 }
 
@@ -196,15 +196,15 @@ pub(super) fn press_point(state: &AppState, tx: &Tx) -> PointerPress {
 }
 
 pub(super) fn open_card_menu(state: &mut AppState, id: Id, at: PointerPress) {
-    if !state.browse.selected.contains(id) {
-        state.browse.selected.select(id);
+    if !state.browse.selection.contains(&id) {
+        state.browse.selection.select(id);
     }
     open_selection_menu(state, at);
 }
 
 /// Opens the action menu for the current selection, anchored at `at`.
 pub(super) fn open_selection_menu(state: &mut AppState, at: PointerPress) {
-    let Some(id) = state.browse.selected.primary() else {
+    let Some(id) = state.browse.selection.primary().copied() else {
         return;
     };
     let Some(row) = state.browse.rows.get(&id) else {
@@ -219,7 +219,7 @@ pub(super) fn open_selection_menu(state: &mut AppState, at: PointerPress) {
         id,
         note_id: row.note.id,
         front,
-        ids: state.browse.selected.ids().to_vec(),
+        ids: state.browse.selection.items().to_vec(),
         at,
     });
 }
@@ -373,7 +373,7 @@ pub fn remove_cards(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     };
     let gone = removed.cards.iter().map(|card| card.id).collect::<Vec<_>>();
     let count = gone.len();
-    state.browse.selected.clear();
+    state.browse.selection.clear();
     state.browse.menu = None;
     let session = review::forget_cards(state, &gone);
     state.browse.undo = Some(UndoEntry::Removed { removed, session });

@@ -6,8 +6,8 @@ use ranki_model::{Id, NewNote, Note, NoteKind, StockModelKind};
 use rune::{Color, ElementInfo, Key, Mods};
 
 use super::{
-    EPS, Fixture, Rt, STEP, assert_near, by_key, click_key, create_collection,
-    no_save, press, runtime_at, seed, style, text, text_in,
+    EPS, Fixture, Rt, STEP, assert_near, by_key, click_key, click_key_with,
+    create_collection, no_save, press, runtime_at, seed, style, text, text_in,
 };
 use crate::{
     Options,
@@ -235,7 +235,7 @@ fn creating_a_note_type_through_the_dialog() -> Result<(), String> {
     assert_eq!(created.templates.len(), 1);
     assert_eq!(created.original_stock_kind, None);
     assert_eq!(
-        f.rt.state.note_types.selected,
+        f.rt.state.note_types.selection.primary().copied(),
         Some(created.id),
         "the new type is selected"
     );
@@ -470,7 +470,8 @@ fn deleting_a_note_type_through_the_confirmation() -> Result<(), String> {
     assert!(
         matches!(
             f.rt.state.confirmation,
-            Some(Confirmation::RemoveNoteType { id, .. }) if id == spare
+            Some(Confirmation::RemoveNoteType { ref ids, .. })
+                if ids.as_slice() == [spare]
         ),
         "{:?}",
         f.rt.state.confirmation
@@ -481,7 +482,7 @@ fn deleting_a_note_type_through_the_confirmation() -> Result<(), String> {
     let models = stored(&f);
     assert!(models.iter().all(|model| model.id != spare));
     assert_eq!(
-        f.rt.state.note_types.selected,
+        f.rt.state.note_types.selection.primary().copied(),
         models.first().map(|model| model.id),
         "another type is selected"
     );
@@ -713,7 +714,7 @@ fn a_required_field_cannot_be_removed() -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     rt.state.reload_collection();
     rt.update(|state, _| {
-        state.note_types.selected = Some(cloze.id);
+        state.note_types.selection.select(cloze.id);
         note_types_ui::refresh(state);
     });
     rt.frame(STEP);
@@ -846,5 +847,183 @@ fn a_long_type_list_builds_only_the_rows_it_shows() -> Result<(), String> {
         drawn < 80,
         "only the rows in the window draw: {drawn} of 206"
     );
+    Ok(())
+}
+
+#[test]
+fn ctrl_click_selects_note_types_and_one_delete_takes_them_all()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let spare = add_stored_type(&mut f, "Spare")?;
+    let other = add_stored_type(&mut f, "Other")?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    click_key(&mut f.rt, &format!("note-types-row-{spare}"))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("note-types-row-{other}"),
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    )?;
+    f.rt.frame(STEP);
+
+    assert_eq!(
+        f.rt.state.note_types.selection.items(),
+        [spare, other],
+        "both rows are selected"
+    );
+    by_key(&f.rt, "note-types-selection");
+    assert!(
+        element_with_text(&f.rt, "2 note types selected").is_some(),
+        "the bar counts the selection"
+    );
+
+    click_key(&mut f.rt, "note-types-selection-delete")?;
+    f.rt.frame(STEP);
+    assert!(
+        element_with_text(&f.rt, "Remove 2 note types?").is_some(),
+        "the dialog counts the types going"
+    );
+    assert!(
+        matches!(
+            f.rt.state.confirmation,
+            Some(Confirmation::RemoveNoteType { ref ids, .. })
+                if ids.as_slice() == [spare, other]
+        ),
+        "{:?}",
+        f.rt.state.confirmation
+    );
+    click_key(&mut f.rt, "confirm-primary")?;
+    f.rt.frame(STEP);
+
+    let names = stored_names(&f);
+    assert!(
+        names.iter().all(|name| name != "Spare" && name != "Other"),
+        "both types left the collection: {names:?}"
+    );
+    assert!(
+        f.rt.find(&format!("note-types-row-{spare}")).is_none(),
+        "the first row is gone"
+    );
+    assert!(
+        f.rt.find(&format!("note-types-row-{other}")).is_none(),
+        "the second row is gone"
+    );
+    assert!(f.rt.find("note-types-selection").is_none(), "the bar goes");
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.text == "2 note types removed")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_bulk_delete_keeps_the_last_note_type() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    let ids = stored(&f).iter().map(|model| model.id).collect::<Vec<_>>();
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    // The screen opens on the first type, so the rest are added to it.
+    for id in ids.iter().skip(1) {
+        click_key_with(&mut f.rt, &format!("note-types-row-{id}"), ctrl)?;
+    }
+    f.rt.frame(STEP);
+    assert_eq!(
+        f.rt.state.note_types.selection.len(),
+        ids.len(),
+        "every type is selected"
+    );
+
+    by_key(&f.rt, "note-types-selection");
+    assert!(
+        element_with_text(&f.rt, "A collection keeps at least one note type")
+            .is_some(),
+        "the bar says why nothing can go"
+    );
+    assert!(
+        f.rt.find("note-types-selection-delete").is_none(),
+        "every type selected leaves nothing to delete"
+    );
+    Ok(())
+}
+
+#[test]
+fn clearing_the_bar_keeps_the_editor_on_its_type() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let spare = add_stored_type(&mut f, "Spare")?;
+    let other = add_stored_type(&mut f, "Other")?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    click_key(&mut f.rt, &format!("note-types-row-{spare}"))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("note-types-row-{other}"),
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    )?;
+    f.rt.frame(STEP);
+    by_key(&f.rt, "note-types-selection");
+
+    click_key(&mut f.rt, "note-types-selection-clear")?;
+    f.rt.frame(STEP);
+
+    assert_eq!(
+        f.rt.state.note_types.selection.items(),
+        [other],
+        "clearing keeps the type the editor shows"
+    );
+    assert!(
+        f.rt.state.note_types.draft.is_some(),
+        "the editor keeps a draft"
+    );
+    by_key(&f.rt, "note-type-name");
+    assert!(f.rt.find("note-types-selection").is_none(), "the bar goes");
+    Ok(())
+}
+
+#[test]
+fn a_ctrl_click_on_the_only_pick_keeps_the_editor() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    let basic = stored(&f)
+        .iter()
+        .find(|model| model.name == "Basic")
+        .map(|model| model.id)
+        .ok_or("the seeded note type")?;
+    click_key_with(
+        &mut f.rt,
+        &format!("note-types-row-{basic}"),
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    )?;
+    f.rt.frame(STEP);
+
+    assert_eq!(
+        f.rt.state.note_types.selection.items(),
+        [basic],
+        "the screen keeps one type picked"
+    );
+    assert!(
+        f.rt.state.note_types.draft.is_some(),
+        "the editor keeps its draft"
+    );
+    by_key(&f.rt, "note-type-name");
     Ok(())
 }

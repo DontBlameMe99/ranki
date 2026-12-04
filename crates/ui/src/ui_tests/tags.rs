@@ -7,8 +7,9 @@ use ranki_model::{Id, Note, Store, TagUsage};
 use rune::{Color, ElementInfo, Key, Mods};
 
 use super::{
-    EPS, Fixture, Rt, STEP, assert_near, by_key, click_key, create_collection,
-    no_save, press, row_count, runtime_at, seed, style, text, text_in,
+    EPS, Fixture, Rt, STEP, assert_near, by_key, click_key, click_key_with,
+    create_collection, no_save, press, row_count, runtime_at, seed, style,
+    text, text_in,
 };
 use crate::{
     Options,
@@ -313,8 +314,10 @@ fn deleting_a_tag_asks_first_and_then_removes_it() -> Result<(), String> {
     assert!(
         matches!(
             f.rt.state.confirmation,
-            Some(Confirmation::RemoveTag { ref name, notes, children })
-                if name == "exam" && notes == 1 && children == 0
+            Some(Confirmation::RemoveTag { ref names, notes, children })
+                if names == &[String::from("exam")]
+                    && notes == 1
+                    && children == 0
         ),
         "{:?}",
         f.rt.state.confirmation
@@ -356,8 +359,8 @@ fn deleting_a_parent_tag_takes_the_tags_under_it() -> Result<(), String> {
     assert!(
         matches!(
             f.rt.state.confirmation,
-            Some(Confirmation::RemoveTag { ref name, children, .. })
-                if name == "language" && children == 2
+            Some(Confirmation::RemoveTag { ref names, children, .. })
+                if names == &[String::from("language")] && children == 2
         ),
         "{:?}",
         f.rt.state.confirmation
@@ -591,5 +594,205 @@ fn the_more_sheet_reaches_tags_on_a_phone() -> Result<(), String> {
         "More reads as the current destination"
     );
     by_key(&rt, "tags-scroll");
+    Ok(())
+}
+
+#[test]
+fn ctrl_click_selects_tags_and_one_removal_takes_them_all() -> Result<(), String>
+{
+    let mut f = seed(2, no_save())?;
+    tag_card(&mut f, 0, &["exam"])?;
+    tag_card(&mut f, 1, &["school"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    click_key_with(&mut f.rt, "tags-open-exam", ctrl)?;
+    click_key_with(&mut f.rt, "tags-open-school", ctrl)?;
+    f.rt.frame(STEP);
+
+    assert_eq!(
+        f.rt.state.tags.selection.items().to_vec(),
+        ["exam", "school"],
+        "both rows are selected"
+    );
+    by_key(&f.rt, "tags-selection");
+    assert!(
+        row_text(&f.rt, "tags-selection", "2 tags selected").is_some(),
+        "the bar counts the selection"
+    );
+
+    click_key(&mut f.rt, "tags-selection-delete")?;
+    f.rt.frame(STEP);
+    assert!(
+        element_with_text(&f.rt, "Remove 2 tags?").is_some(),
+        "the dialog counts the tags going"
+    );
+    assert!(
+        matches!(
+            f.rt.state.confirmation,
+            Some(Confirmation::RemoveTag { ref names, .. })
+                if names == &[String::from("exam"), String::from("school")]
+        ),
+        "{:?}",
+        f.rt.state.confirmation
+    );
+    click_key(&mut f.rt, "confirm-primary")?;
+    f.rt.frame(STEP);
+
+    assert!(stored_tags(&f).is_empty(), "{:?}", stored_tags(&f));
+    assert!(
+        f.rt.find("tags-row-exam").is_none(),
+        "the first row is gone"
+    );
+    assert!(
+        f.rt.find("tags-row-school").is_none(),
+        "the second row is gone"
+    );
+    assert!(
+        f.rt.find("tags-selection").is_none(),
+        "the bar goes with it"
+    );
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.text == "2 tags removed")
+    );
+    Ok(())
+}
+
+#[test]
+fn shift_click_selects_the_tags_between_two_rows() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    tag_card(&mut f, 0, &["alpha", "beta", "gamma"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    click_key_with(
+        &mut f.rt,
+        "tags-open-alpha",
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    )?;
+    click_key_with(
+        &mut f.rt,
+        "tags-open-gamma",
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    )?;
+    f.rt.frame(STEP);
+
+    assert_eq!(
+        f.rt.state.tags.selection.items().to_vec(),
+        ["alpha", "beta", "gamma"],
+        "the range spans the rows between the clicks"
+    );
+    assert_eq!(
+        f.rt.state.tags.selection.primary().map(String::as_str),
+        Some("alpha"),
+        "the range keeps the anchor"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_plain_click_still_opens_browse_on_the_tag() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    tag_card(&mut f, 0, &["exam"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    click_key(&mut f.rt, "tags-open-exam")?;
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.view, View::Browse);
+    assert!(
+        f.rt.state.tags.selection.items().is_empty(),
+        "a plain click does not select"
+    );
+    Ok(())
+}
+
+#[test]
+fn clearing_the_bar_drops_the_picked_tags() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    tag_card(&mut f, 0, &["exam"])?;
+    tag_card(&mut f, 1, &["school"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    click_key_with(&mut f.rt, "tags-open-exam", ctrl)?;
+    click_key_with(&mut f.rt, "tags-open-school", ctrl)?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "tags-selection-clear")?;
+    f.rt.frame(STEP);
+
+    assert!(
+        f.rt.state.tags.selection.items().is_empty(),
+        "nothing stays"
+    );
+    assert!(
+        f.rt.find("tags-selection").is_none(),
+        "the bar goes with the selection"
+    );
+    by_key(&f.rt, "tags-row-exam");
+    Ok(())
+}
+
+#[test]
+fn the_bar_counts_only_the_tags_the_search_shows() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    tag_card(&mut f, 0, &["exam"])?;
+    tag_card(&mut f, 1, &["school"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    click_key_with(&mut f.rt, "tags-open-exam", ctrl)?;
+    click_key_with(&mut f.rt, "tags-open-school", ctrl)?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "tags-search")?;
+    text(&mut f.rt, "school");
+    f.rt.frame(STEP);
+
+    assert!(
+        row_text(&f.rt, "tags-selection", "1 tag selected").is_some(),
+        "the bar counts the row the search leaves"
+    );
+    click_key(&mut f.rt, "tags-selection-delete")?;
+    f.rt.frame(STEP);
+    assert!(
+        matches!(
+            f.rt.state.confirmation,
+            Some(Confirmation::RemoveTag { ref names, .. })
+                if names == &[String::from("school")]
+        ),
+        "{:?}",
+        f.rt.state.confirmation
+    );
+    click_key(&mut f.rt, "confirm-primary")?;
+    f.rt.frame(STEP);
+
+    assert_eq!(
+        note_tags(&f, 0)?,
+        ["exam"],
+        "the tag the search hid stays on its note"
+    );
+    assert!(note_tags(&f, 1)?.is_empty(), "the shown tag is removed");
     Ok(())
 }
