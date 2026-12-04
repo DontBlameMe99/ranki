@@ -7,7 +7,7 @@ use crate::theme::Pad;
 use crate::theme::Space;
 use crate::{
     icons,
-    theme::{Bordered, Palette, Rounding},
+    theme::{self, Bordered, Palette, Rounding},
 };
 
 /// A chip's height, and the height of the entry field beside it.
@@ -77,6 +77,7 @@ fn chip<S: 'static>(
     colors: Palette,
     on_remove: impl Fn(&mut S) + Clone + 'static,
 ) -> El {
+    let hue = theme::tag_hue(tag, colors);
     row()
         .min_h(CHIP_H)
         .pad_l(CHIP_PAD_LEFT)
@@ -84,8 +85,12 @@ fn chip<S: 'static>(
         .gap_by(CHIP_GAP)
         .items_center()
         .rounded(Rounding::Chip)
-        .fill(colors.surface0)
-        .child(text(tag.to_owned()).font(chip_font()).color(colors.text))
+        .fill(theme::alpha(hue, 0.16))
+        .child(
+            text(tag.to_owned())
+                .font(chip_font())
+                .color(theme::tag_ink(hue, colors)),
+        )
         .child(
             row()
                 .size(28.0, 28.0)

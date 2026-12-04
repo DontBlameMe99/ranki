@@ -340,14 +340,15 @@ fn field_is_empty(value: &str) -> bool {
 }
 
 fn tag_chip(tag: &str, colors: theme::Palette) -> El {
+    let hue = theme::tag_hue(tag, colors);
     row()
         .pad_x(Space::GROUP)
         .pad_y(Space::INLINE)
         .rounded(theme::Rounding::Chip)
-        .fill(theme::alpha(colors.mauve, 0.16))
+        .fill(theme::alpha(hue, 0.16))
         .child(
             text(tag.to_owned())
                 .font(TextStyle::new(12.0, 500.0))
-                .color(colors.mauve),
+                .color(theme::tag_ink(hue, colors)),
         )
 }

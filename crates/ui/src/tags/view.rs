@@ -357,6 +357,7 @@ fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
 /// The tag's tile and its name over its note count, as one press target.
 fn open_cell(tag: &TagUsage, selected: bool, style: Style) -> El {
     let colors = style.colors;
+    let hue = theme::tag_hue(&tag.name, colors);
     let name = tag.name.clone();
     let open = name.clone();
     components::pressable(
@@ -378,19 +379,7 @@ fn open_cell(tag: &TagUsage, selected: bool, style: Style) -> El {
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                 click_tag(state, &open, tx);
             })
-            .child(
-                row()
-                    .size(TILE, TILE)
-                    .items_center()
-                    .justify_center()
-                    .rounded(Rounding::Control)
-                    .fill(theme::alpha(colors.mauve, 0.16))
-                    .child(components::icon(
-                        &icons::TAG_THIN,
-                        ACTION_GLYPH,
-                        colors.mauve,
-                    )),
-            )
+            .child(components::icon_tile(hue, &icons::TAG_THIN))
             .child(
                 col()
                     .grow(1.0)

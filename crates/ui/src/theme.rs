@@ -370,6 +370,26 @@ pub fn deck_hue(path: &str, colors: Palette) -> Color {
     }
 }
 
+/// The hue a tag carries on every screen. A tag takes the hue from its own
+/// name by the rule decks follow, so the tag list, the browser's tags, and the
+/// tag field all agree, and a reader can guess a tag's color from its name.
+#[must_use]
+pub fn tag_hue(name: &str, colors: Palette) -> Color {
+    deck_hue(name, colors)
+}
+
+/// Ink for a hue on its tinted tag chip. Mocha accents draw on the tint as
+/// they are. Every Latte accent falls short of 4.5:1 there, peach, green, and
+/// teal worst, so light themes pull the hue toward the body text.
+#[must_use]
+pub fn tag_ink(hue: Color, colors: Palette) -> Color {
+    if srgb_encode(colors.base.r) > 0.5 {
+        blend(hue, colors.text, 0.7)
+    } else {
+        hue
+    }
+}
+
 pub const FONT_FAMILY: &str = "Inter";
 pub const MONO_FAMILY: &str = "JetBrains Mono";
 
@@ -587,8 +607,8 @@ mod tests {
         contrast, control_border, deck_hue, h, interval_label, is_mobile_width,
         keycap_ink, latte, mocha, muted_ink, nav_width, nav_word_alpha,
         page_padding, page_width, palette, parse_hex_color, placeholder_color,
-        rating_fill, rating_label, resolve_theme, stage_width, text_style,
-        visible_nav_width,
+        rating_fill, rating_label, resolve_theme, stage_width, tag_hue,
+        tag_ink, text_style, visible_nav_width,
     };
     use crate::ThemeChoice;
 
@@ -613,6 +633,36 @@ mod tests {
         assert_eq!(resolve_theme(true, ThemeChoice::Light), Theme::Light);
         assert_eq!(resolve_theme(true, ThemeChoice::System), Theme::Dark);
         assert_eq!(resolve_theme(false, ThemeChoice::System), Theme::Light);
+    }
+
+    #[test]
+    fn a_tag_hue_follows_the_tag_name() {
+        let colors = mocha();
+        assert_eq!(tag_hue("Anatomy", colors), tag_hue("anatomy", colors));
+        assert_eq!(
+            tag_hue("language::verbs", colors),
+            tag_hue("verbs", colors)
+        );
+        assert_ne!(tag_hue("verbs", colors), tag_hue("exam", colors));
+        assert_eq!(tag_hue("", colors), colors.mauve);
+    }
+
+    #[test]
+    fn a_light_tag_chip_pulls_its_hue_toward_the_text() {
+        let colors = latte();
+        for role in [
+            colors.mauve,
+            colors.blue,
+            colors.teal,
+            colors.green,
+            colors.peach,
+            colors.red,
+        ] {
+            let chip = blend(colors.base, role, 0.16);
+            let ratio = contrast(tag_ink(role, colors), chip);
+            assert!(ratio >= 4.5, "a light chip reads {ratio:.2}:1");
+            assert_eq!(tag_ink(role, mocha()), role, "dark keeps the accent");
+        }
     }
 
     #[test]
