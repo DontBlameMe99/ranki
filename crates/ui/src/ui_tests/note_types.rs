@@ -178,8 +178,8 @@ fn a_long_note_type_name_truncates_inside_its_row() -> Result<(), String> {
     Ok(())
 }
 
-/// The line under a name counts what the type holds, not the collection's
-/// cards: a type with no cards still has its card template.
+/// The line under a name says card templates, not cards: the number counts
+/// the type's templates, which every type has even when it has no cards.
 #[test]
 fn a_row_counts_fields_and_card_templates() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
