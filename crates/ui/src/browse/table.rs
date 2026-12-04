@@ -477,40 +477,45 @@ pub(super) fn empty_state(
     style: Style,
     problem: Option<&str>,
 ) -> El {
-    let query = state.browse.search.text.trim();
-    let (title, detail) = problem.map_or_else(
-        || {
-            if query.is_empty() {
-                (
-                    "No cards yet",
-                    "Add a card to start browsing your collection",
-                )
-            } else {
-                ("No cards match", "Try a different search")
-            }
-        },
-        |message| ("Could not search", message),
-    );
+    // The panel describes the query behind the hits, so clearing a search
+    // keeps it until the unfiltered results land. A hit list whose query was
+    // dropped with the cache, or a field that still holds text, keeps it too.
+    let filtered = state
+        .browse
+        .query
+        .as_deref()
+        .is_some_and(|query| !query.trim().is_empty())
+        || !state.browse.search.text.trim().is_empty();
+    let (title, detail) = match problem {
+        Some(message) => ("Could not search", message),
+        None if filtered => ("No cards match", ""),
+        None => (
+            "No cards yet",
+            "Add a card to start browsing your collection",
+        ),
+    };
     let glyph = if problem.is_some() {
         &icons::INFO
     } else {
         &icons::CARD_BASIC
     };
-    let action = if query.is_empty() && problem.is_none() {
+    let clear_search = || {
+        components::button(style, Tone::Neutral, &icons::X, "Clear search")
+            .key("browse-empty-clear")
+            .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
+                dispatch(state, UiAction::ClearBrowseSearch, tx);
+            })
+    };
+    let action = if problem.is_some() {
+        (!state.browse.search.text.trim().is_empty()).then(clear_search)
+    } else if filtered {
+        Some(clear_search())
+    } else {
         Some(
             components::button(style, Tone::Primary, &icons::PLUS, "Add card")
                 .key("browse-empty-add")
                 .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
                     dispatch(state, UiAction::OpenAdd, tx);
-                }),
-        )
-    } else if query.is_empty() {
-        None
-    } else {
-        Some(
-            components::button(style, Tone::Neutral, &icons::X, "Clear search")
-                .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
-                    dispatch(state, UiAction::ClearBrowseSearch, tx);
                 }),
         )
     };
