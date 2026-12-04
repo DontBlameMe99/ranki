@@ -77,10 +77,16 @@ pub enum Confirmation {
         ids: Vec<Id>,
         names: Vec<String>,
     },
+    RemoveUnusedNoteTypes {
+        ids: Vec<Id>,
+    },
     RemoveTag {
         names: Vec<String>,
         notes: usize,
         children: usize,
+    },
+    RemoveUnusedTags {
+        tags: usize,
     },
     RemoveCards {
         ids: Vec<Id>,

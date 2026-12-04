@@ -209,3 +209,45 @@ fn editing_the_same_note_twice_counts_once() {
     let note = store.note(note_id).expect("note").expect("exists");
     assert_eq!(note.tags, ["extra", "spanish", "verbs"]);
 }
+
+#[test]
+fn removing_unused_tags_drops_only_the_names_no_note_carries() {
+    let (_dir, mut store) = fixture();
+    store.register_tag("travel").expect("register");
+
+    assert_eq!(
+        store.unused_tags().expect("unused"),
+        [String::from("travel")],
+        "the read names the tag the delete drops"
+    );
+
+    let removed = store.remove_unused_tags().expect("remove unused");
+
+    assert_eq!(removed, 1, "only travel carries no notes");
+    assert_eq!(
+        counts(&store),
+        [
+            (String::from("food"), 1),
+            (String::from("spanish"), 2),
+            (String::from("verbs"), 1),
+        ],
+        "the tags on notes stay"
+    );
+}
+
+#[test]
+fn a_parent_tag_stays_while_a_note_carries_a_tag_under_it() {
+    let (_dir, mut store) = fixture();
+    note_with(&mut store, "nested", &["a::b"]);
+    store.register_tag("a").expect("register");
+
+    let removed = store.remove_unused_tags().expect("remove unused");
+
+    assert_eq!(removed, 0, "the child keeps its parent");
+    assert!(
+        counts(&store)
+            .iter()
+            .any(|(name, notes)| name == "a" && *notes == 0),
+        "the parent stays with no notes of its own"
+    );
+}

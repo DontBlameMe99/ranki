@@ -92,6 +92,18 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
             format!("Remove {} note types", names.len()),
             Tone::Destructive,
         ),
+        Confirmation::RemoveUnusedNoteTypes { ids } if ids.len() == 1 => (
+            String::from("Delete unused note type?"),
+            String::from("No card uses it, so it is deleted."),
+            String::from("Delete note type"),
+            Tone::Destructive,
+        ),
+        Confirmation::RemoveUnusedNoteTypes { ids } => (
+            format!("Delete {} unused note types?", ids.len()),
+            String::from("No card uses them, so they are deleted."),
+            format!("Delete {} note types", ids.len()),
+            Tone::Destructive,
+        ),
         Confirmation::RemoveTag {
             names,
             notes,
@@ -112,6 +124,12 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
                 "They and the tags under them will be removed from your notes.",
             ),
             format!("Remove {} tags", names.len()),
+            Tone::Destructive,
+        ),
+        Confirmation::RemoveUnusedTags { tags } => (
+            String::from("Delete unused tags?"),
+            unused_tags_detail(*tags),
+            String::from("Delete unused tags"),
             Tone::Destructive,
         ),
         Confirmation::Reload => (
@@ -738,6 +756,14 @@ fn removed_detail(name: &str, notes: usize, children: usize) -> String {
     }
 }
 
+/// What a delete of unused tags does, spelled out for the confirmation.
+fn unused_tags_detail(tags: usize) -> String {
+    match tags {
+        1 => String::from("1 tag that no note uses will be deleted."),
+        tags => format!("{tags} tags that no note uses will be deleted."),
+    }
+}
+
 /// Runs the action a confirmation dialog accepted.
 pub fn confirm(state: &mut AppState, tx: &mut Tx) {
     let Some(confirmation) = state.confirmation.take() else {
@@ -753,9 +779,13 @@ pub fn confirm(state: &mut AppState, tx: &mut Tx) {
         Confirmation::RemoveNoteType { ids, .. } => {
             note_types::remove_note_types(state, &ids, tx);
         }
+        Confirmation::RemoveUnusedNoteTypes { ids } => {
+            note_types::remove_unused(state, &ids, tx);
+        }
         Confirmation::RemoveTag { names, .. } => {
             tags::remove_tags(state, &names, tx);
         }
+        Confirmation::RemoveUnusedTags { .. } => tags::remove_unused(state),
         Confirmation::Reload => state.reload_collection(),
         Confirmation::RestoreShortcuts => keymap::restore_defaults(state),
     }
