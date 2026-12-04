@@ -6,7 +6,7 @@ use super::{
 };
 use crate::app::{UiAction, View, dispatch};
 use crate::statistics::{Range, Slice, StateAnswers, Tally};
-use crate::theme::Space;
+use crate::theme::{self, Space};
 use rune::{Key, Mods};
 use std::collections::HashSet;
 
@@ -156,6 +156,13 @@ fn statistics_cards_match_the_spec_geometry_and_palette() -> Result<(), String>
         assert_fill(card.fill, "#1e1e2eff", key);
         assert_border(card.border_color, "#313244ff", key);
     }
+    let wide = statistics_fixture_at(1, (1920.0, 1080.0))?;
+    let card = stats_element(&wide.rt, "stats-card-activity");
+    assert_close(
+        card.rect[2],
+        theme::page_width(1920.0, theme::NAV_WIDTH),
+        "wide card width",
+    );
     Ok(())
 }
 

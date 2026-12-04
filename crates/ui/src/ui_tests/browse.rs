@@ -1717,6 +1717,33 @@ fn browse_header_stacks_and_table_fills_mobile_width() -> Result<(), String> {
 }
 
 #[test]
+fn browse_fills_a_wide_window() -> Result<(), String> {
+    let f = seed(2, no_save())?;
+    let mut rt = runtime_at(f.rt.state, (1920.0, 1080.0));
+    rt.update(|state, tx| state.goto(View::Browse, tx));
+    rt.frame(STEP);
+
+    let content_x = theme::NAV_WIDTH + theme::page_padding(false).0.px();
+    let content_right = content_x + theme::page_width(1920.0, theme::NAV_WIDTH);
+    let table = by_key(&rt, "browse-table");
+    let selected = rt
+        .state
+        .browse
+        .selection
+        .primary()
+        .copied()
+        .ok_or("no selected card")?;
+    let detail = by_key(&rt, &format!("browse-detail-{selected}"));
+    assert_near(table.rect[0], content_x, "wide table x");
+    assert_near(
+        detail.rect[0] + detail.rect[2],
+        content_right,
+        "wide preview right edge",
+    );
+    Ok(())
+}
+
+#[test]
 fn browse_small_window_keeps_the_table_scrollable() -> Result<(), String> {
     let f = seed(2, no_save())?;
     let mut rt = runtime_at(f.rt.state, (900.0, 500.0));
