@@ -4,6 +4,7 @@
 //! the same five, so the loudest action on a page is the one the page leads
 //! with, and a quiet action never borrows the accent.
 
+use ranki_motion::animations;
 use rune::{Color, El};
 
 use crate::pointer;
@@ -124,17 +125,19 @@ fn neutral(colors: Palette) -> Shades {
 /// pressed fill.
 #[must_use]
 pub fn interaction<S: 'static>(shades: Shades, element: El) -> El {
-    let painted = pointer::watch::<S>(element)
+    let styled = pointer::watch::<S>(element)
         .focus_ring(2.0, 2.0, shades.focus)
         .hover_fill(shades.hover)
         .press_fill(pointer::press_fill(shades.hover, shades.press));
     // A tone with no rim leaves the border off, so a control that draws one
     // is the control that has an edge.
-    if shades.border.a > 0.0 {
-        painted.rim(shades.border)
+    let sized = if shades.border.a > 0.0 {
+        styled.rim(shades.border)
     } else {
-        painted
-    }
+        styled
+    };
+    let motion = animations();
+    motion.press.press(motion.hover.hover(sized))
 }
 
 /// Applies one interaction and the pointer cursor used by pressable controls.

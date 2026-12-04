@@ -147,7 +147,6 @@ pub fn accent_ink(theme: Theme) -> Color {
     }
 }
 
-
 /// Mixes two roles in sRGB light, matching the original token arithmetic.
 #[must_use]
 pub fn blend(from: Color, to: Color, amount: f32) -> Color {

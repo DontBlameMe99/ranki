@@ -3749,6 +3749,7 @@ name = "ranki-components"
 version = "0.2.1"
 dependencies = [
  "ranki-model",
+ "ranki-motion",
  "rune",
  "rune-kit",
 ]
