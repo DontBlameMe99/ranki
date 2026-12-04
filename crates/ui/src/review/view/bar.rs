@@ -5,7 +5,7 @@ use ranki_motion::{animations, land};
 use rune::{Cursor, El, Tx, col, el, row, text};
 
 use crate::{
-    app::{State as AppState, UiAction, dispatch},
+    app::{Action, State as AppState, UiAction, dispatch, keymap},
     components, icons, pointer,
     theme::{self, Bordered, Edge, Rounding},
 };
@@ -156,9 +156,11 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
                 .font(theme::text_style(14.0, 600.0))
                 .color(colors.text)
         }))
-        .children(
-            (!topbar_compact).then(|| components::keycap(colors, false, "Esc")),
-        )
+        .children({
+            let hint = keymap::hint(state, Action::EndSession);
+            (!topbar_compact && !hint.is_empty())
+                .then(|| components::keycap(colors, false, hint))
+        })
         .on_press_tx(|app: &mut AppState, tx: &mut Tx| {
             dispatch(app, UiAction::EndSession, tx);
         });

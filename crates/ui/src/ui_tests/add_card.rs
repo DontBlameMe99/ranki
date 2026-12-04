@@ -80,6 +80,30 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
 }
 
 #[test]
+fn a_bare_save_note_binding_keeps_typing_in_the_field() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| {
+        state.options.shortcuts.insert("save_note", "q");
+        dispatch(state, UiAction::OpenAdd, tx);
+    });
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "q");
+    assert_eq!(
+        field_text(&f.rt, "Front").as_deref(),
+        Some("q"),
+        "the bare key still types in the field"
+    );
+    assert_eq!(f.rt.state.view, View::AddCard, "no note was saved");
+    assert_eq!(
+        f.rt.state.add.draft().fields.first().map(String::as_str),
+        Some("q"),
+        "a save would have cleared the draft"
+    );
+    Ok(())
+}
+
+#[test]
 fn opening_add_card_starts_one_session() -> Result<(), String> {
     let (mut f, _, sessions) = counting_seed(1)?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));

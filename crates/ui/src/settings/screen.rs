@@ -8,9 +8,7 @@ use crate::{app::State as AppState, components, sync, theme::page_padding};
 use super::State;
 use super::about::about_card;
 use super::backup::backup_card;
-use super::sections::{
-    answer_keys_card, appearance_card, easy_days_card, study_card,
-};
+use super::sections::{appearance_card, easy_days_card, study_card};
 use crate::theme::Pad;
 use crate::theme::Space;
 
@@ -28,7 +26,6 @@ impl State {
         let appearance = appearance_card(state, colors, compact);
 
         let study = study_card(state, colors, compact);
-        let answer_keys = answer_keys_card(state, colors, compact);
         let easy_days = easy_days_card(state, colors, compact);
         let backup = backup_card(state, colors, compact);
 
@@ -57,7 +54,6 @@ impl State {
                         )
                         .child(appearance)
                         .child(study)
-                        .child(answer_keys)
                         .child(easy_days)
                         .child(backup)
                         .child(sync::view(state, cx))
@@ -74,7 +70,7 @@ mod tests {
     use std::ops::RangeInclusive;
     use std::sync::{Arc, Mutex};
 
-    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+    use rune::{Env, Runtime};
 
     use crate::{
         Options,
@@ -85,111 +81,6 @@ mod tests {
         theme,
     };
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the test drives a full edit sequence through the runtime"
-    )]
-    #[test]
-    fn editing_an_answer_key_saves_it_immediately() -> Result<(), String> {
-        let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
-        let path = dir.path().join("collection.anki2");
-        let store = ranki_storage::Collection::create(&path)
-            .map_err(|error| error.to_string())?;
-        let saved: Arc<Mutex<Vec<Options>>> = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&saved);
-        let state = State::launch(Launch {
-            store: Box::new(store),
-            options: Options::default(),
-            save_settings: Arc::new(move |options| {
-                sink.lock()
-                    .map_err(|error| error.to_string())?
-                    .push(options.clone());
-                Ok(())
-            }),
-            sync_at_startup: false,
-            startup_sync_result: Arc::new(Mutex::new(None)),
-            shared_update: None,
-        });
-        let mut rt = Runtime::new(
-            state,
-            app::view,
-            (1280.0, 800.0),
-            Env::new(true, 1.0),
-        );
-        rt.poll = Some(app::poll);
-        rt.frame(0.0);
-        rt.update(|state, tx| state.goto(View::Settings, tx));
-        rt.frame(0.2);
-
-        let answer_rect = |rt: &Runtime<State>| {
-            rt.elements()
-                .into_iter()
-                .find(|element| element.label.as_deref() == Some("Again"))
-                .map(|element| element.rect)
-                .ok_or("no Again answer field")
-        };
-        let mut rect = answer_rect(&rt)?;
-        let mut steps: usize = 0;
-        while (rect[1] < 120.0 || rect[1] + rect[3] > 700.0) && steps < 20 {
-            rt.wheel(800.0, 400.0, -120.0);
-            rt.frame(0.05);
-            rect = answer_rect(&rt)?;
-            steps = steps.saturating_add(1);
-        }
-        let x = rect[0] + rect[2] * 0.5;
-        let y = rect[1] + rect[3] * 0.5;
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.05);
-        rt.key(KeyEvent {
-            key: Key::Backspace,
-            mods: Mods::default(),
-        });
-        rt.key(KeyEvent {
-            key: Key::Text("q".to_owned()),
-            mods: Mods::default(),
-        });
-        rt.frame(0.2);
-        let values = saved.lock().map_err(|error| error.to_string())?;
-        assert!(values.iter().any(|options| options.study.again == "q"));
-        drop(values);
-
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.key(KeyEvent {
-            key: Key::Text("z".to_owned()),
-            mods: Mods::default(),
-        });
-        rt.key(KeyEvent {
-            key: Key::Enter,
-            mods: Mods::default(),
-        });
-        rt.frame(0.2);
-        assert_eq!(rt.state.settings.key_fields[0].text, "q");
-        assert_eq!(rt.state.options.study.again, "q");
-
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.key(KeyEvent {
-            key: Key::Backspace,
-            mods: Mods::default(),
-        });
-        for ch in "ctrl+shift+a".chars() {
-            rt.key(KeyEvent {
-                key: Key::Text(ch.to_string()),
-                mods: Mods::default(),
-            });
-        }
-        rt.frame(0.2);
-        assert_eq!(rt.state.settings.key_fields[0].text, "ctrl+shift+a");
-        let values = saved.lock().map_err(|error| error.to_string())?;
-        assert!(
-            values
-                .iter()
-                .any(|options| options.study.again == "ctrl+shift+a")
-        );
-        Ok(())
-    }
     fn settings_runtime(
         size: (f32, f32),
         dark: bool,
@@ -257,11 +148,10 @@ mod tests {
         let cards = [
             ("settings-appearance", 102.0, 331.0),
             ("settings-study", 457.0, 495.0),
-            ("settings-answer-keys", 976.0, 302.0),
-            ("settings-easy-days", 1302.0, 359.0),
-            ("settings-backup", 1685.0, 389.0),
-            ("settings-sync", 2098.0, 235.0),
-            ("settings-about", 2357.0, 311.0),
+            ("settings-easy-days", 976.0, 359.0),
+            ("settings-backup", 1359.0, 389.0),
+            ("settings-sync", 1772.0, 235.0),
+            ("settings-about", 2031.0, 311.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
@@ -367,14 +257,6 @@ mod tests {
             );
         }
 
-        for slot in 0..4 {
-            let key = format!("study-answer-{slot}");
-            let input = by_key(&rt, &key);
-            near(input.rect[3], 56.0, &key);
-            near(input.radius, 12.0, &key);
-            assert_eq!(input.fill.hex(), "#181825ff", "{key} fill");
-        }
-
         let sign_out = by_key(&rt, "sync-sign-out");
         assert_eq!(sign_out.fill.hex(), "#00000000");
         assert_eq!(sign_out.border_color.unwrap().hex(), "#6c7086ff");
@@ -384,13 +266,6 @@ mod tests {
         near(appearance.rect[0], 16.0, "phone card x");
         near(appearance.rect[2], 358.0, "phone card width");
         near(appearance.rect[3], 500.0, "phone appearance height");
-
-        let first = by_key(&rt, "study-answer-0");
-        let second = by_key(&rt, "study-answer-1");
-        near(first.rect[0], 45.0, "phone answer column 1");
-        near(second.rect[0], 201.0, "phone answer column 2");
-        near(first.rect[2], 144.0, "phone answer width");
-        near(first.rect[3], 56.0, "phone answer height");
 
         let theme = by_key(&rt, "appearance-theme");
         near(theme.rect[0], 45.0, "phone theme x");
@@ -490,10 +365,9 @@ mod tests {
     }
 
     fn assert_cards(rt: &Runtime<State>, context: (bool, (f32, f32))) {
-        const CARDS: [&str; 7] = [
+        const CARDS: [&str; 6] = [
             "settings-appearance",
             "settings-study",
-            "settings-answer-keys",
             "settings-easy-days",
             "settings-backup",
             "settings-sync",
@@ -517,9 +391,6 @@ mod tests {
         }) {
             cards.assert_text(element);
             cards.assert_edge(element);
-        }
-        for key in ["study-answer-0", "study-answer-1", "study-answer-2"] {
-            cards.assert_rim_at(key, "field");
         }
         for key in ["study-threshold", "study-rollover", "backup-keep"] {
             cards.assert_ring(key);

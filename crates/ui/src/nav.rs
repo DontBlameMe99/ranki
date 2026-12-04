@@ -5,6 +5,6 @@ mod rail;
 mod tabs;
 mod toasts;
 
-pub use overlays::{confirm, overlays};
+pub use overlays::{close_help, confirm, overlays};
 pub use rail::State;
 pub use toasts::toasts;

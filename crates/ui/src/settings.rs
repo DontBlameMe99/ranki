@@ -1,4 +1,4 @@
-//! Settings screen: appearance, study options, answer keys, easy days, export
+//! Settings screen: appearance, study options, easy days, backup, export
 //! data, sync, and the About card.
 
 mod about;

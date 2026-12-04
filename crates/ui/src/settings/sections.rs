@@ -1,10 +1,9 @@
-//! Settings cards: appearance, study, answer keys, and easy days.
+//! Settings cards: appearance, study, easy days, backup, and sync.
 
 use crate::theme::Pad;
 use crate::theme::Space;
 use ranki_model::LeechAction;
-use rune::tok::TextStyle;
-use rune::{Align, Color, Cursor, El, Tx, col, edit_access, el, row, text};
+use rune::{Color, Cursor, El, Tx, col, el, row, text};
 use rune_kit as kit;
 
 use crate::{
@@ -18,9 +17,8 @@ use crate::{
 };
 
 use super::study::{
-    self, DAYS, MAX_LEECH_THRESHOLD, SHORTCUTS, Shortcut, easy_day_choice,
-    set_leech_action, set_leech_enabled, set_leech_threshold, set_rollover,
-    set_shortcut,
+    self, DAYS, MAX_LEECH_THRESHOLD, easy_day_choice, set_leech_action,
+    set_leech_enabled, set_leech_threshold, set_rollover,
 };
 use super::widgets::{
     STEPPER_WIDTH, card, card_kit, note, setting_row, subsection,
@@ -258,139 +256,6 @@ pub(super) fn study_card(
             )),
         ],
     )
-}
-
-pub(super) fn answer_keys_card(
-    state: &AppState,
-    colors: Palette,
-    compact: bool,
-) -> El {
-    let mut keys = if compact {
-        col().w_full().equal_columns(2)
-    } else {
-        col().w_full().equal_columns(4)
-    };
-    keys = keys
-        .gap_by(Space::RELATED)
-        .pad_t(Space::GROUP)
-        .pad_b(Space::INLINE);
-
-    let dots = [
-        colors.red,
-        colors.peach,
-        colors.green,
-        colors.blue,
-        colors.teal,
-        colors.overlay,
-    ];
-    for (shortcut, dot_color) in SHORTCUTS.into_iter().zip(dots) {
-        keys = keys.child(key_field(state, colors, shortcut, dot_color));
-    }
-
-    card(
-        colors,
-        "settings-answer-keys",
-        "Answer keys",
-        vec![
-            components::card_header(
-                colors,
-                &icons::KEYBOARD,
-                "Answer keys",
-                None,
-            ),
-            keys,
-            note(
-                "Uses Anki’s QKeySequence format. Leave a field empty to disable that key.",
-                colors,
-                8.0,
-            ),
-        ],
-    )
-}
-
-/// One shortcut's label, key capture field, and focus shell.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a field needs the state, its palette, its shortcut and its dot"
-)]
-fn key_field(
-    state: &AppState,
-    colors: Palette,
-    shortcut: Shortcut,
-    dot_color: Color,
-) -> El {
-    let kit = card_kit(state);
-    let slot = shortcut.slot();
-    let label = shortcut.label();
-    let input_key = format!("study-answer-{slot}-input");
-    let focus_key = input_key.clone();
-    let editor = rune::text_input(
-        study::key_field(state, slot),
-        TextStyle::new(22.0, 500.0).mono().lh(28.0),
-    )
-    .single_line()
-    .focusable(true)
-    .key(input_key)
-    .on_press_tx(move |_: &mut AppState, tx: &mut Tx| {
-        tx.focus(focus_key.clone(), true);
-    })
-    .label(label)
-    .align(Align::Center)
-    .color(colors.text)
-    .placeholder("", colors.overlay)
-    .caret(colors.mauve, kit.selection())
-    .on_edit(edit_access(move |s: &mut AppState| {
-        study::key_field_mut(s, slot)
-    }))
-    .on_input_change(move |s: &mut AppState, _tx| {
-        let key = study::key_field(s, slot).text.clone();
-        set_shortcut(s, shortcut, &key);
-    })
-    .on_submit(move |s: &mut AppState, _tx| {
-        let key = study::key_field(s, slot).text.clone();
-        study::commit_shortcut(s, shortcut, &key);
-    })
-    .on_focus_change(move |s: &mut AppState, focused, _tx| {
-        if focused {
-            return;
-        }
-        let key = study::key_field(s, slot).text.clone();
-        study::commit_shortcut(s, shortcut, &key);
-    })
-    .grow(1.0)
-    .h(56.0)
-    .center_y()
-    .align_y(Align::Center)
-    .margin_t(Space::INLINE)
-    .shrink()
-    .min_w(0.0);
-    let input = el()
-        .key(format!("study-answer-{slot}"))
-        .w_full()
-        .h(56.0)
-        .fill(colors.mantle)
-        .rounded(Rounding::Control)
-        .rim(control_border(colors))
-        .border_layout()
-        .focus_within_ring(2.0, 2.0, colors.mauve)
-        .center_y()
-        .child(editor);
-
-    col()
-        .gap_by(Space::GROUP)
-        .help(shortcut.help())
-        .child(
-            row()
-                .items_center()
-                .gap_by(Space::GROUP)
-                .child(components::status_dot(dot_color, 0.0))
-                .child(
-                    text(label)
-                        .font(text_style(13.0, 500.0))
-                        .color(muted_ink(colors)),
-                ),
-        )
-        .child(input)
 }
 
 #[expect(

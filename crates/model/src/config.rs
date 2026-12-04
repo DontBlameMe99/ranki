@@ -7,10 +7,10 @@ mod backup;
 mod defaults;
 mod scheduler;
 mod settings;
+mod shortcuts;
 mod study;
 mod sync;
 mod ui;
-
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -23,7 +23,10 @@ pub use defaults::MAX_LIMIT;
 pub use scheduler::SchedulerConfig;
 pub use settings::DataPaths;
 pub use settings::Settings;
+pub use settings::apply_shortcuts_settings;
 pub use settings::apply_ui_settings;
+pub use shortcuts::MAX_KEY_CHARS;
+pub use shortcuts::Shortcuts;
 pub use study::StudyConfig;
 pub use sync::SyncConfig;
 pub use sync::SyncSettings;
@@ -45,6 +48,7 @@ pub struct Config {
     pub scheduler: SchedulerConfig,
     pub sync: SyncConfig,
     pub study: StudyConfig,
+    pub shortcuts: Shortcuts,
     pub backup: BackupConfig,
     pub defaults: DefaultsConfig,
 }
@@ -66,15 +70,12 @@ const SCHEDULER_KEYS: &[&str] = &[
     "reviews_since",
 ];
 
-const STUDY_KEYS: &[&str] = &[
-    "leech_enabled",
-    "again",
-    "hard",
-    "good",
-    "easy",
-    "suspend",
-    "bury",
-];
+const STUDY_KEYS: &[&str] = &["leech_enabled"];
+
+/// Answer keys lived in `[study]` before `[shortcuts]`. They move once, and a
+/// config that still carries them is not warned about.
+const MOVED_STUDY_KEYS: &[&str] =
+    &["again", "hard", "good", "easy", "suspend", "bury"];
 
 const BACKUP_KEYS: &[&str] = &["enabled", "keep"];
 
@@ -94,13 +95,76 @@ pub fn parse(input: &str) -> Config {
     if root.contains_key("general") {
         warn("general is ignored; Ranki manages its own data directory");
     }
+    let mut shortcuts = saved_shortcuts(root);
+    migrate_moved_answer_keys(root, &mut shortcuts);
     Config {
         ui: section(root, "ui", UI_KEYS),
         scheduler: section(root, "scheduler", SCHEDULER_KEYS),
         sync: sync::section(root),
-        study: section(root, "study", STUDY_KEYS),
+        study: section_with(root, "study", STUDY_KEYS, MOVED_STUDY_KEYS),
+        shortcuts,
         backup: section(root, "backup", BACKUP_KEYS),
         defaults: section(root, "defaults", DEFAULTS_KEYS),
+    }
+}
+
+/// Reads `[shortcuts]`, warning about an entry it cannot use.
+fn saved_shortcuts(root: &toml::Table) -> Shortcuts {
+    let Some(value) = root.get("shortcuts") else {
+        return Shortcuts::default();
+    };
+    let Some(table) = value.as_table() else {
+        warn("[shortcuts] must be a table; using defaults");
+        return Shortcuts::default();
+    };
+    let mut shortcuts = Shortcuts::default();
+    for (id, value) in table {
+        let Some(key) = value.as_str() else {
+            warn(&format!("shortcuts.{id} must be a string; ignoring"));
+            continue;
+        };
+        if !shortcuts.insert(id, key) {
+            warn(&format!(
+                "shortcuts.{id} is over {MAX_KEY_CHARS} characters; ignoring"
+            ));
+        }
+    }
+    shortcuts
+}
+
+/// Moves the answer keys an older config kept in `[study]` into `[shortcuts]`.
+fn migrate_moved_answer_keys(root: &toml::Table, shortcuts: &mut Shortcuts) {
+    let Some(study) = root.get("study").and_then(toml::Value::as_table) else {
+        return;
+    };
+    for id in MOVED_STUDY_KEYS {
+        if shortcuts.get(id).is_some() {
+            continue;
+        }
+        let Some(key) = study.get(*id).and_then(toml::Value::as_str) else {
+            continue;
+        };
+        // A default never moved in practice, so storing it would mark the row
+        // as changed and offer a reset for nothing.
+        if key.trim() == moved_answer_default(id) {
+            continue;
+        }
+        if shortcuts.insert(*id, key) {
+            warn(&format!("study.{id} moved to [shortcuts] {id}; using it"));
+        }
+    }
+}
+
+/// The default an answer key had while it lived in `[study]`. The window owns
+/// the action table, so the six that moved keep their defaults here.
+fn moved_answer_default(id: &str) -> &'static str {
+    match id {
+        "again" => "1",
+        "hard" => "2",
+        "good" => "3",
+        "easy" => "4",
+        "suspend" => "@",
+        _ => "-",
     }
 }
 
@@ -109,16 +173,34 @@ fn section<T: DeserializeOwned + Default>(
     name: &str,
     allowed: &[&str],
 ) -> T {
+    section_with(root, name, allowed, &[])
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a section reads its name, allowed keys, and the keys it moved out"
+)]
+fn section_with<T: DeserializeOwned + Default>(
+    root: &toml::Table,
+    name: &str,
+    allowed: &[&str],
+    moved: &[&str],
+) -> T {
     let Some(value) = root.get(name) else {
         return T::default();
     };
-    section_value(value, name, allowed)
+    section_value(value, name, allowed, moved)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a section value reads its name, allowed keys, and the keys it moved out"
+)]
 fn section_value<T: DeserializeOwned + Default>(
     value: &toml::Value,
     name: &str,
     allowed: &[&str],
+    moved: &[&str],
 ) -> T {
     let Some(table) = value.as_table() else {
         warn(&format!("[{name}] must be a table; using defaults"));
@@ -128,6 +210,8 @@ fn section_value<T: DeserializeOwned + Default>(
     cleaned.retain(|key, _| {
         if allowed.contains(&key) {
             true
+        } else if moved.contains(&key) {
+            false
         } else {
             warn(&format!("{name}.{key} is unknown; ignoring"));
             false
@@ -192,5 +276,32 @@ mod tests {
     #[test]
     fn malformed_toml_uses_defaults() {
         assert_eq!(parse("[general\ncollection = "), Config::default());
+    }
+    #[test]
+    fn the_shortcuts_table_keeps_valid_keys() {
+        let too_long = "a".repeat(25);
+        let config =
+            parse(&format!("[shortcuts]\nagain = 'q'\nbury = '{too_long}'"));
+        assert_eq!(config.shortcuts.get("again"), Some("q"));
+        assert_eq!(config.shortcuts.get("bury"), None);
+    }
+
+    #[test]
+    fn old_answer_keys_move_into_shortcuts() {
+        let config = parse("[study]\nagain = 'q'\nleech_enabled = false");
+        assert_eq!(config.shortcuts.get("again"), Some("q"));
+        assert!(!config.study.leech_enabled);
+    }
+
+    #[test]
+    fn a_default_old_answer_key_is_not_stored_again() {
+        let config = parse("[study]\nagain = '1'\nbury = '-'");
+        assert!(config.shortcuts.is_empty());
+    }
+
+    #[test]
+    fn a_saved_shortcut_wins_over_an_old_answer_key() {
+        let config = parse("[study]\nagain = 'q'\n[shortcuts]\nagain = 'w'");
+        assert_eq!(config.shortcuts.get("again"), Some("w"));
     }
 }

@@ -1,9 +1,9 @@
 //! Root state, screen routing, keyboard handling, and the app shell.
 
 mod action;
-mod answer_keys;
 mod collection;
 mod dispatch;
+pub mod keymap;
 mod keys;
 mod poll;
 mod press;
@@ -15,9 +15,9 @@ mod state;
 mod toast;
 
 pub use action::{Confirmation, SetAside, UiAction};
-pub use answer_keys::{display_answer_key, is_single_key};
 pub use collection::{note_collection_change, request_reload};
 pub use dispatch::dispatch;
+pub use keymap::{Action, display as display_key};
 pub use keys::{on_key, set_aside_for_key};
 pub use poll::poll;
 pub use press::{RowHit, on_row};
