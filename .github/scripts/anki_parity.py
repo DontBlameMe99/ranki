@@ -23,6 +23,7 @@ import sys
 import tempfile
 import urllib.parse
 import urllib.request
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1142,6 +1143,106 @@ def set_load_balancer(collection, enabled):
         connection.close()
 
 
+def unique_note_type_names(path):
+    """Give duplicate note type names in a package copy a name of their own.
+
+    A package can carry two note types under one name. Anki walks them in hash
+    order and suffixes the ones it renames, so the same package imports as
+    `Basic+` on one run and `Basic_` on the next. Ranki has one answer, so the
+    copy both sides read is renamed before either of them imports it.
+
+    A member that is not plain SQLite, like a compressed `collection.anki21b`
+    package, is left alone, so duplicates inside one keep Anki's coin flip.
+    """
+    package = Path(path)
+    with zipfile.ZipFile(package) as archive:
+        members = archive.infolist()
+        renamed = {}
+        for item in members:
+            if not Path(item.filename).name.startswith("collection."):
+                continue
+            updated = unique_note_type_names_in(archive.read(item))
+            if updated is not None:
+                renamed[item.filename] = updated
+        if not renamed:
+            return
+        staging = package.with_name(package.name + ".staging")
+        try:
+            with zipfile.ZipFile(staging, "w") as output:
+                for item in members:
+                    if item.filename in renamed:
+                        output.writestr(item, renamed[item.filename])
+                        continue
+                    with archive.open(item) as source, output.open(item, "w") as target:
+                        shutil.copyfileobj(source, target)
+            staging.replace(package)
+        finally:
+            staging.unlink(missing_ok=True)
+
+
+def unique_note_type_names_in(data):
+    """Returns collection bytes with duplicate names suffixed, or None."""
+    if not data.startswith(b"SQLite format 3"):
+        return None
+    with tempfile.TemporaryDirectory(prefix="anki-parity-notes-") as root:
+        path = Path(root) / "collection.anki2"
+        path.write_bytes(data)
+        connection = sqlite3.connect(path)
+        connection.create_collation("unicase", unicase)
+        connection.row_factory = sqlite3.Row
+        try:
+            if "notetypes" in table_names(connection):
+                rows = [(int(row["id"]), ptext(row["name"])) for row in
+                        connection.execute("SELECT id, name FROM notetypes "
+                                           "ORDER BY id")]
+                models = None
+            else:
+                row = connection.execute(
+                    "SELECT models FROM col WHERE id=1").fetchone()
+                models = json_blob(row["models"]) if row else {}
+                rows = [(int(key), ptext(models[key].get("name")))
+                        for key in sorted(models, key=int)
+                        if isinstance(models[key], dict)]
+            renamed = duplicate_names(rows)
+            if not renamed:
+                return None
+            if models is not None:
+                for note_type_id, name in renamed:
+                    models[str(note_type_id)]["name"] = name
+                connection.execute("UPDATE col SET models = ?1 WHERE id = 1",
+                                   (json.dumps(models),))
+            else:
+                connection.executemany(
+                    "UPDATE notetypes SET name = ?2 WHERE id = ?1",
+                    renamed)
+            connection.commit()
+        finally:
+            connection.close()
+        return path.read_bytes()
+
+
+def duplicate_names(rows):
+    """Returns the new names for the rows whose name is taken already.
+
+    A suffixed name must not land on any other row's name either, including a
+    row further down the list, so every original name counts as taken.
+    """
+    taken = {name.casefold() for _, name in rows}
+    kept = set()
+    renamed = []
+    for note_type_id, name in rows:
+        candidate = name.strip() or "Note type"
+        if candidate.casefold() in kept:
+            unique = f"{candidate} {note_type_id}"
+            while unique.casefold() in taken:
+                unique = f"{unique}+"
+            taken.add(unique.casefold())
+            renamed.append((note_type_id, unique))
+        else:
+            kept.add(candidate.casefold())
+    return renamed
+
+
 def import_pair(work, fixture, helper, python, base_env, plan):
     anki_collection = work / "anki" / "collection.anki2"
     anki_collection.parent.mkdir(parents=True, exist_ok=True)
@@ -1330,6 +1431,11 @@ def filtered_scenario(plan, helper, python, anki_collection, ranki_bin,
     checkpoint("filtered empty")
     rebuild("Parity filtered")
     checkpoint("filtered rebuild")
+    # A filtered deck only draws cards that are not in another one, and Anki
+    # refuses the build when the search matches nothing. Hand the cards back
+    # first, so a small deck still fills the preview deck.
+    empty("Parity filtered")
+    checkpoint("filtered handed back")
     create(filtered_spec("Parity preview",
                          [{"search": "", "limit": 10, "order": "added"}],
                          reschedule=False))
@@ -1344,6 +1450,7 @@ def run_stage(plan, stage, deck, ranki_bin, work, base_env):
     fixture_source = Path(deck["path"])
     fixture = work / "fixture.apkg"
     shutil.copyfile(fixture_source, fixture)
+    unique_note_type_names(fixture)
     helper = work / "anki_helper.py"
     helper.write_text(ANKI_HELPER, encoding="utf-8")
     python = anki_python()
