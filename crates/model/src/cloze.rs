@@ -185,11 +185,9 @@ fn closing_braces(bytes: &[u8], position: usize) -> Option<usize> {
     reason = "delimiter scanning is clearer in one pass"
 )]
 fn mathjax_end(bytes: &[u8], index: usize) -> Option<usize> {
-    for (opener, closer) in [
-        (&b"\\["[..], &b"\\]"[..]),
-        (&b"\\("[..], &b"\\)"[..]),
-        (&b"$$"[..], &b"$$"[..]),
-    ] {
+    for (opener, closer) in
+        [(&b"\\["[..], &b"\\]"[..]), (&b"\\("[..], &b"\\)"[..])]
+    {
         if bytes.get(index..index.saturating_add(opener.len())) == Some(opener)
         {
             let mut cursor = index.saturating_add(opener.len());

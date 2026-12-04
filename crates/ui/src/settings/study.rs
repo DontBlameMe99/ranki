@@ -1,80 +1,13 @@
-//! Study settings: global study values, rollover, and review shortcuts.
+//! Study settings: global study values, rollover, and easy days.
 
-use std::array;
-
-use ranki_model::{DeckPreset, LeechAction, Rating, StudyConfig};
-use rune::TextEdit;
+use ranki_model::{DeckPreset, LeechAction};
 use rune_kit::NumberFieldState;
 
-use crate::app::{
-    self, EXTERNAL_CHANGE_MESSAGE, State as AppState, ToastKind, is_single_key,
-};
-
-/// One editable shortcut on the answer keys card.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shortcut {
-    Rating(Rating),
-    Suspend,
-    Bury,
-}
-
-impl Shortcut {
-    /// Its slot in the key fields, in display order.
-    #[must_use]
-    pub const fn slot(self) -> usize {
-        match self {
-            Self::Rating(Rating::Again) => 0,
-            Self::Rating(Rating::Hard) => 1,
-            Self::Rating(Rating::Good) => 2,
-            Self::Rating(Rating::Easy) => 3,
-            Self::Suspend => 4,
-            Self::Bury => 5,
-        }
-    }
-
-    /// The row label above its field.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Rating(Rating::Again) => "Again",
-            Self::Rating(Rating::Hard) => "Hard",
-            Self::Rating(Rating::Good) => "Good",
-            Self::Rating(Rating::Easy) => "Easy",
-            Self::Suspend => "Suspend",
-            Self::Bury => "Bury",
-        }
-    }
-
-    /// What the shortcut's tooltip says it does.
-    #[must_use]
-    pub const fn help(self) -> &'static str {
-        match self {
-            Self::Rating(Rating::Again) => "The key that answers Again.",
-            Self::Rating(Rating::Hard) => "The key that answers Hard.",
-            Self::Rating(Rating::Good) => "The key that answers Good.",
-            Self::Rating(Rating::Easy) => "The key that answers Easy.",
-            Self::Suspend => {
-                "The key that suspends the card: it stays out of reviews until you unsuspend it."
-            }
-            Self::Bury => "The key that buries the card until tomorrow.",
-        }
-    }
-}
-
-/// Every shortcut the answer keys card edits, in display order.
-pub const SHORTCUTS: [Shortcut; 6] = [
-    Shortcut::Rating(Rating::Again),
-    Shortcut::Rating(Rating::Hard),
-    Shortcut::Rating(Rating::Good),
-    Shortcut::Rating(Rating::Easy),
-    Shortcut::Suspend,
-    Shortcut::Bury,
-];
+use crate::app::{self, EXTERNAL_CHANGE_MESSAGE, State as AppState, ToastKind};
 
 pub const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub const EASY_AMOUNTS: [f32; 3] = [0.0, 0.5, 1.0];
 
-const MAX_KEY_CHARS: usize = 24;
 pub(super) const MAX_LEECH_THRESHOLD: u32 = 9999;
 
 /// Cached values for the study panel. Refreshed when the screen opens.
@@ -89,7 +22,6 @@ pub struct State {
     pub easy_days_percentages: Vec<f32>,
     pub load_balancer_enabled: bool,
     pub rollover: u8,
-    pub key_fields: [TextEdit; 6],
     pub export: super::export::Job,
     /// The leech threshold field, mirroring `leech_threshold`.
     pub threshold: NumberFieldState,
@@ -109,7 +41,6 @@ impl Default for State {
             easy_days_percentages: preset.easy_days_percentages,
             load_balancer_enabled: preset.load_balancer_enabled,
             rollover: 0,
-            key_fields: array::from_fn(|_| TextEdit::new(String::new())),
             export: super::export::Job::default(),
             threshold: NumberFieldState::new(Some(f64::from(
                 preset.leech_threshold,
@@ -123,43 +54,6 @@ impl Default for State {
 }
 
 /// The key saved for one shortcut.
-#[must_use]
-fn saved_key(study: &StudyConfig, shortcut: Shortcut) -> String {
-    match shortcut {
-        Shortcut::Rating(rating) => study.answer_key(rating),
-        Shortcut::Suspend => &study.suspend,
-        Shortcut::Bury => &study.bury,
-    }
-    .to_owned()
-}
-
-fn save_key(study: &mut StudyConfig, shortcut: Shortcut, key: String) {
-    match shortcut {
-        Shortcut::Rating(rating) => study.set_answer_key(rating, key),
-        Shortcut::Suspend => study.suspend = key,
-        Shortcut::Bury => study.bury = key,
-    }
-}
-
-/// The key field for one shortcut.
-#[must_use]
-#[expect(
-    clippy::indexing_slicing,
-    reason = "shortcut slots are the six fixed key fields"
-)]
-pub const fn key_field(state: &AppState, slot: usize) -> &TextEdit {
-    &state.settings.key_fields[slot]
-}
-
-/// Mutable key field for one shortcut.
-#[expect(
-    clippy::indexing_slicing,
-    reason = "shortcut slots are the six fixed key fields"
-)]
-pub const fn key_field_mut(state: &mut AppState, slot: usize) -> &mut TextEdit {
-    &mut state.settings.key_fields[slot]
-}
-
 fn easy_days(preset: &DeckPreset) -> Vec<f32> {
     if preset.easy_days_percentages.is_empty() {
         vec![1.0; DAYS.len()]
@@ -167,8 +61,7 @@ fn easy_days(preset: &DeckPreset) -> Vec<f32> {
         preset.easy_days_percentages.clone()
     }
 }
-/// Reads global study values, rollover hour, and answer keys when the screen
-/// opens.
+/// Reads global study values and the rollover hour when the screen opens.
 pub fn refresh(state: &mut AppState) {
     match state.store.deck_presets() {
         Ok(presets) => {
@@ -206,10 +99,6 @@ pub fn refresh(state: &mut AppState) {
                 format!("Could not load rollover hour: {error}"),
             );
         }
-    }
-    for shortcut in SHORTCUTS {
-        let key = saved_key(&state.options.study, shortcut);
-        *key_field_mut(state, shortcut.slot()) = TextEdit::new(key);
     }
     state
         .settings
@@ -380,55 +269,6 @@ pub fn set_rollover(state: &mut AppState, hour: u8) {
     }
 }
 
-/// Whether a key can be saved and matched.
-fn usable_key(key: &str) -> bool {
-    key.is_empty()
-        || (key.chars().count() <= MAX_KEY_CHARS && is_single_key(key))
-}
-
-/// Saves one shortcut while its field is being edited.
-pub fn set_shortcut(state: &mut AppState, shortcut: Shortcut, key: &str) {
-    let trimmed = key.trim();
-    if !usable_key(trimmed) {
-        return;
-    }
-    let wanted = trimmed.to_owned();
-    let slot = shortcut.slot();
-    let previous = saved_key(&state.options.study, shortcut);
-    let taken = !wanted.is_empty()
-        && SHORTCUTS.iter().any(|other| {
-            *other != shortcut
-                && saved_key(&state.options.study, *other)
-                    .trim()
-                    .eq_ignore_ascii_case(&wanted)
-        });
-    if taken {
-        state.toast(
-            ToastKind::Error,
-            "That key is already used by another shortcut",
-        );
-        *key_field_mut(state, slot) = TextEdit::new(previous);
-        return;
-    }
-    if wanted == previous {
-        return;
-    }
-    save_key(&mut state.options.study, shortcut, wanted);
-    persist_options(state);
-}
-
-/// Rejects a draft shortcut when its field is committed.
-pub fn commit_shortcut(state: &mut AppState, shortcut: Shortcut, key: &str) {
-    let trimmed = key.trim();
-    if usable_key(trimmed) {
-        return;
-    }
-    let slot = shortcut.slot();
-    let previous = saved_key(&state.options.study, shortcut);
-    state.toast(ToastKind::Error, "Use one key, with optional modifiers.");
-    *key_field_mut(state, slot) = TextEdit::new(previous);
-}
-
 /// The segment index for a stored easy-day percentage.
 #[must_use]
 pub const fn easy_day_choice(value: f32) -> usize {
@@ -445,13 +285,11 @@ pub const fn easy_day_choice(value: f32) -> usize {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use ranki_model::{LeechAction, Rating, StockModelKind, Store};
-    use rune::TextEdit;
+    use ranki_model::{LeechAction, StockModelKind, Store};
 
     use super::{
-        Shortcut, commit_shortcut, refresh, set_easy_day, set_leech_action,
-        set_leech_enabled, set_leech_threshold, set_load_balancing,
-        set_rollover, set_shortcut,
+        refresh, set_easy_day, set_leech_action, set_leech_enabled,
+        set_leech_threshold, set_load_balancing, set_rollover,
     };
     use crate::app::{Launch, State};
 
@@ -474,14 +312,11 @@ mod tests {
     }
 
     #[test]
-    fn opening_the_screen_loads_study_values_and_shortcuts() {
+    fn opening_the_screen_loads_study_values() {
         let (_dir, mut state) = seeded();
         refresh(&mut state);
         assert!(state.settings.loaded);
-        assert_eq!(state.settings.key_fields[0].text, "1");
-        assert_eq!(state.settings.key_fields[3].text, "4");
-        assert_eq!(state.settings.key_fields[4].text, "@");
-        assert_eq!(state.settings.key_fields[5].text, "-");
+        assert!(state.settings.leech_threshold > 0);
     }
 
     #[test]
@@ -533,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn study_changes_reach_the_store_and_the_settings_saver() {
+    fn study_changes_reach_the_store() {
         let (_dir, mut state) = seeded();
         refresh(&mut state);
         let mut alternate = state
@@ -566,91 +401,5 @@ mod tests {
         set_rollover(&mut state, 6);
         assert_eq!(state.store.anki_config().expect("config").rollover, 6);
         assert_eq!(state.settings.rollover, 6);
-
-        set_shortcut(&mut state, Shortcut::Rating(Rating::Again), "q");
-        assert_eq!(state.options.study.answer_key(Rating::Again), "q");
-        set_shortcut(&mut state, Shortcut::Rating(Rating::Hard), "Q");
-        assert_eq!(state.options.study.answer_key(Rating::Hard), "2");
-        assert!(state.toasts.iter().any(|toast| toast.text
-            == "That key is already used by another shortcut"));
-        set_shortcut(&mut state, Shortcut::Suspend, "!");
-        assert_eq!(state.options.study.suspend, "!");
-        set_shortcut(&mut state, Shortcut::Bury, "q");
-        assert_eq!(state.options.study.bury, "-", "an answer key holds q");
-        set_shortcut(&mut state, Shortcut::Bury, "b");
-        assert_eq!(state.options.study.bury, "b");
-    }
-
-    #[test]
-    fn a_shortcut_must_be_one_key() {
-        let (_dir, mut state) = seeded();
-        refresh(&mut state);
-
-        state.settings.key_fields[0] = TextEdit::new("1a");
-        set_shortcut(&mut state, Shortcut::Rating(Rating::Again), "1a");
-        assert_eq!(state.options.study.answer_key(Rating::Again), "1");
-        assert_eq!(state.settings.key_fields[0].text, "1a");
-        assert!(state.toasts.is_empty());
-
-        commit_shortcut(&mut state, Shortcut::Rating(Rating::Again), "1a");
-        assert_eq!(state.settings.key_fields[0].text, "1");
-        assert!(state.toasts.iter().any(|toast| {
-            toast.text == "Use one key, with optional modifiers."
-        }));
-
-        let long = "control+shift+option+pageup";
-        state.settings.key_fields[0] = TextEdit::new(long);
-        set_shortcut(&mut state, Shortcut::Rating(Rating::Again), long);
-        assert_eq!(state.options.study.answer_key(Rating::Again), "1");
-        commit_shortcut(&mut state, Shortcut::Rating(Rating::Again), long);
-        assert_eq!(state.settings.key_fields[0].text, "1");
-
-        set_shortcut(
-            &mut state,
-            Shortcut::Rating(Rating::Again),
-            "ctrl+shift+a",
-        );
-        assert_eq!(
-            state.options.study.answer_key(Rating::Again),
-            "ctrl+shift+a"
-        );
-        set_shortcut(&mut state, Shortcut::Rating(Rating::Again), "esc");
-        assert_eq!(state.options.study.answer_key(Rating::Again), "esc");
-    }
-
-    #[test]
-    fn typing_a_modified_key_keeps_the_draft_until_it_is_complete() {
-        let (_dir, mut state) = seeded();
-        refresh(&mut state);
-
-        for key in [
-            "c",
-            "ct",
-            "ctr",
-            "ctrl",
-            "ctrl+",
-            "ctrl+s",
-            "ctrl+sh",
-            "ctrl+shi",
-            "ctrl+shift",
-            "ctrl+shift+",
-            "ctrl+shift+a",
-        ] {
-            state.settings.key_fields[0] = TextEdit::new(key);
-            set_shortcut(&mut state, Shortcut::Rating(Rating::Again), key);
-            assert_eq!(state.settings.key_fields[0].text, key);
-        }
-        assert_eq!(
-            state.options.study.answer_key(Rating::Again),
-            "ctrl+shift+a"
-        );
-
-        commit_shortcut(
-            &mut state,
-            Shortcut::Rating(Rating::Again),
-            "ctrl+shift+a",
-        );
-        assert_eq!(state.settings.key_fields[0].text, "ctrl+shift+a");
-        assert!(state.toasts.is_empty());
     }
 }

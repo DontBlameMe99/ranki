@@ -4,6 +4,8 @@ use ranki_model::Store;
 #[cfg(feature = "desktop")]
 pub use ranki_model::UiState;
 #[cfg(feature = "desktop")]
+pub use ranki_model::config::apply_shortcuts_settings;
+#[cfg(feature = "desktop")]
 pub use ranki_model::config::apply_ui_settings;
 use ranki_model::config::parse;
 pub use ranki_model::{Config, DataPaths, DefaultsConfig, Settings};
@@ -409,6 +411,8 @@ mod tests {
     #[cfg(feature = "desktop")]
     use super::apply_backup_settings;
     #[cfg(feature = "desktop")]
+    use super::apply_shortcuts_settings;
+    #[cfg(feature = "desktop")]
     use super::apply_study_settings;
     #[cfg(feature = "desktop")]
     use super::cache_dir_path;
@@ -755,14 +759,24 @@ mod tests {
         let mut config = Config::default();
         let mut settings = Settings::default();
         settings.study.leech_enabled = false;
-        settings.study.again = String::from("a");
-        settings.study.hard = String::from("h");
-        settings.study.good = String::from("g");
-        settings.study.easy = String::from("e");
+        settings.shortcuts.insert("again", "a");
+        settings.shortcuts.insert("browse", "w");
 
         assert!(apply_study_settings(&mut config, &settings));
         assert_eq!(config.study, settings.study);
         assert!(!apply_study_settings(&mut config, &settings));
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn shortcut_overrides_are_written_into_config() {
+        let mut config = Config::default();
+        let mut settings = Settings::default();
+        settings.shortcuts.insert("again", "q");
+
+        assert!(apply_shortcuts_settings(&mut config, &settings));
+        assert_eq!(config.shortcuts, settings.shortcuts);
+        assert!(!apply_shortcuts_settings(&mut config, &settings));
     }
 
     #[cfg(feature = "desktop")]

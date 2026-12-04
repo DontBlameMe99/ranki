@@ -10,8 +10,8 @@ use super::{
 use crate::theme::Space;
 use crate::{
     app::{
-        Confirmation, State as AppState, ToastKind, UiAction, View, dispatch,
-        display_answer_key,
+        Action, Confirmation, State as AppState, ToastKind, UiAction, View,
+        dispatch, display_key, keymap,
     },
     card_view,
     review::{self, Phase},
@@ -177,10 +177,7 @@ fn a_configured_answer_key_grades_the_card() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     start_review(&mut f);
     f.rt.update(|state, _| {
-        state
-            .options
-            .study
-            .set_answer_key(ranki_model::Rating::Good, "g");
+        state.options.shortcuts.insert(Action::Good.id(), "g");
     });
     press(&mut f.rt, Key::Text(" ".into()), Mods::default());
     assert_eq!(f.rt.state.review.phase, Phase::Answer, "the answer is up");
@@ -238,7 +235,7 @@ fn a_modifier_plus_answer_key_matches() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     start_review(&mut f);
     f.rt.update(|state, _| {
-        state.options.study.set_answer_key(Rating::Good, "ctrl++");
+        state.options.shortcuts.insert(Action::Good.id(), "ctrl++");
     });
     press(&mut f.rt, Key::Text(" ".into()), Mods::default());
     let before = f.rt.state.review.answered;
@@ -254,7 +251,7 @@ fn a_modifier_plus_answer_key_matches() -> Result<(), String> {
         before.saturating_add(1),
         "Ctrl and + grade Good"
     );
-    assert_eq!(display_answer_key("ctrl++"), String::from("Ctrl++"));
+    assert_eq!(display_key("ctrl++"), String::from("Ctrl++"));
     Ok(())
 }
 
@@ -851,8 +848,10 @@ fn compact_rating_cells_center_names_without_keycaps() -> Result<(), String> {
         let cell_center = cell.rect[0] + cell.rect[2] / 2.0;
         assert_close(label_center, cell_center, &format!("{name} name center"));
 
-        let key =
-            display_answer_key(f.rt.state.options.study.answer_key(rating));
+        let key = display_key(keymap::key(
+            &f.rt.state.options.shortcuts,
+            Action::for_rating(rating),
+        ));
         assert!(
             !descendants
                 .iter()
@@ -865,12 +864,14 @@ fn compact_rating_cells_center_names_without_keycaps() -> Result<(), String> {
 
 #[test]
 fn desktop_rating_cells_keep_their_keycaps() -> Result<(), String> {
-    let f = answer_fixture_at(1, (1280.0, 800.0))?;
+    let mut f = answer_fixture_at(1, (1280.0, 800.0))?;
     for rating in [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy] {
         let cell =
             stats_element(&f.rt, &format!("review-rating-{}", rating.code()));
-        let key =
-            display_answer_key(f.rt.state.options.study.answer_key(rating));
+        let key = display_key(keymap::key(
+            &f.rt.state.options.shortcuts,
+            Action::for_rating(rating),
+        ));
         assert!(
             stats_descendants(&f.rt, &cell)
                 .iter()
@@ -878,25 +879,38 @@ fn desktop_rating_cells_keep_their_keycaps() -> Result<(), String> {
             "desktop {rating:?} keeps its {key} keycap"
         );
     }
+
+    f.rt.update(|state, _| {
+        state.options.shortcuts.insert("good", "");
+    });
+    f.rt.frame(STEP);
+    let cell =
+        stats_element(&f.rt, &format!("review-rating-{}", Rating::Good.code()));
+    assert!(
+        !stats_descendants(&f.rt, &cell)
+            .iter()
+            .any(|element| element.text.as_deref() == Some("")),
+        "a cleared rating draws no empty keycap"
+    );
     Ok(())
 }
 
 /// Every shortcut badge the review screen owns, in the order it draws them.
 fn shortcut_hints(rt: &Rt) -> Vec<String> {
-    let mut hints = vec![
-        String::from("Space"),
-        String::from("Esc"),
-        String::from("Ctrl Z"),
-        String::from("?"),
-        String::from("E"),
-        String::from("A"),
-    ];
+    let mut hints = [
+        Action::ShowAnswer,
+        Action::EndSession,
+        Action::Undo,
+        Action::Shortcuts,
+        Action::EditCard,
+        Action::AddCard,
+    ]
+    .into_iter()
+    .map(|action| keymap::hint(&rt.state, action))
+    .collect::<Vec<_>>();
     hints.extend(
-        [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy].map(
-            |rating| {
-                display_answer_key(rt.state.options.study.answer_key(rating))
-            },
-        ),
+        [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy]
+            .map(|rating| keymap::hint(&rt.state, Action::for_rating(rating))),
     );
     hints
 }
@@ -1364,12 +1378,12 @@ fn ctrl_z_restores_a_suspended_card_and_its_bar() -> Result<(), String> {
 }
 
 #[test]
-fn the_suspend_and_bury_keys_come_from_the_study_config() -> Result<(), String>
+fn the_suspend_and_bury_keys_come_from_the_shortcut_table() -> Result<(), String>
 {
     let mut f = seed(2, no_save())?;
     f.rt.update(|state, _| {
-        state.options.study.suspend = String::from("x");
-        state.options.study.bury = String::from("shift+y");
+        state.options.shortcuts.insert(Action::Suspend.id(), "x");
+        state.options.shortcuts.insert(Action::Bury.id(), "shift+y");
     });
     still_motion(&mut f);
     start_review(&mut f);

@@ -9,7 +9,9 @@
 
 mod compat;
 mod gate;
+mod glyphs;
 mod latex;
+mod tylax_idents;
 mod typst;
 
 use std::fmt;
@@ -17,7 +19,9 @@ use std::fmt;
 use ranki_model::MathSyntax;
 
 pub use compat::for_renderer;
-
+pub use gate::check_mathjax;
+pub use glyphs::macro_glyphs;
+pub use glyphs::mathjax_glyph;
 /// New Computer Modern Math, the face Typst draws math with: the Computer
 /// Modern design LaTeX uses, extended to the whole symbol catalog.
 ///
@@ -127,8 +131,8 @@ pub fn to_editor(syntax: MathSyntax, fields: &[String]) -> Vec<LoadedField> {
 
 /// The distinct LaTeX commands a converted span may not contain.
 ///
-/// Every entry either needs a `MathJax` package Anki does not ship, or would
-/// escape the math block Anki renders.
+/// Every entry either needs a `MathJax` package Anki does not ship, or is a
+/// command Anki's math mode does not draw.
 pub(crate) const REJECTED_COMMANDS: &[&str] = &[
     "require",
     "usepackage",
@@ -172,9 +176,22 @@ pub(crate) const REJECTED_COMMANDS: &[&str] = &[
     "newpage",
     "clearpage",
     "vspace",
-    "hspace",
     "newline",
     "linebreak",
+    // MathJax 2 spellings Anki's MathJax 3 no longer defines. Ranki still draws
+    // them, so an existing note keeps its picture, but Typst mode never writes
+    // math that would show as undefined text in Anki.
+    "dag",
+    "ddag",
+    "P",
+    "copyright",
+    "pounds",
+    "cent",
+    "mathellipsis",
+    "raisebox",
+    "medspace",
+    "thickspace",
+    "hfill",
 ];
 
 /// LaTeX environments `MathJax` renders in a note field.
@@ -254,8 +271,9 @@ mod tests {
             "answer: $x^2$ and $ y^2 $",
             "answer: \\(x^2\\) and \\[y^2\\]",
         ),
-        ("$\"C#\"$", "\\(\\text{C#}\\)"),
-        ("$\"a & b\"$", "\\(\\text{a & b}\\)"),
+        // `#` and `&` are markup in TeX, so text keeps them escaped.
+        ("$\"C#\"$", "\\(\\text{C\\#}\\)"),
+        ("$\"a & b\"$", "\\(\\text{a \\& b}\\)"),
         (
             "$\"\\begin{matrix}\" & x$",
             "\\(\\begin{aligned} \\text{\\begin{matrix}} & x \\end{aligned}\\)",
@@ -302,8 +320,7 @@ mod tests {
     ///
     /// `latex-rust` rejects `#` inside `\\text`, which `MathJax` renders, so the
     /// app falls back to source while Anki shows the character.
-    const RENDER_FALLBACK: &[&str] =
-        &["$\"C#\"$", "$\"a & b\"$", "$\"\\begin{matrix}\" & x$"];
+    const RENDER_FALLBACK: &[&str] = &["$\"\\begin{matrix}\" & x$"];
 
     #[test]
     fn generated_latex_renders_in_the_in_app_renderer() {
@@ -494,11 +511,12 @@ mod tests {
 
     #[test]
     fn stored_latex_that_cannot_be_typst_falls_back_to_latex() {
-        let stored = vec![String::from("\\(\\text{if}\\ x\\)")];
+        // A box is Typst code, and the editor text may not hold code.
+        let stored = vec![String::from("\\(\\boxed{x + y}\\)")];
         let loaded = to_editor(MathSyntax::Typst, &stored);
         assert_eq!(
             loaded.first().map(|field| field.editor.as_str()),
-            Some("\\(\\text{if}\\ x\\)")
+            Some("\\(\\boxed{x + y}\\)")
         );
         assert_eq!(
             to_storage(MathSyntax::Typst, &stored, &loaded),

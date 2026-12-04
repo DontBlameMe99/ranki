@@ -8,6 +8,8 @@ use typst_syntax::{SyntaxKind, SyntaxNode, ast};
 
 use crate::cloze_signature;
 use crate::gate::{check_mathjax, mask_text_bodies};
+use crate::latex::NAMED_COMMANDS;
+use crate::tylax_idents;
 
 /// One Typst equation found in a field.
 struct Equation {
@@ -55,7 +57,7 @@ fn convert_equation(
     if flat.is_empty() {
         return Err(String::from("math is empty after conversion"));
     }
-    let latex = align_rows(&flat);
+    let latex = align_rows(&repaired(&flat));
     check_mathjax(&latex)?;
     let (open, close) = if equation.display {
         ("\\[", "\\]")
@@ -63,6 +65,90 @@ fn convert_equation(
         ("\\(", "\\)")
     };
     Ok(format!("{open}{latex}{close}"))
+}
+
+/// Puts back the math behind identifiers `Tylax` leaves as literal letters.
+///
+/// It writes `subsetneq` for `\subsetneq` and then reads that word as text, so
+/// the span would lose the relation. Each word in the table is math that the
+/// editor already spells that way, and a word outside the table is left alone
+/// so typed text stays text.
+fn repaired(latex: &str) -> String {
+    let mut output = String::with_capacity(latex.len());
+    let mut rest = latex;
+    while let Some(character) = rest.chars().next() {
+        if character == '\\' {
+            rest = keep_command(rest, &mut output);
+            continue;
+        }
+        if character.is_ascii_alphabetic() {
+            let length = identifier_length(rest);
+            let word = rest.get(..length).unwrap_or(rest);
+            match tylax_idents::replacement(word) {
+                Some(latex) => output.push_str(latex),
+                None => output.push_str(word),
+            }
+            rest = rest.get(length..).unwrap_or("");
+            continue;
+        }
+        output.push(character);
+        rest = rest.get(character.len_utf8()..).unwrap_or("");
+    }
+    output
+}
+
+/// Byte length of the identifier at the start of `latex`.
+fn identifier_length(latex: &str) -> usize {
+    latex
+        .chars()
+        .take_while(|letter| letter.is_ascii_alphanumeric() || *letter == '.')
+        .count()
+}
+
+/// Copies one control sequence, with the argument whose text must stay text.
+fn keep_command<'a>(latex: &'a str, output: &mut String) -> &'a str {
+    let Some(after) = latex.get(1..) else {
+        output.push('\\');
+        return "";
+    };
+    let length = after.chars().take_while(char::is_ascii_alphabetic).count();
+    let command = latex.get(..length.saturating_add(1)).unwrap_or(latex);
+    output.push_str(command);
+    let rest = latex.get(command.len()..).unwrap_or("");
+    if length > 0 && NAMED_COMMANDS.contains(&command.get(1..).unwrap_or("")) {
+        let (argument, tail) = brace_group(rest);
+        output.push_str(argument);
+        return tail;
+    }
+    rest
+}
+
+/// The next brace group, braces included, and what follows it.
+fn brace_group(latex: &str) -> (&str, &str) {
+    if !latex.starts_with('{') {
+        return ("", latex);
+    }
+    let mut depth = 0usize;
+    for (index, character) in latex.char_indices() {
+        depth = brace_depth(depth, character);
+        if depth == 0 {
+            let end = index.saturating_add(1);
+            return (
+                latex.get(..end).unwrap_or(latex),
+                latex.get(end..).unwrap_or(""),
+            );
+        }
+    }
+    (latex, "")
+}
+
+/// The depth inside one brace group after `character`.
+const fn brace_depth(depth: usize, character: char) -> usize {
+    match character {
+        '{' => depth.saturating_add(1),
+        '}' => depth.saturating_sub(1),
+        _ => depth,
+    }
 }
 
 /// Folds a multi-line span onto one line.
@@ -74,7 +160,71 @@ fn flatten(latex: &str) -> String {
     let normalized = latex.replace("\r\n", "\n");
     let paired = normalized.replace("\\\\\n", "\\\\ ");
     let broken = paired.replace("\\\n", "\\\\ ");
-    broken.split_whitespace().collect::<Vec<_>>().join(" ")
+    escape_text(&escape_percent(
+        &broken.split_whitespace().collect::<Vec<_>>().join(" "),
+    ))
+}
+
+/// Escapes the characters TeX reads as markup inside `\text{...}`.
+///
+/// Typst draws `#`, `&` and `_`, and an unescaped one ends the text or opens a
+/// parameter, so the span would not draw at all.
+fn escape_text(latex: &str) -> String {
+    let mut output = String::with_capacity(latex.len());
+    let mut rest = latex;
+    while let Some(start) = rest.find("\\text{") {
+        let (before, from) = rest.split_at(start);
+        output.push_str(before);
+        output.push_str("\\text{");
+        let Some(after) = from.get("\\text{".len()..) else {
+            return output;
+        };
+        let Some(end) = after.find('}') else {
+            output.push_str(after);
+            return output;
+        };
+        let content = after.get(..end).unwrap_or_default();
+        output.push_str(&escaped_text(content));
+        output.push('}');
+        rest = after.get(end.saturating_add(1)..).unwrap_or("");
+    }
+    output.push_str(rest);
+    output
+}
+
+/// Escapes a percent sign, which TeX reads as a comment.
+///
+/// Typst draws `%`, so `$50%$` is a percent, and the stored LaTeX has to say
+/// `50\%` or `MathJax` drops the rest of the span.
+fn escape_percent(latex: &str) -> String {
+    let mut output = String::with_capacity(latex.len());
+    let mut escaped = false;
+    for character in latex.chars() {
+        if character == '%' && !escaped {
+            output.push('\\');
+        }
+        output.push(character);
+        escaped = character == '\\' && !escaped;
+    }
+    output
+}
+
+/// Escapes the markup TeX reads inside `\text{...}`.
+fn escaped_text(content: &str) -> String {
+    let mut output = String::with_capacity(content.len());
+    let mut chars = content.chars();
+    while let Some(character) = chars.next() {
+        if character == '\\' {
+            output.push(character);
+            output.extend(chars.next());
+            continue;
+        }
+        if matches!(character, '&' | '#' | '_') {
+            output.push('\\');
+        }
+        output.push(character);
+    }
+    output
 }
 
 /// Gives a bare alignment point an environment to belong to.

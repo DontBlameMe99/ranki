@@ -5,7 +5,7 @@ use rune::{Cx, El, KeyEvent, TextCase, Tx, col, el, row, text};
 use rune_kit::{self as kit, ScrollBar, ScrollBarStyle};
 
 use crate::{
-    app::{State as AppState, UiAction, View},
+    app::{Action, State as AppState, UiAction, View, keymap},
     components, icons,
     theme::{self, Bordered},
 };
@@ -235,7 +235,12 @@ impl State {
                     add_shortcuts(s, event, tx)
                 },
             )
-            .child(page.child(footer(style, add.edit.is_some(), state.width)))
+            .child(page.child(footer(
+                state,
+                style,
+                add.edit.is_some(),
+                state.width,
+            )))
             .scroll_bar_styled(ScrollBarStyle::from_kit(&kit))
     }
 
@@ -281,7 +286,16 @@ impl State {
     }
 }
 
-pub(super) fn footer(style: theme::Style, editing: bool, width: f32) -> El {
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the footer takes the window state, its style, the edit mode, and width"
+)]
+pub(super) fn footer(
+    state: &AppState,
+    style: theme::Style,
+    editing: bool,
+    width: f32,
+) -> El {
     let colors = style.colors;
     let hints = !theme::is_mobile_width(width);
     row()
@@ -316,6 +330,11 @@ pub(super) fn footer(style: theme::Style, editing: bool, width: f32) -> El {
                         .font(s::type_title())
                         .color(style.ink()),
                 )
-                .children(hints.then(|| accent_keycap(colors, "Ctrl+Enter"))),
+                .children(
+                    hints
+                        .then(|| keymap::hint(state, Action::SaveNote))
+                        .filter(|key| !key.is_empty())
+                        .map(|key| accent_keycap(colors, key)),
+                ),
         ))
 }

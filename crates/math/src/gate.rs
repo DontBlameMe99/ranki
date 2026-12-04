@@ -10,6 +10,11 @@ use std::iter::repeat_n;
 use crate::{ALLOWED_ENVIRONMENTS, REJECTED_COMMANDS};
 
 /// Rejects LaTeX that Anki cannot render inside a note field.
+///
+/// # Errors
+///
+/// Returns the reason one span would not draw, such as a command that needs a
+/// package Anki does not ship, a stray dollar sign, or an unclosed brace.
 pub fn check_mathjax(latex: &str) -> Result<(), String> {
     // A dollar stays rejected even inside `\text{...}`: Anki's and Ranki's own
     // scanners would read a `$$` there as a display delimiter.

@@ -11,6 +11,7 @@ use super::MathSyntax;
 use super::ThemeChoice;
 use super::UiConfig;
 use super::UiState;
+use super::shortcuts::Shortcuts;
 use super::study::StudyConfig;
 use super::sync::SyncSettings;
 
@@ -71,6 +72,7 @@ pub struct Settings {
     pub reviews_since: u32,
     pub sync: SyncSettings,
     pub study: StudyConfig,
+    pub shortcuts: Shortcuts,
     pub backup: BackupConfig,
     pub ui_state: UiState,
 }
@@ -95,6 +97,7 @@ impl Default for Settings {
             reviews_since: 0,
             sync: SyncSettings::default(),
             study: StudyConfig::default(),
+            shortcuts: Shortcuts::default(),
             backup: BackupConfig::default(),
             ui_state: UiState::default(),
         }
@@ -129,6 +132,7 @@ impl Settings {
                 backoff_ms: config.sync.backoff_ms,
             },
             study: config.study.clone(),
+            shortcuts: config.shortcuts.clone(),
             backup: config.backup.clone(),
             ui_state: UiState::default(),
         }
@@ -154,6 +158,17 @@ pub fn apply_ui_settings(config: &mut Config, settings: &Settings) -> bool {
     changed
 }
 
+/// Copies the window's shortcut overrides into the config saved to
+/// `config.toml`.
+#[must_use]
+pub fn apply_shortcuts_settings(
+    config: &mut Config,
+    settings: &Settings,
+) -> bool {
+    let changed = config.shortcuts != settings.shortcuts;
+    config.shortcuts.clone_from(&settings.shortcuts);
+    changed
+}
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -205,15 +220,14 @@ mod tests {
     }
 
     #[test]
-    fn resolution_copies_study_settings() {
+    fn resolution_copies_study_and_shortcut_settings() {
         let mut config = Config::default();
         config.study.leech_enabled = false;
-        config.study.again = String::from("a");
-        config.study.hard = String::from("b");
-        config.study.good = String::from("c");
-        config.study.easy = String::from("d");
+        config.shortcuts.insert("again", "a");
+        config.shortcuts.insert("browse", "w");
         let settings = Settings::resolve(&config, DataPaths::default());
         assert_eq!(settings.study, config.study);
+        assert_eq!(settings.shortcuts, config.shortcuts);
     }
 
     #[test]

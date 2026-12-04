@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+#[cfg(test)]
+use crate::card_view::content::MathKind;
 use ranki_model::{Card, Note, NoteModel};
 
 use crate::card_view::{
@@ -37,6 +39,20 @@ pub struct Rendered {
 }
 
 impl Rendered {
+    /// Whether the math in this body was rasterized.
+    ///
+    /// The view draws the picture and never asks again, so this only serves the
+    /// checks that hold every screen to the same math.
+    #[cfg(test)]
+    pub(crate) fn math_prepared(&self, source: &str, block: bool) -> bool {
+        let kind = if block {
+            MathKind::Block
+        } else {
+            MathKind::Inline
+        };
+        self.math.holds(source, kind)
+    }
+
     /// Selects the size used to draw this body.
     #[must_use]
     pub fn with_size(mut self, size_px: f32) -> Self {

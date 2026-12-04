@@ -9,7 +9,9 @@ import json
 import sqlite3
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from unittest import mock
 
 import anki_parity as harness
 
@@ -491,6 +493,148 @@ class CollectionShapeTest(unittest.TestCase):
             path = schema18_collection(Path(root) / "collection.anki2")
             snapshot = harness.sqlite_snapshot(path)
         self.assertEqual(sorted(snapshot["note_types"]), ["Basic", "Basic+"])
+
+def legacy_package(path, models):
+    """A package holding a schema 11 collection with the given models."""
+    collection = path.parent / "legacy.anki2"
+    connection = sqlite3.connect(collection)
+    connection.execute(
+        "CREATE TABLE col (id integer primary key, conf text, models text, "
+        "decks text, dconf text, tags text)")
+    connection.execute(
+        "INSERT INTO col (id, conf, models, decks, dconf, tags) "
+        "VALUES (1, '{}', ?, '{}', '{}', '{}')", (json.dumps(models),))
+    connection.commit()
+    connection.close()
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("collection.anki2", collection.read_bytes())
+        archive.writestr("0", b"media")
+    return path
+
+
+def modern_package(path, names):
+    """A package holding a collection with the normalized notetype table."""
+    collection = path.parent / "modern.anki2"
+    connection = sqlite3.connect(collection)
+    connection.execute(
+        "CREATE TABLE notetypes (id integer primary key, name text, config blob)")
+    connection.executemany(
+        "INSERT INTO notetypes (id, name, config) VALUES (?, ?, x'')",
+        [(index, name) for index, name in enumerate(names, start=1)])
+    connection.commit()
+    connection.close()
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("collection.anki21", collection.read_bytes())
+    return path
+
+
+def packaged_models(package):
+    """The legacy model names of a package, keyed by model id."""
+    (models,) = packaged_query(package, "collection.anki2",
+                               "SELECT models FROM col WHERE id=1")[0]
+    return {key: entry.get("name") for key, entry in json.loads(models).items()}
+
+
+def packaged_note_types(package):
+    """The normalized note type names of a package, in id order."""
+    return [name for (name,) in packaged_query(
+        package, "collection.anki21",
+        "SELECT name FROM notetypes ORDER BY id")]
+
+
+def packaged_query(package, member, statement):
+    with zipfile.ZipFile(package) as archive:
+        data = archive.read(member)
+    with tempfile.TemporaryDirectory() as root:
+        collection = Path(root) / "collection.anki2"
+        collection.write_bytes(data)
+        connection = sqlite3.connect(collection)
+        try:
+            return connection.execute(statement).fetchall()
+        finally:
+            connection.close()
+
+
+class DuplicateNoteTypeTest(unittest.TestCase):
+    def test_a_legacy_package_renames_the_later_duplicate(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            package = legacy_package(root / "deck.apkg", {
+                "1437702140123": {"id": 1437702140123, "name": "Basic"},
+                "1342703682212": {"id": 1342703682212, "name": "Basic"},
+                "1": {"id": 1, "name": "Cloze"},
+            })
+            harness.unique_note_type_names(package)
+            names = packaged_models(package)
+            self.assertEqual(names["1"], "Cloze")
+            self.assertEqual(names["1342703682212"], "Basic")
+            self.assertEqual(names["1437702140123"], "Basic 1437702140123")
+            with zipfile.ZipFile(package) as archive:
+                self.assertEqual(archive.read("0"), b"media")
+
+    def test_a_modern_package_renames_the_later_duplicate(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            package = modern_package(root / "deck.apkg", ["Basic", "Basic"])
+            harness.unique_note_type_names(package)
+            self.assertEqual(packaged_note_types(package),
+                             ["Basic", "Basic 2"])
+
+    def test_unique_names_leave_the_package_alone(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            package = legacy_package(root / "deck.apkg", {
+                "1": {"id": 1, "name": "Basic"},
+            })
+            before = harness.sha256_file(package)
+            harness.unique_note_type_names(package)
+            self.assertEqual(harness.sha256_file(package), before)
+
+    def test_a_suffixed_name_avoids_a_later_row(self):
+        rows = [(1, "Basic"), (2, "Basic"), (3, "Basic 2")]
+        self.assertEqual(harness.duplicate_names(rows), [(2, "Basic 2+")])
+
+
+class FilteredOrderTest(unittest.TestCase):
+    def test_the_first_deck_hands_its_cards_back_before_the_preview_builds(self):
+        ranki_calls = []
+
+        def anki_call(_helper, _python, command, _env, *_arguments):
+            if command == "filtered_create":
+                return {"id": 1, "name": "Parity"}
+            if command == "due":
+                return {"cards": []}
+            return {"ok": True}
+
+        def ranki_call(_binary, _data, _env, *arguments):
+            ranki_calls.append(arguments)
+            return ""
+
+        with mock.patch.multiple(
+                harness,
+                anki_call=anki_call,
+                ranki_call=ranki_call,
+                frozen_env=lambda env, _epoch, _config=None: env,
+                deck_id_by_name=lambda _collection, _name: 1,
+                sqlite_snapshot=lambda _path, _media=None: {}):
+            harness.filtered_scenario(
+                plan_fixture(), Path("helper.py"), "python", Path("anki"),
+                Path("ranki"), Path("data"), Path("config"), {})
+
+        rebuilt = [index for index, arguments in enumerate(ranki_calls)
+                   if arguments[:3] == ("deck-filter", "rebuild",
+                                        "Parity filtered")]
+        handed_back = [index for index, arguments in enumerate(ranki_calls)
+                       if arguments[:3] == ("deck-filter", "empty",
+                                            "Parity filtered")]
+        previews = [index for index, arguments in enumerate(ranki_calls)
+                    if arguments[:2] == ("deck-filter", "create")
+                    and "Parity preview" in arguments]
+        self.assertEqual(len(previews), 1)
+        self.assertTrue(handed_back)
+        self.assertLess(rebuilt[-1], handed_back[-1])
+        self.assertLess(handed_back[-1], previews[0])
+
 
 
 def unicase_deck_collection(path):

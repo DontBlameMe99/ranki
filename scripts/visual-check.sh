@@ -62,10 +62,10 @@ snap() {
     >"$dir/$name.log" 2>&1
 }
 
-for scene in decks browse question answer typing typing-answer add add-long add-typst add-typst-error add-occlusion statistics settings deck-options filtered-deck study-ahead caught-up import-csv exam-chip exam-dialog exam-dialog-infeasible exam-consolidate note-types note-types-selected tags tags-selected tags-many tags-confirm help toast confirm; do
+for scene in decks browse question answer typing typing-answer add add-long add-typst add-typst-error add-occlusion statistics settings deck-options filtered-deck study-ahead caught-up import-csv exam-chip exam-dialog exam-dialog-infeasible exam-consolidate note-types note-types-selected tags tags-selected tags-many tags-confirm help help-editing toast confirm; do
   snap "$scene" 1280x800 "$scene"
 done
-for scene in decks browse question answer typing typing-answer add add-long add-typst add-typst-error add-occlusion statistics settings deck-options filtered-deck study-ahead caught-up import-csv exam-dialog exam-dialog-infeasible note-types note-types-selected tags tags-selected tags-many tags-confirm toast; do
+for scene in decks browse question answer typing typing-answer add add-long add-typst add-typst-error add-occlusion statistics settings deck-options filtered-deck study-ahead caught-up import-csv exam-dialog exam-dialog-infeasible note-types note-types-selected tags tags-selected tags-many tags-confirm help-typing toast; do
   snap "phone-$scene" 390x844 "$scene"
 done
 for scene in exam-chip exam-consolidate; do

@@ -3,7 +3,7 @@
 use ranki_model::NoteModel;
 use rune::{Key, KeyEvent, Tx};
 
-use crate::app::{State as AppState, UiAction, View};
+use crate::app::{Action, State as AppState, UiAction, View, keymap};
 
 use super::markup::wrap_markup;
 use super::open::discard;
@@ -61,9 +61,15 @@ pub(super) fn add_shortcuts(
         }
         return false;
     }
-    if matches!(event.key, Key::Enter)
-        && event.mods.cmd
+    // The field keeps bare keys: a modified Save note is the only one that
+    // runs before typing.
+    let modified = event.mods.cmd || event.mods.ctrl || event.mods.alt;
+    if modified
         && state.add.color_picker.is_none()
+        && keymap::matches(
+            keymap::key(&state.options.shortcuts, Action::SaveNote),
+            event,
+        )
     {
         handle(state, UiAction::SaveNote, tx);
         return true;

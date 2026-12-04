@@ -95,7 +95,13 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
                 state.toast(ToastKind::Error, error);
             }
         }
-        UiAction::ToggleHelp => state.help_open = !state.help_open,
+        UiAction::ToggleHelp => {
+            if state.help_open {
+                nav::close_help(state);
+            } else {
+                state.help_open = true;
+            }
+        }
         UiAction::Confirm => {
             if state.confirmation == Some(Confirmation::Reload) {
                 confirmed_reload(state, tx);
@@ -105,7 +111,7 @@ pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
         }
         UiAction::CancelDialog => {
             state.confirmation = None;
-            state.help_open = false;
+            nav::close_help(state);
         }
         UiAction::Reload => request_reload(state, tx),
     }

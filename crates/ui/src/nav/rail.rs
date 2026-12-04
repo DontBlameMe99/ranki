@@ -6,13 +6,16 @@ use std::{cell::RefCell, collections::HashMap};
 
 use ranki_motion::{animations, land};
 use rune::{
-    Cx, Drag, El, Icon, Live, Phase, ScrollSpec, Spring, TextStyle, Tween, Tx,
-    col, el, row, text,
+    Cx, Drag, El, Icon, Live, Phase, ScrollSpec, Spring, TextEdit, TextStyle,
+    Tween, Tx, col, el, row, text,
 };
 use rune_kit::{ScrollBar, ScrollBarStyle};
 
 use crate::{
-    app::{State as AppState, UiAction, View, dispatch},
+    app::{
+        Action, State as AppState, UiAction, View, dispatch, keymap,
+        keymap::Capture,
+    },
     brand::RAI,
     components::{self, pressable},
     icons,
@@ -157,6 +160,12 @@ pub struct State {
     pub divider_tip: Option<[f32; 2]>,
     /// Whether the phone's More sheet is up.
     pub more_open: bool,
+    /// The shortcut row listening for its new key.
+    pub help_capture: Option<Capture>,
+    /// The sequence a touch device types into a listening row.
+    pub help_draft: TextEdit,
+    /// When the last refused key arrived, so its nudge can return.
+    pub help_refused_at: Option<f64>,
     /// One countdown handle per visible toast, keyed by its sequence number.
     pub(super) progress: ProgressCache,
     icon_offset: Live<[f32; 2]>,
@@ -172,6 +181,9 @@ impl Default for State {
             expanded_width: None,
             divider_tip: None,
             more_open: false,
+            help_capture: None,
+            help_draft: TextEdit::new(String::new()),
+            help_refused_at: None,
             progress: RefCell::new(HashMap::new()),
             icon_offset: Live::new([0.0; 2]),
             mark_offset: Live::new([0.0; 2]),
@@ -341,7 +353,7 @@ fn toggle_nav(state: &mut AppState) {
 struct RailItem {
     label: &'static str,
     glyph: &'static Icon,
-    key: &'static str,
+    shortcut: Action,
     /// The screen the row reads as the current one, for rows that open a
     /// screen rather than a dialog.
     view: Option<View>,
@@ -351,7 +363,7 @@ struct RailItem {
 const SHORTCUTS: RailItem = RailItem {
     label: "Shortcuts",
     glyph: &icons::KEYBOARD,
-    key: "?",
+    shortcut: Action::Shortcuts,
     view: None,
     action: UiAction::ToggleHelp,
 };
@@ -359,7 +371,7 @@ const SHORTCUTS: RailItem = RailItem {
 const SETTINGS: RailItem = RailItem {
     label: "Settings",
     glyph: &icons::SETTINGS,
-    key: ",",
+    shortcut: Action::Settings,
     view: Some(View::Settings),
     action: UiAction::OpenSettings,
 };
@@ -368,35 +380,35 @@ const NAV_ITEMS: [RailItem; 5] = [
     RailItem {
         label: "Decks",
         glyph: &icons::GRID,
-        key: "D",
+        shortcut: Action::Decks,
         view: Some(View::Decks),
         action: UiAction::OpenDecks,
     },
     RailItem {
         label: "Browse",
         glyph: &icons::BOOK,
-        key: "B",
+        shortcut: Action::Browse,
         view: Some(View::Browse),
         action: UiAction::OpenBrowse,
     },
     RailItem {
         label: "Statistics",
         glyph: &icons::CHART,
-        key: "T",
+        shortcut: Action::Statistics,
         view: Some(View::Statistics),
         action: UiAction::OpenStatistics,
     },
     RailItem {
         label: "Note types",
         glyph: &icons::DECK_LAYERS,
-        key: "N",
+        shortcut: Action::NoteTypes,
         view: Some(View::NoteTypes),
         action: UiAction::OpenNoteTypes,
     },
     RailItem {
         label: "Tags",
         glyph: &icons::TAG_THIN,
-        key: "G",
+        shortcut: Action::Tags,
         view: Some(View::Tags),
         action: UiAction::OpenTags,
     },
@@ -488,7 +500,7 @@ fn add_entry(state: &AppState, nav: &State, spring: Spring) -> El {
         ))
         .child(el().grow(1.0))
         .child(rail_word(
-            components::keycap(colors, active, "A"),
+            rail_keycap(state, colors, active, Action::AddCard),
             "nav-add-keycap",
             nav,
             spring,
@@ -496,9 +508,28 @@ fn add_entry(state: &AppState, nav: &State, spring: Spring) -> El {
         ))
 }
 
+/// The badge a row shows for its shortcut, filled in when it opens the shown
+/// screen, and empty when the shortcut is turned off.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the row needs its state, item, nav bindings, and motion"
+    reason = "a badge needs the state, palette, active flag, and action"
+)]
+fn rail_keycap(
+    state: &AppState,
+    colors: theme::Palette,
+    active: bool,
+    action: Action,
+) -> El {
+    let key = keymap::hint(state, action);
+    if key.is_empty() {
+        return row();
+    }
+    components::keycap(colors, active, key)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a rail row carries the state, its item, the rail motion, and its spring"
 )]
 fn rail_item(
     state: &AppState,
@@ -547,7 +578,7 @@ fn rail_item(
         ))
         .child(el().grow(1.0))
         .child(rail_word(
-            components::keycap(colors, false, item.key),
+            rail_keycap(state, colors, false, item.shortcut),
             format!("nav-keycap-{}", item.label),
             nav,
             spring,

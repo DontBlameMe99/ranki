@@ -3,7 +3,7 @@
 use rune::{El, Tx, col, row, text};
 
 use crate::{
-    app::{State as AppState, UiAction, dispatch},
+    app::{Action, State as AppState, UiAction, dispatch, keymap},
     components,
     review::progress::{duration_label, session_elapsed, skipped_copy},
     theme::{self, Bordered, Rounding, Style},
@@ -13,6 +13,16 @@ use super::overline;
 use crate::theme::Pad;
 use crate::theme::Space;
 
+fn summary_hint(
+    state: &AppState,
+    hints: bool,
+    action: Action,
+) -> Option<String> {
+    hints
+        .then(|| keymap::hint(state, action))
+        .filter(|key| !key.is_empty())
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "a summary button carries its label, key, and action"
@@ -21,7 +31,7 @@ fn summary_button(
     style: Style,
     tone: components::ButtonTone,
     label: &'static str,
-    key: Option<&'static str>,
+    key: Option<String>,
     action: UiAction,
 ) -> El {
     components::button(style, tone, label)
@@ -143,7 +153,7 @@ pub(super) fn summary_view(
         style,
         components::ButtonTone::Neutral,
         "Back to decks",
-        hints.then_some("Esc"),
+        summary_hint(state, hints, Action::EndSession),
         UiAction::EndSession,
     )];
     if review.more_due {
@@ -151,7 +161,7 @@ pub(super) fn summary_view(
             style,
             components::ButtonTone::Primary,
             "Study again",
-            hints.then_some("S"),
+            summary_hint(state, hints, Action::StudyAgain),
             UiAction::StudyAgain,
         ));
     }
@@ -202,7 +212,7 @@ pub(super) fn caught_up_view(
         style,
         exit_tone,
         "Back to decks",
-        hints.then_some("Esc"),
+        summary_hint(state, hints, Action::EndSession),
         UiAction::EndSession,
     ));
     centered_state(
@@ -237,14 +247,14 @@ pub(super) fn load_failure_view(state: &AppState, message: &str) -> El {
                     style,
                     components::ButtonTone::Neutral,
                     "Back to decks",
-                    hints.then_some("Esc"),
+                    summary_hint(state, hints, Action::EndSession),
                     UiAction::EndSession,
                 ),
                 summary_button(
                     style,
                     components::ButtonTone::Primary,
                     "Try again",
-                    hints.then_some("S"),
+                    summary_hint(state, hints, Action::StudyAgain),
                     UiAction::StudyAgain,
                 ),
             ]),

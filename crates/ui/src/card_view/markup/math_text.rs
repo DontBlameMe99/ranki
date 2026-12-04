@@ -2,10 +2,10 @@
 
 use crate::card_view::content::{MathKind, MathSegment};
 
-const MATH_DELIMITERS: [(&str, &str, MathKind); 3] = [
+/// Anki enables only these two delimiters, so a dollar sign stays text.
+const MATH_DELIMITERS: [(&str, &str, MathKind); 2] = [
     ("\\(", "\\)", MathKind::Inline),
     ("\\[", "\\]", MathKind::Block),
-    ("$$", "$$", MathKind::Block),
 ];
 
 /// Splits card text into plain runs and `MathJax` expressions.
@@ -73,9 +73,9 @@ fn display_math(expression: &str) -> String {
             break;
         }
         if rest.starts_with('\\') {
-            if let Some((command, glyph)) = math_symbol(rest) {
-                output.push_str(glyph);
-                cursor = cursor.saturating_add(command.len());
+            if let Some((length, glyph)) = math_symbol(rest) {
+                output.extend(glyph);
+                cursor = cursor.saturating_add(length);
                 while expression.get(cursor..).is_some_and(|tail| {
                     tail.starts_with(|character: char| {
                         character.is_ascii_whitespace()
@@ -115,6 +115,16 @@ fn display_math(expression: &str) -> String {
                 .chars()
                 .take_while(char::is_ascii_alphabetic)
                 .count();
+            if styled_command(rest.get(1..name.saturating_add(1)).unwrap_or(""))
+            {
+                // A font or an operator name draws its argument, so the plain
+                // text shows the argument and not the command around it.
+                cursor = cursor.saturating_add(name.saturating_add(1));
+                let (body, next) = math_argument(expression, cursor);
+                cursor = next;
+                output.push_str(&body);
+                continue;
+            }
             let unknown = rest.get(..name.saturating_add(1)).unwrap_or(rest);
             output.push_str(unknown);
             cursor = cursor.saturating_add(unknown.len());
@@ -280,95 +290,124 @@ fn math_token(input: &str, start: usize) -> (String, usize) {
     )
 }
 
-/// Maps `MathJax` commands to Unicode symbols. Longest commands come first.
-fn math_symbol(input: &str) -> Option<(&'static str, &'static str)> {
-    const SYMBOLS: &[(&str, &str)] = &[
-        ("\\Leftrightarrow", "⇔"),
-        ("\\Longrightarrow", "⟹"),
+/// The character `MathJax` draws for the command at the start of `input`, and
+/// the bytes the command takes.
+///
+/// The table is the same one the renderer draws from, so a field's plain text
+/// and its typeset picture describe the same formula.
+fn math_symbol(input: &str) -> Option<(usize, Option<char>)> {
+    /// Spacing and layout, which no single character stands for.
+    const LAYOUT: &[(&str, &str)] = &[
         ("\\nobreakspace", " "),
+        ("\\negthickspace", ""),
+        ("\\negmedspace", ""),
+        ("\\negthinspace", ""),
+        ("\\thickspace", ""),
+        ("\\medspace", ""),
+        ("\\thinspace", ""),
         ("\\qquad", "  "),
-        ("\\rightarrow", "→"),
-        ("\\leftarrow", "←"),
-        ("\\Rightarrow", "⇒"),
-        ("\\varepsilon", "ε"),
-        ("\\varnothing", "∅"),
-        ("\\ldots", "…"),
-        ("\\partial", "∂"),
-        ("\\nabla", "∇"),
-        ("\\notin", "∉"),
-        ("\\subset", "⊂"),
-        ("\\alpha", "α"),
-        ("\\beta", "β"),
-        ("\\gamma", "γ"),
-        ("\\delta", "δ"),
-        ("\\epsilon", "ε"),
-        ("\\theta", "θ"),
-        ("\\lambda", "λ"),
-        ("\\sigma", "σ"),
-        ("\\omega", "ω"),
-        ("\\Gamma", "Γ"),
-        ("\\Delta", "Δ"),
-        ("\\Theta", "Θ"),
-        ("\\Lambda", "Λ"),
-        ("\\Sigma", "Σ"),
-        ("\\Omega", "Ω"),
-        ("\\times", "×"),
-        ("\\cdot", "⋅"),
-        ("\\odot", "⊙"),
-        ("\\bmod", " mod "),
-        ("\\sum", "∑"),
-        ("\\prod", "∏"),
-        ("\\int", "∫"),
-        ("\\infty", "∞"),
-        ("\\approx", "≈"),
-        ("\\neq", "≠"),
-        ("\\sim", "∼"),
-        ("\\leq", "≤"),
-        ("\\geq", "≥"),
-        ("\\forall", "∀"),
-        ("\\exists", "∃"),
-        ("\\cup", "∪"),
-        ("\\cap", "∩"),
-        ("\\dots", "…"),
         ("\\quad", " "),
         ("\\space", " "),
+        ("\\enspace", " "),
+        ("\\bmod", " mod "),
         ("\\mod", " mod "),
-        ("\\left", ""),
+        ("\\middle", ""),
         ("\\right", ""),
-        ("\\text", ""),
-        ("\\pi", "π"),
-        ("\\mu", "μ"),
-        ("\\phi", "φ"),
-        ("\\div", "÷"),
-        ("\\pm", "±"),
-        ("\\le", "≤"),
-        ("\\ge", "≥"),
-        ("\\ne", "≠"),
-        ("\\in", "∈"),
-        ("\\to", "→"),
+        ("\\left", ""),
+        ("\\Biggl", ""),
+        ("\\Biggr", ""),
+        ("\\biggl", ""),
+        ("\\biggr", ""),
+        ("\\Bigl", ""),
+        ("\\Bigr", ""),
+        ("\\bigl", ""),
+        ("\\bigr", ""),
+        ("\\Bigg", ""),
+        ("\\bigg", ""),
+        ("\\Big", ""),
+        ("\\big", ""),
         ("\\,", ""),
         ("\\;", ""),
+        ("\\:", ""),
         ("\\!", ""),
         ("\\ ", " "),
     ];
-    SYMBOLS
-        .iter()
-        .find(|(command, _)| {
-            if !input.starts_with(command) {
-                return false;
-            }
-            let letter = command
-                .chars()
-                .last()
-                .is_some_and(|character| character.is_ascii_alphabetic());
-            let next = input
-                .get(command.len()..)
-                .and_then(|tail| tail.chars().next());
-            !letter
-                || !next
-                    .is_some_and(|character| character.is_ascii_alphabetic())
-        })
-        .copied()
+    if let Some((command, gap)) = layout_command(input, LAYOUT) {
+        let mut length = command.len();
+        // `\left.` and `\right.` draw nothing, so the dot is not text.
+        if matches!(command, "\\left" | "\\right")
+            && input
+                .get(length..)
+                .is_some_and(|rest| rest.starts_with('.'))
+        {
+            length = length.saturating_add(1);
+        }
+        return Some((length, gap.chars().next()));
+    }
+    let letters = input
+        .get(1..)
+        .unwrap_or("")
+        .chars()
+        .take_while(char::is_ascii_alphabetic)
+        .count();
+    if letters == 0 {
+        return None;
+    }
+    let name = input.get(1..letters.saturating_add(1))?;
+    Some((
+        letters.saturating_add(1),
+        Some(ranki_math::mathjax_glyph(name)?),
+    ))
+}
+
+/// The first command of `table` that starts `input`, where a control word only
+/// ends at a character that cannot continue it.
+fn layout_command<'a>(
+    input: &str,
+    table: &'a [(&'a str, &'a str)],
+) -> Option<(&'a str, &'a str)> {
+    table.iter().copied().find(|(command, _)| {
+        if !input.starts_with(command) {
+            return false;
+        }
+        let word = command
+            .chars()
+            .last()
+            .is_some_and(|character| character.is_ascii_alphabetic());
+        let next = input
+            .get(command.len()..)
+            .and_then(|tail| tail.chars().next());
+        !word || !next.is_some_and(|character| character.is_ascii_alphabetic())
+    })
+}
+
+/// Whether a command draws its argument, leaving only the argument to show.
+fn styled_command(name: &str) -> bool {
+    const STYLED: &[&str] = &[
+        "mathbb",
+        "mathrm",
+        "mathbf",
+        "mathit",
+        "mathcal",
+        "mathfrak",
+        "mathscr",
+        "mathsf",
+        "mathtt",
+        "boldsymbol",
+        "bm",
+        "operatorname",
+        "text",
+        "textnormal",
+        "textup",
+        "textbf",
+        "textit",
+        "texttt",
+        "textsf",
+        "textrm",
+        "mbox",
+        "hbox",
+    ];
+    STYLED.contains(&name)
 }
 
 /// Converts scripts into Unicode where the alphabet has matching glyphs.
@@ -451,6 +490,22 @@ mod tests {
     }
 
     #[test]
+    fn layout_commands_draw_nothing_of_their_own() {
+        for (source, expected) in [
+            ("\\(\\left( \\frac{a}{b} \\right)\\)", "((a/b))"),
+            ("\\(\\left. \\frac{a}{b} \\right|\\)", "(a/b)|"),
+            ("\\(\\bigl[ x \\bigr]\\)", "[x]"),
+            ("\\(a\\,b\\)", "ab"),
+            ("\\(a\\;b\\)", "ab"),
+        ] {
+            let segments = math_segments(source);
+            let drawn = segments[0].text.replace(' ', "");
+            assert_eq!(drawn, expected, "{source}");
+            assert!(!drawn.contains('\\'), "{source} keeps a command");
+        }
+    }
+
+    #[test]
     fn common_math_renders_as_unicode() {
         let segments = math_segments("\\(\\sqrt{x_1} \\leq \\alpha_{n}\\)");
         assert_eq!(segments.len(), 1);
@@ -458,14 +513,24 @@ mod tests {
     }
 
     #[test]
-    fn unknown_commands_are_kept() {
-        let segments = math_segments("\\(\\operatorname{sin} x\\)");
-        assert_eq!(segments.len(), 1);
-        assert_eq!(segments[0].text, "\\operatorname{sin} x");
-        let segments = math_segments("\\(\\text{bold}\\)");
-        assert_eq!(segments[0].text, "bold");
-        let segments = math_segments("\\(\\textbf{bold}\\)");
-        assert_eq!(segments[0].text, "\\textbf{bold}");
+    fn a_styled_argument_shows_its_argument() {
+        for (source, expected) in [
+            ("\\(\\operatorname{sin} x\\)", "sin x"),
+            ("\\(\\text{bold}\\)", "bold"),
+            ("\\(\\textbf{bold}\\)", "bold"),
+            ("\\(\\mathbb{R}\\)", "R"),
+            ("\\(\\mathrm{d}x\\)", "dx"),
+        ] {
+            let segments = math_segments(source);
+            assert_eq!(segments.len(), 1, "{source}");
+            assert_eq!(segments[0].text, expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_command_mathjax_does_not_draw_stays_readable() {
+        let segments = math_segments("\\(\\notacommand{x}\\)");
+        assert_eq!(segments[0].text, "\\notacommand{x}");
     }
 
     #[test]
@@ -476,7 +541,7 @@ mod tests {
 
     #[test]
     fn a_later_pair_survives_an_unclosed_opener() {
-        let segments = math_segments("a \\(b $$x^2$$");
+        let segments = math_segments("a \\(b \\[x^2\\]");
         let texts = segments
             .iter()
             .map(|segment| segment.text.as_str())
@@ -505,9 +570,9 @@ mod tests {
     }
 
     #[test]
-    fn unknown_command_group_ends_at_its_brace() {
-        let segments = math_segments("\\(\\operatorname{sin} x^2 + \\alpha\\)");
-        assert_eq!(segments[0].text, "\\operatorname{sin} x² + α");
+    fn a_group_ends_at_its_own_brace() {
+        let segments = math_segments("\\(\\notacommand{sin} x^2 + \\alpha\\)");
+        assert_eq!(segments[0].text, "\\notacommand{sin} x² + α");
     }
 
     #[test]

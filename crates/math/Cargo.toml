@@ -15,6 +15,7 @@ typst-syntax = "0.14"
 
 [dev-dependencies]
 latex-rust.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
