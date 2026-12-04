@@ -78,6 +78,10 @@ fn registering_a_tag_the_collection_holds_is_refused() {
         store.register_tag("verbs").is_err(),
         "a tag on a note counts"
     );
+    assert!(
+        store.register_tag("travel spanish").is_err(),
+        "every name a field holds is checked"
+    );
     assert_eq!(counts(&store).len(), 3, "nothing new is stored");
 }
 

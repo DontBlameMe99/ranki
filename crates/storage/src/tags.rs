@@ -443,11 +443,18 @@ pub fn register(conn: &Connection, tag: &str) -> Result<String, StoreError> {
     if tag.trim().is_empty() {
         return Err(invalid("a tag needs a name"));
     }
-    // A tags field names several tags, so the first one is what a register
-    // of that field would store.
-    let name = normalize_name(split_tags(tag).next().unwrap_or(tag));
-    if let Some(existing) = Registry::open(conn)?.lookup(&name) {
-        return Err(invalid(format!("A tag named {existing} already exists")));
+    let held = counts(conn)?;
+    for part in split_tags(tag) {
+        let name = normalize_name(part);
+        if let Some(existing) = held
+            .iter()
+            .find(|usage| usage.name.eq_ignore_ascii_case(&name))
+        {
+            return Err(invalid(format!(
+                "A tag named {} already exists",
+                existing.name
+            )));
+        }
     }
     let usn = update_col(conn, false)?;
     canonify(&[tag.to_owned()], conn, usn)?
