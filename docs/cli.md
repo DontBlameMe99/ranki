@@ -106,6 +106,37 @@ new_per_day = 20
 reviews_per_day = 200
 ```
 
+## Frame times
+
+A build with `--features frame-hud` draws a frame-time readout in the window's
+top right corner, over every screen and dialog:
+
+```bash
+cargo run --features frame-hud -- gui
+```
+
+It is a development aid, compiled only into builds that ask for it: a release
+carries no readout, no frame hook, and none of the strings or counters behind
+it.
+
+```text
+144 Hz  144 fps  144 shown  2 missed
+gaps 6.9-13.9 ms  update 1.02  encode 0.22  max 6.4 ms
+worst paint 0.4  72 frames  0 skipped  3840x2160@2
+```
+
+The first line is the display and the cadence: the monitor's refresh rate, the
+frames the window drew and the compositor showed per second, and the refreshes a
+frame left empty. The second is the time a frame took and the shortest and
+longest gap between frames that reached the screen. The third names the slowest
+stage with its mean (paint, glyph, layout, text, submit, or present), then the
+frames drawn and skipped, and the pixels drawn with the device scale.
+
+All three cover the frames a window drew, so a resting window keeps its last
+line instead of drawing frames to report zero. Where the compositor does not
+publish presentation times (`wp_presentation`), the `shown` field and the `gaps`
+span are left out.
+
 ## Completions
 
 ```bash

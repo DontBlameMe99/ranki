@@ -101,24 +101,33 @@ pub fn run(
     let scene_seeded = env::args().any(|argument| {
         argument == "--scene" || argument.starts_with("--scene=")
     });
-    App::new(spec)
-        .init(move || {
-            let launch = app::Launch {
-                store,
-                options,
-                save_settings,
-                sync_at_startup,
-                startup_sync_result,
-                shared_update,
-            };
-            let mut state = if scene_seeded {
-                app::State::launch(launch)
-            } else {
-                app::State::launch_loading(launch)
-            };
-            state.scheduler_update = scheduler_update;
-            state
-        })
+    // A development build measures the window; without the feature no hook is attached and
+    // nothing else in the app knows the readout exists.
+    #[cfg(feature = "frame-hud")]
+    let (app, run_hud) = app::hud::hooks(App::new(spec));
+    #[cfg(not(feature = "frame-hud"))]
+    let app = App::new(spec);
+    app.init(move || {
+        let launch = app::Launch {
+            store,
+            options,
+            save_settings,
+            sync_at_startup,
+            startup_sync_result,
+            shared_update,
+        };
+        let mut state = if scene_seeded {
+            app::State::launch(launch)
+        } else {
+            app::State::launch_loading(launch)
+        };
+        state.scheduler_update = scheduler_update;
+        #[cfg(feature = "frame-hud")]
+        {
+            state.hud = run_hud;
+        }
+        state
+    })
         // A settled headless capture waits for the collection read, so a
         // snapshot of the real collection shows the decks instead of the
         // loading panel.

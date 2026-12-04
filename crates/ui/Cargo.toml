@@ -5,6 +5,11 @@ repository.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# The frame-time readout behind the window, compiled only into builds that ask for it with
+# `--features frame-hud`. A release never carries it.
+frame-hud = []
+
 [dependencies]
 chrono.workspace = true
 imagesize.workspace = true

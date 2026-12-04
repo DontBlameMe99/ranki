@@ -90,6 +90,12 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     // The status bar is not the app's to draw on: the shell gives up that strip
     // to the system and keeps the screens and their height math below it.
     let [system_top, _, _, _] = cx.safe_area();
+    // Above every overlay, and outside the keyboard band: the frame-time readout
+    // measures the window, so nothing the shell does may move it.
+    #[cfg(feature = "frame-hud")]
+    let hud_layer = layer.into_iter().chain(state.hud.view(colors, system_top));
+    #[cfg(feature = "frame-hud")]
+    let layer: Vec<El> = hud_layer.collect();
     kit::root(
         at_once(
             col()
@@ -264,6 +270,19 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("root").is_some(), "the shell is mounted");
         assert_eq!(rt.state.view, View::Decks);
+    }
+
+    #[cfg(feature = "frame-hud")]
+    #[test]
+    fn the_frame_hud_floats_in_the_top_right() {
+        let (_dir, mut state) = seeded();
+        state.hud = super::super::Hud::default();
+        state.hud.set_line("144 Hz  144 fps");
+        let mut rt = shell(state);
+        rt.frame(0.0);
+        let hud = rt.find("frame-hud").expect("the HUD is mounted");
+        assert!(hud.0 > 640.0, "it sits in the right half: {hud:?}");
+        assert!(hud.1 < 40.0, "it sits at the top: {hud:?}");
     }
 
     #[test]

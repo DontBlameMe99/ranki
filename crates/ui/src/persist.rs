@@ -73,6 +73,8 @@ pub fn capture(state: &State) -> UiState {
         kit_cache: _,
         startup_load: _,
         scheduler_update: _,
+        #[cfg(feature = "frame-hud")]
+            hud: _,
     } = state;
 
     UiState {

@@ -106,7 +106,7 @@ jobs:
             cargo-test-${{ hashFiles('Cargo.lock', 'flake.lock') }}-
             cargo-test-
 
-      - run: nix develop .#ci --command cargo nextest run --profile ci --workspace --all-targets --no-fail-fast
+      - run: nix develop .#ci --command cargo nextest run --profile ci --workspace --all-features --all-targets --no-fail-fast
 
       - name: Export the development shell
         if: steps.nix-store.outputs.cache-hit != 'true'

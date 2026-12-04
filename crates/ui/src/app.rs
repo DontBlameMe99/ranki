@@ -3,6 +3,8 @@
 mod action;
 mod collection;
 mod dispatch;
+#[cfg(feature = "frame-hud")]
+pub mod hud;
 pub mod keymap;
 mod keys;
 mod poll;
@@ -17,6 +19,8 @@ mod toast;
 pub use action::{Confirmation, SetAside, UiAction};
 pub use collection::{note_collection_change, request_reload};
 pub use dispatch::dispatch;
+#[cfg(feature = "frame-hud")]
+pub use hud::Hud;
 pub use keymap::{Action, display as display_key};
 pub use keys::{on_key, set_aside_for_key};
 pub use poll::poll;
