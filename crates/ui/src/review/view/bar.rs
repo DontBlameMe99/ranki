@@ -1,5 +1,6 @@
 //! Study top bar: deck name, session progress, queue counters, and end action.
 
+use crate::components::Tip;
 use ranki_model::CardType;
 use ranki_motion::{animations, land};
 use rune::{Cursor, El, Tx, col, el, row, text};
@@ -32,7 +33,7 @@ fn queue_counter(
         .items_center()
         .gap_by(Space::INLINE)
         .pad_b(Space::INLINE)
-        .help(help)
+        .tip(help)
         .rim_on(
             Edge::Bottom,
             if active { hue } else { theme::alpha(hue, 0.0) },
@@ -114,7 +115,7 @@ fn progress_header(state: &AppState, progress_width: f32) -> El {
                 .rounded(Rounding::Pill)
                 .fill(colors.surface0)
                 .clipped(Rounding::Pill)
-                .help("How much of this session's queue you have answered.")
+                .tip("How much of this session's queue you have answered.")
                 .child(
                     el().key("review-progress-fill")
                         .w(progress_width * progress_fraction(state))

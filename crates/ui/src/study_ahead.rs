@@ -3,6 +3,7 @@
 //! Opening it previews how many cards each day adds, so a week of reviews
 //! cannot turn into one 400 card session by surprise.
 
+use crate::components::Tip;
 use ranki_model::FilteredDeck;
 use ranki_model::FilteredOrder;
 use ranki_model::FilteredSearchTerm;
@@ -432,7 +433,7 @@ fn fields(app: &AppState, kit: &kit::Kit) -> El {
                             .build(kit),
                     )
                     .build(kit)
-                    .help("How many days ahead to gather cards from."),
+                    .tip("How many days ahead to gather cards from."),
             ),
         )
         .child(
@@ -453,7 +454,7 @@ fn fields(app: &AppState, kit: &kit::Kit) -> El {
                             .build(kit),
                     )
                     .build(kit)
-                    .help("The most cards to pull into the session."),
+                    .tip("The most cards to pull into the session."),
             ),
         )
 }

@@ -1,5 +1,6 @@
 //! Review activity card: the day heatmap, its legend, and the hover metrics.
 
+use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
 use rune::{El, Tx, col, el, row, text};
@@ -407,7 +408,7 @@ fn metric(
 ) -> El {
     col()
         .key(key)
-        .help(help)
+        .tip(help)
         .child(label(name, 14.0, colors.subtext))
         .child(strong(value, 28.0, hue).margin_t(Space::INLINE))
 }

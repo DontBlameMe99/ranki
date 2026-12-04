@@ -4,6 +4,7 @@
     reason = "the screen renders one tree of builder elements"
 )]
 
+use crate::components::Tip;
 use std::borrow::Cow;
 
 use ranki_model::TagUsage;
@@ -291,7 +292,7 @@ fn row_key(state: &AppState, index: usize) -> Cow<'_, str> {
 fn add_button(style: Style) -> El {
     components::button(style, Tone::Primary, &icons::PLUS_THIN, "Add tag")
         .key("tags-add")
-        .help("Add a tag")
+        .tip("Add a tag")
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             open_add(state, tx);
         })
@@ -301,7 +302,7 @@ fn add_button(style: Style) -> El {
 fn delete_unused_button(style: Style) -> El {
     components::button(style, Tone::Ghost, &icons::TRASH, "Delete unused")
         .key("tags-delete-unused")
-        .help("Delete every tag no note uses")
+        .tip("Delete every tag no note uses")
         .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
             ask_remove_unused(state);
         })
@@ -359,7 +360,7 @@ fn open_cell(tag: &TagUsage, selected: bool, style: Style) -> El {
             .key(format!("tags-select-{name}"))
             .role("button")
             .label(format!("Select tag {name}"))
-            .help(format!("Select tag {name}, double click to rename"))
+            .tip(format!("Select tag {name}, double click to rename"))
             .checked(selected)
             .grow(1.0)
             .min_w(0.0)

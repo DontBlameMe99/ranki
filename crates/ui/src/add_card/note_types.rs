@@ -1,5 +1,6 @@
 //! Note-type tabs and the cards that switch the form between them.
 
+use crate::components::Tip;
 use ranki_model::{NoteModel, StockModelKind};
 use rune::{Color, El, Icon, Tx, col, row, text};
 use rune_kit as kit;
@@ -215,7 +216,7 @@ pub(super) fn note_cards(
         .role("radio")
         .label(label.clone())
         .focus_selected(selected)
-        .help(tab_help(state, index))
+        .tip(tab_help(state, index))
         .cursor(rune::Cursor::Pointer)
         .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
             select_model(s, index, tx);

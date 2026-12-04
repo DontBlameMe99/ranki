@@ -1,5 +1,6 @@
 //! Card count tiles: new, learning, review, and total.
 
+use crate::components::Tip;
 use rune::{El, col, el};
 
 use crate::theme::{Bordered, Palette, Rounding};
@@ -56,7 +57,7 @@ impl State {
                     .pad_y(Space::BLOCK)
                     .rounded(Rounding::Control)
                     .fill(colors.mantle)
-                    .help(help)
+                    .tip(help)
                     .child(dot_label(hue, name, colors.subtext))
                     .child(
                         strong(value.to_string(), 28.0, colors.text)

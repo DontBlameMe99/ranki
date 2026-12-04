@@ -1,5 +1,6 @@
 //! Deck options dialog layout: the scroll body, its fields, and its footer.
 
+use crate::components::Tip;
 use rune::{El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, row, text};
 use rune_kit as kit;
 
@@ -194,5 +195,5 @@ where
                 .build(kit),
         )
         .build(kit)
-        .help(help)
+        .tip(help)
 }

@@ -111,6 +111,7 @@ fn sound_row(state: &AppState, name: &str, colors: Palette) -> El {
         .rounded(Rounding::Pill)
         .fill(colors.surface0)
         .cursor(Cursor::Pointer)
+        // The card body is memoized, so a tooltip anchor there would never mount.
         .help(String::from("Play sound"))
         .key(format!("sound-{name}"))
         .child(components::icon(&icons::PLAY, 14.0, colors.mauve))

@@ -215,6 +215,7 @@ fn the_buffer_field_steps_and_explains_itself() {
         "the field should explain the buffer, got {help:?}"
     );
     rt.pointer_move(field.rect[0] + 40.0, field.rect[1] + field.rect[3] * 0.5);
+    rt.frame(0.05);
     rt.frame(TOOLTIP_DELAY + 0.05);
     let (tip, _) = rt.help_tooltip().expect("a tooltip on the buffer field");
     assert_eq!(tip, help);

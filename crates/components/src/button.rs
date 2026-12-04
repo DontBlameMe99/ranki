@@ -13,6 +13,7 @@ use crate::theme::{
     self, BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_TEXT_SIZE, Bordered, Palette,
     Rounding, Style,
 };
+use crate::tip::Tip;
 
 use super::{
     badge::{icon as badge_icon, keycap},
@@ -50,7 +51,7 @@ pub fn button<S: 'static>(
             )
             // The label is the tooltip, so a button explains itself on hover
             // without its screen passing anything.
-            .help(words),
+            .tip(words),
     )
 }
 
@@ -111,7 +112,7 @@ pub fn toolbar_button<S: 'static>(
                     .min_w(0.0)
                     .truncate(),
             )
-            .help(label)
+            .tip(label)
             .on_press_tx(handler),
     )
 }
