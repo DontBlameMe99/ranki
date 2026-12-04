@@ -20,9 +20,14 @@ pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if state.view == View::AddCard && matches!(event.key, Key::Escape) {
         return dispatch_key(state, UiAction::CancelAdd, tx);
     }
-    // Enter shows the answer in Review and confirms dialogs. It stays fixed,
-    // so it runs before a configurable key.
-    if state.view == View::Review && matches!(event.key, Key::Enter) {
+    // Bare Enter shows the answer in Review and confirms dialogs. It stays
+    // fixed, so it runs before a configurable key; a modified Enter may bind.
+    let modified =
+        event.mods.cmd || event.mods.ctrl || event.mods.alt || event.mods.shift;
+    if state.view == View::Review
+        && matches!(event.key, Key::Enter)
+        && !modified
+    {
         return dispatch_key(state, UiAction::Reveal, tx);
     }
     if let Some(action) = keymap::action_for(state, event) {

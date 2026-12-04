@@ -402,3 +402,26 @@ fn enter_reveals_even_with_a_browse_binding() -> Result<(), String> {
     assert_eq!(f.rt.state.review.phase, Phase::Answer);
     Ok(())
 }
+
+#[test]
+fn a_modified_enter_can_bind_in_review() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, _| {
+        state.options.shortcuts.insert("browse", "alt+enter");
+    });
+    start_review(&mut f);
+    press(
+        &mut f.rt,
+        Key::Enter,
+        Mods {
+            alt: true,
+            ..Mods::default()
+        },
+    );
+    assert_eq!(
+        f.rt.state.view,
+        View::Browse,
+        "Alt+Enter runs the bound Browse action"
+    );
+    Ok(())
+}
