@@ -2,6 +2,7 @@
 
 use crate::theme::Pad;
 use crate::theme::Space;
+use ranki_motion::{AttentionState, RejectedState};
 use rune::{
     Align, Cx, El, ScrollSpec, TextStyle, Tx, col, edit_access, el, row, text,
 };
@@ -346,24 +347,44 @@ fn shortcut_row(
                     listening.refusal.is_some(),
                 ))
                 .child(cancel_capture(colors));
-            return row;
-        }
-        if let Some(refusal) = &listening.refusal {
+        } else if let Some(refusal) = &listening.refusal {
             row = row
                 .child(refusal_text(colors, refusal.reason()))
                 .child(refused_keycap(colors, refusal.sequence()))
                 .child(cancel_capture(colors));
-            return row;
+        } else {
+            row = row
+                .child(listening_keycap(colors, action))
+                .child(cancel_capture(colors));
         }
-        row = row
-            .child(listening_keycap(colors, action))
-            .child(cancel_capture(colors));
-        return row;
+    } else {
+        if changed {
+            row = row.child(reset_button(colors, action));
+        }
+        row = row.child(keycap_button(colors, action, sequence));
     }
-    if changed {
-        row = row.child(reset_button(colors, action));
-    }
-    row.child(keycap_button(colors, action, sequence))
+
+    let refused = capture.is_some_and(|listening| listening.refusal.is_some());
+    let playing = state.animations();
+    let motion = ranki_motion::animations();
+    let nudged = motion.rejected.apply(
+        row,
+        if refused {
+            RejectedState::Rejected
+        } else {
+            RejectedState::Clear
+        },
+        playing,
+    );
+    motion.attention.apply(
+        nudged,
+        if capture.is_some() {
+            AttentionState::Attentive
+        } else {
+            AttentionState::Rest
+        },
+        playing,
+    )
 }
 
 /// The key that rebinds an action when pressed.
