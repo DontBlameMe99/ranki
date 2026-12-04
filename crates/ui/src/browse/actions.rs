@@ -516,7 +516,12 @@ fn bury_cards_in(store: &mut dyn Store, ids: &[Id], bury: bool) -> Outcome {
         Err(error) => return failed(error),
     };
     for card in loaded {
-        if bury != is_buried(card.queue) {
+        let candidate = if bury {
+            card.queue.is_due()
+        } else {
+            is_buried(card.queue)
+        };
+        if candidate {
             candidates.push(card.id);
             outcome.before.push(card);
         }
