@@ -570,6 +570,38 @@ fn a_hovered_row_keeps_its_content_slots() -> Result<(), String> {
     Ok(())
 }
 
+/// The whole card takes the pointer, not only its words: resting past the
+/// actions' end still lights the card, and the card itself names no tooltip.
+#[test]
+fn the_whole_card_lights_under_the_pointer() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    tag_card(&mut f, 0, &["language::verbs"])?;
+    f.rt.update(|state, _tx| state.reload_collection());
+    open_screen(&mut f.rt);
+
+    let row = by_key(&f.rt, "tags-row-language::verbs");
+    let card = by_key(&f.rt, "tags-select-language::verbs");
+    assert_near(card.rect[2], row.rect[2], "the card spans its row");
+    f.rt.pointer_move(
+        row.rect[0] + row.rect[2] - Space::INLINE.px(),
+        row.rect[1] + row.rect[3] * 0.5,
+    );
+    for _ in 0..40 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    assert_near(
+        by_key(&f.rt, "tags-select-language::verbs").hover,
+        1.0,
+        "the card lights anywhere under the pointer",
+    );
+    assert!(
+        f.rt.help_tooltip().is_none(),
+        "the card names no tooltip: {:?}",
+        f.rt.help_tooltip()
+    );
+    Ok(())
+}
+
 #[test]
 fn the_search_action_opens_browse_on_the_cards_that_carry_it()
 -> Result<(), String> {
