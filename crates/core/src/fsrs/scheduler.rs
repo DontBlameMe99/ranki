@@ -313,8 +313,14 @@ impl FsrsScheduler {
     }
 
     /// True for the cards Anki rounds before it fuzzes the new interval.
+    ///
+    /// Again keeps its own rule on every card type, unrounded and unfuzzed, so
+    /// this only decides the other three buttons.
     const fn rounds_before_fuzz(ctx: &ReviewContext<'_>) -> bool {
-        matches!(ctx.card.card_type, CardType::New | CardType::Learning)
+        matches!(
+            ctx.card.card_type,
+            CardType::New | CardType::Learning | CardType::Relearning
+        )
     }
 
     /// Anki's floor for a learning button.
@@ -519,11 +525,7 @@ impl FsrsScheduler {
             StepConfig {
                 steps,
                 relearning,
-                graduation_interval: if relearning {
-                    ctx.card.interval.max(1)
-                } else {
-                    prepared.graduation
-                },
+                graduation_interval: prepared.graduation,
                 initial_ease: self.preset.initial_ease,
                 card_factor: prepared.card_factor,
                 revlog_factor: prepared.revlog_factor,
@@ -719,13 +721,7 @@ impl FsrsScheduler {
             previews.iter_mut().zip(RATINGS).zip(intervals)
         {
             let ctx = self.context(card, rating, timing, last_review_secs, 0);
-            let graduation = if ctx.card.card_type == CardType::Relearning
-                && ctx.card.interval > 0
-            {
-                ctx.card.interval
-            } else {
-                interval.max(1)
-            };
+            let graduation = interval.max(1);
             *preview = self.preview_interval_for(&ctx, graduation);
         }
         previews

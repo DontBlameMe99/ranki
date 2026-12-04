@@ -1173,7 +1173,7 @@ fn packed_learning_steps_are_decoded() {
 }
 
 #[test]
-fn lapse_preserves_the_pending_interval_and_ease() {
+fn lapse_preserves_the_pending_ease_and_graduates_from_the_model() {
     let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
     let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
     let card = reviewed_fsrs_card();
@@ -1190,9 +1190,53 @@ fn lapse_preserves_the_pending_interval_and_ease() {
         .schedule_timed(&lapse.card, Rating::Good, &timing, None, 0)
         .unwrap();
     assert_eq!(graduation.card.card_type, CardType::Review);
-    assert_eq!(graduation.card.interval, lapse.card.interval);
+    assert_eq!(
+        graduation.card.interval, 2,
+        "a relearning card graduates with the model interval"
+    );
     assert_eq!(graduation.card.factor, lapse.card.factor);
     assert_eq!(graduation.revlog.kind, RevLogKind::Relearn);
+}
+
+#[test]
+fn a_relearning_card_graduates_from_the_model_like_a_learning_card() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
+    let data = String::from(r#"{"s":5.0,"d":7.0,"lrt":1698272000}"#);
+    let relearning = Card {
+        card_type: CardType::Relearning,
+        queue: CardQueue::Learning,
+        interval: 10,
+        left: 1,
+        data: data.clone(),
+        ..base_card()
+    };
+    let learning = Card {
+        card_type: CardType::Learning,
+        queue: CardQueue::Learning,
+        interval: -600,
+        left: 1,
+        data,
+        ..base_card()
+    };
+    let batched = scheduler.preview_all(&relearning, NOW, COLLECTION_START);
+    for rating in [Rating::Good, Rating::Easy] {
+        let graduated = scheduler
+            .schedule(&relearning, rating, NOW, COLLECTION_START)
+            .card
+            .interval;
+        let index = RATINGS.iter().position(|item| *item == rating).unwrap();
+        assert_eq!(
+            graduated, batched[index],
+            "{rating:?} batched preview differs"
+        );
+        let expected =
+            scheduler.preview(&learning, rating, NOW, COLLECTION_START);
+        assert_eq!(graduated, expected, "{rating:?} graduation differs");
+        assert_ne!(
+            graduated, relearning.interval,
+            "{rating:?} kept the old interval"
+        );
+    }
 }
 
 #[test]
