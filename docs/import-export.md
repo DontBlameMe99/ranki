@@ -1,0 +1,50 @@
+# Import and export
+
+```bash
+ranki import shared.apkg
+ranki export notes.apkg
+ranki import backup.colpkg --yes
+ranki export-colpkg backup.colpkg
+```
+
+An `.apkg` import merges notes, cards, and media into the collection.
+`--update-notes` and `--update-notetypes` accept `if-newer` (the default),
+`always`, or `never`. `--no-scheduling`, `--no-deck-configs`, and
+`--merge-notetypes` change what comes along.
+
+Ranki tells a `.colpkg` from an `.apkg` by its contents, so renaming a file does
+not turn a merge into a restore. A restore replaces the collection and needs
+`--yes`. It validates the package, keeps existing media files, and saves the
+previous collection as `collection.pre-restore.anki2`, or a numbered variant,
+beside it.
+
+Export refuses to overwrite an existing file unless you pass `--force`.
+`--no-scheduling`, `--no-deck-configs`, `--no-media`, and `--legacy` control what
+goes in.
+
+In the window, Export data in Settings writes the collection and its media to a
+`.colpkg` you choose. Android has no save dialog, so the phone writes
+`collection.colpkg` into the data directory instead.
+
+Import deck on the Decks screen merges `.apkg` files and adds `.csv` notes. It
+refuses a `.colpkg`, since replacing the collection is the command's job. A CSV
+import previews its first rows and maps each column onto a note type field.
+
+## Shared decks that update
+
+Ranki records the file every `.apkg` import read in `ranki-shared.json`, so a
+newer copy of the same package updates those notes in place. Cards you have
+studied keep their scheduling. Ranki never downloads anything: you save the
+package, and the file is the source.
+
+```bash
+ranki shared
+ranki shared --update
+ranki shared --forget
+```
+
+`ranki shared` lists the linked packages and marks one whose file changed as
+`newer file waiting`. Commands that can change the collection apply those copies
+first, and so does opening the window. `ranki import` is the exception, because
+its flags decide what happens to note text. `--forget` stops watching a package,
+and a `.colpkg` is never applied as an update.

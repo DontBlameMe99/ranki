@@ -8,6 +8,11 @@ Usage: android/scripts/build-apk.sh [debug|release]
 Builds the existing ranki cdylib with cargo-ndk, then assembles the APK with
 Gradle. The default variant is debug.
 
+Needs cargo-ndk 4.1.2 and the aarch64-linux-android and x86_64-linux-android
+Rust targets, JDK 17, Android SDK platform 36 with build-tools 36, an NDK, and
+network access on the first Gradle run. ANDROID_HOME or ANDROID_SDK_ROOT names
+the SDK, and ANDROID_NDK_HOME picks the NDK.
+
 RANKI_ABIS sets the packaged ABIs as a space-separated list of cargo-ndk
 targets. The default is "arm64-v8a x86_64", which covers phones and emulators.
 EOF
