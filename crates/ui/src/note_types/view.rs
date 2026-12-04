@@ -181,19 +181,23 @@ impl State {
                         "note-types-create-cloze",
                     )),
             );
+        let mut name = line_input(
+            style,
+            &create.name,
+            "note-types-create-name",
+            "Note type name",
+            "Note type name",
+            dialog_name_of,
+        );
+        if create.error.is_some() {
+            name = name.rim(style.colors.red);
+        }
         let mut body = col()
             .w_full()
             .pad(Space::SECTION)
             .pad_t(Space::NONE)
             .gap_by(Space::BLOCK)
-            .child(line_input(
-                style,
-                &create.name,
-                "note-types-create-name",
-                "Note type name",
-                "Note type name",
-                dialog_name_of,
-            ))
+            .child(name)
             .child(choice)
             .child(
                 text(create.shape.caption())

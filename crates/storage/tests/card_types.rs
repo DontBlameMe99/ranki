@@ -734,7 +734,7 @@ fn note_fields(store: &Collection, note_id: i64) -> Vec<String> {
 }
 
 #[test]
-fn a_created_note_type_takes_a_fresh_id_and_a_unique_name() {
+fn a_created_note_type_takes_a_fresh_id_and_a_free_name() {
     let (_dir, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
     let created = store.create_model(&custom_model("Vocab")).expect("create");
@@ -749,11 +749,12 @@ fn a_created_note_type_takes_a_fresh_id_and_a_unique_name() {
             .any(|model| model.id == created.id)
     );
 
-    let second = store
-        .create_model(&custom_model("VOCAB"))
-        .expect("duplicate");
-    assert_eq!(second.name, "VOCAB+");
-    assert_ne!(second.id, created.id);
+    let stored = store.models().expect("models").len();
+    assert!(
+        store.create_model(&custom_model("VOCAB")).is_err(),
+        "a name the collection holds is refused"
+    );
+    assert_eq!(store.models().expect("models").len(), stored);
 }
 
 #[test]

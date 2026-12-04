@@ -1,5 +1,6 @@
 //! Tag actions: the collection's tag list, the store writes, and the dialog.
 
+use ranki_model::StoreError;
 use rune::{PointerPress, TextEdit, Tx};
 
 use crate::app::{Confirmation, State as AppState, ToastKind, View};
@@ -106,6 +107,8 @@ pub fn submit(state: &mut AppState) {
             refresh(state);
             state.toast(ToastKind::Success, saved(&kind, notes));
         }
+        // A name the store refuses reads as the dialog's own message.
+        Err(StoreError::InvalidData(message)) => fail(state, message),
         Err(error) => fail(state, format!("Could not save tag: {error}")),
     }
 }

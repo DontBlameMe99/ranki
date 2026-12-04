@@ -595,6 +595,19 @@ fn by_key(rt: &Rt, key: &str) -> ElementInfo {
         .unwrap_or_else(|| panic!("no element with key {key}"))
 }
 
+/// The box a one-line field draws around itself, found through the field's key.
+fn field_box(rt: &Rt, key: &str) -> ElementInfo {
+    let path = by_key(rt, key).path;
+    let Some((parent, _)) = path.rsplit_once('/') else {
+        panic!("{key} sits at the root");
+    };
+    let box_path = parent.to_owned();
+    rt.elements()
+        .into_iter()
+        .find(|element| !element.exiting && element.path == box_path)
+        .unwrap_or_else(|| panic!("no box around {key}"))
+}
+
 /// The focusable text box inside a field box, found through the field's key so
 /// a formatting bar that wraps under it cannot be hit instead.
 pub fn field_editor(rt: &Rt, field: &str) -> Result<ElementInfo, String> {
