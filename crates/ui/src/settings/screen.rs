@@ -55,7 +55,7 @@ impl State {
                         .child(easy_days)
                         .child(backup)
                         .child(sync::view(state, cx))
-                        .child(about_card(state, colors, compact)),
+                        .child(about_card(colors, compact)),
                 ),
             kit::ScrollBarStyle::from_kit(&kit),
         )
@@ -74,6 +74,7 @@ mod tests {
         Options,
         app::{self, Launch, State, View},
         build_info,
+        settings::about::address,
         settings::study::set_load_balancing,
         sync::{self, SyncActivity},
         theme,
@@ -149,7 +150,7 @@ mod tests {
             ("settings-easy-days", 976.0, 331.0),
             ("settings-backup", 1331.0, 389.0),
             ("settings-sync", 1744.0, 235.0),
-            ("settings-about", 2003.0, 311.0),
+            ("settings-about", 2003.0, 386.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
@@ -191,10 +192,17 @@ mod tests {
                 "missing {copy} in the About card"
             );
         }
-        for key in ["about-report-issue", "about-source"] {
-            let button = by_key(&rt, key);
-            assert_eq!(button.role, "button", "{key} role");
-            near(button.rect[3], 44.0, key);
+        for url in [build_info::ISSUES, build_info::SOURCE] {
+            let shown = address(url);
+            assert!(
+                rt.elements().iter().any(|element| {
+                    element.path.starts_with(&prefix)
+                        && element.role == "link"
+                        && element.key.as_deref() == Some(url)
+                        && element.text.as_deref() == Some(shown.as_str())
+                }),
+                "missing a link to {url} shown as {shown} in the About card"
+            );
         }
 
         let title = rt
@@ -299,11 +307,14 @@ mod tests {
         near(about.rect[2], 358.0, "phone about width");
         let report = by_key(&rt, "about-report-issue");
         let source = by_key(&rt, "about-source");
-        assert!(
-            source.rect[0] + source.rect[2] <= about.rect[0] + about.rect[2],
-            "both About links must fit on phone"
-        );
-        assert!(report.rect[0] >= about.rect[0], "report link starts inside");
+        for value in [report, source] {
+            assert!(
+                value.rect[0] >= about.rect[0]
+                    && value.rect[0] + value.rect[2]
+                        <= about.rect[0] + about.rect[2],
+                "an About link must fit inside the card on phone"
+            );
+        }
 
         Ok(())
     }
