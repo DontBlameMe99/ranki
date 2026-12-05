@@ -125,6 +125,9 @@ pub(crate) fn manual_sync<T: SyncTransport>(
                 SyncOutcome::Conflict { reason } => {
                     return Err(ManualSyncError::Conflict(reason.clone()));
                 }
+                SyncOutcome::Offline => {
+                    return Err(ManualSyncError::Sync(SyncError::Offline));
+                }
                 SyncOutcome::RetryLater { reason } => {
                     return Err(ManualSyncError::RetryLater(reason.clone()));
                 }
@@ -168,6 +171,7 @@ pub(super) fn outcome_text(outcome: &SyncOutcome) -> String {
         SyncOutcome::Uploaded => String::from("uploaded"),
         SyncOutcome::Downloaded => String::from("downloaded"),
         SyncOutcome::Conflict { reason } => format!("conflict: {reason}"),
+        SyncOutcome::Offline => String::from("offline"),
         SyncOutcome::RetryLater { reason } => format!("retry later: {reason}"),
     }
 }
@@ -222,6 +226,23 @@ mod tests {
                 "empty": false
             }))
         );
+        assert_eq!(transport.request_count(), 1);
+    }
+
+    #[test]
+    fn manual_sync_without_a_network_stops_with_the_reason() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = settings(directory.path());
+        let mut transport = MockTransport::new()
+            .with_failure(SyncMethod::Meta, ranki_sync::SyncError::Offline);
+        let error = manual_sync(
+            TransportRef(&mut transport),
+            &settings,
+            Some(&SyncAuth::stored("stored-hkey")),
+            SyncMode::Safe,
+        )
+        .expect_err("offline sync must not report success");
+        assert_eq!(error.to_string(), "no network connection");
         assert_eq!(transport.request_count(), 1);
     }
 

@@ -96,6 +96,8 @@ pub enum SyncOutcome {
         /// Reason the automatic sync stopped.
         reason: String,
     },
+    /// The device had no network connection, so nothing was attempted.
+    Offline,
     /// Transient failures remain after bounded retries.
     RetryLater {
         /// Reason the sync should be retried later.
@@ -712,6 +714,10 @@ impl<T: SyncTransport> SyncClient<T> {
             Ok((outcome, media_usn)) => {
                 Ok(SyncedCollection { outcome, media_usn })
             }
+            Err(SyncError::Offline) => Ok(SyncedCollection {
+                outcome: SyncOutcome::Offline,
+                media_usn: 0,
+            }),
             Err(error) if error.is_retryable() => {
                 self.state.failures = self.state.failures.saturating_add(1);
                 self.state.save(&self.state_path)?;

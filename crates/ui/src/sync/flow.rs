@@ -129,7 +129,8 @@ pub fn adopt_startup(state: &mut AppState) {
                 state.sync.error = Some(sync_error(&reason));
             }
         }
-        SyncOutcome::NoChanges
+        SyncOutcome::Offline
+        | SyncOutcome::NoChanges
         | SyncOutcome::Uploaded
         | SyncOutcome::Downloaded => {}
     }
@@ -244,6 +245,12 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
 /// refresh resumes from its checkpoint, so retrying is cheap and the failure
 /// only needs reporting when it keeps failing in the foreground.
 fn retry_or_report_media(state: &mut AppState, error: &SyncError, tx: &mut Tx) {
+    if *error == SyncError::Offline {
+        // The checkpoint resumes the refresh after the next collection sync,
+        // which cannot happen before the network is back.
+        clear_media_retry(state);
+        return;
+    }
     if error.is_retryable() && state.sync.media_attempts < MEDIA_RETRIES {
         state.sync.media_attempts = state.sync.media_attempts.saturating_add(1);
         let due = state.clock + MEDIA_RETRY_SECONDS;
@@ -555,6 +562,22 @@ mod tests {
         assert!(state.sync.media_retry.is_none());
         assert!(state.sync.auto_disabled);
         assert_eq!(state.toasts.len(), 1);
+        assert_eq!(media_calls(&calls), 0);
+    }
+
+    #[test]
+    fn an_offline_media_refresh_waits_for_the_network_quietly() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, calls) = window_with_idle_media(directory.path());
+        let mut tx = Tx::default();
+        failed_media(&state, SyncError::Offline);
+
+        frame(&mut state, 100.0, &mut tx);
+
+        assert!(state.sync.media_retry.is_none());
+        assert_eq!(state.sync.media_attempts, 0);
+        assert!(state.toasts.is_empty());
+        assert!(!state.sync.auto_disabled);
         assert_eq!(media_calls(&calls), 0);
     }
 }
