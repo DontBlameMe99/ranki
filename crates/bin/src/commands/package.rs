@@ -289,18 +289,13 @@ fn stage_sync_state_invalidation(
         return Ok(None);
     };
     if let Some(object) = state.as_object_mut() {
-        let _ = object.insert("last_scm".to_owned(), serde_json::json!(0));
+        // A zero local stamp tells the next sync that a restore is waiting
+        // for a choice, so it asks instead of replacing either side.
         let _ =
             object.insert("last_local_mod".to_owned(), serde_json::json!(0));
-        // A state without a remote stamp would otherwise take the
-        // unstamped path, which can download over a restored collection.
-        // A saved `None` is written as `null`, so both forms need the stamp.
-        if object
-            .get("last_mod")
-            .is_none_or(serde_json::Value::is_null)
-        {
-            let _ = object.insert("last_mod".to_owned(), serde_json::json!(0));
-        }
+        // An older state still carries the schema stamp the sync no longer
+        // records, so the rewrite drops it.
+        let _ = object.remove("last_scm");
     }
     let permissions = fs::metadata(path)
         .map(|metadata| metadata.permissions())
@@ -589,7 +584,6 @@ mod tests {
         fs::write(
             &state_path,
             serde_json::json!({
-                "last_scm": 42,
                 "last_local_mod": 7,
                 "kept": true
             })
@@ -604,7 +598,6 @@ mod tests {
 
         let state: serde_json::Value =
             serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
-        assert_eq!(state["last_scm"], 0);
         assert_eq!(state["last_local_mod"], 0);
         assert_eq!(state["kept"], true);
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
@@ -616,7 +609,7 @@ mod tests {
         let paths = ranki_model::DataPaths::new(directory.path());
         fs::write(
             &paths.sync_state,
-            serde_json::json!({"last_scm": 42, "kept": true}).to_string(),
+            serde_json::json!({"last_local_mod": 7, "kept": true}).to_string(),
         )
         .unwrap();
         let package = directory.path().join("invalid.colpkg");
@@ -638,7 +631,7 @@ mod tests {
         let state: serde_json::Value =
             serde_json::from_slice(&fs::read(&paths.sync_state).unwrap())
                 .unwrap();
-        assert_eq!(state["last_scm"], 42);
+        assert_eq!(state["last_local_mod"], 7, "the state file is put back");
         assert!(fs::read_dir(directory.path()).unwrap().all(|entry| {
             !entry
                 .unwrap()
@@ -671,7 +664,7 @@ mod tests {
         export_colpkg(&source, &paths.media_dir, &package).unwrap();
         fs::write(
             &paths.sync_state,
-            serde_json::json!({"last_scm": 42, "kept": true}).to_string(),
+            serde_json::json!({"last_local_mod": 7, "kept": true}).to_string(),
         )
         .unwrap();
 
@@ -724,7 +717,6 @@ mod tests {
             &paths.sync_state,
             serde_json::json!({
                 "version": 1,
-                "last_scm": 42,
                 "last_local_mod": 7,
                 "kept": true
             })
@@ -750,11 +742,8 @@ mod tests {
         let state: serde_json::Value =
             serde_json::from_slice(&fs::read(&paths.sync_state).unwrap())
                 .unwrap();
-        assert_eq!(state["last_scm"], 0);
         assert_eq!(state["last_local_mod"], 0);
-        // Without a remote stamp the sync would take the unstamped path and
-        // could download over the restored collection.
-        assert_eq!(state["last_mod"], 0);
+        assert!(state["last_mod"].is_null(), "a restore invents no stamp");
         assert_eq!(state["kept"], true);
         let store = Collection::open(&paths.collection).unwrap();
         assert_eq!(store.find_cards("package front").unwrap().len(), 1);
@@ -787,28 +776,33 @@ mod tests {
         assert!(!staged.exists(), "the staged copy is removed");
     }
 
+    /// The restore marker leaves the recorded remote stamp alone, because it
+    /// describes the collection the server held before the restore.
     #[test]
-    fn staged_invalidation_stamps_both_unstamped_forms() {
-        for saved in [
-            // A state that never synced omits the key.
-            serde_json::json!({"last_scm": 42, "last_local_mod": 7}),
-            // A saved `None` is written as null.
-            serde_json::json!({"last_scm": 42, "last_local_mod": 7, "last_mod": null}),
-        ] {
-            let directory = tempfile::tempdir().unwrap();
-            let state_path = directory.path().join("ranki-sync.json");
-            fs::write(&state_path, saved.to_string()).unwrap();
+    fn staged_invalidation_marks_the_restored_copy_and_drops_a_stale_stamp() {
+        let directory = tempfile::tempdir().unwrap();
+        let state_path = directory.path().join("ranki-sync.json");
+        fs::write(
+            &state_path,
+            serde_json::json!({
+                "last_mod": 1_700_000_000_000_i64,
+                "last_local_mod": 1_700_000_000_000_i64,
+                "last_scm": 42
+            })
+            .to_string(),
+        )
+        .unwrap();
 
-            let mut staged = super::stage_sync_state_invalidation(&state_path)
-                .unwrap()
-                .expect("staged state");
-            super::commit_sync_state_invalidation(&mut staged).unwrap();
+        let mut staged = super::stage_sync_state_invalidation(&state_path)
+            .unwrap()
+            .expect("staged state");
+        super::commit_sync_state_invalidation(&mut staged).unwrap();
 
-            let state: serde_json::Value =
-                serde_json::from_slice(&fs::read(&state_path).unwrap())
-                    .unwrap();
-            assert_eq!(state["last_mod"], 0, "saved as {saved}");
-        }
+        let state: serde_json::Value =
+            serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+        assert_eq!(state["last_mod"], 1_700_000_000_000_i64);
+        assert_eq!(state["last_local_mod"], 0);
+        assert!(state.get("last_scm").is_none(), "the stamp is dropped");
     }
 
     #[test]
@@ -820,7 +814,6 @@ mod tests {
         fs::write(&package, b"not a package").unwrap();
         let original = serde_json::json!({
             "version": 1,
-            "last_scm": 42,
             "last_local_mod": 7,
             "kept": true
         })
@@ -868,7 +861,7 @@ mod tests {
         let untouched = fs::read(&paths.collection).unwrap();
         fs::write(
             &paths.sync_state,
-            serde_json::json!({"last_scm": 42, "kept": true}).to_string(),
+            serde_json::json!({"last_local_mod": 7, "kept": true}).to_string(),
         )
         .unwrap();
         let package = directory.path().join("broken.colpkg");
@@ -897,7 +890,7 @@ mod tests {
         let state: serde_json::Value =
             serde_json::from_slice(&fs::read(&paths.sync_state).unwrap())
                 .unwrap();
-        assert_eq!(state["last_scm"], 42, "the stamps are put back");
+        assert_eq!(state["last_local_mod"], 7, "the state file is put back");
         let leftovers: Vec<_> = fs::read_dir(directory.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -924,7 +917,7 @@ mod tests {
         let untouched = fs::read(&paths.collection).unwrap();
         fs::write(
             &paths.sync_state,
-            serde_json::json!({"last_scm": 42, "kept": true}).to_string(),
+            serde_json::json!({"last_local_mod": 7, "kept": true}).to_string(),
         )
         .unwrap();
 

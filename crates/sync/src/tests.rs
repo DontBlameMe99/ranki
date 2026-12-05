@@ -451,7 +451,6 @@ fn sync_refuses_conflict_without_writing() -> TestResult {
     let state = SyncState {
         host_key: fixture.key(),
         last_mod: Some(100),
-        last_scm: Some(100),
         ..SyncState::default()
     };
     write_state(&fixture.state_path, &state)?;
@@ -487,13 +486,51 @@ fn invalidated_restore_state_blocks_a_transfer_without_stamps() -> TestResult {
         host_key: fixture.key(),
         last_mod: Some(0),
         last_local_mod: Some(0),
-        last_scm: Some(0),
         ..SyncState::default()
     };
     write_state(&fixture.state_path, &state)?;
     let transport = MockTransport::new().with_response(
         SyncMethod::Meta,
         meta_response((300, 100, false, now_secs()?))?,
+    );
+    let mut client = fixture.client(transport)?;
+
+    let outcome = client.sync(None)?;
+
+    assert!(
+        matches!(outcome, SyncOutcome::Conflict { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(client.transport().requests().len(), 1);
+    assert_eq!(fs::read(&fixture.collection)?, before);
+    Ok(())
+}
+
+/// A restore performed by an older build left a zero local stamp beside the
+/// remote stamp it kept, and that state file also carries a schema stamp the
+/// sync no longer reads. The restored copy still needs the manual choice.
+#[test]
+fn a_restore_marked_by_an_older_build_still_asks() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 1))?;
+    let before = fs::read(&fixture.collection)?;
+    let mut state = json!({
+        "version": 1,
+        "endpoint": SyncState::default().endpoint,
+        "host_key": fixture.key(),
+        "last_mod": 900,
+        "last_local_mod": 0,
+        "last_usn": 0,
+        "last_media_usn": 0,
+        "last_success": null,
+        "failures": 0,
+    });
+    // What the older build also wrote; the decision no longer reads it.
+    state["last_scm"] = json!(0);
+    fs::write(&fixture.state_path, state.to_string())?;
+    let transport = MockTransport::new().with_response(
+        SyncMethod::Meta,
+        meta_response((900, 100, false, now_secs()?))?,
     );
     let mut client = fixture.client(transport)?;
 
@@ -577,7 +614,6 @@ fn local_changes_upload_when_remote_is_unchanged() -> TestResult {
         &SyncState {
             host_key: fixture.key(),
             last_mod: Some(100),
-            last_scm: Some(100),
             ..SyncState::default()
         },
     )?;
@@ -603,7 +639,39 @@ fn local_changes_upload_when_remote_is_unchanged() -> TestResult {
     assert_eq!(requests[2].method, SyncMethod::Meta);
     assert_eq!(client.state().last_mod, Some(250));
     assert_eq!(client.state().last_local_mod, Some(200));
-    assert_eq!(client.state().last_scm, Some(500));
+    Ok(())
+}
+
+/// A full upload marks the server copy with the uploader's fresh schema time.
+/// The device that did not change must take that copy without a manual choice.
+#[test]
+fn another_device_upload_downloads_instead_of_asking() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            ..SyncState::default()
+        },
+    )?;
+    let source = fixture.directory.path().join("source.anki2");
+    make_collection(&source, (900, 500, 2))?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((900, 500, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&source)?)?);
+    let mut client = fixture.client(transport)?;
+
+    let outcome = client.sync(None)?;
+
+    assert_eq!(outcome, SyncOutcome::Downloaded);
+    assert_eq!(client.state().last_mod, Some(900));
+    assert_eq!(client.state().last_local_mod, Some(900));
     Ok(())
 }
 
@@ -619,7 +687,6 @@ fn server_restamp_after_upload_is_not_a_remote_change() -> TestResult {
             host_key: fixture.key(),
             last_mod: Some(100),
             last_local_mod: Some(100),
-            last_scm: Some(100),
             ..SyncState::default()
         },
     )?;
@@ -641,7 +708,6 @@ fn server_restamp_after_upload_is_not_a_remote_change() -> TestResult {
 
     assert_eq!(client.sync(None)?, SyncOutcome::Uploaded);
     assert_eq!(client.state().last_mod, Some(900));
-    assert_eq!(client.state().last_scm, Some(100));
 
     assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
     Ok(())
@@ -667,7 +733,6 @@ fn two_empty_collections_need_no_choice() -> TestResult {
     assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
     assert_eq!(client.transport().requests().len(), 2);
     assert_eq!(client.state().last_mod, None);
-    assert_eq!(client.state().last_scm, None);
     Ok(())
 }
 
@@ -681,7 +746,6 @@ fn local_info_reads_schema18_collations() -> TestResult {
         &SyncState {
             host_key: fixture.key(),
             last_mod: Some(100),
-            last_scm: Some(100),
             ..SyncState::default()
         },
     )?;
@@ -842,7 +906,6 @@ fn unchanged_collection_still_syncs_new_media() -> TestResult {
         &SyncState {
             host_key: fixture.key(),
             last_mod: Some(100),
-            last_scm: Some(100),
             ..SyncState::default()
         },
     )?;
@@ -915,7 +978,6 @@ fn unchanged_media_usn_skips_media_requests() -> TestResult {
             host_key: fixture_key(&directory),
             last_mod: Some(100),
             last_local_mod: Some(100),
-            last_scm: Some(100),
             last_media_usn: 1,
             media_scan_usn: 1,
             ..SyncState::default()
@@ -957,7 +1019,6 @@ fn carried_media_usn_downloads_new_media() -> TestResult {
             host_key: fixture_key(&directory),
             last_mod: Some(100),
             last_local_mod: Some(100),
-            last_scm: Some(100),
             last_media_usn: 1,
             media_scan_usn: 1,
             ..SyncState::default()
@@ -1039,7 +1100,6 @@ fn known_media_usn_skips_media_begin() -> TestResult {
             host_key: fixture_key(&directory),
             last_mod: Some(100),
             last_local_mod: Some(100),
-            last_scm: Some(100),
             ..SyncState::default()
         },
     )?;
@@ -1100,7 +1160,6 @@ fn synced_collection_skips_the_card_count() -> TestResult {
             host_key: fixture_key(&directory),
             last_mod: Some(100),
             last_local_mod: Some(100),
-            last_scm: Some(100),
             ..SyncState::default()
         },
     )?;
@@ -1169,7 +1228,6 @@ fn matching_media_usn_refills_an_empty_media_folder() -> TestResult {
         &SyncState {
             host_key: fixture.key(),
             last_mod: Some(100),
-            last_scm: Some(100),
             last_media_usn: 1,
             ..SyncState::default()
         },
@@ -1227,7 +1285,6 @@ fn failed_media_refill_keeps_retrying() -> TestResult {
         &SyncState {
             host_key: fixture.key(),
             last_mod: Some(100),
-            last_scm: Some(100),
             last_media_usn: 1,
             ..SyncState::default()
         },
@@ -1291,7 +1348,6 @@ fn a_media_refill_resumes_from_its_checkpoint() -> TestResult {
         &SyncState {
             host_key: fixture.key(),
             last_mod: Some(100),
-            last_scm: Some(100),
             last_media_usn: 2,
             media_scan_usn: 2,
             media_refill_needed: true,
@@ -1341,7 +1397,6 @@ fn incremental_media_sync_starts_at_the_checkpoint() -> TestResult {
         &SyncState {
             host_key: fixture.key(),
             last_mod: Some(100),
-            last_scm: Some(100),
             last_media_usn: 1,
             media_scan_usn: 1,
             ..SyncState::default()
@@ -1390,7 +1445,6 @@ fn interrupted_media_sync_resumes_from_the_saved_checkpoint() -> TestResult {
         &SyncState {
             host_key: fixture.key(),
             last_mod: Some(100),
-            last_scm: Some(100),
             last_media_usn: 1,
             media_scan_usn: 1,
             ..SyncState::default()
@@ -1991,7 +2045,6 @@ fn media_failure_surfaces_after_the_other_batches_land() -> TestResult {
         &SyncState {
             host_key: fixture.key(),
             last_mod: Some(100),
-            last_scm: Some(100),
             last_media_usn: 0,
             media_scan_usn: 0,
             ..SyncState::default()
@@ -2033,7 +2086,6 @@ fn media_failure_stops_the_batches_that_follow() -> TestResult {
         &SyncState {
             host_key: fixture.key(),
             last_mod: Some(100),
-            last_scm: Some(100),
             last_media_usn: 0,
             media_scan_usn: 0,
             ..SyncState::default()
@@ -2118,7 +2170,6 @@ fn download_does_not_replace_a_collection_edited_while_it_runs() -> TestResult {
         host_key: fixture.key(),
         last_mod: Some(100),
         last_local_mod: Some(100),
-        last_scm: Some(100),
         ..SyncState::default()
     };
     write_state(&fixture.state_path, &state)?;
