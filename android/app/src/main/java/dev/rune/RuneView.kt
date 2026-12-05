@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.text.InputType
+import android.util.SparseArray
 import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -21,10 +22,13 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewConfiguration
+import android.view.ViewStructure
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import android.view.autofill.AutofillManager
+import android.view.autofill.AutofillValue
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -49,6 +53,10 @@ open class RuneView(
     private var imeEnabled = false
     private var imeInputType: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
     private var imeOptions: Int = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
+    private val autofillManager: AutofillManager? =
+        context.getSystemService(AutofillManager::class.java)
+    private var autofillKind: AutofillKind = AutofillKind.NONE
+    private var autofillEntered = false
     private val wakeRunnable = Runnable { nativeWake() }
     private val timerWakeRunnable = Runnable { nativeWake() }
     private var a11yWakeRunnable: Runnable? = null
@@ -126,6 +134,7 @@ open class RuneView(
         isFocusable = true
         isFocusableInTouchMode = true
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_YES
         setOnApplyWindowInsetsListener { _, insets ->
             dispatchInsets(insets)
         }
@@ -136,6 +145,7 @@ open class RuneView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         requestApplyInsets()
+        enterAutofillField()
     }
 
     override fun onDetachedFromWindow() {
@@ -249,6 +259,7 @@ open class RuneView(
             imeInputType = inputType
             this.imeOptions = imeOptions
         }
+        syncAutofillField(enabled, inputType)
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             ?: return
         if (enabled) {
@@ -278,6 +289,108 @@ open class RuneView(
             }
         }
     }
+
+    /**
+     * Announces the focused text field to the platform autofill service.
+     *
+     * A field the UI declares as an email address is offered as the login identifier, a secure
+     * field as its password, and every other field is skipped so password managers stay quiet on
+     * search boxes and the like. Only the focused field is exposed: Rune's virtual nodes cannot be
+     * enumerated from the host, and this is the one the user is about to type into anyway.
+     *
+     * The kind outlives a blur, because an unlocked dataset can arrive while the app sits paused
+     * behind the password manager's own prompt, and the value it carries still belongs to the
+     * field the user picked it for.
+     */
+    private fun syncAutofillField(enabled: Boolean, inputType: Int) {
+        if (autofillManager == null) return
+        if (!enabled) {
+            exitAutofillField()
+            return
+        }
+        val kind = autofillKindOf(inputType)
+        if (kind != autofillKind) {
+            exitAutofillField()
+            autofillKind = kind
+        }
+        if (kind != AutofillKind.NONE && !autofillEntered) enterAutofillField()
+    }
+
+    private fun enterAutofillField() {
+        val manager = autofillManager ?: return
+        if (autofillKind == AutofillKind.NONE || !isAttachedToWindow) return
+        manager.notifyViewEntered(this, autofillVirtualId(autofillKind), autofillBounds())
+        autofillEntered = true
+    }
+
+    private fun exitAutofillField() {
+        if (!autofillEntered) return
+        autofillEntered = false
+        autofillManager?.notifyViewExited(this, autofillVirtualId(autofillKind))
+    }
+
+    private fun autofillKindOf(inputType: Int): AutofillKind {
+        if (inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) {
+            return AutofillKind.NONE
+        }
+        return when (inputType and InputType.TYPE_MASK_VARIATION) {
+            InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD -> AutofillKind.PASSWORD
+            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS -> AutofillKind.USERNAME
+            else -> AutofillKind.NONE
+        }
+    }
+
+    /** The focused field's own rect, so suggestions anchor to it rather than the whole surface. */
+    private fun autofillBounds(): Rect {
+        val rect = Rect()
+        nativeA11yFindFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.getBoundsInScreen(rect)
+        if (rect.isEmpty) {
+            rect.set(0, 0, width, height)
+            getLocationOnScreen(tmpLocation)
+            rect.offset(tmpLocation[0], tmpLocation[1])
+        }
+        return rect
+    }
+
+    override fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) {
+        val kind = autofillKind
+        if (kind == AutofillKind.NONE) return
+        val hostId = structure.autofillId ?: return
+        val child = structure.newChild(structure.addChildCount(1))
+        child.setAutofillId(hostId, autofillVirtualId(kind))
+        child.setClassName("android.widget.EditText")
+        child.setAutofillType(AUTOFILL_TYPE_TEXT)
+        child.setAutofillHints(
+            arrayOf(
+                if (kind == AutofillKind.PASSWORD) AUTOFILL_HINT_PASSWORD
+                else AUTOFILL_HINT_USERNAME,
+            ),
+        )
+        child.setInputType(imeInputType)
+        child.setFocused(true)
+        child.setVisibility(VISIBLE)
+        child.setDataIsSensitive(kind == AutofillKind.PASSWORD)
+    }
+
+    /** A chosen login lands in the focused field the same way a keyboard's text does. */
+    override fun autofill(values: SparseArray<AutofillValue>) {
+        if (autofillKind == AutofillKind.NONE) return
+        val value = values.get(autofillVirtualId(autofillKind)) ?: return
+        if (!value.isText) return
+        if (autofillKind == AutofillKind.PASSWORD) {
+            // A secure field reports no text, so it takes no selection either: empty it by
+            // deleting around the caret before the fill inserts there.
+            nativeDeleteSurroundingText(SECURE_CLEAR_LIMIT, SECURE_CLEAR_LIMIT)
+        }
+        nativeSetSelection(0, Int.MAX_VALUE)
+        nativeCommitText(value.textValue.toString())
+    }
+
+    private fun autofillVirtualId(kind: AutofillKind): Int =
+        if (kind == AutofillKind.PASSWORD) AUTOFILL_PASSWORD_ID else AUTOFILL_USERNAME_ID
 
     /**
      * Called by Rust (UI thread) after frames when the active paragraph window's UTF-16 selection
@@ -936,10 +1049,22 @@ open class RuneView(
     private external fun nativeSelectionCaretTap()
     private external fun nativeSelectionToolbarAction(action: Int)
 
+    private enum class AutofillKind { NONE, USERNAME, PASSWORD }
+
     private companion object {
         /** API 33+ MotionEvent.FLAG_CANCELED, safe to mask on API 26+. */
         private const val FLAG_CANCELED: Int = 0x20
         private const val FLAG_SCREEN_READER_FOCUSABLE = 1 shl 0
         private const val FLAG_HEADING = 1 shl 1
+        /**
+         * The virtual text fields this view reports to autofill, each standing for whichever field
+         * of that kind has focus. Distinct ids let the platform tell a move between the two fields
+         * from a re-entry into one it already answered for.
+         */
+        private const val AUTOFILL_USERNAME_ID: Int = 1
+        private const val AUTOFILL_PASSWORD_ID: Int = 2
+
+        /** How far a fill clears around a secure field's caret, which reports no length of its own. */
+        private const val SECURE_CLEAR_LIMIT: Int = 128
     }
 }
