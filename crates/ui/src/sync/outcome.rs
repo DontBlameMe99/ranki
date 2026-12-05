@@ -115,6 +115,12 @@ fn sync_message(outcome: &SyncOutcome) -> (ToastKind, String) {
             ToastKind::Error,
             format!("Signed in. Sync needs a manual choice: {reason}"),
         ),
+        SyncOutcome::Offline => (
+            ToastKind::Warning,
+            String::from(
+                "No network connection. Sync will run when you are back online",
+            ),
+        ),
         SyncOutcome::RetryLater { reason } => (
             ToastKind::Error,
             format!("Signed in. Sync failed: {reason}. Use Sync now to retry"),
@@ -139,6 +145,12 @@ fn refresh_message(outcome: &SyncOutcome) -> (ToastKind, String) {
         SyncOutcome::Conflict { reason } => (
             ToastKind::Error,
             format!("Sync needs a manual choice: {reason}"),
+        ),
+        SyncOutcome::Offline => (
+            ToastKind::Warning,
+            String::from(
+                "No network connection. Sync will run when you are back online",
+            ),
         ),
         SyncOutcome::RetryLater { reason } => (
             ToastKind::Error,
@@ -196,6 +208,7 @@ mod tests {
     use ranki_sync::{SyncError, SyncOutcome};
     use rune::Tx;
 
+    use crate::app::ToastKind;
     use crate::sync::fixture::window;
 
     use super::{apply_outcome, refresh_message, sync_message};
@@ -235,5 +248,49 @@ mod tests {
             .lock()
             .expect("startup result lock");
         assert!(matches!(*startup, Some(SyncOutcome::RetryLater { .. })));
+    }
+
+    #[test]
+    fn an_offline_automatic_sync_stays_quiet() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut state = window(directory.path());
+        state.sync.signed_in = true;
+        state.sync.error = Some(String::from("Sync failed: stale"));
+        let mut tx = Tx::default();
+
+        apply_outcome(
+            &mut state,
+            &Ok(SyncOutcome::Offline),
+            false,
+            true,
+            None,
+            None,
+            &mut tx,
+        );
+
+        assert_eq!(state.sync.error, None);
+        assert!(state.toasts.is_empty());
+        assert_eq!(state.sync.conflict, None);
+    }
+
+    #[test]
+    fn an_offline_request_says_why_nothing_happened() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut state = window(directory.path());
+        state.sync.signed_in = true;
+        let mut tx = Tx::default();
+
+        apply_outcome(
+            &mut state,
+            &Ok(SyncOutcome::Offline),
+            false,
+            false,
+            None,
+            None,
+            &mut tx,
+        );
+
+        assert_eq!(state.toasts.len(), 1);
+        assert_eq!(state.toasts[0].kind, ToastKind::Warning);
     }
 }

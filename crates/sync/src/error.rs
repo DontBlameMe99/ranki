@@ -49,6 +49,10 @@ pub enum SyncError {
     #[error("too many sync redirects")]
     TooManyRedirects,
 
+    /// The device has no route to the server.
+    #[error("no network connection")]
+    Offline,
+
     /// A transport or network failure.
     #[error("network error: {0}")]
     Network(String),
@@ -79,7 +83,11 @@ pub enum SyncError {
 }
 
 impl SyncError {
-    /// Whether the same request may succeed later without changing anything.
+    /// Whether a retry may succeed later without changing anything.
+    ///
+    /// Being offline is not retryable on its own: a refused route cannot
+    /// recover without a new network, so callers that can wait for one handle
+    /// [`Self::Offline`] on its own.
     #[must_use]
     pub const fn is_retryable(&self) -> bool {
         matches!(

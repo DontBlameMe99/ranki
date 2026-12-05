@@ -346,7 +346,7 @@ impl HttpTransport {
             .header("anki-sync", header)
             .content_type("application/octet-stream")
             .send(body)
-            .map_err(|error| map_http_error(&error))?;
+            .map_err(|error| map_connect_error(&error))?;
         let status = u16::from(response.status());
         let headers = response.headers().clone();
         let body = response
@@ -354,7 +354,7 @@ impl HttpTransport {
             .with_config()
             .limit(self.config.max_response_bytes)
             .read_to_vec()
-            .map_err(|error| map_http_error(&error))?;
+            .map_err(|error| map_response_error(&error))?;
         Ok(SyncResponse {
             status,
             headers,
@@ -449,22 +449,39 @@ fn invalid_endpoint() -> SyncError {
     SyncError::Network("invalid sync endpoint".to_owned())
 }
 
-fn map_http_error(error: &ureq::Error) -> SyncError {
-    if matches!(error, ureq::Error::Timeout(_)) {
-        return SyncError::Timeout;
-    }
-    if let ureq::Error::Io(io_error) = &error {
-        return SyncError::Network(io_error.to_string());
-    }
-    if matches!(
-        error,
+/// Maps a failure that happened before the server answered.
+///
+/// The device could not reach `AnkiWeb`: no name resolved, no route was
+/// available, or no connection was established in time. Callers treat this as
+/// the expected offline case rather than as an error to report.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "ureq::Error is non-exhaustive and most variants mean the same thing"
+)]
+fn map_connect_error(error: &ureq::Error) -> SyncError {
+    match error {
         ureq::Error::HostNotFound
-            | ureq::Error::ConnectionFailed
-            | ureq::Error::RedirectFailed
-    ) {
-        return SyncError::Network("connection failed".to_owned());
+        | ureq::Error::ConnectionFailed
+        | ureq::Error::Io(_)
+        | ureq::Error::Timeout(
+            ureq::Timeout::Connect | ureq::Timeout::Resolve,
+        ) => SyncError::Offline,
+        ureq::Error::Timeout(_) => SyncError::Timeout,
+        _ => SyncError::Network("http request failed".to_owned()),
     }
-    SyncError::Network("http request failed".to_owned())
+}
+
+/// Maps a failure after the server answered, such as a dropped response body.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "ureq::Error is non-exhaustive and most variants mean the same thing"
+)]
+fn map_response_error(error: &ureq::Error) -> SyncError {
+    match error {
+        ureq::Error::Timeout(_) => SyncError::Timeout,
+        ureq::Error::Io(io_error) => SyncError::Network(io_error.to_string()),
+        _ => SyncError::Network("http request failed".to_owned()),
+    }
 }
 
 fn session_key() -> String {
@@ -473,6 +490,8 @@ fn session_key() -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+
     use super::*;
 
     /// URLs pinned against the wire bytes this transport sent before the
@@ -540,6 +559,49 @@ mod tests {
         assert_ne!(first, second);
     }
 
+    #[test]
+    fn a_failure_before_the_server_answers_is_offline() {
+        for error in [
+            ureq::Error::HostNotFound,
+            ureq::Error::ConnectionFailed,
+            ureq::Error::Io(io::Error::new(
+                io::ErrorKind::NetworkUnreachable,
+                "no route",
+            )),
+            ureq::Error::Io(io::Error::new(
+                io::ErrorKind::ConnectionRefused,
+                "refused",
+            )),
+            ureq::Error::Timeout(ureq::Timeout::Connect),
+            ureq::Error::Timeout(ureq::Timeout::Resolve),
+        ] {
+            assert_eq!(
+                map_connect_error(&error),
+                SyncError::Offline,
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_slow_or_dropped_response_is_not_offline() {
+        let read_timeout = ureq::Error::Timeout(ureq::Timeout::PerRead);
+        assert_eq!(map_connect_error(&read_timeout), SyncError::Timeout);
+        assert_eq!(map_response_error(&read_timeout), SyncError::Timeout);
+
+        let dropped = ureq::Error::Io(io::Error::new(
+            io::ErrorKind::ConnectionReset,
+            "reset",
+        ));
+        assert!(matches!(
+            map_response_error(&dropped),
+            SyncError::Network(_)
+        ));
+        assert!(matches!(
+            map_connect_error(&ureq::Error::Tls("bad certificate")),
+            SyncError::Network(_)
+        ));
+    }
     #[test]
     fn endpoint_normalization_keeps_the_stored_string() -> Result<()> {
         assert_eq!(

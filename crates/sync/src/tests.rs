@@ -1508,7 +1508,7 @@ fn interrupted_media_sync_resumes_from_the_saved_checkpoint() -> TestResult {
 }
 
 #[test]
-fn offline_meta_failure_is_retried() -> TestResult {
+fn timed_out_meta_failure_is_retried() -> TestResult {
     let fixture = Fixture::new()?;
     fixture.make_collection((100, 100, 1))?;
     fixture.seed_default()?;
@@ -1629,6 +1629,25 @@ fn retryable_sync_failure_returns_retry_later() -> TestResult {
 
     assert!(matches!(client.sync(None)?, SyncOutcome::RetryLater { .. }));
     assert_eq!(client.state().failures, 1);
+    Ok(())
+}
+
+#[test]
+fn offline_sync_reports_no_network_without_retrying() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fixture.seed_default()?;
+    let transport = MockTransport::new()
+        .with_failure(SyncMethod::Meta, SyncError::Offline)
+        .with_retry_policy(RetryPolicy {
+            retries: 2,
+            backoff: Duration::ZERO,
+        });
+    let mut client = fixture.client(transport)?;
+
+    assert_eq!(client.sync(None)?, SyncOutcome::Offline);
+    assert_eq!(client.transport().request_count(), 1);
+    assert_eq!(client.state().failures, 0);
     Ok(())
 }
 
