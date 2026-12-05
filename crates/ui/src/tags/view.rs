@@ -322,11 +322,6 @@ fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
         .w_full()
         .min_w(0.0)
         .h(ROW_HEIGHT)
-        .fill(if selected {
-            theme::alpha(colors.mauve, 0.16)
-        } else {
-            theme::alpha(colors.text, 0.0)
-        })
         // A rule between rows, never under the last one, so the list reads as
         // one panel.
         .rim_on(last_rule(index, count), colors.surface0)
@@ -341,15 +336,16 @@ fn list_row(state: &AppState, index: usize, count: usize, style: Style) -> El {
 /// The card a tag fills: its tile and its name over its note count, then its
 /// actions. The card's body is one press target, so a click on it selects the
 /// tag and a double click renames it, while the actions keep their own clicks.
-/// Its outline follows the pointer, and no fill marks it.
+/// The pointer fills the whole card, as it fills a deck or a card row.
 fn tag_card(tag: &TagUsage, selected: bool, style: Style) -> El {
     let colors = style.colors;
     let hue = theme::tag_hue(&tag.name, colors);
     let name = tag.name.clone();
     let select = name.clone();
     let rename = name.clone();
+    let shades = card_shades(colors, selected);
     components::pressable(
-        card_shades(colors),
+        shades,
         row()
             .key(format!("tags-select-{name}"))
             .role("button")
@@ -362,6 +358,7 @@ fn tag_card(tag: &TagUsage, selected: bool, style: Style) -> El {
             .items_center()
             .gap_by(Space::RELATED)
             .pad_x(Space::RELATED)
+            .fill(shades.fill)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                 click_tag(state, &select, tx);
             })
@@ -399,7 +396,6 @@ fn tag_card(tag: &TagUsage, selected: bool, style: Style) -> El {
             .child(rename_action(tag, style))
             .child(remove_action(tag, style)),
     )
-    .hover_border(colors.surface1)
 }
 
 /// The action that opens Browse on the cards carrying the tag.
@@ -454,15 +450,21 @@ const fn last_rule(index: usize, count: usize) -> Edge {
     }
 }
 
-/// A card's interaction: no fill at rest or under the pointer, so its outline
-/// is the only mark the pointer leaves.
-fn card_shades(colors: Palette) -> Shades {
+/// A card's interaction: a selected tag keeps its tint, and the pointer lifts
+/// the card halfway to the raised surface, as a deck or card row lifts.
+fn card_shades(colors: Palette, selected: bool) -> Shades {
+    let rest = if selected {
+        theme::blend(colors.base, colors.mauve, 0.16)
+    } else {
+        theme::alpha(colors.text, 0.0)
+    };
+    let under = if rest.a > 0.0 { rest } else { colors.base };
     Shades {
         border: theme::alpha(colors.text, 0.0),
-        fill: theme::alpha(colors.text, 0.0),
+        fill: rest,
         ink: colors.text,
-        hover: theme::alpha(colors.text, 0.0),
-        press: theme::alpha(colors.text, 0.0),
+        hover: theme::blend(under, colors.surface1, 0.5),
+        press: theme::blend(under, colors.surface1, 0.75),
         focus: colors.mauve,
     }
 }
@@ -555,4 +557,44 @@ fn line_input(style: Style, edit: &TextEdit, key: String, refused: bool) -> El {
                 .reveal_caret_on_focus(true)
                 .on_edit(name_of),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::card_shades;
+    use crate::theme::{self, Theme, palette};
+
+    #[test]
+    fn a_card_lifts_the_shade_the_deck_and_table_rows_lift() {
+        let colors = palette(Theme::Dark);
+        let rest = card_shades(colors, false);
+        assert_eq!(rest.fill.a, 0.0, "an unselected card paints nothing");
+        assert_eq!(
+            rest.hover,
+            theme::blend(colors.base, colors.surface1, 0.5),
+            "an unselected card lifts from the list it sits on"
+        );
+        assert_eq!(
+            rest.press,
+            theme::blend(colors.base, colors.surface1, 0.75),
+            "a held card lifts further"
+        );
+
+        let selected = card_shades(colors, true);
+        assert_eq!(
+            selected.fill,
+            theme::blend(colors.base, colors.mauve, 0.16),
+            "a selected card keeps its tint"
+        );
+        assert_eq!(
+            selected.hover,
+            theme::blend(selected.fill, colors.surface1, 0.5),
+            "a selected card lifts from its own tint"
+        );
+        assert_ne!(
+            selected.hover, rest.hover,
+            "the tint stays visible under the pointer"
+        );
+        assert_eq!(rest.border.a, 0.0, "the card draws no outline");
+    }
 }

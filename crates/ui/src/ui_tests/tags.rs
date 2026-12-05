@@ -630,10 +630,12 @@ fn the_whole_card_lights_under_the_pointer() -> Result<(), String> {
     for _ in 0..40 {
         f.rt.frame(1.0 / 60.0);
     }
-    assert_near(
-        by_key(&f.rt, "tags-select-language::verbs").hover,
-        1.0,
-        "the card lights anywhere under the pointer",
+    let lit = by_key(&f.rt, "tags-select-language::verbs");
+    assert_near(lit.hover, 1.0, "the card lights anywhere under the pointer");
+    assert_eq!(
+        lit.border_color.map_or(0.0, |edge| edge.a),
+        0.0,
+        "the hover paints a fill, not an outline"
     );
     assert!(
         f.rt.help_tooltip().is_none(),
