@@ -552,8 +552,9 @@ mod tests {
             if !controls.contains(&element.role) || edge.is_none() {
                 return;
             }
-            // A textbox over another textbox is a whole field, label included: it only
-            // routes a tap inward, and the box inside paints the rim the reader sees.
+            // A textbox over another textbox is a whole field or a settings row, label
+            // included: it only routes a tap inward, so the box inside paints the rim the
+            // reader sees.
             if element.role == "textbox" && self.wraps_textbox(element) {
                 return;
             }

@@ -599,6 +599,19 @@ fn a_tap_on_the_username_label_focuses_its_field() -> Result<(), String> {
     Ok(())
 }
 
+/// Scrolls the phone settings page until the field keyed `key` clears the header.
+fn scroll_into_view(rt: &mut super::Rt, key: &str) -> bool {
+    for _ in 0..40 {
+        let rect = by_key(rt, key).rect;
+        if rect[1] >= 160.0 && rect[1] + rect[3] <= 760.0 {
+            return true;
+        }
+        rt.wheel(195.0, 400.0, -120.0);
+        rt.frame(0.05);
+    }
+    false
+}
+
 /// A phone stacks a settings row's label above its control; the label focuses it.
 #[test]
 fn a_tap_on_a_settings_label_focuses_its_field() -> Result<(), String> {
@@ -607,36 +620,35 @@ fn a_tap_on_a_settings_label_focuses_its_field() -> Result<(), String> {
     f.rt.frame(STEP);
     let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
     rt.frame(STEP);
-    for _ in 0..40 {
-        let rect = by_key(&rt, "study-threshold").rect;
-        if rect[1] >= 160.0 && rect[1] + rect[3] <= 760.0 {
-            break;
-        }
-        rt.wheel(195.0, 400.0, -120.0);
-        rt.frame(0.05);
+    for (key, label) in [
+        ("study-threshold", "Leech threshold"),
+        ("study-rollover", "Next day starts at"),
+        ("backup-keep", "Keep backups"),
+    ] {
+        assert!(scroll_into_view(&mut rt, key), "{key} never came into view");
+        let control = rt
+            .elements()
+            .into_iter()
+            .filter(|element| element.text.as_deref() == Some(label))
+            .min_by(|left, right| left.rect[1].total_cmp(&right.rect[1]))
+            .ok_or_else(|| format!("no {label} label"))?;
+        let point = (
+            control.rect[0] + control.rect[2] * 0.5,
+            control.rect[1] + control.rect[3] * 0.5,
+        );
+        rt.touch(1, rune::TouchPhase::Started, point.0, point.1, 1.0);
+        rt.touch(1, rune::TouchPhase::Ended, point.0, point.1, 1.06);
+        rt.frame(0.1);
+        let focused = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.focused && !element.exiting)
+            .ok_or_else(|| format!("the {label} label focused nothing"))?;
+        assert!(
+            focused.path.contains(key),
+            "the {label} label focused {:?}",
+            focused.path
+        );
     }
-    let label = rt
-        .elements()
-        .into_iter()
-        .filter(|element| element.text.as_deref() == Some("Leech threshold"))
-        .min_by(|left, right| left.rect[1].total_cmp(&right.rect[1]))
-        .ok_or("no leech threshold label")?;
-    let point = (
-        label.rect[0] + label.rect[2] * 0.5,
-        label.rect[1] + label.rect[3] * 0.5,
-    );
-    rt.touch(1, rune::TouchPhase::Started, point.0, point.1, 1.0);
-    rt.touch(1, rune::TouchPhase::Ended, point.0, point.1, 1.06);
-    rt.frame(0.1);
-    let focused = rt
-        .elements()
-        .into_iter()
-        .find(|element| element.focused && !element.exiting)
-        .ok_or("the settings label focused nothing")?;
-    assert!(
-        focused.path.contains("study-threshold"),
-        "the label focused {:?}",
-        focused.path
-    );
     Ok(())
 }

@@ -2383,7 +2383,7 @@ fn a_tap_on_an_add_card_field_label_focuses_it() -> Result<(), String> {
     rt.frame(STEP);
     rt.update(|_, tx| tx.blur());
     rt.frame(STEP);
-    let editor = add_editor(&rt, "add-field-0")?;
+    let editor = field_editor(&rt, "add-field-0")?;
     let label = rt
         .elements()
         .into_iter()
@@ -2430,7 +2430,7 @@ fn a_tap_on_the_tags_label_focuses_its_field() -> Result<(), String> {
         });
         rt.frame(0.05);
     }
-    let editor = add_editor(&rt, "add-tags-input")?;
+    let editor = field_editor(&rt, "add-tags")?;
     let label = rt
         .elements()
         .into_iter()
@@ -2448,16 +2448,4 @@ fn a_tap_on_the_tags_label_focuses_its_field() -> Result<(), String> {
         .ok_or("the tags label focused nothing")?;
     assert_eq!(focused.path, editor.path, "the label focused the tag entry");
     Ok(())
-}
-
-/// The editor at the bottom of the add card's `key`ed field.
-fn add_editor(rt: &Rt, key: &str) -> Result<rune::ElementInfo, String> {
-    rt.elements()
-        .into_iter()
-        .find(|element| {
-            !element.exiting
-                && element.path.contains(key)
-                && element.path.ends_with("/input")
-        })
-        .ok_or_else(|| format!("no editor under {key}"))
 }
