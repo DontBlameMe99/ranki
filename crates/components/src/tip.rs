@@ -15,6 +15,8 @@ use std::cell::RefCell;
 
 use rune::{El, Live, PointerEvent, Spring, Tx, el};
 
+use crate::pointer;
+
 thread_local! {
     /// The rows of the tooltips the pointer rests on, innermost last.
     static SHOWN: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
@@ -45,6 +47,11 @@ impl Tip for El {
 }
 
 /// Puts `rows` on the control's help and records them for the anchor at the pointer.
+///
+/// The pointer-move handler stays installed under a finger: the move that brings a mouse back
+/// runs against the tree the finger built, and it has to place the anchor under the mouse
+/// before the next build restores the rest. A finger records no rows, so the anchor stays
+/// empty under it, and the control keeps its own help for a screen reader.
 fn explain(element: El, lines: impl IntoIterator<Item = String>) -> El {
     let rows: Vec<String> = lines.into_iter().collect();
     let Some(first) = rows.first().cloned() else {
@@ -66,7 +73,9 @@ fn explain(element: El, lines: impl IntoIterator<Item = String>) -> El {
             AT.with(|live| live.set(at));
             tx.live_only();
         })
-        // A control that follows its own hover keeps doing so.
+        // A control that follows its own hover keeps doing so. What a finger
+        // records is dropped by the layer, which carries no words while the
+        // pointer cannot hover.
         .chain_hover_change_any(move |inside, _tx| rest(&hovered, inside))
 }
 
@@ -84,6 +93,12 @@ pub fn tip_layer() -> El {
         .h(2.0)
         .motion(Spring::NONE)
         .live_offset(&at);
+    // A finger shows no tooltip under the pointer, and the hover a mouse left
+    // behind must not reopen under it.
+    if !pointer::hovers() {
+        SHOWN.with_borrow_mut(Vec::clear);
+        return anchor;
+    }
     match SHOWN.with_borrow(|shown| shown.last().cloned()) {
         Some(rows) => {
             let mut tooltip =
