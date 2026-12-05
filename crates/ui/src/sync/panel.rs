@@ -235,6 +235,9 @@ fn input_field(
         });
     if secure {
         input = input.secure();
+    } else {
+        // The password manager offers the login here only for a field the UI declares email-shaped.
+        input = input.input_mode(rune::InputMode::Email);
     }
     kit::Field::new()
         .label(label)
