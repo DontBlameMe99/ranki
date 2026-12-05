@@ -28,8 +28,10 @@
 \iff
 \impliedby
 \implies
-\lbrack x \rbrack
 \left[ \begin{matrix} a \end{matrix} \right]
+\left. x \middle| y \right.
+\left\lgroup x \right\rgroup
+\left\ulcorner x \right\urcorner
 \lvert x \rvert
 \mathbf{v}
 \mathbf{x}

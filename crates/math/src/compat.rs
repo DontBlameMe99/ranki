@@ -21,6 +21,9 @@ enum Rule {
     Modulo(bool),
     /// Wrap the next argument in a delimited pair.
     Braced(&'static str, &'static str),
+    /// Keep the command when the next token is a delimiter the renderer can
+    /// size, and drop it otherwise.
+    Sizing(&'static str),
     /// Keep an arrow and drop its optional label and its group.
     Arrow(&'static str),
     /// A `\begin` or `\end` whose environment has another name.
@@ -58,6 +61,24 @@ const RULES: &[(&str, Rule)] = &[
     ("hom", Rule::Text("\\operatorname{hom}")),
     ("And", Rule::Text("\\&")),
     ("verb", Rule::Verbatim),
+    // `\middle` sizes a delimiter inside a pair the renderer already drew.
+    ("middle", Rule::Unwrap),
+    // A delimiter the renderer only knows as a character cannot be sized, so
+    // the sizing command goes and the character stays.
+    ("left", Rule::Sizing("left")),
+    ("right", Rule::Sizing("right")),
+    ("big", Rule::Sizing("big")),
+    ("Big", Rule::Sizing("Big")),
+    ("bigg", Rule::Sizing("bigg")),
+    ("Bigg", Rule::Sizing("Bigg")),
+    ("bigl", Rule::Sizing("bigl")),
+    ("bigr", Rule::Sizing("bigr")),
+    ("Bigl", Rule::Sizing("Bigl")),
+    ("Bigr", Rule::Sizing("Bigr")),
+    ("biggl", Rule::Sizing("biggl")),
+    ("biggr", Rule::Sizing("biggr")),
+    ("Biggl", Rule::Sizing("Biggl")),
+    ("Biggr", Rule::Sizing("Biggr")),
     ("smallsetminus", Rule::Text("\\setminus")),
     ("nin", Rule::Text("\\notin")),
     ("nequiv", Rule::Text("\\not\\equiv")),
@@ -401,8 +422,44 @@ fn apply(rule: &Rule, latex: &str, cursor: usize) -> (String, usize) {
             };
             (format!("{open}{}{close}", for_renderer(&argument)), next)
         }
+        Rule::Sizing(name) => sizing(latex, cursor, name),
         Rule::Environment(open) => environment(latex, cursor, open),
         Rule::Verbatim => verbatim(latex, cursor),
+    }
+}
+
+/// `\left` or `\right` in front of one delimiter.
+fn sizing(latex: &str, cursor: usize, name: &str) -> (String, usize) {
+    if sizes_delimiter(latex, cursor) {
+        return (format!("\\{name}"), cursor);
+    }
+    (String::new(), cursor)
+}
+
+/// Whether the renderer can size the delimiter at `cursor`.
+///
+/// The delimiters it sizes are its own control sequences and the ASCII and
+/// control-symbol characters. Everything else it draws through the character
+/// `MathJax` uses, and a character cannot follow `\left`.
+fn sizes_delimiter(latex: &str, cursor: usize) -> bool {
+    let start = skip_spaces(latex, cursor);
+    let Some(rest) = latex.get(start..) else {
+        return true;
+    };
+    let Some(after) = rest.strip_prefix('\\') else {
+        return true;
+    };
+    let name: String = after
+        .chars()
+        .take_while(char::is_ascii_alphabetic)
+        .collect();
+    if name.is_empty() {
+        return true;
+    }
+    match rule(&name) {
+        Some(Rule::Text(text)) => text.starts_with('\\') || text.is_ascii(),
+        Some(_) => true,
+        None => glyph(&name).is_none(),
     }
 }
 
@@ -752,6 +809,10 @@ mod tests {
         (r"\left\lbrace x\right\rbrace", r"\left\{ x\right\}"),
         (r"a\lang b\rang", r"a\langle b\rangle"),
         (r"a\set{1, 2} b", r"a\left\{1, 2\right\} b"),
+        (r"\left\lgroup x \right\rgroup", "\u{27EE} x \u{27EF}"),
+        (r"\bigl\lgroup x \bigr\rgroup", "\u{27EE} x \u{27EF}"),
+        (r"\left\ulcorner x \right\urcorner", "\u{231C} x \u{231D}"),
+        (r"\left. x \middle| y \right.", r"\left. x | y \right."),
         (r"a\Set{x \mid x > 0} b", r"a\left\{x \mid x > 0\right\} b"),
         (r"\set{\frac{a}{b}}", r"\left\{\frac{a}{b}\right\}"),
         (r"\set", r"\left\{\right\}"),
@@ -888,6 +949,10 @@ mod tests {
         r"a\lparen b\rparen c",
         r"a\lang b\rang c",
         r"\set{1, 2, 3}",
+        r"\left\lgroup x \right\rgroup",
+        r"\left\ulcorner x \right\urcorner",
+        r"\left\lmoustache x \right\rmoustache",
+        r"\left. x \middle| y \right.",
         r"\Set{x \mid x > 0}",
         r"\left\lbrace x\right\rbrace",
         r"a\ulcorner b\urcorner c",

@@ -1,5 +1,6 @@
 //! Typst math spans read from a note field and converted to storage LaTeX.
 
+use std::mem::take;
 use std::ops::Range;
 
 use tylax::T2LOptions;
@@ -48,8 +49,8 @@ fn convert_equation(
         block_math_mode: equation.display,
         ..T2LOptions::default()
     };
-    let result =
-        tylax::typst_to_latex_with_diagnostics(&set_notation(source), &options);
+    let text = typst_repairs(source);
+    let result = tylax::typst_to_latex_with_diagnostics(&text, &options);
     if let Some(warning) = result.warnings.first() {
         return Err(format!("unsupported Typst math: {}", warning.message));
     }
@@ -68,12 +69,19 @@ fn convert_equation(
     Ok(format!("{open}{latex}{close}"))
 }
 
+/// The Typst source `Tylax` reads as the math the author drew.
+///
+/// `Tylax` reads a few constructs as something else, and every repair here is
+/// one of those. A quoted string is text, so none of them touch it.
+fn typst_repairs(source: &str) -> String {
+    delimiter_names(&call_repairs(&set_notation(source)))
+}
+
 /// Reads `\set{...}` and `\Set{...}` as the braced set a LaTeX note writes.
 ///
 /// Typst has no such escape, so it reads the backslash as one letter and
 /// leaves `et` beside it, and a set written that way would reach the note as
-/// letters and a brace group. The braces are what the author draws either way,
-/// and a set kept inside a quoted string is text and stays as typed.
+/// letters and a brace group. The braces are what the author draws either way.
 fn set_notation(source: &str) -> String {
     let mut output = String::with_capacity(source.len());
     let mut rest = source;
@@ -101,6 +109,268 @@ fn braces_after_set(source: &str) -> Option<&str> {
             .strip_prefix('{')?;
         source.get(name.len().saturating_add(2)..)
     })
+}
+
+/// Reads the calls `Tylax` draws as something else.
+///
+/// Typst draws `mat(...)` with parentheses and `vec(...)` as one column of
+/// them, and `Tylax` writes the first as a bare `matrix` and the second as the
+/// `vec` accent. The other calls here lose their content or their glyph.
+fn call_repairs(source: &str) -> String {
+    let mut output = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some((name, at)) = next_call(rest) {
+        output.push_str(rest.get(..at).unwrap_or_default());
+        let open = rest
+            .get(at.saturating_add(name.len())..)
+            .unwrap_or_default();
+        let Some(end) = closing_paren(open) else {
+            output.push_str(rest.get(at..).unwrap_or_default());
+            return output;
+        };
+        let inner = call_repairs(open.get(1..end).unwrap_or_default());
+        output.push_str(&call_text(name, &inner));
+        rest = open.get(end.saturating_add(1)..).unwrap_or_default();
+    }
+    output.push_str(rest);
+    output
+}
+
+/// The next repaired call outside a quoted string, with its index.
+fn next_call(source: &str) -> Option<(&'static str, usize)> {
+    let mut at = 0usize;
+    let mut rest = source;
+    while let Some(character) = rest.chars().next() {
+        if character == '"' {
+            let length = string_length(rest);
+            at = at.saturating_add(length);
+            rest = rest.get(length..).unwrap_or_default();
+            continue;
+        }
+        let found =
+            CALLS.into_iter().find(|name| starts_call(source, at, name));
+        if let Some(name) = found {
+            return Some((name, at));
+        }
+        at = at.saturating_add(character.len_utf8());
+        rest = rest.get(character.len_utf8()..).unwrap_or_default();
+    }
+    None
+}
+
+/// Whether the whole call of `name` starts at `at`.
+fn starts_call(source: &str, at: usize, name: &str) -> bool {
+    let head = source
+        .get(..at)
+        .and_then(|before| before.chars().next_back());
+    let called = source
+        .get(at..)
+        .and_then(|from| from.strip_prefix(name))
+        .is_some_and(|arguments| arguments.starts_with('('));
+    !head.is_some_and(is_name_char) && called
+}
+
+/// The byte length of the quoted string at the start of `source`.
+fn string_length(source: &str) -> usize {
+    let mut length = 0usize;
+    let mut escaped = false;
+    for character in source.chars() {
+        length = length.saturating_add(character.len_utf8());
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match character {
+            '\\' => escaped = true,
+            '"' if length > 1 => return length,
+            _ => {}
+        }
+    }
+    length
+}
+
+/// Whether a character continues a Typst identifier.
+const fn is_name_char(character: char) -> bool {
+    character.is_ascii_alphanumeric() || matches!(character, '_' | '.')
+}
+
+/// The parentheses Typst draws a matrix or a vector in by default.
+const DEFAULT_DELIMITER: &str = "\"(\"";
+
+/// The calls `call_text` reads.
+const CALLS: [&str; 6] = ["mat", "vec", "serif", "scr", "class", "primes"];
+
+/// One repaired call, as the call the note stores its math from.
+fn call_text(name: &str, inner: &str) -> String {
+    let keep = || format!("{name}({inner})");
+    let parts = arguments(inner);
+    let value = |index: usize| parts.get(index).map(|part| part.trim());
+    match name {
+        // The one argument of `primes` is how many primes it draws, and Typst
+        // reads a count as code when it is written with a leading `#`.
+        "primes" => value(0)
+            .map(|count| count.strip_prefix('#').unwrap_or(count))
+            .and_then(|count| count.parse::<usize>().ok())
+            .map_or_else(keep, |count| "'".repeat(count)),
+        // The class only spaces the content, so the content is what draws. The
+        // class comes first and the content second.
+        "class" => value(1).map_or_else(keep, str::to_owned),
+        // Typst's serif family is the one math already uses, and the call is
+        // what groups its content, so the italic form carries both.
+        "serif" => format!("italic({inner})"),
+        "scr" => format!("cal({inner})"),
+        "vec" => vector_text(&parts),
+        _ => matrix_text(inner, &parts),
+    }
+}
+
+/// A matrix call with the delimiters Typst draws it in.
+fn matrix_text(inner: &str, parts: &[String]) -> String {
+    match delim(parts) {
+        Some(_) => format!("mat({inner})"),
+        None => format!("mat(delim: {DEFAULT_DELIMITER}, {inner})"),
+    }
+}
+
+/// A vector as the one-column matrix Typst draws.
+fn vector_text(parts: &[String]) -> String {
+    let rows: Vec<&str> = parts
+        .iter()
+        .map(|part| part.trim())
+        .filter(|part| !part.is_empty() && !part.starts_with("delim:"))
+        .collect();
+    if rows.is_empty() {
+        return format!("mat(delim: {DEFAULT_DELIMITER})");
+    }
+    let chosen = delim(parts).unwrap_or(DEFAULT_DELIMITER);
+    format!("mat(delim: {chosen}, {})", rows.join("; "))
+}
+
+/// The `delim:` value one call carries, if any.
+fn delim(parts: &[String]) -> Option<&str> {
+    parts
+        .iter()
+        .find_map(|part| part.trim().strip_prefix("delim:").map(str::trim))
+        .filter(|value| !value.is_empty())
+}
+
+/// The top-level arguments of a call, without their separators.
+fn arguments(inner: &str) -> Vec<String> {
+    let mut arguments = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut escaped = false;
+    for character in inner.chars() {
+        if escaped {
+            escaped = false;
+            current.push(character);
+            continue;
+        }
+        match character {
+            '\\' => escaped = true,
+            '"' => quoted = !quoted,
+            '(' | '[' | '{' if !quoted => depth = depth.saturating_add(1),
+            ')' | ']' | '}' if !quoted => depth = depth.saturating_sub(1),
+            ',' | ';' if !quoted && depth == 0 => {
+                arguments.push(take(&mut current));
+                continue;
+            }
+            _ => {}
+        }
+        current.push(character);
+    }
+    arguments.push(current);
+    arguments
+}
+
+/// The index of the `)` that closes a call, given the text from its `(`.
+fn closing_paren(source: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut escaped = false;
+    for (index, character) in source.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match character {
+            '\\' => escaped = true,
+            '"' => quoted = !quoted,
+            '(' if !quoted => depth = depth.saturating_add(1),
+            ')' if !quoted => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 && !quoted && character == ')' {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// Reads the Typst names of delimiters `Tylax` drops as the characters.
+///
+/// `bracket.l` and its neighbors stand for the delimiters themselves, which the
+/// permissive parser of a note field cannot read: they reach the card as
+/// letters or disappear.
+fn delimiter_names(source: &str) -> String {
+    let mut output = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(character) = rest.chars().next() {
+        if character == '"' {
+            let length = string_length(rest);
+            output.push_str(rest.get(..length).unwrap_or_default());
+            rest = rest.get(length..).unwrap_or_default();
+            continue;
+        }
+        if character.is_ascii_alphabetic() {
+            let length = copy_name(rest, &mut output);
+            rest = rest.get(length..).unwrap_or_default();
+            continue;
+        }
+        output.push(character);
+        rest = rest.get(character.len_utf8()..).unwrap_or_default();
+    }
+    output
+}
+
+/// Copies the identifier at the start of `source` as what it names.
+///
+/// Returns the byte length of the identifier.
+fn copy_name(source: &str, output: &mut String) -> usize {
+    let length: usize = source
+        .chars()
+        .take_while(|letter| is_name_char(*letter))
+        .map(char::len_utf8)
+        .sum();
+    let word = source.get(..length).unwrap_or_default();
+    match DELIMITER_NAMES.iter().find(|(name, _)| *name == word) {
+        Some((_, replacement)) => push_delimiter(output, replacement),
+        None => output.push_str(word),
+    }
+    length
+}
+
+/// The Typst names that stand for a delimiter, with the character each draws.
+const DELIMITER_NAMES: [(&str, &str); 4] = [
+    ("paren.l", "("),
+    ("paren.r", ")"),
+    ("bracket.l", "["),
+    ("bracket.r", "]"),
+];
+
+/// One delimiter character, as the value a call reads when it names one.
+///
+/// A bare bracket after `delim:` would open a content block, so the value is
+/// quoted there, and text that merely follows the word `delim:` stays as it is.
+fn push_delimiter(output: &mut String, replacement: &str) {
+    if output.trim_end().ends_with("delim:") {
+        output.push('"');
+        output.push_str(replacement);
+        output.push('"');
+        return;
+    }
+    output.push_str(replacement);
 }
 
 /// Puts back the math behind identifiers `Tylax` leaves as literal letters.
