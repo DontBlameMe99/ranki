@@ -120,26 +120,28 @@ pub(super) fn tags_group(
                 .min_w(components::tags::INPUT_MIN_W)
                 .fill(Color::TRANSPARENT),
         );
-    col()
-        .gap_by(Space::GROUP)
-        .child(text("Tags").font(s::field_label()).color(colors.subtext))
-        .child(
-            components::tags::field(
-                colors,
-                &add.tag_chips,
-                add.tags.focused,
-                entry,
-                |s: &mut AppState, index| {
-                    let _ = s.add.tag_chips.remove(index);
-                },
+    components::text_field(
+        col()
+            .gap_by(Space::GROUP)
+            .child(text("Tags").font(s::field_label()).color(colors.subtext))
+            .child(
+                components::tags::field(
+                    colors,
+                    &add.tag_chips,
+                    add.tags.focused,
+                    entry,
+                    |s: &mut AppState, index| {
+                        let _ = s.add.tag_chips.remove(index);
+                    },
+                )
+                .key("add-tags"),
             )
-            .key("add-tags"),
-        )
-        .children(
-            add.errors
-                .get("tags")
-                .map(|error| validation(error, colors)),
-        )
+            .children(
+                add.errors
+                    .get("tags")
+                    .map(|error| validation(error, colors)),
+            ),
+    )
 }
 
 /// Suggestions for the tag being typed, anchored to the tag input.

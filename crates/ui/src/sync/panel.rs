@@ -239,11 +239,13 @@ fn input_field(
         // The password manager offers the login here only for a field the UI declares email-shaped.
         input = input.input_mode(rune::InputMode::Email);
     }
-    kit::Field::new()
-        .label(label)
-        .control(input.build(kit))
-        .build(kit)
-        .tip(help)
+    components::text_field(
+        kit::Field::new()
+            .label(label)
+            .control(input.build(kit))
+            .build(kit),
+    )
+    .tip(help)
 }
 
 fn activity_pill(activity: SyncActivity, colors: Palette) -> El {

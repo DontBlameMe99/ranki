@@ -16,6 +16,7 @@ use rune::text;
 use rune_kit as kit;
 
 use crate::app::State as AppState;
+use crate::components;
 use crate::components::Tone;
 use crate::components::dialog_button;
 use crate::icons;
@@ -76,43 +77,49 @@ fn text_field(
     placeholder: &'static str,
     access: fn(&mut AppState) -> &mut TextEdit,
 ) -> El {
-    kit::Field::new()
-        .label(label)
-        .control(
-            kit::TextInput::new(edit)
-                .label(label)
-                .placeholder(placeholder)
-                .width(None)
-                .on_edit(access)
-                .on_change(|state: &mut AppState, _tx: &mut Tx| {
-                    refresh_preview(state);
-                })
-                .build(kit),
-        )
-        .build(kit)
-        .tip(help)
+    components::text_field(
+        kit::Field::new()
+            .label(label)
+            .control(
+                kit::TextInput::new(edit)
+                    .label(label)
+                    .placeholder(placeholder)
+                    .width(None)
+                    .on_edit(access)
+                    .on_change(|state: &mut AppState, _tx: &mut Tx| {
+                        refresh_preview(state);
+                    })
+                    .build(kit),
+            )
+            .build(kit),
+    )
+    .tip(help)
 }
 
 fn buffer_field(kit: &kit::Kit, ui: &State) -> El {
-    kit::Field::new()
-        .label("Buffer days")
-        .control(
-            kit::NumberField::new(&ui.buffer)
-                .label("Buffer days")
-                .range(0.0..=f64::from(ExamPlan::MAX_BUFFER_DAYS))
-                .integer()
-                .allow_empty(false)
-                .stepper(true)
-                .suffix("days")
-                .height(BUTTON_HEIGHT)
-                .width(Some(STEPPER_WIDTH))
-                .on_edit(|state: &mut AppState| &mut state.exam.buffer)
-                .on_change(|state: &mut AppState, _days: Option<f64>| {
-                    refresh_preview(state);
-                })
-                .build(kit),
-        )
-        .build(kit)
+    components::text_field(
+        kit::Field::new()
+            .label("Buffer days")
+            .control(
+                kit::NumberField::new(&ui.buffer)
+                    .label("Buffer days")
+                    .range(0.0..=f64::from(ExamPlan::MAX_BUFFER_DAYS))
+                    .integer()
+                    .allow_empty(false)
+                    .stepper(true)
+                    .suffix("days")
+                    .height(BUTTON_HEIGHT)
+                    .width(Some(STEPPER_WIDTH))
+                    .on_edit(|state: &mut AppState| &mut state.exam.buffer)
+                    .on_change(
+                        |state: &mut AppState, _days: Option<f64>| {
+                            refresh_preview(state);
+                        },
+                    )
+                    .build(kit),
+            )
+            .build(kit),
+    )
         .key("exam-buffer")
         .tip(
             "Days before the exam that stop new cards and keep reviews, so what you learned settles.",

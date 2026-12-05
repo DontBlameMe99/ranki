@@ -417,44 +417,48 @@ fn fields(app: &AppState, kit: &kit::Kit) -> El {
         .gap_by(Space::BLOCK)
         .child(
             col().grow(1.0).min_w(0.0).child(
-                kit::Field::new()
-                    .label("Days ahead")
-                    .control(
-                        kit::TextInput::new(&app.study_ahead.days)
-                            .label("Days ahead")
-                            .placeholder(DEFAULT_DAYS.to_string())
-                            .width(None)
-                            .on_edit(|state: &mut AppState| {
-                                &mut state.study_ahead.days
-                            })
-                            .on_change(|state: &mut AppState, _tx| {
-                                reload_preview(state);
-                            })
-                            .build(kit),
-                    )
-                    .build(kit)
-                    .tip("How many days ahead to gather cards from."),
+                components::text_field(
+                    kit::Field::new()
+                        .label("Days ahead")
+                        .control(
+                            kit::TextInput::new(&app.study_ahead.days)
+                                .label("Days ahead")
+                                .placeholder(DEFAULT_DAYS.to_string())
+                                .width(None)
+                                .on_edit(|state: &mut AppState| {
+                                    &mut state.study_ahead.days
+                                })
+                                .on_change(|state: &mut AppState, _tx| {
+                                    reload_preview(state);
+                                })
+                                .build(kit),
+                        )
+                        .build(kit),
+                )
+                .tip("How many days ahead to gather cards from."),
             ),
         )
         .child(
             col().grow(1.0).min_w(0.0).child(
-                kit::Field::new()
-                    .label("Card limit")
-                    .control(
-                        kit::TextInput::new(&app.study_ahead.limit)
-                            .label("Card limit")
-                            .placeholder("200")
-                            .width(None)
-                            .on_edit(|state: &mut AppState| {
-                                &mut state.study_ahead.limit
-                            })
-                            .on_change(|state: &mut AppState, _tx| {
-                                reload_preview(state);
-                            })
-                            .build(kit),
-                    )
-                    .build(kit)
-                    .tip("The most cards to pull into the session."),
+                components::text_field(
+                    kit::Field::new()
+                        .label("Card limit")
+                        .control(
+                            kit::TextInput::new(&app.study_ahead.limit)
+                                .label("Card limit")
+                                .placeholder("200")
+                                .width(None)
+                                .on_edit(|state: &mut AppState| {
+                                    &mut state.study_ahead.limit
+                                })
+                                .on_change(|state: &mut AppState, _tx| {
+                                    reload_preview(state);
+                                })
+                                .build(kit),
+                        )
+                        .build(kit),
+                )
+                .tip("The most cards to pull into the session."),
             ),
         )
 }

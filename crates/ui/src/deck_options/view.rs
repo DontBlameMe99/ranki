@@ -184,16 +184,18 @@ fn labeled_field<F>(
 where
     F: for<'a> Fn(&'a mut AppState) -> &'a mut TextEdit + 'static,
 {
-    kit::Field::new()
-        .label(label)
-        .control(
-            kit::TextInput::new(edit)
-                .label(label)
-                .placeholder(placeholder)
-                .width(None)
-                .on_edit(access)
-                .build(kit),
-        )
-        .build(kit)
-        .tip(help)
+    components::text_field(
+        kit::Field::new()
+            .label(label)
+            .control(
+                kit::TextInput::new(edit)
+                    .label(label)
+                    .placeholder(placeholder)
+                    .width(None)
+                    .on_edit(access)
+                    .build(kit),
+            )
+            .build(kit),
+    )
+    .tip(help)
 }

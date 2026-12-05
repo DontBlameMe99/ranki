@@ -1525,8 +1525,8 @@ fn field_help(rt: &Rt, label: &str) -> Result<String, String> {
         .into_iter()
         .find(|element| {
             !element.exiting
-                && element.role == "group"
                 && element.label.as_deref() == Some(label)
+                && element.help.is_some()
         })
         .and_then(|element| element.help)
         .ok_or_else(|| format!("the {label:?} field has no tooltip"))
@@ -1578,8 +1578,9 @@ fn the_deck_options_dialog_explains_its_numbers() -> Result<(), String> {
             .into_iter()
             .find(|element| {
                 !element.exiting
-                    && element.role == "group"
+                    && element.role == "textbox"
                     && element.label.as_deref() == Some("Desired retention")
+                    && element.help.is_some()
             })
             .ok_or("no desired retention field")?;
     f.rt.pointer_move(
