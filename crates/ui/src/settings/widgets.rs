@@ -42,7 +42,7 @@ pub fn card_kit(state: &AppState) -> kit::Kit {
     // against; a rim carries its boundary instead.
     let switch = kit::SwitchLook {
         track_border: 1.0,
-        ..kit::SwitchLook::kit(&kit)
+        ..components::look::switch_look(&kit)
     };
     kit.metrics.switch_look = Some(switch);
     kit
