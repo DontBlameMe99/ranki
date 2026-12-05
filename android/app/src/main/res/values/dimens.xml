@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The launch icon: the window background and the cover over the surface must match. -->
+    <!--
+        The launch screen: the circle the app starts on, and the art canvas drawn over it. The
+        art keeps the adaptive icon's proportions, a canvas 1.5x the circle the mask exposes,
+        which is also what lets the system splash take it as an icon.
+    -->
     <dimen name="launch_icon_size">160dp</dimen>
+    <dimen name="launch_art_size">240dp</dimen>
 </resources>

@@ -1,10 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The window's background, visible until Rune's first frame fills the surface. -->
+<!--
+    The window's background, visible until Rune's first frame fills the surface.
+    The launch screen is drawn here rather than through the app icon, which only
+    carries pixels for the 108dp canvas an adaptive icon is authored on, and the
+    art canvas is what keeps it the same picture as the system splash.
+-->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/ranki_launch_background" />
     <item
         android:width="@dimen/launch_icon_size"
         android:height="@dimen/launch_icon_size"
-        android:drawable="@mipmap/ic_launcher"
+        android:drawable="@drawable/launch_circle"
+        android:gravity="center" />
+    <item
+        android:width="@dimen/launch_art_size"
+        android:height="@dimen/launch_art_size"
+        android:drawable="@drawable/launch_icon"
         android:gravity="center" />
 </layer-list>
