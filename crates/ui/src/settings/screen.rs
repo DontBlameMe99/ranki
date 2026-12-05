@@ -732,4 +732,85 @@ mod tests {
             "{key} sits {room} from the card at {size:?}"
         );
     }
+
+    /// A sync that lands while the settings page is open must put its stamp on
+    /// screen and keep the page waking until the job does. The media refresh it
+    /// starts leaves the stamp in place: the collection is already in step.
+    #[test]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "the test wires two background runners and the page it draws"
+    )]
+    fn a_sync_that_lands_on_the_page_shows_its_stamp() -> Result<(), String> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+        use std::time::Duration;
+
+        let refreshing = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(AtomicBool::new(false));
+        let mut rt = settings_runtime((1280.0, 800.0), true)?;
+        let media_running = Arc::clone(&refreshing);
+        let media_release = Arc::clone(&release);
+        rt.update(|state, tx| {
+            state.sync.sync_run = Arc::new(|_, _, _, _, _| {
+                thread::sleep(Duration::from_millis(150));
+                Ok(ranki_sync::SyncedCollection {
+                    outcome: ranki_sync::SyncOutcome::NoChanges,
+                    media_usn: 0,
+                })
+            });
+            state.sync.media_run = Arc::new(move |_, _, _, _, _, _, _| {
+                media_running.store(true, Ordering::SeqCst);
+                while !media_release.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Ok(())
+            });
+            app::dispatch(state, app::UiAction::SyncNow, tx);
+        });
+        let mut now = 0.2;
+        let mut step = |rt: &mut Runtime<State>| {
+            now += 1.0 / 60.0;
+            rt.frame(now);
+            thread::sleep(Duration::from_millis(5));
+        };
+        let mut frames = 0;
+        while !refreshing.load(Ordering::SeqCst) {
+            step(&mut rt);
+            assert!(
+                rt.wake_deadline().is_some(),
+                "nothing wakes the page while a sync runs"
+            );
+            frames += 1;
+            assert!(frames < 500, "the sync never reached the media refresh");
+        }
+        assert!(
+            matches!(
+                rt.state.sync.running,
+                Some(SyncActivity::DownloadingMedia)
+            ),
+            "the media refresh never started"
+        );
+        let status = rt
+            .elements()
+            .into_iter()
+            .filter_map(|element| element.text)
+            .find(|text| {
+                text.starts_with("Last synced") || text == "Syncing..."
+            })
+            .ok_or("the sync card dropped its status row")?;
+        assert!(
+            status.starts_with("Last synced"),
+            "a finished sync still reads {status:?} while media refreshes"
+        );
+
+        release.store(true, Ordering::SeqCst);
+        let mut frames = 0;
+        while rt.state.sync.running.is_some() {
+            step(&mut rt);
+            frames += 1;
+            assert!(frames < 500, "the page stayed in the running state");
+        }
+        Ok(())
+    }
 }
