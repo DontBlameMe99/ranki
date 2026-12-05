@@ -361,6 +361,9 @@ fn command<'a>(latex: &'a str, output: &mut String) -> &'a str {
         output.push_str(&drawn(argument));
         return after;
     }
+    if matches!(name, "set" | "Set") {
+        return braced(rest, output);
+    }
     if let Some(glyph) = mathjax_glyph(name) {
         output.push(glyph);
     } else {
@@ -368,6 +371,16 @@ fn command<'a>(latex: &'a str, output: &mut String) -> &'a str {
         output.push_str(name);
     }
     rest
+}
+
+/// `\set{...}`, a set written as a macro over a braced argument, which draws
+/// as the braces the Typst set notation writes.
+fn braced<'a>(rest: &'a str, output: &mut String) -> &'a str {
+    let (argument, after) = group(rest);
+    output.push('{');
+    output.push_str(&drawn(argument));
+    output.push('}');
+    after
 }
 
 /// The name the reverse conversion writes for a command or environment.
@@ -731,6 +744,8 @@ mod tests {
         (r"3 - 5 = -2", r"3 - 5 = - 2"),
         (r"1\,000", r"1\,000"),
         (r"\{x\}", r"\{x\}"),
+        (r"\set{1, 2}", r"\{1, 2\}"),
+        (r"\Set{x \mid x > 0}", r"\{x \mid x > 0\}"),
         (r"\|x\|", r"\|x\|"),
     ];
 

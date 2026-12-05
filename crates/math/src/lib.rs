@@ -271,6 +271,10 @@ mod tests {
             "answer: $x^2$ and $ y^2 $",
             "answer: \\(x^2\\) and \\[y^2\\]",
         ),
+        // Typst has no `\set` escape, so the set a LaTeX note writes is read
+        // as the braces it draws.
+        (r"$\set{1, 2}$", "\\(\\left\\{1 , 2\\right\\}\\)"),
+        (r"$\Set{x}$", "\\(\\left\\{x\\right\\}\\)"),
         // `#` and `&` are markup in TeX, so text keeps them escaped.
         ("$\"C#\"$", "\\(\\text{C\\#}\\)"),
         ("$\"a & b\"$", "\\(\\text{a \\& b}\\)"),

@@ -84,7 +84,9 @@
       "\\mathbb{N} \\subset \\mathbb{Z} \\subset \\mathbb{Q} \\subset \\mathbb{R}",
       "A \\times B",
       "A \\sqcup B",
-      "A \\uplus B"
+      "A \\uplus B",
+      "\\set{1, 2, 3}",
+      "\\Set{x \\mid x > 0}"
     ],
     "greek": [
       "\\alpha \\beta \\gamma \\delta \\epsilon \\varepsilon \\zeta \\eta",
@@ -466,6 +468,8 @@
     "$percent$": "\\(\\%\\)",
     "$1/2$ and $3/4$": "\\(\\frac{1}{2}\\) and \\(\\frac{3}{4}\\)",
     "$ x^2 $": "\\[x^2\\]",
-    "$ f(x) = x^2 $": "\\[f\\left(x\\right) = x^2\\]"
+    "$ f(x) = x^2 $": "\\[f\\left(x\\right) = x^2\\]",
+    "$\\set{1, 2, 3}$": "\\(\\left\\{1 , 2 , 3\\right\\}\\)",
+    "$\\Set{x}$": "\\(\\left\\{x\\right\\}\\)"
   }
 }
