@@ -757,7 +757,7 @@ pub fn capped_deck_totals(
         .collect();
     by_depth.sort_unstable_by_key(|entry| Reverse(entry.0));
     let mut totals = HashMap::with_capacity(decks.len());
-    let mut day_learning = HashMap::with_capacity(decks.len());
+    let mut served_days = HashMap::with_capacity(decks.len());
     for (_, id) in by_depth {
         let raw = own.get(&id).copied().unwrap_or_default();
         let mut total = raw.stats;
@@ -767,7 +767,7 @@ pub fn capped_deck_totals(
                 add_deck_stats(&mut total, *counts);
             }
             days = days
-                .saturating_add(day_learning.get(child).copied().unwrap_or(0));
+                .saturating_add(served_days.get(child).copied().unwrap_or(0));
         }
         let mut spent_days = days;
         if let Some(remaining) = limits.remaining.get(&id).copied() {
@@ -790,7 +790,7 @@ pub fn capped_deck_totals(
             total.review_cards = review;
             spent_days = day_room;
         }
-        let _ = day_learning.insert(id, spent_days);
+        let _ = served_days.insert(id, spent_days);
         let _ = totals.insert(id, total);
     }
     totals

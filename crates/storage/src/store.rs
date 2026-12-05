@@ -1037,17 +1037,16 @@ impl Store for Collection {
     }
 
     fn deck_stats(&self, now_secs: i64) -> Result<DeckTotals, StoreError> {
-        let decks = self.deck_list()?;
         let timing = self.timing(now_secs)?;
         let today = i64::from(timing.days_elapsed);
         let learn_cutoff =
             now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
         let own = deck_card_counts(&self.conn, today, learn_cutoff)?;
-        let (effective, presets) = self.queue_options()?;
+        let (decks, presets) = self.queue_options()?;
         let totals = queue::capped_deck_totals(
             &self.conn,
             &own,
-            &effective,
+            &decks,
             &presets,
             timing.days_elapsed,
         );
