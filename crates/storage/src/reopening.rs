@@ -208,7 +208,6 @@ impl Store for ReopeningCollection {
         filtered_deck(deck_id: Id) -> Result<Option<FilteredDeck>, StoreError>;
         load_balance(deck_id: Id, note_id: Id, timing: &Timing)
             -> Result<Option<LoadBalance>, StoreError>;
-        load_balancer_enabled() -> Result<bool, StoreError>;
         review_count_since(cutoff_ms: i64) -> Result<u32, StoreError>;
         last_review_secs(card_id: Id) -> Result<Option<i64>, StoreError>;
         learn_ahead_secs() -> Result<i64, StoreError>;
@@ -339,7 +338,6 @@ impl Store for ReopeningCollection {
             -> Result<usize, StoreError>;
         rebuild_filtered_deck(deck_id: Id) -> Result<usize, StoreError>;
         empty_filtered_deck(deck_id: Id) -> Result<usize, StoreError>;
-        set_load_balancer_enabled(enabled: bool) -> Result<(), StoreError>;
         undo_review(before: &Card, revlog_id: Id) -> Result<bool, StoreError>;
         undo_review_with_note(before: &Card, before_note: Option<&Note>, revlog_id: Id)
             -> Result<bool, StoreError>;

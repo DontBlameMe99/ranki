@@ -75,7 +75,7 @@ mod tests {
         app::{self, Launch, State, View},
         build_info,
         settings::about::address,
-        settings::study::set_load_balancing,
+        settings::study::set_leech_enabled,
         sync::{self, SyncActivity},
         theme,
     };
@@ -147,10 +147,10 @@ mod tests {
         let cards = [
             ("settings-appearance", 102.0, 407.0),
             ("settings-study", 533.0, 495.0),
-            ("settings-easy-days", 1052.0, 331.0),
-            ("settings-backup", 1407.0, 389.0),
-            ("settings-sync", 1820.0, 235.0),
-            ("settings-about", 2079.0, 386.0),
+            ("settings-easy-days", 1052.0, 255.0),
+            ("settings-backup", 1331.0, 389.0),
+            ("settings-sync", 1744.0, 235.0),
+            ("settings-about", 2003.0, 386.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
@@ -252,12 +252,7 @@ mod tests {
             assert_eq!(field.fill.hex(), "#1e1e2eff", "{key} fill");
         }
 
-        for key in [
-            "study-leech",
-            "study-load-balancing",
-            "backup-enabled",
-            "sync-auto",
-        ] {
+        for key in ["study-leech", "backup-enabled", "sync-auto"] {
             let toggle = by_key(&rt, key);
             near(toggle.rect[2], 52.0, key);
             near(toggle.rect[3], 32.0, key);
@@ -386,7 +381,7 @@ mod tests {
         for (dark, size) in cases {
             let mut rt = settings_runtime(size, dark)?;
             // The cards' switches start on; measure the off track as well.
-            rt.update(|state, _tx| set_load_balancing(state, false));
+            rt.update(|state, _tx| set_leech_enabled(state, false));
             rt.frame(0.2);
             assert_cards(&rt, (dark, size));
         }
@@ -439,7 +434,7 @@ mod tests {
             .presented_pose("indicator")
             .expect("the picked segment draws a pill");
         assert!(pill.shadows().is_empty(), "the pill paints no shadow rim");
-        for key in ["study-leech", "study-load-balancing", "backup-enabled"] {
+        for key in ["study-leech", "backup-enabled"] {
             cards.assert_switch(key);
         }
     }

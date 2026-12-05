@@ -10,7 +10,6 @@ use super::preset::preset_from_proto;
 use super::preset::preset_to_json;
 use super::preset::preset_to_proto;
 use crate::conn::invalid;
-use crate::load_balance::enabled;
 use crate::records;
 use ranki_model::DeckPreset;
 use ranki_model::EffectiveDeck;
@@ -32,7 +31,6 @@ pub fn normalized(conn: &Connection) -> Result<bool, StoreError> {
 
 /// Reads all presets from the collection's active storage layout.
 pub fn presets(conn: &Connection) -> Result<Vec<DeckPreset>, StoreError> {
-    let balancer = enabled(conn).unwrap_or(true);
     if !normalized(conn)? {
         let json = conn
             .query_row("SELECT dconf FROM col WHERE id = 1", [], |row| {
@@ -58,7 +56,7 @@ pub fn presets(conn: &Connection) -> Result<Vec<DeckPreset>, StoreError> {
             let id = key
                 .parse::<Id>()
                 .map_err(|_| invalid("invalid deck config id"))?;
-            presets.push(preset_from_json(id, entry, balancer));
+            presets.push(preset_from_json(id, entry));
         }
         presets.sort_unstable_by_key(|preset| preset.id);
         return Ok(presets);
@@ -85,7 +83,7 @@ pub fn presets(conn: &Connection) -> Result<Vec<DeckPreset>, StoreError> {
             SqlValue::Blob(bytes) => bytes,
             _ => Vec::new(),
         };
-        presets.push(preset_from_proto(id, name, mtime, usn, &bytes, balancer));
+        presets.push(preset_from_proto(id, name, mtime, usn, &bytes));
     }
     presets.sort_unstable_by_key(|preset| preset.id);
     Ok(presets)

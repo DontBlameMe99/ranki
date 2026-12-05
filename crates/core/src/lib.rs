@@ -48,8 +48,7 @@ pub fn from_settings(settings: &Settings) -> FsrsScheduler {
 /// is shared with Anki. A preset without weights keeps the scheduler's own, so
 /// auto-optimized config weights still apply. Filtered cards use their home
 /// deck's preset, and a store without preset metadata keeps the given model.
-/// Collections with the load balancer on also spread the card across the days
-/// near its interval.
+/// The card is also spread across the days near its interval.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,

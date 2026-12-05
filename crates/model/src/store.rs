@@ -581,7 +581,7 @@ pub trait Store {
     }
 
     /// Returns the review load the load balancer spreads a deck's cards
-    /// across, starting today, or `None` when balancing is off.
+    /// across, starting today.
     ///
     /// `note_id` is the note whose siblings the balancer should avoid.
     ///
@@ -598,28 +598,6 @@ pub trait Store {
         _timing: &Timing,
     ) -> Result<Option<LoadBalance>, StoreError> {
         Ok(None)
-    }
-
-    /// Reports whether the collection spreads reviews across nearby days.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection config cannot be read.
-    fn load_balancer_enabled(&self) -> Result<bool, StoreError> {
-        Ok(true)
-    }
-
-    /// Turns the collection's load balancer on or off.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the collection config cannot be written.
-    fn set_load_balancer_enabled(
-        &mut self,
-        _enabled: bool,
-    ) -> Result<(), StoreError> {
-        Err(StoreError::Unsupported(
-            "the load balancer setting is not supported by this store"
-                .to_owned(),
-        ))
     }
 
     /// Reads the options shown for a deck's settings editor.

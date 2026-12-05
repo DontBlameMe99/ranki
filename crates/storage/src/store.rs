@@ -51,7 +51,6 @@ use crate::ids::insert_model_tables;
 use crate::ids::models_in_tables;
 use crate::ids::models_json_installing;
 use crate::ids::placeholders;
-use crate::load_balance;
 use crate::notes;
 use crate::notes::delete_orphan_notes;
 use crate::notes::duplicate_exists;
@@ -1139,17 +1138,6 @@ impl Store for Collection {
         timing: &Timing,
     ) -> Result<Option<LoadBalance>, StoreError> {
         self.load_balance_window(deck_id, note_id, timing)
-    }
-
-    fn load_balancer_enabled(&self) -> Result<bool, StoreError> {
-        load_balance::enabled(&self.conn)
-    }
-
-    fn set_load_balancer_enabled(
-        &mut self,
-        enabled: bool,
-    ) -> Result<(), StoreError> {
-        self.write_load_balancer(enabled)
     }
 
     fn deck_settings(

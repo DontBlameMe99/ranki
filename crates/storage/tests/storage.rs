@@ -6339,26 +6339,6 @@ fn load_balance_carries_the_presets_easy_days() {
 }
 
 #[test]
-fn a_disabled_load_balancer_reads_no_window() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    assert!(store.load_balancer_enabled().expect("enabled"));
-    store
-        .set_load_balancer_enabled(false)
-        .expect("disable balancing");
-    assert!(!store.load_balancer_enabled().expect("disabled"));
-    let timing = store.timing(1_700_000_000).expect("timing");
-    assert_eq!(store.load_balance(1, 1, &timing).expect("window"), None);
-    drop(store);
-    let conn = Connection::open(&path).expect("read connection");
-    let stored: String = conn
-        .query_row("SELECT conf FROM col WHERE id = 1", [], |row| row.get(0))
-        .expect("conf");
-    let value: Value = serde_json::from_str(&stored).expect("conf JSON");
-    assert_eq!(value["loadBalancerEnabled"], json!(false));
-}
-
-#[test]
 fn load_balance_marks_days_with_a_sibling_note() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
@@ -6415,19 +6395,13 @@ fn a_busy_day_pushes_a_review_off_it() {
     drop(conn);
     let card = store.card(ids[0]).expect("card").expect("first card");
 
-    store
-        .set_load_balancer_enabled(false)
-        .expect("disable balancing");
     let plain =
         scheduler_for_card(&FsrsScheduler::default(), &store, &card, &timing)
             .preview_timed(&card, Rating::Good, &timing, None);
     assert!(
         (3..=90).contains(&plain),
-        "the plain interval needs a fuzz window: {plain}"
+        "the interval needs a fuzz window: {plain}"
     );
-    store
-        .set_load_balancer_enabled(true)
-        .expect("enable balancing");
 
     let conn = Connection::open(&path).expect("write connection");
     for index in 0..40 {
@@ -6448,38 +6422,4 @@ fn a_busy_day_pushes_a_review_off_it() {
         scheduler_for_card(&FsrsScheduler::default(), &store, &card, &timing)
             .preview_timed(&card, Rating::Good, &timing, None);
     assert_ne!(balanced, plain);
-}
-
-#[test]
-fn a_normalized_collection_reads_the_load_balancer_setting() {
-    let (_directory, path) = fixture();
-    write_schema18_config(&path, &[("loadBalancerEnabled", json!(false))]);
-    let store = Collection::open(&path).expect("open");
-    assert!(!store.load_balancer_enabled().expect("flag"));
-    let timing = store.timing(1_700_000_000).expect("timing");
-    assert_eq!(store.load_balance(1, 1, &timing).expect("window"), None);
-}
-
-#[test]
-fn setting_the_load_balancer_writes_the_normalized_config() {
-    let (_directory, path) = fixture();
-    write_schema18_config(&path, &[("loadBalancerEnabled", json!(true))]);
-    let mut store = Collection::open(&path).expect("open");
-    store
-        .set_load_balancer_enabled(false)
-        .expect("disable balancing");
-    assert!(!store.load_balancer_enabled().expect("flag"));
-    drop(store);
-    let conn = read_only(&path);
-    let stored: Vec<u8> = conn
-        .query_row(
-            "SELECT val FROM config WHERE key = 'loadBalancerEnabled'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("stored config");
-    assert_eq!(
-        serde_json::from_slice::<Value>(&stored).expect("json"),
-        json!(false)
-    );
 }

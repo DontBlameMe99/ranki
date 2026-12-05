@@ -286,9 +286,7 @@ pub(super) fn easy_days_card(
     colors: Palette,
     compact: bool,
 ) -> El {
-    let kit = card_kit(state);
     let stored = &state.settings.easy_days_percentages;
-    let balancing = state.settings.load_balancer_enabled;
 
     let labels = ["Minimum", "Reduced", "Normal"];
     let full_days = [
@@ -323,6 +321,7 @@ pub(super) fn easy_days_card(
                 .border_layout()
                 .items_start()
                 .justify_center()
+                .tip(easy_day_help(index))
                 .child(
                     text(label)
                         .font(text_style(14.0, 500.0))
@@ -373,7 +372,6 @@ pub(super) fn easy_days_card(
                     .items_center()
                     .justify_center()
                     .cursor(Cursor::Pointer)
-                    .tip(easy_day_help(full_day, choice))
                     .on_press_tx(move |s: &mut AppState, _tx| {
                         study::set_easy_amount(s, day, choice);
                     })
@@ -404,21 +402,6 @@ pub(super) fn easy_days_card(
                 "Easy days",
                 None,
             ),
-            without_border(setting_row(
-                compact,
-                "Load balancing",
-                Some("Choose how many reviews Ranki schedules on each day."),
-                kit::Switch::new(balancing)
-                    .label("Load balancing")
-                    .hide_label()
-                    .on_toggle(move |s: &mut AppState| {
-                        study::set_load_balancing(s, !balancing);
-                    })
-                    .build(&kit)
-                    .cursor(Cursor::Pointer)
-                    .key("study-load-balancing"),
-                colors,
-            )),
             table,
         ],
     )
@@ -477,12 +460,12 @@ fn radio(
     }
 }
 
-/// What one easy-day level asks of a weekday.
-fn easy_day_help(day: &str, choice: usize) -> String {
+/// What one easy-day level does to the days on it.
+const fn easy_day_help(choice: usize) -> &'static str {
     match choice {
-        0 => format!("{day}: as few reviews as the scheduler can give it."),
-        1 => format!("{day}: some reviews moved to the days around it."),
-        _ => format!("{day}: the usual load of reviews."),
+        0 => "Almost no cards will be due on these days.",
+        1 => "Fewer cards will be due on these days.",
+        _ => "More cards will be due on these days.",
     }
 }
 

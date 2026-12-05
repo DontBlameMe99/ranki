@@ -26,15 +26,13 @@ pub(super) fn read_col_meta(
     connection: &Connection,
     prefix: &str,
 ) -> Result<ColMeta, FormatError> {
-    let sql =
-        format!("SELECT crt, usn, ver, conf FROM {prefix}.col WHERE id = 1");
+    let sql = format!("SELECT crt, usn, ver FROM {prefix}.col WHERE id = 1");
     let row = connection
         .query_row(&sql, [], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
                 row.get::<_, i64>(2)?,
-                row.get::<_, SqlValue>(3)?,
             ))
         })
         .optional()
@@ -44,16 +42,6 @@ pub(super) fn read_col_meta(
         .ok_or_else(|| {
             FormatError::new(format!("{prefix} collection has no metadata row"))
         })?;
-    let conf = match row.3 {
-        SqlValue::Text(text) => decode_json(Some(text), "conf")?,
-        SqlValue::Blob(bytes) => serde_json::from_slice(&bytes)
-            .map_err(json_error("invalid collection conf JSON"))?,
-        _ => Value::Object(Map::new()),
-    };
-    let load_balancer = conf
-        .get("loadBalancerEnabled")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
     let layout = if row.2 >= 18
         && has_table(connection, prefix, "decks")?
         && has_table(connection, prefix, "deck_config")?
@@ -67,7 +55,6 @@ pub(super) fn read_col_meta(
         crt: row.0,
         usn: i32::try_from(row.1).unwrap_or_default(),
         layout,
-        load_balancer,
     })
 }
 
@@ -150,8 +137,7 @@ fn read_presets(
         let json = read_json_column(connection, prefix, "dconf")?;
         for (key, value) in preset_entries(&json)? {
             let id = entry_id(&key, &value, "deck config")?;
-            let mut preset =
-                ranki_storage::preset_from_json(id, &value, col.load_balancer);
+            let mut preset = ranki_storage::preset_from_json(id, &value);
             if let Some(hex) =
                 value.get("_rankiRawConfig").and_then(Value::as_str)
                 && let Some(bytes) = ranki_model::decode_hex(hex)
@@ -188,7 +174,6 @@ fn read_presets(
                 mtime,
                 i32::try_from(usn).unwrap_or_default(),
                 &config,
-                col.load_balancer,
             );
             if !preset.raw.is_empty() {
                 let mut entry = ranki_storage::preset_to_json(&preset);

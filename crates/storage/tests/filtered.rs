@@ -404,17 +404,6 @@ fn the_gui_store_forwards_the_deck_starting_ease() {
 }
 
 #[test]
-fn the_gui_store_forwards_the_load_balancer_setting() {
-    let (_directory, path) = fixture();
-    let mut store = ReopeningCollection::new(&path);
-    assert!(store.load_balancer_enabled().expect("read"));
-    store
-        .set_load_balancer_enabled(false)
-        .expect("the app's store refused the load balancer setting");
-    assert!(!store.load_balancer_enabled().expect("read"));
-}
-
-#[test]
 fn a_blank_search_is_saved_as_deck_star_and_gathers_the_same_cards() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");

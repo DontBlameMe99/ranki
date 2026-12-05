@@ -159,17 +159,6 @@ impl Store for CountingStore {
         self.inner.max_taken_secs(deck_id)
     }
 
-    fn load_balancer_enabled(&self) -> Result<bool, StoreError> {
-        self.inner.load_balancer_enabled()
-    }
-
-    fn set_load_balancer_enabled(
-        &mut self,
-        enabled: bool,
-    ) -> Result<(), StoreError> {
-        self.inner.set_load_balancer_enabled(enabled)
-    }
-
     fn last_review_secs(&self, card_id: Id) -> Result<Option<i64>, StoreError> {
         self.inner.last_review_secs(card_id)
     }
