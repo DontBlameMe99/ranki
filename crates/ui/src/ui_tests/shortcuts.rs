@@ -5,7 +5,7 @@ use super::{
 };
 use crate::app::keymap::Refusal;
 use crate::app::{
-    Confirmation, UiAction, View, dispatch,
+    View,
     keymap::{self, Action},
 };
 use crate::review::Phase;
@@ -45,7 +45,7 @@ fn press_text(rt: &mut Rt, value: &str) {
 }
 
 fn click_row(rt: &mut Rt, key: &str) -> Result<(), String> {
-    let row = if key == "help-restore" || key == "help-done" {
+    let row = if key == "help-done" {
         by_key(rt, key)
     } else {
         row_in_view(rt, key)?
@@ -150,8 +150,7 @@ fn backspace_clears_a_shortcut_and_escape_cancels() -> Result<(), String> {
 }
 
 #[test]
-fn a_changed_row_resets_and_restore_defaults_asks_first() -> Result<(), String>
-{
+fn a_changed_row_resets_to_its_default_key() -> Result<(), String> {
     let mut f = seed(0, no_save())?;
     f.rt.update(|state, _| {
         state.options.shortcuts.insert("again", "q");
@@ -161,23 +160,6 @@ fn a_changed_row_resets_and_restore_defaults_asks_first() -> Result<(), String>
     click_row(&mut f.rt, "help-reset-again")?;
     assert_eq!(f.rt.state.options.shortcuts.get("again"), None);
     assert_eq!(f.rt.state.options.shortcuts.get("browse"), Some("w"));
-
-    click_row(&mut f.rt, "help-restore")?;
-    assert!(
-        !f.rt.state.help_open,
-        "the sheet steps aside for the confirm"
-    );
-    assert!(
-        matches!(
-            f.rt.state.confirmation,
-            Some(Confirmation::RestoreShortcuts)
-        ),
-        "restore asks first"
-    );
-    f.rt.update(|state, tx| dispatch(state, UiAction::Confirm, tx));
-    f.rt.frame(STEP);
-    assert_eq!(f.rt.state.options.shortcuts.get("browse"), None);
-    assert!(f.rt.state.options.shortcuts.is_empty());
     Ok(())
 }
 
@@ -497,19 +479,21 @@ fn a_modified_enter_can_bind_in_review() -> Result<(), String> {
     Ok(())
 }
 
-/// A refusal moves the keycap, never the row: the row's text sits against the
-/// sheet's edge, so a nudge there would carry it out of the frame.
+/// A refusal marks the row with a red keycap and its reason. Nothing slides,
+/// so the keycap holds the spot the row's other keys sit in.
 #[test]
-fn a_refused_row_keeps_its_content_inside_the_sheet() -> Result<(), String> {
+fn a_refused_row_holds_its_keycap_still() -> Result<(), String> {
     let mut f = seed(0, no_save())?;
-    // The nudge is a motion, so pin animations on to draw its offsets.
-    f.rt.update(|state, _| state.options.reduce_motion = Some(false));
     open_help(&mut f);
     click_row(&mut f.rt, "help-key-browse")?;
     press(&mut f.rt, Key::Text(String::from("1")), Mods::default());
     assert!(
-        f.rt.state.nav.help_refused_at.is_some(),
-        "the refusal is still nudging"
+        f.rt.state
+            .nav
+            .help_capture
+            .as_ref()
+            .is_some_and(|listening| listening.refusal.is_some()),
+        "the row refused the key and keeps listening"
     );
 
     let clip = by_key(&f.rt, "help-scroll");
@@ -531,7 +515,7 @@ fn a_refused_row_keeps_its_content_inside_the_sheet() -> Result<(), String> {
             .ok_or_else(|| String::from("the row loses its refused keycap"))
     };
     assert!(inside(&row), "the row stays in the sheet: {:?}", row.rect);
-    let nudged = keycap(&f.rt)?;
+    let refused = keycap(&f.rt)?;
     let children: Vec<_> = f
         .rt
         .elements()
@@ -553,24 +537,20 @@ fn a_refused_row_keeps_its_content_inside_the_sheet() -> Result<(), String> {
         );
     }
 
-    // The nudge lands on the keycap alone, and the row holds its spot.
-    for _ in 0..4 {
+    // The refusal stays until another key arrives, so the keycap keeps the
+    // spot it took the moment the key was refused.
+    for _ in 0..10 {
         f.rt.frame(STEP);
+        assert_eq!(
+            keycap(&f.rt)?.rect,
+            refused.rect,
+            "the refused keycap holds still"
+        );
+        assert_eq!(
+            by_key(&f.rt, "help-row-browse").rect,
+            row.rect,
+            "the row never moves"
+        );
     }
-    assert!(
-        f.rt.state.nav.help_refused_at.is_none(),
-        "the nudge lands on its own"
-    );
-    let rest = keycap(&f.rt)?;
-    let moved = rest.rect[0] - nudged.rect[0];
-    assert!(
-        (moved - 6.0).abs() < 0.5,
-        "the keycap returns {moved} points, not 6"
-    );
-    assert_eq!(
-        by_key(&f.rt, "help-row-browse").rect,
-        row.rect,
-        "the row never moves"
-    );
     Ok(())
 }

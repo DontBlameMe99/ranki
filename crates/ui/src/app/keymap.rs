@@ -384,12 +384,6 @@ pub fn reset(state: &mut State, action: Action) {
     save(state);
 }
 
-/// Returns every shortcut to its default key.
-pub fn restore_defaults(state: &mut State) {
-    state.options.shortcuts.clear();
-    save(state);
-}
-
 fn save(state: &mut State) {
     if let Err(error) = state.save_now() {
         state.toast(
@@ -398,9 +392,6 @@ fn save(state: &mut State) {
         );
     }
 }
-
-/// How long a refused row holds its nudge before it returns.
-pub const REJECTED_NUDGE_SECS: f64 = 0.25;
 
 /// A row listening for its new key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -583,7 +574,6 @@ fn refuse(
     typed: bool,
     refusal: Refusal,
 ) -> bool {
-    state.nav.help_refused_at = Some(state.clock);
     state.nav.help_capture = Some(Capture {
         action,
         refusal: Some(refusal),
@@ -596,7 +586,6 @@ fn refuse(
 /// sequence instead, because it has no key to press.
 pub fn listen(state: &mut State, action: Action, typed: bool) {
     state.nav.help_draft = rune::TextEdit::new(String::new());
-    state.nav.help_refused_at = None;
     state.nav.help_capture = (state.nav.help_capture.is_none()
         || state
             .nav

@@ -2,7 +2,6 @@
 
 use crate::theme::Pad;
 use crate::theme::Space;
-use ranki_motion::RejectedState;
 use rune::{Align, Cx, El, TextStyle, Tx, col, edit_access, el, row, text};
 use rune_kit::Dialog;
 
@@ -140,14 +139,6 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
             String::from("Reload"),
             Tone::Primary,
         ),
-        Confirmation::RestoreShortcuts => (
-            String::from("Restore default shortcuts?"),
-            String::from(
-                "Every shortcut goes back to its default key. Your other settings stay as they are.",
-            ),
-            String::from("Restore defaults"),
-            Tone::Primary,
-        ),
     };
 
     let colors = state.colors();
@@ -198,10 +189,6 @@ pub fn close_help(state: &mut AppState) {
     state.nav.help_draft = rune::TextEdit::new(String::new());
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the sheet's frame, list, and footer read as one dialog"
-)]
 fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     if !state.help_open {
         return;
@@ -222,34 +209,16 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         .w_full()
         .gap_by(Space::RELATED)
         .children(shortcut_sections(state, colors));
-    let changed = Action::ALL
-        .into_iter()
-        .any(|action| state.options.shortcuts.get(action.id()).is_some());
-    let mut actions = row()
+    let actions = row()
         .w_full()
         .items_center()
         .justify_end()
-        .gap_by(Space::GROUP);
-    if changed {
-        actions = actions.child(
-            components::button(
-                style,
-                Tone::Neutral,
-                &icons::UNDO,
-                "Restore defaults",
-            )
-            .key("help-restore")
-            .on_press_tx(|state: &mut AppState, _tx| {
-                close_help(state);
-                state.confirmation = Some(Confirmation::RestoreShortcuts);
-            }),
+        .gap_by(Space::GROUP)
+        .child(
+            components::button(style, Tone::Primary, &icons::CHECK, "Done")
+                .key("help-done")
+                .on_press_tx(|state: &mut AppState, _tx| close_help(state)),
         );
-    }
-    actions = actions.child(
-        components::button(style, Tone::Primary, &icons::CHECK, "Done")
-            .key("help-done")
-            .on_press_tx(|state: &mut AppState, _tx| close_help(state)),
-    );
     let body = col()
         .w_full()
         .gap_by(Space::GROUP)
@@ -364,10 +333,7 @@ fn shortcut_row(
                 .child(cancel_capture(colors));
         } else if let Some(refusal) = &listening.refusal {
             line = line
-                .child(nudged(
-                    state,
-                    refused_keycap(colors, refusal.sequence()),
-                ))
+                .child(refused_keycap(colors, refusal.sequence()))
                 .child(cancel_capture(colors));
         } else {
             line = line
@@ -395,20 +361,6 @@ fn shortcut_row(
         row = row.child(refusal_text(colors, reason)).pad_b(Space::GROUP);
     }
     row
-}
-
-/// Nudges a refused keycap away and back. The sheet's rows carry their text at
-/// its left edge, so the nudge lives on the chip instead of the whole row.
-fn nudged(state: &AppState, keycap: El) -> El {
-    ranki_motion::animations().rejected.apply(
-        keycap,
-        if state.nav.help_refused_at.is_some() {
-            RejectedState::Rejected
-        } else {
-            RejectedState::Clear
-        },
-        state.animations(),
-    )
 }
 
 /// The key that rebinds an action when pressed.
@@ -787,7 +739,6 @@ pub fn confirm(state: &mut AppState, tx: &mut Tx) {
         }
         Confirmation::RemoveUnusedTags { .. } => tags::remove_unused(state),
         Confirmation::Reload => state.reload_collection(),
-        Confirmation::RestoreShortcuts => keymap::restore_defaults(state),
     }
 }
 
