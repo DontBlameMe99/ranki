@@ -113,7 +113,7 @@ fn stage_body(
         stage_height.to_bits(),
         reveal,
         state.width.to_bits(),
-        state.theme() == theme::Theme::Light,
+        state.theme(),
     );
     rune::memo(id, version, || {
         let sized = rendered.clone().with_size(size);

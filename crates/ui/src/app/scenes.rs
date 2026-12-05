@@ -35,6 +35,7 @@ pub const SCENES: &[Scene] = &[
     ("statistics", scene_statistics),
     ("statistics-all", scene_statistics_all),
     ("settings", scene_settings),
+    ("settings-amoled", scene_settings_amoled),
     ("help", scene_help),
     ("help-editing", scene_help_editing),
     ("help-typing", scene_help_typing),
@@ -236,9 +237,18 @@ fn scene_settings(state: &mut State) {
     state.options.theme = ThemeChoice::System;
     state.options.reduce_motion = None;
     state.options.math_syntax = ranki_model::MathSyntax::Latex;
+    state.options.amoled = false;
     let _ = state.store.set_rollover(0);
     state.settings.rollover = 0;
     sync::seed_signed_in_for_scene(state);
+}
+
+fn scene_settings_amoled(state: &mut State) {
+    scene_settings(state);
+    // The scene promises a black page whatever the harness reports as the
+    // desktop's appearance.
+    state.options.theme = ThemeChoice::Dark;
+    state.options.amoled = true;
 }
 
 const fn scene_help(state: &mut State) {

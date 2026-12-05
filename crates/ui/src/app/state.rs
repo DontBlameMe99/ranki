@@ -247,7 +247,8 @@ impl State {
             browse::State::with_background_writes(&options.paths.collection);
         // What the first frame draws: the default appearance until the window
         // reports its own.
-        let drawn_theme = theme::resolve_theme(true, options.theme);
+        let drawn_theme =
+            theme::resolve_theme(true, options.theme, options.amoled);
         Self {
             store,
             options,
@@ -314,7 +315,11 @@ impl State {
     /// The resolved appearance.
     #[must_use]
     pub const fn theme(&self) -> theme::Theme {
-        theme::resolve_theme(self.system_dark.get(), self.options.theme)
+        theme::resolve_theme(
+            self.system_dark.get(),
+            self.options.theme,
+            self.options.amoled,
+        )
     }
 
     /// Asks for another frame, for a change this one cannot finish: a switch in

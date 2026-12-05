@@ -145,12 +145,12 @@ mod tests {
         );
 
         let cards = [
-            ("settings-appearance", 102.0, 331.0),
-            ("settings-study", 457.0, 495.0),
-            ("settings-easy-days", 976.0, 331.0),
-            ("settings-backup", 1331.0, 389.0),
-            ("settings-sync", 1744.0, 235.0),
-            ("settings-about", 2003.0, 386.0),
+            ("settings-appearance", 102.0, 407.0),
+            ("settings-study", 533.0, 495.0),
+            ("settings-easy-days", 1052.0, 331.0),
+            ("settings-backup", 1407.0, 389.0),
+            ("settings-sync", 1820.0, 235.0),
+            ("settings-about", 2079.0, 386.0),
         ];
         let mut previous_bottom = None;
         for (key, y, height) in cards {
@@ -291,7 +291,7 @@ mod tests {
         let appearance = by_key(&rt, "settings-appearance");
         near(appearance.rect[0], 16.0, "phone card x");
         near(appearance.rect[2], 358.0, "phone card width");
-        near(appearance.rect[3], 520.0, "phone appearance height");
+        near(appearance.rect[3], 664.0, "phone appearance height");
 
         let theme = by_key(&rt, "appearance-theme");
         near(theme.rect[0], 45.0, "phone theme x");

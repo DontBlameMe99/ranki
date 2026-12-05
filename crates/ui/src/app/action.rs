@@ -49,6 +49,7 @@ pub enum UiAction {
     OpenNoteTypes,
     OpenTags,
     SetTheme(crate::ThemeChoice),
+    SetAmoled(bool),
     SetReduceMotion(Option<bool>),
     SetMathSyntax(ranki_model::MathSyntax),
     CreateDeck,

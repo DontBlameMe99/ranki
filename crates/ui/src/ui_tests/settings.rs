@@ -7,6 +7,7 @@ use super::{
 use crate::{
     SettingsSaver, ThemeChoice, add_card,
     app::{Launch, State, UiAction, View, dispatch},
+    theme,
 };
 use ranki_model::Settings;
 use ranki_model::config::apply_ui_settings;
@@ -38,6 +39,31 @@ fn picking_a_theme_segment_saves_the_setting() -> Result<(), String> {
     assert_eq!(
         values.last().map(|settings| settings.theme),
         Some(ThemeChoice::Light)
+    );
+    Ok(())
+}
+
+#[test]
+fn turning_amoled_on_paints_a_black_page() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
+    f.rt.frame(STEP);
+
+    click_key(&mut f.rt, "appearance-amoled")?;
+
+    assert!(f.rt.state.options.amoled);
+    assert_eq!(f.rt.state.theme(), theme::Theme::Amoled);
+    assert_eq!(
+        by_key(&f.rt, "settings-scroll").fill.hex(),
+        "#000000ff",
+        "the page backdrop is black"
+    );
+    let card = by_key(&f.rt, "settings-appearance");
+    assert_eq!(card.fill.hex(), "#000000ff", "the card is black too");
+    assert_eq!(
+        card.border_color,
+        Some(theme::amoled().surface0),
+        "the card keeps its Mocha rim"
     );
     Ok(())
 }
@@ -284,6 +310,7 @@ fn keyboard_focus_walks_the_settings_controls_in_order() -> Result<(), String> {
     // selected segment.
     let walk = [
         ("radio", "System"),
+        ("switch", "AMOLED"),
         ("radio", "System"),
         ("radio", "LaTeX"),
         ("switch", "Mark leeches"),
@@ -336,8 +363,9 @@ fn keyboard_picks_and_steps_persist_the_setting() -> Result<(), String> {
     );
     drop(values);
 
-    // Tab past the animation and math groups and the leech switch.
-    for _ in 0..4 {
+    // Tab past the AMOLED switch, the animation and math groups, and the
+    // leech switch.
+    for _ in 0..5 {
         press(&mut f.rt, Key::Tab, Mods::default());
     }
     let focused =
@@ -376,7 +404,15 @@ fn settings_controls_show_the_hand() -> Result<(), String> {
     let mut f = seed(0, no_save())?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
     f.rt.frame(STEP);
-    for key in ["appearance-theme", "study-action", "study-leech"] {
+    // The study controls sit below the fold at this window height.
+    f.rt.wheel(640.0, 400.0, -120.0);
+    f.rt.frame(STEP);
+    for key in [
+        "appearance-theme",
+        "appearance-amoled",
+        "study-action",
+        "study-leech",
+    ] {
         // A quarter in, clear of the groove's gap between segments.
         let rect = by_key(&f.rt, key).rect;
         let (x, y) = (rect[0] + rect[2] * 0.25, rect[1] + rect[3] * 0.5);

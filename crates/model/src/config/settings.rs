@@ -64,6 +64,8 @@ pub struct Settings {
     pub reduce_motion: Option<bool>,
     /// Math markup accepted from the editor and command line.
     pub math_syntax: MathSyntax,
+    /// Whether the dark appearance paints a true black page, for OLED screens.
+    pub amoled: bool,
     pub desired_retention: f32,
     pub auto_optimize: bool,
     pub fsrs_params: Vec<f32>,
@@ -89,6 +91,7 @@ impl Default for Settings {
             show_keyboard_hints: true,
             reduce_motion: None,
             math_syntax: MathSyntax::Latex,
+            amoled: false,
             desired_retention: 0.9,
             auto_optimize: true,
             fsrs_params: Vec::new(),
@@ -117,6 +120,7 @@ impl Settings {
             show_keyboard_hints: config.ui.show_keyboard_hints,
             reduce_motion: config.ui.reduce_motion,
             math_syntax: config.ui.math_syntax,
+            amoled: config.ui.amoled,
             desired_retention: config.scheduler.desired_retention,
             auto_optimize: config.scheduler.auto_optimize,
             fsrs_params: config.scheduler.params.clone(),
@@ -152,6 +156,7 @@ pub fn apply_ui_settings(config: &mut Config, settings: &Settings) -> bool {
         show_keyboard_hints: settings.show_keyboard_hints,
         reduce_motion: settings.reduce_motion,
         math_syntax: settings.math_syntax,
+        amoled: settings.amoled,
     };
     let changed = config.ui != ui;
     config.ui = ui;

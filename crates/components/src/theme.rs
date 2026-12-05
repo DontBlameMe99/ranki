@@ -16,26 +16,46 @@ pub use border::{BORDER_WIDTH, Bordered, Edge, Rounding};
 pub use space::{Pad, Space};
 pub use swatches::card_colors;
 
-/// Dark Catppuccin Mocha, the palette used by the mockups.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The appearance a view draws in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Theme {
+    /// Dark Mocha on a true black backdrop, for OLED screens.
+    Amoled,
     Dark,
     Light,
 }
 
+impl Theme {
+    /// Whether the appearance paints light ink on dark surfaces.
+    #[must_use]
+    pub const fn is_dark(self) -> bool {
+        !matches!(self, Self::Light)
+    }
+}
+
 /// Resolves the configured choice against the current window appearance.
+///
+/// `amoled` only changes a dark appearance, because the light one has no page
+/// to darken.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the two flags answer different questions: the desktop's look, and the user's OLED choice"
+)]
 #[must_use]
-pub const fn resolve_theme(system_dark: bool, choice: ThemeChoice) -> Theme {
-    match choice {
-        ThemeChoice::Dark => Theme::Dark,
-        ThemeChoice::Light => Theme::Light,
-        ThemeChoice::System => {
-            if system_dark {
-                Theme::Dark
-            } else {
-                Theme::Light
-            }
-        }
+pub const fn resolve_theme(
+    system_dark: bool,
+    choice: ThemeChoice,
+    amoled: bool,
+) -> Theme {
+    let dark = match choice {
+        ThemeChoice::Dark => true,
+        ThemeChoice::Light => false,
+        ThemeChoice::System => system_dark,
+    };
+    match (dark, amoled) {
+        (true, true) => Theme::Amoled,
+        (true, false) => Theme::Dark,
+        (false, _) => Theme::Light,
     }
 }
 
@@ -107,9 +127,27 @@ pub fn latte() -> Palette {
     })
 }
 
+/// Dark Mocha on a true black backdrop, for OLED screens.
+///
+/// The page, the panels, and the deep layer all drop to black, because the
+/// window fills with one role and a screen's page with another: leaving either
+/// lit would keep most of the window's pixels on. Surface roles keep Mocha's,
+/// so the stage, the controls, and every rim hold their contrast.
+#[must_use]
+pub fn amoled() -> Palette {
+    static PARSED: OnceLock<Palette> = OnceLock::new();
+    *PARSED.get_or_init(|| Palette {
+        base: h("#000000"),
+        mantle: h("#000000"),
+        crust: h("#000000"),
+        ..mocha()
+    })
+}
+
 #[must_use]
 pub fn palette(theme: Theme) -> Palette {
     match theme {
+        Theme::Amoled => amoled(),
         Theme::Dark => mocha(),
         Theme::Light => latte(),
     }
@@ -142,7 +180,7 @@ pub fn alpha(color: Color, amount: f32) -> Color {
 #[must_use]
 pub fn accent_ink(theme: Theme) -> Color {
     match theme {
-        Theme::Dark => mocha().crust,
+        Theme::Amoled | Theme::Dark => mocha().crust,
         Theme::Light => h("#ffffff"),
     }
 }
@@ -169,7 +207,7 @@ pub fn blend(from: Color, to: Color, amount: f32) -> Color {
 pub fn accent_hover(theme: Theme) -> Color {
     let colors = palette(theme);
     match theme {
-        Theme::Dark => blend(colors.mauve, h("#ffffff"), 0.12),
+        Theme::Amoled | Theme::Dark => blend(colors.mauve, h("#ffffff"), 0.12),
         Theme::Light => blend(colors.mauve, colors.text, 0.12),
     }
 }
@@ -241,7 +279,7 @@ impl Style {
 #[must_use]
 pub fn placeholder_color(theme: Theme) -> Color {
     match theme {
-        Theme::Dark => mocha().subtext,
+        Theme::Amoled | Theme::Dark => mocha().subtext,
         Theme::Light => {
             // A screen asks for this many times per pass, so the literal is
             // parsed once instead of on every call.
@@ -296,7 +334,7 @@ pub fn rating_fill(code: u8, theme: Theme) -> Color {
 #[must_use]
 pub fn rating_label(code: u8, theme: Theme) -> Color {
     match theme {
-        Theme::Dark => rating_fill(code, theme),
+        Theme::Amoled | Theme::Dark => rating_fill(code, theme),
         Theme::Light => latte().text,
     }
 }
@@ -564,14 +602,14 @@ mod tests {
         COMPACT_BUTTON_HEIGHT, CONTENT_COMPACT_WIDTH, MOBILE_NAV_HEIGHT,
         MOBILE_NAV_INSET, MOBILE_TOUCH_TARGET, MOBILE_WIDTH,
         NAV_AUTO_COMPACT_WIDTH, NAV_WIDTH, NAV_WIDTH_MAX, NAV_WIDTH_MIN,
-        PAGE_X, PANEL_PADDING, PROGRESS_HEIGHT, PROGRESS_WIDTH, RATING_GAP,
-        STAGE_HEIGHT, STAGE_PADDING, STAGE_WIDTH, TEXT_CAPTION, TEXT_HEADING,
-        TEXT_LABEL, TEXT_OVERLINE, TEXT_SECTION, Theme, accent_hover,
-        accent_press, alpha, blend, compact_content, contrast, control_border,
-        deck_hue, h, interval_label, is_mobile_width, keycap_ink, latte, mocha,
-        muted_ink, nav_width, page_padding, page_width, palette,
-        parse_hex_color, placeholder_color, rating_fill, rating_label,
-        resolve_theme, stage_width, tag_hue, tag_ink, text_style,
+        PAGE_X, PANEL_PADDING, PROGRESS_HEIGHT, PROGRESS_WIDTH, Palette,
+        RATING_GAP, STAGE_HEIGHT, STAGE_PADDING, STAGE_WIDTH, TEXT_CAPTION,
+        TEXT_HEADING, TEXT_LABEL, TEXT_OVERLINE, TEXT_SECTION, Theme,
+        accent_hover, accent_press, alpha, amoled, blend, compact_content,
+        contrast, control_border, deck_hue, h, interval_label, is_mobile_width,
+        keycap_ink, latte, mocha, muted_ink, nav_width, page_padding,
+        page_width, palette, parse_hex_color, placeholder_color, rating_fill,
+        rating_label, resolve_theme, stage_width, tag_hue, tag_ink, text_style,
         visible_nav_width,
     };
     use ranki_model::ThemeChoice;
@@ -592,11 +630,52 @@ mod tests {
     }
 
     #[test]
+    fn amoled_is_mocha_on_a_black_backdrop() {
+        let colors = amoled();
+        for role in [colors.base, colors.mantle, colors.crust] {
+            assert_eq!(role, h("#000000"));
+        }
+        assert_eq!(palette(Theme::Amoled), colors);
+        assert_eq!(
+            Palette {
+                base: mocha().base,
+                mantle: mocha().mantle,
+                crust: mocha().crust,
+                ..colors
+            },
+            mocha()
+        );
+    }
+
+    #[test]
     fn explicit_theme_beats_system_appearance() {
-        assert_eq!(resolve_theme(false, ThemeChoice::Dark), Theme::Dark);
-        assert_eq!(resolve_theme(true, ThemeChoice::Light), Theme::Light);
-        assert_eq!(resolve_theme(true, ThemeChoice::System), Theme::Dark);
-        assert_eq!(resolve_theme(false, ThemeChoice::System), Theme::Light);
+        assert_eq!(resolve_theme(false, ThemeChoice::Dark, false), Theme::Dark);
+        assert_eq!(
+            resolve_theme(true, ThemeChoice::Light, false),
+            Theme::Light
+        );
+        assert_eq!(
+            resolve_theme(true, ThemeChoice::System, false),
+            Theme::Dark
+        );
+        assert_eq!(
+            resolve_theme(false, ThemeChoice::System, false),
+            Theme::Light
+        );
+    }
+
+    #[test]
+    fn amoled_darkens_only_a_dark_appearance() {
+        assert_eq!(resolve_theme(true, ThemeChoice::Dark, true), Theme::Amoled);
+        assert_eq!(
+            resolve_theme(true, ThemeChoice::System, true),
+            Theme::Amoled
+        );
+        assert_eq!(
+            resolve_theme(false, ThemeChoice::System, true),
+            Theme::Light
+        );
+        assert_eq!(resolve_theme(true, ThemeChoice::Light, true), Theme::Light);
     }
 
     #[test]
