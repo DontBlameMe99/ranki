@@ -43,7 +43,7 @@ jobs:
             experimental-features = nix-command flakes
 
       - id: nix-store
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: nix-store.zst
           key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
@@ -52,7 +52,7 @@ jobs:
         if: steps.nix-store.outputs.cache-hit == 'true'
         run: zstd -dc nix-store.zst | sudo nix-store --import || true
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             target
@@ -90,7 +90,7 @@ jobs:
             experimental-features = nix-command flakes
 
       - id: nix-store
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: nix-store.zst
           key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
@@ -99,7 +99,7 @@ jobs:
         if: steps.nix-store.outputs.cache-hit == 'true'
         run: zstd -dc nix-store.zst | sudo nix-store --import || true
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             target
@@ -132,7 +132,7 @@ jobs:
             experimental-features = nix-command flakes
 
       - id: nix-store
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: nix-store.zst
           key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
@@ -141,7 +141,7 @@ jobs:
         if: steps.nix-store.outputs.cache-hit == 'true'
         run: zstd -dc nix-store.zst | sudo nix-store --import || true
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             target
@@ -179,7 +179,7 @@ jobs:
             experimental-features = nix-command flakes
 
       - id: nix-store
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: nix-store.zst
           key: nix-store-${{ hashFiles('flake.lock', 'flake.nix') }}
@@ -188,7 +188,7 @@ jobs:
         if: steps.nix-store.outputs.cache-hit == 'true'
         run: zstd -dc nix-store.zst | sudo nix-store --import || true
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             target
@@ -207,7 +207,7 @@ jobs:
       - name: Packaging checks
         run: bash android/scripts/test-build-apk.sh
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"

@@ -72,7 +72,7 @@ jobs:
             echo "shards=$shards"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: anki-parity-plan
           path: anki-parity/plan/plan.json
@@ -115,7 +115,7 @@ jobs:
           cp target/release/ranki anki-parity/build/ranki
           chmod +x anki-parity/build/ranki
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: anki-parity-build
           path: anki-parity/build/ranki
@@ -136,12 +136,12 @@ jobs:
           lfs: true
           persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: anki-parity-plan
           path: anki-parity/plan
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: anki-parity-build
           path: anki-parity/build
@@ -185,7 +185,7 @@ jobs:
             --ranki-bin "$GITHUB_WORKSPACE/anki-parity/build/ranki" \
             --out "$report"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: anki-parity-report-${{ matrix.shard.stage }}-${{ matrix.shard.deck }}
@@ -262,13 +262,13 @@ jobs:
       - name: Prepare directories
         run: mkdir -p anki-parity/reports anki-parity/final anki-parity/previous/final/issues
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: anki-parity-plan
           path: anki-parity/plan
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           pattern: anki-parity-report-*
@@ -299,7 +299,7 @@ jobs:
           done
           echo "run_id=$previous_run" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.previous.outputs.run_id != ''
         continue-on-error: true
         with:
@@ -341,7 +341,7 @@ jobs:
           python3 .github/scripts/anki_parity.py issues \
             --payloads anki-parity/final/issues "$mode"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         id: upload
         if: always()
         with:
