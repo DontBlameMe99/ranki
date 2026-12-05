@@ -147,7 +147,6 @@ fn flatten_rows(
             .next()
             .unwrap_or(&node.path)
             .to_owned();
-        let child_count = tree.children.get(position).map_or(0, Vec::len);
         rows.push(DeckRow {
             id: node.deck.map(|deck| deck.id),
             path: node.path.clone(),
@@ -156,7 +155,7 @@ fn flatten_rows(
             stats: node.total,
             has_children,
             expanded: expanded.contains(&node.path),
-            meta: deck_meta(child_count, node.total.total_cards),
+            meta: deck_meta(node.total.total_cards),
         });
         if expanded.contains(&node.path)
             && let Some(list) = tree.children.get(position)
@@ -176,21 +175,12 @@ struct Node<'a> {
     total: DeckStats,
 }
 
-pub(super) fn deck_meta(children: usize, cards: usize) -> String {
-    let cards_label = if cards == 1 {
+pub(super) fn deck_meta(cards: usize) -> String {
+    if cards == 1 {
         String::from("1 card")
     } else {
         format!("{cards} cards")
-    };
-    if children == 0 {
-        return cards_label;
     }
-    let subdecks = if children == 1 {
-        String::from("1 subdeck")
-    } else {
-        format!("{children} subdecks")
-    };
-    format!("{subdecks}, {cards_label}")
 }
 
 pub(super) fn add_stats(total: &mut DeckStats, value: DeckStats) {
