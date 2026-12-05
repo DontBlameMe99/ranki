@@ -826,6 +826,28 @@ fn a_long_question_shrinks_onto_the_stage() -> Result<(), String> {
     Ok(())
 }
 
+/// One word wider than a phone's column fits at the desktop cap, so a stage
+/// that kept the desktop size would stack it over several lines.
+#[test]
+fn a_long_word_stays_whole_on_a_phone() -> Result<(), String> {
+    let mut f = question_seed("Elektrizitätswerk", "A power station")?;
+    let state = f.rt.state;
+    f.rt = runtime_at(state, (390.0, 844.0));
+    start_review(&mut f);
+    let body = by_key(&f.rt, "review-question-body");
+    let drawn = descendants(&f.rt, "review-question-body")
+        .iter()
+        .filter_map(|element| element.text_style.as_ref())
+        .map(|style| style.size)
+        .fold(0.0_f32, f32::max);
+    let lines = body.rect[3] / (drawn * 1.25).max(1.0);
+    assert!(
+        lines < 1.5,
+        "the word draws at {drawn}pt over {lines} lines on a phone"
+    );
+    Ok(())
+}
+
 #[test]
 fn revealing_the_answer_fades_in_without_moving_text() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
