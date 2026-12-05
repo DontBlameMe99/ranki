@@ -732,23 +732,23 @@ impl<T: SyncTransport> SyncClient<T> {
         let last_mod = self.state.last_mod;
         let local = read_local_info(&self.collection, last_mod.is_none())?;
         self.expected_local_mod = Some(local.mod_time);
-        let last_scm = self.state.last_scm;
-
+        // A restore writes a zero local stamp, which no collection produces,
+        // and leaves the remote stamp describing the collection that was
+        // there before it. The restored copy is not what the server holds, so
+        // the next sync asks instead of replacing either side.
+        if self.state.last_local_mod == Some(0) {
+            return Ok((
+                conflict(
+                    "choose whether to keep the local or AnkiWeb collection",
+                ),
+                media_usn,
+            ));
+        }
         let Some(last) = last_mod else {
             return self
                 .sync_without_stamp(&status, local)
                 .map(|outcome| (outcome, media_usn));
         };
-        let schema_matches = match last_scm {
-            Some(scm) => scm == status.schema_mod_time,
-            None => local.scm == status.schema_mod_time,
-        };
-        if !schema_matches {
-            return Ok((
-                conflict("the schema changed since the last sync"),
-                media_usn,
-            ));
-        }
         let local_changed =
             local.mod_time != self.state.last_local_mod.unwrap_or(last);
         let remote_changed = status.mod_time != last;
@@ -815,14 +815,12 @@ impl<T: SyncTransport> SyncClient<T> {
     fn adopt_server_stamps(&mut self, local_mod: i64) -> Result<()> {
         let status = self.status()?;
         self.state.last_mod = Some(status.mod_time);
-        self.state.last_scm = Some(status.schema_mod_time);
         self.state.last_usn = status.usn;
         self.state.last_local_mod = Some(local_mod);
         Ok(())
     }
     const fn adopt_download_stamps(&mut self, info: LocalInfo) {
         self.state.last_mod = Some(info.mod_time);
-        self.state.last_scm = Some(info.scm);
         self.state.last_usn = info.usn;
         self.state.last_local_mod = Some(info.mod_time);
     }
@@ -958,7 +956,6 @@ const fn cont_true() -> SyncFlag {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct LocalInfo {
     mod_time: i64,
-    scm: i64,
     usn: i32,
     cards: u64,
 }
@@ -1237,10 +1234,10 @@ fn register_collations(connection: &Connection) -> Result<()> {
 }
 
 fn local_info(connection: &Connection, count_cards: bool) -> Result<LocalInfo> {
-    let (mod_time, scm, usn): (i64, i64, i32) = connection.query_row(
-        "SELECT mod, scm, usn FROM col WHERE id = 1",
+    let (mod_time, usn): (i64, i32) = connection.query_row(
+        "SELECT mod, usn FROM col WHERE id = 1",
         [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let cards = if count_cards && table_exists(connection, "cards")? {
         let count: i64 =
@@ -1253,7 +1250,6 @@ fn local_info(connection: &Connection, count_cards: bool) -> Result<LocalInfo> {
     };
     Ok(LocalInfo {
         mod_time,
-        scm,
         usn,
         cards,
     })

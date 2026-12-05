@@ -34,8 +34,6 @@ pub struct SyncState {
     /// the local file with `last_mod` alone reads every server re-stamp as a
     /// local change too.
     pub last_local_mod: Option<i64>,
-    /// Last successful remote schema modification time in milliseconds.
-    pub last_scm: Option<i64>,
     /// Last server USN observed during a successful sync.
     pub last_usn: i32,
     /// Last media USN observed during a successful sync.
@@ -64,7 +62,6 @@ impl Default for SyncState {
             host_key: String::new(),
             last_mod: None,
             last_local_mod: None,
-            last_scm: None,
             last_usn: 0,
             last_media_usn: 0,
             media_scan_usn: 0,
@@ -84,7 +81,6 @@ impl fmt::Debug for SyncState {
             .field("host_key", &"<redacted>")
             .field("last_mod", &self.last_mod)
             .field("last_local_mod", &self.last_local_mod)
-            .field("last_scm", &self.last_scm)
             .field("last_usn", &self.last_usn)
             .field("last_media_usn", &self.last_media_usn)
             .field("media_scan_usn", &self.media_scan_usn)

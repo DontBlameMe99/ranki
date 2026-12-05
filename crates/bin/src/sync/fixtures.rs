@@ -102,7 +102,6 @@ pub(super) fn seed_state(settings: &Settings) {
         "endpoint": ranki_sync::DEFAULT_ENDPOINT,
         "host_key": "stored-hkey",
         "last_mod": null,
-        "last_scm": 1_700_000_000_000_i64,
         "last_usn": 0,
         "last_media_usn": 0,
         "last_success": null,

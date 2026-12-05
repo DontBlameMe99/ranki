@@ -964,11 +964,7 @@ fn colpkg_restore_invalidates_sync_state_without_temporary_files() {
     let destination = Isolated::new(&dir, "destination");
     destination.run(&["check"]);
     let sync_state = destination.data.join("ranki/ranki-sync.json");
-    fs::write(
-        &sync_state,
-        r#"{"last_scm":42,"last_local_mod":7,"kept":true}"#,
-    )
-    .unwrap();
+    fs::write(&sync_state, r#"{"last_local_mod":7,"kept":true}"#).unwrap();
 
     let output = destination
         .command()
@@ -988,7 +984,6 @@ fn colpkg_restore_invalidates_sync_state_without_temporary_files() {
 
     let state: serde_json::Value =
         serde_json::from_slice(&fs::read(&sync_state).unwrap()).unwrap();
-    assert_eq!(state["last_scm"], 0);
     assert_eq!(state["last_local_mod"], 0);
     assert_eq!(state["kept"], true);
     let temporaries = sync_temporary_names(sync_state.parent().unwrap());
@@ -1007,11 +1002,7 @@ fn failed_colpkg_restore_leaves_the_collection_usable() {
     app.run(&["check"]);
     add_basic_note(&app, "kept front", "back", &[]);
     let sync_state = app.data.join("ranki/ranki-sync.json");
-    fs::write(
-        &sync_state,
-        r#"{"last_scm":42,"last_local_mod":7,"kept":true}"#,
-    )
-    .unwrap();
+    fs::write(&sync_state, r#"{"last_local_mod":7,"kept":true}"#).unwrap();
     let collection = app.collection();
     let untouched = fs::read(&collection).unwrap();
     let media = app.media();
@@ -1028,7 +1019,7 @@ fn failed_colpkg_restore_leaves_the_collection_usable() {
     assert_eq!(app.run(&["search", "kept front"]).lines().count(), 1);
     let state: Value =
         serde_json::from_slice(&fs::read(&sync_state).unwrap()).unwrap();
-    assert_eq!(state["last_scm"], 42, "the stamps are put back");
+    assert_eq!(state["last_local_mod"], 7, "the state file is put back");
     let temporaries = sync_temporary_names(sync_state.parent().unwrap());
     assert!(temporaries.is_empty(), "{temporaries:?}");
 }
