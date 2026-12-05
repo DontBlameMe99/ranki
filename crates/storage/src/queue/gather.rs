@@ -769,6 +769,7 @@ pub fn capped_deck_totals(
             days = days
                 .saturating_add(day_learning.get(child).copied().unwrap_or(0));
         }
+        let mut spent_days = days;
         if let Some(remaining) = limits.remaining.get(&id).copied() {
             let review_room =
                 usize::try_from(remaining.review).unwrap_or(usize::MAX);
@@ -787,8 +788,9 @@ pub fn capped_deck_totals(
                 .saturating_add(day_room);
             total.new_cards = new;
             total.review_cards = review;
+            spent_days = day_room;
         }
-        let _ = day_learning.insert(id, days);
+        let _ = day_learning.insert(id, spent_days);
         let _ = totals.insert(id, total);
     }
     totals

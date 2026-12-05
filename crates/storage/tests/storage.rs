@@ -4071,6 +4071,17 @@ fn limited_parent(path: &Path, store: &mut Collection) -> (i64, Vec<i64>) {
     (parent.id, children.iter().map(|deck| deck.id).collect())
 }
 
+fn set_reviews_per_day(store: &mut Collection, id: i64, limit: u32) {
+    let mut settings = store
+        .deck_settings(id)
+        .expect("settings")
+        .expect("deck present");
+    settings.reviews_per_day = limit;
+    store
+        .write_deck_settings(id, &settings)
+        .expect("review limit");
+}
+
 fn deck_stats_entry(store: &Collection, now: i64, id: i64) -> DeckStats {
     store
         .deck_stats(now)
@@ -4130,14 +4141,7 @@ fn deck_stats_spends_the_review_limit_on_day_learning_first() {
     let (_directory, path) = fixture();
     let now = now_secs();
     let mut store = Collection::open(&path).expect("open");
-    let mut settings = store
-        .deck_settings(1)
-        .expect("settings")
-        .expect("deck present");
-    settings.reviews_per_day = 2;
-    store
-        .write_deck_settings(1, &settings)
-        .expect("review limit");
+    set_reviews_per_day(&mut store, 1, 2);
     {
         let conn = Connection::open(&path).expect("write connection");
         for id in 1..=4 {
@@ -4159,6 +4163,55 @@ fn deck_stats_spends_the_review_limit_on_day_learning_first() {
     assert!(
         due.iter().all(|card| card.queue == CardQueue::DayLearning),
         "the session delivers the same day learning and no reviews"
+    );
+}
+
+#[test]
+fn deck_stats_rolls_up_capped_day_learning() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    let parent = store.create_deck("Main").expect("parent");
+    let first = store.create_deck("Main::First").expect("first");
+    let second = store.create_deck("Main::Second").expect("second");
+    set_reviews_per_day(&mut store, parent.id, 5);
+    set_reviews_per_day(&mut store, first.id, 2);
+    set_reviews_per_day(&mut store, second.id, 100);
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        for id in 10..15 {
+            insert_queue_card(&conn, id, id, first.id, 3, 3, 0);
+        }
+        for id in 20..28 {
+            insert_queue_card(&conn, id, id, second.id, 2, 2, 0);
+        }
+    }
+
+    let first_stats = deck_stats_entry(&store, now, first.id);
+    assert_eq!(first_stats.learning_cards, 2, "the subdeck's day learning");
+    assert_eq!(first_stats.review_cards, 0);
+    let parent_stats = deck_stats_entry(&store, now, parent.id);
+    assert_eq!(
+        parent_stats.learning_cards, 2,
+        "the parent sums the day learning its subdeck serves"
+    );
+    assert_eq!(
+        parent_stats.review_cards, 3,
+        "the parent still has review room after that day learning"
+    );
+    let due = store.due_cards(Some(parent.id), 50, now).expect("due");
+    assert_eq!(due.len(), 5);
+    assert_eq!(
+        due.iter()
+            .filter(|card| card.queue == CardQueue::DayLearning)
+            .count(),
+        2
+    );
+    assert_eq!(
+        due.iter()
+            .filter(|card| card.queue == CardQueue::Review)
+            .count(),
+        3
     );
 }
 
