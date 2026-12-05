@@ -1083,3 +1083,79 @@ fn a_finger_resting_on_a_button_explains_it() -> Result<(), String> {
     assert!(f.rt.help_tooltip().is_none(), "lifting closes it");
     Ok(())
 }
+
+/// A finger drops the pointer tooltip a mouse left open, so nothing a mouse
+/// recorded reopens under the fingertip.
+#[test]
+fn a_finger_forgets_the_tooltip_a_mouse_left() -> Result<(), String> {
+    let mut f = seed(6, no_save())?;
+    let state = f.rt.state;
+    f.rt = runtime_at(state, (390.0, 844.0));
+    f.rt.frame(STEP);
+    f.rt.settle_all();
+    let button = by_key(&f.rt, "decks-import").rect;
+    let (_, y) =
+        f.rt.find("decks-import")
+            .ok_or_else(|| "no Import button".to_owned())?;
+    let at = (button[0] + 8.0, y);
+    f.rt.pointer_move(at.0, at.1);
+    for _ in 0..40 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        f.rt.help_tooltip().map(|(words, _)| words.to_owned()),
+        Some("Import deck".to_owned()),
+        "the mouse opens the tooltip"
+    );
+    // The finger lands on the same point, without the mouse leaving first.
+    f.rt.touch(1, rune::TouchPhase::Started, at.0, at.1, 0.0);
+    for _ in 0..10 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    let tip =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("tip"))
+            .ok_or_else(|| "no tip anchor".to_owned())?;
+    assert_eq!(
+        tip.help, None,
+        "the finger clears the tooltip the mouse recorded"
+    );
+    Ok(())
+}
+
+/// A finger lights no segmented pill either: the pills paint their hover look
+/// themselves, outside the shared interaction.
+#[test]
+fn a_finger_never_hovers_a_segmented_pill() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Settings, tx));
+    let state = f.rt.state;
+    f.rt = runtime_at(state, (390.0, 844.0));
+    f.rt.frame(STEP);
+    f.rt.settle_all();
+    let (x, y) =
+        f.rt.find("appearance-theme")
+            .ok_or_else(|| "no theme control".to_owned())?;
+    f.rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
+    for _ in 0..10 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    let pills: Vec<(String, f32)> =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| {
+                element
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("segment"))
+            })
+            .map(|element| (element.key.unwrap_or_default(), element.hover))
+            .collect();
+    assert!(!pills.is_empty(), "the settings page shows its pills");
+    assert!(
+        pills.iter().all(|(_, hover)| *hover == 0.0),
+        "a finger lights no pill: {pills:?}"
+    );
+    Ok(())
+}

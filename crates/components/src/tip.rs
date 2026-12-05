@@ -92,6 +92,12 @@ pub fn tip_layer() -> El {
         .h(2.0)
         .motion(Spring::NONE)
         .live_offset(&at);
+    // A finger shows no tooltip under the pointer, and the hover a mouse left
+    // behind must not reopen under it.
+    if !pointer::hovers() {
+        SHOWN.with_borrow_mut(Vec::clear);
+        return anchor;
+    }
     match SHOWN.with_borrow(|shown| shown.last().cloned()) {
         Some(rows) => {
             let mut tooltip =
