@@ -609,6 +609,7 @@ fn a_tap_on_an_add_card_field_label_focuses_it() -> Result<(), String> {
     rt.frame(STEP);
     rt.update(|_, tx| tx.blur());
     rt.frame(STEP);
+    let editor = add_editor(&rt, "add-field-0")?;
     let label = rt
         .elements()
         .into_iter()
@@ -619,11 +620,70 @@ fn a_tap_on_an_add_card_field_label_focuses_it() -> Result<(), String> {
     rt.touch(1, rune::TouchPhase::Started, point.0, point.1, 1.0);
     rt.touch(1, rune::TouchPhase::Ended, point.0, point.1, 1.06);
     rt.frame(0.1);
-    assert!(
-        rt.elements()
-            .into_iter()
-            .any(|element| element.focused && !element.exiting),
-        "the field label focused nothing"
+    let focused = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.focused && !element.exiting)
+        .ok_or("the field label focused nothing")?;
+    assert_eq!(
+        focused.path, editor.path,
+        "the label focused the front editor"
     );
     Ok(())
+}
+
+/// The last label on the add card, whose field sits below the first screenful.
+#[test]
+fn a_tap_on_the_tags_label_focuses_its_field() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
+    rt.frame(STEP);
+    rt.update(|_, tx| tx.blur());
+    rt.frame(STEP);
+    for _ in 0..20 {
+        let shown = rt.elements().into_iter().any(|element| {
+            element.text.as_deref() == Some("Tags")
+                && element.rect[1] >= 100.0
+                && element.rect[1] + element.rect[3] <= 760.0
+        });
+        if shown {
+            break;
+        }
+        rt.update(|_, tx| {
+            tx.scroll_to_instant("add-scroll", 0.0, f32::MAX);
+        });
+        rt.frame(0.05);
+    }
+    let editor = add_editor(&rt, "add-tags-input")?;
+    let label = rt
+        .elements()
+        .into_iter()
+        .filter(|element| element.text.as_deref() == Some("Tags"))
+        .min_by(|left, right| left.rect[1].total_cmp(&right.rect[1]))
+        .ok_or("no tags label")?;
+    let point = (label.rect[0] + label.rect[2] * 0.5, label.rect[1] + 6.0);
+    rt.touch(1, rune::TouchPhase::Started, point.0, point.1, 1.0);
+    rt.touch(1, rune::TouchPhase::Ended, point.0, point.1, 1.06);
+    rt.frame(0.1);
+    let focused = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.focused && !element.exiting)
+        .ok_or("the tags label focused nothing")?;
+    assert_eq!(focused.path, editor.path, "the label focused the tag entry");
+    Ok(())
+}
+
+/// The editor at the bottom of the add card's `key`ed field.
+fn add_editor(rt: &super::Rt, key: &str) -> Result<rune::ElementInfo, String> {
+    rt.elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.path.contains(key)
+                && element.path.ends_with("/input")
+        })
+        .ok_or_else(|| format!("no editor under {key}"))
 }

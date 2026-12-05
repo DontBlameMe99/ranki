@@ -6,7 +6,7 @@
 
 use crate::app::State as AppState;
 use ranki_components::theme::Style;
-use rune::{El, Icon, Tx};
+use rune::{Cursor, El, Icon, Tx};
 
 pub use ranki_components::*;
 
@@ -123,7 +123,9 @@ pub fn pressable(shades: Shades, element: El) -> El {
 /// A kit field that focuses its editor from a tap anywhere on itself, its label included,
 /// as a web `<label>` does. The kit names only the box, so a tap on the label or the gap
 /// above it went nowhere and the field looked dead until it was tapped again.
+///
+/// The label keeps the arrow: only the box itself reads as text to the pointer.
 #[must_use]
 pub fn text_field(field: El) -> El {
-    field.role("textbox")
+    field.role("textbox").cursor(Cursor::Default)
 }

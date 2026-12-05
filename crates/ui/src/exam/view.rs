@@ -97,25 +97,29 @@ fn text_field(
 }
 
 fn buffer_field(kit: &kit::Kit, ui: &State) -> El {
-    kit::Field::new()
-        .label("Buffer days")
-        .control(
-            kit::NumberField::new(&ui.buffer)
-                .label("Buffer days")
-                .range(0.0..=f64::from(ExamPlan::MAX_BUFFER_DAYS))
-                .integer()
-                .allow_empty(false)
-                .stepper(true)
-                .suffix("days")
-                .height(BUTTON_HEIGHT)
-                .width(Some(STEPPER_WIDTH))
-                .on_edit(|state: &mut AppState| &mut state.exam.buffer)
-                .on_change(|state: &mut AppState, _days: Option<f64>| {
-                    refresh_preview(state);
-                })
-                .build(kit),
-        )
-        .build(kit)
+    components::text_field(
+        kit::Field::new()
+            .label("Buffer days")
+            .control(
+                kit::NumberField::new(&ui.buffer)
+                    .label("Buffer days")
+                    .range(0.0..=f64::from(ExamPlan::MAX_BUFFER_DAYS))
+                    .integer()
+                    .allow_empty(false)
+                    .stepper(true)
+                    .suffix("days")
+                    .height(BUTTON_HEIGHT)
+                    .width(Some(STEPPER_WIDTH))
+                    .on_edit(|state: &mut AppState| &mut state.exam.buffer)
+                    .on_change(
+                        |state: &mut AppState, _days: Option<f64>| {
+                            refresh_preview(state);
+                        },
+                    )
+                    .build(kit),
+            )
+            .build(kit),
+    )
         .key("exam-buffer")
         .tip(
             "Days before the exam that stop new cards and keep reviews, so what you learned settles.",
