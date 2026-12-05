@@ -275,13 +275,14 @@ jobs:
           "$build_tools/zipalign" -c 4 "$apk"
           certs="$("$build_tools/apksigner" verify --print-certs "$apk")"
           printf '%s\n' "$certs"
-          # Compare 64 hex digits: keytool prints "SHA256: AB:CD:..." and
-          # apksigner prints "Signer #1 certificate SHA-256 digest: abcd...".
+          # A keytool digest is "SHA256: AB:CD:...", apksigner's is either
+          # "Signer #1 certificate SHA-256 digest: ..." or the v3 line
+          # "V3.0 Signer: certificate SHA-256 digest: ...", so compare the 64
+          # hex digits both spellings share.
           hex() { tr -d ':' | tr 'A-F' 'a-f' | tr -cd '0-9a-f'; }
-          digest="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$certs" | hex)"
           want="$(tr 'A-F' 'a-f' <<<"${CERT_SHA256##*[Ss][Hh][Aa]256}" | hex)"
-          if [[ ${#want} -ne 64 || "$digest" != "$want" ]]; then
-            echo "the APK is signed with certificate ${digest:-none}, not $want, so it cannot update an installed Ranki" >&2
+          if [[ ${#want} -ne 64 ]] || ! grep -q "certificate SHA-256 digest: $want$" <<<"$certs"; then
+            echo "the APK is not signed with certificate $want, so it cannot update an installed Ranki" >&2
             exit 1
           fi
           ls -lh "$apk"
