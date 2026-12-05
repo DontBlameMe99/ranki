@@ -828,6 +828,29 @@ fn a_settings_change_still_writes_on_the_next_frame() -> Result<(), String> {
 }
 
 #[test]
+fn collapsing_the_rail_writes_its_width_once() -> Result<(), String> {
+    let (mut f, saves) = saving_seed(0)?;
+    let (x, y) = f.rt.find("nav-divider").ok_or("no nav divider")?;
+
+    f.rt.pointer_down(x, y);
+    f.rt.pointer_up(x, y);
+    for _ in 0..10 {
+        f.rt.frame(0.03);
+    }
+
+    let values = writes(&saves)?;
+    assert_eq!(values.len(), 1, "the collapse settled into one write");
+    assert_eq!(
+        values
+            .first()
+            .and_then(|settings| settings.ui_state.nav_width),
+        Some(theme::NAV_WIDTH_MIN),
+        "the saved width is the one the collapse ends on"
+    );
+    Ok(())
+}
+
+#[test]
 fn dragging_the_rail_divider_writes_the_final_width_once() -> Result<(), String>
 {
     let (mut f, saves) = saving_seed(0)?;

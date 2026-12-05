@@ -22,6 +22,8 @@
 //! | `hover` | A pointer arriving on or leaving any interactive control |
 //! | `press` | A press going down and coming back up |
 //! | `settle` | A small state change: a selected pill, a fill, a progress bar |
+//! | `rail` | The navigation rail collapsing or expanding |
+//! | `rail_text` | The words arriving at or leaving the full-width rail |
 //! | `fold` | Rows moving away as a list closes |
 //! | `overlay` | A dialog, menu, sheet, or popup opening and leaving |
 //! | `toast` | A notification arriving and being dismissed |
@@ -38,6 +40,10 @@ use rune::{Anim, Curve, Easing, El, Spring, Transition};
 const OVERLAY_EXIT: f32 = 0.25;
 /// How far a toast rises into place, in points.
 const TOAST_RISE: f32 = 12.0;
+/// How long the rail takes to collapse or expand, in seconds.
+const RAIL_TOGGLE: f32 = 0.28;
+/// How long the rail's words take to arrive or leave, in seconds.
+const RAIL_TEXT: f32 = 0.2;
 
 /// An enter and exit curve, both ways.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -160,6 +166,10 @@ pub struct Animations {
     pub press: Pair,
     /// Small state changes inside a control.
     pub settle: Spring,
+    /// The navigation rail collapsing or expanding.
+    pub rail: Anim,
+    /// The rail's words arriving at or leaving the full-width rail.
+    pub rail_text: Anim,
     /// Rows folding away with their deck.
     pub fold: Fold,
     /// Dialogs, menus, sheets, and popups.
@@ -183,6 +193,8 @@ pub fn animations() -> Animations {
             exit: Anim::new(Curve::Spring(motion::SNAP)),
         },
         settle: motion::SETTLE,
+        rail: Anim::new(Curve::tween(RAIL_TOGGLE, Easing::EASE_IN_OUT)),
+        rail_text: Anim::new(Curve::tween(RAIL_TEXT, Easing::EASE_IN_OUT)),
         fold: Fold {
             layout: motion::SNAP,
             enter: motion::SNAP,
@@ -231,6 +243,8 @@ mod tests {
             list.hover.exit,
             list.press.enter,
             list.press.exit,
+            list.rail,
+            list.rail_text,
             list.overlay.exit,
             list.toast.enter,
             list.toast.exit,

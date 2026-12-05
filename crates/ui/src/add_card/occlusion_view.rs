@@ -81,13 +81,7 @@ pub(super) fn occlusion_editor(
     colors: theme::Palette,
 ) -> El {
     let images = &state.add.occlusion;
-    let nav_width = theme::nav_width(
-        state
-            .nav
-            .width
-            .or(state.options.ui_state.nav_width)
-            .unwrap_or(theme::NAV_WIDTH),
-    );
+    let nav_width = state.nav.width(state);
     let content_width = theme::page_width(state.width, nav_width);
     let wide = !theme::is_mobile_width(state.width)
         && content_width >= s::NARROW_WIDTH;

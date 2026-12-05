@@ -16,8 +16,8 @@ use std::cell::RefCell;
 use rune::{El, Live, PointerEvent, Spring, Tx, el};
 
 thread_local! {
-    /// The words of the tooltips the pointer rests on, innermost last.
-    static SHOWN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// The rows of the tooltips the pointer rests on, innermost last.
+    static SHOWN: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
     /// Where the pointer is, in window points, for the anchor that shows them.
     static AT: Live<[f32; 2]> = Live::new([0.0; 2]);
 }
@@ -29,26 +29,45 @@ pub trait Tip {
     /// It takes the control's pointer-move handler and adds to its hover handler, so a control
     /// takes one tip. A control inside another takes the tooltip while the pointer is on it.
     fn tip(self, words: impl Into<String>) -> El;
+
+    /// [`Tip::tip`] with a row under the first, as a web tooltip lists a click and a drag.
+    fn tip_rows(self, rows: impl IntoIterator<Item = impl Into<String>>) -> El;
 }
 
 impl Tip for El {
     fn tip(self, words: impl Into<String>) -> El {
-        let label = words.into();
-        let hovered = label.clone();
-        // The control keeps its own help, so a screen reader still names it.
-        self.help(label)
-            .on_pointer_move_any(|point: PointerEvent, tx: &mut Tx| {
-                // Rounding a one-point anchor can move it off the pointer, so it takes two.
-                let at = [
-                    (point.window_x - 1.0).max(0.0),
-                    (point.window_y - 1.0).max(0.0),
-                ];
-                AT.with(|live| live.set(at));
-                tx.live_only();
-            })
-            // A control that follows its own hover keeps doing so.
-            .chain_hover_change_any(move |inside, _tx| rest(&hovered, inside))
+        explain(self, [words.into()])
     }
+
+    fn tip_rows(self, rows: impl IntoIterator<Item = impl Into<String>>) -> El {
+        explain(self, rows.into_iter().map(Into::into))
+    }
+}
+
+/// Puts `rows` on the control's help and records them for the anchor at the pointer.
+fn explain(element: El, lines: impl IntoIterator<Item = String>) -> El {
+    let rows: Vec<String> = lines.into_iter().collect();
+    let Some(first) = rows.first().cloned() else {
+        return element;
+    };
+    let hovered = rows.clone();
+    // The control keeps its own help, so a screen reader still names it.
+    let mut control = element.help(first);
+    for row in rows.iter().skip(1) {
+        control = control.help_row(row.clone());
+    }
+    control
+        .on_pointer_move_any(|point: PointerEvent, tx: &mut Tx| {
+            // Rounding a one-point anchor can move it off the pointer, so it takes two.
+            let at = [
+                (point.window_x - 1.0).max(0.0),
+                (point.window_y - 1.0).max(0.0),
+            ];
+            AT.with(|live| live.set(at));
+            tx.live_only();
+        })
+        // A control that follows its own hover keeps doing so.
+        .chain_hover_change_any(move |inside, _tx| rest(&hovered, inside))
 }
 
 /// The tooltip under the pointer: one anchor for the window, above its screens and dialogs.
@@ -66,24 +85,31 @@ pub fn tip_layer() -> El {
         .motion(Spring::NONE)
         .live_offset(&at);
     match SHOWN.with_borrow(|shown| shown.last().cloned()) {
-        Some(words) => anchor.help(words),
+        Some(rows) => {
+            let mut tooltip =
+                anchor.help(rows.first().cloned().unwrap_or_default());
+            for row in rows.iter().skip(1) {
+                tooltip = tooltip.help_row(row.clone());
+            }
+            tooltip
+        }
         None => anchor,
     }
 }
 
-/// Records that the pointer reached, or left, the control that explains itself with `words`.
+/// Records that the pointer reached, or left, the control that explains itself with `rows`.
 ///
 /// The innermost control the pointer is on keeps the tooltip: a row's count names its own help
 /// while the row's own help waits under it.
-fn rest(words: &str, inside: bool) {
+fn rest(rows: &[String], inside: bool) {
     SHOWN.with_borrow_mut(|shown| {
-        let found = shown.iter().rposition(|held| held == words);
+        let found = shown.iter().rposition(|held| held == rows);
         match found {
             Some(at) if !inside => {
                 shown.remove(at);
             }
             _ if inside && found != Some(shown.len().saturating_sub(1)) => {
-                shown.push(words.to_owned());
+                shown.push(rows.to_vec());
             }
             _ => {}
         }

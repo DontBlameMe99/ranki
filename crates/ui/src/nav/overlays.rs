@@ -18,30 +18,9 @@ use crate::{
 
 /// Dialogs and sheets owned by the shell.
 pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
-    divider_tooltip(state, layer);
     confirmation_dialog(state, layer);
     help_dialog(state, cx, layer);
     super::tabs::more_sheet(state, layer);
-}
-fn divider_tooltip(state: &AppState, layer: &mut Vec<El>) {
-    let Some([x, y]) = state.nav.divider_tip else {
-        return;
-    };
-    let action = if state.nav.compact(state) {
-        "Click to expand"
-    } else {
-        "Click to collapse"
-    };
-    layer.push(
-        el().key("nav-divider-tip")
-            // Rounding a one-point anchor can move it off the pointer.
-            .absolute(x - 1.0, y - 1.0)
-            .w(2.0)
-            .h(2.0)
-            .motion(rune::Spring::NONE)
-            .help("Drag to resize")
-            .help_row(action),
-    );
 }
 
 #[expect(

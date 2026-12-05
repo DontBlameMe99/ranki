@@ -28,8 +28,7 @@ impl State {
         let colors = state.colors();
         let style = Style::new(colors, state.theme());
         let kit = state.kit();
-        let nav_width =
-            state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH);
+        let nav_width = state.nav.width(state);
         let width = theme::page_width(state.width, nav_width);
         let compact = theme::compact_content(state.width);
         let (px, _, _) = theme::page_padding(compact);
