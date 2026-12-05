@@ -1,7 +1,6 @@
 //! Browse detail panel: the selected card's deck, key values, and fields.
 
 use rune::{El, ScrollSpec, TextStyle, col, row, text};
-use rune_kit::{self as kit, ScrollBar};
 
 use crate::{
     app::State as AppState,
@@ -36,7 +35,8 @@ impl super::State {
         max_height: f32,
         field_width: f32,
     ) -> El {
-        let colors = state.colors();
+        let style = theme::Style::new(state.colors(), state.theme());
+        let colors = style.colors;
         let kit = state.kit();
         let detail_key = self
             .selection
@@ -45,10 +45,7 @@ impl super::State {
         let mut detail = col()
             .key(format!("browse-detail{detail_key}"))
             .w(if wide { PREVIEW_WIDTH } else { 0.0 })
-            .min_w(0.0)
-            .rounded(theme::Rounding::Panel)
-            .fill(colors.base)
-            .rim(colors.surface0);
+            .min_w(0.0);
         if !wide {
             detail = detail.w_full().min_h(MOBILE_PREVIEW_MIN_HEIGHT);
         }
@@ -64,15 +61,13 @@ impl super::State {
             .pad(theme::PANEL_PADDING);
         let Some(id) = self.selection.primary() else {
             return preview_panel(
-                detail.child(content),
-                components::page_scroll_bar(&kit, colors),
+                components::scrolling_panel(&kit, style, detail.child(content)),
                 wide,
             );
         };
         let Some(card) = self.rows.get(id) else {
             return preview_panel(
-                detail.child(content),
-                components::page_scroll_bar(&kit, colors),
+                components::scrolling_panel(&kit, style, detail.child(content)),
                 wide,
             );
         };
@@ -168,18 +163,16 @@ impl super::State {
             ));
         }
         preview_panel(
-            detail.child(content),
-            components::page_scroll_bar(&kit, colors),
+            components::scrolling_panel(&kit, style, detail.child(content)),
             wide,
         )
     }
 }
 
-/// The preview panel, scrolled behind its bar and stuck beside the table on a
-/// wide window. The stick belongs on the bar's wrapper, not the viewport: a
-/// sticky viewport paints over the bar its wrapper draws on top of it.
-fn preview_panel(panel: El, style: kit::ScrollBarStyle, wide: bool) -> El {
-    let scrolled = panel.scroll_bar_styled(style);
+/// The preview panel's place: stuck beside the table on a wide window. The
+/// stick belongs on the bar's wrapper, not the viewport: a sticky viewport
+/// paints over the bar its wrapper draws on top of it.
+fn preview_panel(scrolled: El, wide: bool) -> El {
     if wide {
         scrolled.sticky_top(PREVIEW_STICKY_TOP.px())
     } else {

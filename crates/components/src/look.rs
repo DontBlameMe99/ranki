@@ -75,22 +75,48 @@ pub fn kit(colors: Palette, theme: Theme) -> kit::Kit {
     kit
 }
 
-/// How far a page or panel scroll bar keeps its thumb from the viewport's end
-/// edge, and from its top and bottom.
+/// How far a page scroll bar keeps its thumb from the viewport's end edge, and
+/// from its top and bottom.
 pub const SCROLL_BAR_GAP: f32 = 8.0;
 
-/// The bar a page or a panel scrolls behind: up whenever its content overflows,
-/// rather than an overlay that fades out after the last scroll. Its thumb reads
-/// 3:1 against the fill it scrolls over in either appearance, and keeps off the
-/// viewport's edges.
-#[must_use]
-pub fn page_scroll_bar(kit: &kit::Kit, colors: Palette) -> kit::ScrollBarStyle {
+/// How wide a panel bar's strip is, then its thumb at rest and under the
+/// pointer. `ScrollBarStyle` exposes no getter for the kit's own, so these
+/// restate them: 14, 6, and 10 points.
+const PANEL_SCROLL_BAR: (f32, f32, f32) = (14.0, 6.0, 10.0);
+
+/// The bar an overflowing viewport scrolls behind: up rather than an overlay
+/// that fades out after the last scroll, its thumb reading 3:1 against the fill
+/// it scrolls over in either appearance.
+fn scroll_bar(kit: &kit::Kit, colors: Palette) -> kit::ScrollBarStyle {
     kit::ScrollBarStyle::from_kit(kit)
         .always_visible()
-        .track_inset(SCROLL_BAR_GAP)
-        .track_offset(0.0, SCROLL_BAR_GAP)
         .thumb(alpha(colors.mauve, 0.75))
         .thumb_hover(colors.mauve)
+}
+
+/// The bar a page scrolls behind, clear of the window's end edge.
+#[must_use]
+pub fn page_scroll_bar(kit: &kit::Kit, colors: Palette) -> kit::ScrollBarStyle {
+    scroll_bar(kit, colors)
+        .track_inset(SCROLL_BAR_GAP)
+        .track_offset(0.0, SCROLL_BAR_GAP)
+}
+
+/// The bar a rounded panel scrolls behind: flush against the panel's rim, which
+/// keeps its one point to itself, and shaped at both ends by the panel's own
+/// rounding.
+pub(crate) fn panel_scroll_bar(
+    kit: &kit::Kit,
+    colors: Palette,
+) -> kit::ScrollBarStyle {
+    let (strip, thumb, hover) = PANEL_SCROLL_BAR;
+    scroll_bar(kit, colors)
+        // `webkit_parts` is the only builder that clears the thumb's gap from
+        // the strip's edge, which is what holds it off the rim.
+        .webkit_parts(strip, 0.0, 0.0)
+        .width(thumb)
+        .hover_width(hover)
+        .track_offset(0.0, BORDER_WIDTH)
 }
 
 /// Seconds the pointer rests before the first tooltip appears.

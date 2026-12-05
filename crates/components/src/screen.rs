@@ -16,7 +16,7 @@ use crate::theme::{
 };
 
 use super::badge::icon;
-use super::look::page_scroll_bar;
+use super::look::{page_scroll_bar, panel_scroll_bar};
 
 type Layout<S> = Box<dyn Fn(&mut S, [f32; 4], &mut Tx)>;
 
@@ -93,6 +93,26 @@ impl<S: 'static> Page<S> {
             page_scroll_bar(kit_theme, self.style.colors),
         )
     }
+}
+
+/// A panel's frame: its fill, its one point rim, and the rounding that clips
+/// what it holds.
+#[must_use]
+pub fn panel_frame(style: Style, body: El) -> El {
+    body.rounded(Rounding::Panel)
+        .fill(style.colors.base)
+        .rim(style.colors.surface0)
+        .clipped(Rounding::Panel)
+}
+
+/// A panel that scrolls behind its bar. The frame draws on the outside, so the
+/// panel's rounding shapes the bar's ends and its rim keeps its point to itself.
+#[must_use]
+pub fn scrolling_panel(kit: &kit::Kit, style: Style, viewport: El) -> El {
+    panel_frame(
+        style,
+        viewport.scroll_bar_styled(panel_scroll_bar(kit, style.colors)),
+    )
 }
 
 /// A page's title row: the title, an optional line under it, and the actions

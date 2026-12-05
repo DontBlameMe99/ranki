@@ -3,15 +3,14 @@
 
 use super::{
     EPS, Fixture, Rt, STEP, assert_bar_shows, assert_close, assert_menu_rows,
-    assert_near, by_key, click_key, click_key_with, contains, counting_seed,
-    descendants, double_click_key, expand_browse_decks, no_save, press,
-    row_count, runtime_at, seed, start_review, text, text_in,
+    assert_near, bar_panel, by_key, click_key, click_key_with, contains,
+    counting_seed, descendants, double_click_key, expand_browse_decks, near,
+    no_save, press, row_count, runtime_at, seed, start_review, text, text_in,
 };
 use crate::theme::Space;
 use crate::{
     app::{self, Confirmation, SetAside, ToastKind, UiAction, View, dispatch},
     browse::{self, QueryResult},
-    components::SCROLL_BAR_GAP,
     theme,
 };
 use ranki_model::{CardQueue, NewNote, StockModelKind};
@@ -994,7 +993,7 @@ fn browse_style_matches_the_design_tokens() -> Result<(), String> {
     assert_near(search.radius, 12.0, "search radius");
     assert_color(search.fill, "#313244", "search fill");
 
-    let table = by_key(&f.rt, "browse-table");
+    let table = bar_panel(&f.rt, "browse-table");
     assert_color(table.fill, "#1e1e2e", "table fill");
     assert_near(table.radius, 20.0, "table radius");
     let border = table.border_color.ok_or("browse-table has no border")?;
@@ -3681,7 +3680,8 @@ fn the_card_preview_wraps_a_long_field_inside_its_panel() -> Result<(), String>
 /// The card preview's bar was a kit overlay as well, so the panel that scrolls
 /// showed no indicator at rest: it faded out after a scroll, and what it drew
 /// went under the sticky panel it belongs to. It now shows over the panel
-/// whenever the preview overflows.
+/// whenever the preview overflows, flush against the panel's rim: the panel's
+/// own rounding shapes its ends.
 #[test]
 fn the_card_preview_scroll_bar_shows_over_its_panel() -> Result<(), String> {
     let mut f = seed(0, no_save())?;
@@ -3714,19 +3714,29 @@ fn the_card_preview_scroll_bar_shows_over_its_panel() -> Result<(), String> {
             .copied()
             .ok_or("no selected card")?;
 
-    let panel = by_key(&f.rt, &format!("browse-detail-{id}"));
+    let panel = bar_panel(&f.rt, &format!("browse-detail-{id}"));
     let thumb = assert_bar_shows(
         &f.rt,
         &format!("browse-detail-{id}"),
         "the card preview's bar",
     )?;
-    let gap = SCROLL_BAR_GAP;
+    assert_color(panel.fill, "#1e1e2e", "preview fill");
+    assert_near(panel.radius, 20.0, "preview radius");
+    let border = panel
+        .border_color
+        .ok_or("the preview panel has no border")?;
+    assert_color(border, "#313244", "preview border");
     let thumb_right = thumb.rect[0] + thumb.rect[2];
     let panel_right = panel.rect[0] + panel.rect[2];
     assert!(
-        thumb.rect[0] >= panel.rect[0] + gap - EPS
-            && thumb_right <= panel_right - gap + EPS,
-        "the thumb runs {thumb_right} points out to a panel ending at {panel_right}"
+        near(thumb_right + theme::BORDER_WIDTH, panel_right),
+        "the thumb ends {} points inside the panel's rim at {panel_right}",
+        panel_right - thumb_right
+    );
+    assert!(
+        near(thumb.rect[1], panel.rect[1]),
+        "the thumb starts {} points down the panel's top edge",
+        thumb.rect[1] - panel.rect[1]
     );
     Ok(())
 }
