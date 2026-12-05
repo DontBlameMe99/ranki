@@ -96,6 +96,7 @@ fn reading_label(state: &AppState) -> Option<String> {
 )]
 fn stage_body(
     state: &AppState,
+    card_id: u64,
     rendered: &card_view::Rendered,
     size: f32,
     stage_height: f32,
@@ -104,6 +105,7 @@ fn stage_body(
     id: &'static str,
 ) -> El {
     let version = (
+        card_id,
         rendered.text.as_str(),
         rendered.media.len(),
         rendered.masks.len(),
@@ -192,6 +194,10 @@ impl State {
             );
             let reveal = review.phase == Phase::Answer;
             let occlusion = super::occlusion_card(state);
+            let card_id = review
+                .current
+                .as_ref()
+                .map_or(0, |card| u64::try_from(card.id).unwrap_or(0));
             // An occlusion card keeps one picture on the stage: the answer
             // body draws it, with the masks revealed.
             let question = review
@@ -201,6 +207,7 @@ impl State {
                 .map(|rendered| {
                     let body = stage_body(
                         state,
+                        card_id,
                         rendered,
                         (question_size * CARD_TEXT_SCALE)
                             .max(card_view::MIN_STAGE_TEXT_SIZE),
@@ -219,10 +226,6 @@ impl State {
                 .as_ref()
                 .filter(|_| review.phase == Phase::Question)
                 .and_then(|side| side.typing.as_ref());
-            let card_id = review
-                .current
-                .as_ref()
-                .map_or(0, |card| u64::try_from(card.id).unwrap_or(0));
             let mut content =
                 col()
                     .key("review-stage-content")
@@ -252,6 +255,7 @@ impl State {
                 let answer = review.answer.as_ref().map(|rendered| {
                     let body = stage_body(
                         state,
+                        card_id,
                         rendered,
                         (answer_size.unwrap_or(32.0) * CARD_TEXT_SCALE)
                             .max(card_view::MIN_STAGE_TEXT_SIZE),

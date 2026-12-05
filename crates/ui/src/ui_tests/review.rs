@@ -3,8 +3,8 @@
 
 use super::{
     EPS, Fixture, Rt, STEP, assert_close, by_key, click_key, color_near,
-    counting_seed, counting_seed_with, descendants, no_save, press,
-    question_seed, runtime_at, seed, start_review, stats_descendants,
+    counting_seed, counting_seed_with, descendants, fields_seed, no_save,
+    press, question_seed, runtime_at, seed, start_review, stats_descendants,
     stats_element, text, text_in, typing_seed,
 };
 use crate::theme::Space;
@@ -310,6 +310,64 @@ fn ctrl_z_restores_the_graded_card_and_counters() -> Result<(), String> {
         f.rt.state.review.current.as_ref().map(|card| card.id),
         Some(card_id)
     );
+    Ok(())
+}
+
+#[test]
+fn ctrl_z_puts_the_restored_card_back_on_the_stage() -> Result<(), String> {
+    let mut f = fields_seed(&[
+        ("[sound:first.mp3]", "Answer 0!"),
+        ("[sound:second.mp3]", "Answer 1!"),
+    ])?;
+    still_motion(&mut f);
+    start_review(&mut f);
+    let first =
+        f.rt.state
+            .review
+            .current
+            .as_ref()
+            .map(|card| card.id)
+            .ok_or("no first card")?;
+    assert_stage_media(&f.rt)?;
+
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("3".into()), Mods::default());
+    assert_eq!(f.rt.state.review.answered, 1);
+    let second = f.rt.state.review.current.as_ref().map(|card| card.id);
+    assert_ne!(second, Some(first), "grading moves on to the next card");
+    assert_stage_media(&f.rt)?;
+
+    press(&mut f.rt, Key::Command('z'), Mods::default());
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(first)
+    );
+    assert_eq!(f.rt.state.review.phase, Phase::Question);
+    assert_stage_media(&f.rt)?;
+    Ok(())
+}
+
+/// The sound files the cards in the undo test carry.
+const SOUND_NAMES: [&str; 2] = ["first.mp3", "second.mp3"];
+
+/// Asserts the drawn sound rows are the media of the card on the stage.
+fn assert_stage_media(rt: &Rt) -> Result<(), String> {
+    let staged = rt.state.review.question.as_ref().ok_or("no question")?;
+    let mut expected: Vec<&str> = staged
+        .media
+        .iter()
+        .map(|media| media.name.as_str())
+        .collect();
+    let elements = rt.elements();
+    let mut drawn: Vec<&str> = elements
+        .iter()
+        .filter(|element| !element.exiting)
+        .filter_map(|element| element.text.as_deref())
+        .filter(|text| SOUND_NAMES.contains(text))
+        .collect();
+    expected.sort_unstable();
+    drawn.sort_unstable();
+    assert_eq!(drawn, expected, "the stage draws the card's own media");
     Ok(())
 }
 

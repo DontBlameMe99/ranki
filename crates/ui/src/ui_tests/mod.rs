@@ -347,6 +347,11 @@ fn typing_seed() -> Result<Fixture, String> {
 
 /// A collection holding one Basic card, its question and answer as given.
 fn question_seed(question: &str, answer: &str) -> Result<Fixture, String> {
+    fields_seed(&[(question, answer)])
+}
+
+/// A collection holding one Basic card per front and back pair, in order.
+fn fields_seed(notes: &[(&str, &str)]) -> Result<Fixture, String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let path = dir.path().join("collection.anki2");
     let mut store = ranki_storage::Collection::create(&path)
@@ -357,14 +362,19 @@ fn question_seed(question: &str, answer: &str) -> Result<Fixture, String> {
     let deck = store
         .create_deck("Seeded")
         .map_err(|error| error.to_string())?;
-    let cards = store
-        .add_note(&NewNote {
-            model_id: model.id,
-            deck_id: deck.id,
-            fields: vec![question.to_owned(), answer.to_owned()],
-            tags: Vec::new(),
-        })
-        .map_err(|error| error.to_string())?;
+    let mut cards = Vec::new();
+    for (front, back) in notes {
+        cards.extend(
+            store
+                .add_note(&NewNote {
+                    model_id: model.id,
+                    deck_id: deck.id,
+                    fields: vec![(*front).to_owned(), (*back).to_owned()],
+                    tags: Vec::new(),
+                })
+                .map_err(|error| error.to_string())?,
+        );
+    }
     let mut options = Options::default();
     options.paths.collection = path;
     let state = State::launch(Launch {
