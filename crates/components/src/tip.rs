@@ -15,6 +15,8 @@ use std::cell::RefCell;
 
 use rune::{El, Live, PointerEvent, Spring, Tx, el};
 
+use crate::pointer;
+
 thread_local! {
     /// The rows of the tooltips the pointer rests on, innermost last.
     static SHOWN: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
@@ -45,6 +47,9 @@ impl Tip for El {
 }
 
 /// Puts `rows` on the control's help and records them for the anchor at the pointer.
+///
+/// A finger has no hover, so it records nothing: the anchor stays empty and no tooltip opens
+/// under it. The control keeps its own help for a screen reader.
 fn explain(element: El, lines: impl IntoIterator<Item = String>) -> El {
     let rows: Vec<String> = lines.into_iter().collect();
     let Some(first) = rows.first().cloned() else {
@@ -55,6 +60,9 @@ fn explain(element: El, lines: impl IntoIterator<Item = String>) -> El {
     let mut control = element.help(first);
     for row in rows.iter().skip(1) {
         control = control.help_row(row.clone());
+    }
+    if !pointer::hoverable() {
+        return control;
     }
     control
         .on_pointer_move_any(|point: PointerEvent, tx: &mut Tx| {

@@ -122,17 +122,19 @@ fn neutral(colors: Palette) -> Shades {
 
 /// Applies one interaction's rest, hover, pressed, and focus visuals. The
 /// element records the button that presses it, so only the left one shows the
-/// pressed fill.
+/// pressed fill. A finger has no hover, so it shows the pressed fill alone.
 #[must_use]
 pub fn interaction<S: 'static>(shades: Shades, element: El) -> El {
     // Every tone draws its rim, even the transparent one: the border is part
     // of the box, so a label sits the same distance from the edge whichever
     // tone it carries.
-    let sized = pointer::watch::<S>(element)
+    let mut sized = pointer::watch::<S>(element)
         .rim(shades.border)
         .focus_ring(2.0, 2.0, shades.focus)
-        .hover_fill(shades.hover)
         .press_fill(pointer::press_fill(shades.hover, shades.press));
+    if pointer::hoverable() {
+        sized = sized.hover_fill(shades.hover);
+    }
     let motion = animations();
     motion.press.press(motion.hover.hover(sized))
 }

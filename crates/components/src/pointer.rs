@@ -1,4 +1,4 @@
-//! Which button the pointer holds, as Rune reports it.
+//! What the window's pointer can do, as Rune reports it.
 //!
 //! Rune paints a control's pressed look for a press of any button, so a
 //! right-click darkens whatever row or button sits under the pointer even where
@@ -11,6 +11,10 @@
 //! own modal, and a press anywhere else in the window reaches the control too.
 //! A button pressed while another is held reports nothing, so that click keeps
 //! the hover fill.
+//!
+//! A finger presses but never hovers. Rune still lights the element under a
+//! touch and records it as hovered, so the app asks here whether the pointer
+//! hovers before it paints a hover look or opens a tooltip under the pointer.
 
 use std::cell::Cell;
 
@@ -19,11 +23,25 @@ use rune::{Color, El, PointerButton};
 thread_local! {
     /// Whether the press the window holds now is the primary button's.
     static PRIMARY: Cell<bool> = const { Cell::new(true) };
+    /// Whether the window's primary pointer can hover, which a finger cannot.
+    static HOVERS: Cell<bool> = const { Cell::new(true) };
 }
 
 /// Records the button that just went down in the window.
 pub fn press(button: PointerButton) {
     PRIMARY.set(button == PointerButton::Primary);
+}
+
+/// Records whether the window's primary pointer hovers, as Rune's
+/// `Cx::touch_controls` reports it (`false` while the pointer is a finger).
+pub fn hovers(on: bool) {
+    HOVERS.set(on);
+}
+
+/// Whether the primary pointer hovers. A finger does not: it presses, and its
+/// press is the only feedback a control shows it.
+pub fn hoverable() -> bool {
+    HOVERS.with(Cell::get)
 }
 
 /// Makes `el` and its controls record the button of every press that lands on
