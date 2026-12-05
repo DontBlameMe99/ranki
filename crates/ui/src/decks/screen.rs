@@ -529,7 +529,7 @@ fn dialog<F, C, S>(
         .pad(Space::SECTION)
         .pad_t(Space::NONE)
         .gap_by(Space::BLOCK)
-        .child(
+        .child(components::text_field(
             kit::Field::new()
                 .label("Name")
                 .control(
@@ -541,7 +541,7 @@ fn dialog<F, C, S>(
                         .build(kit),
                 )
                 .build(kit),
-        );
+        ));
     if let Some(error) = error {
         body = body.child(
             text(error)

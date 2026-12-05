@@ -549,3 +549,81 @@ fn a_popup_backdrop_keeps_the_arrow() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// A phone taps the field it sees, label and all: the kit names only the box, so a tap on
+/// the label above it focused nothing and the field looked dead until it was tapped again.
+#[test]
+fn a_tap_on_the_username_label_focuses_its_field() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, tx| {
+        dispatch(state, UiAction::OpenSettings, tx);
+        state.sync.signed_in = false;
+    });
+    f.rt.frame(STEP);
+    let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
+    rt.frame(STEP);
+    for _ in 0..40 {
+        let rect = by_key(&rt, "sync-sign-in").rect;
+        if rect[1] >= 100.0 && rect[1] + rect[3] <= 760.0 {
+            break;
+        }
+        rt.update(|_, tx| {
+            tx.scroll_to_instant("settings-scroll", 0.0, f32::MAX);
+        });
+        rt.frame(0.05);
+    }
+    let editor = rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            element.role == "textbox"
+                && element.path.contains("settings-sync")
+                && element.rect[3] < 40.0
+        })
+        .ok_or("no Username editor")?;
+    // The label sits just above the box the editor draws in.
+    let point = (editor.rect[0] + editor.rect[2] * 0.5, editor.rect[1] - 6.0);
+    rt.touch(1, rune::TouchPhase::Started, point.0, point.1, 1.0);
+    rt.touch(1, rune::TouchPhase::Ended, point.0, point.1, 1.06);
+    rt.frame(0.1);
+    let focused = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.focused && !element.exiting)
+        .ok_or("the label tap focused nothing")?;
+    assert!(
+        focused.path.contains("settings-sync"),
+        "the tap focused {:?}",
+        focused.path
+    );
+    Ok(())
+}
+
+/// The same box on the card the phone adds notes on.
+#[test]
+fn a_tap_on_an_add_card_field_label_focuses_it() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
+    rt.frame(STEP);
+    rt.update(|_, tx| tx.blur());
+    rt.frame(STEP);
+    let label = rt
+        .elements()
+        .into_iter()
+        .filter(|element| element.text.as_deref() == Some("Front"))
+        .min_by(|left, right| left.rect[1].total_cmp(&right.rect[1]))
+        .ok_or("no first field label")?;
+    let point = (label.rect[0] + label.rect[2] * 0.5, label.rect[1] + 6.0);
+    rt.touch(1, rune::TouchPhase::Started, point.0, point.1, 1.0);
+    rt.touch(1, rune::TouchPhase::Ended, point.0, point.1, 1.06);
+    rt.frame(0.1);
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|element| element.focused && !element.exiting),
+        "the field label focused nothing"
+    );
+    Ok(())
+}

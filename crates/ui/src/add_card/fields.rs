@@ -8,6 +8,7 @@ use rune_kit as kit;
 
 use crate::{
     app::State as AppState,
+    components,
     theme::{self, Bordered, Palette, Rounding},
 };
 
@@ -131,27 +132,29 @@ pub(super) fn field_box(
                 .rim(outline)
                 .a11y_hidden(),
         );
-    col()
-        .gap_by(Space::GROUP)
-        .child(
-            row()
-                .w_full()
-                .gap_by(Space::GROUP)
-                .justify_between()
-                .flex_wrap()
-                .items_center()
-                .child(
-                    text(display_name.to_owned())
-                        .font(s::field_label())
-                        .color(colors.subtext),
-                )
-                .children(hint.map(|value| {
-                    text(value.to_owned())
-                        .font(s::font(13.0, 400.0))
-                        .color(colors.subtext)
-                })),
-        )
-        .child(box_el)
+    components::text_field(
+        col()
+            .gap_by(Space::GROUP)
+            .child(
+                row()
+                    .w_full()
+                    .gap_by(Space::GROUP)
+                    .justify_between()
+                    .flex_wrap()
+                    .items_center()
+                    .child(
+                        text(display_name.to_owned())
+                            .font(s::field_label())
+                            .color(colors.subtext),
+                    )
+                    .children(hint.map(|value| {
+                        text(value.to_owned())
+                            .font(s::font(13.0, 400.0))
+                            .color(colors.subtext)
+                    })),
+            )
+            .child(box_el),
+    )
 }
 
 pub(super) fn field_at(add: &mut State, index: usize) -> &mut TextEdit {

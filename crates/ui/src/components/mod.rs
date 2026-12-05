@@ -119,3 +119,11 @@ pub fn interaction(shades: Shades, element: El) -> El {
 pub fn pressable(shades: Shades, element: El) -> El {
     ranki_components::pressable::<AppState>(shades, element)
 }
+
+/// A kit field that focuses its editor from a tap anywhere on itself, its label included,
+/// as a web `<label>` does. The kit names only the box, so a tap on the label or the gap
+/// above it went nowhere and the field looked dead until it was tapped again.
+#[must_use]
+pub fn text_field(field: El) -> El {
+    field.role("textbox")
+}

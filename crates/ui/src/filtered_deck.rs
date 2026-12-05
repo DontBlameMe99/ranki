@@ -424,18 +424,20 @@ fn field<'a, F>(
 where
     F: for<'s> Fn(&'s mut AppState) -> &'s mut TextEdit + 'static,
 {
-    kit::Field::new()
-        .label(label)
-        .control(
-            kit::TextInput::new(edit)
-                .label(label)
-                .placeholder(placeholder)
-                .width(None)
-                .on_edit(access)
-                .build(kit),
-        )
-        .build(kit)
-        .tip(help)
+    components::text_field(
+        kit::Field::new()
+            .label(label)
+            .control(
+                kit::TextInput::new(edit)
+                    .label(label)
+                    .placeholder(placeholder)
+                    .width(None)
+                    .on_edit(access)
+                    .build(kit),
+            )
+            .build(kit),
+    )
+    .tip(help)
 }
 
 #[expect(
