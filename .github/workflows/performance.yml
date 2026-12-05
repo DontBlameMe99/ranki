@@ -84,7 +84,7 @@ jobs:
             echo "shards=$shards"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: performance-plan
           path: |
@@ -171,7 +171,7 @@ jobs:
       # from the head, the feature split and the lock file.
       - name: Cache built benchmarks
         id: binaries
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: binaries
           key: bench-bin-v1-${{ matrix.sha }}-${{ steps.variant.outputs.skip_gui }}-${{ steps.variant.outputs.legacy_api }}-${{ steps.variant.outputs.key }}-${{ hashFiles('crates/bench/**') }}
@@ -181,7 +181,7 @@ jobs:
       # commit gave every variant its own copy that no other variant could use,
       # and those copies filled the repository's cache pool until it evicted
       # the caches the rest of the checks depend on.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: steps.binaries.outputs.cache-hit != 'true'
         with:
           path: target
@@ -230,7 +230,7 @@ jobs:
           printf '{"sha":"%s","skip_gui":%s}\n' "$SHA" "$SKIP_GUI" \
             > "$RUNNER_TEMP/artifact/$SHA/meta.json"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: performance-build-${{ matrix.sha }}
           path: ${{ runner.temp }}/artifact
@@ -268,14 +268,14 @@ jobs:
             experimental-features = nix-command flakes
 
       - name: Download reference build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: performance-build-${{ matrix.shard }}
           path: performance/build
 
       - name: Download head build
         if: matrix.shard != needs.plan.outputs.head
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: performance-build-${{ needs.plan.outputs.head }}
           path: performance/build
@@ -332,7 +332,7 @@ jobs:
             )
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: performance-shard-${{ matrix.shard }}
           path: performance/raw
@@ -357,12 +357,12 @@ jobs:
           persist-credentials: false
           path: head
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: performance-plan
           path: performance
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: performance-shard-*
           path: performance/shards
@@ -382,7 +382,7 @@ jobs:
             --head "$head" \
             --out performance/aggregated
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: performance
           path: |
