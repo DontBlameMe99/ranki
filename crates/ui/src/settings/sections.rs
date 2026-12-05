@@ -26,7 +26,7 @@ use super::widgets::{STEPPER_WIDTH, card, card_kit, setting_row, subsection};
 /// The appearance card.
 #[expect(
     clippy::too_many_lines,
-    reason = "the appearance card lists its three rows in one sequence"
+    reason = "the appearance card lists its four rows in one sequence"
 )]
 pub(super) fn appearance_card(
     state: &AppState,
@@ -47,7 +47,17 @@ pub(super) fn appearance_card(
         ranki_model::MathSyntax::Latex => 0,
         ranki_model::MathSyntax::Typst => 1,
     };
-
+    let kit = card_kit(state);
+    let amoled = state.options.amoled;
+    let amoled_control = kit::Switch::new(amoled)
+        .label("AMOLED")
+        .hide_label()
+        .on_toggle_tx(move |s: &mut AppState, tx| {
+            app::dispatch(s, UiAction::SetAmoled(!amoled), tx);
+        })
+        .build(&kit)
+        .cursor(Cursor::Pointer)
+        .key("appearance-amoled");
     card(
         colors,
         "settings-appearance",
@@ -74,6 +84,15 @@ pub(super) fn appearance_card(
                 })
                 .build(colors)
                 .tip("Light, dark, or whatever appearance the system uses."),
+                colors,
+            ),
+            setting_row(
+                compact,
+                "AMOLED",
+                Some(
+                    "Use a pure black background in the dark theme, for OLED screens.",
+                ),
+                amoled_control,
                 colors,
             ),
             setting_row(

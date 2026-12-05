@@ -63,7 +63,7 @@ static LATTE_SWATCHES: LazyLock<[ColorSwatch; 9]> =
 #[must_use]
 pub fn card_colors(theme: Theme) -> &'static [ColorSwatch] {
     match theme {
-        Theme::Dark => &MOCHA_SWATCHES[..],
+        Theme::Amoled | Theme::Dark => &MOCHA_SWATCHES[..],
         Theme::Light => &LATTE_SWATCHES[..],
     }
 }
@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn every_card_swatch_has_a_parseable_hex_value() {
-        for theme in [Theme::Dark, Theme::Light] {
+        for theme in [Theme::Amoled, Theme::Dark, Theme::Light] {
             #[expect(
                 clippy::excessive_nesting,
                 reason = "one assertion walks both palettes' swatches"

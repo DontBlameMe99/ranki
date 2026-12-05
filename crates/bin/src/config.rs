@@ -808,6 +808,7 @@ mod tests {
             theme: ThemeChoice::Light,
             reduce_motion: Some(false),
             math_syntax: MathSyntax::Typst,
+            amoled: true,
             ..Settings::default()
         };
 
@@ -815,6 +816,7 @@ mod tests {
         assert_eq!(config.ui.theme, ThemeChoice::Light);
         assert_eq!(config.ui.reduce_motion, Some(false));
         assert_eq!(config.ui.math_syntax, MathSyntax::Typst);
+        assert!(config.ui.amoled);
         assert!(!apply_ui_settings(&mut config, &settings));
     }
 

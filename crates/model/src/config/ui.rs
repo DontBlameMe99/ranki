@@ -98,6 +98,10 @@ pub struct AddCardUi {
     pub color_hex: String,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the [ui] keys are independent switches, each defaulting on its own"
+)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
@@ -113,6 +117,9 @@ pub struct UiConfig {
     pub reduce_motion: Option<bool>,
     #[serde(deserialize_with = "math_syntax_field")]
     pub math_syntax: MathSyntax,
+    /// Paints the dark appearance on a true black page, for OLED screens.
+    #[serde(default, deserialize_with = "amoled_field")]
+    pub amoled: bool,
 }
 
 impl Default for UiConfig {
@@ -124,6 +131,7 @@ impl Default for UiConfig {
             show_keyboard_hints: true,
             reduce_motion: None,
             math_syntax: MathSyntax::Latex,
+            amoled: false,
         }
     }
 }
@@ -208,6 +216,19 @@ where
         |_| {
             invalid("ui.show_keyboard_hints");
             Ok(true)
+        },
+        Ok,
+    )
+}
+
+fn amoled_field<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bool::deserialize(deserializer).map_or_else(
+        |_| {
+            invalid("ui.amoled");
+            Ok(false)
         },
         Ok,
     )
@@ -343,6 +364,16 @@ mod tests {
     }
 
     #[test]
+    fn amoled_defaults_off_and_parses_a_bool() {
+        assert!(!parse("").ui.amoled);
+        assert!(parse("[ui]\namoled = true\n").ui.amoled);
+        assert!(!parse("[ui]\namoled = 'yes'\n").ui.amoled);
+        let config = parse("[ui]\namoled = true\n");
+        let settings = Settings::resolve(&config, DataPaths::default());
+        assert!(settings.amoled);
+    }
+
+    #[test]
     fn math_syntax_defaults_to_latex_and_parses_typst() {
         assert_eq!(parse("").ui.math_syntax, MathSyntax::Latex);
         assert_eq!(
@@ -371,6 +402,7 @@ mod tests {
             show_keyboard_hints: false,
             reduce_motion: Some(false),
             math_syntax: MathSyntax::Typst,
+            amoled: true,
         };
         let text = toml::to_string(&Config {
             ui: ui.clone(),

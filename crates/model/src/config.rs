@@ -60,6 +60,7 @@ const UI_KEYS: &[&str] = &[
     "show_keyboard_hints",
     "reduce_motion",
     "math_syntax",
+    "amoled",
 ];
 const SCHEDULER_KEYS: &[&str] = &[
     "desired_retention",

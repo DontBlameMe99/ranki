@@ -153,7 +153,7 @@ mod tests {
     use rune::Color;
 
     fn styles() -> impl Iterator<Item = (Theme, Style)> {
-        [Theme::Dark, Theme::Light]
+        [Theme::Amoled, Theme::Dark, Theme::Light]
             .into_iter()
             .map(|theme| (theme, Style::new(palette(theme), theme)))
     }

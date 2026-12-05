@@ -37,10 +37,9 @@ pub fn kit(colors: Palette, theme: Theme) -> kit::Kit {
     kit.c.text_accent = colors.mauve;
     kit.c.icon_accent = colors.mauve;
     kit.c.scrim = alpha(colors.crust, 0.7);
-    // A switch knob keeps the light end of the appearance in both flavors: the
-    // sheen tops it with white, so a dark knob reads as a dent rather than a
-    // raised pill.
-    kit.c.knob = if theme == Theme::Dark {
+    // A switch knob keeps the light end of the palette: the sheen tops it with
+    // white, so a dark knob reads as a dent rather than a raised pill.
+    kit.c.knob = if theme.is_dark() {
         colors.text
     } else {
         colors.base
@@ -128,7 +127,7 @@ pub const TOOLTIP_SWITCH_DELAY: f64 = 0.5;
 /// not, and tooltips appear and disappear without a fade.
 #[must_use]
 pub fn tooltip_look(colors: Palette, theme: Theme) -> HelpLook {
-    HelpLook::system(theme == Theme::Dark)
+    HelpLook::system(theme.is_dark())
         .fill(colors.mantle)
         .ink(colors.text)
         .ring(BORDER_WIDTH, colors.surface1)
@@ -152,8 +151,8 @@ mod tests {
     /// A knob that takes the appearance's text color turns dark in the light
     /// theme and the switch reads as pressed in, not raised.
     #[test]
-    fn a_switch_knob_stays_light_in_both_appearances() {
-        for theme in [Theme::Dark, Theme::Light] {
+    fn a_switch_knob_stays_light_in_every_appearance() {
+        for theme in [Theme::Amoled, Theme::Dark, Theme::Light] {
             let kit = kit(palette(theme), theme);
             assert_eq!(kit.c.knob_on, kit.c.knob, "{theme:?}");
             let luminance = kit.c.knob.luminance();
