@@ -127,6 +127,12 @@ integer_division              = "deny"
 use_self                      = "deny"
 redundant_clone               = "deny"
 
+# An unoptimized build draws the window at a fraction of its real speed, so a frame-time reading
+# from `cargo run` reads the compiler rather than the app. One step of optimization keeps
+# debuginfo for a profiler while letting a development build draw the frame.
+[profile.dev]
+opt-level = 1
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

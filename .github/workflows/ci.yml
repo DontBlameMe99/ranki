@@ -23,6 +23,10 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
+  # The development profile is optimized for the window, not for a test run: leaving it at
+  # `opt-level = 0` here keeps the job at its speed instead of tripling the compile.
+  CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+  CARGO_PROFILE_TEST_OPT_LEVEL: "0"
 
 jobs:
   lint:
