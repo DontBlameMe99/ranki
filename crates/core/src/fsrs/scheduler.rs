@@ -422,8 +422,8 @@ impl FsrsScheduler {
         intervals
     }
 
-    /// The day a review interval lands on: load balanced when the preset and
-    /// the collection allow it, otherwise plain fuzz.
+    /// The day a review interval lands on: load balanced where the preset
+    /// allows it, otherwise plain fuzz.
     fn review_interval(
         &self,
         ctx: &ReviewContext<'_>,

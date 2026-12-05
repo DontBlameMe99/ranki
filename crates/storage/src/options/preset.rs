@@ -22,17 +22,12 @@ use serde_json::json;
 
 /// Reads one preset from schema-11 JSON.
 #[must_use]
-pub fn preset_from_json(
-    id: Id,
-    value: &Json,
-    load_balancer: bool,
-) -> DeckPreset {
+pub fn preset_from_json(id: Id, value: &Json) -> DeckPreset {
     let mut preset = DeckPreset {
         id,
         name: text(value.get("name")).unwrap_or_else(|| "Default".into()),
         mtime_secs: value.get("mod").and_then(Json::as_i64).unwrap_or_default(),
         usn: signed(value.get("usn")).unwrap_or_default(),
-        load_balancer_enabled: load_balancer,
         raw_json: serde_json::to_string(value).ok(),
         ..DeckPreset::default()
     };
@@ -148,7 +143,6 @@ pub fn preset_from_proto(
     mtime_secs: i64,
     usn: i32,
     bytes: &[u8],
-    load_balancer: bool,
 ) -> DeckPreset {
     let defaults = DeckPreset::default();
     let mut preset = DeckPreset {
@@ -156,7 +150,6 @@ pub fn preset_from_proto(
         name,
         mtime_secs,
         usn,
-        load_balancer_enabled: load_balancer,
         raw: anki::protobuf_bytes(bytes, 255).unwrap_or_default(),
         ..defaults.clone()
     };

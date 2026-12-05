@@ -7,7 +7,6 @@
     clippy::too_many_arguments,
     clippy::too_many_lines,
     clippy::type_complexity,
-    clippy::wildcard_enum_match_arm,
     reason = "Anki's two collection layouts share one import pipeline"
 )]
 
@@ -70,7 +69,6 @@ struct ColMeta {
     crt: i64,
     usn: i32,
     layout: Layout,
-    load_balancer: bool,
 }
 
 #[derive(Debug, Default)]

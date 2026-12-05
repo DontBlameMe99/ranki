@@ -210,7 +210,6 @@ fn schema11_presets_and_decks_decode_non_default_values() {
     assert_eq!(preset.desired_retention, 0.87);
     assert_eq!(preset.historical_retention, 0.85);
     assert_eq!(preset.easy_days_percentages[1], 1.2);
-    assert!(preset.load_balancer_enabled);
     assert!(!preset.wait_for_audio && preset.stop_timer_on_answer);
     assert_eq!(preset.seconds_to_show_question, 2.5);
     assert_eq!(preset.answer_action, 4);
@@ -773,7 +772,6 @@ fn field_44_wait_for_audio_round_trips_both_values() {
             0,
             0,
             &bytes,
-            true,
         );
         assert_eq!(preset.wait_for_audio, expected);
         let encoded = ranki_storage::preset_to_proto(&preset);
@@ -783,7 +781,6 @@ fn field_44_wait_for_audio_round_trips_both_values() {
             0,
             0,
             &encoded,
-            true,
         );
         assert_eq!(decoded.wait_for_audio, expected);
     }

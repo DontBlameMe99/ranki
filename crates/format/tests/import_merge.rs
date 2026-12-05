@@ -642,7 +642,6 @@ fn schema18_source_writes_legacy_metadata_and_tags() {
     let mut preset = ranki_storage::preset_from_json(
         700,
         &preset(700, "Fast", &[5.0, 20.0]),
-        true,
     );
     preset.mtime_secs = 0;
     let deck = ranki_storage::deck_from_json(
@@ -1094,11 +1093,8 @@ fn read_varint(bytes: &[u8], position: &mut usize) -> Option<u64> {
 fn unknown_protobuf_fields_survive_schema_conversion() {
     let fixture = Fixture::new();
     let raw = vec![0xaa, 0xbb, 0xcc];
-    let mut preset = ranki_storage::preset_from_json(
-        700,
-        &preset(700, "Fast", &[5.0]),
-        true,
-    );
+    let mut preset =
+        ranki_storage::preset_from_json(700, &preset(700, "Fast", &[5.0]));
     preset.raw = raw.clone();
     let deck = ranki_storage::deck_from_json(
         700,
@@ -1128,14 +1124,8 @@ fn unknown_protobuf_fields_survive_schema_conversion() {
             row.get(0)
         })
         .unwrap();
-    let decoded = ranki_storage::preset_from_proto(
-        700,
-        "Fast".to_owned(),
-        0,
-        0,
-        &config,
-        true,
-    );
+    let decoded =
+        ranki_storage::preset_from_proto(700, "Fast".to_owned(), 0, 0, &config);
     assert_eq!(decoded.raw, raw);
     let models =
         ranki_storage::models_from_tables_with_prefix(&connection, "main")
@@ -1480,11 +1470,8 @@ fn proto_varint(field: u32, value: u64) -> Vec<u8> {
 #[test]
 fn unknown_preset_fields_survive_changed_and_unchanged_imports() {
     let fixture = Fixture::new();
-    let mut preset = ranki_storage::preset_from_json(
-        700,
-        &preset(700, "Fast", &[5.0]),
-        true,
-    );
+    let mut preset =
+        ranki_storage::preset_from_json(700, &preset(700, "Fast", &[5.0]));
     let source = fixture.collection18(
         "preset-raw-source",
         &preset,
@@ -2182,10 +2169,8 @@ fn read_proto_bytes_for_test(bytes: &[u8], wanted: u64) -> Vec<u8> {
 #[test]
 fn preset_id_clash_keeps_the_existing_preset() {
     let fixture = Fixture::new();
-    let fast =
-        ranki_storage::preset_from_json(7, &preset(7, "Fast", &[5.0]), true);
-    let slow =
-        ranki_storage::preset_from_json(7, &preset(7, "Slow", &[1.0]), true);
+    let fast = ranki_storage::preset_from_json(7, &preset(7, "Fast", &[5.0]));
+    let slow = ranki_storage::preset_from_json(7, &preset(7, "Slow", &[1.0]));
     let model = ranki_storage::models_from_json(
         &entries(&[model(500, "Extra", &["Front"])][..]).to_string(),
     )
@@ -2416,11 +2401,7 @@ fn explicit_renamed_parent_is_reused_by_children() {
     let fixture = Fixture::new();
     fixture.collection18(
         "explicit-parent-dest",
-        &ranki_storage::preset_from_json(
-            1,
-            &preset(1, "Default", &[1.0]),
-            true,
-        ),
+        &ranki_storage::preset_from_json(1, &preset(1, "Default", &[1.0])),
         &ranki_storage::deck_from_json(
             9,
             &json!({"id": 9, "name": "Trips", "conf": 1, "dyn": 1}),
@@ -2658,11 +2639,7 @@ fn template_blob_without_deck_remap_is_kept() {
     .remove(0);
     let source = fixture.collection18(
         "template-raw-source",
-        &ranki_storage::preset_from_json(
-            1,
-            &preset(1, "Default", &[1.0]),
-            true,
-        ),
+        &ranki_storage::preset_from_json(1, &preset(1, "Default", &[1.0])),
         &ranki_storage::deck_from_json(
             1,
             &json!({"id": 1, "name": "Default", "conf": 1, "dyn": 0}),

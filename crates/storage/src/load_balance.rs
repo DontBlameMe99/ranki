@@ -1,5 +1,4 @@
-//! Anki's load balancer: the review load it spreads cards across, and the
-//! collection setting that turns it on.
+//! Anki's load balancer: the review load it spreads cards across.
 
 use chrono::Datelike as _;
 use ranki_model::EffectiveDeck;
@@ -9,31 +8,20 @@ use ranki_model::LoadBalanceDay;
 use ranki_model::StoreError;
 use ranki_model::Timing;
 use rusqlite::Connection;
-use rusqlite::OptionalExtension as _;
 use rusqlite::params;
-use rusqlite::types::Value as SqlValue;
-use serde_json::Value as Json;
-use serde_json::json;
 
 use crate::Collection;
-use crate::anki;
-use crate::col::parse_conf;
-use crate::col::update_col;
 use crate::conn::backend;
 use crate::conn::invalid;
-use crate::records;
 
 /// Days Anki reads ahead: its 90-day balancing range plus ten percent, so
 /// siblings just past a window still count.
 const WINDOW_DAYS: u32 = 99;
 
-const SETTING: &str = "loadBalancerEnabled";
-
 impl Collection {
     /// Reads the review load a card's preset is balanced across.
     ///
-    /// Returns `None` when the collection has load balancing off, which leaves
-    /// scheduling to plain fuzz.
+    /// Returns `None` when the deck or its preset is missing.
     ///
     /// # Errors
     /// Returns an error when the collection or its cards cannot be read.
@@ -56,9 +44,6 @@ impl Collection {
         else {
             return Ok(None);
         };
-        if !preset.load_balancer_enabled {
-            return Ok(None);
-        }
         let request = Window {
             decks: &decks,
             preset_id: preset.id,
@@ -70,88 +55,6 @@ impl Collection {
             easy_days: preset.easy_days_percentages.clone(),
         }))
     }
-
-    /// Turns the collection's load balancer on or off, as Anki's preferences
-    /// do.
-    ///
-    /// # Errors
-    /// Returns an error when the collection config cannot be written.
-    pub(crate) fn write_load_balancer(
-        &mut self,
-        enabled: bool,
-    ) -> Result<(), StoreError> {
-        let transaction = self.conn.transaction().map_err(backend)?;
-        let _ = update_col(&transaction, false)?;
-        if records::table_exists(&transaction, "config")? {
-            transaction
-                .execute(
-                    "INSERT INTO config (key, usn, mtime_secs, val) \
-                     VALUES (?1, -1, ?2, ?3) \
-                     ON CONFLICT(key) DO UPDATE SET val = excluded.val, \
-                     mtime_secs = excluded.mtime_secs, usn = excluded.usn",
-                    params![
-                        SETTING,
-                        anki::now_secs()?,
-                        json!(enabled).to_string().into_bytes()
-                    ],
-                )
-                .map_err(backend)?;
-        } else {
-            let col = records::read_col(&transaction)?;
-            let mut config = parse_conf(&col.conf)?;
-            let object = config
-                .as_object_mut()
-                .ok_or_else(|| invalid("conf is not an object"))?;
-            let _ = object.insert(SETTING.to_owned(), json!(enabled));
-            let text = serde_json::to_string(&config).map_err(backend)?;
-            transaction
-                .execute("UPDATE col SET conf = ?1 WHERE id = 1", [text])
-                .map_err(backend)?;
-        }
-        transaction.commit().map_err(backend)?;
-        Ok(())
-    }
-}
-
-/// Whether the collection spreads reviews across nearby days.
-///
-/// Anki keeps the setting in the `config` table once a collection is
-/// normalized and in `col.conf` before that.
-///
-/// # Errors
-/// Returns an error when the collection config cannot be read.
-pub fn enabled(conn: &Connection) -> Result<bool, StoreError> {
-    if records::table_exists(conn, "config")? {
-        let stored: Option<SqlValue> = conn
-            .query_row(
-                "SELECT val FROM config WHERE key = ?1",
-                [SETTING],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(backend)?;
-        let parsed = match stored {
-            Some(SqlValue::Blob(bytes)) => serde_json::from_slice(&bytes).ok(),
-            Some(SqlValue::Text(text)) => serde_json::from_str(&text).ok(),
-            Some(SqlValue::Integer(number)) => Some(Json::Bool(number != 0)),
-            _ => None,
-        };
-        return Ok(parsed.as_ref().and_then(Json::as_bool).unwrap_or(true));
-    }
-    let stored_conf: Option<SqlValue> = conn
-        .query_row("SELECT conf FROM col WHERE id = 1", [], |row| row.get(0))
-        .optional()
-        .map_err(backend)?;
-    let parsed: Option<Json> = match stored_conf {
-        Some(SqlValue::Text(text)) => serde_json::from_str(&text).ok(),
-        Some(SqlValue::Blob(bytes)) => serde_json::from_slice(&bytes).ok(),
-        _ => None,
-    };
-    Ok(parsed
-        .as_ref()
-        .and_then(|conf| conf.get(SETTING))
-        .and_then(Json::as_bool)
-        .unwrap_or(true))
 }
 
 /// What one preset's window is built from.
