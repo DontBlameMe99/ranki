@@ -58,14 +58,14 @@
     },
     "core/fsrs/schedule": {
       "budget_ms": 10.0,
-      "median_ms": 0.001832,
+      "median_ms": 0.001803,
       "method": 1,
       "repeat": 20,
       "samples": 10,
-      "sha": "28799e54cb265e318e12d2d07ec0e70e20e15653",
-      "updated_at": "2026-12-04T12:14:54.122067+00:00",
+      "sha": "14fbd0b06cfb1503639e3b38aa825aa99eccba83",
+      "updated_at": "2026-12-05T11:37:42.101582+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.0019429999999999998
+      "worst_median_ms": 0.001823
     },
     "format/export-apkg": {
       "budget_ms": 500.0,
@@ -212,28 +212,28 @@
     },
     "storage/search/missing": {
       "budget_ms": 20.0,
-      "median_ms": 0.230759,
+      "median_ms": 0.222384,
       "method": 1,
       "repeat": 5,
       "samples": 10,
-      "sha": "28799e54cb265e318e12d2d07ec0e70e20e15653",
-      "updated_at": "2026-12-04T12:14:54.122067+00:00",
+      "sha": "14fbd0b06cfb1503639e3b38aa825aa99eccba83",
+      "updated_at": "2026-12-05T11:37:42.101582+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.23718
+      "worst_median_ms": 0.224427
     },
     "storage/stats": {
       "budget_ms": 20.0,
-      "median_ms": 0.038037999999999995,
+      "median_ms": 0.037376,
       "method": 1,
       "repeat": 5,
       "samples": 10,
-      "sha": "28799e54cb265e318e12d2d07ec0e70e20e15653",
-      "updated_at": "2026-12-04T12:14:54.122067+00:00",
+      "sha": "14fbd0b06cfb1503639e3b38aa825aa99eccba83",
+      "updated_at": "2026-12-05T11:37:42.101582+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.039509999999999997
+      "worst_median_ms": 0.037887
     }
   },
-  "sha": "722415fff2e42f8d41bd60a3ed55a28893e865d5",
+  "sha": "14fbd0b06cfb1503639e3b38aa825aa99eccba83",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
