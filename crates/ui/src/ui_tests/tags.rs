@@ -520,7 +520,7 @@ fn a_long_tag_name_truncates_inside_its_row() -> Result<(), String> {
     open_screen(&mut f.rt);
 
     let row = by_key(&f.rt, &format!("tags-row-{name}"));
-    let list = by_key(&f.rt, "tags-list");
+    let panel = by_key(&f.rt, "tags-list");
     let label =
         element_with_text(&f.rt, &name).ok_or("the row shows the name")?;
     assert!(label.truncate, "the name truncates: {label:?}");
@@ -531,10 +531,10 @@ fn a_long_tag_name_truncates_inside_its_row() -> Result<(), String> {
         row.rect
     );
     assert!(
-        label.rect[0] + label.rect[2] <= list.rect[0] + list.rect[2] + EPS,
+        label.rect[0] + label.rect[2] <= panel.rect[0] + panel.rect[2] + EPS,
         "the name stays inside the list panel: {:?} in {:?}",
         label.rect,
-        list.rect
+        panel.rect
     );
     assert_eq!(
         label.help.as_deref(),
@@ -623,6 +623,17 @@ fn the_whole_card_lights_under_the_pointer() -> Result<(), String> {
     let row = by_key(&f.rt, "tags-row-language::verbs");
     let card = by_key(&f.rt, "tags-select-language::verbs");
     assert_near(card.rect[2], row.rect[2], "the card spans its row");
+    let panel = by_key(&f.rt, "tags-list");
+    assert_near(
+        row.rect[0],
+        panel.rect[0],
+        "the row starts at the list border",
+    );
+    assert_near(
+        row.rect[2],
+        panel.rect[2],
+        "the row runs to the list border",
+    );
     f.rt.pointer_move(
         row.rect[0] + row.rect[2] - Space::INLINE.px(),
         row.rect[1] + row.rect[3] * 0.5,
@@ -630,10 +641,16 @@ fn the_whole_card_lights_under_the_pointer() -> Result<(), String> {
     for _ in 0..40 {
         f.rt.frame(1.0 / 60.0);
     }
+    let hovered = by_key(&f.rt, "tags-select-language::verbs");
     assert_near(
-        by_key(&f.rt, "tags-select-language::verbs").hover,
+        hovered.hover,
         1.0,
         "the card lights anywhere under the pointer",
+    );
+    assert_eq!(
+        hovered.border_color.map_or(0.0, |edge| edge.a),
+        0.0,
+        "the hover paints a fill, not an outline"
     );
     assert!(
         f.rt.help_tooltip().is_none(),
