@@ -118,8 +118,12 @@ fn sync_body(
         return conflict_body(reason, style);
     }
 
-    let busy = sync.busy();
-    let status = if busy {
+    // The media refresh runs on after the collection sync lands, so the stamp
+    // takes over as soon as the collection is in step.
+    let syncing = sync
+        .running
+        .is_some_and(|activity| activity != SyncActivity::DownloadingMedia);
+    let status = if syncing {
         String::from("Syncing...")
     } else {
         sync.last_success.map_or_else(
@@ -129,17 +133,6 @@ fn sync_body(
     };
     let last_label = row()
         .items_center()
-        .child(
-            components::status_dot(
-                if busy {
-                    Color::TRANSPARENT
-                } else {
-                    colors.green
-                },
-                Space::GROUP.px(),
-            )
-            .margin_t(Space::INLINE),
-        )
         .child(text(status).font(TEXT_LABEL).color(colors.text));
     let sync_now = widgets::button(
         "sync-now",
