@@ -21,6 +21,8 @@ internal class RuneInputConnection(
 ) : BaseInputConnection(view, false) {
 
     private var batchDepth: Int = 0
+    /** Whether the IME has opened a composition Rune can finish. */
+    private var composing: Boolean = false
 
     override fun beginBatchEdit(): Boolean {
         batchDepth += 1
@@ -87,36 +89,54 @@ internal class RuneInputConnection(
     }
 
     override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+        composing = false
         view.onImeCommitText(text?.toString() ?: "")
         return true
     }
 
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+        composing = !text.isNullOrEmpty()
         view.onImeSetComposingText(text?.toString() ?: "", newCursorPosition)
         return true
     }
 
     override fun setComposingRegion(start: Int, end: Int): Boolean {
+        composing = start >= 0 && end > start
         view.onImeSetComposingRegion(start, end)
         return true
     }
 
+    /**
+     * A finish with no open composition must not reach Rune: its IME window drops the
+     * committed window on the way out, so the text query and selection the keyboard makes
+     * next answer nothing and the caret jumps. Keyboards send one before every space-bar
+     * cursor gesture, when there is nothing to finish.
+     */
     override fun finishComposingText(): Boolean {
+        if (!composing) {
+            return true
+        }
+        composing = false
         view.onImeFinishComposingText()
         return true
     }
 
+    // Rune folds an open composition into the text on a selection or a range delete, so the
+    // flag follows.
     override fun setSelection(start: Int, end: Int): Boolean {
+        composing = false
         view.onImeSetSelection(start, end)
         return true
     }
 
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+        composing = false
         view.onImeDeleteSurroundingText(beforeLength, afterLength)
         return true
     }
 
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+        composing = false
         view.onImeDeleteSurroundingTextInCodePoints(beforeLength, afterLength)
         return true
     }
