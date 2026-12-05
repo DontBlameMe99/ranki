@@ -4,6 +4,7 @@ use ranki_model::{Id, StoreError};
 use rune::{Mods, PointerPress, TextEdit, Tx};
 
 use crate::app::{Confirmation, State as AppState, ToastKind, View};
+use crate::stock_types::shown_kind;
 
 use super::state::{Create, Draft, Menu, Template};
 
@@ -101,8 +102,9 @@ pub fn ask_remove(state: &mut AppState, ids: Vec<Id>) {
     state.confirmation = Some(Confirmation::RemoveNoteType { ids, names });
 }
 
-/// Asks first, then deletes every note type no card uses. One type stays so
-/// the collection still has a note type to add cards with.
+/// Asks first, then deletes the note types no card uses. Anki's core types
+/// stay even when unused, and a collection always keeps one type to add cards
+/// with.
 pub fn ask_remove_unused(state: &mut AppState) {
     let used = match state.store.models_with_cards() {
         Ok(used) => used,
@@ -114,9 +116,11 @@ pub fn ask_remove_unused(state: &mut AppState) {
             return;
         }
     };
+    // A type Anki cloned from a stock type reads as one, so it stays too.
     let mut unused: Vec<Id> = state
         .models
         .iter()
+        .filter(|model| shown_kind(model).is_none())
         .map(|model| model.id)
         .filter(|id| !used.contains(id))
         .collect();
@@ -134,7 +138,7 @@ pub fn ask_remove_unused(state: &mut AppState) {
 }
 
 /// Deletes the unused note types a confirmation accepted, keeping any that
-/// gained cards while the dialog was open.
+/// gained cards while the dialog was open and every core type.
 pub fn remove_unused(state: &mut AppState, ids: &[Id], tx: &mut Tx) {
     let used = match state.store.models_with_cards() {
         Ok(used) => used,
@@ -147,10 +151,18 @@ pub fn remove_unused(state: &mut AppState, ids: &[Id], tx: &mut Tx) {
             return;
         }
     };
+    // The dialog skips core types. Checking again here, where the deletion
+    // happens, keeps them safe from any other caller.
     let unused: Vec<Id> = ids
         .iter()
         .copied()
         .filter(|id| !used.contains(id))
+        .filter(|id| {
+            !state
+                .models
+                .iter()
+                .any(|model| model.id == *id && shown_kind(model).is_some())
+        })
         .collect();
     if unused.is_empty() {
         state.confirmation = None;
