@@ -48,8 +48,10 @@ impl Tip for El {
 
 /// Puts `rows` on the control's help and records them for the anchor at the pointer.
 ///
-/// A finger has no hover, so it records nothing: the anchor stays empty and no tooltip opens
-/// under it. The control keeps its own help for a screen reader.
+/// The pointer-move handler stays installed under a finger: the move that brings a mouse back
+/// runs against the tree the finger built, and it has to place the anchor under the mouse
+/// before the next build restores the rest. A finger records no rows, so the anchor stays
+/// empty under it, and the control keeps its own help for a screen reader.
 fn explain(element: El, lines: impl IntoIterator<Item = String>) -> El {
     let rows: Vec<String> = lines.into_iter().collect();
     let Some(first) = rows.first().cloned() else {
@@ -61,9 +63,6 @@ fn explain(element: El, lines: impl IntoIterator<Item = String>) -> El {
     for row in rows.iter().skip(1) {
         control = control.help_row(row.clone());
     }
-    if !pointer::hovers() {
-        return control;
-    }
     control
         .on_pointer_move_any(|point: PointerEvent, tx: &mut Tx| {
             // Rounding a one-point anchor can move it off the pointer, so it takes two.
@@ -74,7 +73,9 @@ fn explain(element: El, lines: impl IntoIterator<Item = String>) -> El {
             AT.with(|live| live.set(at));
             tx.live_only();
         })
-        // A control that follows its own hover keeps doing so.
+        // A control that follows its own hover keeps doing so. What a finger
+        // records is dropped by the layer, which carries no words while the
+        // pointer cannot hover.
         .chain_hover_change_any(move |inside, _tx| rest(&hovered, inside))
 }
 

@@ -1159,3 +1159,43 @@ fn a_finger_never_hovers_a_segmented_pill() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// The first mouse move after a finger places the pointer tooltip under the
+/// mouse. The move runs against the tree the finger built, before the next
+/// build restores the rest, so its position must land then.
+#[test]
+fn the_first_mouse_move_after_a_finger_places_the_tooltip() -> Result<(), String>
+{
+    let mut f = seed(6, no_save())?;
+    let state = f.rt.state;
+    f.rt = runtime_at(state, (390.0, 844.0));
+    f.rt.frame(STEP);
+    f.rt.settle_all();
+    let (x, y) =
+        f.rt.find("decks-import")
+            .ok_or_else(|| "no Import button".to_owned())?;
+    f.rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
+    for _ in 0..5 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    f.rt.touch(1, rune::TouchPhase::Ended, x, y, 0.1);
+    for _ in 0..5 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    let filtered = by_key(&f.rt, "decks-filtered-button").rect;
+    let at = (filtered[0] + 12.0, filtered[1] + filtered[3] / 2.0);
+    f.rt.pointer_move(at.0, at.1);
+    for _ in 0..40 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    let (words, rect) =
+        f.rt.help_tooltip()
+            .ok_or_else(|| "the mouse explains the button".to_owned())?;
+    assert_eq!(words, "Filtered deck");
+    let center = rect[0] + rect[2] / 2.0;
+    assert!(
+        (center - at.0).abs() < 2.0,
+        "the tooltip sits under the pointer at {at:?}: {rect:?}"
+    );
+    Ok(())
+}
