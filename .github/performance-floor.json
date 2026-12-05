@@ -91,14 +91,14 @@
     },
     "gui/frame/idle": {
       "budget_ms": 100.0,
-      "median_ms": 0.141142,
+      "median_ms": 0.121153,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "a2994904e7feefa78789cfd8320c0fbe22368282",
-      "updated_at": "2026-12-04T06:18:36.493266+00:00",
+      "sha": "3b089757b480f6ceb1dbedcb00945f3932f9ebaa",
+      "updated_at": "2026-12-05T10:01:07.662195+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.142095
+      "worst_median_ms": 0.12344600000000001
     },
     "gui/frame/reveal": {
       "budget_ms": 100.0,
@@ -233,7 +233,7 @@
       "worst_median_ms": 0.039509999999999997
     }
   },
-  "sha": "d48be8e195a5af4fc5375b33a3ac1f138c1241d9",
+  "sha": "3b089757b480f6ceb1dbedcb00945f3932f9ebaa",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
