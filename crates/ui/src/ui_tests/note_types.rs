@@ -1224,20 +1224,36 @@ fn the_menu_key_opens_the_row_menu_on_the_focused_type() -> Result<(), String> {
 }
 
 #[test]
-fn deleting_unused_note_types_keeps_the_one_with_cards() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
+fn deleting_unused_note_types_keeps_core_types_and_used_ones()
+-> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    let history = add_stored_type(&mut f, "History")?;
     add_stored_type(&mut f, "Vocab")?;
+    // Anki leaves a type cloned from a stock one marked with its stock kind.
+    let mut clone = StockModelKind::Basic.definition();
+    clone.name = String::from("Vocab+");
+    f.rt.state
+        .store
+        .create_model(&clone)
+        .map_err(|error| error.to_string())?;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id: history,
+            deck_id: f.deck,
+            fields: vec![String::from("1066?"), String::from("Normans")],
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
     f.rt.update(|state, _tx| state.reload_collection());
     open_screen(&mut f.rt);
 
-    let unused = stored(&f).len() - 1;
     click_key(&mut f.rt, "note-types-delete-unused")?;
     f.rt.frame(STEP);
     assert!(
         matches!(
             f.rt.state.confirmation,
-            Some(Confirmation::RemoveUnusedNoteTypes { ref ids })
-                if ids.len() == unused
+            Some(Confirmation::RemoveUnusedNoteTypes { ref ids }) if ids.len() == 1
         ),
         "{:?}",
         f.rt.state.confirmation
@@ -1245,25 +1261,41 @@ fn deleting_unused_note_types_keeps_the_one_with_cards() -> Result<(), String> {
     click_key(&mut f.rt, "confirm-primary")?;
     f.rt.frame(STEP);
 
-    assert_eq!(
-        stored_names(&f),
-        [String::from("Basic")],
-        "the type with the seeded card stays"
+    let models = stored(&f);
+    let names: Vec<&str> =
+        models.iter().map(|model| model.name.as_str()).collect();
+    assert!(
+        !names.contains(&"Vocab"),
+        "the unused type is deleted: {names:?}"
     );
-    assert!(f.rt.state.confirmation.is_none());
+    assert!(
+        names.contains(&"History"),
+        "the type with a card stays: {names:?}"
+    );
+    for kind in StockModelKind::ALL {
+        assert!(
+            names.contains(&kind.name()),
+            "{kind:?} stays even when no card uses it: {names:?}"
+        );
+    }
+    assert!(
+        names.contains(&"Vocab+"),
+        "a type cloned from a stock one stays: {names:?}"
+    );
     assert_eq!(
         f.rt.state
             .store
             .find_cards("")
-            .map_err(|error| error.to_string())?,
-        f.cards,
-        "the seeded card is still there"
+            .map_err(|error| error.to_string())?
+            .len(),
+        1,
+        "the card on the used type"
     );
     assert!(
         f.rt.state
             .toasts
             .iter()
-            .any(|toast| toast.text == format!("{unused} note types removed"))
+            .any(|toast| toast.text == "Note type removed")
     );
     Ok(())
 }
@@ -1272,38 +1304,37 @@ fn deleting_unused_note_types_keeps_the_one_with_cards() -> Result<(), String> {
 fn deleting_unused_note_types_keeps_one_when_none_has_cards()
 -> Result<(), String> {
     let mut f = seed(0, no_save())?;
+    let vocab = add_stored_type(&mut f, "Vocab")?;
+    // Deleting the stock types by hand leaves only custom types, which is
+    // when the keep-one guard fires.
+    for model in stored(&f) {
+        if model.id != vocab {
+            f.rt.state
+                .store
+                .remove_model(model.id)
+                .map_err(|error| error.to_string())?;
+        }
+    }
     f.rt.update(|state, _tx| state.reload_collection());
     open_screen(&mut f.rt);
 
-    let unused = stored(&f).len() - 1;
     click_key(&mut f.rt, "note-types-delete-unused")?;
     f.rt.frame(STEP);
-    assert!(
-        matches!(
-            f.rt.state.confirmation,
-            Some(Confirmation::RemoveUnusedNoteTypes { ref ids })
-                if ids.len() == unused
-        ),
-        "{:?}",
-        f.rt.state.confirmation
-    );
-    assert!(
-        element_with_text(
-            &f.rt,
-            &format!("Delete {unused} unused note types?")
-        )
-        .is_some(),
-        "the dialog names the unused types"
-    );
-    click_key(&mut f.rt, "confirm-primary")?;
-    f.rt.frame(STEP);
 
-    assert_eq!(stored(&f).len(), 1, "the collection keeps one note type");
+    assert!(
+        f.rt.state.confirmation.is_none(),
+        "nothing is safe to delete"
+    );
     assert!(
         f.rt.state
             .toasts
             .iter()
-            .any(|toast| toast.text == format!("{unused} note types removed"))
+            .any(|toast| toast.text == "No unused note types")
+    );
+    assert_eq!(
+        stored_names(&f),
+        [String::from("Vocab")],
+        "the collection keeps one note type"
     );
     Ok(())
 }
@@ -1311,14 +1342,11 @@ fn deleting_unused_note_types_keeps_one_when_none_has_cards()
 #[test]
 fn a_type_that_gains_a_card_while_the_dialog_is_open_stays()
 -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
+    let mut f = seed(0, no_save())?;
+    let vocab = add_stored_type(&mut f, "Vocab")?;
+    add_stored_type(&mut f, "History")?;
     f.rt.update(|state, _tx| state.reload_collection());
     open_screen(&mut f.rt);
-    let cloze = stored(&f)
-        .iter()
-        .find(|model| model.name == "Cloze")
-        .map(|model| model.id)
-        .ok_or("the stock cloze type")?;
 
     click_key(&mut f.rt, "note-types-delete-unused")?;
     f.rt.frame(STEP);
@@ -1326,7 +1354,7 @@ fn a_type_that_gains_a_card_while_the_dialog_is_open_stays()
         matches!(
             f.rt.state.confirmation,
             Some(Confirmation::RemoveUnusedNoteTypes { ref ids })
-                if ids.contains(&cloze)
+                if ids.len() == 2 && ids.contains(&vocab)
         ),
         "{:?}",
         f.rt.state.confirmation
@@ -1335,12 +1363,9 @@ fn a_type_that_gains_a_card_while_the_dialog_is_open_stays()
     f.rt.state
         .store
         .add_note(&NewNote {
-            model_id: cloze,
+            model_id: vocab,
             deck_id: f.deck,
-            fields: vec![
-                String::from("The {{c1::capital}} is Paris."),
-                String::from("Remember it"),
-            ],
+            fields: vec![String::from("hola"), String::from("hello")],
             tags: Vec::new(),
         })
         .map_err(|error| error.to_string())?;
@@ -1350,17 +1375,12 @@ fn a_type_that_gains_a_card_while_the_dialog_is_open_stays()
 
     let names = stored_names(&f);
     assert!(
-        names.contains(&String::from("Cloze")),
+        names.contains(&String::from("Vocab")),
         "the type that gained a card stays: {names:?}"
     );
-    assert_eq!(
-        f.rt.state
-            .store
-            .find_cards("")
-            .map_err(|error| error.to_string())?
-            .len(),
-        2,
-        "the seeded card and the one added while the dialog was open"
+    assert!(
+        !names.contains(&String::from("History")),
+        "the still unused type is deleted: {names:?}"
     );
     Ok(())
 }
