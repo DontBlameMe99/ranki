@@ -2,28 +2,21 @@
 //! source or report a problem.
 
 use rune::tok::TextStyle;
-use rune::{Color, El, Link, LinkPaint, Span, Tx, row, text};
+use rune::{Color, El, Link, LinkPaint, Span, Tx, text};
 
 use crate::{
     app::State as AppState,
     build_info, components, icons,
-    theme::{Bordered, Edge, Palette, Style, TEXT_LABEL, muted_ink},
+    theme::{Palette, TEXT_LABEL},
 };
 
-use super::widgets::{card, ghost_button, setting_row};
-use crate::theme::Pad;
-use crate::theme::Space;
+use super::widgets::{card, setting_row};
 
 /// The monospace face the commit is shown in.
 const COMMIT_FONT: TextStyle = TextStyle::new(13.0, 500.0).mono();
 
 /// The card under every other settings card.
-pub(super) fn about_card(
-    state: &AppState,
-    colors: Palette,
-    compact: bool,
-) -> El {
-    let style = Style::new(colors, state.theme());
+pub(super) fn about_card(colors: Palette, compact: bool) -> El {
     let version = link(
         format!("v{}", build_info::VERSION),
         build_info::release(),
@@ -35,18 +28,34 @@ pub(super) fn about_card(
         || {
             text(build_info::COMMIT)
                 .font(COMMIT_FONT)
-                .color(muted_ink(colors))
+                .color(colors.text)
         },
         |url| {
             link(
                 build_info::COMMIT.to_owned(),
                 url,
                 COMMIT_FONT,
-                muted_ink(colors),
+                colors.text,
                 colors,
             )
         },
     );
+    let issues = link(
+        address(build_info::ISSUES),
+        build_info::ISSUES.to_owned(),
+        TEXT_LABEL,
+        colors.text,
+        colors,
+    )
+    .key("about-report-issue");
+    let source = link(
+        address(build_info::SOURCE),
+        build_info::SOURCE.to_owned(),
+        TEXT_LABEL,
+        colors.text,
+        colors,
+    )
+    .key("about-source");
     card(
         colors,
         "settings-about",
@@ -55,9 +64,19 @@ pub(super) fn about_card(
             components::card_header(colors, &icons::INFO, "About", None),
             setting_row(compact, "Version", None, version, colors),
             setting_row(compact, "Commit", None, commit, colors),
-            links(style),
+            setting_row(compact, "Report an issue", None, issues, colors),
+            setting_row(compact, "Source", None, source, colors),
         ],
     )
+}
+
+/// A link target as its row shows it: the path is what tells the two apart, and
+/// it stays one line wide on a phone.
+pub(super) fn address(url: &str) -> String {
+    let path = url.split_once("://").map_or(url, |(_, rest)| rest);
+    path.split_once('/')
+        .map_or(path, |(_, rest)| rest)
+        .to_owned()
 }
 
 /// A settings value that opens `url` when pressed, underlined like a link and
@@ -84,40 +103,4 @@ fn link(
         .on_link(|_: &mut AppState, target: &str, tx: &mut Tx| {
             let _ = tx.open_url(target);
         })
-}
-
-/// The two ways out of the app: the issue tracker and the source.
-fn links(style: Style) -> El {
-    let colors = style.colors;
-    row()
-        .w_full()
-        .min_w(0.0)
-        .gap_by(Space::RELATED)
-        .flex_wrap()
-        .items_center()
-        .pad_y(Space::BLOCK)
-        .rim_on(Edge::Top, colors.surface0)
-        .border_layout()
-        .child(ghost_button(
-            "about-report-issue",
-            &icons::INFO,
-            "Report an issue",
-            style,
-            None,
-            None,
-            |_: &mut AppState, tx: &mut Tx| {
-                let _ = tx.open_url(build_info::ISSUES);
-            },
-        ))
-        .child(ghost_button(
-            "about-source",
-            &icons::BOOK,
-            "Source",
-            style,
-            None,
-            None,
-            |_: &mut AppState, tx: &mut Tx| {
-                let _ = tx.open_url(build_info::SOURCE);
-            },
-        ))
 }
