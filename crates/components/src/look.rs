@@ -6,6 +6,16 @@ use rune_kit as kit;
 use crate::theme::Space;
 use crate::theme::{BORDER_WIDTH, Palette, Rounding, Theme, alpha, blend};
 
+/// How a switch track paints over its fill: one flat color in either theme,
+/// since the kit's sheen would draw it two-tone.
+#[must_use]
+pub fn switch_look(kit: &kit::Kit) -> kit::SwitchLook {
+    kit::SwitchLook {
+        sheen: false,
+        ..kit::SwitchLook::kit(kit)
+    }
+}
+
 /// The Rune component theme for one appearance.
 #[must_use]
 pub fn kit(colors: Palette, theme: Theme) -> kit::Kit {
@@ -37,8 +47,8 @@ pub fn kit(colors: Palette, theme: Theme) -> kit::Kit {
     kit.c.text_accent = colors.mauve;
     kit.c.icon_accent = colors.mauve;
     kit.c.scrim = alpha(colors.crust, 0.7);
-    // A switch knob keeps the light end of the palette: the sheen tops it with
-    // white, so a dark knob reads as a dent rather than a raised pill.
+    // A switch knob keeps the light end of the palette: its white top would
+    // read as a dent on a dark fill rather than a raised pill.
     kit.c.knob = if theme.is_dark() {
         colors.text
     } else {
@@ -71,6 +81,7 @@ pub fn kit(colors: Palette, theme: Theme) -> kit::Kit {
         },
         ..kit::SwitchMetrics::NS_SWITCH
     });
+    kit.metrics.switch_look = Some(switch_look(&kit));
     kit
 }
 
@@ -145,7 +156,7 @@ pub fn tooltip_look(colors: Palette, theme: Theme) -> HelpLook {
 
 #[cfg(test)]
 mod tests {
-    use super::kit;
+    use super::{kit, switch_look};
     use crate::theme::{Theme, palette};
 
     /// A knob that takes the appearance's text color turns dark in the light
@@ -157,6 +168,18 @@ mod tests {
             assert_eq!(kit.c.knob_on, kit.c.knob, "{theme:?}");
             let luminance = kit.c.knob.luminance();
             assert!(luminance > 0.5, "{theme:?} knob is {luminance} light");
+        }
+    }
+
+    /// A switch track is one flat fill, so the kit's sheen never draws it
+    /// two-tone.
+    #[test]
+    fn a_switch_track_paints_one_flat_fill() {
+        for theme in [Theme::Amoled, Theme::Dark, Theme::Light] {
+            let kit = kit(palette(theme), theme);
+            let look = switch_look(&kit);
+            assert!(!look.sheen, "{theme:?} track sheens");
+            assert_eq!(kit.metrics.switch_look, Some(look), "{theme:?}");
         }
     }
 }
