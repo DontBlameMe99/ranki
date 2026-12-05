@@ -216,7 +216,6 @@ impl State {
             .key("tags-list")
             .w_full()
             .min_w(0.0)
-            .pad(Space::INLINE)
             .rounded(Rounding::Panel)
             .fill(colors.base)
             .rim(colors.surface0)
