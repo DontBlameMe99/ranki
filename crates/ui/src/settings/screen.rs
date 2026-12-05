@@ -541,7 +541,7 @@ mod tests {
 
         #[expect(
             clippy::excessive_nesting,
-            reason = "a control's border or ring is one either-or"
+            reason = "a control's border, its ring, and a field's wrapper are one either-or"
         )]
         fn assert_edge(&self, element: &rune::ElementInfo) {
             let controls =
@@ -552,8 +552,25 @@ mod tests {
             if !controls.contains(&element.role) || edge.is_none() {
                 return;
             }
+            // A textbox over another textbox is a whole field, label included: it only
+            // routes a tap inward, and the box inside paints the rim the reader sees.
+            if element.role == "textbox" && self.wraps_textbox(element) {
+                return;
+            }
             let label = format!("{:?} {}", element.key, element.role);
             rim_ratio(edge, self.backdrop(element), &label);
+        }
+
+        /// Whether a textbox draws inside the element under test.
+        #[expect(
+            clippy::excessive_nesting,
+            reason = "the wrapper is found by one chain over the rendered elements"
+        )]
+        fn wraps_textbox(&self, element: &rune::ElementInfo) -> bool {
+            let prefix = format!("{}/", element.path);
+            self.elements.iter().any(|other| {
+                other.role == "textbox" && other.path.starts_with(&prefix)
+            })
         }
 
         /// A field or segmented track must paint its rim, not just clear it.

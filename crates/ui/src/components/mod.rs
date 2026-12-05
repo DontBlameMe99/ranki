@@ -120,9 +120,9 @@ pub fn pressable(shades: Shades, element: El) -> El {
     ranki_components::pressable::<AppState>(shades, element)
 }
 
-/// A kit field that focuses its editor from a tap anywhere on itself, its label included,
-/// as a web `<label>` does. The kit names only the box, so a tap on the label or the gap
-/// above it went nowhere and the field looked dead until it was tapped again.
+/// A field's wrapper, which focuses its editor from a tap anywhere on itself, its label
+/// included, as a web `<label>` does. A kit field names only its box, so a tap on the label
+/// or the gap above it went nowhere and the field looked dead until it was tapped again.
 ///
 /// The label keeps the arrow: only the box itself reads as text to the pointer.
 #[must_use]

@@ -227,7 +227,7 @@ pub(super) fn study_card(
                 leech_control,
                 colors,
             )),
-            setting_row(
+            components::text_field(setting_row(
                 compact,
                 "Leech threshold",
                 Some(
@@ -235,7 +235,7 @@ pub(super) fn study_card(
                 ),
                 threshold_control,
                 colors,
-            ),
+            )),
             setting_row(
                 compact,
                 "Leech action",
@@ -244,7 +244,7 @@ pub(super) fn study_card(
                 colors,
             ),
             subsection(colors, "Schedule"),
-            without_border(setting_row(
+            without_border(components::text_field(setting_row(
                 compact,
                 "Next day starts at",
                 Some(
@@ -252,7 +252,7 @@ pub(super) fn study_card(
                 ),
                 rollover_control,
                 colors,
-            )),
+            ))),
         ],
     )
 }

@@ -74,7 +74,7 @@ pub(super) fn backup_card(
                 enabled_control,
                 colors,
             ),
-            setting_row(
+            components::text_field(setting_row(
                 compact,
                 "Keep backups",
                 Some(
@@ -82,7 +82,7 @@ pub(super) fn backup_card(
                 ),
                 keep_control,
                 colors,
-            ),
+            )),
             setting_row(
                 compact,
                 "Back up now",
