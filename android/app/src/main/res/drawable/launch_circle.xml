@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The shape the launch art sits on: the icon background color through the
+    launcher's mask. The system splash paints the same art on the same mask, so
+    the two do not change shape when the splash hands over to this window.
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@android:color/transparent" />
+</adaptive-icon>

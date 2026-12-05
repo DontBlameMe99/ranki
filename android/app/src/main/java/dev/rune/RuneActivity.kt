@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -15,8 +14,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
-import android.widget.FrameLayout
-import android.widget.ImageView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import dev.ranki.android.R
@@ -77,13 +74,11 @@ open class RuneActivity : Activity() {
     private fun showLaunchOverlay() {
         val overlay = Dialog(this)
         overlay.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val icon = ImageView(this)
-        icon.setImageResource(R.mipmap.ic_launcher)
-        icon.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        val size = resources.getDimensionPixelSize(R.dimen.launch_icon_size)
-        overlay.setContentView(icon, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+        val cover = View(this)
+        cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        overlay.setContentView(cover)
         overlay.window?.apply {
-            setBackgroundDrawable(ColorDrawable(getColor(R.color.ranki_launch_background)))
+            setBackgroundDrawableResource(R.drawable.launch_background)
             statusBarColor = Color.TRANSPARENT
             navigationBarColor = Color.TRANSPARENT
             setDimAmount(0f)
