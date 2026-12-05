@@ -24,7 +24,9 @@ goes in.
 
 In the window, Export data in Settings writes the collection and its media to a
 `.colpkg` you choose. Android has no save dialog, so the phone writes
-`collection.colpkg` into the data directory instead.
+`collection.colpkg` into the data directory instead. Export .apkg in a deck's
+menu writes that deck's package beside the collection on Android, and to the
+file you choose on the desktop.
 
 Import deck on the Decks screen merges `.apkg` files and adds `.csv` notes. It
 refuses a `.colpkg`, since replacing the collection is the command's job. A CSV
