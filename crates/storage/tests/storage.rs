@@ -2005,7 +2005,7 @@ fn rename_and_remove_work_with_modern_deck_tables() {
 }
 
 #[test]
-fn deck_stats_matches_per_deck_stats_for_a_hierarchy() {
+fn deck_stats_matches_per_deck_stats_when_limits_do_not_bind() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
     let root = store.create_deck("Root").expect("root");
@@ -4123,6 +4123,43 @@ fn apply_all_parent_limits_caps_subdeck_counts() {
             "the parent's remaining limit also caps its subdecks"
         );
     }
+}
+
+#[test]
+fn deck_stats_spends_the_review_limit_on_day_learning_first() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    let mut settings = store
+        .deck_settings(1)
+        .expect("settings")
+        .expect("deck present");
+    settings.reviews_per_day = 2;
+    store
+        .write_deck_settings(1, &settings)
+        .expect("review limit");
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        for id in 1..=4 {
+            insert_queue_card(&conn, id, id, 1, 2, 2, 0);
+        }
+        for id in 10..=11 {
+            insert_queue_card(&conn, id, id, 1, 3, 3, 0);
+        }
+    }
+
+    let stats = deck_stats_entry(&store, now, 1);
+    assert_eq!(stats.learning_cards, 2);
+    assert_eq!(
+        stats.review_cards, 0,
+        "day learning spends the review budget first"
+    );
+    let due = store.due_cards(Some(1), 10, now).expect("due");
+    assert_eq!(due.len(), 2);
+    assert!(
+        due.iter().all(|card| card.queue == CardQueue::DayLearning),
+        "the session delivers the same day learning and no reviews"
+    );
 }
 
 #[test]

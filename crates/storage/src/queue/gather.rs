@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use ranki_model::Card;
 use ranki_model::DEFAULT_DECK_ID;
+use ranki_model::DeckKind;
 use ranki_model::DeckPreset;
 use ranki_model::DeckStats;
 use ranki_model::EffectiveDeck;
@@ -22,6 +23,7 @@ use super::order::merge;
 use super::order::review_order_sql;
 use super::position::unbury_if_day_rolled_over;
 use crate::backend;
+use crate::decks::RawCounts;
 use crate::decks::add_deck_stats;
 use crate::fnv_hash;
 use crate::home_deck;
@@ -732,14 +734,18 @@ pub fn gather_due_cards(
 )]
 pub fn capped_deck_totals(
     conn: &Connection,
-    own: &HashMap<Id, DeckStats>,
+    own: &HashMap<Id, RawCounts>,
     decks: &[EffectiveDeck],
     presets: &[DeckPreset],
     today: u32,
 ) -> HashMap<Id, DeckStats> {
     let config = queue_config(conn);
     let lookup = DeckLookup::new(decks, presets);
-    let active: Vec<Id> = decks.iter().map(|deck| deck.id).collect();
+    let active: Vec<Id> = decks
+        .iter()
+        .filter(|deck| deck.kind == DeckKind::Normal)
+        .map(|deck| deck.id)
+        .collect();
     let mut limits =
         Limits::build(&lookup, &active, today, config.new_ignores_review);
     if config.all_parents {
@@ -751,26 +757,38 @@ pub fn capped_deck_totals(
         .collect();
     by_depth.sort_unstable_by_key(|entry| Reverse(entry.0));
     let mut totals = HashMap::with_capacity(decks.len());
+    let mut day_learning = HashMap::with_capacity(decks.len());
     for (_, id) in by_depth {
-        let mut total = own.get(&id).copied().unwrap_or_default();
+        let raw = own.get(&id).copied().unwrap_or_default();
+        let mut total = raw.stats;
+        let mut days = raw.day_learning;
         for child in limits.children.get(&id).into_iter().flatten() {
             if let Some(counts) = totals.get(child) {
                 add_deck_stats(&mut total, *counts);
             }
+            days = days
+                .saturating_add(day_learning.get(child).copied().unwrap_or(0));
         }
         if let Some(remaining) = limits.remaining.get(&id).copied() {
             let review_room =
                 usize::try_from(remaining.review).unwrap_or(usize::MAX);
-            let review = total.review_cards.min(review_room);
+            let day_room = days.min(review_room);
+            let reviews_left = review_room.saturating_sub(day_room);
+            let review = total.review_cards.min(reviews_left);
             let mut new = total
                 .new_cards
                 .min(usize::try_from(remaining.new).unwrap_or(usize::MAX));
             if limits.cap_new_to_review {
-                new = new.min(review_room.saturating_sub(review));
+                new = new.min(reviews_left.saturating_sub(review));
             }
+            total.learning_cards = total
+                .learning_cards
+                .saturating_sub(days)
+                .saturating_add(day_room);
             total.new_cards = new;
             total.review_cards = review;
         }
+        let _ = day_learning.insert(id, days);
         let _ = totals.insert(id, total);
     }
     totals

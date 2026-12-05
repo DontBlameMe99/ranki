@@ -3,6 +3,8 @@
 
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 use ranki_model::FilteredDeck;
 use ranki_model::FilteredOrder;
@@ -20,6 +22,15 @@ fn fixture() -> (TempDir, PathBuf) {
     let path = directory.path().join("collection.anki2");
     Collection::create(&path).expect("create");
     (directory, path)
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_secs()
+        .try_into()
+        .expect("timestamp")
 }
 
 fn note(store: &mut Collection, deck_id: Id, front: &str) -> Vec<Id> {
@@ -109,6 +120,41 @@ fn build_moves_cards_and_emptying_restores_them() {
     assert_eq!(store.empty_filtered_deck(deck_id).expect("empty"), 1);
     assert_eq!(card_state(&path, card_id), before);
     assert_eq!(store.stats(Some(home.id), 0).expect("stats").total_cards, 1);
+}
+
+#[test]
+fn a_filtered_deck_keeps_the_counts_its_queue_serves() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let home = store.create_deck("Home").expect("home");
+    for index in 0..30 {
+        let _ = note(&mut store, home.id, &format!("q{index}"));
+    }
+    let (deck_id, count) = store
+        .create_filtered_deck(
+            "Cram",
+            &definition(vec![term("", 100, FilteredOrder::Added)]),
+            false,
+        )
+        .expect("create");
+    assert_eq!(count, 30);
+    let now = now_secs();
+    let stats = store
+        .deck_stats(now)
+        .expect("deck stats")
+        .into_iter()
+        .find(|(id, _)| *id == deck_id)
+        .map(|(_, stats)| stats)
+        .expect("filtered deck entry");
+    assert_eq!(
+        stats.new_cards, 30,
+        "filtered decks ignore the daily new limit"
+    );
+    assert_eq!(
+        store.due_cards(Some(deck_id), 100, now).expect("due").len(),
+        30,
+        "the count matches what the filtered queue serves"
+    );
 }
 
 #[test]
