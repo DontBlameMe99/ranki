@@ -844,7 +844,7 @@ mod tests {
     }
 
     #[test]
-    fn a_leaf_subdeck_shows_its_card_count_beside_its_name() {
+    fn a_leaf_subdeck_draws_its_card_count_on_the_name_line() {
         let mut rt =
             Runtime::new((), leaf_row_view, (600.0, 56.0), Env::new(true, 1.0));
         rt.frame(0.0);
@@ -861,7 +861,7 @@ mod tests {
             .rect;
         assert!(
             meta[0] >= name[0] + name[2],
-            "the count starts {}pt into the name, past its {}pt width",
+            "the count overlaps the name, {:.1}pt into its {}pt width",
             meta[0] - name[0],
             name[2]
         );
