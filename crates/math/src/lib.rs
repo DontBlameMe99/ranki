@@ -291,11 +291,16 @@ mod tests {
             "\\(\\begin{bmatrix} 1 \\\\ 2 \\end{bmatrix}\\)",
         ),
         (r"$bracket.l x bracket.r$", "\\(\\left[x\\right]\\)"),
+        (
+            r"$vec(delim: bracket.l, 1, 2)$",
+            "\\(\\begin{bmatrix} 1 \\\\ 2 \\end{bmatrix}\\)",
+        ),
         // Calls `Tylax` writes as their own name, as their content, or as an
         // accent.
-        (r"$primes(x, 3)$", "\\(x'''\\)"),
-        (r#"$class(x, "relation")$"#, "\\(x\\)"),
-        (r"$serif(A)$", "\\(A\\)"),
+        (r"$x primes(3)$", "\\(x '''\\)"),
+        (r#"$class("relation", x)y$"#, "\\(xy\\)"),
+        (r"$serif(A)$", "\\(\\mathit{A}\\)"),
+        (r"$serif(a + b)/c$", "\\(\\frac{\\mathit{a + b}}{c}\\)"),
         (r"$scr(A)$", "\\(\\mathcal{A}\\)"),
         (r"$\Set{x}$", "\\(\\left\\{x\\right\\}\\)"),
         // `#` and `&` are markup in TeX, so text keeps them escaped.

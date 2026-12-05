@@ -206,20 +206,18 @@ fn call_text(name: &str, inner: &str) -> String {
     let parts = arguments(inner);
     let value = |index: usize| parts.get(index).map(|part| part.trim());
     match name {
-        "primes" => {
-            let Some(base) = value(0).filter(|base| !base.is_empty()) else {
-                return keep();
-            };
-            let count = value(1)
-                .and_then(|count| count.parse::<usize>().ok())
-                .filter(|count| (1..=4).contains(count))
-                .unwrap_or(1);
-            format!("{base}{}", "'".repeat(count))
-        }
-        // The class only spaces the content, so the content is what draws.
-        "class" => value(0).map_or_else(keep, str::to_owned),
-        // Typst's serif family is the one math already uses.
-        "serif" => inner.to_owned(),
+        // The one argument of `primes` is how many primes it draws, and Typst
+        // reads a count as code when it is written with a leading `#`.
+        "primes" => value(0)
+            .map(|count| count.strip_prefix('#').unwrap_or(count))
+            .and_then(|count| count.parse::<usize>().ok())
+            .map_or_else(keep, |count| "'".repeat(count)),
+        // The class only spaces the content, so the content is what draws. The
+        // class comes first and the content second.
+        "class" => value(1).map_or_else(keep, str::to_owned),
+        // Typst's serif family is the one math already uses, and the call is
+        // what groups its content, so the italic form carries both.
+        "serif" => format!("italic({inner})"),
         "scr" => format!("cal({inner})"),
         "vec" => vector_text(&parts),
         _ => matrix_text(inner, &parts),
@@ -316,40 +314,63 @@ fn closing_paren(source: &str) -> Option<usize> {
 /// permissive parser of a note field cannot read: they reach the card as
 /// letters or disappear.
 fn delimiter_names(source: &str) -> String {
-    const NAMES: [(&str, &str); 4] = [
-        ("paren.l", "("),
-        ("paren.r", ")"),
-        ("bracket.l", "["),
-        ("bracket.r", "]"),
-    ];
     let mut output = String::with_capacity(source.len());
     let mut rest = source;
-    let mut quoted = false;
     while let Some(character) = rest.chars().next() {
         if character == '"' {
-            quoted = !quoted;
-            output.push(character);
-            rest = rest.get(1..).unwrap_or("");
+            let length = string_length(rest);
+            output.push_str(rest.get(..length).unwrap_or_default());
+            rest = rest.get(length..).unwrap_or_default();
             continue;
         }
-        if !quoted && character.is_ascii_alphabetic() {
-            let length: usize = rest
-                .chars()
-                .take_while(|letter| is_name_char(*letter))
-                .map(char::len_utf8)
-                .sum();
-            let word = rest.get(..length).unwrap_or_default();
-            match NAMES.iter().find(|(name, _)| *name == word) {
-                Some((_, replacement)) => output.push_str(replacement),
-                None => output.push_str(word),
-            }
-            rest = rest.get(length..).unwrap_or("");
+        if character.is_ascii_alphabetic() {
+            let length = copy_name(rest, &mut output);
+            rest = rest.get(length..).unwrap_or_default();
             continue;
         }
         output.push(character);
-        rest = rest.get(character.len_utf8()..).unwrap_or("");
+        rest = rest.get(character.len_utf8()..).unwrap_or_default();
     }
     output
+}
+
+/// Copies the identifier at the start of `source` as what it names.
+///
+/// Returns the byte length of the identifier.
+fn copy_name(source: &str, output: &mut String) -> usize {
+    let length: usize = source
+        .chars()
+        .take_while(|letter| is_name_char(*letter))
+        .map(char::len_utf8)
+        .sum();
+    let word = source.get(..length).unwrap_or_default();
+    match DELIMITER_NAMES.iter().find(|(name, _)| *name == word) {
+        Some((_, replacement)) => push_delimiter(output, replacement),
+        None => output.push_str(word),
+    }
+    length
+}
+
+/// The Typst names that stand for a delimiter, with the character each draws.
+const DELIMITER_NAMES: [(&str, &str); 4] = [
+    ("paren.l", "("),
+    ("paren.r", ")"),
+    ("bracket.l", "["),
+    ("bracket.r", "]"),
+];
+
+/// One delimiter character, as the value a call reads when it names one.
+///
+/// A bare bracket after `delim:` would open a content block, so the value is
+/// quoted there, and text that merely follows the word `delim:` stays as it is.
+fn push_delimiter(output: &mut String, replacement: &str) {
+    if output.trim_end().ends_with("delim:") {
+        output.push('"');
+        output.push_str(replacement);
+        output.push('"');
+        return;
+    }
+    output.push_str(replacement);
 }
 
 /// Puts back the math behind identifiers `Tylax` leaves as literal letters.
