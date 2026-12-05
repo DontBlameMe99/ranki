@@ -93,6 +93,4 @@ pub enum Confirmation {
         front: String,
     },
     Reload,
-    /// Returns every shortcut to its default key.
-    RestoreShortcuts,
 }

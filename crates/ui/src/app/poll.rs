@@ -27,7 +27,6 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= poll_settings(state);
     changed |= poll_collection_stamp(state);
     changed |= poll_toast_expiry(state, now, tx);
-    changed |= poll_shortcut_nudge(state, now, tx);
     changed |= poll_subsystems(state, now, tx);
     // The readout takes a new line twice a second, and only that line commits, and only on a
     // window that is already drawing: the frames behind it are read, never requested.
@@ -173,20 +172,6 @@ fn poll_toast_expiry(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     tx.wake_at(state.collection_checked_at);
     changed
-}
-
-/// Returns a refused shortcut row to its spot once the nudge has landed.
-fn poll_shortcut_nudge(state: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let Some(at) = state.nav.help_refused_at else {
-        return false;
-    };
-    let until = at + super::keymap::REJECTED_NUDGE_SECS;
-    if now < until {
-        tx.wake_at(until);
-        return false;
-    }
-    state.nav.help_refused_at = None;
-    true
 }
 
 fn poll_subsystems(state: &mut State, now: f64, tx: &mut Tx) -> bool {

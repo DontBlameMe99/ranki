@@ -26,21 +26,18 @@
 //! | `overlay` | A dialog, menu, sheet, or popup opening and leaving |
 //! | `toast` | A notification arriving and being dismissed |
 //! | `stage` | The study card and its answer swapping |
-//! | `rejected` | A refused action, such as a key that is already taken |
 //!
 //! The app's animations switch (`Animations: Off` in Settings) lands every one
 //! of these at once through the shell's `instant_changes`; the list still
 //! describes the state an element settles into.
 
 use rune::tok::motion;
-use rune::{Anim, Curve, Easing, El, MotionIntent, Spring, Transition};
+use rune::{Anim, Curve, Easing, El, Spring, Transition};
 
 /// How long an overlay takes to leave, in seconds.
 const OVERLAY_EXIT: f32 = 0.25;
 /// How far a toast rises into place, in points.
 const TOAST_RISE: f32 = 12.0;
-/// How far a refused control nudges, in points.
-const REJECTED_NUDGE: f32 = 6.0;
 
 /// An enter and exit curve, both ways.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -154,49 +151,6 @@ impl Fold {
     }
 }
 
-/// Whether a control's action was just refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RejectedState {
-    Clear,
-    Rejected,
-}
-
-/// A refused action: a short out-and-back nudge the eye reads once.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Rejected {
-    /// How far the control moves away from its rest spot, in points.
-    pub distance: f32,
-    pub spring: Spring,
-}
-
-impl Rejected {
-    /// Nudges `element` away while `state` is rejected, and back when it
-    /// clears. Pass the state on every build so the return leg keeps `spring`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a preset takes the element, its state, and the app's switch"
-    )]
-    #[must_use]
-    pub fn apply(
-        self,
-        element: El,
-        state: RejectedState,
-        animations: bool,
-    ) -> El {
-        if !animations {
-            return element;
-        }
-        let away = match state {
-            RejectedState::Clear => 0.0,
-            RejectedState::Rejected => -self.distance,
-        };
-        element
-            .offset(away, 0.0)
-            .offset_motion(self.spring)
-            .motion_intent(MotionIntent::RECOIL | MotionIntent::JIGGLE)
-    }
-}
-
 /// Every animation ranki-ui draws, named by what it is for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Animations {
@@ -214,8 +168,6 @@ pub struct Animations {
     pub toast: Presence,
     /// The study card and its answer.
     pub stage: Presence,
-    /// A refused action.
-    pub rejected: Rejected,
 }
 
 /// The app's animation list. Edit here; every screen follows.
@@ -252,10 +204,6 @@ pub fn animations() -> Animations {
             enter: Anim::new(Curve::ease_in_out(0.12)),
             exit: Anim::new(Curve::ease_in_out(0.12)),
         },
-        rejected: Rejected {
-            distance: REJECTED_NUDGE,
-            spring: motion::SNAP,
-        },
     }
 }
 
@@ -279,7 +227,6 @@ mod tests {
         assert!(list.fold.layout.duration > 0.0);
         assert!(list.fold.enter.duration > 0.0);
         assert!(list.fold.exit.duration > 0.0);
-        assert!(list.rejected.distance > 0.0);
         for curve in [
             list.hover.exit,
             list.press.enter,
