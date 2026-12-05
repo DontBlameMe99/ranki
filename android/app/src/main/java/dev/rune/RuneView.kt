@@ -56,6 +56,7 @@ open class RuneView(
     private val autofillManager: AutofillManager? =
         context.getSystemService(AutofillManager::class.java)
     private var autofillKind: AutofillKind = AutofillKind.NONE
+    private var autofillEntered = false
     private val wakeRunnable = Runnable { nativeWake() }
     private val timerWakeRunnable = Runnable { nativeWake() }
     private var a11yWakeRunnable: Runnable? = null
@@ -144,6 +145,7 @@ open class RuneView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         requestApplyInsets()
+        enterAutofillField()
     }
 
     override fun onDetachedFromWindow() {
@@ -295,29 +297,36 @@ open class RuneView(
      * field as its password, and every other field is skipped so password managers stay quiet on
      * search boxes and the like. Only the focused field is exposed: Rune's virtual nodes cannot be
      * enumerated from the host, and this is the one the user is about to type into anyway.
+     *
+     * The kind outlives a blur, because an unlocked dataset can arrive while the app sits paused
+     * behind the password manager's own prompt, and the value it carries still belongs to the
+     * field the user picked it for.
      */
     private fun syncAutofillField(enabled: Boolean, inputType: Int) {
         if (autofillManager == null) return
-        val kind = if (enabled) autofillKindOf(inputType) else AutofillKind.NONE
-        if (kind == autofillKind) return
-        announceAutofillField(autofillKind, false)
-        autofillKind = kind
-        announceAutofillField(kind, true)
+        if (!enabled) {
+            exitAutofillField()
+            return
+        }
+        val kind = autofillKindOf(inputType)
+        if (kind != autofillKind) {
+            exitAutofillField()
+            autofillKind = kind
+        }
+        if (kind != AutofillKind.NONE && !autofillEntered) enterAutofillField()
     }
 
-    /**
-     * Each kind carries its own virtual id, so the platform sees the user moving between two
-     * fields rather than re-entering one it has already answered for.
-     */
-    private fun announceAutofillField(kind: AutofillKind, entered: Boolean) {
+    private fun enterAutofillField() {
         val manager = autofillManager ?: return
-        if (kind == AutofillKind.NONE || !isAttachedToWindow) return
-        val id = if (kind == AutofillKind.PASSWORD) AUTOFILL_PASSWORD_ID else AUTOFILL_USERNAME_ID
-        if (entered) {
-            manager.notifyViewEntered(this, id, autofillBounds())
-        } else {
-            manager.notifyViewExited(this, id)
-        }
+        if (autofillKind == AutofillKind.NONE || !isAttachedToWindow) return
+        manager.notifyViewEntered(this, autofillVirtualId(autofillKind), autofillBounds())
+        autofillEntered = true
+    }
+
+    private fun exitAutofillField() {
+        if (!autofillEntered) return
+        autofillEntered = false
+        autofillManager?.notifyViewExited(this, autofillVirtualId(autofillKind))
     }
 
     private fun autofillKindOf(inputType: Int): AutofillKind {
@@ -368,8 +377,14 @@ open class RuneView(
 
     /** A chosen login lands in the focused field the same way a keyboard's text does. */
     override fun autofill(values: SparseArray<AutofillValue>) {
+        if (autofillKind == AutofillKind.NONE) return
         val value = values.get(autofillVirtualId(autofillKind)) ?: return
         if (!value.isText) return
+        if (autofillKind == AutofillKind.PASSWORD) {
+            // A secure field reports no text, so it takes no selection either: empty it by
+            // deleting around the caret before the fill inserts there.
+            nativeDeleteSurroundingText(SECURE_CLEAR_LIMIT, SECURE_CLEAR_LIMIT)
+        }
         nativeSetSelection(0, Int.MAX_VALUE)
         nativeCommitText(value.textValue.toString())
     }
@@ -1048,5 +1063,8 @@ open class RuneView(
          */
         private const val AUTOFILL_USERNAME_ID: Int = 1
         private const val AUTOFILL_PASSWORD_ID: Int = 2
+
+        /** How far a fill clears around a secure field's caret, which reports no length of its own. */
+        private const val SECURE_CLEAR_LIMIT: Int = 128
     }
 }
