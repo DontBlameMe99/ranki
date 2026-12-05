@@ -19,6 +19,8 @@ enum Rule {
     Space,
     /// Wrap one argument in parentheses, with `mod` when the command has it.
     Modulo(bool),
+    /// Wrap the next argument in a delimited pair.
+    Braced(&'static str, &'static str),
     /// Keep an arrow and drop its optional label and its group.
     Arrow(&'static str),
     /// A `\begin` or `\end` whose environment has another name.
@@ -101,6 +103,10 @@ const RULES: &[(&str, Rule)] = &[
     ("urcorner", Rule::Text("\u{231D}")),
     ("llcorner", Rule::Text("\u{231E}")),
     ("lrcorner", Rule::Text("\u{231F}")),
+    // A set written as `\set{...}` is a macro over a braced argument, and the
+    // renderer only knows the delimiters.
+    ("set", Rule::Braced("\\left\\{", "\\right\\}")),
+    ("Set", Rule::Braced("\\left\\{", "\\right\\}")),
     // Symbols and text-mode characters.
     ("copyright", Rule::Text("\u{00A9}")),
     ("circledR", Rule::Text("\u{00AE}")),
@@ -388,6 +394,12 @@ fn apply(rule: &Rule, latex: &str, cursor: usize) -> (String, usize) {
                 format!("{arrow} "),
                 skip_group(latex, skip_bracket(latex, cursor)),
             )
+        }
+        Rule::Braced(open, close) => {
+            let Some((argument, next)) = argument(latex, cursor) else {
+                return (format!("{open}{close}"), cursor);
+            };
+            (format!("{open}{}{close}", for_renderer(&argument)), next)
         }
         Rule::Environment(open) => environment(latex, cursor, open),
         Rule::Verbatim => verbatim(latex, cursor),
@@ -739,6 +751,10 @@ mod tests {
         (r"a\lbrace b\rbrace", r"a\{ b\}"),
         (r"\left\lbrace x\right\rbrace", r"\left\{ x\right\}"),
         (r"a\lang b\rang", r"a\langle b\rangle"),
+        (r"a\set{1, 2} b", r"a\left\{1, 2\right\} b"),
+        (r"a\Set{x \mid x > 0} b", r"a\left\{x \mid x > 0\right\} b"),
+        (r"\set{\frac{a}{b}}", r"\left\{\frac{a}{b}\right\}"),
+        (r"\set", r"\left\{\right\}"),
         (r"a\ulcorner b", "a\u{231C} b"),
         (r"a\textdegree b", "a\u{00B0} b"),
         (r"a\degree b", "a\u{00B0} b"),
@@ -871,6 +887,8 @@ mod tests {
         r"a\lbrack b\rbrack c",
         r"a\lparen b\rparen c",
         r"a\lang b\rang c",
+        r"\set{1, 2, 3}",
+        r"\Set{x \mid x > 0}",
         r"\left\lbrace x\right\rbrace",
         r"a\ulcorner b\urcorner c",
         r"a\llcorner b\lrcorner c",

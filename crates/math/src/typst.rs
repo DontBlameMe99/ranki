@@ -48,7 +48,8 @@ fn convert_equation(
         block_math_mode: equation.display,
         ..T2LOptions::default()
     };
-    let result = tylax::typst_to_latex_with_diagnostics(source, &options);
+    let result =
+        tylax::typst_to_latex_with_diagnostics(&set_notation(source), &options);
     if let Some(warning) = result.warnings.first() {
         return Err(format!("unsupported Typst math: {}", warning.message));
     }
@@ -65,6 +66,41 @@ fn convert_equation(
         ("\\(", "\\)")
     };
     Ok(format!("{open}{latex}{close}"))
+}
+
+/// Reads `\set{...}` and `\Set{...}` as the braced set a LaTeX note writes.
+///
+/// Typst has no such escape, so it reads the backslash as one letter and
+/// leaves `et` beside it, and a set written that way would reach the note as
+/// letters and a brace group. The braces are what the author draws either way,
+/// and a set kept inside a quoted string is text and stays as typed.
+fn set_notation(source: &str) -> String {
+    let mut output = String::with_capacity(source.len());
+    let mut rest = source;
+    let mut quoted = false;
+    while let Some(character) = rest.chars().next() {
+        if character == '"' {
+            quoted = !quoted;
+        } else if !quoted && let Some(after) = braces_after_set(rest) {
+            output.push('{');
+            rest = after;
+            continue;
+        }
+        output.push(character);
+        rest = rest.get(character.len_utf8()..).unwrap_or("");
+    }
+    output
+}
+
+/// What follows `\set{` or `\Set{` at the start of a source span.
+fn braces_after_set(source: &str) -> Option<&str> {
+    ["set", "Set"].into_iter().find_map(|name| {
+        source
+            .strip_prefix('\\')?
+            .strip_prefix(name)?
+            .strip_prefix('{')?;
+        source.get(name.len().saturating_add(2)..)
+    })
 }
 
 /// Puts back the math behind identifiers `Tylax` leaves as literal letters.

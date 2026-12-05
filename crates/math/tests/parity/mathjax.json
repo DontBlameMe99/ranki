@@ -1826,6 +1826,18 @@
       "undefined": [],
       "text": "A⊎B"
     },
+    "\\set{1, 2, 3}": {
+      "ok": true,
+      "error": null,
+      "undefined": [],
+      "text": "{1,2,3}"
+    },
+    "\\Set{x \\mid x > 0}": {
+      "ok": true,
+      "error": null,
+      "undefined": [],
+      "text": "{x∣x>0}"
+    },
     "\\alpha \\beta \\gamma \\delta \\epsilon \\varepsilon \\zeta \\eta": {
       "ok": true,
       "error": null,
@@ -3839,6 +3851,18 @@
       "error": null,
       "undefined": [],
       "text": "f(x)=x2"
+    },
+    "\\left\\{1 , 2 , 3\\right\\}": {
+      "ok": true,
+      "error": null,
+      "undefined": [],
+      "text": "{1,2,3}"
+    },
+    "\\left\\{x\\right\\}": {
+      "ok": true,
+      "error": null,
+      "undefined": [],
+      "text": "{x}"
     }
   }
 }
