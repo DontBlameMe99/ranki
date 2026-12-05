@@ -35,11 +35,19 @@ pub fn toasts(state: &AppState, _cx: &mut Cx<AppState>) -> El {
     let cards = state.toasts.iter().enumerate().map(|(index, toast)| {
         toast_card(state, toast, index, held, &layout, animations, spring)
     });
-    el().key("toast-stack")
+    let mut stack = el()
+        .key("toast-stack")
         .pin(None, None, Some(16.0), Some(layout.bottom))
         .w(layout.width)
         .h(layout.height)
-        .motion(spring)
+        .motion(spring);
+    // The shell lands an overlay's contents at once. A toast is the one overlay
+    // whose arrival is the point, so with animations on its cards keep their
+    // rise and fade. With them off the stack lands whole like every other.
+    if animations {
+        stack = stack.animated_changes();
+    }
+    stack
         .on_hover_change(|state: &mut AppState, inside, _tx: &mut Tx| {
             state.toast_stack_expanded = inside;
         })

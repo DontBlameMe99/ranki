@@ -150,6 +150,11 @@ fn in_band(held: El, keyboard: f32, animations: bool) -> El {
     let band = col()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(keyboard))
         .motion(rune::Spring::NONE)
+        // Lands every change inside the overlay, so the dim, the surface and
+        // the rows that mount with it arrive together. Rune gives each of them
+        // a default entrance fade of its own otherwise, and the pieces land on
+        // different frames: a popup that flickers while it opens.
+        .instant_changes()
         .child(held);
     at_once(motion().overlay.apply(band, animations), animations)
 }

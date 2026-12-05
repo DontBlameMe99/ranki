@@ -2,7 +2,7 @@
 
 use super::{Fixture, Rt, STEP, by_key, click_key, no_save, seed, text};
 use crate::{
-    app::{Confirmation, UiAction, dispatch},
+    app::{Confirmation, UiAction, View, dispatch},
     components::TOOLTIP_DELAY,
     filtered_deck,
 };
@@ -244,5 +244,26 @@ fn a_press_in_the_tag_field_keeps_the_suggestions() -> Result<(), String> {
         has_key(&f.rt, "add-tag-popup"),
         "a press in the field keeps the suggestions"
     );
+    Ok(())
+}
+
+/// The shell draws an overlay whole on the frame it opens: the dim, the
+/// surface, and the rows inside it. Rune fades each new element in by default,
+/// so without it the pieces arrive on different frames and the popup reads as a
+/// flicker on its way in.
+#[test]
+fn a_popup_lands_whole_on_the_frame_it_opens() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Settings, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "nav-Shortcuts")?;
+    assert!(f.rt.state.help_open, "the rail opens the sheet");
+    for key in ["help-layer", "help-backdrop", "help-modal", "help-done"] {
+        let element = by_key(&f.rt, key);
+        assert_eq!(
+            element.opacity, 1.0,
+            "{key} is still fading in on the frame it opens"
+        );
+    }
     Ok(())
 }

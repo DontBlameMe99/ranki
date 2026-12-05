@@ -410,6 +410,25 @@ fn moving_frames(rt: &mut Rt) -> usize {
     (0..12).filter(|_| rt.frame(1.0 / 60.0)).count()
 }
 
+/// A toast is the one overlay that arrives with motion of its own: the shell
+/// lands an overlay's contents, and the stack asks for its cards' rise and fade
+/// back.
+#[test]
+fn a_toast_still_rises_with_animations_on() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.set_system_reduced_motion(false);
+    f.rt.update(|state, _| {
+        state.toast(app::ToastKind::Success, "Saved");
+    });
+    f.rt.frame(1.0 / 60.0);
+    assert!(
+        by_key(&f.rt, "toast-stack").opacity < 1.0,
+        "the toast fades in with animations on"
+    );
+    assert!(moving_frames(&mut f.rt) > 0, "its arrival still animates");
+    Ok(())
+}
+
 #[test]
 fn animations_off_leaves_no_frame_to_animate() -> Result<(), String> {
     let mut f = seed(4, no_save())?;
@@ -484,6 +503,20 @@ fn animations_off_leaves_no_frame_to_animate() -> Result<(), String> {
         0,
         "focus on a field lands at once"
     );
+
+    // A toast: its stack lands whole with its card, and its countdown holds.
+    f.rt.update(|state, _| {
+        state.toast(app::ToastKind::Success, "Saved");
+    });
+    f.rt.frame(1.0 / 60.0);
+    for key in ["toast-stack", "toast-card-1"] {
+        assert_eq!(
+            by_key(&f.rt, key).opacity,
+            1.0,
+            "{key} lands whole with animations off"
+        );
+    }
+    assert_eq!(moving_frames(&mut f.rt), 0, "a toast lands at once");
 
     Ok(())
 }
