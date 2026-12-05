@@ -441,41 +441,19 @@ fn name_cell(
             .truncate()
             .min_w(0.0)
     };
-    if depth == 0 {
-        let meta_line = row()
-            .items_center()
-            .gap_by(Space::GROUP)
-            .min_w(0.0)
-            .child(meta());
+    // A phone has no room for a card count beside the name, and a deck at the
+    // top level stacks it under the name, so the name keeps the width.
+    if depth == 0 || columns.compact {
         name.child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
                 .gap_by(Space::INLINE)
                 .child(label)
-                .child(meta_line),
+                .child(meta()),
         )
-    } else if deck_row.has_children {
-        // A phone has no room for a card count beside the name, so the count
-        // takes its own line and the name keeps the width.
-        name.child(if columns.compact {
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap_by(Space::INLINE)
-                .child(label)
-                .child(meta())
-        } else {
-            row()
-                .items_center()
-                .gap_by(Space::GROUP)
-                .min_w(0.0)
-                .grow(1.0)
-                .child(label.grow(1.0).min_w(0.0))
-                .child(meta())
-        })
     } else {
-        name.child(label.grow(1.0))
+        name.child(label.grow(1.0).min_w(0.0)).child(meta())
     }
 }
 
@@ -762,7 +740,7 @@ mod tests {
             },
             has_children: true,
             expanded: true,
-            meta: "7 subdecks, 166 cards".to_owned(),
+            meta: "166 cards".to_owned(),
         };
         row()
             .w(344.0)
@@ -786,9 +764,7 @@ mod tests {
         let meta = rt
             .elements()
             .into_iter()
-            .find(|element| {
-                element.text.as_deref() == Some("7 subdecks, 166 cards")
-            })
+            .find(|element| element.text.as_deref() == Some("166 cards"))
             .expect("meta text");
         let actions = rt
             .elements()
@@ -818,7 +794,7 @@ mod tests {
             },
             has_children: true,
             expanded: true,
-            meta: "7 subdecks, 166 cards".to_owned(),
+            meta: "166 cards".to_owned(),
         };
         row().w(600.0).h(68.0).items_center().child(name_cell(
             style,
@@ -841,9 +817,7 @@ mod tests {
             .rect;
         let meta = texts
             .iter()
-            .find(|element| {
-                element.text.as_deref() == Some("7 subdecks, 166 cards")
-            })
+            .find(|element| element.text.as_deref() == Some("166 cards"))
             .expect("meta text")
             .rect;
         let above = name[1];
@@ -851,6 +825,52 @@ mod tests {
         assert!(
             (above - below).abs() < 0.5,
             "name starts {above}pt down and its card count ends {below}pt up"
+        );
+    }
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "Rune view functions take the state by reference"
+    )]
+    fn leaf_row_view(_: &(), _cx: &mut Cx<()>) -> El {
+        let style = theme::Style::new(theme::mocha(), theme::Theme::Dark);
+        let deck = deck_at("Parent::Child", 1, false);
+        row().w(600.0).h(56.0).items_center().child(name_cell(
+            style,
+            &deck,
+            Columns::for_width(600.0, false),
+            None,
+        ))
+    }
+
+    #[test]
+    fn a_leaf_subdeck_shows_its_card_count_beside_its_name() {
+        let mut rt =
+            Runtime::new((), leaf_row_view, (600.0, 56.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let texts = rt.elements();
+        let name = texts
+            .iter()
+            .find(|element| element.text.as_deref() == Some("Child"))
+            .expect("name text")
+            .rect;
+        let meta = texts
+            .iter()
+            .find(|element| element.text.as_deref() == Some("0 cards"))
+            .expect("meta text")
+            .rect;
+        assert!(
+            meta[0] >= name[0] + name[2],
+            "the count starts {}pt into the name, past its {}pt width",
+            meta[0] - name[0],
+            name[2]
+        );
+        let name_middle = name[1] + name[3] * 0.5;
+        let meta_middle = meta[1] + meta[3] * 0.5;
+        assert!(
+            (meta_middle - name_middle).abs() < 0.5,
+            "the count centers {}pt off the name's line",
+            meta_middle - name_middle
         );
     }
 
@@ -886,9 +906,7 @@ mod tests {
             .rect;
         let meta = texts
             .iter()
-            .find(|element| {
-                element.text.as_deref() == Some("1 subdeck, 0 cards")
-            })
+            .find(|element| element.text.as_deref() == Some("0 cards"))
             .expect("meta text")
             .rect;
         let above = name[1];
@@ -900,10 +918,10 @@ mod tests {
     }
 
     #[test]
-    fn deck_meta_separates_facts_with_a_comma() {
-        assert_eq!(deck_meta(7, 166), "7 subdecks, 166 cards");
-        assert_eq!(deck_meta(1, 1), "1 subdeck, 1 card");
-        assert_eq!(deck_meta(0, 2), "2 cards");
+    fn deck_meta_names_the_cards() {
+        assert_eq!(deck_meta(166), "166 cards");
+        assert_eq!(deck_meta(1), "1 card");
+        assert_eq!(deck_meta(0), "0 cards");
     }
 
     fn deck_at(path: &str, depth: usize, has_children: bool) -> DeckRow {
@@ -915,7 +933,7 @@ mod tests {
             stats: DeckStats::default(),
             has_children,
             expanded: false,
-            meta: String::from("1 subdeck, 0 cards"),
+            meta: String::from("0 cards"),
         }
     }
 
