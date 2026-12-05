@@ -699,6 +699,23 @@ fn scroll_bar(
     Ok((bar, thumb))
 }
 
+/// The element that fills behind the bar over `viewport`: the viewport itself,
+/// or the panel frame around it when the panel is the frame and the viewport
+/// inside it.
+fn bar_panel(rt: &Rt, viewport: &str) -> ElementInfo {
+    for key in [viewport.to_owned(), format!("{viewport}-scroll-area")] {
+        let found = rt.elements().into_iter().find(|element| {
+            !element.exiting
+                && element.key.as_deref() == Some(key.as_str())
+                && element.fill.a > 0.0
+        });
+        if let Some(element) = found {
+            return element;
+        }
+    }
+    panic!("no fill behind the bar over {viewport}");
+}
+
 /// Asserts the bar over `viewport` shows at rest, rather than fading out after
 /// the last scroll, and that its thumb clears the 3:1 contrast the pages keep
 /// for their own controls against the fill it scrolls over. Returns the thumb,
@@ -709,7 +726,7 @@ fn assert_bar_shows(
     what: &str,
 ) -> Result<ElementInfo, String> {
     let (bar, thumb) = scroll_bar(rt, viewport)?;
-    let page = by_key(rt, viewport).fill;
+    let page = bar_panel(rt, viewport).fill;
     assert!(
         bar.opacity > 0.99,
         "{what}: the bar fades out at rest ({})",

@@ -9,7 +9,7 @@ use ranki_model::{Id, NoteModel};
 use rune::{
     Cx, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, el, row,
 };
-use rune_kit::{self as kit, Dialog, ScrollBar};
+use rune_kit::{self as kit, Dialog};
 
 use crate::{
     app::{Confirmation, State as AppState, on_row},
@@ -19,7 +19,7 @@ use crate::{
         TRASH, UNBURY,
     },
     menu,
-    theme::{self, Bordered, Style},
+    theme::{self, Style},
 };
 
 use super::{
@@ -221,10 +221,6 @@ impl super::State {
             .w_full()
             .min_h(TABLE_MIN_HEIGHT)
             .min_w(0.0)
-            .rounded(theme::Rounding::Panel)
-            .fill(colors.base)
-            .rim(colors.surface0)
-            .clipped(theme::Rounding::Panel)
             .on_any_press(move |_state: &mut AppState, button, press, tx| {
                 on_row(tx, "browse-table", button, press, open_card_menu);
             });
@@ -309,9 +305,9 @@ impl super::State {
             table.push_child(empty_state(state, style, self.error.as_deref()));
         }
         if page_scroll {
-            table
+            components::panel_frame(style, table)
         } else {
-            table.scroll_bar_styled(components::page_scroll_bar(kit, colors))
+            components::scrolling_panel(kit, style, table)
         }
     }
 
