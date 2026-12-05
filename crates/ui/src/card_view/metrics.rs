@@ -59,6 +59,11 @@ fn fit_size(height: impl Fn(f32) -> f32, available: f32, max: f32) -> f32 {
     small
 }
 
+/// Largest card text at the desktop stage. Narrower stages cap text to their
+/// share of the desktop column, so a phone keeps a word whole instead of
+/// stacking it over several lines.
+const MAX_STAGE_TEXT_SIZE: f32 = 84.0;
+
 /// Sizes question and answer text for one review stage frame.
 ///
 /// Both halves share one budget when the answer shows, so a long question and a
@@ -91,7 +96,15 @@ pub fn stage_text_sizes(
         })
         - if typing { TYPEANS_HEIGHT } else { 0.0 };
     let width = (stage_width - 2.0 * theme::STAGE_PADDING.px()).max(0.0);
-    let max = if answer_visible { 40.0 } else { 84.0 };
+    let desktop = theme::STAGE_WIDTH - 2.0 * theme::STAGE_PADDING.px();
+    let column = (width / desktop * MAX_STAGE_TEXT_SIZE)
+        .clamp(MIN_STAGE_TEXT_SIZE, MAX_STAGE_TEXT_SIZE);
+    let revealed = if answer_visible {
+        40.0
+    } else {
+        MAX_STAGE_TEXT_SIZE
+    };
+    let max = revealed.min(column);
     let height = |size: f32| {
         let mut total = 0.0;
         if let Some(card) = question {
@@ -205,6 +218,26 @@ mod tests {
         );
         assert_eq!(shown, 40.0);
         assert_eq!(revealed, Some(32.0));
+    }
+
+    #[test]
+    fn a_phone_stage_caps_text_below_the_desktop_size() {
+        let word = body("Elektrizitätswerk", false);
+        let (desktop, _) =
+            stage_text_sizes(Some(&word), None, 490.0, 1064.0, false);
+        let (phone, _) =
+            stage_text_sizes(Some(&word), None, 510.0, 326.0, false);
+        assert_eq!(desktop, 84.0);
+        assert!(
+            phone < desktop / 3.0,
+            "a phone draws the word at {phone}pt against {desktop}pt"
+        );
+        let width = 326.0 - 2.0 * crate::theme::STAGE_PADDING.px();
+        let height = super::body_height(&word, phone, width);
+        assert!(
+            height <= phone * 1.3,
+            "the word still breaks at {phone}pt, taking {height}pt"
+        );
     }
 
     #[test]
