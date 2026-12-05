@@ -27,7 +27,7 @@ pub fn setup(state: &mut State, waker: rune::Waker) {
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     // A finger presses but never hovers, so controls paint no hover look and
     // open no tooltip under the pointer while it is the primary pointer.
-    components::pointer::hovers(!cx.touch_controls());
+    components::pointer::set_hovers(!cx.hover_none());
     // The first frame draws the desktop's appearance as it is. After that, poll
     // takes a switch so every colour lands on one frame, and this frame asks
     // for the one that draws it.

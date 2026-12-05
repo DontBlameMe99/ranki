@@ -32,15 +32,16 @@ pub fn press(button: PointerButton) {
     PRIMARY.set(button == PointerButton::Primary);
 }
 
-/// Records whether the window's primary pointer hovers, as Rune's
-/// `Cx::touch_controls` reports it (`false` while the pointer is a finger).
-pub fn hovers(on: bool) {
+/// Records whether the window's primary pointer can hover, as Rune's
+/// `Cx::hover_none` reports it: a finger, and a fine pointer on a host without
+/// hover, cannot.
+pub fn set_hovers(on: bool) {
     HOVERS.set(on);
 }
 
-/// Whether the primary pointer hovers. A finger does not: it presses, and its
+/// Whether the primary pointer can hover. A finger cannot: it presses, and its
 /// press is the only feedback a control shows it.
-pub fn hoverable() -> bool {
+pub fn hovers() -> bool {
     HOVERS.with(Cell::get)
 }
 

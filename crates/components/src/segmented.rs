@@ -137,12 +137,15 @@ impl<S: 'static> Segmented<S> {
             // label never reads as the picked one.
             if !picked {
                 let hover = blend(colors.mantle, colors.surface0, 0.5);
-                segment = pointer::watch::<S>(segment)
-                    .hover_fill(hover)
-                    .press_fill(pointer::press_fill(
+                segment = pointer::watch::<S>(segment).press_fill(
+                    pointer::press_fill(
                         hover,
                         blend(colors.mantle, colors.surface1, 0.5),
-                    ));
+                    ),
+                );
+                if pointer::hovers() {
+                    segment = segment.hover_fill(hover);
+                }
             }
             if let Some(callback) = self.pick.clone() {
                 segment =

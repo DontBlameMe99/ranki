@@ -61,7 +61,7 @@ fn explain(element: El, lines: impl IntoIterator<Item = String>) -> El {
     for row in rows.iter().skip(1) {
         control = control.help_row(row.clone());
     }
-    if !pointer::hoverable() {
+    if !pointer::hovers() {
         return control;
     }
     control

@@ -1004,9 +1004,16 @@ fn a_finger_dragging_the_page_lights_no_hover_and_opens_no_tooltip()
         f.rt.frame(1.0 / 60.0);
     }
 
-    // The finger lands and drags the page: no hover look, no tooltip.
+    // The finger lands and drags the page: the press is the only look it
+    // gets, and no tooltip.
     f.rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
-    f.rt.frame(1.0 / 60.0);
+    for _ in 0..5 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        by_key(&f.rt, "decks-import").press > 0.0,
+        "the finger presses the button it lands on"
+    );
     assert_eq!(
         by_key(&f.rt, "decks-import").hover,
         0.0,

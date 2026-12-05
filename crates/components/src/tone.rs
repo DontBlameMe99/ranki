@@ -132,7 +132,7 @@ pub fn interaction<S: 'static>(shades: Shades, element: El) -> El {
         .rim(shades.border)
         .focus_ring(2.0, 2.0, shades.focus)
         .press_fill(pointer::press_fill(shades.hover, shades.press));
-    if pointer::hoverable() {
+    if pointer::hovers() {
         sized = sized.hover_fill(shades.hover);
     }
     let motion = animations();
