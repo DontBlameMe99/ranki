@@ -1826,6 +1826,24 @@
       "undefined": [],
       "text": "A⊎B"
     },
+    "\\left\\lgroup x \\right\\rgroup": {
+      "ok": true,
+      "error": null,
+      "undefined": [],
+      "text": "⟮x⟯"
+    },
+    "\\left\\ulcorner x \\right\\urcorner": {
+      "ok": true,
+      "error": null,
+      "undefined": [],
+      "text": "⌜x⌝"
+    },
+    "\\left. x \\middle| y \\right.": {
+      "ok": true,
+      "error": null,
+      "undefined": [],
+      "text": "x|y"
+    },
     "\\set{1, 2, 3}": {
       "ok": true,
       "error": null,
@@ -3659,6 +3677,24 @@
       "error": null,
       "undefined": [],
       "text": "πr2"
+    },
+    "\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}": {
+      "ok": true,
+      "error": null,
+      "undefined": [],
+      "text": "(1234)"
+    },
+    "\\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}": {
+      "ok": true,
+      "error": null,
+      "undefined": [],
+      "text": "(12)"
+    },
+    "\\left[x\\right]": {
+      "ok": true,
+      "error": null,
+      "undefined": [],
+      "text": "[x]"
     },
     "\\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix}": {
       "ok": true,

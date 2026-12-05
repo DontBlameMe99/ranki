@@ -72,11 +72,8 @@ fn converted(body: &str, display: bool) -> Option<String> {
     if !result.warnings.is_empty() {
         return None;
     }
-    // Tylax wraps some environments in delimiters and writes `mat`'s default
-    // delimiter as Typst code, which math may not hold. Both are removed before
-    // the span is read: this adds the delimiters the span needs, and the
-    // default delimiter is none.
-    let named = text_elements(&default_delimiter_stripped(wrapper_stripped(
+    // Tylax wraps some environments in delimiters, which this adds instead.
+    let named = text_elements(&delimiter_kept(wrapper_stripped(
         &environment_markers(result.output.trim()),
     )));
     let raw = math_elements(&named);
@@ -593,12 +590,13 @@ fn math_elements(latex: &str) -> String {
     output
 }
 
-/// Removes the `delim: #none` argument `mat` always carries.
-fn default_delimiter_stripped(latex: &str) -> String {
-    latex
-        .replace("delim: #none, ", "")
-        .replace(", delim: #none", "")
-        .replace("delim: #none", "")
+/// Reads `mat`'s `delim: #none` as the value `none`, which math may hold.
+///
+/// A matrix with no delimiters writes that argument, and dropping it would
+/// leave the call on `mat`'s own parentheses, so the editor would show
+/// brackets the note does not draw.
+fn delimiter_kept(latex: &str) -> String {
+    latex.replace("delim: #none", "delim: none")
 }
 
 /// Removes a math wrapper Tylax puts around a whole converted environment.

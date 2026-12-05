@@ -257,9 +257,12 @@ mod tests {
         ("$alpha + beta$", "\\(\\alpha + \\beta\\)"),
         (
             "$ mat(1, 2; 3, 4) $",
-            "\\[\\begin{matrix} 1 & 2 \\\\ 3 & 4 \\end{matrix}\\]",
+            "\\[\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}\\]",
         ),
-        ("$vec(1, 2)$", "\\(\\vec{1}{2}\\)"),
+        (
+            "$vec(1, 2)$",
+            "\\(\\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}\\)",
+        ),
         ("$ x \"and\" y $", "\\[x \\text{and} y\\]"),
         (
             "$ integral_0^1 f(x) dif x $",
@@ -274,6 +277,26 @@ mod tests {
         // Typst has no `\set` escape, so the set a LaTeX note writes is read
         // as the braces it draws.
         (r"$\set{1, 2}$", "\\(\\left\\{1 , 2\\right\\}\\)"),
+        // Typst draws `mat` in parentheses and a vector as one column.
+        (
+            r#"$mat(delim: "[", 1, 2)$"#,
+            "\\(\\begin{bmatrix} 1 & 2 \\end{bmatrix}\\)",
+        ),
+        (
+            "$mat(delim: none, 1, 2)$",
+            "\\(\\begin{matrix} 1 & 2 \\end{matrix}\\)",
+        ),
+        (
+            r#"$vec(delim: "[", 1, 2)$"#,
+            "\\(\\begin{bmatrix} 1 \\\\ 2 \\end{bmatrix}\\)",
+        ),
+        (r"$bracket.l x bracket.r$", "\\(\\left[x\\right]\\)"),
+        // Calls `Tylax` writes as their own name, as their content, or as an
+        // accent.
+        (r"$primes(x, 3)$", "\\(x'''\\)"),
+        (r#"$class(x, "relation")$"#, "\\(x\\)"),
+        (r"$serif(A)$", "\\(A\\)"),
+        (r"$scr(A)$", "\\(\\mathcal{A}\\)"),
         (r"$\Set{x}$", "\\(\\left\\{x\\right\\}\\)"),
         // `#` and `&` are markup in TeX, so text keeps them escaped.
         ("$\"C#\"$", "\\(\\text{C\\#}\\)"),
@@ -286,7 +309,7 @@ mod tests {
         ("$\"a b\"$", "\\(\\text{a b}\\)"),
         (
             "$ mat(1, 2; 3, 4) & mat(5, 6; 7, 8) $",
-            "\\[\\begin{aligned} \\begin{matrix} 1 & 2 \\\\ 3 & 4 \\end{matrix} & \\begin{matrix} 5 & 6 \\\\ 7 & 8 \\end{matrix} \\end{aligned}\\]",
+            "\\[\\begin{aligned} \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix} & \\begin{pmatrix} 5 & 6 \\\\ 7 & 8 \\end{pmatrix} \\end{aligned}\\]",
         ),
     ];
 
