@@ -14,6 +14,7 @@ use crate::conn::backend;
 use crate::conn::invalid;
 use crate::ids::placeholders;
 use crate::options;
+use crate::queue;
 use crate::records;
 use ranki_model::Deck;
 use ranki_model::DeckPreset;
@@ -45,17 +46,25 @@ pub fn deck_list_from(conn: &Connection) -> Result<Vec<Deck>, StoreError> {
     records::decks_from_json(&col.decks)
 }
 
+/// A deck's raw counts, with day learning kept apart for the review budget.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RawCounts {
+    pub(crate) stats: DeckStats,
+    pub(crate) day_learning: usize,
+}
+
 /// Counts cards due at `now_secs` per deck id in one grouped query.
 pub fn deck_card_counts(
     conn: &Connection,
     today: i64,
     learn_cutoff: i64,
-) -> Result<HashMap<Id, DeckStats>, StoreError> {
+) -> Result<HashMap<Id, RawCounts>, StoreError> {
     let mut statement = conn
         .prepare(
             "SELECT c.did, SUM(CASE WHEN c.queue = 0 THEN 1 ELSE 0 END), \
              SUM(CASE WHEN (c.queue IN (1, 4) AND c.due <= ?1) OR (c.queue = 3 AND c.due <= ?2) THEN 1 ELSE 0 END), \
-             SUM(CASE WHEN c.queue = 2 AND c.due <= ?2 THEN 1 ELSE 0 END), COUNT(*) FROM cards c GROUP BY \
+             SUM(CASE WHEN c.queue = 2 AND c.due <= ?2 THEN 1 ELSE 0 END), \
+             SUM(CASE WHEN c.queue = 3 AND c.due <= ?2 THEN 1 ELSE 0 END), COUNT(*) FROM cards c GROUP BY \
              c.did",
         )
         .map_err(backend)?;
@@ -63,20 +72,32 @@ pub fn deck_card_counts(
         .query_map(params![learn_cutoff, today], |row| {
             Ok((
                 row.get::<_, Id>(0)?,
-                (row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?),
+                (row.get(1)?, row.get(2)?, row.get(3)?),
+                row.get::<_, i64>(4)?,
+                row.get(5)?,
             ))
         })
         .map_err(backend)?;
     let mut counts = HashMap::new();
     for row in rows {
-        let (id, tally) = row.map_err(backend)?;
-        let _ = counts.insert(id, stats_from_counts(tally));
+        let (id, tally, day_learning, total) = row.map_err(backend)?;
+        let stats = stats_from_counts((
+            Some(tally.0),
+            Some(tally.1),
+            Some(tally.2),
+            total,
+        ));
+        let raw = RawCounts {
+            stats,
+            day_learning: usize::try_from(day_learning).unwrap_or_default(),
+        };
+        let _ = counts.insert(id, raw);
     }
     Ok(counts)
 }
 
-/// Adds one deck's counts to the deck and each id in `ids`.
-pub fn add_deck_totals(
+/// Rolls each deck's own counts up to its ancestors, ignoring daily limits.
+fn add_deck_totals(
     totals: &mut HashMap<Id, DeckStats>,
     ids: &[Id],
     subdeck: DeckStats,
@@ -87,7 +108,7 @@ pub fn add_deck_totals(
 }
 
 /// Ids of a deck followed by each ancestor deck that is named in the map.
-pub fn deck_and_ancestor_ids(
+fn deck_and_ancestor_ids(
     deck: &Deck,
     ids_by_name: &HashMap<&str, Id>,
 ) -> Vec<Id> {
@@ -388,6 +409,32 @@ pub(crate) struct DeckFilter {
 }
 
 impl Collection {
+    /// Per-deck totals before daily limits, which the exam planner paces.
+    ///
+    /// # Errors
+    /// Returns an error when the collection cannot be read.
+    pub(crate) fn uncapped_deck_stats(
+        &self,
+        now_secs: i64,
+    ) -> Result<HashMap<Id, DeckStats>, StoreError> {
+        let decks = self.deck_list()?;
+        let today = i64::from(self.timing(now_secs)?.days_elapsed);
+        let learn_cutoff =
+            now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
+        let counts = deck_card_counts(&self.conn, today, learn_cutoff)?;
+        let ids_by_name = decks
+            .iter()
+            .map(|deck| (deck.name.as_str(), deck.id))
+            .collect::<HashMap<_, _>>();
+        let mut totals = HashMap::with_capacity(decks.len());
+        for deck in &decks {
+            let subdeck = counts.get(&deck.id).map_or_default(|raw| raw.stats);
+            let ids = deck_and_ancestor_ids(deck, &ids_by_name);
+            add_deck_totals(&mut totals, &ids, subdeck);
+        }
+        Ok(totals)
+    }
+
     /// Reads all deck presets from the active storage layout.
     ///
     /// Values come from the cache keyed by `col.mod`.

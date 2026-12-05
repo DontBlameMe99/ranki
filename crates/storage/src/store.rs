@@ -28,9 +28,7 @@ use crate::conn::configure_connection;
 use crate::conn::invalid;
 use crate::conn::register_collations;
 use crate::conn::register_functions;
-use crate::decks::add_deck_totals;
 use crate::decks::cards_in_decks;
-use crate::decks::deck_and_ancestor_ids;
 use crate::decks::deck_card_counts;
 use crate::decks::deck_creation_plan;
 use crate::decks::deck_list_from;
@@ -571,8 +569,7 @@ impl Store for Collection {
         let plans = exam::read_exam_plans(&self.conn)?;
         if !plans.is_empty() {
             let today = anki::local_day(now_secs)?;
-            let stats: HashMap<Id, DeckStats> =
-                self.deck_stats(now_secs)?.into_iter().collect();
+            let stats = self.uncapped_deck_stats(now_secs)?;
             exam::apply_plan_limits(
                 &mut decks, &presets, &plans, &stats, today,
             );
@@ -1040,21 +1037,19 @@ impl Store for Collection {
     }
 
     fn deck_stats(&self, now_secs: i64) -> Result<DeckTotals, StoreError> {
-        let decks = self.deck_list()?;
-        let today = i64::from(self.timing(now_secs)?.days_elapsed);
+        let timing = self.timing(now_secs)?;
+        let today = i64::from(timing.days_elapsed);
         let learn_cutoff =
             now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
-        let counts = deck_card_counts(&self.conn, today, learn_cutoff)?;
-        let ids_by_name = decks
-            .iter()
-            .map(|deck| (deck.name.as_str(), deck.id))
-            .collect::<HashMap<_, _>>();
-        let mut totals: HashMap<Id, DeckStats> = HashMap::new();
-        for deck in &decks {
-            let subdeck = counts.get(&deck.id).copied().unwrap_or_default();
-            let ids = deck_and_ancestor_ids(deck, &ids_by_name);
-            add_deck_totals(&mut totals, &ids, subdeck);
-        }
+        let own = deck_card_counts(&self.conn, today, learn_cutoff)?;
+        let (decks, presets) = self.queue_options()?;
+        let totals = queue::capped_deck_totals(
+            &self.conn,
+            &own,
+            &decks,
+            &presets,
+            timing.days_elapsed,
+        );
         Ok(decks
             .iter()
             .map(|deck| {

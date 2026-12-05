@@ -20,7 +20,6 @@ use ranki_model::ExamDeckState;
 use ranki_model::ExamPlan;
 use ranki_model::ExamStatus;
 use ranki_model::Id;
-use ranki_model::Store as _;
 use ranki_model::StoreError;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
@@ -137,8 +136,7 @@ pub(crate) fn exam_preview(
         .find(|deck| deck.id == plan.deck)
         .ok_or_else(|| StoreError::NotFound(format!("deck {}", plan.deck)))?;
     let preset = collection.preset(deck.preset_id)?.unwrap_or_default();
-    let counts: HashMap<Id, DeckStats> =
-        collection.deck_stats(now_secs)?.into_iter().collect();
+    let counts = collection.uncapped_deck_stats(now_secs)?;
     let state = exam_state(
         deck,
         preset.new_per_day,

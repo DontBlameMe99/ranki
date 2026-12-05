@@ -2005,7 +2005,7 @@ fn rename_and_remove_work_with_modern_deck_tables() {
 }
 
 #[test]
-fn deck_stats_matches_per_deck_stats_for_a_hierarchy() {
+fn deck_stats_matches_per_deck_stats_when_limits_do_not_bind() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
     let root = store.create_deck("Root").expect("root");
@@ -4003,6 +4003,270 @@ fn due_cards_applies_remaining_daily_limits_and_parent_limits() {
         .expect("new ignores review limit");
     assert!(ids.iter().any(|card| card.queue == CardQueue::New));
     assert!(ids.iter().all(|card| card.queue != CardQueue::Review));
+}
+
+/// One parent with a smaller new-card limit than its three subdecks.
+#[expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "the fixture builds three fixed decks of ten cards"
+)]
+fn limited_parent(path: &Path, store: &mut Collection) -> (i64, Vec<i64>) {
+    let parent = store.create_deck("Main").expect("parent");
+    let children: Vec<_> = (1..=3)
+        .map(|index| {
+            store
+                .create_deck(&format!("Main::D{index}"))
+                .expect("child")
+        })
+        .collect();
+    let mut settings = store
+        .deck_settings(parent.id)
+        .expect("settings")
+        .expect("deck present");
+    settings.new_per_day = 6;
+    store
+        .write_deck_settings(parent.id, &settings)
+        .expect("parent limit");
+    for child in &children {
+        let mut settings = store
+            .deck_settings(child.id)
+            .expect("settings")
+            .expect("deck present");
+        settings.new_per_day = 10;
+        store
+            .write_deck_settings(child.id, &settings)
+            .expect("child limit");
+    }
+    let preset_id = store
+        .effective_decks()
+        .expect("decks")
+        .into_iter()
+        .find(|deck| deck.id == parent.id)
+        .expect("parent deck")
+        .preset_id;
+    let mut preset = store
+        .preset(preset_id)
+        .expect("preset")
+        .expect("preset present");
+    preset.new_card_gather_priority = 1;
+    store.write_preset(&preset).expect("lowest position");
+    let rows: Vec<_> = (0..3_i64)
+        .flat_map(|child| (0..10_i64).map(move |position| (child, position)))
+        .map(|(child, position)| {
+            let index = usize::try_from(child).expect("index");
+            (
+                1_000 + child * 100 + position,
+                children[index].id,
+                position * 3 + child,
+            )
+        })
+        .collect();
+    {
+        let conn = Connection::open(path).expect("write connection");
+        for (id, deck_id, due) in rows {
+            insert_queue_card(&conn, id, id, deck_id, 0, 0, due);
+        }
+    }
+    (parent.id, children.iter().map(|deck| deck.id).collect())
+}
+
+fn set_reviews_per_day(store: &mut Collection, id: i64, limit: u32) {
+    let mut settings = store
+        .deck_settings(id)
+        .expect("settings")
+        .expect("deck present");
+    settings.reviews_per_day = limit;
+    store
+        .write_deck_settings(id, &settings)
+        .expect("review limit");
+}
+
+fn deck_stats_entry(store: &Collection, now: i64, id: i64) -> DeckStats {
+    store
+        .deck_stats(now)
+        .expect("deck stats")
+        .into_iter()
+        .find(|(deck, _)| *deck == id)
+        .map(|(_, stats)| stats)
+        .expect("deck entry")
+}
+
+#[test]
+fn deck_stats_caps_a_parent_limit_and_keeps_subdeck_budgets() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    let (parent, children) = limited_parent(&path, &mut store);
+
+    let stats = deck_stats_entry(&store, now, parent);
+    assert_eq!(stats.new_cards, 6, "the parent caps the subtree");
+    assert_eq!(stats.total_cards, 30);
+    for child in &children {
+        assert_eq!(
+            deck_stats_entry(&store, now, *child).new_cards,
+            10,
+            "a subdeck keeps its own budget"
+        );
+    }
+
+    let cards = store.due_cards(Some(parent), 100, now).expect("due");
+    assert_eq!(cards.len(), 6, "the parent serves only its own limit");
+    let mut decks: Vec<_> = cards.iter().map(|card| card.deck_id).collect();
+    decks.sort_unstable();
+    decks.dedup();
+    assert_eq!(decks.len(), 3, "the limit mixes the subdecks");
+}
+
+#[test]
+fn apply_all_parent_limits_caps_subdeck_counts() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    let (parent, children) = limited_parent(&path, &mut store);
+    set_conf_values(&path, &[("applyAllParentLimits", json!(true))]);
+
+    assert_eq!(deck_stats_entry(&store, now, parent).new_cards, 6);
+    for child in &children {
+        assert_eq!(
+            deck_stats_entry(&store, now, *child).new_cards,
+            6,
+            "the parent's remaining limit also caps its subdecks"
+        );
+    }
+}
+
+#[test]
+fn deck_stats_spends_the_review_limit_on_day_learning_first() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    set_reviews_per_day(&mut store, 1, 2);
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        for id in 1..=4 {
+            insert_queue_card(&conn, id, id, 1, 2, 2, 0);
+        }
+        for id in 10..=11 {
+            insert_queue_card(&conn, id, id, 1, 3, 3, 0);
+        }
+    }
+
+    let stats = deck_stats_entry(&store, now, 1);
+    assert_eq!(stats.learning_cards, 2);
+    assert_eq!(
+        stats.review_cards, 0,
+        "day learning spends the review budget first"
+    );
+    let due = store.due_cards(Some(1), 10, now).expect("due");
+    assert_eq!(due.len(), 2);
+    assert!(
+        due.iter().all(|card| card.queue == CardQueue::DayLearning),
+        "the session delivers the same day learning and no reviews"
+    );
+}
+
+#[test]
+fn deck_stats_rolls_up_capped_day_learning() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    let parent = store.create_deck("Main").expect("parent");
+    let first = store.create_deck("Main::First").expect("first");
+    let second = store.create_deck("Main::Second").expect("second");
+    set_reviews_per_day(&mut store, parent.id, 5);
+    set_reviews_per_day(&mut store, first.id, 2);
+    set_reviews_per_day(&mut store, second.id, 100);
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        for id in 10..15 {
+            insert_queue_card(&conn, id, id, first.id, 3, 3, 0);
+        }
+        for id in 20..28 {
+            insert_queue_card(&conn, id, id, second.id, 2, 2, 0);
+        }
+    }
+
+    let first_stats = deck_stats_entry(&store, now, first.id);
+    assert_eq!(first_stats.learning_cards, 2, "the subdeck's day learning");
+    assert_eq!(first_stats.review_cards, 0);
+    let parent_stats = deck_stats_entry(&store, now, parent.id);
+    assert_eq!(
+        parent_stats.learning_cards, 2,
+        "the parent sums the day learning its subdeck serves"
+    );
+    assert_eq!(
+        parent_stats.review_cards, 3,
+        "the parent still has review room after that day learning"
+    );
+    let due = store.due_cards(Some(parent.id), 50, now).expect("due");
+    assert_eq!(due.len(), 5);
+    assert_eq!(
+        due.iter()
+            .filter(|card| card.queue == CardQueue::DayLearning)
+            .count(),
+        2
+    );
+    assert_eq!(
+        due.iter()
+            .filter(|card| card.queue == CardQueue::Review)
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn studying_a_parent_limit_leaves_subdeck_budgets() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut store = Collection::open(&path).expect("open");
+    let (parent, children) = limited_parent(&path, &mut store);
+    let cards = store.due_cards(Some(parent), 100, now).expect("due");
+
+    let scheduler = FsrsScheduler::default();
+    let timing = store.timing(now).expect("timing");
+    let mut studied = BTreeMap::new();
+    for card in cards {
+        *studied.entry(card.deck_id).or_insert(0_usize) += 1;
+        let deck_scheduler =
+            scheduler_for_card(&scheduler, &store, &card, &timing);
+        let last = store.last_review_secs(card.id).expect("last review");
+        let decision = deck_scheduler
+            .schedule_timed(&card, Rating::Good, &timing, last, 0)
+            .expect("decision");
+        store.apply_review(&decision).expect("apply");
+    }
+
+    assert_eq!(
+        deck_stats_entry(&store, now, parent).new_cards,
+        0,
+        "the parent's new limit is spent"
+    );
+    for child in &children {
+        let seen = studied.get(child).copied().unwrap_or_default();
+        assert_eq!(
+            deck_stats_entry(&store, now, *child).new_cards,
+            10 - seen,
+            "a subdeck keeps what it did not study"
+        );
+    }
+    assert!(
+        store
+            .due_cards(Some(parent), 100, now)
+            .expect("due")
+            .iter()
+            .all(|card| card.queue != CardQueue::New),
+        "the parent serves no more new cards"
+    );
+    let first = children[0];
+    let rest = store.due_cards(Some(first), 100, now).expect("due");
+    assert_eq!(
+        rest.iter()
+            .filter(|card| card.queue == CardQueue::New)
+            .count(),
+        10 - studied.get(&first).copied().unwrap_or_default(),
+        "the subdeck can still be studied on its own"
+    );
 }
 
 #[test]
