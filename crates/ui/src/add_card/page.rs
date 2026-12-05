@@ -42,13 +42,7 @@ impl State {
         let model = state.models.get(add.model_index);
         let occlusion_mode = model.is_some_and(NoteModel::is_image_occlusion);
         let mobile = theme::is_mobile_width(state.width);
-        let nav_width = theme::nav_width(
-            state
-                .nav
-                .width
-                .or(state.options.ui_state.nav_width)
-                .unwrap_or(theme::NAV_WIDTH),
-        );
+        let nav_width = state.nav.width(state);
         let content_width = if mobile {
             state.width - 2.0 * s::NARROW_X.px()
         } else {

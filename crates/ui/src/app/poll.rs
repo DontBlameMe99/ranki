@@ -28,6 +28,7 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= poll_collection_stamp(state);
     changed |= poll_toast_expiry(state, now, tx);
     changed |= poll_subsystems(state, now, tx);
+    changed |= poll_nav(state, now);
     // The readout takes a new line twice a second, and only that line commits, and only on a
     // window that is already drawing: the frames behind it are read, never requested.
     #[cfg(feature = "frame-hud")]
@@ -45,6 +46,12 @@ pub fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.request_poll();
     }
     changed
+}
+
+/// Steps a collapse or expand of the navigation rail.
+fn poll_nav(state: &mut State, now: f64) -> bool {
+    let animations = state.animations();
+    state.nav.poll(now, animations)
 }
 
 /// Takes a switch in the desktop's own appearance, so its colours land on one

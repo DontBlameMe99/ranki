@@ -80,7 +80,7 @@ pub fn capture(state: &State) -> UiState {
     UiState {
         view: (*view).into(),
         previous_view: (*previous_view).into(),
-        nav_width: nav.width.or(options.ui_state.nav_width),
+        nav_width: options.ui_state.nav_width,
         nav_expanded_width: nav.expanded_width(),
         selected_deck: *selected,
         expanded_decks: expanded.iter().cloned().collect(),

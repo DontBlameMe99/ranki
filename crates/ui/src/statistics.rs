@@ -100,8 +100,7 @@ impl State {
         let slice = self.stats.slice(self.range);
         let compact = theme::compact_content(state.width);
         let (page_x, page_top, page_bottom) = theme::page_padding(compact);
-        let nav_width =
-            state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH);
+        let nav_width = state.nav.width(state);
         let content_width = (state.width
             - theme::visible_nav_width(state.width, nav_width)
             - page_x.times(2).px())

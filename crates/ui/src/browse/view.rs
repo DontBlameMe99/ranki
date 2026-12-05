@@ -44,9 +44,7 @@ use super::{
 const DISABLED_ALPHA: f32 = 0.45;
 
 fn content_width(state: &AppState, pad_x: f32) -> f32 {
-    let nav_width = theme::nav_width(
-        state.options.ui_state.nav_width.unwrap_or(theme::NAV_WIDTH),
-    );
+    let nav_width = state.nav.width(state);
     (state.width
         - theme::visible_nav_width(state.width, nav_width)
         - 2.0 * pad_x)

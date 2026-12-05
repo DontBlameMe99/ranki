@@ -1976,15 +1976,36 @@ fn browse_short_phone_wheel_over_table_scrolls_the_page() -> Result<(), String>
 #[test]
 fn browse_uses_the_saved_nav_width() -> Result<(), String> {
     let f = seed(2, no_save())?;
-    let mut state = f.rt.state;
-    state.options.ui_state.nav_width = Some(280.0);
-    let mut rt = runtime_at(state, (1280.0, 800.0));
-    rt.update(|state, tx| state.goto(View::Browse, tx));
+    let mut rt = f.rt;
+    rt.update(|state, tx| {
+        state.options.ui_state.nav_width = Some(theme::NAV_WIDTH);
+        state.goto(View::Browse, tx);
+    });
     rt.frame(STEP);
 
-    let table = by_key(&rt, "browse-table");
-    assert_near(table.rect[0], 312.0, "table x with 280pt rail");
-    assert_near(table.rect[2], 572.0, "table width with 280pt rail");
+    let wide = by_key(&rt, "browse-table").rect;
+    assert_near(
+        wide[0],
+        theme::NAV_WIDTH + theme::PAGE_X.px(),
+        "table x with a full rail",
+    );
+
+    rt.update(|state, _| {
+        state.options.ui_state.nav_width = Some(theme::NAV_WIDTH_MIN);
+    });
+    rt.frame(STEP);
+
+    let narrow = by_key(&rt, "browse-table").rect;
+    assert_near(
+        narrow[0],
+        theme::NAV_WIDTH_MIN + theme::PAGE_X.px(),
+        "table x with an icon-only rail",
+    );
+    assert_near(
+        narrow[2] - wide[2],
+        theme::NAV_WIDTH - theme::NAV_WIDTH_MIN,
+        "the table takes the width the rail leaves",
+    );
     Ok(())
 }
 
