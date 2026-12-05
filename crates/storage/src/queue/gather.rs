@@ -1,11 +1,13 @@
 //! The due queue state machine: daily limits, sibling burying and gather.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
 use ranki_model::Card;
 use ranki_model::DEFAULT_DECK_ID;
 use ranki_model::DeckPreset;
+use ranki_model::DeckStats;
 use ranki_model::EffectiveDeck;
 use ranki_model::Id;
 use ranki_model::StoreError;
@@ -20,6 +22,7 @@ use super::order::merge;
 use super::order::review_order_sql;
 use super::position::unbury_if_day_rolled_over;
 use crate::backend;
+use crate::decks::add_deck_stats;
 use crate::fnv_hash;
 use crate::home_deck;
 use crate::records::card_from_row;
@@ -716,4 +719,80 @@ pub fn gather_due_cards(
     cards.extend(mixed);
     cards.truncate(limit);
     Ok(cards)
+}
+
+/// Caps each deck's displayed counts by the daily limits it still has.
+///
+/// Children are totalled first so a subdeck keeps its own budget while the
+/// parent caps the mixed sum of its subtree, which is what Anki's deck tree
+/// shows. `applyAllParentLimits` additionally caps a deck by its ancestors.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "counts, decks, presets and the connection are all distinct inputs"
+)]
+pub fn capped_deck_totals(
+    conn: &Connection,
+    own: &HashMap<Id, DeckStats>,
+    decks: &[EffectiveDeck],
+    presets: &[DeckPreset],
+    today: u32,
+) -> HashMap<Id, DeckStats> {
+    let config = queue_config(conn);
+    let lookup = DeckLookup::new(decks, presets);
+    let active: Vec<Id> = decks.iter().map(|deck| deck.id).collect();
+    let mut limits =
+        Limits::build(&lookup, &active, today, config.new_ignores_review);
+    if config.all_parents {
+        cap_children_to_parents(&mut limits, decks);
+    }
+    let mut by_depth: Vec<(usize, Id)> = decks
+        .iter()
+        .map(|deck| (deck.name.matches("::").count(), deck.id))
+        .collect();
+    by_depth.sort_unstable_by_key(|entry| Reverse(entry.0));
+    let mut totals = HashMap::with_capacity(decks.len());
+    for (_, id) in by_depth {
+        let mut total = own.get(&id).copied().unwrap_or_default();
+        for child in limits.children.get(&id).into_iter().flatten() {
+            if let Some(counts) = totals.get(child) {
+                add_deck_stats(&mut total, *counts);
+            }
+        }
+        if let Some(remaining) = limits.remaining.get(&id).copied() {
+            let review_room =
+                usize::try_from(remaining.review).unwrap_or(usize::MAX);
+            let review = total.review_cards.min(review_room);
+            let mut new = total
+                .new_cards
+                .min(usize::try_from(remaining.new).unwrap_or(usize::MAX));
+            if limits.cap_new_to_review {
+                new = new.min(review_room.saturating_sub(review));
+            }
+            total.new_cards = new;
+            total.review_cards = review;
+        }
+        let _ = totals.insert(id, total);
+    }
+    totals
+}
+
+fn cap_children_to_parents(limits: &mut Limits, decks: &[EffectiveDeck]) {
+    let mut by_depth: Vec<(usize, Id)> = decks
+        .iter()
+        .map(|deck| (deck.name.matches("::").count(), deck.id))
+        .collect();
+    by_depth.sort_unstable_by_key(|entry| entry.0);
+    for (_, id) in by_depth {
+        let Some(parent) = limits.parents.get(&id).copied() else {
+            continue;
+        };
+        let Some(parent_remaining) = limits.remaining.get(&parent).copied()
+        else {
+            continue;
+        };
+        if let Some(entry) = limits.remaining.get_mut(&id) {
+            entry.review = entry.review.min(parent_remaining.review);
+            entry.new = entry.new.min(parent_remaining.new);
+        }
+    }
 }

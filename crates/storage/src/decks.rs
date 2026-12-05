@@ -14,6 +14,7 @@ use crate::conn::backend;
 use crate::conn::invalid;
 use crate::ids::placeholders;
 use crate::options;
+use crate::queue;
 use crate::records;
 use ranki_model::Deck;
 use ranki_model::DeckPreset;
@@ -75,8 +76,8 @@ pub fn deck_card_counts(
     Ok(counts)
 }
 
-/// Adds one deck's counts to the deck and each id in `ids`.
-pub fn add_deck_totals(
+/// Rolls each deck's own counts up to its ancestors, ignoring daily limits.
+fn add_deck_totals(
     totals: &mut HashMap<Id, DeckStats>,
     ids: &[Id],
     subdeck: DeckStats,
@@ -87,7 +88,7 @@ pub fn add_deck_totals(
 }
 
 /// Ids of a deck followed by each ancestor deck that is named in the map.
-pub fn deck_and_ancestor_ids(
+fn deck_and_ancestor_ids(
     deck: &Deck,
     ids_by_name: &HashMap<&str, Id>,
 ) -> Vec<Id> {
@@ -388,6 +389,32 @@ pub(crate) struct DeckFilter {
 }
 
 impl Collection {
+    /// Per-deck totals before daily limits, which the exam planner paces.
+    ///
+    /// # Errors
+    /// Returns an error when the collection cannot be read.
+    pub(crate) fn uncapped_deck_stats(
+        &self,
+        now_secs: i64,
+    ) -> Result<HashMap<Id, DeckStats>, StoreError> {
+        let decks = self.deck_list()?;
+        let today = i64::from(self.timing(now_secs)?.days_elapsed);
+        let learn_cutoff =
+            now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
+        let counts = deck_card_counts(&self.conn, today, learn_cutoff)?;
+        let ids_by_name = decks
+            .iter()
+            .map(|deck| (deck.name.as_str(), deck.id))
+            .collect::<HashMap<_, _>>();
+        let mut totals = HashMap::with_capacity(decks.len());
+        for deck in &decks {
+            let subdeck = counts.get(&deck.id).copied().unwrap_or_default();
+            let ids = deck_and_ancestor_ids(deck, &ids_by_name);
+            add_deck_totals(&mut totals, &ids, subdeck);
+        }
+        Ok(totals)
+    }
+
     /// Reads all deck presets from the active storage layout.
     ///
     /// Values come from the cache keyed by `col.mod`.
