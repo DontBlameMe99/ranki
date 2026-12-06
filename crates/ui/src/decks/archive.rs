@@ -1,7 +1,7 @@
 //! Deck packages: the `.apkg` import and export jobs run off the UI thread.
 
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, PoisonError},
     thread,
 };
@@ -11,6 +11,7 @@ use ranki_model::Id;
 use rune::{FileDialogOptions, Tx};
 
 use crate::app::{State as AppState, ToastKind};
+use crate::save;
 
 use super::csv_import::{self, write_notes};
 use super::state::{ArchiveJob, ArchiveResult};
@@ -49,21 +50,27 @@ fn run_archive(job: ArchiveJob) -> ArchiveResult {
             ArchiveResult::Import { name, result }
         }
         ArchiveJob::Export {
-            path,
-            label,
+            file,
             collection,
             media_dir,
             name,
             id,
         } => {
-            let result = ranki_format::export_deck_apkg(
-                &collection,
-                &media_dir,
-                &path,
-                id,
-            )
-            .map(|()| format!("Exported {name} to {label}"))
-            .map_err(|error| format!("Could not export {name}: {error}"));
+            let exported =
+                save::write_package(&file, &collection, |destination| {
+                    ranki_format::export_deck_apkg(
+                        &collection,
+                        &media_dir,
+                        destination,
+                        id,
+                    )
+                    .map_err(|error| error.to_string())
+                });
+            let result = exported
+                .map(|()| {
+                    format!("Exported {name} to {}", save::describe(&file))
+                })
+                .map_err(|error| format!("Could not export {name}: {error}"));
             ArchiveResult::Export { result }
         }
         ArchiveJob::ImportCsv {
@@ -115,27 +122,17 @@ pub(super) fn export_deck(state: &mut AppState, id: Id, tx: &mut Tx) {
         return;
     };
     let name = deck.name.clone();
-    state.toast(ToastKind::Success, format!("Exporting {name}..."));
     let collection = state.options.paths.collection.clone();
     let media_dir = state.options.paths.media_dir.clone();
-    if cfg!(target_os = "android") {
-        spawn_archive(state, phone_export_job(collection, media_dir, name, id));
-        return;
-    }
-    let directory = collection
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
     let options = FileDialogOptions {
         title: String::from("Export deck"),
-        directory: Some(directory),
+        directory: Some(data_dir(&collection).to_path_buf()),
         file_name: Some(export_file_name(&name)),
         ..FileDialogOptions::default()
     };
-    tx.save_file(options, move |state: &mut AppState, result, _tx| {
-        let path = match result {
-            Ok(Some(path)) => path,
+    tx.pick_save_file(options, move |state: &mut AppState, result, _tx| {
+        let file = match result {
+            Ok(Some(file)) => file,
             Ok(None) => return,
             Err(error) => {
                 state.toast(
@@ -145,11 +142,11 @@ pub(super) fn export_deck(state: &mut AppState, id: Id, tx: &mut Tx) {
                 return;
             }
         };
+        state.toast(ToastKind::Success, format!("Exporting {name}..."));
         spawn_archive(
             state,
             ArchiveJob::Export {
-                label: path.display().to_string(),
-                path,
+                file,
                 collection,
                 media_dir,
                 name,
@@ -157,26 +154,6 @@ pub(super) fn export_deck(state: &mut AppState, id: Id, tx: &mut Tx) {
             },
         );
     });
-}
-
-/// The export job a phone runs. Android refuses the path-based dialog, so the
-/// package goes into the folder that holds the collection, named after the
-/// deck.
-fn phone_export_job(
-    collection: PathBuf,
-    media_dir: PathBuf,
-    name: String,
-    id: Id,
-) -> ArchiveJob {
-    let file_name = export_file_name(&name);
-    ArchiveJob::Export {
-        path: data_dir(&collection).join(&file_name),
-        label: file_name,
-        collection,
-        media_dir,
-        name,
-        id,
-    }
 }
 
 fn export_file_name(deck_name: &str) -> String {
@@ -288,16 +265,14 @@ fn is_anki_package(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::sync::{Arc, Mutex};
 
     use ranki_model::{DataPaths, NewNote, Store};
 
-    use super::{
-        ArchiveJob, ArchiveResult, export_file_name, phone_export_job,
-        run_archive,
-    };
+    use rune::FileHandle;
+
+    use super::{ArchiveJob, ArchiveResult, export_file_name, run_archive};
     use crate::app::{Launch, State};
 
     fn launched() -> (tempfile::TempDir, State) {
@@ -327,10 +302,9 @@ mod tests {
         (dir, state)
     }
 
-    fn export_job(state: &State, path: PathBuf, name: &str) -> ArchiveJob {
+    fn export_job(state: &State, file: FileHandle, name: &str) -> ArchiveJob {
         ArchiveJob::Export {
-            label: path.display().to_string(),
-            path,
+            file,
             collection: state.options.paths.collection.clone(),
             media_dir: state.options.paths.media_dir.clone(),
             name: name.to_owned(),
@@ -350,31 +324,21 @@ mod tests {
         destination: &Path,
         name: &str,
     ) -> Result<String, String> {
-        exported(export_job(state, destination.to_path_buf(), name))
+        let file = FileHandle::from_path(destination);
+        exported(export_job(state, file, name))
     }
 
     #[test]
-    fn a_phone_export_lands_beside_the_collection_under_the_deck_name() {
-        let (dir, state) = launched();
-        let job = phone_export_job(
-            state.options.paths.collection.clone(),
-            state.options.paths.media_dir.clone(),
-            String::from("Spanish::Verbs"),
-            ranki_model::DEFAULT_DECK_ID,
-        );
-        let ArchiveJob::Export {
-            path, label, id, ..
-        } = &job
-        else {
-            unreachable!("a phone export is an export job");
-        };
+    fn a_phone_export_fills_the_document_it_picked() {
+        let (_dir, state) = launched();
+        let file = FileHandle::from_bytes("Spanish - Verbs.apkg", Vec::new());
 
-        assert_eq!(*path, dir.path().join("Spanish - Verbs.apkg"));
-        assert_eq!(*label, "Spanish - Verbs.apkg");
-        assert_eq!(*id, ranki_model::DEFAULT_DECK_ID);
-        let message = exported(job).unwrap();
+        let message =
+            exported(export_job(&state, file.clone(), "Spanish::Verbs"))
+                .unwrap();
+
         assert_eq!(message, "Exported Spanish::Verbs to Spanish - Verbs.apkg");
-        let bytes = fs::read(dir.path().join("Spanish - Verbs.apkg")).unwrap();
+        let bytes = file.read_bytes().unwrap();
         assert_eq!(bytes.get(..2), Some(&b"PK"[..]), "not a zip archive");
     }
 

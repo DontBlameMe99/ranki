@@ -68,6 +68,7 @@ mod tests {
     use std::ops::RangeInclusive;
     use std::sync::{Arc, Mutex};
 
+    use ranki_format::backup::{LATEST_BACKUP, data_dir};
     use rune::{Env, Runtime};
 
     use crate::{
@@ -366,6 +367,33 @@ mod tests {
             rt.frame(0.05);
             assert_eq!(rt.take_url_requests(), vec![expected.clone()]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_export_data_rows_say_where_the_copies_land() -> Result<(), String> {
+        let rt = settings_runtime((1280.0, 800.0), true)?;
+        let directory = data_dir(&rt.state.options.paths.collection)
+            .display()
+            .to_string();
+        let newest = format!("Newest copy at {LATEST_BACKUP}\n{directory}");
+        let export =
+            format!("Saves to the file you choose\nStarting in {directory}");
+
+        let helps: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|element| element.help)
+            .collect();
+        assert_eq!(
+            helps.iter().filter(|help| **help == newest).count(),
+            2,
+            "the launch copy and Back up now name the newest file"
+        );
+        assert!(
+            helps.contains(&export),
+            "the export row names where its dialog starts: {helps:?}"
+        );
         Ok(())
     }
 

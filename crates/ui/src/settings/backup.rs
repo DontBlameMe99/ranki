@@ -7,7 +7,7 @@ use rune_kit as kit;
 
 use crate::{
     app::{State as AppState, ToastKind},
-    components::{self, Tone},
+    components::{self, Tip, Tone},
     icons,
     theme::{BUTTON_HEIGHT, Palette, Style},
 };
@@ -23,16 +23,77 @@ pub(super) fn backup_card(
 ) -> El {
     let style = Style::new(colors, state.theme());
     let kit = card_kit(state);
-    let enabled = state.options.backup.enabled;
-    let enabled_control = kit::Switch::new(enabled)
-        .label("Back up on launch")
-        .hide_label()
-        .on_toggle(move |s: &mut AppState| set_enabled(s, !enabled))
-        .build(&kit)
-        .cursor(Cursor::Pointer)
-        .key("backup-enabled");
+    // A phone has nowhere to rotate copies into that the user can reach, so
+    // the launch copy and its retention stay off this card.
+    let mut rows = vec![components::card_header(
+        colors,
+        &icons::ARCHIVE,
+        "Export data",
+        None,
+    )];
+    if !cfg!(target_os = "android") {
+        let enabled = state.options.backup.enabled;
+        let enabled_control = kit::Switch::new(enabled)
+            .label("Back up on launch")
+            .hide_label()
+            .on_toggle(move |s: &mut AppState| set_enabled(s, !enabled))
+            .build(&kit)
+            .cursor(Cursor::Pointer)
+            .key("backup-enabled");
+        let keep_control =
+            components::land(keep_field(state, &kit)).key("backup-keep");
+        let copy = [
+            format!("Newest copy at {LATEST_BACKUP}"),
+            data_dir(&state.options.paths.collection)
+                .display()
+                .to_string(),
+        ];
+        rows.push(
+            setting_row(
+                compact,
+                "Back up on launch",
+                Some("Automatically exports your collection."),
+                enabled_control,
+                colors,
+            )
+            .tip_rows(copy.clone()),
+        );
+        rows.push(components::text_field(setting_row(
+            compact,
+            "Keep backups",
+            Some(
+                "Older copies rotate out once this many are kept beside the newest one.",
+            ),
+            keep_control,
+            colors,
+        )));
+        rows.push(
+            setting_row(
+                compact,
+                "Back up now",
+                Some("Writes a copy of the collection."),
+                button(
+                    "backup-now",
+                    &icons::ARCHIVE,
+                    "Back up now",
+                    Tone::Neutral,
+                    style,
+                    None,
+                    None,
+                    |s: &mut AppState, _tx: &mut Tx| back_up_now(s),
+                ),
+                colors,
+            )
+            .tip_rows(copy),
+        );
+    }
+    rows.push(export::export_row(state, compact, colors));
+    card(colors, "settings-backup", "Export data", rows)
+}
 
-    let keep_field = kit::NumberField::new(&state.settings.backup_keep)
+/// The stepper that sets how many older copies a launch keeps.
+fn keep_field(state: &AppState, kit: &kit::Kit) -> El {
+    kit::NumberField::new(&state.settings.backup_keep)
         .label("Keep backups")
         .range(0.0..=f64::from(MAX_BACKUP_KEEP))
         .integer()
@@ -53,55 +114,7 @@ pub(super) fn backup_card(
             let stored = s.options.backup.keep;
             s.settings.backup_keep.set_value(Some(f64::from(stored)));
         })
-        .build(&kit);
-    let keep_control = components::land(keep_field).key("backup-keep");
-
-    card(
-        colors,
-        "settings-backup",
-        "Export data",
-        vec![
-            components::card_header(
-                colors,
-                &icons::ARCHIVE,
-                "Export data",
-                None,
-            ),
-            setting_row(
-                compact,
-                "Back up on launch",
-                Some("Automatically exports your collection."),
-                enabled_control,
-                colors,
-            ),
-            components::text_field(setting_row(
-                compact,
-                "Keep backups",
-                Some(
-                    "Older copies rotate out once this many are kept beside the newest one.",
-                ),
-                keep_control,
-                colors,
-            )),
-            setting_row(
-                compact,
-                "Back up now",
-                Some("Writes a copy of the collection."),
-                button(
-                    "backup-now",
-                    &icons::ARCHIVE,
-                    "Back up now",
-                    Tone::Neutral,
-                    style,
-                    None,
-                    None,
-                    |s: &mut AppState, _tx: &mut Tx| back_up_now(s),
-                ),
-                colors,
-            ),
-            export::export_row(state, compact, colors),
-        ],
-    )
+        .build(kit)
 }
 
 /// Turns the launch backup on or off and saves the choice.
