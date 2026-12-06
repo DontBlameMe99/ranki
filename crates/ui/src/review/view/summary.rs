@@ -1,5 +1,6 @@
 //! Study summary panels: session complete, caught up, and load failure.
 
+use ranki_motion::land_whole;
 use rune::{El, Tx, col, row, text};
 
 use crate::{
@@ -76,23 +77,25 @@ fn centered_state(
     children: Vec<El>,
     key: &'static str,
 ) -> El {
-    col()
-        .key(key)
-        .grow(1.0)
-        .w_full()
-        .items_center()
-        .justify_center()
-        .child(
-            col()
-                .w(card_width)
-                .items_center()
-                .justify_center()
-                .gap_by(Space::BLOCK)
-                .pad(theme::STAGE_PADDING)
-                .rounded(Rounding::Stage)
-                .fill(style.colors.surface0)
-                .children(children),
-        )
+    land_whole(
+        col()
+            .key(key)
+            .grow(1.0)
+            .w_full()
+            .items_center()
+            .justify_center()
+            .child(
+                col()
+                    .w(card_width)
+                    .items_center()
+                    .justify_center()
+                    .gap_by(Space::BLOCK)
+                    .pad(theme::STAGE_PADDING)
+                    .rounded(Rounding::Stage)
+                    .fill(style.colors.surface0)
+                    .children(children),
+            ),
+    )
 }
 
 /// The tiles and counts shown once the session has nothing left to grade.

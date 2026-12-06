@@ -1659,3 +1659,118 @@ fn a_card_without_the_filter_has_no_answer_box() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// Every element below `key`, with itself.
+fn subtree(rt: &Rt, key: &str) -> Vec<ElementInfo> {
+    let root = by_key(rt, key);
+    let prefix = format!("{}/", root.path);
+    rt.elements()
+        .into_iter()
+        .filter(|element| {
+            element.path == root.path || element.path.starts_with(&prefix)
+        })
+        .collect()
+}
+
+/// Holds the stage to one card on the frame it lands: nothing below it is part
+/// way through a fade, and nothing the stage left behind is still drawn in the
+/// place it stood.
+fn assert_lands_whole(rt: &Rt) -> Result<(), String> {
+    let panel = stage_panel(rt).ok_or("the stage did not mount")?;
+    let [x, y, width, height] = panel.rect;
+    let leftover: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|element| {
+            if !element.exiting || element.opacity <= 0.0 {
+                return false;
+            }
+            let [left, top, w, h] = element.rect;
+            let (cx, cy) = (left + w * 0.5, top + h * 0.5);
+            cx >= x && cx <= x + width && cy >= y && cy <= y + height
+        })
+        .map(|element| format!("{:?} {:?}", element.key, element.text))
+        .collect();
+    assert!(
+        leftover.is_empty(),
+        "the last card is still drawn under this one: {leftover:?}"
+    );
+
+    let Some(key) = panel.key.as_deref() else {
+        return Err(String::from("the stage carries no key"));
+    };
+    for element in subtree(rt, key) {
+        assert_eq!(
+            element.opacity, 1.0,
+            "{:?} {:?} arrives part way through a fade",
+            element.key, element.text
+        );
+    }
+    Ok(())
+}
+
+/// Whether `key`'s element is drawn on this frame.
+fn drawn(rt: &Rt, key: &str) -> bool {
+    rt.elements().into_iter().any(|element| {
+        element.opacity > 0.0
+            && element.key.as_deref().is_some_and(|held| held == key)
+    })
+}
+
+#[test]
+fn the_next_card_lands_whole_where_the_last_one_stood() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    f.rt.set_system_reduced_motion(false);
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    let first =
+        f.rt.state
+            .review
+            .current
+            .as_ref()
+            .map(|card| card.id)
+            .ok_or("no first card")?;
+
+    // The grade and the undo that puts the card back both move the stage to
+    // another card in one commit.
+    let staged = |rt: &Rt| -> Result<Id, String> {
+        rt.state
+            .review
+            .current
+            .as_ref()
+            .map(|card| card.id)
+            .ok_or_else(|| String::from("no card on the stage"))
+    };
+    let mut previous = first;
+    for (label, key, mods) in [
+        ("grade", Key::Text("4".into()), Mods::default()),
+        (
+            "undo",
+            Key::Text("z".into()),
+            Mods {
+                ctrl: true,
+                cmd: true,
+                ..Mods::default()
+            },
+        ),
+    ] {
+        f.rt.key(KeyEvent { key, mods });
+        f.rt.frame(0.016);
+        assert_lands_whole(&f.rt)?;
+
+        let current = staged(&f.rt)?;
+        assert_ne!(current, previous, "{label} did not move the stage");
+        previous = current;
+
+        // The rating row that graded the card gives its box to the reveal
+        // button for the next one, and neither crosses with the other.
+        for code in 1..=4 {
+            assert!(
+                !drawn(&f.rt, &format!("review-rating-{code}")),
+                "{label}: the rating row is still drawn"
+            );
+        }
+        assert!(drawn(&f.rt, "review-reveal"), "{label}: no reveal button");
+    }
+    Ok(())
+}
