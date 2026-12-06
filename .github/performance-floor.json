@@ -190,14 +190,14 @@
     },
     "storage/review/write": {
       "budget_ms": 100.0,
-      "median_ms": 0.117837,
+      "median_ms": 0.114093,
       "method": 1,
       "repeat": 20,
       "samples": 10,
-      "sha": "d48be8e195a5af4fc5375b33a3ac1f138c1241d9",
-      "updated_at": "2026-12-05T09:44:51.084758+00:00",
+      "sha": "50202ba5ba30dc6b1ef46a59ca0801876f9b7b94",
+      "updated_at": "2026-12-06T02:27:49.471729+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.11904999999999999
+      "worst_median_ms": 0.116766
     },
     "storage/search/common": {
       "budget_ms": 50.0,
@@ -233,7 +233,7 @@
       "worst_median_ms": 0.037887
     }
   },
-  "sha": "bc28ca9f5dfeb94f15c395a58aa73cc6bc751a71",
+  "sha": "50202ba5ba30dc6b1ef46a59ca0801876f9b7b94",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
