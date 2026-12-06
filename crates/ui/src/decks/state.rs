@@ -48,10 +48,7 @@ pub(super) enum ArchiveJob {
         name: String,
     },
     Export {
-        path: PathBuf,
-        /// What the toast calls the package. A toast does not break a long
-        /// path, so a phone names the file instead.
-        label: String,
+        file: rune::FileHandle,
         collection: PathBuf,
         media_dir: PathBuf,
         name: String,

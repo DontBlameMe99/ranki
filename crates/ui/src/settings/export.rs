@@ -8,12 +8,12 @@ use std::{
 };
 
 use ranki_format::backup::data_dir;
-use rune::{El, FileDialogOptions, Tx};
+use rune::{El, FileDialogOptions, FileHandle, Tx};
 
 use crate::{
     app::{State as AppState, ToastKind},
-    components::Tone,
-    icons,
+    components::{Tip, Tone},
+    icons, save,
     theme::{Palette, Style, TEXT_CAPTION, muted_ink},
 };
 
@@ -41,14 +41,11 @@ impl Default for Job {
     }
 }
 
-/// The paths one export reads from and writes to.
+/// The paths one export reads from, and the file it fills.
 struct Request {
     collection: PathBuf,
     media_dir: PathBuf,
-    destination: PathBuf,
-    /// What the toasts call the destination. A toast does not break a long
-    /// path, so a phone names the file instead.
-    label: String,
+    file: FileHandle,
 }
 
 /// The manual full export row, inside the shared Export data card.
@@ -74,13 +71,25 @@ pub(super) fn export_row(
             |app: &mut AppState, tx: &mut Tx| export_collection(app, tx),
         )
     };
-    setting_row(
+    let row = setting_row(
         compact,
         "Export collection",
         Some("Save every deck, note, and media file as one .colpkg backup."),
         control,
         colors,
-    )
+    );
+    // A phone picks the destination in the system file picker, which has no
+    // starting folder to name.
+    if cfg!(target_os = "android") {
+        return row;
+    }
+    let directory = data_dir(&state.options.paths.collection)
+        .display()
+        .to_string();
+    row.tip_rows([
+        String::from("Saves to the file you choose"),
+        format!("Starting in {directory}"),
+    ])
 }
 
 /// Asks where the backup goes, then writes it on a worker thread.
@@ -94,35 +103,16 @@ pub(super) fn export_collection(state: &mut AppState, tx: &mut Tx) {
     }
     let collection = state.options.paths.collection.clone();
     let media_dir = state.options.paths.media_dir.clone();
-    // Android refuses the path-based dialog, so the phone writes the package
-    // into the one folder it can reach without asking.
-    if cfg!(target_os = "android") {
-        let destination = default_destination(&collection);
-        start(
-            state,
-            Request {
-                collection,
-                media_dir,
-                destination,
-                label: String::from(FILE_NAME),
-            },
-        );
-        return;
-    }
-    let directory = collection
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     let options = FileDialogOptions {
         title: String::from("Export collection"),
-        directory: Some(directory),
+        directory: Some(data_dir(&collection).to_path_buf()),
         file_name: Some(String::from(FILE_NAME)),
         ..FileDialogOptions::default()
     }
     .filter("Anki collection package", &["colpkg"]);
-    tx.save_file(options, move |app: &mut AppState, result, _tx| {
-        let destination = match result {
-            Ok(Some(path)) => with_package_extension(path),
+    tx.pick_save_file(options, move |app: &mut AppState, result, _tx| {
+        let file = match result {
+            Ok(Some(file)) => named(file),
             Ok(None) => return,
             Err(error) => {
                 app.toast(
@@ -132,33 +122,28 @@ pub(super) fn export_collection(state: &mut AppState, tx: &mut Tx) {
                 return;
             }
         };
-        if is_active_collection(&destination, &collection) {
+        let live = file
+            .path()
+            .is_some_and(|path| is_active_collection(path, &collection));
+        if live {
             app.toast(
                 ToastKind::Error,
                 format!(
                     "{} is the live collection. Choose another file.",
-                    destination.display()
+                    save::describe(&file)
                 ),
             );
             return;
         }
-        let label = destination.display().to_string();
         start(
             app,
             Request {
                 collection,
                 media_dir,
-                destination,
-                label,
+                file,
             },
         );
     });
-}
-
-/// The backup path a phone uses: the app's data directory, beside the
-/// collection it copies.
-fn default_destination(collection: &Path) -> PathBuf {
-    data_dir(collection).join(FILE_NAME)
 }
 
 /// Starts the export and shows the in-flight message.
@@ -166,7 +151,10 @@ fn start(state: &mut AppState, request: Request) {
     state.settings.export.running = true;
     state.toast(
         ToastKind::Success,
-        format!("Exporting the collection to {}...", request.label),
+        format!(
+            "Exporting the collection to {}...",
+            save::describe(&request.file)
+        ),
     );
     let slot = Arc::clone(&state.settings.export.result);
     let spawned = thread::Builder::new()
@@ -186,13 +174,26 @@ fn start(state: &mut AppState, request: Request) {
 
 /// Writes the backup through the same path the CLI uses.
 fn write(request: &Request) -> Report {
-    ranki_format::export_colpkg(
+    let exported = save::write_package(
+        &request.file,
         &request.collection,
-        &request.media_dir,
-        &request.destination,
-    )
-    .map(|()| format!("Exported the collection to {}", request.label))
-    .map_err(|error| format!("Could not export the collection: {error}"))
+        |destination| {
+            ranki_format::export_colpkg(
+                &request.collection,
+                &request.media_dir,
+                destination,
+            )
+            .map_err(|error| error.to_string())
+        },
+    );
+    exported
+        .map(|()| {
+            format!(
+                "Exported the collection to {}",
+                save::describe(&request.file)
+            )
+        })
+        .map_err(|error| format!("Could not export the collection: {error}"))
 }
 
 /// Adopts a finished export. Returns whether the screen changed.
@@ -224,6 +225,15 @@ fn is_active_collection(destination: &Path, collection: &Path) -> bool {
     resolved(destination) == resolved(collection)
 }
 
+/// The handle with Anki's package extension on a name that lacks one. Android
+/// names the document itself, so only a path can need it.
+fn named(file: FileHandle) -> FileHandle {
+    let extended = file.path().map(|path| {
+        FileHandle::from_path(with_package_extension(path.to_path_buf()))
+    });
+    extended.unwrap_or(file)
+}
+
 /// The package extension Anki's export adds when the name has none.
 fn with_package_extension(path: PathBuf) -> PathBuf {
     if path.is_dir() {
@@ -240,15 +250,13 @@ mod tests {
     use std::fs;
     #[cfg(unix)]
     use std::os::unix;
-    use std::path::Path;
     use std::sync::{Arc, Mutex};
 
     use ranki_model::{NewNote, Store};
-    use rune::{Env, Runtime};
+    use rune::{Env, FileHandle, Runtime};
 
     use super::{
-        Request, default_destination, is_active_collection, poll,
-        with_package_extension, write,
+        Request, is_active_collection, poll, with_package_extension, write,
     };
     use crate::app::{Launch, State, ToastKind, View, view as app_view};
 
@@ -279,12 +287,11 @@ mod tests {
         (dir, state)
     }
 
-    fn request(state: &State, destination: &Path) -> Request {
+    fn request(state: &State, file: FileHandle) -> Request {
         Request {
             collection: state.options.paths.collection.clone(),
             media_dir: state.options.paths.media_dir.clone(),
-            destination: destination.to_path_buf(),
-            label: destination.display().to_string(),
+            file,
         }
     }
 
@@ -292,7 +299,9 @@ mod tests {
     fn an_export_writes_a_colpkg_and_reports_the_path() {
         let (dir, state) = launched();
         let destination = dir.path().join("backup.colpkg");
-        let message = write(&request(&state, &destination)).unwrap();
+        let message =
+            write(&request(&state, FileHandle::from_path(&destination)))
+                .unwrap();
 
         assert!(message.contains("backup.colpkg"), "{message}");
         let bytes = fs::read(&destination).unwrap();
@@ -301,15 +310,15 @@ mod tests {
     }
 
     #[test]
-    fn a_phone_export_lands_in_the_app_data_directory() {
-        let (dir, state) = launched();
-        let destination = default_destination(&state.options.paths.collection);
+    fn a_phone_export_fills_the_chosen_document() {
+        let (_dir, state) = launched();
+        let file = FileHandle::from_bytes("collection.colpkg", Vec::new());
 
-        assert_eq!(destination, dir.path().join("collection.colpkg"));
-        let message = write(&request(&state, &destination)).unwrap();
+        let message = write(&request(&state, file.clone())).unwrap();
+
         assert!(message.contains("collection.colpkg"), "{message}");
-        let bytes = fs::read(&destination).unwrap();
-        assert_eq!(bytes.get(..2), Some(&b"PK"[..]), "not a zip archive");
+        let package = file.read_bytes().unwrap();
+        assert_eq!(package.get(..2), Some(&b"PK"[..]), "not a zip archive");
     }
 
     #[test]
@@ -317,7 +326,8 @@ mod tests {
         let (dir, state) = launched();
         let blocked = dir.path().join("blocked.colpkg");
         fs::create_dir(&blocked).unwrap();
-        let message = write(&request(&state, &blocked)).unwrap_err();
+        let message = write(&request(&state, FileHandle::from_path(&blocked)))
+            .unwrap_err();
 
         assert!(message.contains("Could not export"), "{message}");
     }
