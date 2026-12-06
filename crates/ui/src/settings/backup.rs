@@ -32,7 +32,7 @@ pub(super) fn backup_card(
         .cursor(Cursor::Pointer)
         .key("backup-enabled");
 
-    let keep_control = kit::NumberField::new(&state.settings.backup_keep)
+    let keep_field = kit::NumberField::new(&state.settings.backup_keep)
         .label("Keep backups")
         .range(0.0..=f64::from(MAX_BACKUP_KEEP))
         .integer()
@@ -53,8 +53,8 @@ pub(super) fn backup_card(
             let stored = s.options.backup.keep;
             s.settings.backup_keep.set_value(Some(f64::from(stored)));
         })
-        .build(&kit)
-        .key("backup-keep");
+        .build(&kit);
+    let keep_control = components::land(keep_field).key("backup-keep");
 
     card(
         colors,
