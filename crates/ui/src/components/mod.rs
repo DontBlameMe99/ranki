@@ -129,3 +129,11 @@ pub fn pressable(shades: Shades, element: El) -> El {
 pub fn text_field(field: El) -> El {
     field.role("textbox").cursor(Cursor::Default)
 }
+
+/// A control in a row lands where the row puts it. A kit field carries its own
+/// layout spring, so a window that resized under one left the field and its
+/// step buttons sliding after the card while the rest of the row landed.
+#[must_use]
+pub fn land(control: El) -> El {
+    control.motion(rune::Spring::NONE)
+}

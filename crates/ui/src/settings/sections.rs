@@ -159,7 +159,7 @@ pub(super) fn study_card(
         .cursor(Cursor::Pointer)
         .key("study-leech");
 
-    let threshold_control = kit::NumberField::new(&state.settings.threshold)
+    let threshold_field = kit::NumberField::new(&state.settings.threshold)
         .label("Leech threshold")
         .range(1.0..=f64::from(MAX_LEECH_THRESHOLD))
         .integer()
@@ -180,8 +180,9 @@ pub(super) fn study_card(
             let stored = s.settings.leech_threshold;
             s.settings.threshold.set_value(Some(f64::from(stored)));
         })
-        .build(&kit)
-        .key("study-threshold");
+        .build(&kit);
+    let threshold_control =
+        components::land(threshold_field).key("study-threshold");
 
     let configured_action = state.settings.leech_action;
     let action_control = components::Segmented::new(
@@ -203,7 +204,7 @@ pub(super) fn study_card(
     })
     .build(colors);
 
-    let rollover_control = kit::NumberField::new(&state.settings.rollover_hour)
+    let rollover_field = kit::NumberField::new(&state.settings.rollover_hour)
         .label("Next day starts at")
         .range(0.0..=23.0)
         .integer()
@@ -224,8 +225,9 @@ pub(super) fn study_card(
             let stored = s.settings.rollover;
             s.settings.rollover_hour.set_value(Some(f64::from(stored)));
         })
-        .build(&kit)
-        .key("study-rollover");
+        .build(&kit);
+    let rollover_control =
+        components::land(rollover_field).key("study-rollover");
 
     card(
         colors,
