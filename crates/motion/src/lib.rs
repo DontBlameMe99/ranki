@@ -227,6 +227,19 @@ pub const fn land(spring: Spring, animations: bool) -> Spring {
     if animations { spring } else { Spring::NONE }
 }
 
+/// Content that gives way to other content in the same place: the next card on
+/// the study stage, the summary after the last one, the controls that swap
+/// when the answer shows.
+///
+/// Rune fades every element that mounts, and a replacement fading in over what
+/// it replaces draws both at once: two cards' text on one another. Landing it
+/// draws what arrives whole on its frame and drops what it leaves on that same
+/// frame, as the shell does for the dialog a menu opens.
+#[must_use]
+pub fn land_whole(element: El) -> El {
+    element.transition(Transition::none()).instant_changes()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{animations, land};

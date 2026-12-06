@@ -1,8 +1,8 @@
 //! Study screen: top bar, card stage, controls, and the session summary.
 
 use ranki_motion::animations as motion;
-use ranki_motion::land;
-use rune::{Cx, El, ScrollSpec, TextStyle, Transition, col, el, row, text};
+use ranki_motion::land_whole;
+use rune::{Cx, El, ScrollSpec, TextStyle, col, el, row, text};
 
 use crate::{
     app::State as AppState,
@@ -169,7 +169,6 @@ impl State {
             .unwrap_or(800.0);
         let stage_height = fitted_stage_height(viewport_height, parent_width);
         let animations = state.animations();
-        let spring = land(motion().settle, animations);
         let swap = motion().stage;
 
         let body = if review.current.is_none()
@@ -279,20 +278,13 @@ impl State {
                             )
                         }))
                 });
+                // An occlusion card's picture and its revealed masks land with
+                // the panel. Every other answer fades in instead: the stage
+                // lands what changes inside it, so the answer opts back in.
                 let mut answer_group = col().key("review-answer");
-                if occlusion {
-                    // The picture and its revealed masks land at once, and
-                    // leave with the panel.
-                    answer_group = answer_group.transition(if animations {
-                        Transition::asymmetric(
-                            Transition::none(),
-                            Transition::opacity(),
-                        )
-                    } else {
-                        Transition::none()
-                    });
-                } else {
+                if !occlusion {
                     answer_group = answer_group
+                        .animated_changes()
                         .transition(swap.effect_at(animations))
                         .transition_motion(
                             swap.enter_at(animations),
@@ -333,29 +325,38 @@ impl State {
             .w_full()
             .grow(1.0)
             .min_h(0.0);
-            let panel = col()
-                .key(format!("review-stage-{card_id}-{}", review.animation_seq))
-                .w(card_width)
-                .h(stage_height)
-                .pad(stage_padding(stage_height))
-                .rounded(Rounding::Stage)
-                .clipped(Rounding::Stage)
-                .fill(colors.surface0)
-                .transition(swap.effect_at(animations))
-                .motion(spring)
-                .child(scroll);
-            col()
-                .grow(1.0)
-                .w_full()
-                .items_center()
-                .justify_center()
-                .gap_by(Space::SECTION)
-                .child(panel)
-                .child(if review.phase == Phase::Question {
-                    controls::reveal_button(state, card_width)
-                } else {
-                    controls::rating_row(state, style, card_width)
-                })
+            // The next card takes the last one's place whole. Its key carries
+            // the card and the sequence, so a grade, a suspend, or an undo
+            // mounts a new panel, and a panel fading in over the one leaving
+            // draws two cards at once.
+            let panel = land_whole(
+                col()
+                    .key(format!(
+                        "review-stage-{card_id}-{}",
+                        review.animation_seq
+                    ))
+                    .w(card_width)
+                    .h(stage_height)
+                    .pad(stage_padding(stage_height))
+                    .rounded(Rounding::Stage)
+                    .clipped(Rounding::Stage)
+                    .fill(colors.surface0)
+                    .child(scroll),
+            );
+            land_whole(
+                col()
+                    .grow(1.0)
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .gap_by(Space::SECTION)
+                    .child(panel)
+                    .child(if review.phase == Phase::Question {
+                        controls::reveal_button(state, card_width)
+                    } else {
+                        controls::rating_row(state, style, card_width)
+                    }),
+            )
         };
 
         col()
