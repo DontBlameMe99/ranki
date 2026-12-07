@@ -93,10 +93,12 @@ fn launch_store(collection: &Path) -> ReopeningCollection {
     ReopeningCollection::creating(collection)
 }
 
-/// A read on a thread that cannot start stays on the window's connection.
+/// A read on a thread that cannot start runs on this one, through the same
+/// store, so a fresh install still gets its collection.
 fn read_now(state: &mut State) {
     let now = decks::unix_now();
-    let result = read(state.store.as_ref(), now);
+    let store = launch_store(&state.options.paths.collection);
+    let result = read(&store, now);
     adopt(state, result);
 }
 
