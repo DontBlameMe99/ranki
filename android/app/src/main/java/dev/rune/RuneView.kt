@@ -115,7 +115,8 @@ open class RuneView(
      *
      * A `SurfaceView` shows an empty, black surface from `surfaceCreated` until a frame reaches
      * it, so a host can cover it with a window of its own and close that window here. The frame
-     * and the closed cover reach the screen in the same composition.
+     * is already queued on the surface when this runs, so the cover lifts in the same vsync
+     * instead of waiting through the next frame.
      */
     var onFirstFrame: (() -> Unit)? = null
     private var firstFrameDrawn = false
@@ -688,9 +689,8 @@ open class RuneView(
         nativeFrame()
         if (!firstFrameDrawn) {
             firstFrameDrawn = true
-            // The frame is already on its way to the surface, so close the cover in this same
-            // vsync: the frame and the closed window reach the screen in one composition. A
-            // callback at the next vsync would hold the cover through another full redraw.
+            // The frame is already queued on the surface, so close the cover in this same vsync
+            // rather than posting a callback that the next vsync runs after another redraw.
             onFirstFrame?.invoke()
         }
     }

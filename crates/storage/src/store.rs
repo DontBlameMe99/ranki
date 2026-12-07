@@ -1356,17 +1356,13 @@ impl Collection {
     ///
     /// # Errors
     ///
-    /// Returns an error when the new collection cannot be created, or when a
-    /// collection that appeared in the meantime cannot be opened.
+    /// Returns [`Collection::open`]'s error for a collection that is there,
+    /// and [`Collection::create`]'s error otherwise.
     pub fn open_or_create(path: &Path) -> Result<Self, StoreError> {
         if path.exists() {
-            return Self::open(path);
-        }
-        match Self::create(path) {
-            Ok(collection) => Ok(collection),
-            // A first launch on two threads races on the same path: one creates
-            // the file and the other opens what it wrote.
-            Err(created) => Self::open(path).map_err(|_| created),
+            Self::open(path)
+        } else {
+            Self::create(path)
         }
     }
 

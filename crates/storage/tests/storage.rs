@@ -523,6 +523,11 @@ fn deck_cards_reads_a_deck_through_both_stores() {
 fn a_creating_store_makes_the_collection_a_first_launch_lacks() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("collection.anki2");
+    let plain = ReopeningCollection::new(&path);
+    assert!(plain.decks().is_err(), "a plain store has no collection");
+    assert!(!path.exists(), "a plain store creates nothing");
+    drop(plain);
+
     let modified = ReopeningCollection::creating(&path)
         .collection_modified()
         .expect("stamp");
@@ -533,14 +538,6 @@ fn a_creating_store_makes_the_collection_a_first_launch_lacks() {
         !opened.models().expect("models").is_empty(),
         "a created collection carries the stock note types"
     );
-}
-
-#[test]
-fn a_plain_store_refuses_a_missing_collection() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let path = directory.path().join("collection.anki2");
-    assert!(ReopeningCollection::new(&path).decks().is_err());
-    assert!(!path.exists(), "a plain store creates nothing");
 }
 
 #[test]
