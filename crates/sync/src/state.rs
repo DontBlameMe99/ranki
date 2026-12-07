@@ -27,6 +27,13 @@ pub struct SyncState {
     /// Long-lived host key.
     pub host_key: String,
     /// Last successful remote collection modification time in milliseconds.
+    ///
+    /// With [`Self::last_usn`] this is the server collection this copy is based
+    /// on. `sync/upload` has no precondition, so two copies that read the same
+    /// USN both upload as the next one and the later upload replaces the
+    /// earlier. The number cannot show that, because both writes used it, but
+    /// the stamp for that number can: the server reports this copy's own stamp
+    /// until another upload replaces the collection.
     pub last_mod: Option<i64>,
     /// Local collection modification time the last successful sync covered.
     ///
@@ -35,6 +42,9 @@ pub struct SyncState {
     /// local change too.
     pub last_local_mod: Option<i64>,
     /// Last server USN observed during a successful sync.
+    ///
+    /// This is also the number the last upload wrote, so it pairs with
+    /// [`Self::last_mod`] to notice an upload another copy replaced.
     pub last_usn: i32,
     /// Last media USN observed during a successful sync.
     /// Last media USN observed during a successful sync.

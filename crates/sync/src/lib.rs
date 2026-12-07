@@ -26,7 +26,10 @@
 //! [`SyncClient::sync`] and are never written to disk or diagnostics.
 //!
 //! Callers choose [`SyncClient::full_upload`] or [`SyncClient::full_download`]
-//! explicitly when [`SyncOutcome::Conflict`] is returned.
+//! explicitly when [`SyncOutcome::Conflict`] is returned. A caller that writes
+//! the collection on one thread builds the client with
+//! [`SyncClient::stage_install`], which leaves a download or merge as a
+//! [`StagedCollection`] to install on that thread.
 
 mod client;
 mod error;
@@ -38,8 +41,8 @@ mod transport;
 mod wire;
 
 pub use client::{
-    Credentials, MediaProgress, MediaProgressFn, RemoteStatus, SyncClient,
-    SyncOutcome, SyncedCollection,
+    Credentials, MediaProgress, MediaProgressFn, RemoteStatus,
+    StagedCollection, SyncClient, SyncOutcome, SyncedCollection,
 };
 pub use error::{Result, SyncError};
 pub use mock::{MockResponse, MockTransport, RecordedRequest};

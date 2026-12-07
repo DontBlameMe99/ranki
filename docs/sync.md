@@ -28,6 +28,10 @@ A row both copies changed keeps the later modification time, and a tie keeps the
 local row. A row only one copy changed is taken as it is. Deletion comes first: a
 note deleted on one copy stays deleted even when the other copy edited it later.
 
+If another device replaces this copy's last upload before the next sync, that
+sync combines the two copies the same way instead of taking the other one as a
+whole, so neither device's changes are lost.
+
 A merge needs the two copies to agree on the collection's structure, which decks,
 note types, and presets make up. When their structure stamps differ, sync asks
 which copy to keep instead.
