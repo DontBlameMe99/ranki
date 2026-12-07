@@ -456,8 +456,11 @@ impl<T: SyncTransport> SyncClient<T> {
         let bytes = fs::read(file.path())?;
         self.send_collection(&bytes)?;
         self.adopt_server_stamps(info.mod_time, stamps.usn)?;
-        // The replacement is the last step, so a write that landed while the
-        // upload ran keeps the live collection. The next sync publishes it.
+        // The backup is a link to the live file, so anything written before the
+        // replacement below is in it. Taking it first leaves the local
+        // modification check next to the replacement: a write that lands while
+        // the upload ran aborts the merge, and the live collection keeps it.
+        self.backup_collection()?;
         if let Some(expected) = expected_local_mod
             && read_local_info(&self.collection, false)?.mod_time != expected
         {
@@ -465,7 +468,6 @@ impl<T: SyncTransport> SyncClient<T> {
                 "local collection changed during sync",
             )));
         }
-        self.backup_collection()?;
         file.persist(&self.collection)
             .map_err(|error| SyncError::Io(error.to_string()))?;
         self.record_success()?;

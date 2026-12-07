@@ -1190,6 +1190,123 @@ fn a_deck_deletion_before_the_last_sync_does_not_block_a_merge() -> TestResult {
     Ok(())
 }
 
+/// A write that lands while the merged collection is being uploaded keeps the
+/// live collection, and the next sync merges it in.
+#[test]
+fn a_merge_keeps_a_collection_edited_while_it_uploads() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 1))?;
+    write_note(&fixture.collection, (0, 300, -1), "local")?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_usn: 4,
+            ..SyncState::default()
+        },
+    )?;
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (500, 100, 1))?;
+    mark_synced(&remote)?;
+    write_note(&remote, (7, 450, 6), "phone")?;
+    let before = fs::read(&fixture.collection)?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((500, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((600, 100, false, now_secs()?))?,
+        );
+    let mut client = fixture.client(EditOnUpload {
+        inner: transport,
+        collection: fixture.collection.clone(),
+    })?;
+
+    let error = client.sync(None);
+
+    assert!(
+        matches!(
+            error,
+            Err(SyncError::Conflict(ref reason))
+                if reason == "local collection changed during sync"
+        ),
+        "{error:?}"
+    );
+    // The write kept the live collection, so it holds the row the other side
+    // wrote, and a retry merges it.
+    assert_eq!(
+        note_fields(&fixture.collection, 0)?.as_deref(),
+        Some("local")
+    );
+    assert_eq!(note_fields(&fixture.collection, 7)?, None);
+    assert!(
+        column_i64(&fixture.collection, "SELECT mod FROM col WHERE id = 1")?
+            > 200
+    );
+    assert_ne!(fs::read(&fixture.collection)?, before);
+    Ok(())
+}
+
+/// Edits the live collection while an upload is in flight, the way another
+/// writer in the window does.
+struct EditOnUpload {
+    inner: MockTransport,
+    collection: PathBuf,
+}
+
+impl SyncTransport for EditOnUpload {
+    fn host_key(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        self.inner.host_key(body)
+    }
+
+    fn meta(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        self.inner.meta(body)
+    }
+
+    fn upload(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        {
+            let connection = Connection::open(&self.collection)?;
+            connection
+                .execute("UPDATE col SET mod = mod + 1 WHERE id = 1", [])?;
+        }
+        self.inner.upload(body)
+    }
+
+    fn download(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        self.inner.download(body)
+    }
+
+    fn media_begin(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        self.inner.media_begin(body)
+    }
+
+    fn media_changes(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        self.inner.media_changes(body)
+    }
+
+    fn media_download(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        self.inner.media_download(body)
+    }
+
+    fn set_endpoint(&mut self, endpoint: &str) -> TestResult<()> {
+        self.inner.set_endpoint(endpoint)
+    }
+
+    fn set_host_key(&mut self, key: &str) {
+        self.inner.set_host_key(key);
+    }
+
+    fn retry_policy(&self) -> RetryPolicy {
+        self.inner.retry_policy()
+    }
+}
+
 /// A stamp that is not the one this upload wrote belongs to another device, so
 /// the next sync still fetches its write.
 #[test]
