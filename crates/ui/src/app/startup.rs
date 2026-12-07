@@ -74,7 +74,9 @@ pub fn start(state: &mut State, waker: Waker) {
     let spawned = thread::Builder::new()
         .name(String::from("ranki-startup"))
         .spawn(move || {
-            let store = ReopeningCollection::new(&collection);
+            // A fresh install has no collection yet: the launch read creates
+            // it here, on this thread, rather than before the window opened.
+            let store = ReopeningCollection::creating(&collection);
             let result = read(&store, now);
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
             waker();

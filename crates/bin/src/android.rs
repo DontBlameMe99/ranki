@@ -15,7 +15,6 @@ use ranki_model::DataPaths;
 use ranki_model::Settings;
 use ranki_model::UiState;
 use ranki_model::config::parse;
-use ranki_storage::Collection;
 use ranki_storage::ReopeningCollection;
 use ranki_sync::SyncOutcome;
 
@@ -162,17 +161,13 @@ fn non_empty(value: &OsString) -> bool {
     !value.is_empty()
 }
 
+/// Creates the folders the app writes to. The collection itself is opened by
+/// the launch read, on its own thread, so the window never waits for SQLite.
 fn prepare(data_dir: &Path, config_dir: &Path) -> Result<(), String> {
     let paths = DataPaths::new(data_dir);
     fs::create_dir_all(data_dir).map_err(|error| error.to_string())?;
     fs::create_dir_all(&paths.media_dir).map_err(|error| error.to_string())?;
-    fs::create_dir_all(config_dir).map_err(|error| error.to_string())?;
-    let opened = if paths.collection.exists() {
-        Collection::open(&paths.collection)
-    } else {
-        Collection::create(&paths.collection)
-    };
-    opened.map(drop).map_err(|error| error.to_string())
+    fs::create_dir_all(config_dir).map_err(|error| error.to_string())
 }
 
 fn load_config(config_dir: &Path) -> Config {
