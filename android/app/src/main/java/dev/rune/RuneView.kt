@@ -111,12 +111,10 @@ open class RuneView(
     var onDocumentPick: ((requestId: Long, intent: Intent) -> Unit)? = null
 
     /**
-     * Runs once, on the UI thread, right after Rune has drawn its first frame into the surface.
+     * Runs once, on the UI thread, after Rune has drawn its first frame into the surface.
      *
      * A `SurfaceView` shows an empty, black surface from `surfaceCreated` until a frame reaches
-     * it, so a host can cover it with a window of its own and close that window here. The frame
-     * is already queued on the surface when this runs, so the cover lifts in the same vsync
-     * instead of waiting through the next frame.
+     * it, so a host can cover it with a window of its own and close that window here.
      */
     var onFirstFrame: (() -> Unit)? = null
     private var firstFrameDrawn = false
@@ -689,9 +687,9 @@ open class RuneView(
         nativeFrame()
         if (!firstFrameDrawn) {
             firstFrameDrawn = true
-            // The frame is already queued on the surface, so close the cover in this same vsync
-            // rather than posting a callback that the next vsync runs after another redraw.
-            onFirstFrame?.invoke()
+            // The frame reaches the surface on the next vsync. Close the cover then, not while
+            // the surface still holds its empty buffer.
+            Choreographer.getInstance().postFrameCallback { onFirstFrame?.invoke() }
         }
     }
 

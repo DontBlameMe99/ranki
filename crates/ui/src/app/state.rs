@@ -180,6 +180,21 @@ pub struct State {
     #[cfg(feature = "frame-hud")]
     pub hud: Hud,
 }
+/// The size the first commit assumes while the root's layout callback has yet
+/// to report the window's own. A phone opens fullscreen on a window narrower
+/// than the desktop shell's threshold, so it draws the shell it shows in its
+/// first frame; the desktop keeps the size its window is asked to open at.
+const FIRST_WIDTH: f32 = if cfg!(target_os = "android") {
+    390.0
+} else {
+    1280.0
+};
+const FIRST_HEIGHT: f32 = if cfg!(target_os = "android") {
+    844.0
+} else {
+    800.0
+};
+
 /// Scene work that needs the frame's `Tx`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PendingScene {
@@ -262,8 +277,8 @@ impl State {
             reported_dark: Cell::new(None),
             drawn_theme,
             system_reduced_motion: Cell::new(false),
-            width: 1280.0,
-            height: 800.0,
+            width: FIRST_WIDTH,
+            height: FIRST_HEIGHT,
             clock: 0.0,
             // The app always opens on Decks, whatever screen was last open.
             view: View::Decks,
