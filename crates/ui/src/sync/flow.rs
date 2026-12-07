@@ -1,6 +1,7 @@
 //! The window's sync lifecycle: the startup sync, the progress poll, and the
 //! frame that ends a run.
 
+use std::cell::Cell;
 use std::sync::PoisonError;
 
 use ranki_sync::{SyncError, SyncOutcome};
@@ -25,18 +26,33 @@ const MEDIA_RETRIES: u8 = 3;
 /// meanwhile runs once the window is back.
 const MEDIA_RETRY_SECONDS: f64 = 30.0;
 
-/// How long the window must have drawn nothing before its return counts as
-/// coming back to the app. Switching to another app for a moment is not worth
-/// a request to `AnkiWeb`.
-const AWAY_SECONDS: f64 = 5.0;
-
 /// Shortest gap between two syncs a return to the app starts.
+///
+/// A return within this of the last sync finds what that sync brought, so it
+/// is not worth a second request to `AnkiWeb`.
 const RETURN_SYNC_SECONDS: f64 = 10.0;
+
+thread_local! {
+    /// Set when a host says the window came back to the front, and taken by
+    /// the frame that follows.
+    ///
+    /// A host reports this on the frame's own thread, right before the frame
+    /// that resumes.
+    static RETURNED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Records that the window came back to the foreground.
+///
+/// A phone has no window focus to report, so its activity says so itself
+/// before it hands the resume to Rune. The frame that follows syncs.
+pub fn foreground() {
+    RETURNED.set(true);
+}
 
 /// Syncs when the window comes to the front.
 ///
-/// A phone reports this when the app opens. Desktop reports it on every focus
-/// change, and it is the window coming back from another app.
+/// The desktop reports this on every focus change, and it is the window
+/// coming back from another app.
 pub fn focus(state: &mut AppState, focused: bool, tx: &mut Tx) {
     if focused {
         // The frame's own time. The window's clock is the last poll's, which a
@@ -46,15 +62,13 @@ pub fn focus(state: &mut AppState, focused: bool, tx: &mut Tx) {
     }
 }
 
-/// Syncs when the window returns after it drew nothing for [`AWAY_SECONDS`].
-///
-/// Frames stop while the window is hidden, minimised, or in the background on
-/// a phone, so the clock jumps by the time it spent away. A phone reports a
-/// return from the background this way alone, with no focus change.
-pub fn resume(state: &mut AppState, away: f64, tx: &mut Tx) {
-    if state.started && away >= AWAY_SECONDS {
-        return_to_app(state, state.clock + away, tx);
+/// Starts the sync a host's return owes, on the frame that follows it.
+fn reached_foreground(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
+    if !RETURNED.replace(false) {
+        return false;
     }
+    return_to_app(state, now, tx);
+    true
 }
 
 /// Starts the sync a return to the app runs at `returned`, unless the last one
@@ -68,7 +82,24 @@ fn return_to_app(state: &mut AppState, returned: f64, tx: &mut Tx) {
     {
         return;
     }
+    // A run in flight already asks `AnkiWeb` what changed, and an import is
+    // writing the collection, so the return syncs once either ends.
+    if state.sync.busy() || state.import_running {
+        state.sync.owed = true;
+        return;
+    }
     start(state, tx);
+}
+
+/// Runs the sync a return to the app owed while a run or an import held the
+/// collection.
+fn owed_sync(state: &mut AppState, tx: &mut Tx) -> bool {
+    if !state.sync.owed || state.sync.busy() || state.import_running {
+        return false;
+    }
+    state.sync.owed = false;
+    start(state, tx);
+    true
 }
 
 /// Starts the automatic sync the window performs when it opens, and the one a
@@ -139,6 +170,8 @@ pub fn adopt_startup(state: &mut AppState) {
 /// Reports background progress and wakes the frame that ends it.
 pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let mut changed = retry_media(state, tx);
+    changed |= reached_foreground(state, now, tx);
+    changed |= owed_sync(state, tx);
     let (activity, media, result) = {
         let mut guard = shared(&state.sync.shared);
         (guard.activity, guard.media, guard.result.take())
@@ -155,6 +188,7 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         state.sync.completed_at = Some(now);
         state.sync.deadline = None;
         finish(state, job, tx);
+        owed_sync(state, tx);
         tx.request_poll();
         return true;
     }
@@ -283,14 +317,14 @@ mod tests {
     use ranki_sync::{SyncError, SyncOutcome, SyncedCollection};
     use rune::Tx;
 
-    use crate::app::{State as AppState, poll as app_poll};
+    use crate::app::State as AppState;
     use crate::sync::fixture::window;
     use crate::sync::job::{JobResult, shared};
-    use crate::sync::{MediaRun, SyncRun};
+    use crate::sync::{MediaRun, SyncActivity, SyncRun};
 
     use super::{
         MEDIA_RETRIES, MEDIA_RETRY_SECONDS, RETURN_SYNC_SECONDS, adopt_startup,
-        focus, poll, resume, return_to_app,
+        focus, foreground, poll, return_to_app,
     };
 
     /// A window whose media runner counts calls instead of reaching the
@@ -370,29 +404,35 @@ mod tests {
         assert_eq!(await_sync_calls(&calls), 1);
     }
 
+    /// A phone reports its own returns, because its host has no window focus
+    /// to report. The frame after the report starts the sync.
     #[test]
-    fn a_window_that_comes_back_after_a_while_syncs() {
+    fn a_reported_return_syncs_on_the_frame_that_follows() {
         let directory = tempfile::tempdir().expect("temp dir");
         let (mut state, calls) = window_with_idle_runs(directory.path());
         let mut tx = Tx::default();
         state.started = true;
+        state.clock = 60.0;
 
-        resume(&mut state, 60.0, &mut tx);
+        foreground();
+        frame(&mut state, 200.0, &mut tx);
 
         assert_eq!(await_sync_calls(&calls), 1);
     }
 
+    /// One resume is one sync, however many frames it takes to show.
     #[test]
-    fn a_moment_away_is_not_a_return() {
+    fn a_reported_return_is_taken_once() {
         let directory = tempfile::tempdir().expect("temp dir");
         let (mut state, calls) = window_with_idle_runs(directory.path());
         let mut tx = Tx::default();
         state.started = true;
 
-        resume(&mut state, 1.0, &mut tx);
+        foreground();
+        frame(&mut state, 200.0, &mut tx);
+        frame(&mut state, 201.0, &mut tx);
 
-        assert_eq!(media_calls(&calls), 0);
-        assert!(state.sync.running.is_none());
+        assert_eq!(await_sync_calls(&calls), 1);
     }
 
     #[test]
@@ -437,18 +477,48 @@ mod tests {
         assert_eq!(await_sync_calls(&calls), 1);
     }
 
-    /// The cooldown counts from the return, not from the last frame the window
-    /// drew, which `app::poll` leaves behind by the time it asks.
+    /// A run in flight already asks `AnkiWeb` what changed, so a return that
+    /// lands during one syncs once it ends instead of being dropped.
     #[test]
-    fn a_return_after_a_long_trip_syncs_right_after_a_sync() {
+    fn a_return_during_a_run_syncs_when_it_ends() {
         let directory = tempfile::tempdir().expect("temp dir");
         let (mut state, calls) = window_with_idle_runs(directory.path());
         state.started = true;
-        state.clock = 101.0;
-        state.sync.completed_at = Some(100.0);
+        let mut tx = Tx::default();
+        state.sync.running = Some(SyncActivity::Syncing);
+
+        foreground();
+        frame(&mut state, 200.0, &mut tx);
+
+        assert_eq!(media_calls(&calls), 0);
+        assert!(state.sync.owed);
+
+        shared(&state.sync.shared).result =
+            Some(JobResult::Media { result: Ok(()) });
+        frame(&mut state, 201.0, &mut tx);
+
+        assert_eq!(await_sync_calls(&calls), 1);
+        assert!(!state.sync.owed);
+    }
+
+    /// An import writes the collection, so a return waits for it rather than
+    /// reading it half written.
+    #[test]
+    fn a_return_during_an_import_syncs_when_it_ends() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, calls) = window_with_idle_runs(directory.path());
+        state.started = true;
+        state.import_running = true;
         let mut tx = Tx::default();
 
-        app_poll(&mut state, 200.0, &mut tx);
+        foreground();
+        frame(&mut state, 200.0, &mut tx);
+
+        assert_eq!(media_calls(&calls), 0);
+        assert!(state.sync.owed);
+
+        state.import_running = false;
+        frame(&mut state, 201.0, &mut tx);
 
         assert_eq!(await_sync_calls(&calls), 1);
     }

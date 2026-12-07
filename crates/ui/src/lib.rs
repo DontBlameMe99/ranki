@@ -45,6 +45,7 @@ use std::time::Duration;
 pub use app::SchedulerUpdate;
 pub use bench::{BenchApp, BenchKey};
 pub use ranki_model::ThemeChoice;
+pub use sync::foreground;
 
 /// Writes settings changed in the window back to the shared config file.
 pub type SettingsSaver =

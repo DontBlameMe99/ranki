@@ -17,6 +17,7 @@ import android.view.WindowManager
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import dev.ranki.android.R
+import dev.ranki.android.RankiLifecycle
 
 /**
  * Default [Activity] hosting a full-screen edge-to-edge [RuneView].
@@ -38,6 +39,8 @@ open class RuneActivity : Activity() {
     private var backCallback: Any? = null
     private var pendingPickRequestId: Long? = null
     private var launchOverlay: Dialog? = null
+    private var paused: Boolean = false
+    private var pickerOpen: Boolean = false
 
     /** Override to supply the Rust cdylib name without manifest meta-data. */
     protected open fun nativeLibraryName(): String {
@@ -156,10 +159,20 @@ open class RuneActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Coming back to the app syncs with AnkiWeb. A resume that follows no
+        // pause is the first one, and coming back from our own document picker
+        // is the user still in another app's file list.
+        val returned = paused && !pickerOpen
+        paused = false
+        pickerOpen = false
+        if (returned) {
+            RankiLifecycle.nativeForeground()
+        }
         runeView.onResume()
     }
 
     override fun onPause() {
+        paused = true
         runeView.onPause()
         super.onPause()
     }
@@ -178,16 +191,19 @@ open class RuneActivity : Activity() {
     @Suppress("DEPRECATION")
     protected open fun launchDocumentPicker(requestId: Long, intent: Intent) {
         pendingPickRequestId = requestId
+        pickerOpen = true
         try {
             startActivityForResult(intent, REQUEST_CODE_DOCUMENT_PICK)
         } catch (e: ActivityNotFoundException) {
             pendingPickRequestId = null
+            pickerOpen = false
             runeView.deliverDocumentPickError(
                 requestId,
                 e.message ?: "no Android document picker activity is available",
             )
         } catch (e: SecurityException) {
             pendingPickRequestId = null
+            pickerOpen = false
             runeView.deliverDocumentPickError(
                 requestId,
                 e.message ?: "permission denied launching Android document picker",
