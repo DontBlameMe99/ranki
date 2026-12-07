@@ -58,6 +58,8 @@ use std::time::Duration;
 /// unless a session is active.
 pub struct ReopeningCollection {
     path: PathBuf,
+    /// Whether the first call creates the collection a fresh install lacks.
+    create: bool,
     session: RefCell<Option<Collection>>,
     closing: RefCell<Vec<JoinHandle<()>>>,
 }
@@ -67,6 +69,7 @@ impl fmt::Debug for ReopeningCollection {
         formatter
             .debug_struct("ReopeningCollection")
             .field("path", &self.path)
+            .field("create", &self.create)
             .field("session", &self.session.borrow().is_some())
             .field("closing", &self.closing.borrow().len())
             .finish()
@@ -77,10 +80,33 @@ impl ReopeningCollection {
     /// Binds the store to an existing collection file.
     #[must_use]
     pub fn new(path: &Path) -> Self {
+        Self::binding(path, false)
+    }
+
+    /// Binds the store to a collection file, creating it when the first call
+    /// finds nothing there.
+    ///
+    /// The launch read uses it, so a fresh install creates its collection on
+    /// the thread that reads it instead of before the window opens.
+    #[must_use]
+    pub fn creating(path: &Path) -> Self {
+        Self::binding(path, true)
+    }
+
+    fn binding(path: &Path, create: bool) -> Self {
         Self {
             path: path.to_path_buf(),
+            create,
             session: RefCell::new(None),
             closing: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn open(&self) -> Result<Collection, StoreError> {
+        if self.create {
+            Collection::open_or_create(&self.path)
+        } else {
+            Collection::open(&self.path)
         }
     }
 
@@ -104,14 +130,14 @@ impl ReopeningCollection {
     }
 
     fn open_session(&self) -> Result<Collection, StoreError> {
-        match Collection::open(&self.path) {
+        match self.open() {
             Ok(collection) => Ok(collection),
             Err(error) => {
                 if self.closing.borrow().is_empty() {
                     return Err(error);
                 }
                 self.join_closing();
-                Collection::open(&self.path)
+                self.open()
             }
         }
     }
@@ -125,7 +151,7 @@ impl ReopeningCollection {
         if let Some(collection) = self.session.borrow_mut().as_mut() {
             return call(collection);
         }
-        let collection = Collection::open(&self.path)?;
+        let collection = self.open()?;
         let result = call(&collection);
         drop(collection);
         result
@@ -138,7 +164,7 @@ impl ReopeningCollection {
         if let Some(collection) = self.session.borrow_mut().as_mut() {
             return call(collection);
         }
-        let mut collection = Collection::open(&self.path)?;
+        let mut collection = self.open()?;
         let result = call(&mut collection);
         drop(collection);
         result
@@ -370,6 +396,11 @@ impl Store for ReopeningCollection {
     fn collection_modified(&self) -> Result<i64, StoreError> {
         if let Some(collection) = self.session.borrow_mut().as_mut() {
             return collection.collection_modified();
+        }
+        if self.create && !self.path.exists() {
+            // A fresh install has no collection until something creates it, and
+            // the launch read asks for the stamp before anything else.
+            self.open().map(drop)?;
         }
         let connection = Connection::open_with_flags(
             &self.path,

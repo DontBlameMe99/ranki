@@ -1352,6 +1352,20 @@ impl Collection {
         })
     }
 
+    /// Opens `path`, creating an empty collection when nothing is there.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Collection::open`]'s error for a collection that is there,
+    /// and [`Collection::create`]'s error otherwise.
+    pub fn open_or_create(path: &Path) -> Result<Self, StoreError> {
+        if path.exists() {
+            Self::open(path)
+        } else {
+            Self::create(path)
+        }
+    }
+
     /// Copies `path` and its WAL into a scratch directory and opens that copy
     /// with `query_only` enabled. Unlike [`Collection::open`], this skips
     /// journal setup and index creation on the original. The scheduler

@@ -47,6 +47,10 @@ pub use bench::{BenchApp, BenchKey};
 pub use ranki_model::ThemeChoice;
 pub use sync::foreground;
 
+/// The window size the desktop opens at, and the size the first commit assumes
+/// before the root's layout callback reports the window's own.
+pub(crate) const WINDOW_SIZE: (f32, f32) = (1280.0, 800.0);
+
 /// Writes settings changed in the window back to the shared config file.
 pub type SettingsSaver =
     Arc<dyn Fn(&Settings) -> Result<(), String> + Send + Sync>;
@@ -86,7 +90,7 @@ pub fn run(
     }
     let spec = AppSpec {
         title: "Ranki",
-        size: (1280.0, 800.0),
+        size: WINDOW_SIZE,
         min_size: Some((320.0, 480.0)),
         init: app::State::init,
         view: app::view,

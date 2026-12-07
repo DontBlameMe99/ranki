@@ -111,10 +111,12 @@ pub struct State {
     /// Whether the desktop asks apps to reduce motion, refreshed by every
     /// frame.
     pub system_reduced_motion: Cell<bool>,
-    /// The window's width in points, reported by the root's layout callback.
+    /// The window's width in points, reported by the root's layout callback,
+    /// or [`FIRST_WIDTH`] on Android until the first frame runs.
     pub width: f32,
     /// The height in points left below the system status bar, reported by the
-    /// root's layout callback.
+    /// root's layout callback, or [`FIRST_HEIGHT`] on Android until the first
+    /// frame runs.
     pub height: f32,
     /// Seconds since the process started, advanced by [`poll`].
     pub clock: f64,
@@ -180,6 +182,23 @@ pub struct State {
     #[cfg(feature = "frame-hud")]
     pub hud: Hud,
 }
+/// The size the first commit assumes while the root's layout callback has yet
+/// to report the window's own. A phone held upright opens fullscreen on a
+/// window narrower than the desktop shell's threshold, so it draws the shell it
+/// keeps in its first frame. A wide Android window (a landscape phone, a
+/// tablet) draws the bottom-bar shell first and swaps to the rail on its second
+/// frame, and the desktop keeps the size its window opens at.
+const FIRST_WIDTH: f32 = if cfg!(target_os = "android") {
+    390.0
+} else {
+    crate::WINDOW_SIZE.0
+};
+const FIRST_HEIGHT: f32 = if cfg!(target_os = "android") {
+    844.0
+} else {
+    crate::WINDOW_SIZE.1
+};
+
 /// Scene work that needs the frame's `Tx`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PendingScene {
@@ -262,8 +281,8 @@ impl State {
             reported_dark: Cell::new(None),
             drawn_theme,
             system_reduced_motion: Cell::new(false),
-            width: 1280.0,
-            height: 800.0,
+            width: FIRST_WIDTH,
+            height: FIRST_HEIGHT,
             clock: 0.0,
             // The app always opens on Decks, whatever screen was last open.
             view: View::Decks,

@@ -6,6 +6,7 @@
 //! [`start`] reads the same data on its own connection, and the first frame
 //! that polls adopts it.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
@@ -74,7 +75,9 @@ pub fn start(state: &mut State, waker: Waker) {
     let spawned = thread::Builder::new()
         .name(String::from("ranki-startup"))
         .spawn(move || {
-            let store = ReopeningCollection::new(&collection);
+            // A fresh install has no collection yet: the launch read creates
+            // it here, on this thread, rather than before the window opened.
+            let store = launch_store(&collection);
             let result = read(&store, now);
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
             waker();
@@ -84,10 +87,18 @@ pub fn start(state: &mut State, waker: Waker) {
     }
 }
 
-/// A read on a thread that cannot start stays on the window's connection.
+/// The store the launch read opens. Unlike the window's own store, it creates
+/// the collection a fresh install lacks.
+fn launch_store(collection: &Path) -> ReopeningCollection {
+    ReopeningCollection::creating(collection)
+}
+
+/// A read on a thread that cannot start runs on this one, through the same
+/// store, so a fresh install still gets its collection.
 fn read_now(state: &mut State) {
     let now = decks::unix_now();
-    let result = read(state.store.as_ref(), now);
+    let store = launch_store(&state.options.paths.collection);
+    let result = read(&store, now);
     adopt(state, result);
 }
 
@@ -147,5 +158,25 @@ fn adopt(state: &mut State, result: Result<Load, String>) {
         // Without decks the deck screen offers to create one, which is what a
         // collection that cannot be read deserves.
         Err(error) => state.toast(ToastKind::Error, error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::launch_store;
+    use ranki_model::Store;
+
+    /// A fresh install has no collection, and the launch read is what creates
+    /// one. The window's own store never does.
+    #[test]
+    fn the_launch_read_creates_the_collection_a_first_launch_lacks() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("collection.anki2");
+        let decks = launch_store(&path).decks().expect("the launch read");
+        assert!(path.exists(), "the launch read created the collection");
+        assert!(
+            decks.iter().any(|deck| deck.name == "Default"),
+            "the created collection has its default deck"
+        );
     }
 }

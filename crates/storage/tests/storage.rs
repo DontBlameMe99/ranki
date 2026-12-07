@@ -520,6 +520,27 @@ fn deck_cards_reads_a_deck_through_both_stores() {
 }
 
 #[test]
+fn a_creating_store_makes_the_collection_a_first_launch_lacks() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("collection.anki2");
+    let plain = ReopeningCollection::new(&path);
+    assert!(plain.decks().is_err(), "a plain store has no collection");
+    assert!(!path.exists(), "a plain store creates nothing");
+    drop(plain);
+
+    let modified = ReopeningCollection::creating(&path)
+        .collection_modified()
+        .expect("stamp");
+    assert!(path.exists(), "the stamp read created the collection");
+    let opened = Collection::open(&path).expect("open what it created");
+    assert_eq!(opened.collection_modified().expect("stamp"), modified);
+    assert!(
+        !opened.models().expect("models").is_empty(),
+        "a created collection carries the stock note types"
+    );
+}
+
+#[test]
 fn tags_lists_distinct_tags_from_every_note() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
