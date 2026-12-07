@@ -62,33 +62,33 @@ pub fn focus(state: &mut AppState, focused: bool, tx: &mut Tx) {
     }
 }
 
-/// Starts the sync a host's return owes, on the frame that follows it.
+/// Starts the sync a host's return owes, on the frame that follows it. Says
+/// whether that return started a run.
 fn reached_foreground(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if !RETURNED.replace(false) {
         return false;
     }
-    return_to_app(state, now, tx);
-    true
+    return_to_app(state, now, tx)
 }
 
 /// Starts the sync a return to the app runs at `returned`, unless the last one
 /// is too recent for another, so switching away and straight back does not ask
-/// `AnkiWeb` each time.
-fn return_to_app(state: &mut AppState, returned: f64, tx: &mut Tx) {
+/// `AnkiWeb` each time. Says whether it started a run.
+fn return_to_app(state: &mut AppState, returned: f64, tx: &mut Tx) -> bool {
     if state
         .sync
         .completed_at
         .is_some_and(|at| returned < at + RETURN_SYNC_SECONDS)
     {
-        return;
+        return false;
     }
     // A run in flight already asks `AnkiWeb` what changed, and an import is
     // writing the collection, so the return syncs once either ends.
     if state.sync.busy() || state.import_running {
         state.sync.owed = true;
-        return;
+        return false;
     }
-    start(state, tx);
+    start(state, tx)
 }
 
 /// Runs the sync a return to the app owed while a run or an import held the
@@ -98,16 +98,15 @@ fn owed_sync(state: &mut AppState, tx: &mut Tx) -> bool {
         return false;
     }
     state.sync.owed = false;
-    start(state, tx);
-    true
+    start(state, tx)
 }
 
 /// Starts the automatic sync the window performs when it opens, and the one a
-/// return to the app runs again.
-pub fn start(state: &mut AppState, tx: &mut Tx) {
+/// return to the app runs again. Says whether it started a run.
+pub fn start(state: &mut AppState, tx: &mut Tx) -> bool {
     initialize(state);
-    if !state.sync.auto_disabled
-        && should_auto_sync(
+    if state.sync.auto_disabled
+        || !should_auto_sync(
             state.options.sync.enabled,
             state.options.sync.auto,
             state.sync.signed_in,
@@ -115,16 +114,18 @@ pub fn start(state: &mut AppState, tx: &mut Tx) {
             state.sync.conflict.is_some(),
         )
     {
-        spawn_job(
-            state,
-            Job::Sync {
-                signed_in: false,
-                quiet: true,
-                fallback_conflict: None,
-            },
-            tx,
-        );
+        return false;
     }
+    spawn_job(
+        state,
+        Job::Sync {
+            signed_in: false,
+            quiet: true,
+            fallback_conflict: None,
+        },
+        tx,
+    );
+    true
 }
 
 /// Adopts the result of the sync the command line started before the window.
@@ -188,6 +189,8 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         state.sync.completed_at = Some(now);
         state.sync.deadline = None;
         finish(state, job, tx);
+        // The run that just ended asked `AnkiWeb` before the return waiting
+        // behind it, so only a run started after that return answers it.
         owed_sync(state, tx);
         tx.request_poll();
         return true;
@@ -477,8 +480,8 @@ mod tests {
         assert_eq!(await_sync_calls(&calls), 1);
     }
 
-    /// A run in flight already asks `AnkiWeb` what changed, so a return that
-    /// lands during one syncs once it ends instead of being dropped.
+    /// A run in flight asked `AnkiWeb` before the return, so the return waits
+    /// for it to end and then syncs.
     #[test]
     fn a_return_during_a_run_syncs_when_it_ends() {
         let directory = tempfile::tempdir().expect("temp dir");
@@ -486,6 +489,7 @@ mod tests {
         state.started = true;
         let mut tx = Tx::default();
         state.sync.running = Some(SyncActivity::Syncing);
+        shared(&state.sync.shared).activity = Some(SyncActivity::Syncing);
 
         foreground();
         frame(&mut state, 200.0, &mut tx);
@@ -496,6 +500,31 @@ mod tests {
         shared(&state.sync.shared).result =
             Some(JobResult::Media { result: Ok(()) });
         frame(&mut state, 201.0, &mut tx);
+
+        assert_eq!(await_sync_calls(&calls), 1);
+        assert!(!state.sync.owed);
+    }
+
+    /// A run can finish while the window draws nothing, so the return finds it
+    /// still marked as running. It ended before the return, so the return
+    /// needs its own sync.
+    #[test]
+    fn a_return_after_a_run_finished_away_syncs() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let (mut state, calls) = window_with_idle_runs(directory.path());
+        state.started = true;
+        let mut tx = Tx::default();
+        state.sync.running = Some(SyncActivity::Syncing);
+        shared(&state.sync.shared).result = Some(JobResult::Outcome {
+            result: Err(String::from("offline")),
+            media_usn: None,
+            signed_in: false,
+            quiet: true,
+            fallback_conflict: None,
+        });
+
+        foreground();
+        frame(&mut state, 200.0, &mut tx);
 
         assert_eq!(await_sync_calls(&calls), 1);
         assert!(!state.sync.owed);
