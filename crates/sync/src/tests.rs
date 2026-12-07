@@ -15,9 +15,13 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
+#[cfg(unix)]
+use std::fs::Permissions;
 use std::io::{Cursor, Write};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -1250,6 +1254,67 @@ fn a_merge_keeps_a_collection_edited_while_it_uploads() -> TestResult {
             > 200
     );
     assert_ne!(fs::read(&fixture.collection)?, before);
+    Ok(())
+}
+
+/// A checkpoint that cannot be written after the replacement must not hide the
+/// replacement from the caller.
+#[cfg(unix)]
+#[test]
+fn a_merge_reports_the_replacement_when_the_checkpoint_cannot_be_saved()
+-> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 1))?;
+    write_note(&fixture.collection, (0, 300, -1), "local")?;
+    let state_dir = fixture.directory.path().join("state");
+    fs::create_dir_all(&state_dir)?;
+    let state_path = state_dir.join("sync.json");
+    write_state(
+        &state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_usn: 4,
+            ..SyncState::default()
+        },
+    )?;
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (500, 100, 1))?;
+    mark_synced(&remote)?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((500, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((600, 100, false, now_secs()?))?,
+        );
+    let mut client = SyncClient::new(
+        transport,
+        &fixture.collection,
+        &fixture.media,
+        &state_path,
+    )?;
+    // What a full disk or a permissions change looks like: the state file
+    // cannot take a new entry.
+    fs::set_permissions(&state_dir, Permissions::from_mode(0o500))?;
+
+    let outcome = client.sync(None);
+
+    fs::set_permissions(&state_dir, Permissions::from_mode(0o700))?;
+    // The checkpoint did not land, which is the failure this covers.
+    let saved: SyncState =
+        serde_json::from_str(&fs::read_to_string(&state_path)?)?;
+    assert_eq!(saved.last_mod, Some(100));
+    assert_eq!(outcome?, SyncOutcome::Merged);
+    assert_eq!(
+        note_fields(&fixture.collection, 0)?.as_deref(),
+        Some("local")
+    );
     Ok(())
 }
 

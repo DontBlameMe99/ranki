@@ -380,7 +380,7 @@ impl<T: SyncTransport> SyncClient<T> {
         file.persist(&self.collection)
             .map_err(|error| SyncError::Io(error.to_string()))?;
         self.adopt_download_stamps(info);
-        self.record_success()?;
+        self.record_installed();
         Ok(())
     }
 
@@ -470,7 +470,7 @@ impl<T: SyncTransport> SyncClient<T> {
         }
         file.persist(&self.collection)
             .map_err(|error| SyncError::Io(error.to_string()))?;
-        self.record_success()?;
+        self.record_installed();
         Ok(SyncOutcome::Merged)
     }
 
@@ -973,6 +973,16 @@ impl<T: SyncTransport> SyncClient<T> {
         self.state.last_mod = Some(info.mod_time);
         self.state.last_usn = info.usn;
         self.state.last_local_mod = Some(info.mod_time);
+    }
+
+    /// Records a sync whose collection is already installed.
+    ///
+    /// The replacement is what the caller has to act on. A checkpoint that
+    /// cannot be written leaves the next sync with older stamps, which costs an
+    /// extra transfer, while failing here would hide a collection that was
+    /// already replaced.
+    fn record_installed(&mut self) {
+        let _ = self.record_success();
     }
 
     fn record_success(&mut self) -> Result<()> {
