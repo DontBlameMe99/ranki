@@ -881,12 +881,21 @@ fn browse_in_flight_query_keeps_requesting_wakes() -> Result<(), String> {
         state.browse.search = rune::TextEdit::new("Question 1");
     });
     let generation = f.rt.state.browse.generation;
-    f.rt.frame(0.0);
+    // The dispatch runs outside a frame: a frame polls the worker's read as
+    // soon as it lands, which clears the in-flight state before the test can
+    // hold the slot.
+    let now = f.rt.state.clock;
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
     assert_eq!(f.rt.state.browse.dispatches, 1);
     let first =
         f.rt.wake_deadline()
             .expect("a dispatched query arms a wake");
 
+    browse::wait_for_query(&f.rt.state);
+    // A later-generation result is never replaced by an older one, so the
+    // worker's read is dropped instead of committed.
     f.rt.update(|state, _| {
         browse::queue_result(
             state,

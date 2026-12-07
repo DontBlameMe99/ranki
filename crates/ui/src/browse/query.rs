@@ -3,6 +3,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::thread;
+#[cfg(test)]
+use std::time::{Duration, Instant};
 
 use ranki_model::Store;
 use ranki_storage::ReopeningCollection;
@@ -142,6 +144,25 @@ pub(super) fn poll(state: &mut AppState) -> bool {
 #[cfg(test)]
 pub fn queue_result(state: &AppState, payload: QueryResult) {
     publish(&state.browse.result, payload);
+}
+
+/// Blocks until the worker has published its read, so a result a test queues
+/// after it is neither overwritten nor followed by the worker's own.
+#[cfg(test)]
+pub fn wait_for_query(state: &AppState) {
+    let start = Instant::now();
+    while !state
+        .browse
+        .result
+        .lock()
+        .is_ok_and(|guard| guard.is_some())
+    {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the worker never published"
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
 }
 
 fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
