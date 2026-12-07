@@ -68,7 +68,6 @@ pub enum Phase {
 }
 
 /// One reversible action on the stage, kept as plain data.
-#[derive(Clone, Debug)]
 pub enum UndoEntry {
     /// A graded answer, reversed by deleting its review log.
     Grade {
@@ -119,7 +118,8 @@ pub struct State {
     /// Visible time spent on graded cards, accumulated per answer.
     pub studied: f64,
     pub progress_from: f32,
-    pub last_grade: Option<UndoEntry>,
+    /// Reversible actions this session made, newest last.
+    pub undo: Vec<UndoEntry>,
     pub previews: [i32; 4],
     pub animation_seq: u64,
     pub session_dirty: bool,

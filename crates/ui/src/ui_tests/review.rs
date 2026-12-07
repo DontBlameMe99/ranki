@@ -347,6 +347,62 @@ fn ctrl_z_puts_the_restored_card_back_on_the_stage() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn ctrl_z_walks_back_every_answer_in_a_row() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    still_motion(&mut f);
+    start_review(&mut f);
+    let before = f
+        .cards
+        .iter()
+        .map(|id| {
+            f.rt.state
+                .store
+                .card(*id)
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| format!("no card {id}"))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+
+    for staged in &before {
+        assert_eq!(
+            f.rt.state.review.current.as_ref().map(|card| card.id),
+            Some(staged.id),
+            "the session stages its cards in order"
+        );
+        press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+        press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    }
+    assert_eq!(f.rt.state.review.answered, 3);
+    assert!(f.rt.state.review.current.is_none(), "the session ended");
+
+    for (index, card) in before.iter().enumerate().rev() {
+        press(&mut f.rt, Key::Command('z'), Mods::default());
+        assert_eq!(
+            f.rt.state.review.current.as_ref().map(|staged| staged.id),
+            Some(card.id),
+            "undo {index} misses the card it answered"
+        );
+        assert_eq!(f.rt.state.review.answered, index);
+        let restored =
+            f.rt.state
+                .store
+                .card(card.id)
+                .map_err(|error| error.to_string())?
+                .ok_or("no restored card")?;
+        assert_eq!(restored.due, card.due);
+        assert_eq!(restored.queue, card.queue);
+    }
+    let history =
+        f.rt.state
+            .store
+            .review_history()
+            .map_err(|error| error.to_string())?;
+    assert_eq!(history, Vec::new(), "every review log is gone");
+    assert_eq!(f.rt.state.review.phase, Phase::Question);
+    Ok(())
+}
+
 /// The sound files the cards in the undo test carry.
 const SOUND_NAMES: [&str; 2] = ["first.mp3", "second.mp3"];
 
@@ -715,7 +771,7 @@ fn the_footer_fits_every_window_width() -> Result<(), String> {
         assert_footer_fits(&f.rt);
         press(&mut f.rt, Key::Text(" ".into()), Mods::default());
         press(&mut f.rt, Key::Text("3".into()), Mods::default());
-        assert!(f.rt.state.review.last_grade.is_some(), "a grade can undo");
+        assert!(!f.rt.state.review.undo.is_empty(), "a grade can undo");
         assert_footer_fits(&f.rt);
     }
     Ok(())
@@ -1020,7 +1076,7 @@ fn mobile_review_draws_no_shortcut_hints() -> Result<(), String> {
 
         press(&mut f.rt, Key::Text("3".into()), Mods::default());
         assert_eq!(f.rt.state.review.phase, Phase::Question);
-        assert!(f.rt.state.review.last_grade.is_some(), "Undo is live");
+        assert!(!f.rt.state.review.undo.is_empty(), "Undo is live");
         assert_no_hints(&f.rt, &hints, "the next question");
     }
     Ok(())

@@ -245,7 +245,7 @@ pub(super) fn footer(state: &AppState) -> El {
                 "Undo",
                 hint(Action::Undo),
                 Some(&icons::UNDO),
-                state.review.last_grade.is_some(),
+                !state.review.undo.is_empty(),
                 |app: &mut AppState, tx: &mut Tx| {
                     dispatch(app, UiAction::Undo, tx);
                 },
