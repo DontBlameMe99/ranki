@@ -884,50 +884,84 @@ fn merge_keeps_the_later_row() -> TestResult {
 }
 
 /// A note deleted here stays deleted, and the other side learns about it from
-/// the merged collection.
+/// A deletion made through the store keeps the structure stamp, so the merge
+/// runs and the deletion beats the other copy's copy of the note.
 #[test]
 fn merge_applies_a_local_deletion() -> TestResult {
     let fixture = Fixture::new()?;
-    fixture.make_collection((200, 100, 1))?;
-    mark_synced(&fixture.collection)?;
     {
-        let connection = Connection::open(&fixture.collection)?;
-        connection.execute("DELETE FROM cards", [])?;
-        connection.execute("DELETE FROM notes", [])?;
+        let mut collection =
+            AnkiCollection::create(&fixture.collection).expect("create");
+        collection
+            .add_note(&ranki_model::NewNote {
+                model_id: 1,
+                deck_id: 1,
+                fields: vec![String::from("front"), String::from("back")],
+                tags: Vec::new(),
+            })
+            .expect("add note");
+        collection.checkpoint().expect("checkpoint");
+        collection.close().expect("close");
     }
-    write_grave(&fixture.collection, (0, 1, -1))?;
+    let note_id: i64 = Connection::open(&fixture.collection)?.query_row(
+        "SELECT id FROM notes",
+        [],
+        |row| row.get(0),
+    )?;
+    let (mod_time, scm): (i64, i64) = Connection::open(&fixture.collection)?
+        .query_row("SELECT mod, scm FROM col WHERE id = 1", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+    mark_synced(&fixture.collection)?;
+    // What the other device still holds: the collection before the deletion.
+    let remote = fixture.directory.path().join("remote.anki2");
+    fs::copy(&fixture.collection, &remote)?;
+    {
+        let connection = Connection::open(&remote)?;
+        connection.execute(
+            "UPDATE col SET mod = ?1 WHERE id = 1",
+            params![mod_time + 400],
+        )?;
+    }
+    {
+        let mut collection =
+            AnkiCollection::open(&fixture.collection).expect("open");
+        collection.remove_note(note_id).expect("remove note");
+        collection.close().expect("close");
+    }
     write_state(
         &fixture.state_path,
         &SyncState {
             host_key: fixture.key(),
-            last_mod: Some(100),
-            last_local_mod: Some(100),
+            last_mod: Some(mod_time),
+            last_local_mod: Some(mod_time),
             last_usn: 4,
             ..SyncState::default()
         },
     )?;
-    let remote = fixture.directory.path().join("remote.anki2");
-    make_collection(&remote, (500, 100, 1))?;
-    mark_synced(&remote)?;
     let transport = MockTransport::new()
         .with_response(
             SyncMethod::Meta,
-            meta_response((500, 100, false, now_secs()?))?,
+            meta_response((mod_time + 400, scm, false, now_secs()?))?,
         )
         .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_upload((600, 100, false, now_secs()?))?,
+            meta_upload((mod_time + 500, scm, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
     assert_eq!(client.sync(None)?, SyncOutcome::Merged);
 
-    assert_eq!(note_fields(&fixture.collection, 0)?, None);
+    assert_eq!(note_fields(&fixture.collection, note_id)?, None);
     assert_eq!(
         column_i64(&fixture.collection, "SELECT count(*) FROM cards")?,
         0
+    );
+    assert_eq!(
+        column_i64(&fixture.collection, "SELECT count(*) FROM graves")?,
+        2
     );
     assert_eq!(
         column_i64(&fixture.collection, "SELECT usn FROM graves")?,

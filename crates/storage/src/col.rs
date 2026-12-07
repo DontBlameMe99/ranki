@@ -217,6 +217,23 @@ pub fn write_col_metadata(
     Ok(())
 }
 
+/// Moves the collection's modification time without its structure stamp.
+///
+/// A deletion or an undo removes and restores rows, which leaves the
+/// collection's structure as it was. Sync reads the structure stamp to decide
+/// whether two copies can be merged, so a row deletion must not move it.
+pub fn write_modification(
+    conn: &Connection,
+    stamp: &ColStamp,
+) -> Result<(), StoreError> {
+    conn.execute(
+        "UPDATE col SET mod = ?1 WHERE id = 1",
+        params![stamp.modified],
+    )
+    .map_err(backend)?;
+    Ok(())
+}
+
 pub fn write_graves(
     conn: &Connection,
     stamp: &ColStamp,

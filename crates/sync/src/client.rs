@@ -255,6 +255,15 @@ impl<T: SyncTransport> SyncClient<T> {
     /// Returns an error when credentials are missing, the request fails, the
     /// response is invalid, or the clocks differ by more than five minutes.
     pub fn status(&mut self) -> Result<RemoteStatus> {
+        self.read_status(true)
+    }
+
+    /// Reads metadata, optionally without the clock check.
+    ///
+    /// An upload only needs the server's USN, and a device whose clock is off
+    /// still has to be able to replace its collection when the user asks for
+    /// it.
+    fn read_status(&mut self, check_clock: bool) -> Result<RemoteStatus> {
         self.require_host_key()?;
         let client_version = meta_client_version();
         let request = MetaRequest {
@@ -275,7 +284,7 @@ impl<T: SyncTransport> SyncClient<T> {
             ));
         }
         let limit = u64::try_from(CLOCK_SKEW_SECONDS).unwrap_or_default();
-        if now_secs()?.abs_diff(meta.ts) > limit {
+        if check_clock && now_secs()?.abs_diff(meta.ts) > limit {
             return Err(SyncError::ClockSkew);
         }
         Ok(RemoteStatus {
@@ -301,7 +310,7 @@ impl<T: SyncTransport> SyncClient<T> {
     /// Returns an error when the collection cannot be prepared, the upload
     /// fails, or the state file cannot be written.
     pub fn full_upload(&mut self) -> Result<()> {
-        let status = self.status()?;
+        let status = self.read_status(false)?;
         self.upload_with_status(&status, Stamp::Renewed)
     }
 
@@ -347,7 +356,9 @@ impl<T: SyncTransport> SyncClient<T> {
         let scm = if stamp == Stamp::Shared && shared {
             local.schema_mod_time
         } else {
-            now_ms()?
+            // A collection can hold a stamp ahead of the clock, so the renewed
+            // value counts from the one it replaces.
+            now_ms()?.max(local.schema_mod_time.saturating_add(1))
         };
         Ok(UploadStamps {
             usn: status.usn.saturating_add(1),
@@ -436,7 +447,12 @@ impl<T: SyncTransport> SyncClient<T> {
                 "deck structure changed since the last sync, so the collections cannot be merged",
             ));
         }
-        let (file, _) = self.fetch_remote_collection()?;
+        let (file, downloaded) = self.fetch_remote_collection()?;
+        if downloaded.schema_mod_time != status.schema_mod_time {
+            return Ok(conflict(
+                "the other collection changed its structure while this sync read it",
+            ));
+        }
         let now = now_ms()?;
         let stamps = UploadStamps {
             usn: status.usn.saturating_add(1),
@@ -961,7 +977,7 @@ impl<T: SyncTransport> SyncClient<T> {
     /// sync, and the next one has to fetch it, so the remote stamp is left
     /// where it was.
     fn adopt_server_stamps(&mut self, local_mod: i64, usn: i32) -> Result<()> {
-        let status = self.status()?;
+        let status = self.read_status(false)?;
         if status.usn == usn {
             self.state.last_mod = Some(status.mod_time);
             self.state.last_usn = status.usn;
@@ -1374,8 +1390,10 @@ pub fn stamp_for_upload(
         }
     }
     if table_exists(connection, "graves")? {
-        connection
-            .execute("UPDATE graves SET usn = ?1", params![stamps.usn])?;
+        connection.execute(
+            "UPDATE graves SET usn = ?1 WHERE usn = -1",
+            params![stamps.usn],
+        )?;
     }
     let now = now_ms()?;
     match stamps.modified {
