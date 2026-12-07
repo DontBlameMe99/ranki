@@ -20,7 +20,14 @@ override the credentials. `--no-sync` is refused by `ranki sync`.
 
 Auto sync runs at the start and end of commands that can change the collection,
 and the window syncs when it opens and when it comes back to the foreground. It
-can upload local changes or download remote ones.
+can upload local changes, download remote ones, or keep both: when the two
+copies changed, the rows this one changed since the last sync are replayed onto
+the downloaded copy and uploaded. A row both copies changed keeps the later
+modification time.
+
+A merge needs the two copies to agree on the collection's structure, which decks,
+note types, and presets make up. When both sides changed that structure since the
+last sync, sync asks which copy to keep instead.
 
 ```bash
 ranki sync --status
@@ -30,4 +37,4 @@ ranki sync --full-download --yes
 ```
 
 A full upload or full download replaces one side with the other, so both need
-`--yes`. Conflicts and failed retries exit nonzero.
+`--yes`. A structure conflict and failed retries exit nonzero.

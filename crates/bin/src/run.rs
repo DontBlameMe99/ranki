@@ -562,6 +562,7 @@ mod tests {
         .unwrap();
         let mut seed = ranki_sync::SyncClient::new(
             MockTransport::new()
+                .with_response(SyncMethod::Meta, remote_meta())
                 .with_response(SyncMethod::Upload, uploaded())
                 .with_response(SyncMethod::Meta, remote_meta()),
             &paths.collection,
@@ -633,6 +634,7 @@ mod tests {
         .unwrap();
         let mut seed = ranki_sync::SyncClient::new(
             MockTransport::new()
+                .with_response(SyncMethod::Meta, remote_meta())
                 .with_response(SyncMethod::Upload, uploaded())
                 .with_response(SyncMethod::Meta, remote_meta()),
             &paths.collection,

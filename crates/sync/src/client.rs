@@ -1,5 +1,6 @@
 use crate::error::{Result, SyncError};
 use crate::media;
+use crate::merge;
 use crate::state::SyncState;
 use crate::transport::{
     SyncMethod, SyncResponse, SyncTransport, meta_client_version,
@@ -11,7 +12,7 @@ use rayon::iter::{
     IndexedParallelIterator, IntoParallelRefIterator,
     IntoParallelRefMutIterator, ParallelIterator,
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
@@ -20,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tempfile::Builder;
+use tempfile::{Builder, NamedTempFile};
 
 const CLOCK_SKEW_SECONDS: i64 = 300;
 const MAX_REDIRECTS: u8 = 3;
@@ -91,6 +92,9 @@ pub enum SyncOutcome {
     Uploaded,
     /// The remote collection replaced the local one.
     Downloaded,
+    /// Both copies changed, so the changes here were replayed onto the
+    /// downloaded collection.
+    Merged,
     /// A one-way sync would risk data loss.
     Conflict {
         /// Reason the automatic sync stopped.
@@ -110,7 +114,10 @@ impl SyncOutcome {
     /// follow.
     #[must_use]
     pub const fn is_settled(&self) -> bool {
-        matches!(self, Self::NoChanges | Self::Uploaded | Self::Downloaded)
+        matches!(
+            self,
+            Self::NoChanges | Self::Uploaded | Self::Downloaded | Self::Merged
+        )
     }
 }
 
@@ -284,14 +291,31 @@ impl<T: SyncTransport> SyncClient<T> {
 
     /// Upload the whole local collection. This is an explicit one-way choice.
     ///
+    /// The server copy is replaced, so the other side of the account takes the
+    /// upload as a whole. When both copies already share a structure stamp, the
+    /// upload keeps it, and another client can still pull only the rows this
+    /// one changed instead of replacing its collection.
+    ///
     /// # Errors
     ///
     /// Returns an error when the collection cannot be prepared, the upload
     /// fails, or the state file cannot be written.
     pub fn full_upload(&mut self) -> Result<()> {
+        let status = self.status()?;
+        self.upload_with_status(&status)
+    }
+
+    fn upload_with_status(&mut self, status: &RemoteStatus) -> Result<()> {
         self.require_host_key()?;
-        let (info, bytes) = self.prepare_collection()?;
-        let body = wire::frame(&bytes)?;
+        let stamps = self.upload_stamps(status)?;
+        let (info, bytes) = self.prepare_collection(&stamps)?;
+        self.send_collection(&bytes)?;
+        self.adopt_server_stamps(info.mod_time)?;
+        self.record_success()
+    }
+
+    fn send_collection(&mut self, bytes: &[u8]) -> Result<()> {
+        let body = wire::frame(bytes)?;
         let response = self.send(SyncMethod::Upload, &body)?;
         let reply = wire::decode(&response)?;
         if String::from_utf8_lossy(&reply).trim() != "OK" {
@@ -299,9 +323,29 @@ impl<T: SyncTransport> SyncClient<T> {
                 "upload was not accepted".to_owned(),
             ));
         }
-        self.adopt_server_stamps(info.mod_time)?;
-        self.record_success()?;
         Ok(())
+    }
+
+    /// The USN, structure stamp and modification time an upload writes.
+    ///
+    /// Pending rows are relabelled to one USN past the server's, so a client
+    /// that only pulls changes sees them. The structure stamp is kept when both
+    /// copies share it: the structure did not change, so a client that only
+    /// pulls changes stays consistent. A copy whose structure differs is
+    /// stamped with the current time, which is what makes the other side
+    /// replace its collection.
+    fn upload_stamps(&self, status: &RemoteStatus) -> Result<UploadStamps> {
+        let local = read_local_info(&self.collection, false)?;
+        let scm = if local.schema_mod_time == status.schema_mod_time {
+            local.schema_mod_time
+        } else {
+            now_ms()?
+        };
+        Ok(UploadStamps {
+            usn: status.usn.saturating_add(1),
+            scm,
+            modified: None,
+        })
     }
 
     /// Download the whole remote collection. This is an explicit one-way choice.
@@ -316,6 +360,26 @@ impl<T: SyncTransport> SyncClient<T> {
     pub fn full_download(&mut self) -> Result<()> {
         self.require_host_key()?;
         let expected_local_mod = self.expected_local_mod.take();
+        let (file, info) = self.fetch_remote_collection()?;
+        if let Some(expected) = expected_local_mod
+            && read_local_info(&self.collection, false)?.mod_time != expected
+        {
+            return Err(SyncError::Conflict(String::from(
+                "local collection changed during download",
+            )));
+        }
+        self.backup_collection()?;
+        file.persist(&self.collection)
+            .map_err(|error| SyncError::Io(error.to_string()))?;
+        self.adopt_download_stamps(info);
+        self.record_success()?;
+        Ok(())
+    }
+
+    /// Downloads the remote collection into a temporary file and checks it.
+    fn fetch_remote_collection(
+        &mut self,
+    ) -> Result<(NamedTempFile, LocalInfo)> {
         let body = wire::frame(b"{}")?;
         let response = self.send(SyncMethod::Download, &body)?;
         let bytes = wire::decode(&response)?;
@@ -324,13 +388,6 @@ impl<T: SyncTransport> SyncClient<T> {
                 >= MAX_COLLECTION_BYTES
         {
             return Err(SyncError::TooLarge);
-        }
-        if let Some(expected) = expected_local_mod
-            && read_local_info(&self.collection, false)?.mod_time != expected
-        {
-            return Err(SyncError::Conflict(String::from(
-                "local collection changed during download",
-            )));
         }
         let parent = self.collection.parent().unwrap_or_else(|| Path::new("."));
         if !parent.as_os_str().is_empty() {
@@ -347,12 +404,61 @@ impl<T: SyncTransport> SyncClient<T> {
         }
         let info = validate_download(file.path())?;
         file.as_file().sync_all()?;
+        Ok((file, info))
+    }
+
+    /// Replaces the local collection with a download that carries the rows this
+    /// copy changed since the last sync.
+    ///
+    /// This is the way past a sync where both copies changed. The downloaded
+    /// copy is the base, so deletions made elsewhere stay deleted, and only the
+    /// rows this copy changed are replayed onto it. The result is uploaded, so
+    /// both sides end up with the same collection without either losing work.
+    fn merge_with_remote(
+        &mut self,
+        status: &RemoteStatus,
+    ) -> Result<SyncOutcome> {
+        self.require_host_key()?;
+        let expected_local_mod = self.expected_local_mod.take();
+        let pending =
+            merge::read_pending(&self.collection, self.state.last_usn)?;
+        if pending.deck_graves {
+            return Ok(conflict(
+                "deck structure changed since the last sync, so the collections cannot be merged",
+            ));
+        }
+        let (file, _) = self.fetch_remote_collection()?;
+        let now = now_ms()?;
+        let stamps = UploadStamps {
+            usn: status.usn.saturating_add(1),
+            scm: status.schema_mod_time,
+            modified: Some(now),
+        };
+        merge::apply(&merge::Merge {
+            path: file.path(),
+            pending: &pending,
+            since_usn: self.state.last_usn,
+            stamps: &stamps,
+        })?;
+        let info = read_local_info(file.path(), false)?;
+        if let Some(expected) = expected_local_mod
+            && read_local_info(&self.collection, false)?.mod_time != expected
+        {
+            return Err(SyncError::Conflict(String::from(
+                "local collection changed during sync",
+            )));
+        }
+        // The upload comes first: if it fails, the local collection keeps its
+        // pending rows and the next sync merges them again instead of reading
+        // them as already published.
+        let bytes = fs::read(file.path())?;
+        self.send_collection(&bytes)?;
         self.backup_collection()?;
         file.persist(&self.collection)
             .map_err(|error| SyncError::Io(error.to_string()))?;
-        self.adopt_download_stamps(info);
+        self.adopt_server_stamps(info.mod_time)?;
         self.record_success()?;
-        Ok(())
+        Ok(SyncOutcome::Merged)
     }
 
     /// Refreshes local media from `AnkiWeb`.
@@ -759,10 +865,9 @@ impl<T: SyncTransport> SyncClient<T> {
             local.mod_time != self.state.last_local_mod.unwrap_or(last);
         let remote_changed = status.mod_time != last;
         if local_changed && remote_changed {
-            return Ok((
-                conflict("both collections changed since the last sync"),
-                media_usn,
-            ));
+            return self
+                .both_changed(&status, local)
+                .map(|outcome| (outcome, media_usn));
         }
         if !local_changed && !remote_changed {
             self.state.failures = 0;
@@ -771,7 +876,7 @@ impl<T: SyncTransport> SyncClient<T> {
             return Ok((SyncOutcome::NoChanges, media_usn));
         }
         if local_changed {
-            self.full_upload()?;
+            self.upload_with_status(&status)?;
             return Ok((SyncOutcome::Uploaded, media_usn));
         }
         if status.mod_time < local.mod_time {
@@ -782,6 +887,25 @@ impl<T: SyncTransport> SyncClient<T> {
         }
         self.full_download()?;
         Ok((SyncOutcome::Downloaded, media_usn))
+    }
+
+    /// Reconciles the two copies after they both changed.
+    ///
+    /// A merge is safe while the structure stamps match: neither side changed
+    /// a deck, field or template the other has not seen, so the changed rows
+    /// can be replayed onto the download. A structure change on either side
+    /// leaves no way to reconcile them without a choice.
+    fn both_changed(
+        &mut self,
+        status: &RemoteStatus,
+        local: LocalInfo,
+    ) -> Result<SyncOutcome> {
+        if local.schema_mod_time == status.schema_mod_time {
+            return self.merge_with_remote(status);
+        }
+        Ok(conflict(
+            "both collections changed their deck or note type structure since the last sync",
+        ))
     }
 
     fn sync_without_stamp(
@@ -854,12 +978,15 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok(response)
     }
 
-    fn prepare_collection(&self) -> Result<(LocalInfo, Vec<u8>)> {
+    fn prepare_collection(
+        &self,
+        stamps: &UploadStamps,
+    ) -> Result<(LocalInfo, Vec<u8>)> {
         let mut connection = Connection::open(&self.collection)?;
         register_collations(&connection)?;
         {
             let transaction = connection.transaction()?;
-            prepare_transaction(&transaction)?;
+            stamp_for_upload(&transaction, stamps)?;
             transaction.commit()?;
         }
         checkpoint(&connection)?;
@@ -962,8 +1089,17 @@ const fn cont_true() -> SyncFlag {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct LocalInfo {
     mod_time: i64,
+    schema_mod_time: i64,
     usn: i32,
     cards: u64,
+}
+
+/// What an upload writes into the collection's stamps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UploadStamps {
+    usn: i32,
+    scm: i64,
+    modified: Option<i64>,
 }
 
 /// One framed request, ready to send.
@@ -1180,22 +1316,38 @@ fn ensure_success(response: &SyncResponse, method: SyncMethod) -> Result<()> {
     }
 }
 
-fn prepare_transaction(transaction: &Transaction<'_>) -> Result<()> {
-    if table_exists(transaction, "graves")? {
-        transaction.execute("DELETE FROM graves", [])?;
-    }
+/// Stamps a collection for upload.
+///
+/// Pending rows are relabelled to the upload's USN so a client that only pulls
+/// changes sees them. Graves are kept, for the same reason. The structure stamp
+/// is written as given, and only `modified` rewrites the collection's own
+/// modification time.
+pub fn stamp_for_upload(
+    connection: &Connection,
+    stamps: &UploadStamps,
+) -> Result<()> {
     for table in ["notes", "cards", "revlog"] {
-        if table_exists(transaction, table)? {
+        if table_exists(connection, table)? {
             let statement =
-                format!("UPDATE {table} SET usn = 0 WHERE usn = -1");
-            transaction.execute(&statement, [])?;
+                format!("UPDATE {table} SET usn = ?1 WHERE usn = -1");
+            connection.execute(&statement, params![stamps.usn])?;
         }
     }
+    if table_exists(connection, "graves")? {
+        connection
+            .execute("UPDATE graves SET usn = ?1", params![stamps.usn])?;
+    }
     let now = now_ms()?;
-    transaction.execute(
-        "UPDATE col SET usn = usn + 1, scm = ?1, ls = ?1 WHERE id = 1",
-        params![now],
-    )?;
+    match stamps.modified {
+        Some(modified) => connection.execute(
+            "UPDATE col SET usn = ?1, scm = ?2, ls = ?3, mod = ?4 WHERE id = 1",
+            params![stamps.usn, stamps.scm, now, modified],
+        )?,
+        None => connection.execute(
+            "UPDATE col SET usn = ?1, scm = ?2, ls = ?3 WHERE id = 1",
+            params![stamps.usn, stamps.scm, now],
+        )?,
+    };
     Ok(())
 }
 
@@ -1232,7 +1384,7 @@ fn read_local_info(path: &Path, count_cards: bool) -> Result<LocalInfo> {
     local_info(&connection, count_cards)
 }
 
-fn register_collations(connection: &Connection) -> Result<()> {
+pub fn register_collations(connection: &Connection) -> Result<()> {
     connection.create_collation("unicase", |left, right| {
         left.to_lowercase().cmp(&right.to_lowercase())
     })?;
@@ -1240,11 +1392,10 @@ fn register_collations(connection: &Connection) -> Result<()> {
 }
 
 fn local_info(connection: &Connection, count_cards: bool) -> Result<LocalInfo> {
-    let (mod_time, usn): (i64, i32) = connection.query_row(
-        "SELECT mod, usn FROM col WHERE id = 1",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    let (mod_time, schema_mod_time, usn): (i64, i64, i32) = connection
+        .query_row("SELECT mod, scm, usn FROM col WHERE id = 1", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
     let cards = if count_cards && table_exists(connection, "cards")? {
         let count: i64 =
             connection.query_row("SELECT count(*) FROM cards", [], |row| {
@@ -1256,6 +1407,7 @@ fn local_info(connection: &Connection, count_cards: bool) -> Result<LocalInfo> {
     };
     Ok(LocalInfo {
         mod_time,
+        schema_mod_time,
         usn,
         cards,
     })

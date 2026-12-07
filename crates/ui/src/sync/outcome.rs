@@ -83,7 +83,7 @@ pub(super) fn apply_outcome(
     if !quiet || needs_attention {
         state.toast(kind, message);
     }
-    if matches!(result, Ok(SyncOutcome::Downloaded)) {
+    if matches!(result, Ok(SyncOutcome::Downloaded | SyncOutcome::Merged)) {
         reopen_store(state, tx);
     }
     if state.sync.signed_in
@@ -110,6 +110,10 @@ fn sync_message(outcome: &SyncOutcome) -> (ToastKind, String) {
         SyncOutcome::Downloaded => (
             ToastKind::Success,
             String::from("Signed in. Collection downloaded"),
+        ),
+        SyncOutcome::Merged => (
+            ToastKind::Success,
+            String::from("Signed in. Changes from both devices were merged"),
         ),
         SyncOutcome::Conflict { reason } => (
             ToastKind::Error,
@@ -142,6 +146,10 @@ fn refresh_message(outcome: &SyncOutcome) -> (ToastKind, String) {
         SyncOutcome::Downloaded => {
             (ToastKind::Success, String::from("Collection downloaded"))
         }
+        SyncOutcome::Merged => (
+            ToastKind::Success,
+            String::from("Changes from both devices were merged"),
+        ),
         SyncOutcome::Conflict { reason } => (
             ToastKind::Error,
             format!("Sync needs a manual choice: {reason}"),
@@ -222,6 +230,41 @@ mod tests {
         assert_eq!(
             refresh_message(&SyncOutcome::Uploaded).1,
             "Collection synchronized"
+        );
+    }
+
+    #[test]
+    fn a_merge_reports_that_both_sides_were_kept() {
+        assert_eq!(
+            sync_message(&SyncOutcome::Merged).1,
+            "Signed in. Changes from both devices were merged"
+        );
+        assert_eq!(
+            refresh_message(&SyncOutcome::Merged).1,
+            "Changes from both devices were merged"
+        );
+    }
+
+    #[test]
+    fn a_merge_reopens_the_collection_the_download_landed_in() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut state = window(directory.path());
+        let mut tx = Tx::default();
+
+        apply_outcome(
+            &mut state,
+            &Ok(SyncOutcome::Merged),
+            false,
+            false,
+            None,
+            None,
+            &mut tx,
+        );
+
+        assert_eq!(state.sync.conflict, None);
+        assert_eq!(
+            state.toasts.first().map(|toast| toast.text.as_str()),
+            Some("Changes from both devices were merged")
         );
     }
 

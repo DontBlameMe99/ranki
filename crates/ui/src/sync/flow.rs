@@ -164,7 +164,8 @@ pub fn adopt_startup(state: &mut AppState) {
         SyncOutcome::Offline
         | SyncOutcome::NoChanges
         | SyncOutcome::Uploaded
-        | SyncOutcome::Downloaded => {}
+        | SyncOutcome::Downloaded
+        | SyncOutcome::Merged => {}
     }
 }
 
