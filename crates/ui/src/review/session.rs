@@ -147,7 +147,7 @@ pub fn end(state: &mut AppState, tx: &mut Tx) {
     state.review.pending.clear();
     state.review.current = None;
     clear_stage(state);
-    state.review.last_grade = None;
+    state.review.undo.clear();
     state.review.session_dirty = false;
     state.review.phase = Phase::Question;
     state.review.last_tick = None;

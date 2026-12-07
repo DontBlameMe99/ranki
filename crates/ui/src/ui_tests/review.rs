@@ -21,7 +21,8 @@ use ranki_model::occlusion::{
     MaskShape, NormalizedRect, OcclusionMask, image_occlusion_fields,
 };
 use ranki_model::{
-    CardQueue, DeckSettings, Id, NewNote, Rating, StockModelKind,
+    CardQueue, DeckSettings, FilteredDeck, FilteredOrder, FilteredSearchTerm,
+    Id, NewNote, Rating, StockModelKind,
 };
 use rune::{ElementInfo, Key, KeyEvent, Mods};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -344,6 +345,209 @@ fn ctrl_z_puts_the_restored_card_back_on_the_stage() -> Result<(), String> {
     );
     assert_eq!(f.rt.state.review.phase, Phase::Question);
     assert_stage_media(&f.rt)?;
+    Ok(())
+}
+
+#[test]
+fn ctrl_z_walks_back_every_answer_in_a_row() -> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    still_motion(&mut f);
+    start_review(&mut f);
+    let before = f
+        .cards
+        .iter()
+        .map(|id| {
+            f.rt.state
+                .store
+                .card(*id)
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| format!("no card {id}"))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+
+    for staged in &before {
+        assert_eq!(
+            f.rt.state.review.current.as_ref().map(|card| card.id),
+            Some(staged.id),
+            "the session stages its cards in order"
+        );
+        press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+        press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    }
+    assert_eq!(f.rt.state.review.answered, 3);
+    assert!(f.rt.state.review.current.is_none(), "the session ended");
+
+    for (index, card) in before.iter().enumerate().rev() {
+        press(&mut f.rt, Key::Command('z'), Mods::default());
+        assert_eq!(
+            f.rt.state.review.current.as_ref().map(|staged| staged.id),
+            Some(card.id),
+            "undo {index} misses the card it answered"
+        );
+        assert_eq!(f.rt.state.review.answered, index);
+        let restored =
+            f.rt.state
+                .store
+                .card(card.id)
+                .map_err(|error| error.to_string())?
+                .ok_or("no restored card")?;
+        assert_eq!(restored.due, card.due);
+        assert_eq!(restored.queue, card.queue);
+    }
+    let history =
+        f.rt.state
+            .store
+            .review_history()
+            .map_err(|error| error.to_string())?;
+    assert_eq!(history, Vec::new(), "every review log is gone");
+    assert_eq!(f.rt.state.review.phase, Phase::Question);
+    Ok(())
+}
+
+#[test]
+fn undo_keeps_one_copy_of_a_card_answered_twice() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    still_motion(&mut f);
+    start_review(&mut f);
+    let first =
+        f.rt.state
+            .review
+            .current
+            .as_ref()
+            .map(|card| card.id)
+            .ok_or("no first card")?;
+    let second = f
+        .cards
+        .iter()
+        .copied()
+        .find(|id| *id != first)
+        .ok_or("no second card")?;
+
+    // The lapsed card waits in a learning step, then graduates after the
+    // other card, so the session holds two answers for it.
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("1".into()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(second)
+    );
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(first),
+        "the lapsed card comes back"
+    );
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert!(f.rt.state.review.current.is_none(), "the session ended");
+
+    for _ in 0..3 {
+        press(&mut f.rt, Key::Command('z'), Mods::default());
+    }
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(first)
+    );
+    assert_eq!(f.rt.state.review.answered, 0);
+    let queued: Vec<Id> =
+        f.rt.state.review.queue.iter().map(|card| card.id).collect();
+    let pending: Vec<Id> =
+        f.rt.state
+            .review
+            .pending
+            .iter()
+            .map(|card| card.id)
+            .collect();
+    assert!(
+        !queued.contains(&first),
+        "the restored card waits in the queue too: {queued:?}"
+    );
+    assert!(
+        !pending.contains(&first),
+        "the restored card waits in the pending steps too: {pending:?}"
+    );
+    assert_eq!(queued, vec![second]);
+    Ok(())
+}
+
+#[test]
+fn undo_returns_a_preview_card_to_its_session_step() -> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    still_motion(&mut f);
+    let definition = FilteredDeck {
+        reschedule: false,
+        terms: vec![FilteredSearchTerm {
+            search: String::from("is:new"),
+            limit: 100,
+            order: FilteredOrder::Due,
+        }],
+        ..FilteredDeck::default()
+    };
+    let (deck, gathered) =
+        f.rt.state
+            .store
+            .create_filtered_deck("Preview", &definition, false)
+            .map_err(|error| error.to_string())?;
+    assert_eq!(gathered, 2, "the preview deck gathers both cards");
+    f.rt.update(|state, tx| review::start(state, Some(deck), tx));
+    assert_eq!(f.rt.state.view, View::Review);
+    let first =
+        f.rt.state
+            .review
+            .current
+            .as_ref()
+            .map(|card| card.id)
+            .ok_or("no first card")?;
+
+    // Again keeps the preview card in the session, so the other card is next,
+    // and the preview card returns after it.
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("1".into()), Mods::default());
+    let second =
+        f.rt.state
+            .review
+            .current
+            .as_ref()
+            .map(|card| card.id)
+            .ok_or("no second card")?;
+    assert_ne!(second, first);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(first),
+        "the preview card comes back"
+    );
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert!(f.rt.state.review.current.is_none(), "the session ended");
+
+    for _ in 0..3 {
+        press(&mut f.rt, Key::Command('z'), Mods::default());
+    }
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(first)
+    );
+    assert_eq!(f.rt.state.review.answered, 0);
+    let queued: Vec<Id> =
+        f.rt.state.review.queue.iter().map(|card| card.id).collect();
+    let pending: Vec<Id> =
+        f.rt.state
+            .review
+            .pending
+            .iter()
+            .map(|card| card.id)
+            .collect();
+    assert!(
+        !queued.contains(&first),
+        "the restored card waits in the queue too: {queued:?}"
+    );
+    assert!(
+        !pending.contains(&first),
+        "the restored card waits in the pending steps too: {pending:?}"
+    );
     Ok(())
 }
 
@@ -715,7 +919,7 @@ fn the_footer_fits_every_window_width() -> Result<(), String> {
         assert_footer_fits(&f.rt);
         press(&mut f.rt, Key::Text(" ".into()), Mods::default());
         press(&mut f.rt, Key::Text("3".into()), Mods::default());
-        assert!(f.rt.state.review.last_grade.is_some(), "a grade can undo");
+        assert!(!f.rt.state.review.undo.is_empty(), "a grade can undo");
         assert_footer_fits(&f.rt);
     }
     Ok(())
@@ -1020,7 +1224,7 @@ fn mobile_review_draws_no_shortcut_hints() -> Result<(), String> {
 
         press(&mut f.rt, Key::Text("3".into()), Mods::default());
         assert_eq!(f.rt.state.review.phase, Phase::Question);
-        assert!(f.rt.state.review.last_grade.is_some(), "Undo is live");
+        assert!(!f.rt.state.review.undo.is_empty(), "Undo is live");
         assert_no_hints(&f.rt, &hints, "the next question");
     }
     Ok(())
