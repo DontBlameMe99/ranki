@@ -174,14 +174,20 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let mut changed = retry_media(state, tx);
     changed |= reached_foreground(state, now, tx);
     changed |= owed_sync(state, tx);
+    // A bulk write runs the collection on its own thread, so a replacement a
+    // run finished with waits until that queue is idle: the check and the
+    // rename below then have no writer between them.
+    let writes_idle = state.browse.queue.pending() == 0;
     let (activity, media, result, staged) = {
         let mut guard = shared(&state.sync.shared);
-        (
-            guard.activity,
-            guard.media,
-            guard.result.take(),
-            guard.staged.take(),
-        )
+        let ready = writes_idle || guard.staged.is_none();
+        let result = if ready { guard.result.take() } else { None };
+        let staged = if result.is_some() {
+            guard.staged.take()
+        } else {
+            None
+        };
+        (guard.activity, guard.media, result, staged)
     };
     if activity != state.sync.running {
         state.sync.running = activity;
@@ -337,12 +343,12 @@ const fn clear_media_retry(state: &mut AppState) {
 mod tests {
     use std::fs;
     use std::path::Path;
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Arc, Mutex, PoisonError, mpsc};
     use std::thread;
     use std::time::{Duration, Instant};
 
     use ranki_model::NewNote;
-    use ranki_model::Store as _;
+    use ranki_model::Store;
     use ranki_sync::{
         MockResponse, MockTransport, SyncClient, SyncError, SyncMethod,
         SyncOutcome, SyncState, SyncedCollection,
@@ -351,8 +357,9 @@ mod tests {
     use serde_json::json;
 
     use crate::app::State as AppState;
+    use crate::browse::{Outcome, poll_writes};
     use crate::sync::fixture::window;
-    use crate::sync::job::{JobResult, shared};
+    use crate::sync::job::{Job, JobResult, shared, spawn_job};
     use crate::sync::{MediaRun, SyncActivity, SyncRun};
 
     use super::{
@@ -726,17 +733,18 @@ mod tests {
             .expect("state file");
     }
 
-    /// The worker stages a download and the frame installs it, so the
-    /// collection and the store are replaced on the thread that writes them.
-    #[test]
-    fn the_frame_installs_the_replacement_the_worker_staged() {
-        let directory = tempfile::tempdir().expect("temp dir");
-        let mut state = window(directory.path());
-        let paths = state.options.paths.clone();
-        let local_mod = state.store.collection_modified().expect("local stamp");
-        let remote = directory.path().join("remote.anki2");
-        let remote_mod = written_collection(&remote);
-        write_sync_state(&paths.sync_state, local_mod);
+    /// Runs one staged download of the remote copy against these paths.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the stub mirrors the paths and retry inputs the runner takes"
+    )]
+    fn staged_download(
+        collection: &Path,
+        media_dir: &Path,
+        state_path: &Path,
+        remote: &Path,
+        remote_mod: i64,
+    ) -> Result<SyncedCollection, String> {
         let transport = MockTransport::new()
             .with_response(
                 SyncMethod::Meta,
@@ -753,21 +761,109 @@ mod tests {
             )
             .with_response(
                 SyncMethod::Download,
-                MockResponse::ok_bytes(
-                    fs::read(&remote).expect("remote bytes"),
-                )
-                .expect("download"),
+                MockResponse::ok_bytes(fs::read(remote).expect("remote bytes"))
+                    .expect("download"),
             );
-        let mut client = SyncClient::new(
-            transport,
+        let mut client =
+            SyncClient::new(transport, collection, media_dir, state_path)
+                .map_err(|error| error.to_string())?;
+        client.stage_install();
+        client
+            .sync_with_media_usn(None)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Whether the store reports `stamp`.
+    fn reports(state: &AppState, stamp: i64) -> bool {
+        state.store.collection_modified().ok() == Some(stamp)
+    }
+
+    /// Runs frames until the store reports `stamp`, for up to two seconds.
+    fn await_install(state: &mut AppState, tx: &mut Tx, stamp: i64) -> bool {
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(2))
+            .expect("deadline");
+        frame(state, 200.0, tx);
+        while !reports(state, stamp) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+            frame(state, 200.0, tx);
+        }
+        reports(state, stamp)
+    }
+
+    /// The worker stages a download and the frame installs it, so the
+    /// collection, the store and the stamps are replaced on the thread that
+    /// writes them.
+    #[test]
+    fn the_frame_installs_the_replacement_the_worker_staged() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut state = window(directory.path());
+        let paths = state.options.paths.clone();
+        let local_mod = state.store.collection_modified().expect("local stamp");
+        let remote = directory.path().join("remote.anki2");
+        let remote_mod = written_collection(&remote);
+        write_sync_state(&paths.sync_state, local_mod);
+        state.sync.sync_run =
+            Arc::new(move |collection, media_dir, paths, _, _| {
+                staged_download(
+                    collection, media_dir, paths, &remote, remote_mod,
+                )
+            });
+        let mut tx = Tx::default();
+
+        spawn_job(
+            &mut state,
+            Job::Sync {
+                signed_in: false,
+                quiet: true,
+                fallback_conflict: None,
+            },
+            &mut tx,
+        );
+
+        assert!(await_install(&mut state, &mut tx, remote_mod));
+        assert!(state.sync.error.is_none(), "{:?}", state.sync.error);
+        // A store left on the replaced file would still report the old stamp.
+        assert_eq!(
+            state.store.collection_modified().expect("installed stamp"),
+            remote_mod
+        );
+        assert_eq!(
+            SyncState::load(&paths.sync_state)
+                .expect("state file")
+                .last_mod,
+            Some(remote_mod)
+        );
+    }
+
+    /// A bulk write runs the collection on its own thread, so the replacement
+    /// waits for that queue to drain instead of renaming under it.
+    #[test]
+    fn a_bulk_write_holds_the_replacement_until_it_finishes() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut state = window(directory.path());
+        let paths = state.options.paths.clone();
+        let local_mod = state.store.collection_modified().expect("local stamp");
+        let remote = directory.path().join("remote.anki2");
+        let remote_mod = written_collection(&remote);
+        write_sync_state(&paths.sync_state, local_mod);
+        let synced = staged_download(
             &paths.collection,
             &paths.media_dir,
             &paths.sync_state,
+            &remote,
+            remote_mod,
         )
-        .expect("client");
-        client.stage_install();
-        let synced = client.sync_with_media_usn(None).expect("sync");
+        .expect("staged download");
         assert_eq!(synced.outcome, SyncOutcome::Downloaded);
+        // A write the queue still owes, held open until this test says so.
+        let (release, held) = mpsc::channel::<()>();
+        let job = Box::new(move |_: &mut dyn Store| {
+            let _ = held.recv();
+            Outcome::default()
+        });
+        let _ = state.browse.queue.submit(&mut *state.store, job);
+        assert_eq!(state.browse.queue.pending(), 1);
         {
             let mut guard = shared(&state.sync.shared);
             guard.result = Some(JobResult::Outcome {
@@ -783,17 +879,26 @@ mod tests {
 
         frame(&mut state, 200.0, &mut tx);
 
-        assert!(state.sync.error.is_none(), "{:?}", state.sync.error);
-        // A store left on the replaced file would still report the old stamp.
+        // The write is still running, so the collection kept its own copy.
+        assert_eq!(
+            state.store.collection_modified().expect("local stamp"),
+            local_mod
+        );
+        release.send(()).expect("release");
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(2))
+            .expect("deadline");
+        while state.browse.queue.pending() > 0 {
+            assert!(Instant::now() < deadline, "the write never finished");
+            poll_writes(&mut state, 200.0, &mut tx);
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        frame(&mut state, 200.0, &mut tx);
+
         assert_eq!(
             state.store.collection_modified().expect("installed stamp"),
             remote_mod
-        );
-        assert_eq!(
-            SyncState::load(&paths.sync_state)
-                .expect("state file")
-                .last_mod,
-            Some(remote_mod)
         );
     }
 
