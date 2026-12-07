@@ -196,7 +196,7 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         state.sync.deadline = None;
         // The replacement is installed here, on the thread that writes the
         // collection, so its check and its rename have no writer between them.
-        let result = install(state, job, staged);
+        let result = install(job, staged);
         finish(state, result, tx);
         // The run that just ended asked `AnkiWeb` before the return waiting
         // behind it, so only a run started after that return answers it.
@@ -232,15 +232,11 @@ fn retry_media(state: &mut AppState, tx: &mut Tx) -> bool {
 
 /// Installs the replacement the run staged, and reports a refusal in place of
 /// the run's own result.
-fn install(
-    state: &AppState,
-    result: JobResult,
-    staged: Option<StagedCollection>,
-) -> JobResult {
+fn install(result: JobResult, staged: Option<StagedCollection>) -> JobResult {
     let Some(replacement) = staged else {
         return result;
     };
-    match replacement.install(&state.options.paths.collection) {
+    match replacement.install() {
         Ok(()) => result,
         Err(error) => JobResult::Failure {
             error: format!("Sync could not replace the collection: {error}"),
@@ -339,13 +335,20 @@ const fn clear_media_retry(state: &mut AppState) {
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
+    use std::fs;
     use std::path::Path;
     use std::sync::{Arc, Mutex, PoisonError};
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use ranki_sync::{SyncError, SyncOutcome, SyncedCollection};
+    use ranki_model::NewNote;
+    use ranki_model::Store as _;
+    use ranki_sync::{
+        MockResponse, MockTransport, SyncClient, SyncError, SyncMethod,
+        SyncOutcome, SyncState, SyncedCollection,
+    };
     use rune::Tx;
+    use serde_json::json;
 
     use crate::app::State as AppState;
     use crate::sync::fixture::window;
@@ -356,6 +359,7 @@ mod tests {
         MEDIA_RETRIES, MEDIA_RETRY_SECONDS, RETURN_SYNC_SECONDS, adopt_startup,
         focus, foreground, poll, return_to_app,
     };
+    use crate::sync::now_secs;
 
     /// A window whose media runner counts calls instead of reaching the
     /// network.
@@ -690,6 +694,107 @@ mod tests {
         assert!(state.sync.auto_disabled);
         assert_eq!(state.toasts.len(), 1);
         assert_eq!(media_calls(&calls), 0);
+    }
+
+    /// Creates a collection that took one write, and reports its stamp.
+    fn written_collection(path: &Path) -> i64 {
+        let mut collection =
+            ranki_storage::Collection::create(path).expect("remote collection");
+        collection
+            .add_note(&NewNote {
+                model_id: 1,
+                deck_id: 1,
+                fields: vec![String::from("phone"), String::from("back")],
+                tags: Vec::new(),
+            })
+            .expect("add note");
+        let modified = collection.collection_modified().expect("stamp");
+        collection.checkpoint().expect("checkpoint");
+        collection.close().expect("close");
+        modified
+    }
+
+    /// Writes the sync state a window starts from, in step with its copy.
+    fn write_sync_state(path: &Path, local_mod: i64) {
+        let state = SyncState {
+            host_key: String::from("stored-hkey"),
+            last_mod: Some(local_mod),
+            last_local_mod: Some(local_mod),
+            ..SyncState::default()
+        };
+        fs::write(path, serde_json::to_vec(&state).expect("state json"))
+            .expect("state file");
+    }
+
+    /// The worker stages a download and the frame installs it, so the
+    /// collection and the store are replaced on the thread that writes them.
+    #[test]
+    fn the_frame_installs_the_replacement_the_worker_staged() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut state = window(directory.path());
+        let paths = state.options.paths.clone();
+        let local_mod = state.store.collection_modified().expect("local stamp");
+        let remote = directory.path().join("remote.anki2");
+        let remote_mod = written_collection(&remote);
+        write_sync_state(&paths.sync_state, local_mod);
+        let transport = MockTransport::new()
+            .with_response(
+                SyncMethod::Meta,
+                MockResponse::ok_json(&json!({
+                    "mod": remote_mod,
+                    "scm": 0,
+                    "usn": 7,
+                    "ts": now_secs(),
+                    "empty": false,
+                    "cont": true,
+                    "media_usn": 0,
+                }))
+                .expect("meta"),
+            )
+            .with_response(
+                SyncMethod::Download,
+                MockResponse::ok_bytes(
+                    fs::read(&remote).expect("remote bytes"),
+                )
+                .expect("download"),
+            );
+        let mut client = SyncClient::new(
+            transport,
+            &paths.collection,
+            &paths.media_dir,
+            &paths.sync_state,
+        )
+        .expect("client");
+        client.stage_install();
+        let synced = client.sync_with_media_usn(None).expect("sync");
+        assert_eq!(synced.outcome, SyncOutcome::Downloaded);
+        {
+            let mut guard = shared(&state.sync.shared);
+            guard.result = Some(JobResult::Outcome {
+                result: Ok(synced.outcome.clone()),
+                media_usn: Some(synced.media_usn),
+                signed_in: false,
+                quiet: true,
+                fallback_conflict: None,
+            });
+            guard.staged = synced.staged;
+        }
+        let mut tx = Tx::default();
+
+        frame(&mut state, 200.0, &mut tx);
+
+        assert!(state.sync.error.is_none(), "{:?}", state.sync.error);
+        // A store left on the replaced file would still report the old stamp.
+        assert_eq!(
+            state.store.collection_modified().expect("installed stamp"),
+            remote_mod
+        );
+        assert_eq!(
+            SyncState::load(&paths.sync_state)
+                .expect("state file")
+                .last_mod,
+            Some(remote_mod)
+        );
     }
 
     #[test]

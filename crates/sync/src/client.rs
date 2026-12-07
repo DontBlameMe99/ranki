@@ -147,6 +147,7 @@ pub struct SyncedCollection {
 #[derive(Debug)]
 pub struct StagedCollection {
     file: NamedTempFile,
+    collection: PathBuf,
     expected_local_mod: Option<i64>,
     stamps: Option<SyncState>,
     state_path: PathBuf,
@@ -161,8 +162,12 @@ impl StagedCollection {
     /// the sync read it, or [`SyncError::Io`] when the backup or the rename
     /// fails. Both copies are then left as they were and the sync's stamps are
     /// not recorded, so the next sync starts from the same base.
-    pub fn install(self, collection: &Path) -> Result<()> {
-        install_collection(collection, self.file, self.expected_local_mod)?;
+    pub fn install(self) -> Result<()> {
+        install_collection(
+            &self.collection,
+            self.file,
+            self.expected_local_mod,
+        )?;
         // The stamps describe the collection that just landed. A state file
         // that cannot be written costs the next sync an extra transfer, while
         // failing here would report a collection that was already replaced.
@@ -1154,6 +1159,7 @@ impl<T: SyncTransport> SyncClient<T> {
         if self.stage_install {
             self.staged = Some(StagedCollection {
                 file,
+                collection: self.collection.clone(),
                 expected_local_mod,
                 stamps: None,
                 state_path: self.state_path.clone(),

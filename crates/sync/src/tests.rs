@@ -1347,7 +1347,7 @@ fn a_staged_merge_keeps_a_collection_edited_before_it_installs() -> TestResult {
     write_note(&fixture.collection, (1, 350, -1), "typed")?;
     touch_stamp(&fixture.collection, 1)?;
 
-    let refused = staged.install(&fixture.collection);
+    let refused = staged.install();
 
     assert!(
         matches!(
@@ -1414,7 +1414,7 @@ fn a_staged_download_installs_when_the_caller_asks() -> TestResult {
         serde_json::from_str(&fs::read_to_string(&fixture.state_path)?)?;
     assert_eq!(saved.last_mod, Some(100));
 
-    staged.install(&fixture.collection)?;
+    staged.install()?;
 
     assert_eq!(
         column_i64(&fixture.collection, "SELECT mod FROM col WHERE id = 1")?,
