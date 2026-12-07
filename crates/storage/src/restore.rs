@@ -13,7 +13,7 @@ use rusqlite::params_from_iter;
 use crate::anki;
 use crate::col::col_stamp;
 use crate::col::update_col;
-use crate::col::write_col_metadata;
+use crate::col::write_modification;
 use crate::conn::backend;
 use crate::decks::delete_cards;
 use crate::decks::sql_params;
@@ -68,7 +68,7 @@ pub fn restore_removed(
     drop_graves(conn, &removed.cards, &removed.notes)?;
     let col = records::read_col(conn)?;
     let stamp = col_stamp(&col)?;
-    write_col_metadata(conn, &stamp, None)
+    write_modification(conn, &stamp)
 }
 
 /// Inserts each note, keeping a note the collection still holds.

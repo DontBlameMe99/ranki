@@ -134,7 +134,8 @@ pub(crate) fn manual_sync<T: SyncTransport>(
                 SyncOutcome::Disabled
                 | SyncOutcome::NoChanges
                 | SyncOutcome::Uploaded
-                | SyncOutcome::Downloaded => {}
+                | SyncOutcome::Downloaded
+                | SyncOutcome::Merged => {}
             }
             Ok(ManualSyncReport {
                 text: outcome_text(&outcome),
@@ -170,6 +171,7 @@ pub(super) fn outcome_text(outcome: &SyncOutcome) -> String {
         SyncOutcome::NoChanges => String::from("no changes"),
         SyncOutcome::Uploaded => String::from("uploaded"),
         SyncOutcome::Downloaded => String::from("downloaded"),
+        SyncOutcome::Merged => String::from("merged both sides' changes"),
         SyncOutcome::Conflict { reason } => format!("conflict: {reason}"),
         SyncOutcome::Offline => String::from("offline"),
         SyncOutcome::RetryLater { reason } => format!("retry later: {reason}"),
@@ -366,6 +368,7 @@ mod tests {
         collection_with_cards(directory.path());
         let settings = settings(directory.path());
         let mut transport = MockTransport::new()
+            .with_response(SyncMethod::Meta, meta(false))
             .with_response(
                 SyncMethod::Upload,
                 MockResponse::ok_bytes(b"OK".to_vec()).unwrap(),
@@ -381,8 +384,9 @@ mod tests {
         .unwrap();
         assert_eq!(report.text, "uploaded");
         assert!(report.media_error.is_none());
-        assert_eq!(transport.requests()[0].method, SyncMethod::Upload);
-        assert_eq!(transport.requests()[1].method, SyncMethod::Meta);
+        assert_eq!(transport.requests()[0].method, SyncMethod::Meta);
+        assert_eq!(transport.requests()[1].method, SyncMethod::Upload);
+        assert_eq!(transport.requests()[2].method, SyncMethod::Meta);
     }
 
     #[test]
@@ -531,6 +535,7 @@ mod tests {
         collection_with_cards(directory.path());
         let settings = settings(directory.path());
         let mut transport = MockTransport::new()
+            .with_response(SyncMethod::Meta, meta(false))
             .with_response(
                 SyncMethod::Upload,
                 MockResponse::ok_bytes(b"OK".to_vec()).unwrap(),

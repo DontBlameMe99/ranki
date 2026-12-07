@@ -27,14 +27,21 @@ pub(super) fn write_col_stamp(
         .now_secs
         .checked_mul(1000)
         .ok_or_else(|| FormatError::new("collection timestamp overflow"))?;
-    let previous: i64 = transaction
-        .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
-        .map_err(db_error("cannot read collection modification time"))?;
-    let modified = now_ms.max(previous.saturating_add(1));
+    let (previous_mod, previous_scm): (i64, i64) = transaction
+        .query_row("SELECT mod, scm FROM col WHERE id = 1", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .map_err(db_error("cannot read collection timestamps"))?;
+    let modified = now_ms.max(previous_mod.saturating_add(1));
+    // The import writes decks, presets and note types, so the structure stamp
+    // moves with them and the other copy replaces its collection instead of
+    // waiting for changes that never arrive. It counts from its own previous
+    // value, which a collection can hold ahead of the clock.
+    let schema = now_ms.max(previous_scm.saturating_add(1));
     transaction
         .execute(
-            "UPDATE main.col SET mod = ?, usn = ? WHERE id = 1",
-            params![modified, state.usn],
+            "UPDATE main.col SET mod = ?, scm = ?, usn = ? WHERE id = 1",
+            params![modified, schema, state.usn],
         )
         .map_err(db_error("cannot update collection timestamps"))
         .map(|_| ())

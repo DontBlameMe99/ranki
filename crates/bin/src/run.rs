@@ -439,10 +439,19 @@ mod tests {
     }
 
     fn remote_meta() -> MockResponse {
+        remote_meta_with_usn(1)
+    }
+
+    /// Metadata reported after an upload stamped the collection with USN 2.
+    fn remote_meta_after_upload() -> MockResponse {
+        remote_meta_with_usn(2)
+    }
+
+    fn remote_meta_with_usn(usn: i32) -> MockResponse {
         MockResponse::ok_json(&serde_json::json!({
             "mod": 1_700_000_000_000_i64,
             "scm": 1_700_000_000_000_i64,
-            "usn": 1,
+            "usn": usn,
             "ts": now_secs().unwrap(),
             "empty": false,
             "cont": true,
@@ -562,8 +571,9 @@ mod tests {
         .unwrap();
         let mut seed = ranki_sync::SyncClient::new(
             MockTransport::new()
+                .with_response(SyncMethod::Meta, remote_meta())
                 .with_response(SyncMethod::Upload, uploaded())
-                .with_response(SyncMethod::Meta, remote_meta()),
+                .with_response(SyncMethod::Meta, remote_meta_after_upload()),
             &paths.collection,
             &paths.media_dir,
             &paths.sync_state,
@@ -574,7 +584,7 @@ mod tests {
             .with_response(SyncMethod::Meta, remote_meta())
             .with_response(SyncMethod::Meta, remote_meta())
             .with_response(SyncMethod::Upload, uploaded())
-            .with_response(SyncMethod::Meta, remote_meta());
+            .with_response(SyncMethod::Meta, remote_meta_after_upload());
         let mut config = ranki_model::Config::default();
         config.sync.enabled = true;
         config.scheduler.auto_optimize = false;
@@ -633,8 +643,9 @@ mod tests {
         .unwrap();
         let mut seed = ranki_sync::SyncClient::new(
             MockTransport::new()
+                .with_response(SyncMethod::Meta, remote_meta())
                 .with_response(SyncMethod::Upload, uploaded())
-                .with_response(SyncMethod::Meta, remote_meta()),
+                .with_response(SyncMethod::Meta, remote_meta_after_upload()),
             &paths.collection,
             &paths.media_dir,
             &paths.sync_state,

@@ -8,8 +8,8 @@ use crate::col::Graves;
 use crate::col::col_stamp;
 use crate::col::parse_conf;
 use crate::col::update_col;
-use crate::col::write_col_metadata;
 use crate::col::write_graves;
+use crate::col::write_modification;
 use crate::conn::backend;
 use crate::conn::invalid;
 use crate::decks::deck_list_from;
@@ -340,7 +340,7 @@ impl Collection {
         let deleted_notes = delete_orphan_notes(&transaction, &[note_id])?;
         let col = records::read_col(&transaction)?;
         let stamp = col_stamp(&col)?;
-        write_col_metadata(&transaction, &stamp, None)?;
+        write_modification(&transaction, &stamp)?;
         write_graves(
             &transaction,
             &stamp,

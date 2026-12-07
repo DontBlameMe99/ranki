@@ -352,6 +352,54 @@ fn schema18_ignores_nonempty_json_and_decodes_proto_defaults() {
     );
 }
 
+/// Sync reads the structure stamp to decide whether a merge is safe, so a
+/// preset or deck edit on a normalized collection has to move it too.
+#[test]
+fn schema18_preset_and_deck_writes_move_the_structure_stamp() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("collection.anki2");
+    let conn = schema18(&path);
+    let mut config = varint(9, 42);
+    config.extend(varint(10, 175));
+    conn.execute(
+        "INSERT INTO deck_config VALUES (2, 'Strict', 5, 2, ?1)",
+        params![config],
+    )
+    .expect("config row");
+    let mut common = varint(2, 1);
+    common.extend(varint(3, 40));
+    let kind = nested(1, &nested(4, b"Deck description"));
+    conn.execute(
+        "INSERT INTO decks VALUES (2, 'Study', 5, 2, ?1, ?2)",
+        params![common, kind],
+    )
+    .expect("deck row");
+    drop(conn);
+    let stamp = |path: &Path| -> i64 {
+        open(path)
+            .query_row("SELECT scm FROM col WHERE id = 1", [], |row| row.get(0))
+            .expect("structure stamp")
+    };
+    let before = stamp(&path);
+
+    let store = Collection::open(&path).expect("open");
+    let mut preset = store.preset(2).expect("preset").expect("found");
+    preset.new_per_day = 9;
+    store.write_preset(&preset).expect("write preset");
+    let after_preset = stamp(&path);
+    assert!(after_preset > before, "a preset edit moves the stamp");
+
+    let mut deck = store
+        .effective_decks()
+        .expect("decks")
+        .into_iter()
+        .find(|deck| deck.id == 2)
+        .expect("study");
+    deck.description = "Edited".into();
+    store.write_deck(&deck).expect("write deck");
+    assert!(stamp(&path) > after_preset, "a deck edit moves the stamp");
+}
+
 #[test]
 fn schema18_create_deck_writes_tables_when_json_is_nonempty() {
     let directory = tempfile::tempdir().expect("tempdir");

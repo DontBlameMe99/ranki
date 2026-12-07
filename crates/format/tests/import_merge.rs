@@ -907,7 +907,9 @@ fn stamps_use_target_usn_and_duplicate_revlog_ids_are_skipped() {
     assert_eq!(number(&connection, "SELECT usn FROM notes"), 4);
     assert_eq!(number(&connection, "SELECT usn FROM cards"), 4);
     assert_eq!(number(&connection, "SELECT usn FROM col WHERE id = 1"), 4);
-    assert_eq!(number(&connection, "SELECT scm FROM col WHERE id = 1"), 999);
+    // The import writes decks, presets and note types, so the other copy has to
+    // replace its collection rather than wait for changes that never arrive.
+    assert!(number(&connection, "SELECT scm FROM col WHERE id = 1") > 999);
     assert!(number(&connection, "SELECT mod FROM col WHERE id = 1") > 10);
 }
 
@@ -2013,9 +2015,54 @@ fn col_mod_advances_past_existing_stamp() {
     assert!(
         number(&connection, "SELECT mod FROM col WHERE id = 1") > 9999999999999
     );
-    assert_eq!(
-        number(&connection, "SELECT scm FROM col WHERE id = 1"),
-        4242
+    assert!(
+        number(&connection, "SELECT scm FROM col WHERE id = 1") > 4242,
+        "the import writes decks and note types, so the structure stamp moves"
+    );
+}
+
+/// A structure stamp already ahead of the clock has to move as well, or a
+/// two-sided sync reads the import as no structure change and merges over it.
+#[test]
+fn a_structure_stamp_ahead_of_the_clock_still_advances() {
+    let fixture = Fixture::new();
+    let models = entries(&[model(1, "Basic", &["Front", "Back"])]);
+    let decks = entries(&[deck(1, "Default", 1)]);
+    let presets = entries(&[preset(1, "Default", &[1.0])]);
+    let destination = fixture.collection11(
+        "stamp-ahead-dest",
+        models.clone(),
+        decks.clone(),
+        presets.clone(),
+        &[],
+        &[],
+        &[],
+    );
+    let ahead = 10_000_000_000_000_i64;
+    {
+        let connection = Connection::open(&destination).unwrap();
+        connection
+            .execute(
+                "UPDATE col SET mod = ?1, scm = ?2 WHERE id = 1",
+                params![ahead, ahead + 1],
+            )
+            .unwrap();
+    }
+    let source = fixture.collection11(
+        "stamp-ahead-source",
+        models,
+        decks,
+        presets,
+        &[note(1, "new", 1, 100, "front\u{001f}back")],
+        &[],
+        &[],
+    );
+    let package = fixture.package(&source, "stamp-ahead");
+    let (collection, _) = fixture.import(&package, "stamp-ahead-dest");
+    let connection = Connection::open(collection).unwrap();
+    assert!(
+        number(&connection, "SELECT scm FROM col WHERE id = 1") > ahead + 1,
+        "the structure stamp counts from its previous value"
     );
 }
 

@@ -3344,6 +3344,37 @@ fn ordinary_card_writes_do_not_bump_schema_modification() {
     assert_eq!(before, after);
 }
 
+/// Sync decides whether two copies can be merged from the structure stamp, so a
+/// row deletion must leave it alone.
+#[test]
+fn deleting_a_note_does_not_bump_schema_modification() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    store
+        .add_note(&note(&["Front?", "Answer!"], &[]))
+        .expect("note");
+    let note_id: i64 = {
+        let conn = read_only(&path);
+        conn.query_row("SELECT id FROM notes", [], |row| row.get(0))
+            .expect("note id")
+    };
+    let before: i64 = {
+        let conn = read_only(&path);
+        conn.query_row("SELECT scm FROM col WHERE id = 1", [], |row| row.get(0))
+            .expect("scm")
+    };
+    store.remove_note(note_id).expect("remove note");
+    let conn = read_only(&path);
+    let after: i64 = conn
+        .query_row("SELECT scm FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("scm");
+    assert_eq!(before, after, "a deletion leaves the structure alone");
+    let graves: i64 = conn
+        .query_row("SELECT count(*) FROM graves", [], |row| row.get(0))
+        .expect("graves");
+    assert_eq!(graves, 2, "the note and its card are tombstoned");
+}
+
 #[test]
 fn card_updates_write_state_without_a_manual_log() {
     let (_directory, path) = fixture();

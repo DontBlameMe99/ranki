@@ -23,6 +23,7 @@ use crate::col::upgrade_scheduler_v2;
 use crate::col::uses_deck_table;
 use crate::col::write_col_metadata;
 use crate::col::write_graves;
+use crate::col::write_modification;
 use crate::conn::backend;
 use crate::conn::configure_connection;
 use crate::conn::invalid;
@@ -805,7 +806,7 @@ impl Store for Collection {
         let deleted_notes = delete_orphan_notes(&transaction, &[card.note_id])?;
         let col = records::read_col(&transaction)?;
         let stamp = col_stamp(&col)?;
-        write_col_metadata(&transaction, &stamp, None)?;
+        write_modification(&transaction, &stamp)?;
         write_graves(
             &transaction,
             &stamp,
@@ -858,7 +859,7 @@ impl Store for Collection {
         let removed = restore::take_removed(&transaction, &cards)?;
         let col = records::read_col(&transaction)?;
         let stamp = col_stamp(&col)?;
-        write_col_metadata(&transaction, &stamp, None)?;
+        write_modification(&transaction, &stamp)?;
         write_graves(
             &transaction,
             &stamp,
