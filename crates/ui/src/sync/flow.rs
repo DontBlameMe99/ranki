@@ -178,18 +178,20 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     // run finished with waits until that queue is idle: the check and the
     // rename below then have no writer between them.
     let writes_idle = state.browse.queue.pending() == 0;
-    let (activity, media, result, staged) = {
+    let (activity, media, result, staged, parked) = {
         let mut guard = shared(&state.sync.shared);
-        let ready = writes_idle || guard.staged.is_none();
-        let result = if ready { guard.result.take() } else { None };
+        let parked = !writes_idle && guard.staged.is_some();
+        let result = if parked { None } else { guard.result.take() };
         let staged = if result.is_some() {
             guard.staged.take()
         } else {
             None
         };
-        (guard.activity, guard.media, result, staged)
+        (guard.activity, guard.media, result, staged, parked)
     };
-    if activity != state.sync.running {
+    // A parked replacement keeps the run's claim on the window, so no other run
+    // starts on top of it and the panel keeps showing it.
+    if activity != state.sync.running && !parked {
         state.sync.running = activity;
         changed = true;
     }
@@ -244,6 +246,16 @@ fn install(result: JobResult, staged: Option<StagedCollection>) -> JobResult {
     };
     match replacement.install() {
         Ok(()) => result,
+        // A write landed while the sync ran. Nothing was replaced, and the next
+        // sync reads both copies again, so this is news rather than a failure
+        // to report as one.
+        Err(SyncError::Conflict(_)) => JobResult::Failure {
+            error: String::from(
+                "The collection changed while the sync finished, so the \
+                 downloaded collection was not installed. The next sync takes \
+                 it.",
+            ),
+        },
         Err(error) => JobResult::Failure {
             error: format!("Sync could not replace the collection: {error}"),
         },
@@ -864,6 +876,8 @@ mod tests {
         });
         let _ = state.browse.queue.submit(&mut *state.store, job);
         assert_eq!(state.browse.queue.pending(), 1);
+        // What `spawn_job` shows while the run it started is in flight.
+        state.sync.running = Some(SyncActivity::Syncing);
         {
             let mut guard = shared(&state.sync.shared);
             guard.result = Some(JobResult::Outcome {
@@ -879,11 +893,24 @@ mod tests {
 
         frame(&mut state, 200.0, &mut tx);
 
-        // The write is still running, so the collection kept its own copy.
+        // The write is still running, so the collection kept its own copy and
+        // the run still holds the window.
         assert_eq!(
             state.store.collection_modified().expect("local stamp"),
             local_mod
         );
+        assert!(state.sync.busy(), "the run keeps its claim while it waits");
+        // A run started on top of the parked replacement would drop it.
+        spawn_job(
+            &mut state,
+            Job::Sync {
+                signed_in: false,
+                quiet: true,
+                fallback_conflict: None,
+            },
+            &mut tx,
+        );
+        assert!(shared(&state.sync.shared).result.is_some());
         release.send(()).expect("release");
         let deadline = Instant::now()
             .checked_add(Duration::from_secs(2))
@@ -899,6 +926,74 @@ mod tests {
         assert_eq!(
             state.store.collection_modified().expect("installed stamp"),
             remote_mod
+        );
+    }
+
+    /// A bulk write that moves the collection while a download is staged keeps
+    /// its row: nothing is replaced, and the window says so.
+    #[test]
+    fn a_bulk_write_during_a_download_keeps_its_row() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut state = window(directory.path());
+        let paths = state.options.paths.clone();
+        let local_mod = state.store.collection_modified().expect("local stamp");
+        let remote = directory.path().join("remote.anki2");
+        let remote_mod = written_collection(&remote);
+        write_sync_state(&paths.sync_state, local_mod);
+        let synced = staged_download(
+            &paths.collection,
+            &paths.media_dir,
+            &paths.sync_state,
+            &remote,
+            remote_mod,
+        )
+        .expect("staged download");
+        // A write that lands after the sync read the collection, the way a bulk
+        // edit does.
+        let card = {
+            let mut store = ranki_storage::Collection::open(&paths.collection)
+                .expect("open");
+            let cards = store
+                .add_note(&NewNote {
+                    model_id: 1,
+                    deck_id: 1,
+                    fields: vec![String::from("here"), String::from("back")],
+                    tags: Vec::new(),
+                })
+                .expect("add note");
+            let card = cards.first().copied().expect("card id");
+            store.checkpoint().expect("checkpoint");
+            store.close().expect("close");
+            card
+        };
+        state.sync.running = Some(SyncActivity::Syncing);
+        {
+            let mut guard = shared(&state.sync.shared);
+            guard.result = Some(JobResult::Outcome {
+                result: Ok(synced.outcome.clone()),
+                media_usn: Some(synced.media_usn),
+                signed_in: false,
+                quiet: true,
+                fallback_conflict: None,
+            });
+            guard.staged = synced.staged;
+        }
+        let mut tx = Tx::default();
+
+        frame(&mut state, 200.0, &mut tx);
+
+        assert!(state.store.card(card).expect("card").is_some());
+        assert_ne!(
+            state.store.collection_modified().expect("written stamp"),
+            remote_mod
+        );
+        let error = state.sync.error.as_deref().unwrap_or_default();
+        assert!(error.contains("not installed"), "{error}");
+        assert_eq!(
+            SyncState::load(&paths.sync_state)
+                .expect("state file")
+                .last_mod,
+            Some(local_mod)
         );
     }
 
