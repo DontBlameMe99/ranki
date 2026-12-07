@@ -284,20 +284,31 @@ fn seeded_state(host_key: &str) -> SyncState {
     }
 }
 
-fn meta_response(
-    (mod_time, scm, empty, ts): MetaValues,
-) -> crate::Result<MockResponse> {
-    meta_response_with_media((mod_time, scm, empty, ts), 0)
+fn meta_response(values: MetaValues) -> crate::Result<MockResponse> {
+    meta_stamps(values, 0, 7)
 }
 
 fn meta_response_with_media(
+    values: MetaValues,
+    media_usn: i32,
+) -> crate::Result<MockResponse> {
+    meta_stamps(values, media_usn, 7)
+}
+
+/// Metadata the server reports after an upload stamped with USN 8.
+fn meta_upload(values: MetaValues) -> crate::Result<MockResponse> {
+    meta_stamps(values, 0, 8)
+}
+
+fn meta_stamps(
     (mod_time, scm, empty, ts): MetaValues,
     media_usn: i32,
+    usn: i32,
 ) -> crate::Result<MockResponse> {
     MockResponse::ok_json(&json!({
         "mod": mod_time,
         "scm": scm,
-        "usn": 7,
+        "usn": usn,
         "ts": ts,
         "empty": empty,
         "cont": true,
@@ -461,7 +472,7 @@ fn full_upload_sends_checkpointed_collection() -> TestResult {
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_response((400, 100, false, now_secs()?))?,
+            meta_upload((400, 100, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -731,7 +742,7 @@ fn local_changes_upload_when_remote_is_unchanged() -> TestResult {
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_response((250, 500, false, now_secs()?))?,
+            meta_upload((250, 500, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -780,7 +791,7 @@ fn both_changed_merges_the_local_change_into_the_download() -> TestResult {
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_response((600, 100, false, now_secs()?))?,
+            meta_upload((600, 100, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -851,7 +862,7 @@ fn merge_keeps_the_later_row() -> TestResult {
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_response((600, 100, false, now_secs()?))?,
+            meta_upload((600, 100, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -903,7 +914,7 @@ fn merge_applies_a_local_deletion() -> TestResult {
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_response((600, 100, false, now_secs()?))?,
+            meta_upload((600, 100, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -988,7 +999,7 @@ fn merge_runs_on_a_collection_ranki_created() -> TestResult {
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_response((mod_time + 3, scm, false, now_secs()?))?,
+            meta_upload((mod_time + 3, scm, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -1035,7 +1046,7 @@ fn merge_replays_rows_an_import_labelled() -> TestResult {
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_response((600, 100, false, now_secs()?))?,
+            meta_upload((600, 100, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -1045,6 +1056,231 @@ fn merge_replays_rows_an_import_labelled() -> TestResult {
         note_fields(&fixture.collection, 5)?.as_deref(),
         Some("imported")
     );
+    // Labelled with the upload's USN, so a client that pulls only changes sees
+    // it whatever number the import gave the row.
+    assert_eq!(note_usn(&fixture.collection, 5)?, Some(8));
+    Ok(())
+}
+
+/// A row only this copy changed keeps the local value even when its clock runs
+/// behind the copy it replaces.
+#[test]
+fn a_slow_local_clock_keeps_the_only_edit() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 0))?;
+    write_note(&fixture.collection, (0, 390, -1), "local")?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_usn: 4,
+            ..SyncState::default()
+        },
+    )?;
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (500, 100, 0))?;
+    // The other copy still has the row it synced long ago.
+    write_note(&remote, (0, 400, 1), "base")?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((500, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((600, 100, false, now_secs()?))?,
+        );
+    let mut client = fixture.client(transport)?;
+
+    assert_eq!(client.sync(None)?, SyncOutcome::Merged);
+
+    assert_eq!(
+        note_fields(&fixture.collection, 0)?.as_deref(),
+        Some("local")
+    );
+    Ok(())
+}
+
+/// A row both copies changed to the same modification time keeps the local one.
+#[test]
+fn a_tie_keeps_the_local_row() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 0))?;
+    write_note(&fixture.collection, (0, 400, -1), "local")?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_usn: 4,
+            ..SyncState::default()
+        },
+    )?;
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (500, 100, 0))?;
+    write_note(&remote, (0, 400, 6), "remote")?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((500, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((600, 100, false, now_secs()?))?,
+        );
+    let mut client = fixture.client(transport)?;
+
+    assert_eq!(client.sync(None)?, SyncOutcome::Merged);
+
+    assert_eq!(
+        note_fields(&fixture.collection, 0)?.as_deref(),
+        Some("local")
+    );
+    Ok(())
+}
+
+/// A deck deletion already published before the last sync is history, not a
+/// structure change, so it must not block the next merge.
+#[test]
+fn a_deck_deletion_before_the_last_sync_does_not_block_a_merge() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 1))?;
+    mark_synced(&fixture.collection)?;
+    write_note(&fixture.collection, (0, 300, -1), "local")?;
+    write_grave(&fixture.collection, (42, 2, 4))?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_usn: 4,
+            ..SyncState::default()
+        },
+    )?;
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (500, 100, 1))?;
+    write_grave(&remote, (42, 2, 4))?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((500, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((600, 100, false, now_secs()?))?,
+        );
+    let mut client = fixture.client(transport)?;
+
+    assert_eq!(client.sync(None)?, SyncOutcome::Merged);
+
+    assert_eq!(
+        note_fields(&fixture.collection, 0)?.as_deref(),
+        Some("local")
+    );
+    Ok(())
+}
+
+/// A stamp that is not the one this upload wrote belongs to another device, so
+/// the next sync still fetches its write.
+#[test]
+fn a_stamp_from_another_device_is_not_recorded_as_synced() -> TestResult {
+    let fixture = Fixture::new()?;
+    // Later than the merge's own stamp, the way a write that landed afterwards
+    // would be.
+    let later = now_secs()?.saturating_mul(1000).saturating_add(60_000);
+    fixture.make_collection((200, 100, 1))?;
+    write_note(&fixture.collection, (0, 300, -1), "local")?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_usn: 4,
+            ..SyncState::default()
+        },
+    )?;
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (500, 100, 1))?;
+    mark_synced(&remote)?;
+    let other = fixture.directory.path().join("other.anki2");
+    make_collection(&other, (later, 100, 1))?;
+    mark_synced(&other)?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((500, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        // Another device stored a collection between our upload and this read.
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((later, 100, false, now_secs()?))?,
+        )
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((later, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&other)?)?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((later, 100, false, now_secs()?))?,
+        );
+    let mut client = fixture.client(transport)?;
+
+    assert_eq!(client.sync(None)?, SyncOutcome::Merged);
+    assert_eq!(client.state().last_mod, Some(100));
+
+    assert_eq!(client.sync(None)?, SyncOutcome::Downloaded);
+    assert_eq!(client.state().last_mod, Some(later));
+    Ok(())
+}
+
+/// An explicit full upload is a replacement, so it moves the structure stamp and
+/// the other side replaces its copy instead of pulling changes.
+#[test]
+fn full_upload_renews_the_structure_stamp() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 1))?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            ..SyncState::default()
+        },
+    )?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((100, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((250, 100, false, now_secs()?))?,
+        );
+    let mut client = fixture.client(transport)?;
+
+    client.full_upload()?;
+
+    assert!(
+        column_i64(&fixture.collection, "SELECT scm FROM col WHERE id = 1")?
+            > 100
+    );
+    assert_eq!(client.state().last_mod, Some(250));
     Ok(())
 }
 
@@ -1095,7 +1331,7 @@ fn a_failed_merge_upload_keeps_the_local_change() -> TestResult {
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_response((600, 100, false, now_secs()?))?,
+            meta_upload((600, 100, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -1142,7 +1378,7 @@ fn merge_drops_a_change_to_a_remotely_deleted_note() -> TestResult {
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_response((600, 100, false, now_secs()?))?,
+            meta_upload((600, 100, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -1179,7 +1415,7 @@ fn upload_keeps_the_shared_structure_stamp() -> TestResult {
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_response((250, 100, false, now_secs()?))?,
+            meta_upload((250, 100, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -1220,7 +1456,7 @@ fn upload_stamps_a_structure_change() -> TestResult {
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_response((250, 400, false, now_secs()?))?,
+            meta_upload((250, 400, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -1289,7 +1525,7 @@ fn server_restamp_after_upload_is_not_a_remote_change() -> TestResult {
         .with_response(SyncMethod::Upload, upload_ok()?)
         .with_response(
             SyncMethod::Meta,
-            meta_response((900, 100, false, now_secs()?))?,
+            meta_upload((900, 100, false, now_secs()?))?,
         )
         .with_response(
             SyncMethod::Meta,

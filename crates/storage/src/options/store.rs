@@ -173,8 +173,8 @@ pub fn write_preset(
             )
             .map_err(crate::backend)?;
             conn.execute(
-                "UPDATE col SET mod = ?1 WHERE id = 1",
-                [stamp.modified],
+                "UPDATE col SET mod = ?1, scm = ?2 WHERE id = 1",
+                params![stamp.modified, stamp.scm],
             )
             .map_err(crate::backend)?;
             Ok(())
@@ -224,8 +224,8 @@ pub fn write_deck(
             )
             .map_err(crate::backend)?;
             conn.execute(
-                "UPDATE col SET mod = ?1 WHERE id = 1",
-                [stamp.modified],
+                "UPDATE col SET mod = ?1, scm = ?2 WHERE id = 1",
+                params![stamp.modified, stamp.scm],
             )
             .map_err(crate::backend)?;
             Ok(())

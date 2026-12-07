@@ -292,9 +292,9 @@ impl<T: SyncTransport> SyncClient<T> {
     /// Upload the whole local collection. This is an explicit one-way choice.
     ///
     /// The server copy is replaced, so the other side of the account takes the
-    /// upload as a whole. When both copies already share a structure stamp, the
-    /// upload keeps it, and another client can still pull only the rows this
-    /// one changed instead of replacing its collection.
+    /// upload as a whole, including deletions and rows it would only pull by
+    /// change number. The upload is stamped with the current time, which makes
+    /// the other side replace its collection rather than pull changes from it.
     ///
     /// # Errors
     ///
@@ -302,15 +302,19 @@ impl<T: SyncTransport> SyncClient<T> {
     /// fails, or the state file cannot be written.
     pub fn full_upload(&mut self) -> Result<()> {
         let status = self.status()?;
-        self.upload_with_status(&status)
+        self.upload_with_status(&status, Stamp::Renewed)
     }
 
-    fn upload_with_status(&mut self, status: &RemoteStatus) -> Result<()> {
+    fn upload_with_status(
+        &mut self,
+        status: &RemoteStatus,
+        stamp: Stamp,
+    ) -> Result<()> {
         self.require_host_key()?;
-        let stamps = self.upload_stamps(status)?;
+        let stamps = self.upload_stamps(status, stamp)?;
         let (info, bytes) = self.prepare_collection(&stamps)?;
         self.send_collection(&bytes)?;
-        self.adopt_server_stamps(info.mod_time)?;
+        self.adopt_server_stamps(info.mod_time, stamps.usn)?;
         self.record_success()
     }
 
@@ -329,14 +333,18 @@ impl<T: SyncTransport> SyncClient<T> {
     /// The USN, structure stamp and modification time an upload writes.
     ///
     /// Pending rows are relabelled to one USN past the server's, so a client
-    /// that only pulls changes sees them. The structure stamp is kept when both
-    /// copies share it: the structure did not change, so a client that only
-    /// pulls changes stays consistent. A copy whose structure differs is
-    /// stamped with the current time, which is what makes the other side
-    /// replace its collection.
-    fn upload_stamps(&self, status: &RemoteStatus) -> Result<UploadStamps> {
+    /// that only pulls changes sees them. A [`Stamp::Shared`] upload keeps the
+    /// structure stamp both copies share when they still agree on it, and
+    /// renews it when the local structure moved, which is what makes the other
+    /// side replace its collection.
+    fn upload_stamps(
+        &self,
+        status: &RemoteStatus,
+        stamp: Stamp,
+    ) -> Result<UploadStamps> {
         let local = read_local_info(&self.collection, false)?;
-        let scm = if local.schema_mod_time == status.schema_mod_time {
+        let shared = local.schema_mod_time == status.schema_mod_time;
+        let scm = if stamp == Stamp::Shared && shared {
             local.schema_mod_time
         } else {
             now_ms()?
@@ -413,7 +421,8 @@ impl<T: SyncTransport> SyncClient<T> {
     /// This is the way past a sync where both copies changed. The downloaded
     /// copy is the base, so deletions made elsewhere stay deleted, and only the
     /// rows this copy changed are replayed onto it. The result is uploaded, so
-    /// both sides end up with the same collection without either losing work.
+    /// both sides end up with the same collection. A row both copies changed
+    /// keeps the later modification time, and a tie keeps this copy's row.
     fn merge_with_remote(
         &mut self,
         status: &RemoteStatus,
@@ -441,6 +450,14 @@ impl<T: SyncTransport> SyncClient<T> {
             stamps: &stamps,
         })?;
         let info = read_local_info(file.path(), false)?;
+        // The upload comes first: if it fails, the local collection keeps its
+        // pending rows and the next sync merges them again instead of reading
+        // them as already published.
+        let bytes = fs::read(file.path())?;
+        self.send_collection(&bytes)?;
+        self.adopt_server_stamps(info.mod_time, stamps.usn)?;
+        // The replacement is the last step, so a write that landed while the
+        // upload ran keeps the live collection. The next sync publishes it.
         if let Some(expected) = expected_local_mod
             && read_local_info(&self.collection, false)?.mod_time != expected
         {
@@ -448,15 +465,9 @@ impl<T: SyncTransport> SyncClient<T> {
                 "local collection changed during sync",
             )));
         }
-        // The upload comes first: if it fails, the local collection keeps its
-        // pending rows and the next sync merges them again instead of reading
-        // them as already published.
-        let bytes = fs::read(file.path())?;
-        self.send_collection(&bytes)?;
         self.backup_collection()?;
         file.persist(&self.collection)
             .map_err(|error| SyncError::Io(error.to_string()))?;
-        self.adopt_server_stamps(info.mod_time)?;
         self.record_success()?;
         Ok(SyncOutcome::Merged)
     }
@@ -876,7 +887,7 @@ impl<T: SyncTransport> SyncClient<T> {
             return Ok((SyncOutcome::NoChanges, media_usn));
         }
         if local_changed {
-            self.upload_with_status(&status)?;
+            self.upload_with_status(&status, Stamp::Shared)?;
             return Ok((SyncOutcome::Uploaded, media_usn));
         }
         if status.mod_time < local.mod_time {
@@ -936,16 +947,23 @@ impl<T: SyncTransport> SyncClient<T> {
         }
     }
 
-    /// Adopts the server's own stamps after a full upload or download.
+    /// Adopts the server's own stamps after a full upload.
     ///
     /// `AnkiWeb` re-stamps `col.mod` when it stores a collection, so the value
     /// the client sent is not the value the next `sync/meta` reports. Recording
     /// the server's stamp, next to the local one it covers, keeps the next
     /// decision from reading that re-stamp as a second, remote change.
-    fn adopt_server_stamps(&mut self, local_mod: i64) -> Result<()> {
+    ///
+    /// The USN is the value this upload wrote, so a different one means another
+    /// device stored a collection in between. That write is not covered by this
+    /// sync, and the next one has to fetch it, so the remote stamp is left
+    /// where it was.
+    fn adopt_server_stamps(&mut self, local_mod: i64, usn: i32) -> Result<()> {
         let status = self.status()?;
-        self.state.last_mod = Some(status.mod_time);
-        self.state.last_usn = status.usn;
+        if status.usn == usn {
+            self.state.last_mod = Some(status.mod_time);
+            self.state.last_usn = status.usn;
+        }
         self.state.last_local_mod = Some(local_mod);
         Ok(())
     }
@@ -1094,10 +1112,20 @@ struct LocalInfo {
     cards: u64,
 }
 
+/// Whether an upload may keep the structure stamp both copies share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stamp {
+    /// Keep the shared stamp unless the local structure moved.
+    Shared,
+    /// Always stamp the current time, for an explicit replacement.
+    Renewed,
+}
+
 /// What an upload writes into the collection's stamps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UploadStamps {
-    usn: i32,
+    /// The server USN this upload labels its rows with.
+    pub usn: i32,
     scm: i64,
     modified: Option<i64>,
 }

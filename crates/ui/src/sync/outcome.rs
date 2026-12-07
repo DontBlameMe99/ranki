@@ -83,8 +83,10 @@ pub(super) fn apply_outcome(
     if !quiet || needs_attention {
         state.toast(kind, message);
     }
-    if matches!(result, Ok(SyncOutcome::Downloaded | SyncOutcome::Merged)) {
-        reopen_store(state, tx);
+    if let Ok(outcome @ (SyncOutcome::Downloaded | SyncOutcome::Merged)) =
+        result
+    {
+        reopen_store(state, tx, outcome);
     }
     if state.sync.signed_in
         && result.as_ref().is_ok_and(SyncOutcome::is_settled)
@@ -187,7 +189,7 @@ fn retained_conflict(
 }
 
 /// Rebinds the store so the downloaded collection is what later writes touch.
-fn reopen_store(state: &mut AppState, tx: &mut Tx) {
+fn reopen_store(state: &mut AppState, tx: &mut Tx, outcome: &SyncOutcome) {
     let review_active = state.view == View::Review;
     state.store = Box::new(ranki_storage::ReopeningCollection::new(
         &state.options.paths.collection,
@@ -197,7 +199,11 @@ fn reopen_store(state: &mut AppState, tx: &mut Tx) {
         app::dispatch(state, UiAction::EndSession, tx);
         state.toast(
             ToastKind::Success,
-            "Collection downloaded. The study session ended because its cards changed.",
+            if matches!(outcome, SyncOutcome::Merged) {
+                "Collection merged. The study session ended because its cards changed."
+            } else {
+                "Collection downloaded. The study session ended because its cards changed."
+            },
         );
         state.persist_ui();
         return;

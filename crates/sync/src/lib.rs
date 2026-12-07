@@ -3,9 +3,10 @@
 //! [`SyncClient`] implements login, metadata checks, full upload, full download,
 //! and a conservative automatic [`SyncClient::sync`]. A sync where both copies
 //! changed is merged: the rows this copy changed since the last sync are
-//! replayed onto the downloaded collection, so neither side loses work. A sync
-//! is refused when the two copies no longer agree on the collection's
-//! structure, or when the local collection may be newer.
+//! replayed onto the downloaded collection. A row both copies changed keeps the
+//! later modification time, and a deletion on either side wins over an edit of
+//! the same row. A sync is refused when the two copies no longer agree on the
+//! collection's structure, or when the local collection may be newer.
 //! [`SyncClient::sync_media`] refreshes local media on its own, so a large
 //! media library never holds up the collection. [`SyncClient::sync_with_media_usn`]
 //! returns the media USN seen by the collection sync, which callers can pass to

@@ -907,7 +907,9 @@ fn stamps_use_target_usn_and_duplicate_revlog_ids_are_skipped() {
     assert_eq!(number(&connection, "SELECT usn FROM notes"), 4);
     assert_eq!(number(&connection, "SELECT usn FROM cards"), 4);
     assert_eq!(number(&connection, "SELECT usn FROM col WHERE id = 1"), 4);
-    assert_eq!(number(&connection, "SELECT scm FROM col WHERE id = 1"), 999);
+    // The import writes decks, presets and note types, so the other copy has to
+    // replace its collection rather than wait for changes that never arrive.
+    assert!(number(&connection, "SELECT scm FROM col WHERE id = 1") > 999);
     assert!(number(&connection, "SELECT mod FROM col WHERE id = 1") > 10);
 }
 
@@ -2013,9 +2015,9 @@ fn col_mod_advances_past_existing_stamp() {
     assert!(
         number(&connection, "SELECT mod FROM col WHERE id = 1") > 9999999999999
     );
-    assert_eq!(
-        number(&connection, "SELECT scm FROM col WHERE id = 1"),
-        4242
+    assert!(
+        number(&connection, "SELECT scm FROM col WHERE id = 1") > 4242,
+        "the import writes decks and note types, so the structure stamp moves"
     );
 }
 

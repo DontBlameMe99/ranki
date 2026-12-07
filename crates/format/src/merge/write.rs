@@ -31,10 +31,13 @@ pub(super) fn write_col_stamp(
         .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
         .map_err(db_error("cannot read collection modification time"))?;
     let modified = now_ms.max(previous.saturating_add(1));
+    // The import writes decks, presets and note types, so the structure stamp
+    // moves with them and the other copy replaces its collection instead of
+    // waiting for changes that never arrive.
     transaction
         .execute(
-            "UPDATE main.col SET mod = ?, usn = ? WHERE id = 1",
-            params![modified, state.usn],
+            "UPDATE main.col SET mod = ?, scm = ?, usn = ? WHERE id = 1",
+            params![modified, modified, state.usn],
         )
         .map_err(db_error("cannot update collection timestamps"))
         .map(|_| ())
