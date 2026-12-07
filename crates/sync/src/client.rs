@@ -122,7 +122,7 @@ impl SyncOutcome {
 }
 
 /// Collection sync result with the media USN seen by that sync.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct SyncedCollection {
     /// What the collection sync did.
     pub outcome: SyncOutcome,
@@ -130,6 +130,37 @@ pub struct SyncedCollection {
     ///
     /// This is zero when no metadata was read, such as a disabled sync.
     pub media_usn: i32,
+    /// The replacement this sync staged for the caller to install.
+    ///
+    /// Only a client built with [`SyncClient::stage_install`] leaves one.
+    pub staged: Option<StagedCollection>,
+}
+
+/// A replacement of the live collection that the caller installs.
+///
+/// A download or merge writes the collection it received next to the live one
+/// and then renames it into place. A write that lands between the modification
+/// check and that rename goes to the file the rename takes away, which loses
+/// it. A client built with [`SyncClient::stage_install`] leaves the replacement
+/// here instead, so the thread that writes the collection can install it and
+/// the check and the rename run together.
+#[derive(Debug)]
+pub struct StagedCollection {
+    file: NamedTempFile,
+    expected_local_mod: Option<i64>,
+}
+
+impl StagedCollection {
+    /// Replaces the live collection with this one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError::Conflict`] when the live collection changed since
+    /// the sync read it, or [`SyncError::Io`] when the backup or the rename
+    /// fails. Both copies are then left as they were.
+    pub fn install(self, collection: &Path) -> Result<()> {
+        install_collection(collection, self.file, self.expected_local_mod)
+    }
 }
 
 /// How far a media refresh has got.
@@ -157,6 +188,8 @@ pub struct SyncClient<T: SyncTransport> {
     state_path: PathBuf,
     media_progress: Option<MediaProgressFn>,
     expected_local_mod: Option<i64>,
+    stage_install: bool,
+    staged: Option<StagedCollection>,
 }
 
 impl<T: SyncTransport> SyncClient<T> {
@@ -188,6 +221,8 @@ impl<T: SyncTransport> SyncClient<T> {
             state_path: state_path.to_path_buf(),
             media_progress: None,
             expected_local_mod: None,
+            stage_install: false,
+            staged: None,
         })
     }
 
@@ -200,6 +235,21 @@ impl<T: SyncTransport> SyncClient<T> {
     /// Reports media refresh progress to a background caller.
     pub fn set_media_progress(&mut self, report: MediaProgressFn) {
         self.media_progress = Some(report);
+    }
+
+    /// Leaves a download or merge for the caller to install.
+    ///
+    /// Use this when one thread writes the collection: take the staged
+    /// [`StagedCollection`] back to that thread and call
+    /// [`StagedCollection::install`] there.
+    pub const fn stage_install(&mut self) {
+        self.stage_install = true;
+    }
+
+    /// Takes the replacement the last download or merge staged.
+    #[must_use]
+    pub const fn take_staged(&mut self) -> Option<StagedCollection> {
+        self.staged.take()
     }
 
     /// Current persisted state.
@@ -380,16 +430,7 @@ impl<T: SyncTransport> SyncClient<T> {
         self.require_host_key()?;
         let expected_local_mod = self.expected_local_mod.take();
         let (file, info) = self.fetch_remote_collection()?;
-        if let Some(expected) = expected_local_mod
-            && read_local_info(&self.collection, false)?.mod_time != expected
-        {
-            return Err(SyncError::Conflict(String::from(
-                "local collection changed during download",
-            )));
-        }
-        self.backup_collection()?;
-        file.persist(&self.collection)
-            .map_err(|error| SyncError::Io(error.to_string()))?;
+        self.install(file, expected_local_mod)?;
         self.adopt_download_stamps(info);
         self.record_installed();
         Ok(())
@@ -427,21 +468,22 @@ impl<T: SyncTransport> SyncClient<T> {
     }
 
     /// Replaces the local collection with a download that carries the rows this
-    /// copy changed since the last sync.
+    /// copy changed since `since_usn`.
     ///
     /// This is the way past a sync where both copies changed. The downloaded
     /// copy is the base, so deletions made elsewhere stay deleted, and only the
-    /// rows this copy changed are replayed onto it. The result is uploaded, so
-    /// both sides end up with the same collection. A row both copies changed
-    /// keeps the later modification time, and a tie keeps this copy's row.
+    /// rows this copy changed since `since_usn` are replayed onto it. The result
+    /// is uploaded, so both sides end up with the same collection. A row both
+    /// copies changed keeps the later modification time, and a tie keeps this
+    /// copy's row.
     fn merge_with_remote(
         &mut self,
         status: &RemoteStatus,
+        since_usn: i32,
     ) -> Result<SyncOutcome> {
         self.require_host_key()?;
         let expected_local_mod = self.expected_local_mod.take();
-        let pending =
-            merge::read_pending(&self.collection, self.state.last_usn)?;
+        let pending = merge::read_pending(&self.collection, since_usn)?;
         if pending.deck_graves {
             return Ok(conflict(
                 "deck structure changed since the last sync, so the collections cannot be merged",
@@ -462,7 +504,7 @@ impl<T: SyncTransport> SyncClient<T> {
         merge::apply(&merge::Merge {
             path: file.path(),
             pending: &pending,
-            since_usn: self.state.last_usn,
+            since_usn,
             stamps: &stamps,
         })?;
         let info = read_local_info(file.path(), false)?;
@@ -472,20 +514,7 @@ impl<T: SyncTransport> SyncClient<T> {
         let bytes = fs::read(file.path())?;
         self.send_collection(&bytes)?;
         self.adopt_server_stamps(info.mod_time, stamps.usn)?;
-        // The backup is a link to the live file, so anything written before the
-        // replacement below is in it. Taking it first leaves the local
-        // modification check next to the replacement: a write that lands while
-        // the upload ran aborts the merge, and the live collection keeps it.
-        self.backup_collection()?;
-        if let Some(expected) = expected_local_mod
-            && read_local_info(&self.collection, false)?.mod_time != expected
-        {
-            return Err(SyncError::Conflict(String::from(
-                "local collection changed during sync",
-            )));
-        }
-        file.persist(&self.collection)
-            .map_err(|error| SyncError::Io(error.to_string()))?;
+        self.install(file, expected_local_mod)?;
         self.record_installed();
         Ok(SyncOutcome::Merged)
     }
@@ -838,6 +867,7 @@ impl<T: SyncTransport> SyncClient<T> {
             return Ok(SyncedCollection {
                 outcome: SyncOutcome::Disabled,
                 media_usn: 0,
+                staged: None,
             });
         }
         if self.state.host_key.is_empty()
@@ -846,12 +876,15 @@ impl<T: SyncTransport> SyncClient<T> {
             self.login(&supplied)?;
         }
         match self.decide_and_sync() {
-            Ok((outcome, media_usn)) => {
-                Ok(SyncedCollection { outcome, media_usn })
-            }
+            Ok((outcome, media_usn)) => Ok(SyncedCollection {
+                outcome,
+                media_usn,
+                staged: self.take_staged(),
+            }),
             Err(SyncError::Offline) => Ok(SyncedCollection {
                 outcome: SyncOutcome::Offline,
                 media_usn: 0,
+                staged: None,
             }),
             Err(error) if error.is_retryable() => {
                 self.state.failures = self.state.failures.saturating_add(1);
@@ -861,6 +894,7 @@ impl<T: SyncTransport> SyncClient<T> {
                         reason: error.to_string(),
                     },
                     media_usn: 0,
+                    staged: None,
                 })
             }
             Err(error) => Err(error),
@@ -890,12 +924,25 @@ impl<T: SyncTransport> SyncClient<T> {
                 .sync_without_stamp(&status, local)
                 .map(|outcome| (outcome, media_usn));
         };
+        // Two copies that read the same server USN both upload as the next one,
+        // and the later upload replaces the earlier. The number cannot show
+        // that, because both writes used it, but the stamp for that number can:
+        // the server reports this copy's own stamp until another upload
+        // replaces the collection. The local copy is then read as changed from
+        // one number below the upload's own, so the rows and the deletions the
+        // other copy wrote at that number count as new instead of as history.
+        if status.usn == self.state.last_usn && status.mod_time != last {
+            let since_usn = self.state.last_usn.saturating_sub(1);
+            return self
+                .both_changed(&status, local, since_usn)
+                .map(|outcome| (outcome, media_usn));
+        }
         let local_changed =
             local.mod_time != self.state.last_local_mod.unwrap_or(last);
         let remote_changed = status.mod_time != last;
         if local_changed && remote_changed {
             return self
-                .both_changed(&status, local)
+                .both_changed(&status, local, self.state.last_usn)
                 .map(|outcome| (outcome, media_usn));
         }
         if !local_changed && !remote_changed {
@@ -924,13 +971,21 @@ impl<T: SyncTransport> SyncClient<T> {
     /// a deck, field or template the other has not seen, so the changed rows
     /// can be replayed onto the download. A structure change on either side
     /// leaves no way to reconcile them without a choice.
+    ///
+    /// The rows are read from `since_usn`, which is the last sync's USN unless
+    /// another copy replaced this one's upload.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the merge reads the server status, the local stamp, and its base USN"
+    )]
     fn both_changed(
         &mut self,
         status: &RemoteStatus,
         local: LocalInfo,
+        since_usn: i32,
     ) -> Result<SyncOutcome> {
         if local.schema_mod_time == status.schema_mod_time {
-            return self.merge_with_remote(status);
+            return self.merge_with_remote(status, since_usn);
         }
         Ok(conflict(
             "both collections changed their deck or note type structure since the last sync",
@@ -1049,23 +1104,64 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok((info, bytes))
     }
 
-    fn backup_collection(&self) -> Result<()> {
-        if !self.collection.exists() {
+    /// Puts a replacement in place here, or keeps it for the caller.
+    fn install(
+        &mut self,
+        file: NamedTempFile,
+        expected_local_mod: Option<i64>,
+    ) -> Result<()> {
+        if self.stage_install {
+            self.staged = Some(StagedCollection {
+                file,
+                expected_local_mod,
+            });
             return Ok(());
         }
-        let backup = self.collection.with_extension("ranki-sync.bak");
-        {
-            let connection = Connection::open(&self.collection)?;
-            checkpoint(&connection)?;
-        }
-        if backup.exists() {
-            fs::remove_file(&backup)?;
-        }
-        if fs::hard_link(&self.collection, &backup).is_err() {
-            fs::copy(&self.collection, &backup)?;
-        }
-        Ok(())
+        install_collection(&self.collection, file, expected_local_mod)
     }
+}
+
+/// Replaces the live collection with a staged one.
+///
+/// The backup is a link to the live file, so anything written before the
+/// replacement is in it. The modification check sits next to the rename, which
+/// leaves no room for a write to land between them when the caller installs
+/// from the thread that writes the collection.
+fn install_collection(
+    collection: &Path,
+    file: NamedTempFile,
+    expected_local_mod: Option<i64>,
+) -> Result<()> {
+    backup_collection(collection)?;
+    if let Some(expected) = expected_local_mod
+        && read_local_info(collection, false)?.mod_time != expected
+    {
+        return Err(SyncError::Conflict(String::from(
+            "local collection changed during sync",
+        )));
+    }
+    file.persist(collection)
+        .map_err(|error| SyncError::Io(error.to_string()))?;
+    Ok(())
+}
+
+/// Keeps the collection a replacement is about to take away.
+fn backup_collection(collection: &Path) -> Result<()> {
+    if !collection.exists() {
+        return Ok(());
+    }
+    let backup = collection.with_extension("ranki-sync.bak");
+    {
+        let connection = Connection::open(collection)?;
+        checkpoint(&connection)?;
+    }
+    if backup.exists() {
+        fs::remove_file(&backup)?;
+    }
+    if fs::hard_link(collection, &backup).is_err() {
+        fs::copy(collection, &backup)?;
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]

@@ -798,6 +798,7 @@ mod tests {
                 Ok(ranki_sync::SyncedCollection {
                     outcome: ranki_sync::SyncOutcome::NoChanges,
                     media_usn: 0,
+                    staged: None,
                 })
             });
             state.sync.media_run = Arc::new(move |_, _, _, _, _, _, _| {

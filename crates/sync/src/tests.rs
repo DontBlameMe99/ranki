@@ -1290,6 +1290,134 @@ fn a_merge_keeps_a_collection_edited_while_it_uploads() -> TestResult {
     Ok(())
 }
 
+/// Writes the collection the way a store write does, so its stamp moves.
+fn touch_stamp(path: &Path, delta: i64) -> TestResult {
+    let connection = Connection::open(path)?;
+    connection.execute(
+        "UPDATE col SET mod = mod + ?1 WHERE id = 1",
+        params![delta],
+    )?;
+    Ok(())
+}
+
+/// A window writes the collection on its own thread, so it installs a
+/// replacement there. A write that lands before the install keeps the live
+/// collection, and the merge that would have replaced it is refused.
+#[test]
+fn a_staged_merge_keeps_a_collection_edited_before_it_installs() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 1))?;
+    write_note(&fixture.collection, (0, 300, -1), "local")?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_usn: 4,
+            ..SyncState::default()
+        },
+    )?;
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (500, 100, 1))?;
+    mark_synced(&remote)?;
+    write_note(&remote, (7, 450, 6), "phone")?;
+    let before = fs::read(&fixture.collection)?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((500, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((600, 100, false, now_secs()?))?,
+        );
+    let mut client = fixture.client(transport)?;
+    client.stage_install();
+
+    let synced = client.sync_with_media_usn(None)?;
+
+    assert_eq!(synced.outcome, SyncOutcome::Merged);
+    let staged = synced.staged.expect("the merge is staged");
+    assert_eq!(fs::read(&fixture.collection)?, before);
+
+    // The frame's own write, after the merge read the collection.
+    write_note(&fixture.collection, (1, 350, -1), "typed")?;
+    touch_stamp(&fixture.collection, 1)?;
+
+    let refused = staged.install(&fixture.collection);
+
+    assert!(
+        matches!(
+            refused,
+            Err(SyncError::Conflict(ref reason))
+                if reason == "local collection changed during sync"
+        ),
+        "{refused:?}"
+    );
+    // The write kept the live collection, so the other side's row waits for the
+    // next sync.
+    assert_eq!(
+        note_fields(&fixture.collection, 0)?.as_deref(),
+        Some("local")
+    );
+    assert_eq!(
+        note_fields(&fixture.collection, 1)?.as_deref(),
+        Some("typed")
+    );
+    assert_eq!(note_fields(&fixture.collection, 7)?, None);
+    Ok(())
+}
+
+/// A staged download replaces the collection when the caller installs it.
+#[test]
+fn a_staged_download_installs_when_the_caller_asks() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            ..SyncState::default()
+        },
+    )?;
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (500, 100, 2))?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((500, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?);
+    let mut client = fixture.client(transport)?;
+    client.stage_install();
+
+    let synced = client.sync_with_media_usn(None)?;
+
+    assert_eq!(synced.outcome, SyncOutcome::Downloaded);
+    let staged = synced.staged.expect("the download is staged");
+    assert_eq!(
+        column_i64(&fixture.collection, "SELECT mod FROM col WHERE id = 1")?,
+        100
+    );
+
+    staged.install(&fixture.collection)?;
+
+    assert_eq!(
+        column_i64(&fixture.collection, "SELECT mod FROM col WHERE id = 1")?,
+        500
+    );
+    assert_eq!(
+        column_i64(&fixture.collection, "SELECT count(*) FROM notes")?,
+        2
+    );
+    Ok(())
+}
+
 /// A checkpoint that cannot be written after the replacement must not hide the
 /// replacement from the caller.
 #[cfg(unix)]
@@ -1459,6 +1587,76 @@ fn a_stamp_from_another_device_is_not_recorded_as_synced() -> TestResult {
 
     assert_eq!(client.sync(None)?, SyncOutcome::Downloaded);
     assert_eq!(client.state().last_mod, Some(later));
+    Ok(())
+}
+
+/// Two devices that read the same server USN both upload as the next one, so
+/// the later upload replaces the earlier one and neither notices. The copy that
+/// was replaced has to merge what it changed instead of downloading over it.
+#[test]
+fn a_replaced_upload_merges_instead_of_downloading() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((600, 100, 3))?;
+    mark_synced(&fixture.collection)?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(500),
+            last_local_mod: Some(500),
+            last_usn: 7,
+            ..SyncState::default()
+        },
+    )?;
+    // This copy edits notes 0 and 2 and uploads them as USN 8.
+    write_note(&fixture.collection, (0, 620, -1), "here")?;
+    write_note(&fixture.collection, (2, 620, -1), "gone here")?;
+    // The other copy read the same base, edited note 1, deleted note 2, and
+    // uploaded its collection as the same USN 8.
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (700, 100, 2))?;
+    mark_synced(&remote)?;
+    write_note(&remote, (1, 550, 8), "phone")?;
+    write_grave(&remote, (2, 1, 8))?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((500, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((650, 100, false, now_secs()?))?,
+        )
+        // The same USN with a stamp this copy's upload did not write.
+        .with_response(
+            SyncMethod::Meta,
+            meta_stamps((700, 100, false, now_secs()?), 0, 8)?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_stamps((800, 100, false, now_secs()?), 0, 9)?,
+        );
+    let mut client = fixture.client(transport)?;
+
+    assert_eq!(client.sync(None)?, SyncOutcome::Uploaded);
+    assert_eq!(client.state().last_usn, 8);
+    assert_eq!(client.state().last_mod, Some(650));
+
+    assert_eq!(client.sync(None)?, SyncOutcome::Merged);
+
+    assert_eq!(
+        note_fields(&fixture.collection, 0)?.as_deref(),
+        Some("here")
+    );
+    assert_eq!(
+        note_fields(&fixture.collection, 1)?.as_deref(),
+        Some("phone")
+    );
+    // The deletion the other copy made at the same USN stays deleted.
+    assert_eq!(note_fields(&fixture.collection, 2)?, None);
     Ok(())
 }
 

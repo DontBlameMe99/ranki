@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::sync::PoisonError;
 
-use ranki_sync::{SyncError, SyncOutcome};
+use ranki_sync::{StagedCollection, SyncError, SyncOutcome};
 use rune::Tx;
 
 use crate::app::{State as AppState, ToastKind};
@@ -174,9 +174,14 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let mut changed = retry_media(state, tx);
     changed |= reached_foreground(state, now, tx);
     changed |= owed_sync(state, tx);
-    let (activity, media, result) = {
+    let (activity, media, result, staged) = {
         let mut guard = shared(&state.sync.shared);
-        (guard.activity, guard.media, guard.result.take())
+        (
+            guard.activity,
+            guard.media,
+            guard.result.take(),
+            guard.staged.take(),
+        )
     };
     if activity != state.sync.running {
         state.sync.running = activity;
@@ -189,7 +194,10 @@ pub fn poll(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if let Some(job) = result {
         state.sync.completed_at = Some(now);
         state.sync.deadline = None;
-        finish(state, job, tx);
+        // The replacement is installed here, on the thread that writes the
+        // collection, so its check and its rename have no writer between them.
+        let result = install(state, job, staged);
+        finish(state, result, tx);
         // The run that just ended asked `AnkiWeb` before the return waiting
         // behind it, so only a run started after that return answers it.
         owed_sync(state, tx);
@@ -220,6 +228,24 @@ fn retry_media(state: &mut AppState, tx: &mut Tx) -> bool {
     state.sync.media_retry = None;
     spawn_job(state, Job::Media { media_usn: None }, tx);
     true
+}
+
+/// Installs the replacement the run staged, and reports a refusal in place of
+/// the run's own result.
+fn install(
+    state: &AppState,
+    result: JobResult,
+    staged: Option<StagedCollection>,
+) -> JobResult {
+    let Some(replacement) = staged else {
+        return result;
+    };
+    match replacement.install(&state.options.paths.collection) {
+        Ok(()) => result,
+        Err(error) => JobResult::Failure {
+            error: format!("Sync could not replace the collection: {error}"),
+        },
+    }
 }
 
 fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
@@ -380,6 +406,7 @@ mod tests {
             Ok(SyncedCollection {
                 outcome: SyncOutcome::NoChanges,
                 media_usn: 0,
+                staged: None,
             })
         });
         state.sync.sync_run = idle;

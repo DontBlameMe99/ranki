@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use ranki_model::DataPaths;
 use ranki_sync::{
-    Credentials, HttpTransport, MediaProgress, MediaProgressFn, SyncClient,
-    SyncError, SyncOutcome, SyncedCollection, TransportConfig,
+    Credentials, HttpTransport, MediaProgress, MediaProgressFn,
+    StagedCollection, SyncClient, SyncError, SyncOutcome, SyncedCollection,
+    TransportConfig,
 };
 use rune::Tx;
 
@@ -95,6 +96,7 @@ pub(super) struct Shared {
     pub(super) activity: Option<SyncActivity>,
     pub(super) media: Option<MediaProgress>,
     pub(super) result: Option<JobResult>,
+    pub(super) staged: Option<StagedCollection>,
 }
 
 /// Poll interval while a background job runs.
@@ -125,8 +127,14 @@ fn build_client(
             ..TransportConfig::default()
         },
     );
-    SyncClient::new(transport, collection, media_dir, state_path)
-        .map_err(|error| error.to_string())
+    let mut client =
+        SyncClient::new(transport, collection, media_dir, state_path)
+            .map_err(|error| error.to_string())?;
+    // The window writes the collection on its own thread, so a download or
+    // merge is installed there: the modification check and the replacement run
+    // with no writer between them.
+    client.stage_install();
+    Ok(client)
 }
 
 #[expect(
@@ -191,6 +199,7 @@ pub(super) fn run_media(
 
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "the job carries paths, retry settings, and shared progress slots"
 )]
 fn run_job(
@@ -201,7 +210,7 @@ fn run_job(
     slot: &Arc<Mutex<Shared>>,
     sync_run: &Arc<SyncRun>,
     media_run: &Arc<MediaRun>,
-) -> JobResult {
+) -> (JobResult, Option<StagedCollection>) {
     let collection = paths.collection.as_path();
     let media_dir = paths.media_dir.as_path();
     let state_path = paths.sync_state.as_path();
@@ -218,12 +227,19 @@ fn run_job(
                     .sync_with_media_usn(None)
                     .map_err(|error| error.to_string())
             })();
-            let media_usn = synced.as_ref().ok().map(|entry| entry.media_usn);
-            JobResult::SignIn {
-                username,
-                result: synced.map(|entry| entry.outcome),
+            let Split {
+                result,
                 media_usn,
-            }
+                staged,
+            } = split_sync(synced);
+            (
+                JobResult::SignIn {
+                    username,
+                    result,
+                    media_usn,
+                },
+                staged,
+            )
         }
         Job::Sync {
             signed_in,
@@ -233,48 +249,90 @@ fn run_job(
             let synced = (*sync_run)(
                 collection, media_dir, state_path, retries, backoff_ms,
             );
-            let media_usn = synced.as_ref().ok().map(|entry| entry.media_usn);
-            JobResult::Outcome {
-                result: synced.map(|entry| entry.outcome),
+            let Split {
+                result,
                 media_usn,
-                signed_in,
-                quiet,
-                fallback_conflict,
-            }
+                staged,
+            } = split_sync(synced);
+            (
+                JobResult::Outcome {
+                    result,
+                    media_usn,
+                    signed_in,
+                    quiet,
+                    fallback_conflict,
+                },
+                staged,
+            )
         }
         Job::Conflict {
             keep_local,
             fallback_conflict,
         } => {
+            let mut staged = None;
             let result = (|| -> Result<SyncOutcome, String> {
                 let mut client = build_client(
                     collection, media_dir, state_path, retries, backoff_ms,
                 )?;
-                let applied = apply_conflict(&mut client, keep_local);
-                applied
-                    .map(|()| conflict_outcome(keep_local))
-                    .map_err(|error| error.to_string())
+                apply_conflict(&mut client, keep_local)
+                    .map_err(|error| error.to_string())?;
+                staged = client.take_staged();
+                Ok(conflict_outcome(keep_local))
             })();
-            JobResult::Outcome {
-                result,
-                media_usn: None,
-                signed_in: false,
-                quiet: false,
-                fallback_conflict,
-            }
+            (
+                JobResult::Outcome {
+                    result,
+                    media_usn: None,
+                    signed_in: false,
+                    quiet: false,
+                    fallback_conflict,
+                },
+                staged,
+            )
         }
         Job::Media { media_usn } => {
             let progress_slot = Arc::clone(slot);
             let progress: MediaProgressFn = Arc::new(move |update| {
                 shared(&progress_slot).media = Some(update);
             });
-            JobResult::Media {
-                result: (*media_run)(
-                    collection, media_dir, state_path, retries, backoff_ms,
-                    media_usn, progress,
-                ),
-            }
+            (
+                JobResult::Media {
+                    result: (*media_run)(
+                        collection, media_dir, state_path, retries, backoff_ms,
+                        media_usn, progress,
+                    ),
+                },
+                None,
+            )
         }
+    }
+}
+
+/// What a sync result gives the job and the frame.
+struct Split {
+    result: Result<SyncOutcome, String>,
+    media_usn: Option<i32>,
+    staged: Option<StagedCollection>,
+}
+
+/// Splits a sync result into its outcome, the media USN, and the replacement
+/// the frame installs.
+fn split_sync(synced: Result<SyncedCollection, String>) -> Split {
+    match synced {
+        Ok(SyncedCollection {
+            outcome,
+            media_usn,
+            staged,
+        }) => Split {
+            result: Ok(outcome),
+            media_usn: Some(media_usn),
+            staged,
+        },
+        Err(error) => Split {
+            result: Err(error),
+            media_usn: None,
+            staged: None,
+        },
     }
 }
 
@@ -289,6 +347,7 @@ pub(super) fn spawn_job(state: &mut AppState, job: Job, tx: &mut Tx) {
         guard.activity = Some(activity);
         guard.media = None;
         guard.result = None;
+        guard.staged = None;
     }
     state.sync.running = Some(activity);
     state.sync.media = None;
@@ -306,12 +365,13 @@ pub(super) fn spawn_job(state: &mut AppState, job: Job, tx: &mut Tx) {
     let spawned = thread::Builder::new()
         .name(String::from("ranki-sync"))
         .spawn(move || {
-            let result = run_job(
+            let (result, staged) = run_job(
                 job, &paths, retries, backoff_ms, &slot, &sync_run, &media_run,
             );
             let mut guard = shared(&slot);
             guard.activity = None;
             guard.result = Some(result);
+            guard.staged = staged;
         });
     if let Err(error) = spawned {
         shared(&state.sync.shared).result = Some(JobResult::Failure {
@@ -339,6 +399,7 @@ mod tests {
             Ok(SyncedCollection {
                 outcome: SyncOutcome::NoChanges,
                 media_usn: 17,
+                staged: None,
             })
         });
         let seen = Arc::new(Mutex::new(None));
@@ -349,7 +410,7 @@ mod tests {
                 Ok(())
             });
 
-        let synced = run_job(
+        let (synced, staged) = run_job(
             Job::Sync {
                 signed_in: false,
                 quiet: true,
@@ -369,8 +430,9 @@ mod tests {
                 ..
             }
         ));
+        assert!(staged.is_none());
 
-        let media = run_job(
+        let (media, staged) = run_job(
             Job::Media {
                 media_usn: Some(17),
             },
@@ -382,6 +444,7 @@ mod tests {
             &media_run,
         );
         assert!(matches!(media, JobResult::Media { result: Ok(()) }));
+        assert!(staged.is_none());
         assert_eq!(*seen.lock().expect("seen lock"), Some(17));
     }
 }
