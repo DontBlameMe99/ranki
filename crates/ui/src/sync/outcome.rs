@@ -249,10 +249,6 @@ mod tests {
             refresh_message(&SyncOutcome::Merged).1,
             "Changes from both devices were merged"
         );
-    }
-
-    #[test]
-    fn a_merge_reopens_the_collection_the_download_landed_in() {
         let directory = tempfile::tempdir().expect("temp dir");
         let mut state = window(directory.path());
         let mut tx = Tx::default();

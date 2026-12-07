@@ -20,6 +20,7 @@ use rusqlite::{
 };
 
 use crate::client::UploadStamps;
+use crate::client::checkpoint;
 use crate::client::register_collations;
 use crate::client::stamp_for_upload;
 use crate::error::{Result, SyncError};
@@ -120,6 +121,7 @@ pub fn apply(merge: &Merge<'_>) -> Result<()> {
     merge_revlog(&replay, &merge.pending.revlog)?;
     stamp_for_upload(&transaction, merge.stamps)?;
     transaction.commit()?;
+    checkpoint(&connection)?;
     Ok(())
 }
 
@@ -131,11 +133,14 @@ fn open(path: &Path, flags: OpenFlags) -> Result<Connection> {
 
 /// Applies one local deletion to the download and keeps its marker, so the
 /// other side learns about it from the merged collection.
+///
+/// A deck is not a row, so its deletion is not replayed: the caller refuses the
+/// merge before this runs when one is pending.
 fn drop_grave(connection: &Connection, (id, kind): (i64, i64)) -> Result<()> {
-    if kind == NOTE_GRAVE {
-        delete_note(connection, id)?;
-    } else {
-        delete_card(connection, id)?;
+    match kind {
+        NOTE_GRAVE => delete_note(connection, id)?,
+        CARD_GRAVE => delete_card(connection, id)?,
+        _ => return Ok(()),
     }
     connection.execute(
         "DELETE FROM graves WHERE oid = ?1 AND type = ?2",

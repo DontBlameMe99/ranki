@@ -1415,7 +1415,7 @@ pub fn stamp_for_upload(
 /// read that follows would then carry an older collection. The window keeps
 /// its own connection open, so a checkpoint can be briefly blocked by a
 /// reader; retry a few times before calling the upload unsafe.
-fn checkpoint(connection: &Connection) -> Result<()> {
+pub fn checkpoint(connection: &Connection) -> Result<()> {
     for attempt in 0..CHECKPOINT_TRIES {
         let busy: i64 = connection.query_row(
             "PRAGMA wal_checkpoint(TRUNCATE)",

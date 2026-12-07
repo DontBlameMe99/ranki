@@ -883,7 +883,6 @@ fn merge_keeps_the_later_row() -> TestResult {
     Ok(())
 }
 
-/// A note deleted here stays deleted, and the other side learns about it from
 /// A deletion made through the store keeps the structure stamp, so the merge
 /// runs and the deletion beats the other copy's copy of the note.
 #[test]
@@ -1056,10 +1055,10 @@ fn merge_runs_on_a_collection_ranki_created() -> TestResult {
     Ok(())
 }
 
-/// An import labels the rows it writes with a USN past the server's rather than
-/// the pending one, and a merge carries them over as well.
+/// A previous upload whose stamp was never recorded leaves its rows past the
+/// saved USN, and a merge carries them over as well.
 #[test]
-fn merge_replays_rows_an_import_labelled() -> TestResult {
+fn merge_replays_rows_an_unrecorded_upload_labelled() -> TestResult {
     let fixture = Fixture::new()?;
     fixture.make_collection((200, 100, 0))?;
     write_note(&fixture.collection, (5, 300, 9), "imported")?;
@@ -1094,8 +1093,8 @@ fn merge_replays_rows_an_import_labelled() -> TestResult {
         note_fields(&fixture.collection, 5)?.as_deref(),
         Some("imported")
     );
-    // Labelled with the upload's USN, so a client that pulls only changes sees
-    // it whatever number the import gave the row.
+    // Labelled with this upload's USN, so a client that pulls only changes
+    // sees it.
     assert_eq!(note_usn(&fixture.collection, 5)?, Some(8));
     Ok(())
 }
