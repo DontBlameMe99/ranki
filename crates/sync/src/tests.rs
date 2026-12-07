@@ -1357,8 +1357,7 @@ fn a_staged_merge_keeps_a_collection_edited_before_it_installs() -> TestResult {
         ),
         "{refused:?}"
     );
-    // The write kept the live collection, so the other side's row waits for the
-    // next sync.
+    // The write kept the live collection.
     assert_eq!(
         note_fields(&fixture.collection, 0)?.as_deref(),
         Some("local")
@@ -1368,6 +1367,12 @@ fn a_staged_merge_keeps_a_collection_edited_before_it_installs() -> TestResult {
         Some("typed")
     );
     assert_eq!(note_fields(&fixture.collection, 7)?, None);
+    // The stamps did not move with it, so the next sync reads the replacement
+    // and merges the other side's row in instead of uploading over it.
+    let saved: SyncState =
+        serde_json::from_str(&fs::read_to_string(&fixture.state_path)?)?;
+    assert_eq!(saved.last_mod, Some(100));
+    assert_eq!(saved.last_usn, 4);
     Ok(())
 }
 
@@ -1404,6 +1409,10 @@ fn a_staged_download_installs_when_the_caller_asks() -> TestResult {
         column_i64(&fixture.collection, "SELECT mod FROM col WHERE id = 1")?,
         100
     );
+    // The stamps wait for the replacement, so a refusal would leave them.
+    let saved: SyncState =
+        serde_json::from_str(&fs::read_to_string(&fixture.state_path)?)?;
+    assert_eq!(saved.last_mod, Some(100));
 
     staged.install(&fixture.collection)?;
 
@@ -1411,6 +1420,9 @@ fn a_staged_download_installs_when_the_caller_asks() -> TestResult {
         column_i64(&fixture.collection, "SELECT mod FROM col WHERE id = 1")?,
         500
     );
+    let saved: SyncState =
+        serde_json::from_str(&fs::read_to_string(&fixture.state_path)?)?;
+    assert_eq!(saved.last_mod, Some(500));
     assert_eq!(
         column_i64(&fixture.collection, "SELECT count(*) FROM notes")?,
         2

@@ -148,6 +148,8 @@ pub struct SyncedCollection {
 pub struct StagedCollection {
     file: NamedTempFile,
     expected_local_mod: Option<i64>,
+    stamps: Option<SyncState>,
+    state_path: PathBuf,
 }
 
 impl StagedCollection {
@@ -157,9 +159,17 @@ impl StagedCollection {
     ///
     /// Returns [`SyncError::Conflict`] when the live collection changed since
     /// the sync read it, or [`SyncError::Io`] when the backup or the rename
-    /// fails. Both copies are then left as they were.
+    /// fails. Both copies are then left as they were and the sync's stamps are
+    /// not recorded, so the next sync starts from the same base.
     pub fn install(self, collection: &Path) -> Result<()> {
-        install_collection(collection, self.file, self.expected_local_mod)
+        install_collection(collection, self.file, self.expected_local_mod)?;
+        // The stamps describe the collection that just landed. A state file
+        // that cannot be written costs the next sync an extra transfer, while
+        // failing here would report a collection that was already replaced.
+        if let Some(stamps) = self.stamps {
+            let _ = stamps.save(&self.state_path);
+        }
+        Ok(())
     }
 }
 
@@ -241,7 +251,10 @@ impl<T: SyncTransport> SyncClient<T> {
     ///
     /// Use this when one thread writes the collection: take the staged
     /// [`StagedCollection`] back to that thread and call
-    /// [`StagedCollection::install`] there.
+    /// [`StagedCollection::install`] there. Such a caller reads the
+    /// replacement from [`Self::sync_with_media_usn`], or from
+    /// [`Self::take_staged`] after a one-way transfer; [`Self::sync`] reports
+    /// only the outcome and drops it.
     pub const fn stage_install(&mut self) {
         self.stage_install = true;
     }
@@ -428,7 +441,13 @@ impl<T: SyncTransport> SyncClient<T> {
     /// invalid, or the atomic replacement fails.
     pub fn full_download(&mut self) -> Result<()> {
         self.require_host_key()?;
-        let expected_local_mod = self.expected_local_mod.take();
+        // A one-way download has no earlier decision to carry the stamp, so it
+        // takes the live one now: a write that lands while the download runs
+        // then keeps the collection instead of going to the replaced file.
+        let expected_local_mod = match self.expected_local_mod.take() {
+            Some(expected) => Some(expected),
+            None => Some(read_local_info(&self.collection, false)?.mod_time),
+        };
         let (file, info) = self.fetch_remote_collection()?;
         self.install(file, expected_local_mod)?;
         self.adopt_download_stamps(info);
@@ -1031,6 +1050,12 @@ impl<T: SyncTransport> SyncClient<T> {
     /// device stored a collection in between. That write is not covered by this
     /// sync, and the next one has to fetch it, so the remote stamp is left
     /// where it was.
+    ///
+    /// Two devices can write the same number. When the replacing upload lands
+    /// between this one and the read below, the stamp recorded here belongs to
+    /// that upload, and the next sync reads neither a local nor a remote change
+    /// from it. Nothing in the protocol tells the two writes apart, so that one
+    /// request wide window stays.
     fn adopt_server_stamps(&mut self, local_mod: i64, usn: i32) -> Result<()> {
         let status = self.read_status(false)?;
         if status.usn == usn {
@@ -1046,14 +1071,27 @@ impl<T: SyncTransport> SyncClient<T> {
         self.state.last_local_mod = Some(info.mod_time);
     }
 
-    /// Records a sync whose collection is already installed.
+    /// Records a sync whose collection is installed, or hands the stamps to
+    /// the replacement the caller installs.
     ///
-    /// The replacement is what the caller has to act on. A checkpoint that
-    /// cannot be written leaves the next sync with older stamps, which costs an
-    /// extra transfer, while failing here would hide a collection that was
-    /// already replaced.
+    /// A checkpoint that cannot be written leaves the next sync with older
+    /// stamps, which costs an extra transfer, while failing here would hide a
+    /// collection that was already replaced.
+    ///
+    /// A staged replacement takes the stamps instead, because they describe a
+    /// collection the caller has not installed yet. Writing them here would
+    /// leave the next sync reading a collection this copy never had, which
+    /// turns a refused install into an upload over the server's copy.
     fn record_installed(&mut self) {
-        let _ = self.record_success();
+        let Some(staged) = &mut self.staged else {
+            let _ = self.record_success();
+            return;
+        };
+        if let Ok(stamp) = now_secs() {
+            self.state.last_success = Some(stamp);
+        }
+        self.state.failures = 0;
+        staged.stamps = Some(self.state.clone());
     }
 
     fn record_success(&mut self) -> Result<()> {
@@ -1105,6 +1143,9 @@ impl<T: SyncTransport> SyncClient<T> {
     }
 
     /// Puts a replacement in place here, or keeps it for the caller.
+    ///
+    /// A staged replacement also takes the stamps this sync produced, which
+    /// [`StagedCollection::install`] writes after the rename.
     fn install(
         &mut self,
         file: NamedTempFile,
@@ -1114,6 +1155,8 @@ impl<T: SyncTransport> SyncClient<T> {
             self.staged = Some(StagedCollection {
                 file,
                 expected_local_mod,
+                stamps: None,
+                state_path: self.state_path.clone(),
             });
             return Ok(());
         }
