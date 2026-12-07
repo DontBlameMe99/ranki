@@ -33,7 +33,7 @@ pub use self::writes::Queue;
 pub use self::writes::{Job, Outcome};
 
 #[cfg(test)]
-pub use self::query::queue_result;
+pub use self::query::{queue_result, wait_for_query};
 
 /// Delay between a search edit and running the query, in seconds.
 const DEBOUNCE: f64 = 0.120;
