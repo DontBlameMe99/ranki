@@ -4200,11 +4200,15 @@ fn browse_reports_a_write_the_worker_could_not_run() -> Result<(), String> {
     click_key(&mut f.rt, &format!("browse-row-{id}"))?;
     click_key(&mut f.rt, &format!("browse-menu-{id}"))?;
     click_key(&mut f.rt, "browse-remove")?;
-    click_key(&mut f.rt, "confirm-primary")?;
+    // The confirm has to run without a frame between it and the check: the
+    // worker can report the failure inside the next frame, which reads the
+    // collection again and puts the row back.
+    f.rt.update(|state, tx| dispatch(state, UiAction::Confirm, tx));
     assert!(
         f.rt.state.browse.hits.iter().all(|hit| hit.card_id != id),
         "the row leaves the table at once"
     );
+    f.rt.frame(STEP);
 
     settle_writes(&mut f.rt);
     assert!(

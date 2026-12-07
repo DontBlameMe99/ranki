@@ -19,7 +19,7 @@ use crate::app::State as AppState;
 use self::job::{MediaRun, Shared, SyncRun, run_media, run_sync};
 
 pub use self::actions::{handle, seed_signed_in_for_scene};
-pub use self::flow::{adopt_startup, focus, poll, resume, start};
+pub use self::flow::{adopt_startup, focus, foreground, poll, start};
 pub use self::panel::view;
 
 /// Reads the local sync state without changing it.
@@ -91,6 +91,9 @@ pub struct State {
     shared: Arc<Mutex<Shared>>,
     deadline: Option<f64>,
     completed_at: Option<f64>,
+    /// A return to the app still owes a sync, held back by a run in flight or
+    /// an import.
+    owed: bool,
     initialized: bool,
 }
 
@@ -120,6 +123,7 @@ impl State {
             shared: Arc::new(Mutex::new(Shared::default())),
             deadline: None,
             completed_at: None,
+            owed: false,
             initialized: false,
         }
     }

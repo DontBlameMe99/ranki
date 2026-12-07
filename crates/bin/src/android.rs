@@ -2,6 +2,7 @@
 
 use std::env;
 use std::ffi::OsString;
+use std::ffi::c_void;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -58,12 +59,27 @@ pub fn start() {
         Box::new(store),
         settings,
         save_settings,
-        false,
+        // Android has no command line to sync before the window, so the
+        // window runs the sync itself.
+        true,
         Arc::new(Mutex::new(None::<SyncOutcome>)),
         shared_update,
         // Android runs no optimizer pass, so the slot stays empty.
         ranki_ui::SchedulerUpdate::default(),
     );
+}
+
+/// Tells the window the activity came back to the foreground.
+///
+/// Rune's Android host reports no window focus, so `RuneActivity` says so
+/// itself, before it hands the resume to Rune. The frame that follows syncs.
+#[expect(unsafe_code, reason = "the JVM looks the function up by this name")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_ranki_android_RankiLifecycle_nativeForeground(
+    _env: *mut c_void,
+    _lifecycle: *mut c_void,
+) {
+    ranki_ui::foreground();
 }
 
 /// Merges newer copies of the packages imports recorded, before the window

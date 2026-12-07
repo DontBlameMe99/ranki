@@ -52,6 +52,15 @@ assert_not_contains "$REPO_ROOT/android/app/build.gradle" \
 assert_contains "$REPO_ROOT/crates/bin/src/lib.rs" "mod android;"
 assert_contains "$REPO_ROOT/crates/bin/src/android.rs" \
   "rune::android_main!(start);"
+# The JNI export and the Kotlin declaration are one name split in two: rename
+# either and the app still builds while every return to it stops syncing.
+assert_contains "$REPO_ROOT/crates/bin/src/android.rs" \
+  "Java_dev_ranki_android_RankiLifecycle_nativeForeground"
+assert_contains \
+  "$REPO_ROOT/android/app/src/main/java/dev/ranki/android/RankiLifecycle.kt" \
+  "external fun nativeForeground()"
+assert_contains "$REPO_ROOT/android/app/src/main/java/dev/rune/RuneActivity.kt" \
+  "RankiLifecycle.nativeForeground()"
 
 SDK="$TMP/sdk"
 PROJECT="$TMP/project"
