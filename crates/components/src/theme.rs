@@ -496,10 +496,13 @@ pub const fn nav_width(width: f32) -> f32 {
 }
 
 /// Horizontal, top, and bottom page padding for one layout density.
+///
+/// The compact side gutter holds the page's scroll bar, which rides in it, so
+/// an action against the trailing edge keeps clear of the thumb.
 #[must_use]
 pub const fn page_padding(compact: bool) -> (Space, Space, Space) {
     if compact {
-        (Space::BLOCK, Space::SECTION, Space::units(12))
+        (Space::SECTION, Space::SECTION, Space::units(12))
     } else {
         (PAGE_X, Space::units(10), Space::units(16))
     }
@@ -794,7 +797,7 @@ mod tests {
         let narrow = page_padding(true);
         assert_eq!(
             (narrow.0.px(), narrow.1.px(), narrow.2.px()),
-            (16.0, 24.0, 48.0)
+            (24.0, 24.0, 48.0)
         );
     }
 

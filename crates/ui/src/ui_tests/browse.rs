@@ -1752,12 +1752,13 @@ fn browse_header_stacks_and_table_fills_mobile_width() -> Result<(), String> {
     let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
     rt.update(|state, tx| state.goto(View::Browse, tx));
     rt.frame(STEP);
+    let page = 390.0 - 2.0 * theme::page_padding(true).0.px();
 
     let search = by_key(&rt, "browse-search");
     let title = by_key(&rt, "browse-title");
     let table = by_key(&rt, "browse-table");
     assert!(
-        search.rect[2] <= 358.0 + EPS,
+        search.rect[2] <= page + EPS,
         "mobile search is wider than the page: {}",
         search.rect[2]
     );
@@ -1767,7 +1768,7 @@ fn browse_header_stacks_and_table_fills_mobile_width() -> Result<(), String> {
         title.rect[1] + title.rect[3],
         search.rect[1]
     );
-    assert_near(table.rect[2], 358.0, "mobile table width");
+    assert_near(table.rect[2], page, "mobile table width");
     let selected = rt
         .state
         .browse
@@ -1885,12 +1886,12 @@ fn browse_phone_rows_fit_inside_the_table() -> Result<(), String> {
         .ok_or("card action button has no card id")?;
     let question = by_key(&rt, &format!("browse-question-{id}"));
 
+    // The name takes what the fixed columns leave, so a wider page gutter
+    // spends it first. It stays readable at the narrowest phone.
     assert!(
-        question.rect[2] >= 0.4 * table.rect[2] - EPS,
-        "card name gets only {} of {} pt: {}",
-        question.rect[2],
-        table.rect[2],
-        0.4 * table.rect[2]
+        question.rect[2] >= 100.0,
+        "card name gets only {} points",
+        question.rect[2]
     );
     assert!(
         menu.rect[0] >= table.rect[0] - EPS,
@@ -2088,8 +2089,9 @@ fn assert_nested_browse_text_width(
 
 #[test]
 fn browse_keeps_narrow_row_text_readable() -> Result<(), String> {
-    assert_nested_browse_text_width((390.0, 844.0), 358.0)?;
-    assert_nested_browse_text_width((320.0, 640.0), 288.0)
+    let page_x = 2.0 * theme::page_padding(true).0.px();
+    assert_nested_browse_text_width((390.0, 844.0), 390.0 - page_x)?;
+    assert_nested_browse_text_width((320.0, 640.0), 320.0 - page_x)
 }
 
 /// A deck three levels down sits one step in from its parent, and a deeper

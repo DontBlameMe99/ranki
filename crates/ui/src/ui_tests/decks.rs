@@ -1164,10 +1164,11 @@ fn decks_fixture_with_long_nested_deck() -> Result<Fixture, String> {
 
 #[test]
 fn decks_search_width_follows_the_breakpoint() -> Result<(), String> {
+    let page_x = 2.0 * theme::page_padding(true).0.px();
     for (viewport, expected) in [
-        ((390.0, 844.0), 390.0 - 2.0 * Space::BLOCK.px()),
-        ((600.0, 800.0), 600.0 - 2.0 * Space::BLOCK.px()),
-        ((639.0, 800.0), 639.0 - 2.0 * Space::BLOCK.px()),
+        ((390.0, 844.0), 390.0 - page_x),
+        ((600.0, 800.0), 600.0 - page_x),
+        ((639.0, 800.0), 639.0 - page_x),
         ((640.0, 800.0), 320.0),
         ((834.0, 1112.0), 320.0),
         ((1280.0, 800.0), 320.0),
