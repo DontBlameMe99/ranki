@@ -117,10 +117,8 @@ fn buffer_field(kit: &kit::Kit, ui: &State) -> El {
             .control(components::land(control))
             .build(kit),
     )
-        .key("exam-buffer")
-        .tip(
-            "Days before the exam that stop new cards and keep reviews, so what you learned settles.",
-        )
+    .key("exam-buffer")
+    .tip("Days before the exam when new cards stop and reviews continue.")
 }
 
 fn preview_block(

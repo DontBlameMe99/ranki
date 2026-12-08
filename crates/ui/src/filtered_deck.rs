@@ -300,7 +300,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
             &kit,
             style,
             "Reschedule cards based on my answers",
-            "Whether your answers change the cards' real intervals. Off leaves their schedule alone.",
+            "Whether your answers change the cards' real intervals. Off keeps their schedule.",
             form.reschedule,
             |state: &mut AppState| {
                 state.filtered_deck.reschedule =

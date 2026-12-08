@@ -33,7 +33,7 @@ pub(super) fn estimate(ui: &State, colors: Palette, width: f32) -> El {
                     .grow(1.0)
                     .min_w(0.0)
                     .help(format!(
-                        "The reviews FSRS expects this deck to hand you over the next {DAYS} days at this retention."
+                        "The reviews FSRS expects over the next {DAYS} days at this retention."
                     )),
             )
             .child(

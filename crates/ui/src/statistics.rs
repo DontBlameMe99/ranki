@@ -14,7 +14,6 @@ mod summary;
 mod time;
 mod trends;
 
-use crate::components::Tip;
 use std::str::from_utf8;
 
 use ranki_model::DeckStats;
@@ -205,7 +204,6 @@ fn range_picker(colors: Palette, selected: Range) -> El {
                 .checked(picked)
                 .focusable(true)
                 .label(range.label())
-                .tip(range_help(range))
                 .h(30.0)
                 .pad_x(Space::BLOCK)
                 .rounded(Rounding::Chip)
@@ -242,15 +240,6 @@ fn range_picker(colors: Palette, selected: Range) -> El {
         .label("Range")
         .focus_group()
         .child(pills)
-}
-
-/// What each window covers.
-const fn range_help(range: Range) -> &'static str {
-    match range {
-        Range::Month => "The last month of study.",
-        Range::Quarter => "The last three months of study.",
-        Range::All => "Everything in the collection's history.",
-    }
 }
 
 #[expect(

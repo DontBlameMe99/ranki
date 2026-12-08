@@ -82,8 +82,7 @@ pub(super) fn appearance_card(
                     };
                     app::dispatch(s, UiAction::SetTheme(choice), tx);
                 })
-                .build(colors)
-                .tip("Light, dark, or whatever appearance the system uses."),
+                .build(colors),
                 colors,
             ),
             setting_row(

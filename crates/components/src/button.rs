@@ -13,7 +13,6 @@ use crate::theme::{
     self, BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_TEXT_SIZE, Bordered, Palette,
     Rounding, Style,
 };
-use crate::tip::Tip;
 
 use super::{
     badge::{icon as badge_icon, keycap},
@@ -47,11 +46,11 @@ pub fn button<S: 'static>(
                     .font(TextStyle::new(BUTTON_TEXT_SIZE, 600.0))
                     .color(shades.ink)
                     .min_w(0.0)
-                    .truncate(),
-            )
-            // The label is the tooltip, so a button explains itself on hover
-            // without its screen passing anything.
-            .tip(words),
+                    .truncate()
+                    // A cut label gets its whole words back on hover. A label that
+                    // fits says nothing the button does not already say.
+                    .help_when_truncated(words),
+            ),
     )
 }
 
@@ -110,9 +109,9 @@ pub fn toolbar_button<S: 'static>(
                     .font(text_style)
                     .color(colors.text)
                     .min_w(0.0)
-                    .truncate(),
+                    .truncate()
+                    .help_when_truncated(label),
             )
-            .tip(label)
             .on_press_tx(handler),
     )
 }

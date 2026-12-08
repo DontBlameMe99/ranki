@@ -91,20 +91,23 @@ const fn note_help(kind: StockModelKind) -> &'static str {
     }
 }
 
-/// The tooltip for one note-type tab.
+/// The tooltip for one note-type tab. Its first words are the type's whole
+/// name, since the tab cuts that name to fit and the tooltip is the only place
+/// the rest of it shows.
 fn tab_help(state: &AppState, index: usize) -> String {
     let Some(model) = state.models.get(index) else {
         return String::new();
     };
-    names::shown_kind(model)
-        .map_or_else(|| custom_help(model), |kind| note_help(kind).to_owned())
+    let detail = names::shown_kind(model)
+        .map_or_else(|| custom_help(model), |kind| note_help(kind).to_owned());
+    format!("{}: {detail}", model.name)
 }
 
 /// Imported note types have no known behavior, so the tooltip gives their shape.
 /// Templates rather than cards: a cloze model's card count depends on its text.
 fn custom_help(model: &NoteModel) -> String {
     format!(
-        "Custom note type with {} and {}.",
+        "{} and {}.",
         counted(model.fields.len(), "field"),
         counted(model.templates.len(), "card template")
     )
@@ -118,8 +121,8 @@ fn counted(count: usize, noun: &str) -> String {
     }
 }
 
-/// The type's name on its card: one line, cut with an ellipsis, with the whole
-/// name in a tooltip once it no longer fits.
+/// The type's name on its card: one line, cut with an ellipsis. The tab's own
+/// tooltip names the type in full, so a cut name is still readable there.
 fn note_name(label: &str, ink: Color) -> El {
     text(label)
         .font(s::type_title())
@@ -127,7 +130,6 @@ fn note_name(label: &str, ink: Color) -> El {
         .truncate()
         .grow(1.0)
         .min_w(0.0)
-        .help_when_truncated(label)
 }
 
 fn note_icon(kind: StockModelKind) -> &'static Icon {
@@ -293,7 +295,8 @@ mod tests {
         let model = StockModelKind::Cloze.definition();
         assert_eq!(
             custom_help(&model),
-            "Custom note type with 2 fields and 1 card template."
+            "2 fields and 1 card template.",
+            "a custom type names its shape, since its name says the rest"
         );
     }
 }

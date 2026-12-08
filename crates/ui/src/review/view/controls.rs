@@ -6,7 +6,8 @@ use rune::{Color, Cursor, El, Icon, Tx, col, row, text};
 
 use crate::{
     app::{Action, State as AppState, UiAction, dispatch, display_key, keymap},
-    components, icons, pointer,
+    components::{self, Tip},
+    icons, pointer,
     review::progress::rating_name,
     theme::{self, Bordered, Rounding, Style},
 };
@@ -113,6 +114,9 @@ pub(super) fn rating_row(
                 .key(format!("review-rating-{code}"))
                 .role("button")
                 .label(rating_name(rating))
+                // The small number over the name is the wait this answer
+                // schedules, which no other words on the screen say.
+                .tip(next_interval_help(interval))
                 .h(cell_height)
                 .items_center()
                 .justify_center()
@@ -150,6 +154,16 @@ pub(super) fn rating_row(
         row_el = row_el.child(cell);
     }
     row_el
+}
+
+/// What the small interval over a grade means: when that answer brings the
+/// card back, or that it goes home.
+fn next_interval_help(interval: i32) -> String {
+    if interval == 0 {
+        String::from("Sends the card home.")
+    } else {
+        format!("Comes back in {}.", theme::preview_label(interval))
+    }
 }
 
 #[expect(

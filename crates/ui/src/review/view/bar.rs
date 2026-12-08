@@ -23,17 +23,21 @@ use crate::theme::Space;
 fn queue_counter(
     colors: theme::Palette,
     name: &'static str,
-    help: &'static str,
+    help: Option<&'static str>,
     value: usize,
     ink: rune::Color,
     hue: rune::Color,
     active: bool,
 ) -> El {
-    col()
+    let mut counter = col()
         .items_center()
         .gap_by(Space::INLINE)
-        .pad_b(Space::INLINE)
-        .tip(help)
+        .pad_b(Space::INLINE);
+    // Only a counter whose meaning is not in its name explains itself.
+    if let Some(words) = help {
+        counter = counter.tip(words);
+    }
+    counter
         .rim_on(
             Edge::Bottom,
             if active { hue } else { theme::alpha(hue, 0.0) },
@@ -69,7 +73,7 @@ fn queue_counters(state: &AppState) -> El {
         .child(queue_counter(
             colors,
             "New",
-            "Cards you have not answered yet.",
+            None,
             counts.new_cards,
             theme::queue_text(0, theme_kind),
             theme::queue_color(0, theme_kind),
@@ -78,7 +82,7 @@ fn queue_counters(state: &AppState) -> El {
         .child(queue_counter(
             colors,
             "Learning",
-            "Cards still in their learning steps, back within minutes.",
+            Some("Cards still in their learning steps, back within minutes."),
             counts.learning_cards,
             theme::queue_text(1, theme_kind),
             theme::queue_color(1, theme_kind),
@@ -87,7 +91,7 @@ fn queue_counters(state: &AppState) -> El {
         .child(queue_counter(
             colors,
             "Review",
-            "Cards that graduated, back in days or months.",
+            Some("Cards that graduated, back in days or months."),
             counts.review_cards,
             theme::queue_text(2, theme_kind),
             theme::queue_color(2, theme_kind),

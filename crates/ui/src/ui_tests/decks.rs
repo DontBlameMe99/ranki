@@ -1188,6 +1188,10 @@ fn decks_search_width_follows_the_breakpoint() -> Result<(), String> {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one phone row checks its headers, counts, name, and menu"
+)]
 fn decks_phone_table_hides_queue_columns() -> Result<(), String> {
     let mut f = decks_fixture_with_long_nested_deck()?;
     let state = f.rt.state;
@@ -1268,6 +1272,38 @@ fn decks_phone_table_hides_queue_columns() -> Result<(), String> {
         name.rect[0] + name.rect[2],
         actions_left
     );
+    assert_eq!(
+        name.help.as_deref(),
+        name.text.as_deref(),
+        "a cut deck name keeps its whole words"
+    );
+    Ok(())
+}
+
+/// A text button says what it does in its own words, so resting on it opens no
+/// tooltip. A glyph button has no words of its own, so it keeps one.
+#[test]
+fn a_text_button_answers_no_hover_and_a_glyph_button_does() -> Result<(), String>
+{
+    let mut f = decks_fixture()?;
+    f.rt.frame(STEP);
+    let create = by_key(&f.rt, "decks-create-button");
+    assert_eq!(create.help, None, "the label is the whole story");
+    f.rt.pointer_move(
+        create.rect[0] + create.rect[2] * 0.5,
+        create.rect[1] + create.rect[3] * 0.5,
+    );
+    for _ in 0..24 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        f.rt.help_tooltip().is_none(),
+        "the resting label shows no tooltip: {:?}",
+        f.rt.help_tooltip()
+    );
+
+    let menu = by_key(&f.rt, &format!("decks-menu-{}-trigger", f.deck));
+    assert_eq!(menu.help.as_deref(), Some("Manage deck"));
     Ok(())
 }
 
@@ -1548,7 +1584,7 @@ fn the_deck_options_dialog_explains_its_numbers() -> Result<(), String> {
     for (label, wanted) in [
         (
             "New cards/day",
-            "Cards this deck introduces each day. A new card turns into a review card once you learn it.",
+            "Cards this deck introduces each day. They become reviews once you learn them.",
         ),
         (
             "Reviews/day",
@@ -1556,15 +1592,15 @@ fn the_deck_options_dialog_explains_its_numbers() -> Result<(), String> {
         ),
         (
             "Learning steps",
-            "Waits for a new card, as in 1m 10m: a minute, then ten. The last step graduates the card.",
+            "Waits for a new card, as in 1m 10m. The last step graduates the card.",
         ),
         (
             "Relearning steps",
-            "Waits for a card you forgot after it graduated. 10m brings it back ten minutes later.",
+            "Waits for a forgotten card. 10m brings it back ten minutes later.",
         ),
         (
             "Desired retention",
-            "The share of due cards you want to remember, as in 0.9 for nine in ten. Higher means shorter intervals and more reviews.",
+            "The share of due cards you want to remember. Higher means shorter intervals and more reviews.",
         ),
     ] {
         assert_eq!(
@@ -1595,8 +1631,8 @@ fn the_deck_options_dialog_explains_its_numbers() -> Result<(), String> {
         f.rt.help_tooltip()
             .ok_or("the resting field showed no tooltip")?;
     assert!(
-        tip.contains("0.9 for nine in ten"),
-        "the tooltip says what retention means: {tip:?}"
+        tip.contains("shorter intervals"),
+        "the tooltip says what retention costs: {tip:?}"
     );
 
     let caption =
@@ -1613,7 +1649,7 @@ fn the_deck_options_dialog_explains_its_numbers() -> Result<(), String> {
     assert_eq!(
         caption.help.as_deref(),
         Some(
-            "The reviews FSRS expects this deck to hand you over the next 30 days at this retention."
+            "The reviews FSRS expects over the next 30 days at this retention."
         ),
         "the estimate explains what its bars count"
     );
