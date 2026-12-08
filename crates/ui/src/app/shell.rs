@@ -545,7 +545,7 @@ mod tests {
             .nodes
             .iter()
             .find(|(_, node)| node.author_id() == Some("nav-mark"))
-            .and_then(|(_, node)| node.description())
+            .and_then(|(_, node)| node.label())
             .map(str::to_owned);
         assert_eq!(mark_help.as_deref(), Some("Ranki"));
         assert_eq!(glyph(&rt, "nav-icon-Decks"), NAV_WIDTH_MIN * 0.5);

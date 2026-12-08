@@ -1904,6 +1904,12 @@ fn assert_lands_whole(rt: &Rt) -> Result<(), String> {
         return Err(String::from("the stage carries no key"));
     };
     for element in subtree(rt, key) {
+        // rune-kit's scroll bar keeps transparent press targets over its track:
+        // invisible hit areas, not something the stage draws.
+        if matches!(element.key.as_deref(), Some("press-strip" | "press-hover"))
+        {
+            continue;
+        }
         assert_eq!(
             element.opacity, 1.0,
             "{:?} {:?} arrives part way through a fade",

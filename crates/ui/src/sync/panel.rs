@@ -234,10 +234,13 @@ fn input_field(
             }
         });
     if secure {
-        input = input.secure();
+        // The hint is what offers a saved login to the password manager: an email-shaped field
+        // alone gives it nothing to fill.
+        input = input.secure().autofill(rune::Autofill::CurrentPassword);
     } else {
-        // The password manager offers the login here only for a field the UI declares email-shaped.
-        input = input.input_mode(rune::InputMode::Email);
+        input = input
+            .input_mode(rune::InputMode::Email)
+            .autofill(rune::Autofill::Username);
     }
     components::text_field(
         kit::Field::new()

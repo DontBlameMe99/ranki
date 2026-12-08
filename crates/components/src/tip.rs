@@ -76,7 +76,7 @@ fn explain(element: El, lines: impl IntoIterator<Item = String>) -> El {
         // A control that follows its own hover keeps doing so. What a finger
         // records is dropped by the layer, which carries no words while the
         // pointer cannot hover.
-        .chain_hover_change_any(move |inside, _tx| rest(&hovered, inside))
+        .on_hover_change_any(move |inside, _tx| rest(&hovered, inside))
 }
 
 /// The tooltip under the pointer: one anchor for the window, above its screens and dialogs.

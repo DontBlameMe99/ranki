@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
@@ -50,13 +51,17 @@ open class RuneView(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var frameScheduled = false
+    private var surfaceTranslucent = false
     private var imeEnabled = false
     private var imeInputType: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
     private var imeOptions: Int = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
+    private var imeAutofillHint: String? = null
+    private var imeAutofillOff: Boolean = false
+    private var autofillVirtualId: Int = 0
+    private var nextAutofillVirtualId: Int = 1
+    private val autofillFieldBounds = Rect()
     private val autofillManager: AutofillManager? =
         context.getSystemService(AutofillManager::class.java)
-    private var autofillKind: AutofillKind = AutofillKind.NONE
-    private var autofillEntered = false
     private val wakeRunnable = Runnable { nativeWake() }
     private val timerWakeRunnable = Runnable { nativeWake() }
     private var a11yWakeRunnable: Runnable? = null
@@ -119,6 +124,25 @@ open class RuneView(
     var onFirstFrame: (() -> Unit)? = null
     private var firstFrameDrawn = false
 
+    /**
+     * Optional launcher for OS user-presence / biometric verification (`Tx::request_user_presence`).
+     *
+     * [RuneActivity] wires this automatically. An embedding host with its own [Activity] sets
+     * this callback and forwards the outcome back via [deliverUserPresenceSuccess],
+     * [deliverUserPresenceCancelled], [deliverUserPresenceUnavailable],
+     * [deliverUserPresenceNotEnrolled], [deliverUserPresenceLockedOut],
+     * [deliverUserPresenceFailed], or [onUserPresenceActivityResult].
+     *
+     * Note: `cancelLabel` is always `null` when `allowDeviceCredential` is `true` because Android
+     * API 29+ `BiometricPrompt` forbids `setNegativeButton` alongside device-credential fallback.
+     */
+    var onUserPresence: ((
+        requestId: Long,
+        reason: String,
+        cancelLabel: String?,
+        allowDeviceCredential: Boolean,
+    ) -> Unit)? = null
+
     init {
         System.loadLibrary(libName)
         clipboard = RuneClipboard.getOrCreate(context)
@@ -145,10 +169,10 @@ open class RuneView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         requestApplyInsets()
-        enterAutofillField()
     }
 
     override fun onDetachedFromWindow() {
+        exitAutofillSession()
         selectionOverlay.dismissAll()
         super.onDetachedFromWindow()
     }
@@ -244,22 +268,171 @@ open class RuneView(
                 outAttrs.setInitialSurroundingText(text)
             }
         }
-        return RuneInputConnection(this)
+        val connection = RuneInputConnection(this)
+        outAttrs.initialCapsMode = connection.getCursorCapsMode(imeInputType)
+        return connection
+    }
+
+    override fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) {
+        super.onProvideAutofillVirtualStructure(structure, flags)
+        val hint = imeAutofillHint ?: return
+        val vid = autofillVirtualId
+        if (!imeEnabled || imeAutofillOff || vid == 0) return
+
+        // Use ViewStructure.getAutofillId() (API 26) rather than View.getAutofillId() (API 28).
+        val hostId = structure.autofillId ?: return
+        structure.setChildCount(1)
+        val child = structure.newChild(0) ?: return
+        child.setAutofillId(hostId, vid)
+        child.setAutofillType(AUTOFILL_TYPE_TEXT)
+        child.setAutofillHints(arrayOf(hint))
+        child.setInputType(imeInputType)
+        child.setFocused(true)
+        child.setFocusable(true)
+        child.setEnabled(true)
+        child.setVisibility(VISIBLE)
+        child.setClassName("android.widget.EditText")
+        val currentText = nativeGetWindowText()
+        if (currentText != null) {
+            child.setAutofillValue(AutofillValue.forText(currentText))
+        }
+        val local = resolveAutofillLocalBounds()
+        child.setDimens(
+            local.left,
+            local.top,
+            0,
+            0,
+            local.width().coerceAtLeast(1),
+            local.height().coerceAtLeast(1),
+        )
+        child.setDataIsSensitive(isSensitiveInputType(imeInputType) || hint == "smsOTPCode")
+    }
+
+    override fun autofill(values: SparseArray<AutofillValue>) {
+        if (!imeEnabled) return
+        val vid = autofillVirtualId
+        if (vid == 0) return
+        val value = values.get(vid) ?: return
+        applyAutofillValue(value)
+    }
+
+    override fun autofill(value: AutofillValue?) {
+        if (!imeEnabled || value == null) return
+        applyAutofillValue(value)
+    }
+
+    private fun applyAutofillValue(value: AutofillValue) {
+        if (!value.isText) return
+        val text = value.textValue?.toString() ?: return
+        if (text.isEmpty()) return
+        val existing = nativeGetWindowText()
+        if (!existing.isNullOrEmpty()) {
+            nativeSetSelection(0, existing.length)
+        } else if (isSensitiveInputType(imeInputType)) {
+            nativeKeyDown(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON, 0, 0, false)
+        }
+        nativeCommitText(text)
+    }
+
+    private fun isSensitiveInputType(inputType: Int): Boolean {
+        val cls = inputType and InputType.TYPE_MASK_CLASS
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        return (cls == InputType.TYPE_CLASS_TEXT &&
+            variation == InputType.TYPE_TEXT_VARIATION_PASSWORD) ||
+            (cls == InputType.TYPE_CLASS_NUMBER &&
+                variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+    }
+
+    private fun resolveAutofillLocalBounds(): Rect {
+        if (autofillFieldBounds.right > autofillFieldBounds.left &&
+            autofillFieldBounds.bottom > autofillFieldBounds.top
+        ) {
+            return Rect(autofillFieldBounds)
+        }
+        return Rect(0, 0, width.coerceAtLeast(1), height.coerceAtLeast(1))
+    }
+
+    private fun resolveAutofillScreenBounds(): Rect {
+        val rect = resolveAutofillLocalBounds()
+        getLocationOnScreen(tmpLocation)
+        rect.offset(tmpLocation[0], tmpLocation[1])
+        return rect
+    }
+
+    private fun exitAutofillSession() {
+        val prev = autofillVirtualId
+        if (prev != 0) {
+            autofillVirtualId = 0
+            autofillManager?.notifyViewExited(this, prev)
+        }
+    }
+
+    private fun syncAutofillState(
+        wasEnabled: Boolean,
+        enabled: Boolean,
+        restart: Boolean,
+        prevHint: String?,
+        autofillHint: String?,
+        autofillOff: Boolean,
+    ) {
+        if (!enabled || autofillOff || autofillHint == null) {
+            exitAutofillSession()
+            if (enabled && autofillOff) {
+                importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
+            } else {
+                importantForAutofill = IMPORTANT_FOR_AUTOFILL_AUTO
+            }
+            setAutofillHints()
+            return
+        }
+
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_YES
+        setAutofillHints(autofillHint)
+
+        val needNewSession = !wasEnabled || restart || prevHint != autofillHint || autofillVirtualId == 0
+        if (needNewSession) {
+            exitAutofillSession()
+            val id = nextAutofillVirtualId
+            nextAutofillVirtualId = if (id == Int.MAX_VALUE) 1 else id + 1
+            autofillVirtualId = id
+        }
+        if (windowToken != null) {
+            autofillManager?.notifyViewEntered(this, autofillVirtualId, resolveAutofillScreenBounds())
+        }
     }
 
     /**
      * Called by Rust (UI thread) after frames or lifecycle changes when text input enables,
-     * disables, switches editor kind, resets composition (including paragraph changes), or
-     * re-shows after a tap on a focused field.
+     * disables, switches editor kind or autofill hint, resets composition (including paragraph
+     * changes), or re-shows after a tap on a focused field.
      */
-    fun setImeState(enabled: Boolean, restart: Boolean, inputType: Int, imeOptions: Int) {
+    fun setImeState(
+        enabled: Boolean,
+        restart: Boolean,
+        inputType: Int,
+        imeOptions: Int,
+        autofillHint: String?,
+        autofillOff: Boolean,
+        fieldLeft: Int,
+        fieldTop: Int,
+        fieldRight: Int,
+        fieldBottom: Int,
+    ) {
         val wasEnabled = imeEnabled
+        val prevHint = imeAutofillHint
         imeEnabled = enabled
         if (enabled) {
             imeInputType = inputType
             this.imeOptions = imeOptions
+            imeAutofillHint = autofillHint
+            imeAutofillOff = autofillOff
+            autofillFieldBounds.set(fieldLeft, fieldTop, fieldRight, fieldBottom)
+        } else {
+            imeAutofillHint = null
+            imeAutofillOff = false
+            autofillFieldBounds.setEmpty()
         }
-        syncAutofillField(enabled, inputType)
+        syncAutofillState(wasEnabled, enabled, restart, prevHint, imeAutofillHint, imeAutofillOff)
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             ?: return
         if (enabled) {
@@ -277,6 +450,13 @@ open class RuneView(
                         }
                         imm.restartInput(this)
                         imm.showSoftInput(this, 0)
+                        if (autofillVirtualId != 0 && imeAutofillHint != null && !imeAutofillOff) {
+                            autofillManager?.notifyViewEntered(
+                                this,
+                                autofillVirtualId,
+                                resolveAutofillScreenBounds(),
+                            )
+                        }
                     }
                 }
             }
@@ -289,108 +469,6 @@ open class RuneView(
             }
         }
     }
-
-    /**
-     * Announces the focused text field to the platform autofill service.
-     *
-     * A field the UI declares as an email address is offered as the login identifier, a secure
-     * field as its password, and every other field is skipped so password managers stay quiet on
-     * search boxes and the like. Only the focused field is exposed: Rune's virtual nodes cannot be
-     * enumerated from the host, and this is the one the user is about to type into anyway.
-     *
-     * The kind outlives a blur, because an unlocked dataset can arrive while the app sits paused
-     * behind the password manager's own prompt, and the value it carries still belongs to the
-     * field the user picked it for.
-     */
-    private fun syncAutofillField(enabled: Boolean, inputType: Int) {
-        if (autofillManager == null) return
-        if (!enabled) {
-            exitAutofillField()
-            return
-        }
-        val kind = autofillKindOf(inputType)
-        if (kind != autofillKind) {
-            exitAutofillField()
-            autofillKind = kind
-        }
-        if (kind != AutofillKind.NONE && !autofillEntered) enterAutofillField()
-    }
-
-    private fun enterAutofillField() {
-        val manager = autofillManager ?: return
-        if (autofillKind == AutofillKind.NONE || !isAttachedToWindow) return
-        manager.notifyViewEntered(this, autofillVirtualId(autofillKind), autofillBounds())
-        autofillEntered = true
-    }
-
-    private fun exitAutofillField() {
-        if (!autofillEntered) return
-        autofillEntered = false
-        autofillManager?.notifyViewExited(this, autofillVirtualId(autofillKind))
-    }
-
-    private fun autofillKindOf(inputType: Int): AutofillKind {
-        if (inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) {
-            return AutofillKind.NONE
-        }
-        return when (inputType and InputType.TYPE_MASK_VARIATION) {
-            InputType.TYPE_TEXT_VARIATION_PASSWORD,
-            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
-            InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD -> AutofillKind.PASSWORD
-            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
-            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS -> AutofillKind.USERNAME
-            else -> AutofillKind.NONE
-        }
-    }
-
-    /** The focused field's own rect, so suggestions anchor to it rather than the whole surface. */
-    private fun autofillBounds(): Rect {
-        val rect = Rect()
-        nativeA11yFindFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.getBoundsInScreen(rect)
-        if (rect.isEmpty) {
-            rect.set(0, 0, width, height)
-            getLocationOnScreen(tmpLocation)
-            rect.offset(tmpLocation[0], tmpLocation[1])
-        }
-        return rect
-    }
-
-    override fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) {
-        val kind = autofillKind
-        if (kind == AutofillKind.NONE) return
-        val hostId = structure.autofillId ?: return
-        val child = structure.newChild(structure.addChildCount(1))
-        child.setAutofillId(hostId, autofillVirtualId(kind))
-        child.setClassName("android.widget.EditText")
-        child.setAutofillType(AUTOFILL_TYPE_TEXT)
-        child.setAutofillHints(
-            arrayOf(
-                if (kind == AutofillKind.PASSWORD) AUTOFILL_HINT_PASSWORD
-                else AUTOFILL_HINT_USERNAME,
-            ),
-        )
-        child.setInputType(imeInputType)
-        child.setFocused(true)
-        child.setVisibility(VISIBLE)
-        child.setDataIsSensitive(kind == AutofillKind.PASSWORD)
-    }
-
-    /** A chosen login lands in the focused field the same way a keyboard's text does. */
-    override fun autofill(values: SparseArray<AutofillValue>) {
-        if (autofillKind == AutofillKind.NONE) return
-        val value = values.get(autofillVirtualId(autofillKind)) ?: return
-        if (!value.isText) return
-        if (autofillKind == AutofillKind.PASSWORD) {
-            // A secure field reports no text, so it takes no selection either: empty it by
-            // deleting around the caret before the fill inserts there.
-            nativeDeleteSurroundingText(SECURE_CLEAR_LIMIT, SECURE_CLEAR_LIMIT)
-        }
-        nativeSetSelection(0, Int.MAX_VALUE)
-        nativeCommitText(value.textValue.toString())
-    }
-
-    private fun autofillVirtualId(kind: AutofillKind): Int =
-        if (kind == AutofillKind.PASSWORD) AUTOFILL_PASSWORD_ID else AUTOFILL_USERNAME_ID
 
     /**
      * Called by Rust (UI thread) after frames when the active paragraph window's UTF-16 selection
@@ -753,6 +831,19 @@ open class RuneView(
     fun getClipboard(): RuneClipboard = clipboard
 
     /**
+     * Called by Rust (UI thread) when the active window requests a translucent surface
+     * (`WindowOptions { transparent: true, .. }`) or returns to an opaque one.
+     *
+     * Sets the [SurfaceHolder] buffer format to [PixelFormat.TRANSLUCENT] (or back to
+     * [PixelFormat.OPAQUE]) so SurfaceFlinger composites per-pixel alpha from the GPU swapchain.
+     */
+    fun setSurfaceTranslucent(translucent: Boolean) {
+        if (surfaceTranslucent == translucent) return
+        surfaceTranslucent = translucent
+        holder.setFormat(if (translucent) PixelFormat.TRANSLUCENT else PixelFormat.OPAQUE)
+    }
+
+    /**
      * Called by Rust (via JNI) to open an `http:`, `https:`, or `mailto:` link using
      * `Intent.ACTION_VIEW`. Returns `null` on success, or an error string when no app handles
      * the link or the launch fails.
@@ -771,6 +862,30 @@ open class RuneView(
         } catch (e: RuntimeException) {
             e.message ?: e.javaClass.simpleName
         }
+    }
+
+    /**
+     * Forwards an incoming URL (custom scheme or Android App Link) to `App::on_open_url`.
+     *
+     * Returns `true` when the URL was valid and either delivered to a listening app or buffered
+     * before startup settled.
+     */
+    fun handleOpenUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        return nativeOpenUrl(url)
+    }
+
+    /**
+     * Extracts the data URI of an [Intent.ACTION_VIEW] intent and forwards it to [handleOpenUrl].
+     *
+     * Returns `false` for non-`ACTION_VIEW` intents, intents replayed from Android Recents
+     * ([Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY]), and intents with null or blank data URIs.
+     */
+    fun handleViewIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        if (intent.action != Intent.ACTION_VIEW) return false
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return false
+        return handleOpenUrl(intent.dataString)
     }
 
     private fun findActivity(ctx: Context): Activity? {
@@ -880,6 +995,68 @@ open class RuneView(
         nativeFilePickError(requestId, message)
     }
 
+    /** Called by Rust (UI thread) when the app invokes `Tx::request_user_presence`. */
+    fun startUserPresence(
+        requestId: Long,
+        reason: String,
+        cancelLabel: String?,
+        allowDeviceCredential: Boolean,
+    ) {
+        val launcher = onUserPresence
+        if (launcher == null) {
+            nativeUserPresenceResult(requestId, USER_PRESENCE_UNAVAILABLE, null)
+            return
+        }
+        try {
+            launcher(requestId, reason, cancelLabel, allowDeviceCredential)
+        } catch (t: Throwable) {
+            nativeUserPresenceResult(
+                requestId,
+                USER_PRESENCE_FAILED,
+                t.message ?: t.javaClass.simpleName,
+            )
+        }
+    }
+
+    /** Forwards a `KeyguardManager.createConfirmDeviceCredentialIntent` activity result. */
+    fun onUserPresenceActivityResult(requestId: Long, resultCode: Int) {
+        if (resultCode == Activity.RESULT_OK) {
+            deliverUserPresenceSuccess(requestId)
+        } else {
+            deliverUserPresenceCancelled(requestId)
+        }
+    }
+
+    /** Delivers successful user-presence verification for [requestId] back to Rust. */
+    fun deliverUserPresenceSuccess(requestId: Long) {
+        nativeUserPresenceResult(requestId, USER_PRESENCE_OK, null)
+    }
+
+    /** Delivers `UserPresenceError::Unavailable` for [requestId] back to Rust. */
+    fun deliverUserPresenceUnavailable(requestId: Long) {
+        nativeUserPresenceResult(requestId, USER_PRESENCE_UNAVAILABLE, null)
+    }
+
+    /** Delivers `UserPresenceError::NotEnrolled` for [requestId] back to Rust. */
+    fun deliverUserPresenceNotEnrolled(requestId: Long) {
+        nativeUserPresenceResult(requestId, USER_PRESENCE_NOT_ENROLLED, null)
+    }
+
+    /** Delivers `UserPresenceError::Cancelled` for [requestId] back to Rust. */
+    fun deliverUserPresenceCancelled(requestId: Long) {
+        nativeUserPresenceResult(requestId, USER_PRESENCE_CANCELLED, null)
+    }
+
+    /** Delivers `UserPresenceError::LockedOut` for [requestId] back to Rust. */
+    fun deliverUserPresenceLockedOut(requestId: Long) {
+        nativeUserPresenceResult(requestId, USER_PRESENCE_LOCKED_OUT, null)
+    }
+
+    /** Delivers `UserPresenceError::Failed` with [message] for [requestId] back to Rust. */
+    fun deliverUserPresenceFailed(requestId: Long, message: String) {
+        nativeUserPresenceResult(requestId, USER_PRESENCE_FAILED, message)
+    }
+
     private fun queryDisplayName(uri: Uri): String {
         try {
             context.applicationContext.contentResolver.query(
@@ -907,6 +1084,10 @@ open class RuneView(
             ?: "document"
     }
 
+    fun onStart() {
+        nativeStart()
+    }
+
     fun onResume() {
         syncLongPressTimeout()
         nativeResume()
@@ -918,8 +1099,20 @@ open class RuneView(
         nativePause()
     }
 
+    fun onStop() {
+        nativeStop()
+    }
+
     fun onDarkModeChanged(dark: Boolean) {
         nativeDarkMode(dark)
+    }
+
+    /**
+     * Forwards packed foldable display features (`[left, top, right, bottom, type, state, ...]`)
+     * in window physical pixels into `Cx::display_features()`.
+     */
+    fun onDisplayFeaturesChanged(packed: IntArray, density: Float = density()) {
+        nativeDisplayFeatures(packed, density)
     }
 
     /** Returns true if Rune consumed Back (routed as Escape); false lets the Activity go back. */
@@ -973,9 +1166,12 @@ open class RuneView(
         imeBottom: Int,
         density: Float,
     )
+    private external fun nativeDisplayFeatures(packed: IntArray, density: Float)
     private external fun nativeDarkMode(dark: Boolean)
+    private external fun nativeStart()
     private external fun nativeResume()
     private external fun nativePause()
+    private external fun nativeStop()
     private external fun nativeBack(): Boolean
     private external fun nativeTouch(
         action: Int,
@@ -995,6 +1191,8 @@ open class RuneView(
     )
     private external fun nativeFilePickCancelled(requestId: Long)
     private external fun nativeFilePickError(requestId: Long, message: String)
+    private external fun nativeUserPresenceResult(requestId: Long, status: Int, message: String?)
+    private external fun nativeOpenUrl(url: String): Boolean
     private external fun nativeCommitText(text: String)
     private external fun nativeSetComposingText(text: String, newCursorPosition: Int)
     private external fun nativeSetComposingRegion(start: Int, end: Int)
@@ -1049,22 +1247,17 @@ open class RuneView(
     private external fun nativeSelectionCaretTap()
     private external fun nativeSelectionToolbarAction(action: Int)
 
-    private enum class AutofillKind { NONE, USERNAME, PASSWORD }
 
     private companion object {
         /** API 33+ MotionEvent.FLAG_CANCELED, safe to mask on API 26+. */
         private const val FLAG_CANCELED: Int = 0x20
         private const val FLAG_SCREEN_READER_FOCUSABLE = 1 shl 0
         private const val FLAG_HEADING = 1 shl 1
-        /**
-         * The virtual text fields this view reports to autofill, each standing for whichever field
-         * of that kind has focus. Distinct ids let the platform tell a move between the two fields
-         * from a re-entry into one it already answered for.
-         */
-        private const val AUTOFILL_USERNAME_ID: Int = 1
-        private const val AUTOFILL_PASSWORD_ID: Int = 2
-
-        /** How far a fill clears around a secure field's caret, which reports no length of its own. */
-        private const val SECURE_CLEAR_LIMIT: Int = 128
+        private const val USER_PRESENCE_OK = 0
+        private const val USER_PRESENCE_UNAVAILABLE = 1
+        private const val USER_PRESENCE_NOT_ENROLLED = 2
+        private const val USER_PRESENCE_CANCELLED = 3
+        private const val USER_PRESENCE_LOCKED_OUT = 4
+        private const val USER_PRESENCE_FAILED = 5
     }
 }

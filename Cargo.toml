@@ -34,8 +34,8 @@ imagesize = "0.13"
 # Rune is pinned to a `dev` revision. `dev` is never rewritten, and the
 # `[patch.crates-io]` block below must use the same revision. `rune check`
 # verifies both.
-rune = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e", features = ["native-file-dialog", "tooling"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e", default-features = false, features = ["syntax"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "7de5a329cbf8e3db46e404d6ce95667c7ebc7fab", features = ["native-file-dialog", "tooling"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7de5a329cbf8e3db46e404d6ce95667c7ebc7fab", default-features = false, features = ["syntax"] }
 latex-rust = { version = "3.0", features = ["png"] }
 percent-encoding = "2"
 # `prost-reflect` decodes and re-encodes Anki's messages through the schema in
@@ -67,14 +67,14 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # Rune's own `[patch.crates-io]` list, at the same revision as the dependency
 # above. Cargo does not inherit patches from a dependency.
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "911058d72b96ae49664bee8b5afd9222012acd4e" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "7de5a329cbf8e3db46e404d6ce95667c7ebc7fab" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "7de5a329cbf8e3db46e404d6ce95667c7ebc7fab" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "7de5a329cbf8e3db46e404d6ce95667c7ebc7fab" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "7de5a329cbf8e3db46e404d6ce95667c7ebc7fab" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "7de5a329cbf8e3db46e404d6ce95667c7ebc7fab" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "7de5a329cbf8e3db46e404d6ce95667c7ebc7fab" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "7de5a329cbf8e3db46e404d6ce95667c7ebc7fab" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "7de5a329cbf8e3db46e404d6ce95667c7ebc7fab" }
 
 [workspace.lints.rust]
 unsafe_code      = "deny"

@@ -20,6 +20,10 @@ use ranki_sync::SyncOutcome;
 
 /// Starts Ranki from `rune::android_main!`.
 pub fn start() {
+    // The first frame waits for Rune's renderer and its shader compile, which
+    // is most of a cold start. Start both on Rune's own thread while Android is
+    // still making the window.
+    rune::embed::prewarm();
     let Some(data_dir) = data_dir() else {
         eprintln!("ranki: cannot resolve the data directory on Android");
         return;
