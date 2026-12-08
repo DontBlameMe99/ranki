@@ -15,7 +15,7 @@ use crate::{
 use super::{
     State,
     actions::{open_create, start_rename, study, submit_create, submit_rename},
-    archive::{export_deck, import_deck},
+    archive::{export_dialog, import_deck, open_export},
     csv_import, refresh,
     style::state_colors,
     tree::{due_total, forecast_height},
@@ -132,9 +132,9 @@ impl State {
             builder = builder
                 .separator()
                 .item(menu::item("Export .apkg", &icons::ARCHIVE).on_select_tx(
-                    move |s: &mut AppState, tx: &mut Tx| {
+                    move |s: &mut AppState, _tx: &mut Tx| {
                         s.decks_ui.menu = None;
-                        export_deck(s, menu.id, tx);
+                        open_export(s, menu.id);
                     },
                 ))
                 .item(
@@ -175,6 +175,7 @@ impl State {
             );
         }
         csv_import::dialog(state, kit, layer);
+        export_dialog(state, kit, layer);
         if let Some(id) = self.rename {
             dialog(
                 state,
