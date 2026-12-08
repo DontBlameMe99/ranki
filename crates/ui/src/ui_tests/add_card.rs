@@ -864,6 +864,42 @@ fn add_card_geometry_and_styles_match_the_measurements() -> Result<(), String> {
     Ok(())
 }
 
+/// A field that wraps past its minimum height grows instead of clipping the
+/// text, on a phone and on the desktop.
+#[test]
+fn a_wrapped_field_grows_to_fit_its_text() -> Result<(), String> {
+    const LONG: &str = "Add every row and column together, one at a time. The result shows a \
+                        new matrix whose entries come from the two above, and the sum keeps \
+                        their size\n\n$A + B = mat(delim: none, 1, 2, 3 ; 4, 5, 6 ; 7, 8, 9) + \
+                        mat(delim: none, 1, 0, 0 ; 0, 1, 0 ; 0, 0, 1)$ = $mat(delim: none, 2, 2, \
+                        3 ; 4, 6, 6 ; 7, 8, 10)$";
+    for viewport in [(390.0, 844.0), (1280.0, 800.0)] {
+        let mut f = seed(1, no_save())?;
+        f.rt = runtime_at(f.rt.state, viewport);
+        f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+        f.rt.frame(STEP);
+
+        let empty = by_key(&f.rt, "add-field-0").rect[3];
+        click_key(&mut f.rt, "add-field-0")?;
+        text(&mut f.rt, LONG);
+        f.rt.frame(STEP);
+
+        let field = by_key(&f.rt, "add-field-0");
+        let editor = field_editor(&f.rt, "add-field-0")?;
+        assert!(
+            field.rect[3] > empty + 40.0,
+            "the field grows at {viewport:?}: {} from {empty}",
+            field.rect[3]
+        );
+        assert!(
+            editor.rect[1] + editor.rect[3]
+                <= field.rect[1] + field.rect[3] + 1.0,
+            "the editor stays inside its field at {viewport:?}"
+        );
+    }
+    Ok(())
+}
+
 fn open_long_edit(f: Fixture, viewport: (f32, f32)) -> Result<Fixture, String> {
     let mut f = f;
     let state = f.rt.state;
