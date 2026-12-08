@@ -58,14 +58,14 @@
     },
     "core/fsrs/schedule": {
       "budget_ms": 10.0,
-      "median_ms": 0.001803,
+      "median_ms": 0.001722,
       "method": 1,
       "repeat": 20,
       "samples": 10,
-      "sha": "14fbd0b06cfb1503639e3b38aa825aa99eccba83",
-      "updated_at": "2026-12-05T11:37:42.101582+00:00",
+      "sha": "fbbaa901a86b308f3303805fca794ba42cbcc547",
+      "updated_at": "2026-12-08T02:15:11.574213+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.001823
+      "worst_median_ms": 0.001732
     },
     "format/export-apkg": {
       "budget_ms": 500.0,
@@ -233,7 +233,7 @@
       "worst_median_ms": 0.037887
     }
   },
-  "sha": "bb6b352c1a9764d7285230e01bedeb0c0952ceaf",
+  "sha": "fbbaa901a86b308f3303805fca794ba42cbcc547",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
