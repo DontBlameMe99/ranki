@@ -12,6 +12,7 @@ mod note_types;
 mod overflow;
 mod popups;
 mod review;
+mod scroll;
 mod settings;
 mod shortcuts;
 mod sound;
