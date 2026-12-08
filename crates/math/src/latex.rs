@@ -73,7 +73,7 @@ fn converted(body: &str, display: bool) -> Option<String> {
         return None;
     }
     // Tylax wraps some environments in delimiters, which this adds instead.
-    let named = text_elements(&delimiter_kept(wrapper_stripped(
+    let named = text_elements(&delimiter_written(wrapper_stripped(
         &environment_markers(result.output.trim()),
     )));
     let raw = math_elements(&named);
@@ -151,6 +151,9 @@ const FUNCTION_COMMANDS: &[&str] = &[
 
 /// Commands spelled differently but drawn alike. `Tylax` writes the right hand
 /// side back, so a span must match through them.
+///
+/// A bare matrix draws the parentheses a `pmatrix` draws, so saving one
+/// stores the matrix the editor writes.
 const ALIASES: &[(&str, &str)] = &[
     ("dfrac", "frac"),
     ("tfrac", "frac"),
@@ -166,7 +169,8 @@ const ALIASES: &[(&str, &str)] = &[
     ("dotsc", "ldots"),
     ("bm", "mathbf"),
     ("boldsymbol", "mathbf"),
-    ("smallmatrix", "matrix"),
+    ("matrix", "pmatrix"),
+    ("smallmatrix", "pmatrix"),
     ("split", "aligned"),
     ("gather", "aligned"),
     ("gathered", "aligned"),
@@ -590,13 +594,84 @@ fn math_elements(latex: &str) -> String {
     output
 }
 
-/// Reads `mat`'s `delim: #none` as the value `none`, which math may hold.
+/// Writes `mat`'s delimiter argument as the editor should show it.
 ///
-/// A matrix with no delimiters writes that argument, and dropping it would
-/// leave the call on `mat`'s own parentheses, so the editor would show
-/// brackets the note does not draw.
-fn delimiter_kept(latex: &str) -> String {
-    latex.replace("delim: #none", "delim: none")
+/// A bare matrix drops `delim: #none`, so the editor writes `mat(...)`: the
+/// parentheses Typst draws, which are stored when the note is saved. A matrix
+/// the author already put in brackets keeps `delim: none`, because `#` is code
+/// math may not hold, and so those brackets stay the only pair.
+fn delimiter_written(latex: &str) -> String {
+    const CALL: &str = "mat(";
+    const NONE: &str = "delim: #none";
+    let mut output = String::with_capacity(latex.len());
+    let mut cursor = 0usize;
+    while let Some(offset) =
+        latex.get(cursor..).and_then(|rest| rest.find(CALL))
+    {
+        let at = cursor.saturating_add(offset);
+        output.push_str(latex.get(cursor..at).unwrap_or_default());
+        output.push_str(CALL);
+        let arguments = at.saturating_add(CALL.len());
+        cursor = arguments;
+        if !latex.get(arguments..).unwrap_or_default().starts_with(NONE) {
+            continue;
+        }
+        cursor = arguments.saturating_add(NONE.len());
+        if delimited(latex, at) {
+            output.push_str("delim: none");
+        } else {
+            cursor = after_comma(latex, cursor);
+        }
+    }
+    output.push_str(latex.get(cursor..).unwrap_or_default());
+    output
+}
+
+/// Delimiter characters `Tylax` writes as the character Typst draws.
+const DELIMITER_CHARS: [&str; 4] = ["(", "[", "{", "|"];
+
+/// Delimiters `Tylax` writes as the name of the character it draws.
+const DELIMITER_NAMES: &[&str] = &[
+    "paren.l",
+    "bracket.l",
+    "brace.l",
+    "bar.v",
+    "bar.v.double",
+    "chevron.l",
+    "angle.l",
+    "floor.l",
+    "ceil.l",
+];
+
+/// Whether the editor text already puts a delimiter before the matrix at `at`.
+fn delimited(latex: &str, at: usize) -> bool {
+    let before = latex.get(..at).unwrap_or_default().trim_end();
+    if DELIMITER_NAMES.iter().any(|name| before.ends_with(name)) {
+        return true;
+    }
+    let Some(head) = DELIMITER_CHARS
+        .into_iter()
+        .find_map(|delimiter| before.strip_suffix(delimiter))
+    else {
+        return false;
+    };
+    !head.chars().next_back().is_some_and(continues_name)
+}
+
+/// Whether a character continues a name, as the `c` in `frac(` does.
+const fn continues_name(character: char) -> bool {
+    character.is_ascii_alphanumeric() || matches!(character, '_' | '.')
+}
+
+/// The text after the `,` at `cursor`, or `cursor` when no comma starts there.
+fn after_comma(latex: &str, cursor: usize) -> usize {
+    let rest = latex.get(cursor..).unwrap_or_default();
+    let Some(tail) = rest.strip_prefix(',') else {
+        return cursor;
+    };
+    cursor
+        .saturating_add(1)
+        .saturating_add(tail.len().saturating_sub(tail.trim_start().len()))
 }
 
 /// Removes a math wrapper Tylax puts around a whole converted environment.
