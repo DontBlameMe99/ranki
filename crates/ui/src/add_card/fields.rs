@@ -88,7 +88,7 @@ pub(super) fn field_box(
         let field = add.fields.get(index).unwrap_or(&add.fallback_field);
         editor = editor.spans(cloze_marker_spans(&field.text, colors));
     }
-    let mut editor_el = editor.build(&field_kit).h(min_height);
+    let mut editor_el = editor.build(&field_kit).min_h(min_height);
     if occlusion_field {
         editor_el = editor_el.color(colors.subtext);
     }
