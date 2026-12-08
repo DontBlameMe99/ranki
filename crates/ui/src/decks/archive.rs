@@ -116,9 +116,7 @@ pub(super) fn spawn_archive(state: &mut AppState, job: ArchiveJob) {
 
 /// Opens the export dialog for a deck, with Anki's two choices.
 pub(super) fn open_export(state: &mut AppState, id: Id) {
-    if state.decks.iter().any(|deck| deck.id == id) {
-        state.decks_ui.export = Some(Export::new(id));
-    }
+    state.decks_ui.export = Some(Export::new(id));
 }
 
 /// The export dialog: what the package carries, then where it goes.
@@ -232,6 +230,7 @@ fn choose_destination(state: &mut AppState, tx: &mut Tx) {
     };
     let Some(deck) = state.decks.iter().find(|deck| deck.id == export.deck)
     else {
+        state.toast(ToastKind::Error, "That deck no longer exists.");
         return;
     };
     let name = deck.name.clone();
