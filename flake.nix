@@ -289,6 +289,9 @@
 
           build = package;
 
+          # The vendor tree is a fixed-output derivation, so nothing but
+          # building it notices a lockfile that moved without its hash.
+          vendor = vendoredSources;
           clippy = craneLib.cargoClippy (
             commonArgs
             // {
