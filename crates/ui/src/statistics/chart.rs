@@ -102,8 +102,8 @@ pub(super) fn bar(
         .min_w(0.0)
         .items_end()
         .justify_center()
-        // The whole column takes the pointer, so a bar reads out from its
-        // top edge as well as from the few pixels it fills.
+        // The column takes the pointer at the bar's height, from its top to
+        // the baseline.
         .tip(label.clone())
         .child(
             el().key(key)

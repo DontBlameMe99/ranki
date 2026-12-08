@@ -1259,6 +1259,39 @@ fn a_bar_and_a_heatmap_day_read_out_their_values() -> Result<(), String> {
         f.rt.help_tooltip()
             .ok_or("the resting day showed no tooltip")?;
     assert_eq!(tip, name, "the day's tooltip repeats its name");
+    let hovered =
+        f.rt.state
+            .statistics
+            .hover
+            .ok_or("the resting day did not reach the metrics")?;
+    let entry =
+        f.rt.state
+            .statistics
+            .stats
+            .days
+            .iter()
+            .find(|day| day.day == hovered)
+            .ok_or("the metrics know the day under the pointer")?;
+    let wanted = entry.accuracy_percent().map_or_else(
+        || String::from("\u{2013}"),
+        |percent| format!("{percent}%"),
+    );
+    let shown =
+        stats_descendants(&f.rt, &stats_element(&f.rt, "stats-kpi-accuracy"))
+            .into_iter()
+            .filter_map(|element| element.text)
+            .find(|text| text.ends_with('%') || text == "\u{2013}")
+            .ok_or("the accuracy metric shows a share")?;
+    assert_eq!(shown, wanted, "the metrics read the day under the pointer");
+
+    f.rt.pointer_move(4.0, 4.0);
+    for _ in 0..24 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        f.rt.state.statistics.hover, None,
+        "the metrics let the day go when the pointer leaves"
+    );
     Ok(())
 }
 

@@ -1048,10 +1048,10 @@ fn a_finger_dragging_the_page_lights_no_hover_and_opens_no_tooltip()
 /// closes it. The tooltip is the control's own help, not one that follows the
 /// finger.
 #[test]
-fn a_finger_resting_on_a_button_explains_it() -> Result<(), String> {
+fn a_finger_resting_on_a_control_explains_it() -> Result<(), String> {
     let mut f = seed(6, no_save())?;
     let state = f.rt.state;
-    f.rt = runtime_at(state, (1280.0, 800.0));
+    f.rt = runtime_at(state, (390.0, 844.0));
     f.rt.frame(STEP);
     f.rt.settle_all();
     start_review(&mut f);

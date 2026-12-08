@@ -1188,10 +1188,6 @@ fn decks_search_width_follows_the_breakpoint() -> Result<(), String> {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one phone row checks its headers, counts, name, and menu"
-)]
 fn decks_phone_table_hides_queue_columns() -> Result<(), String> {
     let mut f = decks_fixture_with_long_nested_deck()?;
     let state = f.rt.state;
@@ -1272,10 +1268,34 @@ fn decks_phone_table_hides_queue_columns() -> Result<(), String> {
         name.rect[0] + name.rect[2],
         actions_left
     );
+    Ok(())
+}
+
+/// A deck name wider than its row is cut with an ellipsis and keeps its whole
+/// words on hover.
+#[test]
+fn a_long_deck_name_is_cut_and_keeps_its_whole_words() -> Result<(), String> {
+    let mut f = decks_fixture_with_long_nested_deck()?;
+    let state = f.rt.state;
+    f.rt = runtime_at(state, (390.0, 844.0));
+    f.rt.frame(0.05);
+
+    let name =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element.role == "text"
+                    && element.text.as_deref().is_some_and(|text| {
+                        text.starts_with("this_is_a_very_long")
+                    })
+            })
+            .ok_or("no long nested deck label")?;
+    assert!(name.truncate, "the name is cut, not wrapped");
     assert_eq!(
         name.help.as_deref(),
         name.text.as_deref(),
-        "a cut deck name keeps its whole words"
+        "the cut name keeps its whole words on hover"
     );
     Ok(())
 }
