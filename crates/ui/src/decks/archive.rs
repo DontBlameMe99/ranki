@@ -8,13 +8,18 @@ use std::{
 
 use ranki_format::backup::data_dir;
 use ranki_model::Id;
-use rune::{FileDialogOptions, Tx};
+use rune::{Cursor, El, FileDialogOptions, Tx, col, row, text};
+use rune_kit as kit;
 
 use crate::app::{State as AppState, ToastKind};
+use crate::components::{self, Tip, Tone};
+use crate::icons;
 use crate::save;
+use crate::theme::{Pad, Space, Style, TEXT_LABEL};
 
 use super::csv_import::{self, write_notes};
-use super::state::{ArchiveJob, ArchiveResult};
+use super::state::{ArchiveJob, ArchiveResult, Export};
+use super::style::state_colors;
 
 fn run_archive(job: ArchiveJob) -> ArchiveResult {
     match job {
@@ -55,14 +60,16 @@ fn run_archive(job: ArchiveJob) -> ArchiveResult {
             media_dir,
             name,
             id,
+            options,
         } => {
             let exported =
                 save::write_package(&file, &collection, |destination| {
-                    ranki_format::export_deck_apkg(
+                    ranki_format::export_deck_apkg_with_options(
                         &collection,
                         &media_dir,
                         destination,
                         id,
+                        options,
                     )
                     .map_err(|error| error.to_string())
                 });
@@ -107,7 +114,110 @@ pub(super) fn spawn_archive(state: &mut AppState, job: ArchiveJob) {
     }
 }
 
-pub(super) fn export_deck(state: &mut AppState, id: Id, tx: &mut Tx) {
+/// Opens the export dialog for a deck, with Anki's two choices.
+pub(super) fn open_export(state: &mut AppState, id: Id) {
+    if state.decks.iter().any(|deck| deck.id == id) {
+        state.decks_ui.export = Some(Export::new(id));
+    }
+}
+
+/// The export dialog: what the package carries, then where it goes.
+pub(super) fn export_dialog(
+    state: &AppState,
+    kit: &kit::Kit,
+    layer: &mut Vec<El>,
+) {
+    let Some(export) = state.decks_ui.export else {
+        return;
+    };
+    let style = state_colors(state);
+    let body = col()
+        .w_full()
+        .pad(Space::SECTION)
+        .pad_t(Space::NONE)
+        .gap_by(Space::BLOCK)
+        .child(choice(
+            kit,
+            style,
+            "deck-export-scheduling",
+            "Include scheduling information",
+            "Keeps each card's due date and review history. Off starts the cards fresh in Anki.",
+            export.with_scheduling,
+            |state: &mut AppState| {
+                if let Some(export) = state.decks_ui.export.as_mut() {
+                    export.with_scheduling = !export.with_scheduling;
+                }
+            },
+        ))
+        .child(choice(
+            kit,
+            style,
+            "deck-export-media",
+            "Include media",
+            "Adds the images and sounds the cards use.",
+            export.with_media,
+            |state: &mut AppState| {
+                if let Some(export) = state.decks_ui.export.as_mut() {
+                    export.with_media = !export.with_media;
+                }
+            },
+        ))
+        .child(
+            row().w_full().justify_end().child(
+                components::button(
+                    style,
+                    Tone::Primary,
+                    &icons::ARCHIVE,
+                    "Export",
+                )
+                .key("deck-export-submit")
+                .on_press_tx(choose_destination),
+            ),
+        );
+    kit::Dialog::new("deck-export", "Export deck")
+        .width(420.0)
+        .fit()
+        .open(true)
+        .on_close(|state: &mut AppState| state.decks_ui.export = None)
+        .child(body)
+        .build(kit, layer);
+}
+
+/// A labelled switch, with its explanation as the row's tooltip.
+fn choice<F>(
+    kit: &kit::Kit,
+    style: Style,
+    key: &'static str,
+    label: &'static str,
+    help: &'static str,
+    on: bool,
+    toggle: F,
+) -> El
+where
+    F: Fn(&mut AppState) + 'static,
+{
+    row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap_by(Space::BLOCK)
+        .tip(help)
+        .child(col().grow(1.0).min_w(0.0).child(
+            text(label).font(TEXT_LABEL).color(style.colors.text).wrap(),
+        ))
+        .child(
+            kit::Switch::new(on)
+                .label(label)
+                .hide_label()
+                .on_toggle(toggle)
+                .build(kit)
+                .cursor(Cursor::Pointer)
+                .key(key),
+        )
+}
+
+/// Asks where the package goes and starts writing it.
+fn choose_destination(state: &mut AppState, tx: &mut Tx) {
     if state.import_running {
         // Both jobs report through one slot, so a finished export would
         // replace the import result the screen still has to adopt.
@@ -117,20 +227,24 @@ pub(super) fn export_deck(state: &mut AppState, id: Id, tx: &mut Tx) {
         );
         return;
     }
-    let Some(deck) = state.decks.iter().find(|deck| deck.id == id).cloned()
+    let Some(export) = state.decks_ui.export.take() else {
+        return;
+    };
+    let Some(deck) = state.decks.iter().find(|deck| deck.id == export.deck)
     else {
         return;
     };
     let name = deck.name.clone();
     let collection = state.options.paths.collection.clone();
     let media_dir = state.options.paths.media_dir.clone();
-    let options = FileDialogOptions {
+    let options = package_options(export);
+    let picker = FileDialogOptions {
         title: String::from("Export deck"),
         directory: Some(data_dir(&collection).to_path_buf()),
         file_name: Some(export_file_name(&name)),
         ..FileDialogOptions::default()
     };
-    tx.pick_save_file(options, move |state: &mut AppState, result, _tx| {
+    tx.pick_save_file(picker, move |state: &mut AppState, result, _tx| {
         let file = match result {
             Ok(Some(file)) => file,
             Ok(None) => return,
@@ -150,10 +264,32 @@ pub(super) fn export_deck(state: &mut AppState, id: Id, tx: &mut Tx) {
                 collection,
                 media_dir,
                 name,
-                id,
+                id: export.deck,
+                options,
             },
         );
     });
+}
+
+/// The package choices the dialog asked for, on Anki's other defaults.
+fn package_options(export: Export) -> ranki_format::ExportOptions {
+    ranki_format::ExportOptions {
+        with_scheduling: export.with_scheduling,
+        with_media: export.with_media,
+        ..ranki_format::ExportOptions::default()
+    }
+}
+
+/// Seeds the export dialog for the headless renderer.
+pub fn seed_scene(state: &mut AppState) {
+    let deck = state
+        .decks
+        .iter()
+        .find(|deck| deck.name != "Default")
+        .or_else(|| state.decks.first());
+    if let Some(deck) = deck {
+        state.decks_ui.export = Some(Export::new(deck.id));
+    }
 }
 
 fn export_file_name(deck_name: &str) -> String {
@@ -272,7 +408,10 @@ mod tests {
 
     use rune::FileHandle;
 
-    use super::{ArchiveJob, ArchiveResult, export_file_name, run_archive};
+    use super::{
+        ArchiveJob, ArchiveResult, Export, export_file_name, package_options,
+        run_archive,
+    };
     use crate::app::{Launch, State};
 
     fn launched() -> (tempfile::TempDir, State) {
@@ -309,6 +448,7 @@ mod tests {
             media_dir: state.options.paths.media_dir.clone(),
             name: name.to_owned(),
             id: ranki_model::DEFAULT_DECK_ID,
+            options: ranki_format::ExportOptions::default(),
         }
     }
 
@@ -352,6 +492,17 @@ mod tests {
 
         assert_eq!(message, format!("Exported Spanish to {label}"));
         assert!(destination.is_file());
+    }
+
+    #[test]
+    fn the_dialog_choices_become_the_package_options() {
+        let dialog = Export::new(ranki_model::DEFAULT_DECK_ID);
+        assert!(!dialog.with_scheduling, "scheduling starts off");
+        assert!(dialog.with_media, "media starts on");
+
+        let options = package_options(dialog);
+        assert!(!options.with_scheduling, "the package drops the schedule");
+        assert!(options.with_media, "the package carries its media");
     }
 
     #[test]

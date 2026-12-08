@@ -28,6 +28,7 @@ mod view;
 
 pub use self::{
     actions::{handle, remove_deck},
+    archive::seed_scene as seed_export,
     csv_import::seed_scene as seed_csv_import,
     state::{Counts, MenuState, State, apply, needs_refresh, poll, refresh},
 };

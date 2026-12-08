@@ -31,6 +31,25 @@ pub struct MenuState {
     pub(super) lit: bool,
 }
 
+/// The deck export dialog: the deck it writes and Anki's two package choices.
+#[derive(Clone, Copy)]
+pub struct Export {
+    pub deck: Id,
+    pub with_scheduling: bool,
+    pub with_media: bool,
+}
+
+impl Export {
+    /// A new dialog, off on scheduling and on media, as Anki opens it.
+    pub const fn new(deck: Id) -> Self {
+        Self {
+            deck,
+            with_scheduling: false,
+            with_media: true,
+        }
+    }
+}
+
 /// A package job running off the UI thread.
 pub(super) enum ArchiveJob {
     Import {
@@ -53,6 +72,7 @@ pub(super) enum ArchiveJob {
         media_dir: PathBuf,
         name: String,
         id: Id,
+        options: ranki_format::ExportOptions,
     },
 }
 
@@ -89,6 +109,8 @@ pub struct State {
     pub create_error: Option<String>,
     /// The CSV file waiting for a deck, a note type, and a column mapping.
     pub csv: Option<csv_import::Import>,
+    /// The deck waiting for the export dialog's choices.
+    pub export: Option<Export>,
     // `view` rebuilds this cache with only `&self`.
     pub(super) rows: RefCell<Vec<DeckRow>>,
     pub(super) revision: Cell<u64>,
@@ -117,6 +139,7 @@ impl Default for State {
             rename_edit: TextEdit::new(""),
             create_error: None,
             csv: None,
+            export: None,
             rows: RefCell::new(Vec::new()),
             revision: Cell::new(0),
             dirty: Cell::new(true),

@@ -1835,3 +1835,35 @@ fn closing_a_deck_folds_its_subdecks_while_the_next_deck_rises()
     );
     Ok(())
 }
+
+/// Anki's deck export asks two questions before it picks a file.
+#[test]
+fn the_export_dialog_starts_with_scheduling_off_and_media_on()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    click_key(&mut f.rt, &format!("decks-menu-{}-trigger", f.deck))?;
+    click_label(&mut f.rt, "Export .apkg")?;
+    f.rt.frame(STEP);
+    let export =
+        f.rt.state
+            .decks_ui
+            .export
+            .ok_or("the export menu item opened no dialog")?;
+    assert_eq!(
+        export.deck, f.deck,
+        "the dialog exports the deck it opened on"
+    );
+    assert!(!export.with_scheduling, "scheduling starts off");
+    assert!(export.with_media, "media starts on");
+
+    click_key(&mut f.rt, "deck-export-scheduling")?;
+    f.rt.frame(STEP);
+    let export = f.rt.state.decks_ui.export.ok_or("the switch closed it")?;
+    assert!(export.with_scheduling, "the scheduling switch turns on");
+
+    click_key(&mut f.rt, "deck-export-media")?;
+    f.rt.frame(STEP);
+    let export = f.rt.state.decks_ui.export.ok_or("the switch closed it")?;
+    assert!(!export.with_media, "the media switch turns off");
+    Ok(())
+}
