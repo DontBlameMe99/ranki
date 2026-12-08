@@ -94,6 +94,14 @@ pub(super) fn assert_close(actual: f32, expected: f32, label: &str) {
     );
 }
 
+/// A statistics card spans the phone page between its side gutters.
+fn assert_phone_card_edges(rt: &Rt, key: &str) {
+    let card = stats_element(rt, key);
+    let page_x = theme::page_padding(true).0.px();
+    assert_close(card.rect[0], page_x, &format!("{key} x"));
+    assert_close(card.rect[2], 390.0 - 2.0 * page_x, &format!("{key} width"));
+}
+
 pub(super) fn assert_fill(color: rune::Color, expected: &str, label: &str) {
     assert_eq!(color.hex(), expected, "{label} fill");
 }
@@ -312,9 +320,7 @@ fn statistics_phone_layout_keeps_weekdays_fixed_while_heatmap_scrolls()
         "stats-card-forecast",
         "stats-card-cards",
     ] {
-        let card = stats_element(&f.rt, key);
-        assert_close(card.rect[0], 16.0, &format!("{key} x"));
-        assert_close(card.rect[2], 358.0, &format!("{key} width"));
+        assert_phone_card_edges(&f.rt, key);
     }
     let card = stats_element(&f.rt, "stats-card-activity");
     let expected_scroller = card.rect[2] - 2.0 * 29.0 - 25.56 - 6.0;
@@ -1106,9 +1112,7 @@ fn statistics_phone_stacks_the_new_cards() -> Result<(), String> {
         "stats-card-time",
         "stats-card-forecast",
     ] {
-        let card = stats_element(&f.rt, key);
-        assert_close(card.rect[0], 16.0, &format!("{key} x"));
-        assert_close(card.rect[2], 358.0, &format!("{key} width"));
+        assert_phone_card_edges(&f.rt, key);
     }
     let young = stats_element(&f.rt, "stats-retention-young");
     let mature = stats_element(&f.rt, "stats-retention-mature");

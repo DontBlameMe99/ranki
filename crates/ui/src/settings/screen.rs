@@ -285,12 +285,12 @@ mod tests {
 
         let rt = settings_runtime((390.0, 844.0), true)?;
         let appearance = by_key(&rt, "settings-appearance");
-        near(appearance.rect[0], 16.0, "phone card x");
-        near(appearance.rect[2], 358.0, "phone card width");
+        near(appearance.rect[0], 24.0, "phone card x");
+        near(appearance.rect[2], 342.0, "phone card width");
         near(appearance.rect[3], 664.0, "phone appearance height");
 
         let theme = by_key(&rt, "appearance-theme");
-        near(theme.rect[0], 45.0, "phone theme x");
+        near(theme.rect[0], 53.0, "phone theme x");
         near(theme.rect[3], 50.0, "phone theme height");
         let sunday = by_key(&rt, "study-easy-6");
         assert!(
@@ -299,8 +299,8 @@ mod tests {
         );
 
         let about = by_key(&rt, "settings-about");
-        near(about.rect[0], 16.0, "phone about x");
-        near(about.rect[2], 358.0, "phone about width");
+        near(about.rect[0], 24.0, "phone about x");
+        near(about.rect[2], 342.0, "phone about width");
         let report = by_key(&rt, "about-report-issue");
         let source = by_key(&rt, "about-source");
         for value in [report, source] {

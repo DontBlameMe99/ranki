@@ -259,11 +259,12 @@ mod tests {
     use rune::{Cx, El, Env, Runtime, col, el};
 
     use crate::icons;
+    use crate::look;
     use crate::theme;
     use crate::theme::Pad;
     use crate::theme::Space;
 
-    use super::{card_header, page_header};
+    use super::{Page, card_header, page_header};
 
     #[expect(
         clippy::trivially_copy_pass_by_ref,
@@ -366,6 +367,58 @@ mod tests {
                 <= page.rect[0] + page.rect[2] - Space::BLOCK.px(),
             "the action stays inside the page: {}",
             action.rect[0] + action.rect[2]
+        );
+    }
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "Rune view functions take the state by reference"
+    )]
+    fn phone_page(_: &(), _cx: &mut Cx<()>) -> El {
+        let colors = theme::mocha();
+        let style = theme::Style::new(colors, theme::Theme::Dark);
+        let kit = look::kit(colors, theme::Theme::Dark);
+        Page::<()>::new(style, "phone-page", true)
+            .child(page_header(
+                style,
+                "Note types",
+                None,
+                vec![
+                    el().key("action")
+                        .w(120.0)
+                        .h(44.0)
+                        .child(rune::text("New note type")),
+                ],
+            ))
+            .child(el().h(1200.0))
+            .build(&kit)
+    }
+
+    /// The page's scroll bar rides in the side gutter, so a header action
+    /// pinched to the trailing edge keeps its own space off it. The slot holds
+    /// the widest the thumb gets, under the pointer, so the guard covers both.
+    #[test]
+    fn a_phone_page_keeps_its_trailing_action_off_the_scroll_bar() {
+        let mut rt =
+            Runtime::new((), phone_page, (390.0, 844.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let page = by_key(&rt, "phone-page").rect;
+        let action = by_key(&rt, "action").rect;
+        let bar = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("thumb-slot"))
+            .expect("the page draws its scroll bar")
+            .rect;
+        let gap = bar[0] - (action[0] + action[2]);
+        assert!(
+            gap >= Space::INLINE.px(),
+            "the action ends {gap} points from the scroll bar"
+        );
+        assert!(
+            action[0] + action[2] <= page[0] + page[2] - Space::INLINE.px(),
+            "the action reaches the page's edge: {}",
+            action[0] + action[2]
         );
     }
 }
