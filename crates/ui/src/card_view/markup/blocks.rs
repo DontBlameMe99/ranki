@@ -1,10 +1,10 @@
 //! Card text split into plain text and `<pre>` or fenced code blocks.
 
-use rune::Color;
-
 use super::highlight::highlight_code;
 use super::inline::{decode_entities, hidden_at, styled_text};
-use crate::card_view::content::{CardBlock, CardLine, TextSpan, TextSpanKind};
+use crate::card_view::content::{
+    CardBlock, CardLine, TextRun, TextSpan, TextSpanKind,
+};
 
 /// Parses Anki and fenced code blocks, leaving the rest as text spans.
 #[must_use]
@@ -190,17 +190,11 @@ fn push_spans(lines: &mut Vec<CardLine>, text: &str, kind: TextSpanKind) {
                 } else {
                     TextSpanKind::Plain
                 };
-                push_parts(
-                    lines,
-                    &run.text,
-                    kind,
-                    run.foreground,
-                    run.background,
-                );
+                push_parts(lines, &run.text, kind, &run);
             }
         }
         TextSpanKind::Code => {
-            push_parts(lines, text, kind, None, None);
+            push_parts(lines, text, kind, &TextRun::default());
         }
     }
 }
@@ -209,15 +203,14 @@ fn push_parts(
     lines: &mut Vec<CardLine>,
     text: &str,
     kind: TextSpanKind,
-    foreground: Option<Color>,
-    background: Option<Color>,
+    run: &TextRun,
 ) {
     let mut parts = text.split('\n');
     let first = parts.next().unwrap_or("");
-    append_span(lines, first, kind, foreground, background);
+    append_span(lines, first, kind, run);
     for part in parts {
         lines.push(CardLine { spans: Vec::new() });
-        append_span(lines, part, kind, foreground, background);
+        append_span(lines, part, kind, run);
     }
 }
 
@@ -225,8 +218,7 @@ fn append_span(
     lines: &mut Vec<CardLine>,
     text: &str,
     kind: TextSpanKind,
-    foreground: Option<Color>,
-    background: Option<Color>,
+    run: &TextRun,
 ) {
     if text.is_empty() {
         return;
@@ -238,8 +230,9 @@ fn append_span(
         line.spans.push(TextSpan {
             text: text.to_owned(),
             kind,
-            foreground,
-            background,
+            foreground: run.foreground,
+            background: run.background,
+            link: run.link.clone(),
             ..Default::default()
         });
     }

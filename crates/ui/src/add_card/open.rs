@@ -178,6 +178,7 @@ pub(super) fn discard(state: &mut AppState) {
     state.add.edit_return = None;
     state.add.deck_picker = false;
     state.add.color_picker = None;
+    state.add.link_picker = None;
     state.add.tag_chips.clear();
     state.add.tags.replace_text(String::new());
     state.add.occlusion.clear();

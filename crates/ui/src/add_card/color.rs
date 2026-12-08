@@ -11,6 +11,7 @@ use crate::{
 };
 
 use super::markup::{tool_button, wrap_markup};
+use super::overlay;
 use crate::theme::Pad;
 use crate::theme::Space;
 
@@ -177,23 +178,15 @@ pub(super) fn color_popup(
                 ),
         );
     }
-    let [anchor_x, y, _w, h] = state
+    let anchor = state
         .add
         .color_anchors
         .get(target.anchor(index))
         .copied()
         .unwrap_or_default();
-    let width = 300.0;
-    let x = anchor_x.min(state.width - width).max(0.0);
-    // The bar sits low on a phone, so the picker opens above its button when
-    // the space below cannot hold it.
-    let below = y + h;
-    let top = if below + state.add.color_popup_h <= bottom {
-        below
-    } else {
-        (y - state.add.color_popup_h).max(0.0)
-    };
-    components::popup(colors, "add-color-popup", x, top, width)
+    let (x, top) =
+        overlay::place(anchor, state.add.color_popup_h, state.width, bottom);
+    components::popup(colors, "add-color-popup", x, top, overlay::WIDTH)
         .on_layout_tx(|s: &mut AppState, rect, _| {
             s.add.color_popup_h = rect[3];
         })

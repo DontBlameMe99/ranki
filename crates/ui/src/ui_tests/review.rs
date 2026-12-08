@@ -2,10 +2,10 @@
 //! undo.
 
 use super::{
-    EPS, Fixture, Rt, STEP, assert_close, by_key, click_key, color_near,
-    counting_seed, counting_seed_with, descendants, fields_seed, no_save,
-    press, question_seed, runtime_at, seed, start_review, stats_descendants,
-    stats_element, text, text_in, typing_seed,
+    EPS, Fixture, Rt, STEP, assert_close, by_key, click_center, click_key,
+    color_near, counting_seed, counting_seed_with, descendants, fields_seed,
+    no_save, press, question_seed, runtime_at, seed, start_review,
+    stats_descendants, stats_element, text, text_in, typing_seed,
 };
 use crate::theme::Space;
 use crate::{
@@ -1982,5 +1982,49 @@ fn the_next_card_lands_whole_where_the_last_one_stood() -> Result<(), String> {
         }
         assert!(drawn(&f.rt, "review-reveal"), "{label}: no reveal button");
     }
+    Ok(())
+}
+
+/// An anchor inside card text reads as its words and opens its address in the
+/// system's browser.
+#[test]
+fn a_link_in_a_card_opens_its_address() -> Result<(), String> {
+    let mut f = question_seed(
+        "Read <a href=\"https://docs.ankiweb.net\">the Anki manual</a>.",
+        "back",
+    )?;
+    start_review(&mut f);
+
+    let link = f
+        .rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            !element.exiting
+                && element.role == "link"
+                && element.key.as_deref() == Some("https://docs.ankiweb.net")
+        })
+        .ok_or("the card draws no link")?;
+    assert_eq!(link.label.as_deref(), Some("the Anki manual"));
+    let shown =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                element.text.as_deref() == Some("Read the Anki manual.")
+            })
+            .ok_or("the card still shows the anchor's tags")?;
+
+    click_center(&mut f.rt, link.rect);
+    assert_eq!(
+        f.rt.take_url_requests(),
+        ["https://docs.ankiweb.net"],
+        "the press opens the address"
+    );
+    assert_eq!(
+        f.rt.state.review.phase,
+        Phase::Question,
+        "the link takes the press, so the answer stays hidden"
+    );
+    assert!(shown.rect[2] > 0.0);
     Ok(())
 }

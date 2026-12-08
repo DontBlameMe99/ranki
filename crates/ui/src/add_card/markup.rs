@@ -11,6 +11,7 @@ use crate::{
 };
 
 use super::color::color_buttons;
+use super::link::link_button;
 use super::media::upload_media;
 use super::preview::update_preview;
 use super::style as s;
@@ -63,6 +64,7 @@ pub(super) fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
             }));
     }
     row_el = row_el.children(color_buttons(colors, index));
+    row_el = row_el.child(link_button(colors, index));
     row_el = row_el.child(tool_button(
         colors,
         "Media",

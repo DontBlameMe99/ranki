@@ -4,12 +4,14 @@ mod actions;
 mod color;
 mod deck_picker;
 mod fields;
+mod link;
 mod markup;
 mod media;
 mod note_types;
 mod occlusion;
 mod occlusion_view;
 mod open;
+mod overlay;
 mod page;
 mod preview;
 mod save;
@@ -63,6 +65,13 @@ pub struct State {
     color_anchors: Vec<[f32; 4]>,
     /// Height the color picker laid out to, so it can open above its button.
     color_popup_h: f32,
+    /// Text and address of the link dialog for the field at this index.
+    link_picker: Option<usize>,
+    link_name: TextEdit,
+    link_dest: TextEdit,
+    link_anchors: Vec<[f32; 4]>,
+    /// Height the link dialog laid out to, so it can open above its button.
+    link_popup_h: f32,
     occlusion: Occlusion,
     preview: Option<Preview>,
     edit: Option<(Id, Id)>,
@@ -116,6 +125,11 @@ impl State {
             color_picker: None,
             color_anchors: Vec::new(),
             color_popup_h: 0.0,
+            link_picker: None,
+            link_name: TextEdit::default(),
+            link_dest: TextEdit::default(),
+            link_anchors: Vec::new(),
+            link_popup_h: 0.0,
             occlusion: Occlusion::default(),
             preview: None,
             edit: None,

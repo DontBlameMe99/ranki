@@ -71,6 +71,7 @@ fn cloze_runs(styled: &[TextRun], spans: &[ClozeSpan]) -> Vec<TextRun> {
                 foreground: run.foreground,
                 background: run.background,
                 math: false,
+                link: run.link.clone(),
                 ..Default::default()
             });
         }
@@ -116,6 +117,7 @@ impl<'a> RunMap<'a> {
             foreground: source.foreground,
             background: source.background,
             math: false,
+            link: source.link.clone(),
             ..Default::default()
         }
     }
@@ -204,6 +206,7 @@ fn apply_math(
                 && last.kind == segment.kind
                 && last.foreground == run.foreground
                 && last.background == run.background
+                && last.link == run.link
             {
                 last.text.push_str(&segment.text);
             } else {
@@ -215,6 +218,7 @@ fn apply_math(
                     kind: segment.kind,
                     math: is_math,
                     code: false,
+                    link: run.link.clone(),
                 });
             }
         }
@@ -254,6 +258,7 @@ pub(super) fn prepare_blocks(
                         source: segment.source,
                         math: is_math,
                         math_kind: segment.kind,
+                        link: span.link.clone(),
                     });
                 }
             }
@@ -280,6 +285,7 @@ pub(super) fn split_lines(runs: &[TextRun]) -> Vec<Vec<TextRun>> {
                     kind: run.kind,
                     math: run.math,
                     code: false,
+                    link: run.link.clone(),
                 });
             }
         }

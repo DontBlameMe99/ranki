@@ -22,6 +22,8 @@ pub struct TextRun {
     pub math: bool,
     /// Inline code rendered in the monospace font.
     pub code: bool,
+    /// Address this run links to, when it sits inside an anchor.
+    pub link: Option<String>,
 }
 
 /// A rendered card is a sequence of text and code blocks.
@@ -59,6 +61,8 @@ pub struct TextSpan {
     pub source: String,
     pub math: bool,
     pub math_kind: MathKind,
+    /// Address this span links to, when it sits inside an anchor.
+    pub link: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
