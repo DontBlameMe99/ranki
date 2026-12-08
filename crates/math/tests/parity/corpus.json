@@ -57,6 +57,8 @@
       "a \\not\\equiv b",
       "a \\notin b",
       "a \\not\\subset b",
+      "a \\not\\subseteq b",
+      "a \\not\\prec b",
       "\\top \\bot"
     ],
     "logic": [

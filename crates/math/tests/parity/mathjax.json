@@ -1682,6 +1682,18 @@
       "undefined": [],
       "text": "a⊄b"
     },
+    "a \\not\\subseteq b": {
+      "ok": true,
+      "error": null,
+      "undefined": [],
+      "text": "a⊈b"
+    },
+    "a \\not\\prec b": {
+      "ok": true,
+      "error": null,
+      "undefined": [],
+      "text": "a⊀b"
+    },
     "\\top \\bot": {
       "ok": true,
       "error": null,

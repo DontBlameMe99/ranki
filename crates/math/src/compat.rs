@@ -32,6 +32,8 @@ enum Rule {
     Environment(&'static str),
     /// Copy the delimited argument of `\verb` as literal text.
     Verbatim,
+    /// Negate the relation that follows, as `MathJax` draws it.
+    Negate,
 }
 
 /// Every command the renderer needs spelled differently.
@@ -82,15 +84,18 @@ const RULES: &[(&str, Rule)] = &[
     ("Biggl", Rule::Sizing("Biggl")),
     ("Biggr", Rule::Sizing("Biggr")),
     ("smallsetminus", Rule::Text("\\setminus")),
+    // `MathJax` negates a relation by drawing another character, and the
+    // renderer draws its own command for most of them.
+    ("not", Rule::Negate),
     ("nin", Rule::Text("\\notin")),
-    ("nequiv", Rule::Text("\\not\\equiv")),
-    ("nleqq", Rule::Text("\\not\\leq")),
-    ("ngeqq", Rule::Text("\\not\\geq")),
-    ("nsubseteqq", Rule::Text("\\not\\subseteq")),
-    ("nsupseteqq", Rule::Text("\\not\\supseteq")),
-    ("npreceq", Rule::Text("\\not\\preceq")),
-    ("nsucceq", Rule::Text("\\not\\succeq")),
-    ("napprox", Rule::Text("\\not\\approx")),
+    ("nequiv", Rule::Text("\u{2262}")),
+    ("nleqq", Rule::Text("\\nleq")),
+    ("ngeqq", Rule::Text("\\ngeq")),
+    ("nsubseteqq", Rule::Text("\\nsubseteq")),
+    ("nsupseteqq", Rule::Text("\\nsupseteq")),
+    ("npreceq", Rule::Text("\u{22E0}")),
+    ("nsucceq", Rule::Text("\u{22E1}")),
+    ("napprox", Rule::Text("\u{2249}")),
     ("thicksim", Rule::Text("\\sim")),
     ("thickapprox", Rule::Text("\\approx")),
     ("varpropto", Rule::Text("\\propto")),
@@ -428,6 +433,7 @@ fn apply(rule: &Rule, latex: &str, cursor: usize) -> (String, usize) {
         Rule::Sizing(name) => sizing(latex, cursor, name),
         Rule::Environment(open) => environment(latex, cursor, open),
         Rule::Verbatim => verbatim(latex, cursor),
+        Rule::Negate => negation(latex, cursor),
     }
 }
 
@@ -465,6 +471,109 @@ fn sizes_delimiter(latex: &str, cursor: usize) -> bool {
         None => glyph(&name).is_none(),
     }
 }
+
+/// `\not` in front of the relation at `cursor`, as the token that draws it.
+///
+/// `MathJax` replaces a relation with the negated character it names, and
+/// strikes through anything else. The renderer's own strike is centered on the
+/// relation's advance width rather than on its ink, so it lands left of the
+/// symbol and runs past its height.
+fn negation(latex: &str, cursor: usize) -> (String, usize) {
+    let Some((relation, next)) = drawn_char_at(latex, cursor) else {
+        return (String::from("\\not"), cursor);
+    };
+    let Some(text) = negated(relation) else {
+        return (String::from("\\not"), cursor);
+    };
+    // A control word needs the space to end it: the relation it replaced ended
+    // the token, so `a\not=b` would otherwise become `a\neqb`, and a rewrite
+    // that drops a command, such as `\!`, would expose the letter just the same.
+    if text.starts_with('\\') {
+        return (format!("{text} "), skip_one_space(latex, next));
+    }
+    (text.to_owned(), next)
+}
+
+/// The character the token at `cursor` draws, and the index after that token.
+fn drawn_char_at(latex: &str, cursor: usize) -> Option<(char, usize)> {
+    let start = skip_spaces(latex, cursor);
+    let rest = latex.get(start..)?;
+    let length = token_length(rest);
+    let token = rest.get(..length)?;
+    let next = start.saturating_add(length);
+    let Some(name) = token.strip_prefix('\\') else {
+        return Some((token.chars().next()?, next));
+    };
+    if !name
+        .chars()
+        .all(|character| character.is_ascii_alphabetic())
+    {
+        return None;
+    }
+    Some((crate::mathjax_glyph(name)?, next))
+}
+
+/// The TeX that draws one relation once `\not` negates it.
+///
+/// A renderer command keeps the spacing a relation is drawn with, so a command
+/// is always preferred. Where the renderer has none, the character draws the
+/// right symbol but loses the thick spaces on either side of it: the card reads
+/// tighter than Anki's, which is the cost of drawing the symbol whole instead
+/// of striking through the relation.
+fn negated(relation: char) -> Option<&'static str> {
+    NEGATED
+        .iter()
+        .find(|(drawn, _)| *drawn == relation)
+        .map(|(_, text)| *text)
+}
+
+/// The relations `MathJax` swaps for a negated character.
+const NEGATED: &[(char, &str)] = &[
+    ('\u{003C}', "\\nless"),
+    ('\u{003D}', "\\neq"),
+    ('\u{003E}', "\\ngtr"),
+    ('\u{2190}', "\\nleftarrow"),
+    ('\u{2192}', "\\nrightarrow"),
+    ('\u{2194}', "\\nleftrightarrow"),
+    ('\u{21D0}', "\\nLeftarrow"),
+    ('\u{21D2}', "\\nRightarrow"),
+    ('\u{21D4}', "\\nLeftrightarrow"),
+    ('\u{2203}', "\\nexists"),
+    ('\u{2208}', "\\notin"),
+    ('\u{220B}', "\u{220C}"),
+    ('\u{2223}', "\\nmid"),
+    ('\u{2225}', "\\nparallel"),
+    ('\u{223C}', "\\nsim"),
+    ('\u{2243}', "\u{2244}"),
+    ('\u{2245}', "\\ncong"),
+    ('\u{2248}', "\u{2249}"),
+    ('\u{224D}', "\u{226D}"),
+    ('\u{2261}', "\u{2262}"),
+    ('\u{2264}', "\\nleq"),
+    ('\u{2265}', "\\ngeq"),
+    ('\u{2272}', "\u{2274}"),
+    ('\u{2273}', "\u{2275}"),
+    ('\u{2276}', "\u{2278}"),
+    ('\u{2277}', "\u{2279}"),
+    ('\u{227A}', "\\nprec"),
+    ('\u{227B}', "\\nsucc"),
+    ('\u{227C}', "\u{22E0}"),
+    ('\u{227D}', "\u{22E1}"),
+    ('\u{2282}', "\u{2284}"),
+    ('\u{2283}', "\u{2285}"),
+    ('\u{2286}', "\\nsubseteq"),
+    ('\u{2287}', "\\nsupseteq"),
+    ('\u{2291}', "\u{22E2}"),
+    ('\u{2292}', "\u{22E3}"),
+    ('\u{22A2}', "\\nvdash"),
+    ('\u{22A8}', "\\nvDash"),
+    ('\u{22A9}', "\\nVdash"),
+    ('\u{22AB}', "\\nVDash"),
+    ('\u{22B2}', "\\ntriangleleft"),
+    ('\u{22B3}', "\\ntriangleright"),
+    ('\u{22B4}', "\\ntrianglelefteq"),
+    ('\u{22B5}', "\\ntrianglerighteq"),
+];
 
 /// The renderer name for one environment.
 fn environment_name(name: &str) -> &str {
@@ -802,9 +911,22 @@ mod tests {
         (r"a\And b", r"a\& b"),
         (r"a\smallsetminus b", r"a\setminus b"),
         (r"a\nin b", r"a\notin b"),
-        (r"a\nequiv b", r"a\not\equiv b"),
-        (r"a\nleqq b", r"a\not\leq b"),
-        (r"a\npreceq b", r"a\not\preceq b"),
+        (r"a\nequiv b", "a\u{2262} b"),
+        (r"a\nleqq b", r"a\nleq b"),
+        (r"a\npreceq b", "a\u{22E0} b"),
+        (r"a\not\subseteq b", r"a\nsubseteq b"),
+        (r"a\not\subset b", "a\u{2284} b"),
+        (r"a\not=b", r"a\neq b"),
+        (r"a\not= b", r"a\neq b"),
+        (r"a\not<b", r"a\nless b"),
+        (r"a\not>b", r"a\ngtr b"),
+        (r"a\not\Vdash b", r"a\nVdash b"),
+        (r"a\not\exists b", r"a\nexists b"),
+        (r"a\not⊫b", r"a\nVDash b"),
+        (r"a\not⊂b", "a\u{2284}b"),
+        (r"a\not=\!b", r"a\neq b"),
+        (r"a\not\subseteq\!b", r"a\nsubseteq b"),
+        (r"a\not\epsilon b", r"a\not\epsilon b"),
         (r"a\lneq b", "a\u{2A87} b"),
         (r"a\lnsim b", "a\u{22E6} b"),
         (r"a\supsetneq b", "a\u{228B} b"),
@@ -928,6 +1050,16 @@ mod tests {
         r"a\And b",
         r"a\smallsetminus b",
         r"a\nin b",
+        r"a\not\subseteq b",
+        r"a\not\subset b",
+        r"a\not=b",
+        r"a\not\Vdash b",
+        r"a\not\exists b",
+        r"a\not⊫b",
+        r"a\not=\!b",
+        r"a\not\equiv b",
+        r"a\not\prec b",
+        r"a\not\leftarrow b",
         r"a\nequiv b",
         r"a\nleqq b",
         r"a\ngeqq b",
