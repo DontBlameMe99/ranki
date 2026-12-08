@@ -57,7 +57,9 @@ a \kern{0.2em} b
 a \medspace b
 a \mkern{18mu} b
 a \not\equiv b
+a \not\prec b
 a \not\subset b
+a \not\subseteq b
 a \sim b
 a \xRightarrow{y} b
 a \xleftarrow{x} b
