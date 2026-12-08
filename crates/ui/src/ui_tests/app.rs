@@ -411,8 +411,7 @@ fn moving_frames(rt: &mut Rt) -> usize {
 }
 
 /// A toast is the one overlay that arrives with motion of its own: the shell
-/// lands an overlay's contents, and the stack asks for its cards' rise and fade
-/// back.
+/// lands an overlay's contents, and the stack asks for its cards' rise.
 #[test]
 fn a_toast_still_rises_with_animations_on() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
