@@ -324,7 +324,9 @@ fn editing_a_typing_card_names_its_type() -> Result<(), String> {
     );
     assert_eq!(
         typing.help.as_deref(),
-        Some("You type the answer and see what you got right."),
+        Some(
+            "Basic (type in the answer): You type the answer and see what you got right."
+        ),
         "the type explains itself"
     );
     assert!(
@@ -755,8 +757,8 @@ fn note_type_cards_fill_one_row_to_the_page_edge() -> Result<(), String> {
     Ok(())
 }
 
-/// A stored name longer than its card is cut with an ellipsis and keeps the
-/// whole name on hover, at desktop and at phone widths.
+/// A stored name longer than its card is cut with an ellipsis, and the card's
+/// tooltip still starts with the whole name, at desktop and at phone widths.
 #[test]
 fn a_long_note_type_name_is_cut_inside_its_card() -> Result<(), String> {
     const LONG: &str = "A note type with a name far too long for one card";
@@ -792,10 +794,12 @@ fn a_long_note_type_name_is_cut_inside_its_card() -> Result<(), String> {
             name.rect[0] + name.rect[2],
             card.rect[0] + card.rect[2]
         );
-        assert_eq!(
-            name.help.as_deref(),
-            Some(LONG),
-            "{viewport:?}: the whole name is on hover"
+        assert!(
+            card.help
+                .as_deref()
+                .is_some_and(|help| help.starts_with(LONG)),
+            "{viewport:?}: the card's tooltip starts with the whole name: {:?}",
+            card.help
         );
     }
     Ok(())
@@ -2309,7 +2313,13 @@ fn every_note_type_tab_explains_itself_on_hover() -> Result<(), String> {
         f.rt.frame(1.0 / 60.0);
     }
     let (tip, _) = f.rt.help_tooltip().expect("a tooltip on the resting tab");
-    assert_eq!(tip, "Shows a front, then its back.");
+    assert_eq!(
+        tip,
+        format!(
+            "{}: Shows a front, then its back.",
+            basic.label.as_deref().unwrap_or_default()
+        )
+    );
     Ok(())
 }
 

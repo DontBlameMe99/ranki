@@ -1015,9 +1015,15 @@ where
         .min_w(0.0)
         .gap_by(Space::INLINE)
         .children(caption.map(|line| {
+            // The template language is taught nowhere else in the app.
             text(line)
                 .font(theme::text_style(12.0, 600.0))
                 .color(colors.subtext)
+                .tip(
+                    "A field shows its text as {{Field}}. Wrap a part in \
+                     {{#Field}} and {{/Field}} to show it only when that field \
+                     is filled.",
+                )
         }))
         .child(
             col()

@@ -413,7 +413,8 @@ pub(super) fn card_row(
         line = line.child(
             components::keycap_tinted(colors.peach, LEECH_TAG)
                 .key(format!("browse-leech-{id}"))
-                .a11y_hidden(),
+                .a11y_hidden()
+                .tip("A card you keep forgetting, tagged leech."),
         );
     }
     line = line
@@ -437,7 +438,7 @@ pub(super) fn card_row(
                     .fill(Color::TRANSPARENT)
                     .role("button")
                     .label("Card actions")
-                    .tip("Click to manage card")
+                    .tip("Manage card")
                     .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                         let at = press_point(state, tx);
                         open_card_menu(state, id, at);

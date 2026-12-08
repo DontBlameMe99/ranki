@@ -383,9 +383,9 @@ fn name_cell(
                     "Expand deck"
                 })
                 .tip(if deck_row.expanded {
-                    "Click to collapse"
+                    "Collapse"
                 } else {
-                    "Click to expand"
+                    "Expand"
                 })
                 .child(components::icon(
                     if deck_row.expanded {
@@ -427,7 +427,8 @@ fn name_cell(
                 ))
                 .color(colors.text)
                 .truncate()
-                .min_w(0.0),
+                .min_w(0.0)
+                .help_when_truncated(deck_row.name.clone()),
         )
         .children(chip.map(|label| {
             chip_pill(format!("exam-chip-{}", deck_row.path), label, colors)
@@ -440,6 +441,7 @@ fn name_cell(
             .color(colors.subtext)
             .truncate()
             .min_w(0.0)
+            .help_when_truncated(deck_row.meta.clone())
     };
     // A phone has no room for a card count beside the name, and a deck at the
     // top level stacks it under the name, so the name keeps the width.
@@ -530,7 +532,7 @@ fn row_actions(
                 .fill(shades.fill)
                 .role("button")
                 .label("Deck actions")
-                .tip("Click to manage deck")
+                .tip("Manage deck")
                 .child(
                     text("•••")
                         .font(theme::text_style(11.0, 400.0).tracking(2.0))

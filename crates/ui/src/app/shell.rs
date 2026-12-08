@@ -348,7 +348,7 @@ mod tests {
             "the tooltip is centred on the cursor: {rect:?} at {divider:?}"
         );
         let rows: Vec<&str> = tip.lines().collect();
-        assert_eq!(rows, ["Click to collapse", "Drag to resize"], "{tip:?}");
+        assert_eq!(rows, ["Collapse", "Drag to resize"], "{tip:?}");
 
         rt.pointer_move(800.0, 400.0);
         rt.frame(0.0);
@@ -375,7 +375,7 @@ mod tests {
             .help_tooltip()
             .map(|(text, _)| text.to_owned())
             .expect("the next tooltip opens without waiting");
-        assert!(tip.contains("Click to manage deck"), "{tip:?}");
+        assert!(tip.contains("Manage deck"), "{tip:?}");
 
         rt.pointer_move(800.0, 400.0);
         advance(&mut rt, TOOLTIP_SWITCH_DELAY + 0.05);
@@ -482,7 +482,7 @@ mod tests {
             .map(|(text, _)| text.to_owned())
             .expect("tooltip on the collapsed divider");
         let rows: Vec<&str> = tip.lines().collect();
-        assert_eq!(rows, ["Click to expand", "Drag to resize"], "{tip:?}");
+        assert_eq!(rows, ["Expand", "Drag to resize"], "{tip:?}");
     }
 
     fn rail_element(

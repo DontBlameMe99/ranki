@@ -34,6 +34,7 @@ pub struct SearchBar<'a, S: 'static> {
     style: Style,
     key: String,
     glyph: &'static Icon,
+    hint: &'static str,
     input: &'a TextEdit,
     on_edit: Option<Edit<S>>,
     on_change: Option<Change<S>>,
@@ -58,6 +59,7 @@ impl<'a, S: 'static> SearchBar<'a, S> {
             style,
             key: key.into(),
             glyph: &icons::DECK_SEARCH,
+            hint: "Search",
             input,
             on_edit: None,
             on_change: None,
@@ -70,6 +72,14 @@ impl<'a, S: 'static> SearchBar<'a, S> {
     #[must_use]
     pub const fn glyph(mut self, glyph: &'static Icon) -> Self {
         self.glyph = glyph;
+        self
+    }
+
+    /// The grey words the empty field shows, so a screen can teach its query
+    /// language without a tooltip.
+    #[must_use]
+    pub const fn hint(mut self, hint: &'static str) -> Self {
+        self.hint = hint;
         self
     }
 
@@ -107,7 +117,7 @@ impl<'a, S: 'static> SearchBar<'a, S> {
             .grow(1.0)
             .min_w(0.0)
             .color(colors.text)
-            .placeholder("Search", placeholder_color(self.style.theme))
+            .placeholder(self.hint, placeholder_color(self.style.theme))
             .caret(colors.text, alpha(colors.mauve, 0.3));
         if let Some(edit) = self.on_edit.clone() {
             field = field.on_edit(move |state: &mut S| edit(state));

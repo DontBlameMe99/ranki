@@ -186,8 +186,7 @@ fn day_cell(
             .hover_fill(colors.surface1)
             .cursor(Cursor::Pointer)
             .role("button")
-            .label(label.clone())
-            .tip(label)
+            .label(label)
             .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
                 pick(state, day);
             });

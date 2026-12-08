@@ -191,6 +191,9 @@ impl super::State {
     /// The one search bar the app draws, sized to the header.
     fn search_field(&self, style: Style, mobile: bool) -> El {
         components::SearchBar::new(style, "browse-search", &self.search, mobile)
+            // The browser reads the whole query language, which nothing else
+            // on the screen explains.
+            .hint("Search cards, e.g. tag:verbs")
             .on_edit(|state: &mut AppState| &mut state.browse.search)
             .on_change(schedule_refresh)
             .build()

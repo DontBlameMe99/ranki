@@ -977,25 +977,26 @@ fn a_finger_dragging_the_page_lights_no_hover_and_opens_no_tooltip()
 -> Result<(), String> {
     let mut f = seed(6, no_save())?;
     let state = f.rt.state;
-    f.rt = runtime_at(state, (390.0, 844.0));
+    f.rt = runtime_at(state, (1280.0, 800.0));
     f.rt.frame(STEP);
     f.rt.settle_all();
+    let key = format!("decks-menu-{}-trigger", f.rt.state.decks[0].id);
     let (x, y) =
-        f.rt.find("decks-import")
-            .ok_or_else(|| "no Import button".to_owned())?;
+        f.rt.find(&key)
+            .ok_or_else(|| "no deck actions button".to_owned())?;
 
-    // The mouse hovers the button and explains it under the pointer.
+    // The mouse hovers the glyph and explains it under the pointer.
     f.rt.pointer_move(x, y);
     for _ in 0..40 {
         f.rt.frame(1.0 / 60.0);
     }
     assert!(
-        by_key(&f.rt, "decks-import").hover > 0.9,
+        by_key(&f.rt, &key).hover > 0.9,
         "the mouse lights the button"
     );
     assert_eq!(
         f.rt.help_tooltip().map(|(words, _)| words.to_owned()),
-        Some("Import deck".to_owned()),
+        Some("Manage deck".to_owned()),
         "the mouse opens the tooltip"
     );
     f.rt.pointer_leave();
@@ -1010,11 +1011,11 @@ fn a_finger_dragging_the_page_lights_no_hover_and_opens_no_tooltip()
         f.rt.frame(1.0 / 60.0);
     }
     assert!(
-        by_key(&f.rt, "decks-import").press > 0.0,
+        by_key(&f.rt, &key).press > 0.0,
         "the finger presses the button it lands on"
     );
     assert_eq!(
-        by_key(&f.rt, "decks-import").hover,
+        by_key(&f.rt, &key).hover,
         0.0,
         "a finger does not hover the button it lands on"
     );
@@ -1025,7 +1026,7 @@ fn a_finger_dragging_the_page_lights_no_hover_and_opens_no_tooltip()
         f.rt.touch(1, rune::TouchPhase::Moved, x, y - dy, at);
         f.rt.frame(1.0 / 60.0);
         assert_eq!(
-            by_key(&f.rt, "decks-import").hover,
+            by_key(&f.rt, &key).hover,
             0.0,
             "the dragged page keeps no hover lit at step {step}"
         );
@@ -1038,42 +1039,61 @@ fn a_finger_dragging_the_page_lights_no_hover_and_opens_no_tooltip()
     for _ in 0..20 {
         f.rt.frame(1.0 / 60.0);
     }
-    assert_eq!(by_key(&f.rt, "decks-import").hover, 0.0);
+    assert_eq!(by_key(&f.rt, &key).hover, 0.0);
     assert!(f.rt.help_tooltip().is_none(), "lifting opens no tooltip");
     Ok(())
 }
 
-/// A finger that rests on a button explains it, under the button, and lifting
-/// closes it. The tooltip is the button's own help, not one that follows the
+/// A finger that rests on a control explains it, on the control, and lifting
+/// closes it. The tooltip is the control's own help, not one that follows the
 /// finger.
 #[test]
-fn a_finger_resting_on_a_button_explains_it() -> Result<(), String> {
+fn a_finger_resting_on_a_control_explains_it() -> Result<(), String> {
     let mut f = seed(6, no_save())?;
     let state = f.rt.state;
     f.rt = runtime_at(state, (390.0, 844.0));
     f.rt.frame(STEP);
     f.rt.settle_all();
-    let (x, y) =
-        f.rt.find("decks-import")
-            .ok_or_else(|| "no Import button".to_owned())?;
-    let button = by_key(&f.rt, "decks-import").rect;
+    start_review(&mut f);
+    click_key(&mut f.rt, "review-reveal")?;
+    f.rt.frame(STEP);
+
+    // A grade sits outside every scroll view, and its hover look is the app's
+    // own, so only the tooltip answers a finger.
+    let rating =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("review-rating-"))
+            })
+            .ok_or("no grade to rest on")?;
+    let key = rating.key.clone().unwrap_or_default();
+    let button = rating.rect;
+    let (x, y) = (button[0] + button[2] * 0.5, button[1] + button[3] * 0.5);
     f.rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
     for _ in 0..60 {
         f.rt.frame(1.0 / 60.0);
     }
     assert_eq!(
-        by_key(&f.rt, "decks-import").hover,
+        by_key(&f.rt, &key).hover,
         0.0,
         "a resting finger never lights the hover look"
     );
     let (words, rect) =
         f.rt.help_tooltip()
-            .ok_or_else(|| "a resting finger explains the button".to_owned())?;
-    assert_eq!(words, "Import deck");
+            .ok_or_else(|| "a resting finger explains the grade".to_owned())?;
+    assert!(
+        words.starts_with("Comes back in") || words == "Sends the card home.",
+        "the grade says when the card returns: {words:?}"
+    );
     assert!(
         rect[0] >= button[0] - 1.0
             && rect[0] + rect[2] <= button[0] + button[2] + 1.0,
-        "the tooltip sits under the button, not the fingertip: {rect:?} in {button:?}"
+        "the tooltip sits on the grade, not the fingertip: {rect:?} in {button:?}"
     );
     f.rt.touch(1, rune::TouchPhase::Ended, x, y, 1.0);
     for _ in 0..20 {
@@ -1089,13 +1109,14 @@ fn a_finger_resting_on_a_button_explains_it() -> Result<(), String> {
 fn a_finger_forgets_the_tooltip_a_mouse_left() -> Result<(), String> {
     let mut f = seed(6, no_save())?;
     let state = f.rt.state;
-    f.rt = runtime_at(state, (390.0, 844.0));
+    f.rt = runtime_at(state, (1280.0, 800.0));
     f.rt.frame(STEP);
     f.rt.settle_all();
-    let button = by_key(&f.rt, "decks-import").rect;
+    let key = format!("decks-menu-{}-trigger", f.rt.state.decks[0].id);
+    let button = by_key(&f.rt, &key).rect;
     let (_, y) =
-        f.rt.find("decks-import")
-            .ok_or_else(|| "no Import button".to_owned())?;
+        f.rt.find(&key)
+            .ok_or_else(|| "no deck actions button".to_owned())?;
     let at = (button[0] + 8.0, y);
     f.rt.pointer_move(at.0, at.1);
     for _ in 0..40 {
@@ -1103,7 +1124,7 @@ fn a_finger_forgets_the_tooltip_a_mouse_left() -> Result<(), String> {
     }
     assert_eq!(
         f.rt.help_tooltip().map(|(words, _)| words.to_owned()),
-        Some("Import deck".to_owned()),
+        Some("Manage deck".to_owned()),
         "the mouse opens the tooltip"
     );
     // The finger lands on the same point, without the mouse leaving first.
@@ -1167,7 +1188,7 @@ fn the_first_mouse_move_after_a_finger_places_the_tooltip() -> Result<(), String
 {
     let mut f = seed(6, no_save())?;
     let state = f.rt.state;
-    f.rt = runtime_at(state, (390.0, 844.0));
+    f.rt = runtime_at(state, (1280.0, 800.0));
     f.rt.frame(STEP);
     f.rt.settle_all();
     let (x, y) =
@@ -1181,8 +1202,9 @@ fn the_first_mouse_move_after_a_finger_places_the_tooltip() -> Result<(), String
     for _ in 0..5 {
         f.rt.frame(1.0 / 60.0);
     }
-    let filtered = by_key(&f.rt, "decks-filtered-button").rect;
-    let at = (filtered[0] + 12.0, filtered[1] + filtered[3] / 2.0);
+    let key = format!("decks-menu-{}-trigger", f.rt.state.decks[0].id);
+    let actions = by_key(&f.rt, &key).rect;
+    let at = (actions[0] + 12.0, actions[1] + actions[3] / 2.0);
     f.rt.pointer_move(at.0, at.1);
     for _ in 0..40 {
         f.rt.frame(1.0 / 60.0);
@@ -1190,7 +1212,7 @@ fn the_first_mouse_move_after_a_finger_places_the_tooltip() -> Result<(), String
     let (words, rect) =
         f.rt.help_tooltip()
             .ok_or_else(|| "the mouse explains the button".to_owned())?;
-    assert_eq!(words, "Filtered deck");
+    assert_eq!(words, "Manage deck");
     let center = rect[0] + rect[2] / 2.0;
     assert!(
         (center - at.0).abs() < 2.0,

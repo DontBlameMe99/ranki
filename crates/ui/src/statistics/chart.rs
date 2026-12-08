@@ -94,10 +94,17 @@ pub(super) fn bar(
     label: String,
 ) -> El {
     row()
+        // A plot can swap one range's bars for another's, so each column keeps
+        // its own identity under the bar it holds. The prefix keeps the bar's
+        // own key the one a range counts.
+        .key(format!("column-{key}"))
         .grow(1.0)
         .min_w(0.0)
         .items_end()
         .justify_center()
+        // The column takes the pointer at the bar's height, from its top to
+        // the baseline.
+        .tip(label.clone())
         .child(
             el().key(key)
                 .w_full()

@@ -90,7 +90,8 @@ impl super::State {
                 .color(colors.text)
                 .w_full()
                 .min_w(0.0)
-                .truncate(),
+                .truncate()
+                .help_when_truncated(path.to_owned()),
             colors,
         ));
         content.push_child(

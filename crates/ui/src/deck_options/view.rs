@@ -48,7 +48,7 @@ pub(super) fn body(
         .child(section(
             colors,
             "FSRS",
-            "Free Spaced Repetition Scheduler. It picks each card's next interval from your answers.",
+            "Free Spaced Repetition Scheduler, which picks each card's next interval.",
         ))
         .child(fsrs_fields(kit, ui, colors, width))
 }
@@ -59,7 +59,7 @@ fn daily_fields(kit: &kit::Kit, ui: &State) -> El {
         .child(labeled_field(
             kit,
             "New cards/day",
-            "Cards this deck introduces each day. A new card turns into a review card once you learn it.",
+            "Cards this deck introduces each day. They become reviews once you learn them.",
             &ui.new_per_day,
             "20",
             |app: &mut AppState| &mut app.deck_options.new_per_day,
@@ -80,7 +80,7 @@ fn learning_fields(kit: &kit::Kit, ui: &State) -> El {
         .child(labeled_field(
             kit,
             "Learning steps",
-            "Waits for a new card, as in 1m 10m: a minute, then ten. The last step graduates the card.",
+            "Waits for a new card, as in 1m 10m. The last step graduates the card.",
             &ui.learning_steps,
             "1m 10m",
             |app: &mut AppState| &mut app.deck_options.learning_steps,
@@ -88,7 +88,7 @@ fn learning_fields(kit: &kit::Kit, ui: &State) -> El {
         .child(labeled_field(
             kit,
             "Relearning steps",
-            "Waits for a card you forgot after it graduated. 10m brings it back ten minutes later.",
+            "Waits for a forgotten card. 10m brings it back ten minutes later.",
             &ui.relearning_steps,
             "10m",
             |app: &mut AppState| &mut app.deck_options.relearning_steps,
@@ -110,7 +110,7 @@ fn fsrs_fields(
         .child(labeled_field(
             kit,
             "Desired retention",
-            "The share of due cards you want to remember, as in 0.9 for nine in ten. Higher means shorter intervals and more reviews.",
+            "The share of due cards you want to remember. Higher means shorter intervals and more reviews.",
             &ui.desired_retention,
             "0.9",
             |app: &mut AppState| &mut app.deck_options.desired_retention,

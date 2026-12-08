@@ -381,14 +381,13 @@ fn tag_card(tag: &TagUsage, selected: bool, style: Style) -> El {
                             .help_when_truncated(name),
                     )
                     .child(
-                        // The count hugs its words and names its own tooltip, so
-                        // resting on the numbers says what they count.
+                        // The row already says "3 notes", so the count adds no
+                        // words of its own.
                         text(notes_label(tag.notes))
                             .font(theme::text_style(12.0, 400.0))
                             .color(colors.subtext)
                             .truncate()
-                            .w_fit()
-                            .tip(notes_help(tag.notes)),
+                            .w_fit(),
                     ),
             )
             .child(search_action(tag, style))
@@ -505,14 +504,6 @@ fn notes_label(notes: usize) -> String {
         0 => String::from("No notes"),
         1 => String::from("1 note"),
         notes => format!("{notes} notes"),
-    }
-}
-
-/// What the count's tooltip says about the tag it counts for.
-fn notes_help(notes: usize) -> String {
-    match notes {
-        1 => String::from("1 note carries this tag"),
-        notes => format!("{} carry this tag", notes_label(notes)),
     }
 }
 

@@ -419,11 +419,7 @@ impl State {
         } else {
             "Collapse navigation"
         };
-        let click = if collapsed {
-            "Click to expand"
-        } else {
-            "Click to collapse"
-        };
+        let click = if collapsed { "Expand" } else { "Collapse" };
         el().key("nav-divider")
             .pin(None, Some(0.0), Some(0.0), None)
             .w(theme::NAV_DIVIDER_WIDTH)

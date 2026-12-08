@@ -1216,6 +1216,85 @@ fn statistics_explain_their_numbers_on_hover() -> Result<(), String> {
     Ok(())
 }
 
+/// A plot draws no numbers, so each bar and each heatmap day reads out the
+/// value it holds under the pointer.
+#[test]
+fn a_bar_and_a_heatmap_day_read_out_their_values() -> Result<(), String> {
+    let mut f = seeded_fixture((1280.0, 3000.0))?;
+
+    let bar = stats_element(&f.rt, "stats-trend-bar-1");
+    let name = bar
+        .label
+        .clone()
+        .ok_or("the bar names its bucket and count")?;
+    assert!(name.contains("reviews"), "the bar reads out: {name:?}");
+    f.rt.pointer_move(
+        bar.rect[0] + bar.rect[2] * 0.5,
+        bar.rect[1] + bar.rect[3] * 0.5,
+    );
+    for _ in 0..24 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    let (tip, _) =
+        f.rt.help_tooltip()
+            .ok_or("the resting bar showed no tooltip")?;
+    assert_eq!(tip, name, "the bar's tooltip repeats its name");
+
+    let day = (0..HEATMAP_DAYS)
+        .map(|index| {
+            stats_element(&f.rt, &format!("statistics-heatmap-{index}"))
+        })
+        .find(|cell| cell.help.is_some())
+        .ok_or("no heatmap day holds a review")?;
+    let name = day.label.clone().ok_or("the day names itself")?;
+    assert!(name.contains("reviews"), "the day reads out: {name:?}");
+    f.rt.pointer_move(
+        day.rect[0] + day.rect[2] * 0.5,
+        day.rect[1] + day.rect[3] * 0.5,
+    );
+    for _ in 0..24 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    let (tip, _) =
+        f.rt.help_tooltip()
+            .ok_or("the resting day showed no tooltip")?;
+    assert_eq!(tip, name, "the day's tooltip repeats its name");
+    let hovered =
+        f.rt.state
+            .statistics
+            .hover
+            .ok_or("the resting day did not reach the metrics")?;
+    let entry =
+        f.rt.state
+            .statistics
+            .stats
+            .days
+            .iter()
+            .find(|day| day.day == hovered)
+            .ok_or("the metrics know the day under the pointer")?;
+    let wanted = entry.accuracy_percent().map_or_else(
+        || String::from("\u{2013}"),
+        |percent| format!("{percent}%"),
+    );
+    let shown =
+        stats_descendants(&f.rt, &stats_element(&f.rt, "stats-kpi-accuracy"))
+            .into_iter()
+            .filter_map(|element| element.text)
+            .find(|text| text.ends_with('%') || text == "\u{2013}")
+            .ok_or("the accuracy metric shows a share")?;
+    assert_eq!(shown, wanted, "the metrics read the day under the pointer");
+
+    f.rt.pointer_move(4.0, 4.0);
+    for _ in 0..24 {
+        f.rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        f.rt.state.statistics.hover, None,
+        "the metrics let the day go when the pointer leaves"
+    );
+    Ok(())
+}
+
 #[test]
 fn statistics_charts_leave_out_the_peak_labels_and_dates() -> Result<(), String>
 {

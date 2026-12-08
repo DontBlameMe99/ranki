@@ -232,22 +232,34 @@ impl State {
             Some(_) if level == 0 => colors.surface0,
             Some(_) => level_fill(colors, level),
         };
+        let name = format!(
+            "{}, {} reviews",
+            day_date(day, self.collection_start),
+            reviews
+        );
         let mut heat = el()
             .key(format!("statistics-heatmap-{index}"))
             .size(HEATMAP_CELL, HEATMAP_CELL)
             .rounded(Rounding::Chip)
             .fill(fill)
-            .label(format!(
-                "{}, {} reviews",
-                day_date(day, self.collection_start),
-                reviews
-            ));
+            .label(name.clone());
+        // A day names itself and the reviews it holds. The pointer fills the
+        // metrics above, so it also needs to know which day it rests on.
+        if entry.is_some() {
+            heat = heat.tip(name);
+        }
         if self.hover == Some(day) {
             heat = heat.outline(2.0, -2.0, colors.text);
         } else if day == today {
             heat = heat.outline(2.0, -2.0, colors.peach);
         }
-        with_hover(heat, day, entry.is_some())
+        if entry.is_some() {
+            // The tip takes the cell's hover callback for itself, so the hover
+            // state the metrics above read sits on a wrapper around the cell.
+            with_hover(el().child(heat), day)
+        } else {
+            heat
+        }
     }
 
     #[expect(
@@ -319,10 +331,7 @@ impl State {
     }
 }
 
-fn with_hover(cell: El, day: i64, enabled: bool) -> El {
-    if !enabled {
-        return cell;
-    }
+fn with_hover(cell: El, day: i64) -> El {
     cell.on_hover_change(move |state, inside, _tx| {
         set_hover(state, day, inside);
     })

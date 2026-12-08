@@ -544,10 +544,10 @@ fn a_long_tag_name_truncates_inside_its_row() -> Result<(), String> {
     Ok(())
 }
 
-/// The note count's help hangs from its own words: resting on the numbers
-/// names what they count, and the tooltip opens under the pointer.
+/// The row already says "1 note", so the count adds no tooltip of its own.
+/// Words under the pointer that repeat the pointer are noise.
 #[test]
-fn the_note_count_tooltip_opens_under_its_numbers() -> Result<(), String> {
+fn the_note_count_says_nothing_the_row_does_not() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     tag_card(&mut f, 0, &["language::verbs"])?;
     f.rt.update(|state, _tx| state.reload_collection());
@@ -555,29 +555,16 @@ fn the_note_count_tooltip_opens_under_its_numbers() -> Result<(), String> {
 
     let count = row_text(&f.rt, "tags-row-language::verbs", "1 note")
         .ok_or("the row shows its note count")?;
-    let row = by_key(&f.rt, "tags-row-language::verbs");
-    assert!(
-        count.rect[2] < row.rect[2] * 0.5,
-        "the count hugs its words, so its help does not cover the row: {:?} in {:?}",
-        count.rect,
-        row.rect
-    );
+    assert_eq!(count.help, None, "the count adds no words of its own");
 
-    let at = [count.rect[0] + 6.0, count.rect[1] + count.rect[3] * 0.5];
-    f.rt.pointer_move(at[0], at[1]);
+    f.rt.pointer_move(count.rect[0] + 6.0, count.rect[1] + count.rect[3] * 0.5);
     for _ in 0..30 {
         f.rt.frame(1.0 / 60.0);
     }
-    let (tip, rect) =
-        f.rt.help_tooltip()
-            .ok_or("the resting count showed no tooltip")?;
-    assert_eq!(tip, "1 note carries this tag");
-    let centre = rect[0] + rect[2] * 0.5;
     assert!(
-        (centre - at[0]).abs() <= 2.0,
-        "the tooltip hangs under the pointer at {}, not {}: {rect:?}",
-        at[0],
-        centre
+        f.rt.help_tooltip().is_none(),
+        "the resting count shows no tooltip: {:?}",
+        f.rt.help_tooltip()
     );
     Ok(())
 }
