@@ -289,7 +289,7 @@ fn a_closed_menu_leaves_no_fade_behind() -> Result<(), String> {
         f.rt.elements()
             .into_iter()
             .filter(|element| element.exiting)
-            .filter_map(|element| element.key)
+            .map(|element| element.key.unwrap_or(element.path))
             .collect::<Vec<_>>();
     assert!(
         fading.is_empty(),
