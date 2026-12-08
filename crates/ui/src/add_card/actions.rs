@@ -79,6 +79,8 @@ pub(super) fn add_shortcuts(
             state.add.deck_picker = false;
         } else if state.add.color_picker.is_some() {
             state.add.color_picker = None;
+        } else if state.add.link_picker.is_some() {
+            state.add.link_picker = None;
         } else {
             handle(state, UiAction::CancelAdd, tx);
         }

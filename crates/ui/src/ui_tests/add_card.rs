@@ -2485,3 +2485,74 @@ fn a_tap_on_the_tags_label_focuses_its_field() -> Result<(), String> {
     assert_eq!(focused.path, editor.path, "the label focused the tag entry");
     Ok(())
 }
+
+/// The link button wraps the selected words in an anchor to the typed
+/// destination, using the selection as the link's name.
+#[test]
+fn the_link_button_wraps_the_selection_in_an_anchor() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "Anki manual");
+    press(
+        &mut f.rt,
+        Key::Home,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    let button = toolbar_button_rect(&f.rt, "add-field-0", "Add link")?;
+    click_center(&mut f.rt, button);
+    let popup = by_key(&f.rt, "add-link-popup");
+    assert!(
+        near(popup.rect[0], button[0]),
+        "the dialog opens at its button: button {button:?}, popup {:?}",
+        popup.rect
+    );
+
+    click_key(&mut f.rt, "add-link-dest")?;
+    text(&mut f.rt, "docs.ankiweb.net");
+    press(&mut f.rt, Key::Enter, Mods::default());
+
+    assert_eq!(
+        field_text(&f.rt, "Front").as_deref(),
+        Some("<a href=\"https://docs.ankiweb.net\">Anki manual</a>"),
+        "a bare domain gains a scheme and the selection becomes the words"
+    );
+    assert!(
+        f.rt.elements()
+            .iter()
+            .all(|element| element.key.as_deref() != Some("add-link-popup")),
+        "the dialog closes once the anchor is written"
+    );
+    Ok(())
+}
+
+/// Escape closes the link dialog without touching the field.
+#[test]
+fn escape_closes_the_link_dialog() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "Plain words");
+    let button = toolbar_button_rect(&f.rt, "add-field-0", "Add link")?;
+    click_center(&mut f.rt, button);
+    by_key(&f.rt, "add-link-popup");
+
+    press(&mut f.rt, Key::Escape, Mods::default());
+
+    assert_eq!(
+        field_text(&f.rt, "Front").as_deref(),
+        Some("Plain words"),
+        "the field keeps its text"
+    );
+    assert_eq!(
+        f.rt.state.view,
+        View::AddCard,
+        "Escape only closes the dialog"
+    );
+    Ok(())
+}

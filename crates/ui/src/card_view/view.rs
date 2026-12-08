@@ -4,7 +4,9 @@ use crate::theme::Pad;
 use crate::theme::Space;
 use rune::color::srgb_encode;
 use rune::text::Span;
-use rune::{Color, Cx, El, TextStyle, col, rich, row, text};
+use rune::{
+    Color, Cx, El, Link, LinkPaint, TextStyle, Tx, col, rich, row, text,
+};
 
 use crate::card_view::{
     content::{
@@ -264,16 +266,21 @@ fn runs_line(
     style: TextStyle,
     max_width: f32,
 ) -> El {
+    let colors = state.colors();
     let styled = runs
         .iter()
-        .map(|run| SpanStyle {
-            text: run.text.as_str(),
-            color: run.foreground.unwrap_or(base),
-            background: run.background,
-            source: run.source.as_str(),
-            kind: run.kind,
-            math: run.math,
-            code: run.code,
+        .map(|run| {
+            let link = run.link.as_deref();
+            SpanStyle {
+                text: run.text.as_str(),
+                color: span_color(run.foreground, link, base, colors),
+                background: run.background,
+                source: run.source.as_str(),
+                kind: run.kind,
+                math: run.math,
+                code: run.code,
+                link,
+            }
         })
         .collect::<Vec<_>>();
     styled_line(state, &styled, prepared, base, style, max_width)
@@ -287,16 +294,21 @@ fn spans_line(
     style: TextStyle,
     max_width: f32,
 ) -> El {
+    let colors = state.colors();
     let styled = spans
         .iter()
-        .map(|span| SpanStyle {
-            text: span.text.as_str(),
-            color: span.foreground.unwrap_or(base),
-            background: span.background,
-            source: span.source.as_str(),
-            kind: span.math_kind,
-            math: span.math,
-            code: span.kind == TextSpanKind::Code,
+        .map(|span| {
+            let link = span.link.as_deref();
+            SpanStyle {
+                text: span.text.as_str(),
+                color: span_color(span.foreground, link, base, colors),
+                background: span.background,
+                source: span.source.as_str(),
+                kind: span.math_kind,
+                math: span.math,
+                code: span.kind == TextSpanKind::Code,
+                link,
+            }
         })
         .collect::<Vec<_>>();
     styled_line(state, &styled, prepared, base, style, max_width)
@@ -333,28 +345,39 @@ pub fn field_view(
                     let mut line_el = row().w_full().flex_wrap().items_start();
                     let mut content = String::new();
                     let mut ranges = Vec::new();
+                    let mut anchors = Vec::new();
                     for span in line.spans {
+                        let link = span.link.as_deref();
                         let styled = SpanStyle {
                             text: span.text.as_str(),
-                            color: span.foreground.unwrap_or(base),
+                            color: span_color(
+                                span.foreground,
+                                link,
+                                base,
+                                colors,
+                            ),
                             background: span.background,
                             source: span.source.as_str(),
                             kind: span.math_kind,
                             math: span.math,
                             code: span.kind == TextSpanKind::Code,
+                            link,
                         };
                         if styled.math && !styled.source.is_empty() {
                             if !content.is_empty() {
                                 line_el = line_el.child(field_text(
                                     &content,
                                     &ranges,
+                                    &anchors,
                                     style,
                                     base,
                                     has_math,
+                                    colors,
                                     &mut text_key,
                                 ));
                                 content.clear();
                                 ranges.clear();
+                                anchors.clear();
                             }
                             line_el = line_el.child(
                                 math::fitted_element(
@@ -370,16 +393,23 @@ pub fn field_view(
                             );
                             math_index = math_index.saturating_add(1);
                         } else {
-                            push_span_range(&mut content, &mut ranges, &styled);
+                            push_span_range(
+                                &mut content,
+                                &mut ranges,
+                                &mut anchors,
+                                &styled,
+                            );
                         }
                     }
                     if !content.is_empty() {
                         line_el = line_el.child(field_text(
                             &content,
                             &ranges,
+                            &anchors,
                             style,
                             base,
                             has_math,
+                            colors,
                             &mut text_key,
                         ));
                     }
@@ -404,12 +434,18 @@ pub fn field_view(
 
 /// One run of a field's text. A word with no break of its own, such as a deck
 /// path, is split so the line stays inside the box that holds the field.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one run's text, face, palette, and place"
+)]
 fn field_text(
     content: &str,
     ranges: &[Span],
+    links: &[Link],
     style: TextStyle,
     base: Color,
     inline_math: bool,
+    colors: Palette,
     key: &mut Option<String>,
 ) -> El {
     let mut el = rich(content.to_owned(), ranges.to_vec())
@@ -424,7 +460,7 @@ fn field_text(
     if let Some(value) = key.take() {
         el = el.key(value);
     }
-    el
+    linked(el, links, colors)
 }
 
 struct SpanStyle<'a> {
@@ -435,6 +471,33 @@ struct SpanStyle<'a> {
     kind: MathKind,
     math: bool,
     code: bool,
+    link: Option<&'a str>,
+}
+
+/// The ink a span draws in: its own, the link color inside an anchor, or the
+/// body's.
+fn span_color(
+    foreground: Option<Color>,
+    link: Option<&str>,
+    base: Color,
+    colors: Palette,
+) -> Color {
+    let fallback = if link.is_some() { colors.blue } else { base };
+    foreground.unwrap_or(fallback)
+}
+
+/// Makes each link pressable, opening its address in the system's browser.
+fn linked(mut el: El, links: &[Link], colors: Palette) -> El {
+    if links.is_empty() {
+        return el;
+    }
+    let hover = LinkPaint::new().color(colors.mauve).underline(colors.mauve);
+    for link in links {
+        el = el.link(link.clone().hover(hover));
+    }
+    el.on_link(|_: &mut AppState, target: &str, tx: &mut Tx| {
+        let _ = tx.open_url(target);
+    })
 }
 
 /// Builds one centered line, grouping plain spans into one rich text element.
@@ -446,20 +509,25 @@ fn styled_line(
     style: TextStyle,
     max_width: f32,
 ) -> El {
+    let colors = state.colors();
     if !spans
         .iter()
         .any(|span| span.math && !span.source.is_empty())
     {
-        let (content, ranges) = plain_ranges(spans);
+        let (content, ranges, links) = plain_ranges(spans);
         if content.is_empty() {
             return row().w_full();
         }
-        return rich(content, ranges)
-            .font(style)
-            .color(base)
-            .wrap_anywhere()
-            .w_full()
-            .align(rune::Align::Center);
+        return linked(
+            rich(content, ranges)
+                .font(style)
+                .color(base)
+                .wrap_anywhere()
+                .w_full()
+                .align(rune::Align::Center),
+            &links,
+            colors,
+        );
     }
     let mut line = row()
         .w_full()
@@ -469,12 +537,16 @@ fn styled_line(
         .gap_by(Space::NONE);
     let mut content = String::new();
     let mut ranges: Vec<Span> = Vec::new();
+    let mut links = Vec::new();
     for span in spans {
         if span.math && !span.source.is_empty() {
             if !content.is_empty() {
-                line = line.child(rich_text(&content, &ranges, style, base));
+                line = line.child(rich_text(
+                    &content, &ranges, &links, style, base, colors,
+                ));
                 content.clear();
                 ranges.clear();
+                links.clear();
             }
             line = line.child(math::fitted_element(
                 state.images.as_ref(),
@@ -487,10 +559,11 @@ fn styled_line(
             ));
             continue;
         }
-        push_span_range(&mut content, &mut ranges, span);
+        push_span_range(&mut content, &mut ranges, &mut links, span);
     }
     if !content.is_empty() {
-        line = line.child(rich_text(&content, &ranges, style, base));
+        line = line
+            .child(rich_text(&content, &ranges, &links, style, base, colors));
     }
 
     line
@@ -499,6 +572,7 @@ fn styled_line(
 fn push_span_range(
     content: &mut String,
     ranges: &mut Vec<Span>,
+    links: &mut Vec<Link>,
     span: &SpanStyle<'_>,
 ) {
     let start = content.len();
@@ -517,30 +591,45 @@ fn push_span_range(
     if let Some(background) = span.background {
         range = range.bg(background, 2.0);
     }
+    if let Some(href) = span.link {
+        range = range.underline(span.color);
+        links.push(Link::new(start..end, href).href(href));
+    }
     ranges.push(range);
 }
 
-fn plain_ranges(spans: &[SpanStyle<'_>]) -> (String, Vec<Span>) {
+fn plain_ranges(spans: &[SpanStyle<'_>]) -> (String, Vec<Span>, Vec<Link>) {
     let mut content = String::new();
     let mut ranges = Vec::new();
+    let mut links = Vec::new();
     for span in spans {
-        push_span_range(&mut content, &mut ranges, span);
+        push_span_range(&mut content, &mut ranges, &mut links, span);
     }
-    (content, ranges)
+    (content, ranges, links)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one rich run's text, face, links, and place"
+)]
 fn rich_text(
     content: &str,
     ranges: &[Span],
+    links: &[Link],
     style: TextStyle,
     base: Color,
+    colors: Palette,
 ) -> El {
-    rich(content.to_owned(), ranges.to_vec())
-        .font(style)
-        .color(base)
-        .wrap_anywhere()
-        .shrink()
-        .align(rune::Align::Center)
+    linked(
+        rich(content.to_owned(), ranges.to_vec())
+            .font(style)
+            .color(base)
+            .wrap_anywhere()
+            .shrink()
+            .align(rune::Align::Center),
+        links,
+        colors,
+    )
 }
 
 fn code_block(

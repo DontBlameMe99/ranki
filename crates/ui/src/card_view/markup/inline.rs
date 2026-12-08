@@ -22,6 +22,31 @@ pub(super) fn hidden_at(
         .min_by_key(|(at, _, _)| *at)
 }
 
+/// Whether `tag` opens or closes an anchor, as `Some(true)` for a close.
+fn anchor_tag(tag: &str) -> Option<bool> {
+    let (closing, rest) = tag
+        .strip_prefix("</a")
+        .map(|rest| (true, rest))
+        .or_else(|| tag.strip_prefix("<a").map(|rest| (false, rest)))?;
+    (rest.is_empty()
+        || rest.starts_with(|character: char| {
+            character == '>' || character.is_whitespace()
+        }))
+    .then_some(closing)
+}
+
+/// `href` as the address a press opens, when the system can open it. An
+/// anchor naming another scheme, or the `#` Anki's hint buttons use, stays
+/// plain text.
+fn openable(href: &str) -> Option<String> {
+    let href = decode_entities(href.trim());
+    let lower = href.to_ascii_lowercase();
+    ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+        .then_some(href)
+}
+
 fn hidden_closing_at_start(rest: &str) -> Option<&'static str> {
     HIDDEN_TAGS.iter().find_map(|(opening, closing)| {
         rest.starts_with(opening).then_some(*closing)
@@ -62,7 +87,7 @@ pub fn styled_text(input: &str) -> Vec<TextRun> {
                 let body = rest
                     .get(body_start..body_start.saturating_add(end))
                     .unwrap_or("");
-                push_text(&mut runs, body, style, true);
+                push_text(&mut runs, body, &style, true);
                 cursor = cursor
                     .saturating_add(body_start)
                     .saturating_add(end)
@@ -76,7 +101,7 @@ pub fn styled_text(input: &str) -> Vec<TextRun> {
             push_text(
                 &mut runs,
                 rest.get(1..end.saturating_add(1)).unwrap_or(""),
-                style,
+                &style,
                 true,
             );
             cursor = cursor.saturating_add(end).saturating_add(2);
@@ -99,16 +124,27 @@ pub fn styled_text(input: &str) -> Vec<TextRun> {
                 || tag.starts_with("</div")
                 || tag.starts_with("</p")
             {
-                push_text(&mut runs, "\n", style, false);
+                push_text(&mut runs, "\n", &style, false);
             }
             let lower = tag.to_ascii_lowercase();
-            if lower.starts_with("</span") || lower.starts_with("</font") {
+            let anchor = anchor_tag(&lower);
+            if lower.starts_with("</span")
+                || lower.starts_with("</font")
+                || anchor == Some(true)
+            {
                 if let Some(previous) = stack.pop() {
                     style = previous;
                 }
-            } else if lower.starts_with("<span") || lower.starts_with("<font") {
-                stack.push(style);
-                style = style_from_tag(tag, &lower, style);
+            } else if lower.starts_with("<span")
+                || lower.starts_with("<font")
+                || anchor == Some(false)
+            {
+                stack.push(style.clone());
+                style = style_from_tag(tag, &lower, &style);
+                if anchor == Some(false) {
+                    style.link =
+                        attribute(tag, &lower, "href").and_then(openable);
+                }
             }
             cursor = cursor.saturating_add(tag_end);
             continue;
@@ -117,7 +153,12 @@ pub fn styled_text(input: &str) -> Vec<TextRun> {
             break;
         };
         let mut encoded = [0u8; 4];
-        push_text(&mut runs, character.encode_utf8(&mut encoded), style, false);
+        push_text(
+            &mut runs,
+            character.encode_utf8(&mut encoded),
+            &style,
+            false,
+        );
         cursor = cursor.saturating_add(character.len_utf8());
     }
     for run in &mut runs {
@@ -126,19 +167,21 @@ pub fn styled_text(input: &str) -> Vec<TextRun> {
     runs
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Style {
     foreground: Option<Color>,
     background: Option<Color>,
+    link: Option<String>,
 }
 
-fn push_text(runs: &mut Vec<TextRun>, text: &str, style: Style, code: bool) {
+fn push_text(runs: &mut Vec<TextRun>, text: &str, style: &Style, code: bool) {
     if text.is_empty() {
         return;
     }
     if let Some(last) = runs.last_mut()
         && last.foreground == style.foreground
         && last.background == style.background
+        && last.link == style.link
         && last.code == code
     {
         last.text.push_str(text);
@@ -149,14 +192,15 @@ fn push_text(runs: &mut Vec<TextRun>, text: &str, style: Style, code: bool) {
             background: style.background,
             math: false,
             code,
+            link: style.link.clone(),
             ..Default::default()
         });
     }
 }
 
 /// Reads the two CSS properties the card color picker writes.
-fn style_from_tag(tag: &str, lower: &str, parent: Style) -> Style {
-    let mut style = parent;
+fn style_from_tag(tag: &str, lower: &str, parent: &Style) -> Style {
+    let mut style = parent.clone();
     if let Some(declarations) = attribute(tag, lower, "style") {
         for declaration in declarations.split(';') {
             let Some((property, value)) = declaration.split_once(':') else {
@@ -273,6 +317,7 @@ pub fn normalize_newlines(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::strip_tags;
+    use super::styled_text;
 
     #[test]
     fn strip_tags_keeps_math_inequalities() {
@@ -287,6 +332,19 @@ mod tests {
             "the media row stands in for the tag"
         );
         assert_eq!(strip_tags("plain words"), "plain words");
+    }
+
+    #[test]
+    fn an_anchor_without_an_openable_address_stays_plain() {
+        let runs = styled_text(
+            r##"<a href="#" onclick="reveal()">Show hint</a> <a href="https://a.test/?a=1&amp;b=2">A</a>"##,
+        );
+        assert_eq!(
+            runs.iter()
+                .map(|run| (run.text.as_str(), run.link.as_deref()))
+                .collect::<Vec<_>>(),
+            [("Show hint ", None), ("A", Some("https://a.test/?a=1&b=2")),]
+        );
     }
 
     #[test]

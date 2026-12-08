@@ -15,6 +15,7 @@ use super::actions::{add_shortcuts, handle};
 use super::color::color_popup;
 use super::deck_picker::{deck_button, deck_popup};
 use super::fields::field_box;
+use super::link::link_popup;
 use super::markup::accent_keycap;
 use super::note_types::{note_cards, note_tabs};
 use super::occlusion_view::occlusion_editor;
@@ -257,25 +258,34 @@ impl State {
         {
             layer.push(popup);
         }
-        if state.add.deck_picker || state.add.color_picker.is_some() {
+        if state.add.deck_picker
+            || state.add.color_picker.is_some()
+            || state.add.link_picker.is_some()
+        {
             layer.push(components::popup_backdrop(
                 "add-popup-backdrop",
                 |s: &mut AppState| {
                     s.add.deck_picker = false;
                     s.add.color_picker = None;
+                    s.add.link_picker = None;
                 },
             ));
         }
         if state.add.deck_picker {
             layer.push(deck_popup(state, kit));
         }
-        if let Some((target, index)) = state.add.color_picker {
+        if state.add.color_picker.is_some() || state.add.link_picker.is_some() {
             // The layer sits in the band the soft keyboard leaves, so the
             // picker must fit that band rather than the whole window.
             let bottom = cx
                 .layout("root")
                 .map_or(state.height, |rect| rect[1] + rect[3]);
-            layer.push(color_popup(state, kit, target, index, bottom));
+            if let Some((target, index)) = state.add.color_picker {
+                layer.push(color_popup(state, kit, target, index, bottom));
+            }
+            if let Some(index) = state.add.link_picker {
+                layer.push(link_popup(state, kit, index, bottom));
+            }
         }
     }
 }
