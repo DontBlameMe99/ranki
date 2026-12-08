@@ -147,8 +147,9 @@ fn railed(state: &State, cx: &Cx<State>, screen: El) -> El {
 /// above the keyboard instead of under it, and a bottom-pinned toast rides on
 /// top of the band.
 ///
-/// The overlay lands fully drawn on the frame it opens and fades out when it
-/// goes: a menu the pointer just opened is there to read, not to grow in.
+/// The overlay lands fully drawn on the frame it opens and is gone on the frame
+/// it closes: a menu is there to read, not to grow in, and not to linger over
+/// what the press that dismissed it revealed.
 fn in_band(held: El, keyboard: f32, animations: bool) -> El {
     let band = col()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(keyboard))

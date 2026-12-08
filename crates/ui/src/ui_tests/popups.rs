@@ -7,6 +7,7 @@ use crate::{
     filtered_deck,
 };
 use ranki_model::{NewNote, StockModelKind};
+use rune::{Key, KeyEvent, Mods};
 
 /// A press in the window's top left corner, clear of every surface.
 fn click_background(rt: &mut Rt) {
@@ -265,5 +266,34 @@ fn a_popup_lands_whole_on_the_frame_it_opens() -> Result<(), String> {
             "{key} is still fading in on the frame it opens"
         );
     }
+    Ok(())
+}
+
+/// A popup menu leaves on the frame it closes. A fade would hold a surface the
+/// press just dismissed over the screen for a quarter second.
+#[test]
+fn a_closed_menu_leaves_no_fade_behind() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let deck = f.deck;
+    let menu = format!("decks-menu-{deck}-menu");
+    click_key(&mut f.rt, &format!("decks-menu-{deck}-trigger"))?;
+    assert!(has_key(&f.rt, &menu), "the button opens the menu");
+
+    f.rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    f.rt.frame(1.0 / 60.0);
+    assert!(!has_key(&f.rt, &menu), "Escape closes the menu");
+    let fading =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| element.exiting)
+            .map(|element| element.key.unwrap_or(element.path))
+            .collect::<Vec<_>>();
+    assert!(
+        fading.is_empty(),
+        "the closed menu still fades out: {fading:?}"
+    );
     Ok(())
 }

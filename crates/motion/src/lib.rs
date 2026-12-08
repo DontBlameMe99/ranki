@@ -25,8 +25,8 @@
 //! | `rail` | The navigation rail collapsing or expanding |
 //! | `rail_text` | The words arriving at or leaving the full-width rail |
 //! | `fold` | Rows moving away as a list closes |
-//! | `overlay` | A dialog, menu, sheet, or popup opening and leaving |
-//! | `toast` | A notification arriving and being dismissed |
+//! | `overlay` | A dialog, menu, sheet, or popup, which closes on the frame it is dismissed |
+//! | `toast` | A notification arriving, and a card leaving a stack of them |
 //! | `stage` | The study card and its answer swapping |
 //!
 //! The app's animations switch (`Animations: Off` in Settings) lands every one
@@ -36,8 +36,6 @@
 use rune::tok::motion;
 use rune::{Anim, Curve, Easing, El, Spring, Transition};
 
-/// How long an overlay takes to leave, in seconds.
-const OVERLAY_EXIT: f32 = 0.25;
 /// How far a toast rises into place, in points.
 const TOAST_RISE: f32 = 12.0;
 /// How long the rail takes to collapse or expand, in seconds.
@@ -203,7 +201,7 @@ pub fn animations() -> Animations {
         overlay: Presence {
             effect: Transition::opacity(),
             enter: Anim::INSTANT,
-            exit: Anim::new(Curve::tween(OVERLAY_EXIT, Easing::EASE_OUT)),
+            exit: Anim::INSTANT,
         },
         toast: Presence {
             effect: Transition::offset(0.0, TOAST_RISE)
@@ -258,7 +256,6 @@ mod tests {
             list.press.exit,
             list.rail,
             list.rail_text,
-            list.overlay.exit,
             list.toast.enter,
             list.toast.exit,
             list.stage.enter,
@@ -269,7 +266,8 @@ mod tests {
                 "{curve:?} does not move"
             );
         }
-        for instant in [list.hover.enter, list.overlay.enter] {
+        for instant in [list.hover.enter, list.overlay.enter, list.overlay.exit]
+        {
             assert_eq!(instant, Anim::INSTANT, "{instant:?} should be a cut");
         }
         assert_eq!(list.overlay.effect, Transition::opacity());
