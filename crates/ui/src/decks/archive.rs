@@ -225,11 +225,12 @@ fn choose_destination(state: &mut AppState, tx: &mut Tx) {
         );
         return;
     }
-    let Some(export) = state.decks_ui.export.take() else {
+    let Some(export) = state.decks_ui.export else {
         return;
     };
     let Some(deck) = state.decks.iter().find(|deck| deck.id == export.deck)
     else {
+        state.decks_ui.export = None;
         state.toast(ToastKind::Error, "That deck no longer exists.");
         return;
     };
@@ -255,6 +256,9 @@ fn choose_destination(state: &mut AppState, tx: &mut Tx) {
                 return;
             }
         };
+        // A cancelled picker leaves the dialog open with the choices as they
+        // were.
+        state.decks_ui.export = None;
         state.toast(ToastKind::Success, format!("Exporting {name}..."));
         spawn_archive(
             state,

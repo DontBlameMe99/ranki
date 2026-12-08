@@ -1867,3 +1867,28 @@ fn the_export_dialog_starts_with_scheduling_off_and_media_on()
     assert!(!export.with_media, "the media switch turns off");
     Ok(())
 }
+
+#[test]
+fn cancelling_the_export_picker_keeps_the_dialog_and_its_choices()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    click_key(&mut f.rt, &format!("decks-menu-{}-trigger", f.deck))?;
+    click_label(&mut f.rt, "Export .apkg")?;
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "deck-export-scheduling")?;
+    f.rt.frame(STEP);
+
+    click_key(&mut f.rt, "deck-export-submit")?;
+    assert!(f.rt.file_dialog().is_some(), "Export opens the picker");
+    f.rt.resolve_file_dialog_handle(None)
+        .map_err(|error| error.to_string())?;
+    f.rt.frame(STEP);
+
+    let export =
+        f.rt.state
+            .decks_ui
+            .export
+            .ok_or("cancelling the picker closed the dialog")?;
+    assert!(export.with_scheduling, "the choices outlive the picker");
+    Ok(())
+}
