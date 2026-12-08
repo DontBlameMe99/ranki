@@ -226,12 +226,32 @@ jobs:
           shell="$(nix build --no-link --print-out-paths .#devShells.x86_64-linux.ci)"
           nix path-info -r "$shell" | xargs nix-store --export | zstd -3 -T0 > nix-store.zst
 
+  # The flake job only runs after a merge, so a lockfile that moves without
+  # its vendor hash lands on main broken. The fixed-output derivation behind
+  # the hash builds in a couple of minutes, short enough to hold every pull
+  # request to it. It imports no store cache like its siblings do: the output
+  # path is the hash, so a cached path could only ever repeat a right answer.
+  vendor:
+    name: Vendor hash
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - run: nix build .#checks.x86_64-linux.vendor --print-build-logs
+
   # The ruleset on main requires a check named exactly `CI`. The work moved
-  # into four jobs, so this one reports their outcome as a single check.
+  # into five jobs, so this one reports their outcome as a single check.
   ci:
     name: CI
     if: always()
-    needs: [lint, test, cli, android]
+    needs: [lint, test, cli, android, vendor]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -240,9 +260,10 @@ jobs:
           TEST: ${{ needs.test.result }}
           CLI: ${{ needs.cli.result }}
           ANDROID: ${{ needs.android.result }}
+          VENDOR: ${{ needs.vendor.result }}
         run: |
           failed=0
-          for result in "$LINT" "$TEST" "$CLI" "$ANDROID"; do
+          for result in "$LINT" "$TEST" "$CLI" "$ANDROID" "$VENDOR"; do
             if [ "$result" != "success" ]; then
               echo "::error::a job reported $result"
               failed=1
