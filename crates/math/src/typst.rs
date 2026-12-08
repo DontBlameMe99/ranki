@@ -10,6 +10,7 @@ use typst_syntax::{SyntaxKind, SyntaxNode, ast};
 use crate::cloze_signature;
 use crate::gate::{check_mathjax, mask_text_bodies};
 use crate::latex::NAMED_COMMANDS;
+use crate::matrix::parenthesized;
 use crate::tylax_idents;
 
 /// One Typst equation found in a field.
@@ -59,7 +60,9 @@ fn convert_equation(
     if flat.is_empty() {
         return Err(String::from("math is empty after conversion"));
     }
-    let latex = align_rows(&repaired(&flat));
+    // A matrix stores the parentheses a matrix draws, unless the author
+    // bracketed it in the source.
+    let latex = align_rows(&parenthesized(&repaired(&flat)));
     check_mathjax(&latex)?;
     let (open, close) = if equation.display {
         ("\\[", "\\]")

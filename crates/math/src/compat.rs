@@ -5,6 +5,8 @@
 //! does, so a note that Anki draws also draws in Ranki instead of falling back
 //! to its source text.
 
+use crate::matrix::parenthesized;
+
 /// How one LaTeX command is rewritten.
 enum Rule {
     /// Copy this TeX in place of the command.
@@ -203,13 +205,14 @@ const RULES: &[(&str, Rule)] = &[
 /// Rewrites stored LaTeX into the subset the in-app renderer parses.
 #[must_use]
 pub fn for_renderer(latex: &str) -> String {
-    let mut output = String::with_capacity(latex.len());
+    let rewritten = parenthesized(latex);
+    let mut output = String::with_capacity(rewritten.len());
     let mut cursor = 0usize;
-    while let Some(start) = next_command(latex, cursor) {
-        output.push_str(latex.get(cursor..start).unwrap_or_default());
-        cursor = command(latex, start, &mut output);
+    while let Some(start) = next_command(&rewritten, cursor) {
+        output.push_str(rewritten.get(cursor..start).unwrap_or_default());
+        cursor = command(&rewritten, start, &mut output);
     }
-    output.push_str(latex.get(cursor..).unwrap_or_default());
+    output.push_str(rewritten.get(cursor..).unwrap_or_default());
     output
 }
 
@@ -862,7 +865,11 @@ mod tests {
         (r"3\pod", r"3\pod"),
         (
             r"\begin{smallmatrix}a\end{smallmatrix}",
+            r"\begin{pmatrix}a\end{pmatrix}",
+        ),
+        (
             r"\begin{matrix}a\end{matrix}",
+            r"\begin{pmatrix}a\end{pmatrix}",
         ),
         (
             r"\begin{eqnarray}a\end{eqnarray}",
@@ -880,6 +887,9 @@ mod tests {
         r"\text{if } x > 0",
         r"\left(\frac{a}{b}\right)",
         r"\begin{pmatrix}a&b\\c&d\end{pmatrix}",
+        r"\left(\begin{matrix}a\end{matrix}\right)",
+        r"\left\{\begin{matrix}a\end{matrix}\right\}",
+        r"\begin{Bmatrix}a\end{Bmatrix}",
         r"\lvert x\rvert",
         r"a\cdot b",
         r"a\odot b",

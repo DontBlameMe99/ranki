@@ -11,6 +11,7 @@ mod compat;
 mod gate;
 mod glyphs;
 mod latex;
+mod matrix;
 mod tylax_idents;
 mod typst;
 
@@ -284,7 +285,12 @@ mod tests {
         ),
         (
             "$mat(delim: none, 1, 2)$",
-            "\\(\\begin{matrix} 1 & 2 \\end{matrix}\\)",
+            "\\(\\begin{pmatrix} 1 & 2 \\end{pmatrix}\\)",
+        ),
+        // Brackets the author wrote around the matrix are the only ones.
+        (
+            "$(mat(delim: none, 1, 2))$",
+            "\\(\\left(\\begin{matrix} 1 & 2 \\end{matrix}\\right)\\)",
         ),
         (
             r#"$vec(delim: "[", 1, 2)$"#,
@@ -565,6 +571,56 @@ mod tests {
             Some("$ sum_(i = 1)^n i $")
         );
         assert_eq!(to_storage(MathSyntax::Typst, &stored, &loaded), Ok(stored));
+    }
+
+    #[test]
+    fn a_bare_matrix_opens_as_the_matrix_typst_draws() {
+        let stored = vec![String::from(
+            "\\(\\begin{matrix} 1 & 2 \\\\ 3 & 4 \\end{matrix}\\)",
+        )];
+        let loaded = to_editor(MathSyntax::Typst, &stored);
+        assert_eq!(
+            loaded.first().map(|field| field.editor.as_str()),
+            Some("$mat(1, 2 ; 3, 4)$")
+        );
+        let edited = vec![String::from("$mat(1, 2 ; 3, 4)$ plus $c$")];
+        assert_eq!(
+            to_storage(MathSyntax::Typst, &edited, &loaded).expect("converted"),
+            vec![String::from(
+                "\\(\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}\\) plus \\(c\\)"
+            )]
+        );
+    }
+
+    #[test]
+    fn a_stored_matrix_keeps_the_brackets_it_has() {
+        let cases = [
+            (
+                "\\((\\begin{matrix} 1 & 2 \\end{matrix})\\)",
+                "$(mat(delim: none, 1, 2))$",
+                "\\(\\left(\\begin{matrix} 1 & 2 \\end{matrix}\\right)\\)",
+            ),
+            (
+                "\\(\\frac{\\begin{matrix} a \\end{matrix}}{b}\\)",
+                "$frac(mat(a), b)$",
+                "\\(\\frac{\\begin{pmatrix} a \\end{pmatrix}}{b}\\)",
+            ),
+        ];
+        for (stored, editor, saved) in cases {
+            let loaded = to_editor(MathSyntax::Typst, &[String::from(stored)]);
+            assert_eq!(
+                loaded.first().map(|field| field.editor.as_str()),
+                Some(editor),
+                "{stored}"
+            );
+            let edited = vec![format!("{editor} plus $c$")];
+            assert_eq!(
+                to_storage(MathSyntax::Typst, &edited, &loaded)
+                    .expect("converted"),
+                vec![format!("{saved} plus \\(c\\)")],
+                "{stored}"
+            );
+        }
     }
 
     #[test]
