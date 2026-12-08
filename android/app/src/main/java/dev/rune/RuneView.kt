@@ -28,6 +28,7 @@ import android.view.WindowInsets
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import android.view.autofill.AutofillId
 import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
 import android.view.inputmethod.EditorInfo
@@ -58,7 +59,9 @@ open class RuneView(
     private var imeAutofillHint: String? = null
     private var imeAutofillOff: Boolean = false
     private var autofillVirtualId: Int = 0
+    private var autofillPartnerVirtualId: Int = 0
     private var nextAutofillVirtualId: Int = 1
+    private var autofillFilling = false
     private val autofillFieldBounds = Rect()
     private val autofillManager: AutofillManager? =
         context.getSystemService(AutofillManager::class.java)
@@ -281,39 +284,90 @@ open class RuneView(
 
         // Use ViewStructure.getAutofillId() (API 26) rather than View.getAutofillId() (API 28).
         val hostId = structure.autofillId ?: return
-        structure.setChildCount(1)
-        val child = structure.newChild(0) ?: return
-        child.setAutofillId(hostId, vid)
+        val partnerHint = autofillPartnerHint(hint)
+        val partnerVid = autofillPartnerVirtualId
+        val paired = partnerHint != null && partnerVid != 0
+        // A username and a password are one login: a manager offers a single dataset that fills
+        // both, so both are described even though only the focused one holds the caret.
+        structure.setChildCount(if (paired) 2 else 1)
+        val bounds = resolveAutofillLocalBounds()
+        val focused = structure.newChild(0) ?: return
+        addAutofillChild(focused, hostId, vid, hint, imeInputType, bounds, focused = true)
+        if (!paired) return
+        val partner = structure.newChild(1)
+        if (partner == null) {
+            structure.setChildCount(1)
+            return
+        }
+        addAutofillChild(
+            partner,
+            hostId,
+            partnerVid,
+            partnerHint,
+            autofillPartnerInputType(partnerHint),
+            bounds,
+            focused = false,
+        )
+    }
+
+    private fun addAutofillChild(
+        child: ViewStructure,
+        hostId: AutofillId,
+        virtualId: Int,
+        hint: String,
+        inputType: Int,
+        bounds: Rect,
+        focused: Boolean,
+    ) {
+        child.setAutofillId(hostId, virtualId)
         child.setAutofillType(AUTOFILL_TYPE_TEXT)
         child.setAutofillHints(arrayOf(hint))
-        child.setInputType(imeInputType)
-        child.setFocused(true)
+        child.setInputType(inputType)
+        child.setFocused(focused)
         child.setFocusable(true)
         child.setEnabled(true)
         child.setVisibility(VISIBLE)
         child.setClassName("android.widget.EditText")
-        val currentText = nativeGetWindowText()
-        if (currentText != null) {
-            child.setAutofillValue(AutofillValue.forText(currentText))
+        if (focused) {
+            val currentText = nativeGetWindowText()
+            if (currentText != null) {
+                child.setAutofillValue(AutofillValue.forText(currentText))
+            }
         }
-        val local = resolveAutofillLocalBounds()
         child.setDimens(
-            local.left,
-            local.top,
+            bounds.left,
+            bounds.top,
             0,
             0,
-            local.width().coerceAtLeast(1),
-            local.height().coerceAtLeast(1),
+            bounds.width().coerceAtLeast(1),
+            bounds.height().coerceAtLeast(1),
         )
-        child.setDataIsSensitive(isSensitiveInputType(imeInputType) || hint == "smsOTPCode")
+        child.setDataIsSensitive(isSensitiveInputType(inputType) || hint == "smsOTPCode")
     }
 
+    /**
+     * A manager's dataset can carry both halves of a login, so a fill lands in the focused field
+     * and in the other one in the app's next frame, ending on the field the user tapped.
+     *
+     * The focused field takes its value the way a keyboard's text does. The other is reached only
+     * through focus: the host's `InputConnection` edits translate against the focused field's
+     * paragraph window, so its value is typed the way a hardware keyboard would after Tab has
+     * moved there.
+     */
     override fun autofill(values: SparseArray<AutofillValue>) {
         if (!imeEnabled) return
         val vid = autofillVirtualId
         if (vid == 0) return
-        val value = values.get(vid) ?: return
-        applyAutofillValue(value)
+        values.get(vid)?.let(::applyAutofillValue)
+        val partnerVid = autofillPartnerVirtualId
+        val partnerHint = imeAutofillHint?.let(::autofillPartnerHint)
+        if (partnerVid == 0 || partnerHint == null) return
+        val partnerValue = values.get(partnerVid) ?: return
+        if (!partnerValue.isText) return
+        val text = partnerValue.textValue?.toString() ?: return
+        if (text.isEmpty()) return
+        autofillFilling = true
+        fillAutofillPartner(partnerHint == "password", text)
     }
 
     override fun autofill(value: AutofillValue?) {
@@ -333,6 +387,37 @@ open class RuneView(
         }
         nativeCommitText(text)
     }
+
+    /**
+     * Selects and types into the other half of the login, then returns focus to where it was.
+     *
+     * Assumes the other half is the next focusable in that direction, as the sync panel's
+     * username and password are. Every call is queued into the app's next frame, so the moves
+     * and keys land in order there.
+     */
+    private fun fillAutofillPartner(forward: Boolean, text: String) {
+        nativeEditorAction(if (forward) EditorInfo.IME_ACTION_NEXT else EditorInfo.IME_ACTION_PREVIOUS)
+        nativeKeyDown(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON, 0, 0, false)
+        text.codePoints().forEach { codePoint ->
+            nativeKeyDown(KeyEvent.KEYCODE_UNKNOWN, 0, codePoint, codePoint, false)
+        }
+        nativeEditorAction(if (forward) EditorInfo.IME_ACTION_PREVIOUS else EditorInfo.IME_ACTION_NEXT)
+    }
+
+    /** The other half of a login, when `hint` names one: a username pairs with its password. */
+    private fun autofillPartnerHint(hint: String): String? = when (hint) {
+        "username", "emailAddress" -> "password"
+        "password", "newPassword" -> "username"
+        else -> null
+    }
+
+    /** The keyboard type the other half of the login would declare for itself. */
+    private fun autofillPartnerInputType(hint: String): Int =
+        if (hint == "password" || hint == "newPassword") {
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        } else {
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
 
     private fun isSensitiveInputType(inputType: Int): Boolean {
         val cls = inputType and InputType.TYPE_MASK_CLASS
@@ -359,14 +444,22 @@ open class RuneView(
         return rect
     }
 
+    private fun allocateAutofillId(): Int {
+        val id = nextAutofillVirtualId
+        nextAutofillVirtualId = if (id == Int.MAX_VALUE) 1 else id + 1
+        return id
+    }
+
     private fun exitAutofillSession() {
         val prev = autofillVirtualId
         if (prev != 0) {
             autofillVirtualId = 0
             autofillManager?.notifyViewExited(this, prev)
         }
+        autofillPartnerVirtualId = 0
     }
 
+    /** Returns whether the update was the app's own fill, which must not re-offer the login. */
     private fun syncAutofillState(
         wasEnabled: Boolean,
         enabled: Boolean,
@@ -374,7 +467,8 @@ open class RuneView(
         prevHint: String?,
         autofillHint: String?,
         autofillOff: Boolean,
-    ) {
+        ownFill: Boolean,
+    ): Boolean {
         if (!enabled || autofillOff || autofillHint == null) {
             exitAutofillSession()
             if (enabled && autofillOff) {
@@ -383,22 +477,26 @@ open class RuneView(
                 importantForAutofill = IMPORTANT_FOR_AUTOFILL_AUTO
             }
             setAutofillHints()
-            return
+            return false
         }
 
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_YES
         setAutofillHints(autofillHint)
 
+        // A fill moves focus to the other half of the login and back within one frame. That
+        // restart is not a new field, so the login that just filled is not offered again.
+        val filledHere = ownFill && restart && autofillHint == prevHint && autofillVirtualId != 0
         val needNewSession = !wasEnabled || restart || prevHint != autofillHint || autofillVirtualId == 0
-        if (needNewSession) {
+        if (needNewSession && !filledHere) {
             exitAutofillSession()
-            val id = nextAutofillVirtualId
-            nextAutofillVirtualId = if (id == Int.MAX_VALUE) 1 else id + 1
-            autofillVirtualId = id
+            autofillVirtualId = allocateAutofillId()
+            autofillPartnerVirtualId =
+                if (autofillPartnerHint(autofillHint) == null) 0 else allocateAutofillId()
         }
-        if (windowToken != null) {
+        if (!filledHere && windowToken != null) {
             autofillManager?.notifyViewEntered(this, autofillVirtualId, resolveAutofillScreenBounds())
         }
+        return filledHere
     }
 
     /**
@@ -432,7 +530,17 @@ open class RuneView(
             imeAutofillOff = false
             autofillFieldBounds.setEmpty()
         }
-        syncAutofillState(wasEnabled, enabled, restart, prevHint, imeAutofillHint, imeAutofillOff)
+        val ownFill = autofillFilling
+        autofillFilling = false
+        val filledHere = syncAutofillState(
+            wasEnabled,
+            enabled,
+            restart,
+            prevHint,
+            imeAutofillHint,
+            imeAutofillOff,
+            ownFill,
+        )
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             ?: return
         if (enabled) {
@@ -450,7 +558,11 @@ open class RuneView(
                         }
                         imm.restartInput(this)
                         imm.showSoftInput(this, 0)
-                        if (autofillVirtualId != 0 && imeAutofillHint != null && !imeAutofillOff) {
+                        if (!filledHere &&
+                            autofillVirtualId != 0 &&
+                            imeAutofillHint != null &&
+                            !imeAutofillOff
+                        ) {
                             autofillManager?.notifyViewEntered(
                                 this,
                                 autofillVirtualId,
