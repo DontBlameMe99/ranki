@@ -1804,9 +1804,10 @@ fn a_low_bar_opens_its_picker_above_itself() -> Result<(), String> {
     rt.frame(STEP);
     click_key(&mut rt, "add-field-0")?;
     rt.set_keyboard_inset(320.0);
-    for _ in 0..8 {
-        rt.frame(0.05);
-    }
+    // The keyboard scrolls the focused field into the band before its bar is
+    // tappable.
+    rt.frame(STEP);
+    rt.frame(STEP);
     let band = 524.0;
     let button = toolbar_button_rect(&rt, "add-field-0", "Text color")?;
     click_center(&mut rt, button);

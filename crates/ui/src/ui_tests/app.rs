@@ -229,10 +229,7 @@ fn the_search_shortcut_focuses_the_search_on_every_screen() -> Result<(), String
         (View::Browse, "browse-search-input"),
         (View::Tags, "tags-search-input"),
     ] {
-        f.rt.update(|state, tx| {
-            state.goto(view, tx);
-            tx.blur();
-        });
+        f.rt.update(|state, tx| state.goto(view, tx));
         f.rt.frame(STEP);
         press(&mut f.rt, Key::Text(String::from("/")), Mods::default());
         assert!(by_key(&f.rt, input).focused, "the slash focuses {input}");
