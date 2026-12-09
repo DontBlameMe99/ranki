@@ -836,28 +836,52 @@ fn a_phone_keeps_the_study_screen_inside_its_bars() -> Result<(), String> {
 }
 
 #[test]
-fn typing_a_query_writes_the_window_state_once() -> Result<(), String> {
+fn typing_a_query_writes_nothing() -> Result<(), String> {
     let (mut f, saves) = saving_seed(3)?;
     click_key(&mut f.rt, "decks-search")?;
-
-    let typed = "abcde";
-    for ch in typed.chars() {
+    for ch in "abcde".chars() {
         press(&mut f.rt, Key::Text(ch.to_string()), Mods::default());
     }
-    assert_eq!(f.rt.state.decks_ui.search.text, typed);
-
-    let during = writes(&saves)?.len();
-    assert_eq!(during, 0, "each keystroke wrote the window state");
-
+    assert_eq!(f.rt.state.decks_ui.search.text, "abcde");
     f.rt.frame(SETTLED);
-    let values = writes(&saves)?;
-    assert_eq!(values.len(), 1, "the typing settled into one write");
     assert_eq!(
-        values
-            .first()
-            .map(|settings| settings.ui_state.deck_query.as_str()),
-        Some(typed),
-        "the whole query is in the single write"
+        writes(&saves)?.len(),
+        0,
+        "a query belongs to the screen, not to the saved window state"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_launch_keeps_the_add_card_deck_until_the_form_opens() -> Result<(), String>
+{
+    let recorded: Saves = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&recorded);
+    let saver: SettingsSaver = Arc::new(move |settings| {
+        sink.lock()
+            .map_err(|error| error.to_string())?
+            .push(settings.clone());
+        Ok(())
+    });
+    let (dir, store, deck, _) = create_collection(0)?;
+    let mut options = Options::default();
+    options.paths.collection = dir.path().join("collection.anki2");
+    options.ui_state.add_card_deck = Some(deck);
+    let state = State::launch(Launch {
+        store: Box::new(store),
+        options,
+        save_settings: saver,
+        sync_at_startup: false,
+        startup_sync_result: Arc::new(Mutex::new(None)),
+        shared_update: None,
+    });
+    let mut rt = runtime_at(state, (1280.0, 800.0));
+    for _ in 0..4 {
+        rt.frame(0.2);
+    }
+    assert!(
+        writes(&recorded)?.is_empty(),
+        "a form that never opened must not clear the remembered deck"
     );
     Ok(())
 }
@@ -905,7 +929,7 @@ fn dragging_the_rail_divider_writes_the_final_width_once() -> Result<(), String>
 {
     let (mut f, saves) = saving_seed(0)?;
     let (x, y) = f.rt.find("nav-divider").ok_or("no nav divider")?;
-    let travel = [10.0_f32, 16.0, 22.0, 28.0, 34.0, 40.0];
+    let travel = [10.0_f32, 16.0, 22.0, 28.0, 34.0, 40.5];
 
     f.rt.pointer_down(x, y);
     for dx in travel {
@@ -919,18 +943,18 @@ fn dragging_the_rail_divider_writes_the_final_width_once() -> Result<(), String>
         travel.len()
     );
 
-    f.rt.pointer_up(x + 40.0, y);
+    f.rt.pointer_up(x + 40.5, y);
     f.rt.frame(SETTLED);
     let values = writes(&saves)?;
     assert_eq!(values.len(), 1, "the drag settled into one write");
-    let final_width = theme::NAV_WIDTH + 40.0;
+    let final_width = theme::NAV_WIDTH + 40.5;
     assert_eq!(f.rt.state.nav.width, Some(final_width));
     assert_eq!(
         values
             .first()
             .and_then(|settings| settings.ui_state.nav_width),
-        Some(final_width),
-        "the saved width is the one the drag ended on"
+        Some(final_width.round()),
+        "the saved width is the one the drag ended on, in whole points"
     );
     Ok(())
 }

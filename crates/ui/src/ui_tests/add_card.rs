@@ -37,7 +37,7 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
     text(&mut f.rt, "geography ");
     assert_eq!(field_text(&f.rt, "Front").as_deref(), Some("A new front"));
     assert_eq!(field_text(&f.rt, "Back").as_deref(), Some("A new back"));
-    assert_eq!(f.rt.state.add.draft().tag_chips, ["geography"]);
+    assert_eq!(f.rt.state.add.tag_chips, ["geography"]);
 
     press(
         &mut f.rt,
@@ -54,12 +54,12 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
             .browse_cards("A new front")
             .map_err(|e| e.to_string())?;
     assert_eq!(hits.len(), 1, "the note and its card were written");
-    let draft = f.rt.state.add.draft();
+    let draft = &f.rt.state.add;
     assert!(
-        draft.fields.iter().all(String::is_empty),
+        draft.fields.iter().all(|field| field.text.is_empty()),
         "the saved fields are cleared"
     );
-    assert_eq!(draft.tags, "", "the saved tags are cleared");
+    assert!(draft.tags.text.is_empty(), "the saved tags are cleared");
     assert!(draft.tag_chips.is_empty(), "the saved chips are cleared");
     let texts: Vec<String> =
         f.rt.elements()
@@ -100,7 +100,12 @@ fn enter_in_a_note_field_starts_a_new_line() -> Result<(), String> {
         text(&mut f.rt, "third");
     }
     assert_eq!(
-        f.rt.state.add.draft().fields,
+        f.rt.state
+            .add
+            .fields
+            .iter()
+            .map(|field| field.text.as_str())
+            .collect::<Vec<_>>(),
         ["first\nsecond\nthird", "first\nsecond\nthird"],
         "Enter and Shift+Enter both break the line in every field"
     );
@@ -139,7 +144,11 @@ fn a_bare_save_note_binding_keeps_typing_in_the_field() -> Result<(), String> {
     );
     assert_eq!(f.rt.state.view, View::AddCard, "no note was saved");
     assert_eq!(
-        f.rt.state.add.draft().fields.first().map(String::as_str),
+        f.rt.state
+            .add
+            .fields
+            .first()
+            .map(|field| field.text.as_str()),
         Some("q"),
         "a save would have cleared the draft"
     );
@@ -154,6 +163,43 @@ fn opening_add_card_starts_one_session() -> Result<(), String> {
     assert_eq!(sessions.begins(), 1, "opening the form starts a session");
     assert_eq!(sessions.ends(), 0, "the form holds the session open");
     assert_eq!(f.rt.state.view, View::AddCard);
+    Ok(())
+}
+
+#[test]
+fn the_add_form_opens_on_the_deck_the_last_card_went_to() -> Result<(), String>
+{
+    let mut f = seed(1, no_save())?;
+    let child =
+        f.rt.state
+            .store
+            .create_deck("Parent::Child")
+            .map_err(|error| error.to_string())?
+            .id;
+    f.rt.state.reload_collection();
+    f.rt.update(|state, _| state.options.ui_state.add_card_deck = Some(child));
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(
+        f.rt.state.add.deck_id,
+        Some(child),
+        "the form adds to the remembered deck, not the one on the decks screen"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_remembered_deck_that_is_gone_falls_back_to_the_selected_one()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let deck = f.deck;
+    f.rt.update(|state, _| {
+        state.options.ui_state.add_card_deck = Some(Id::MAX);
+        state.selected = Some(deck);
+    });
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.add.deck_id, Some(deck));
     Ok(())
 }
 
@@ -584,7 +630,11 @@ fn saving_an_edit_ends_the_session_and_refreshes_browse() -> Result<(), String>
         "visible browse refreshes"
     );
     assert!(
-        f.rt.state.add.draft().fields.iter().all(String::is_empty),
+        f.rt.state
+            .add
+            .fields
+            .iter()
+            .all(|field| field.text.is_empty()),
         "saving an edit clears the draft"
     );
     Ok(())
@@ -608,7 +658,11 @@ fn escaping_an_edit_clears_the_form_it_loaded() -> Result<(), String> {
     press(&mut f.rt, Key::Escape, Mods::default());
     assert_eq!(f.rt.state.view, View::Browse, "Escape leaves the form");
     assert!(
-        f.rt.state.add.draft().fields.iter().all(String::is_empty),
+        f.rt.state
+            .add
+            .fields
+            .iter()
+            .all(|field| field.text.is_empty()),
         "Escape clears the fields the edit loaded"
     );
 
@@ -1031,14 +1085,14 @@ fn backspace_on_an_empty_tag_field_removes_the_last_chip() -> Result<(), String>
     text(&mut f.rt, "geography ");
     text(&mut f.rt, "history ");
     assert_eq!(
-        f.rt.state.add.draft().tag_chips,
+        f.rt.state.add.tag_chips,
         ["geography", "history"],
         "two chips wait in the box"
     );
 
     press(&mut f.rt, Key::Backspace, Mods::default());
     assert_eq!(
-        f.rt.state.add.draft().tag_chips,
+        f.rt.state.add.tag_chips,
         ["geography"],
         "backspace on the empty field removed the last chip"
     );
@@ -1046,12 +1100,11 @@ fn backspace_on_an_empty_tag_field_removes_the_last_chip() -> Result<(), String>
     text(&mut f.rt, "art");
     press(&mut f.rt, Key::Backspace, Mods::default());
     assert_eq!(
-        f.rt.state.add.draft().tags,
-        "ar",
+        f.rt.state.add.tags.text, "ar",
         "backspace edits the text while the field has any"
     );
     assert_eq!(
-        f.rt.state.add.draft().tag_chips,
+        f.rt.state.add.tag_chips,
         ["geography"],
         "the chips stay put while the field has text"
     );
@@ -1059,14 +1112,14 @@ fn backspace_on_an_empty_tag_field_removes_the_last_chip() -> Result<(), String>
     for _ in 0..3 {
         press(&mut f.rt, Key::Backspace, Mods::default());
     }
-    assert_eq!(f.rt.state.add.draft().tags, "", "the text is gone");
+    assert_eq!(f.rt.state.add.tags.text, "", "the text is gone");
     assert!(
-        f.rt.state.add.draft().tag_chips.is_empty(),
+        f.rt.state.add.tag_chips.is_empty(),
         "the last chip went with the last backspace"
     );
     press(&mut f.rt, Key::Backspace, Mods::default());
     assert!(
-        f.rt.state.add.draft().tag_chips.is_empty(),
+        f.rt.state.add.tag_chips.is_empty(),
         "backspace with nothing left keeps the box empty"
     );
     Ok(())

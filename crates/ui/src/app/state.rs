@@ -7,7 +7,7 @@ use std::{
 };
 
 use ranki_core::FsrsScheduler;
-use ranki_model::{Deck, Id, NoteModel, Store, UiState, UiView};
+use ranki_model::{Deck, Id, NoteModel, Store, UiState};
 use ranki_sync::SyncOutcome;
 use rune::Tx;
 use rune_kit as kit;
@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     Options, SettingsSaver, add_card, browse, card_view, components,
-    deck_options, decks, exam, filtered_deck, nav, note_types, persist, review,
+    deck_options, decks, exam, filtered_deck, nav, note_types, review,
     settings, sound, statistics, study_ahead, sync, tags, theme,
 };
 
@@ -36,36 +36,6 @@ pub enum View {
     Statistics,
     NoteTypes,
     Tags,
-}
-
-impl From<UiView> for View {
-    fn from(saved: UiView) -> Self {
-        match saved {
-            UiView::Decks => Self::Decks,
-            UiView::Browse => Self::Browse,
-            UiView::Review => Self::Review,
-            UiView::AddCard => Self::AddCard,
-            UiView::Settings => Self::Settings,
-            UiView::Statistics => Self::Statistics,
-            UiView::NoteTypes => Self::NoteTypes,
-            UiView::Tags => Self::Tags,
-        }
-    }
-}
-
-impl From<View> for UiView {
-    fn from(view: View) -> Self {
-        match view {
-            View::Decks => Self::Decks,
-            View::Browse => Self::Browse,
-            View::Review => Self::Review,
-            View::AddCard => Self::AddCard,
-            View::Settings => Self::Settings,
-            View::Statistics => Self::Statistics,
-            View::NoteTypes => Self::NoteTypes,
-            View::Tags => Self::Tags,
-        }
-    }
 }
 
 /// Scheduler weights the auto-optimizer fitted while the window was open.
@@ -215,11 +185,7 @@ impl State {
     /// collection before the first frame.
     pub fn launch(launch: Launch) -> Self {
         let mut state = Self::build(launch);
-        let saved = state.options.ui_state.clone();
         state.reload_collection();
-        persist::restore(&mut state, &saved);
-        state.options.ui_state = persist::capture(&state);
-        state.last_saved = state.options.clone();
         // The deck screen draws its counts on the first frame, so they are
         // filled here instead of by the scroll container's layout callback.
         decks::refresh(&mut state);
@@ -232,10 +198,6 @@ impl State {
     /// draws without opening the collection.
     pub fn launch_loading(launch: Launch) -> Self {
         let mut state = Self::build(launch);
-        let saved = state.options.ui_state.clone();
-        persist::restore(&mut state, &saved);
-        state.options.ui_state = persist::capture(&state);
-        state.last_saved = state.options.clone();
         state.startup_load = StartupLoad::deferred();
         state.greet_shared_update();
         state
@@ -259,7 +221,6 @@ impl State {
             shared_update,
         } = launch;
         let scheduler = ranki_core::from_settings(&options);
-        let saved = options.ui_state.clone();
         let last_saved = options.clone();
         // Bulk writes run beside the window, on the collection it opens.
         let browse =
@@ -317,8 +278,8 @@ impl State {
             wake: None,
             sound: sound::Player::silent(),
             cards: card_view::Cache::new(),
-            expanded: saved.expanded_decks.iter().cloned().collect(),
-            selected: saved.selected_deck,
+            expanded: HashSet::new(),
+            selected: None,
             pending_scene: None,
             last_saved,
             pending_ui_write: None,
@@ -395,7 +356,7 @@ impl State {
         kit
     }
 
-    /// Switches screens, persisting the choice.
+    /// Switches screens.
     pub fn goto(&mut self, view: View, tx: &mut Tx) {
         // A sound belongs to the screen whose row started it.
         self.sound.stop();
@@ -411,9 +372,6 @@ impl State {
         }
         self.previous_view = self.view;
         self.view = view;
-        self.options.ui_state.view = view.into();
-        self.options.ui_state.previous_view = self.previous_view.into();
-        self.persist_ui();
         // A screen opens with nothing focused: the keyboard stays where the
         // rail or a shortcut left it, and search waits for `/` or a click.
         match view {

@@ -20,15 +20,6 @@ impl<T> Default for Selection<T> {
 }
 
 impl<T: PartialEq + Clone> Selection<T> {
-    /// Restores the single item remembered between runs.
-    pub fn from_saved(item: Option<T>) -> Self {
-        item.map_or_else(Self::default, |saved| {
-            let mut selection = Self::default();
-            selection.select(saved);
-            selection
-        })
-    }
-
     pub fn items(&self) -> &[T] {
         &self.items
     }

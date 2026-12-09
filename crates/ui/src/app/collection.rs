@@ -75,9 +75,6 @@ pub(super) fn confirmed_reload(state: &mut State, tx: &mut Tx) {
     state.review = review::State::default();
     state.view = View::Decks;
     state.previous_view = View::Decks;
-    state.options.ui_state.view = View::Decks.into();
-    state.options.ui_state.previous_view = View::Decks.into();
     state.reload_collection();
-    state.persist_ui();
     tx.instant();
 }

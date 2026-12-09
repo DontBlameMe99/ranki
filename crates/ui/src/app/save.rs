@@ -3,7 +3,7 @@
 use std::mem;
 
 use super::State;
-use crate::{Options, persist};
+use crate::Options;
 
 /// How long a change that only touches the window's own state waits, so typing
 /// and dragging cost one write instead of one per frame.
@@ -22,7 +22,7 @@ impl State {
     /// later change pushes that deadline out rather than dropping it: the write
     /// serialises the whole snapshot, so it covers everything that arrived.
     pub fn persist_if_changed(&mut self) -> Option<f64> {
-        self.options.ui_state = persist::capture(self);
+        self.remember_window_state();
         let due = self
             .pending_ui_write
             .as_ref()
@@ -62,15 +62,26 @@ impl State {
 
     /// Writes the current snapshot and remembers it as the saved baseline.
     pub fn save_now(&mut self) -> Result<(), String> {
-        self.options.ui_state = persist::capture(self);
+        self.remember_window_state();
         self.write()
     }
 
     /// Writes the window's remembered choices immediately.
     pub fn persist_ui(&mut self) {
-        self.options.ui_state = persist::capture(self);
+        self.remember_window_state();
         if self.options != self.last_saved {
             self.save_captured();
+        }
+    }
+
+    /// Copies the choices the window holds itself into the saved snapshot.
+    ///
+    /// The Add Card deck lives in the form, so the snapshot reads it there
+    /// instead of every place that sets it. A form that has not opened yet
+    /// has no deck, and a launch keeps the saved one until it does.
+    const fn remember_window_state(&mut self) {
+        if let Some(deck) = self.add.deck_id {
+            self.options.ui_state.add_card_deck = Some(deck);
         }
     }
 

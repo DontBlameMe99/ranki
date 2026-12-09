@@ -236,14 +236,6 @@ impl Default for State {
 }
 
 impl State {
-    pub(crate) const fn expanded_width(&self) -> Option<f32> {
-        self.expanded_width
-    }
-
-    pub(crate) const fn set_expanded_width(&mut self, width: Option<f32>) {
-        self.expanded_width = width;
-    }
-
     /// The width the rail draws at now: its saved width, or where a collapse
     /// has reached. Phone widths show no rail.
     #[must_use]
@@ -479,7 +471,7 @@ fn set_nav_width(state: &mut AppState, requested: f32) {
     state.nav.width = Some(width);
     state.nav.glide = None;
     state.nav.pending_width = None;
-    state.options.ui_state.nav_width = Some(width);
+    state.options.ui_state.nav_width = Some(width.round());
 }
 
 fn end_nav_drag(state: &mut AppState, drag: &Drag) {
@@ -529,7 +521,7 @@ fn toggle_nav(state: &mut AppState) {
         state.nav.width = Some(target);
         state.nav.held = None;
     }
-    state.options.ui_state.nav_width = Some(target);
+    state.options.ui_state.nav_width = Some(target.round());
     state.persist_ui();
 }
 struct RailItem {

@@ -32,12 +32,10 @@ pub use sync::SyncConfig;
 pub use sync::SyncSettings;
 pub use sync::read_sync_key;
 pub use sync::valid_sync_key;
-pub use ui::AddCardUi;
 pub use ui::MathSyntax;
 pub use ui::ThemeChoice;
 pub use ui::UiConfig;
 pub use ui::UiState;
-pub use ui::UiView;
 
 /// Raw TOML configuration. Unknown keys and out-of-range values fall back to
 /// defaults with a warning naming the full key.

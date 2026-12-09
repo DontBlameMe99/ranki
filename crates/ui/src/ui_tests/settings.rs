@@ -5,7 +5,7 @@ use super::{
     press, runtime_at, seed,
 };
 use crate::{
-    SettingsSaver, ThemeChoice, add_card,
+    SettingsSaver, ThemeChoice,
     app::{Launch, State, UiAction, View, dispatch},
     theme,
 };
@@ -202,11 +202,7 @@ fn settings_keeps_the_navigation_shell() -> Result<(), String> {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one test covers one save and restore cycle end to end"
-)]
-fn every_window_change_is_saved_once_and_restored() -> Result<(), String> {
+fn settings_and_the_window_state_survive_a_restart() -> Result<(), String> {
     let writes: Arc<Mutex<Vec<Settings>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&writes);
     let saver: SettingsSaver = Arc::new(move |settings| {
@@ -226,20 +222,8 @@ fn every_window_change_is_saved_once_and_restored() -> Result<(), String> {
         state.options.theme = ThemeChoice::Light;
         state.options.reduce_motion = Some(true);
         state.options.sync.auto = false;
-        state.decks_ui.search = rune::TextEdit::new("deck needle");
-        state.browse.search = rune::TextEdit::new("card needle");
-        state.browse.selection.select(deck);
-        state.browse.expanded.insert("group".into());
-        state.nav.set_expanded_width(Some(222.0));
-        state.add.restore_draft(&ranki_model::AddCardUi {
-            deck: Some(deck),
-            model_index: 1,
-            fields: vec![String::from("front")],
-            tags: String::from("tag"),
-            deck_filter: String::from("filter"),
-            tag_chips: vec![String::from("chip")],
-            color_hex: String::from("#fff"),
-        });
+        state.options.ui_state.nav_width = Some(222.0);
+        state.add.deck_id = Some(deck);
     });
     f.rt.frame(STEP);
 
@@ -254,12 +238,8 @@ fn every_window_change_is_saved_once_and_restored() -> Result<(), String> {
     assert_eq!(snapshot.theme, ThemeChoice::Light);
     assert_eq!(snapshot.reduce_motion, Some(true));
     assert!(!snapshot.sync.auto);
-    assert_eq!(snapshot.ui_state.deck_query, "deck needle");
-    assert_eq!(snapshot.ui_state.browse_query, "card needle");
-    assert_eq!(snapshot.ui_state.browse_selected, Some(deck));
-    assert_eq!(snapshot.ui_state.browse_expanded, ["group"]);
-    assert_eq!(snapshot.ui_state.nav_expanded_width, Some(222.0));
-    assert_eq!(snapshot.ui_state.add_card.fields, ["front"]);
+    assert_eq!(snapshot.ui_state.nav_width, Some(222.0));
+    assert_eq!(snapshot.ui_state.add_card_deck, Some(deck));
 
     f.rt.frame(STEP);
     assert_eq!(
@@ -277,7 +257,7 @@ fn every_window_change_is_saved_once_and_restored() -> Result<(), String> {
     let mut options =
         ranki_model::Settings::resolve(&config, snapshot.paths.clone());
     options.ui_state = snapshot.ui_state.clone();
-    let mut restored = State::launch(Launch {
+    let restored = State::launch(Launch {
         store: Box::new(store),
         options,
         save_settings: no_save(),
@@ -288,14 +268,16 @@ fn every_window_change_is_saved_once_and_restored() -> Result<(), String> {
     assert_eq!(restored.options.theme, ThemeChoice::Light);
     assert_eq!(restored.options.reduce_motion, Some(true));
     assert!(!restored.options.sync.auto);
-    assert_eq!(restored.decks_ui.search.text, "deck needle");
-    assert_eq!(restored.browse.search.text, "card needle");
-    assert_eq!(restored.browse.selection.primary().copied(), Some(deck));
-    assert!(restored.browse.expanded.contains("group"));
-    assert_eq!(restored.nav.expanded_width(), Some(222.0));
-    assert_eq!(restored.add.draft().fields, ["front"]);
-    add_card::refresh(&mut restored);
-    assert_eq!(restored.add.draft().model_index, 1);
+    assert_eq!(
+        restored.nav.width(&restored),
+        222.0,
+        "the rail restores the width it was left at"
+    );
+    assert_eq!(
+        restored.options.ui_state.add_card_deck,
+        Some(deck),
+        "the Add Card form keeps the deck it added to"
+    );
     drop(dir);
     Ok(())
 }
