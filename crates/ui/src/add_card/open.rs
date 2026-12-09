@@ -65,6 +65,13 @@ pub(super) fn list_stock_models(state: &mut AppState) {
     }
 }
 
+/// Caches every tag in the collection, so the tag field can suggest them.
+fn load_known_tags(state: &mut AppState) {
+    if let Ok(tags) = state.store.tags() {
+        state.add.known_tags = tags;
+    }
+}
+
 /// Refreshes the cached options for the form and seeds its fields.
 pub fn refresh(state: &mut AppState) {
     begin_session(state);
@@ -90,9 +97,7 @@ pub(super) fn refresh_with(state: &mut AppState, select_first: bool) {
             .filter(|id| state.decks.iter().any(|deck| deck.id == *id))
             .or_else(|| state.decks.first().map(|deck| deck.id));
     }
-    if let Ok(tags) = state.store.tags() {
-        state.add.known_tags = tags;
-    }
+    load_known_tags(state);
     reset_fields(state);
     update_preview(state);
 }
@@ -134,6 +139,7 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
     }
     discard(state);
     begin_session(state);
+    load_known_tags(state);
     state.add.edit = Some((card_id, note_id));
     state.add.model_index = index;
     state.add.deck_id = Some(card.deck_id);
