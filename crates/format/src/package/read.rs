@@ -106,6 +106,7 @@ impl ApkgPackage {
 pub fn read_apkg(
     package: &Path,
     scratch_dir: &Path,
+    with_media: bool,
 ) -> Result<ApkgPackage, FormatError> {
     let file = File::open(package).map_err(io_error(format!(
         "cannot open package {}",
@@ -128,7 +129,11 @@ pub fn read_apkg(
         version.zstd(),
         "collection",
     )?;
-    let media = read_media_entries(&mut archive, &names, version)?;
+    let media = if with_media {
+        read_media_entries(&mut archive, &names, version)?
+    } else {
+        Vec::new()
+    };
     let kind = kind_from_names(&names)?;
     let (scratch, collection) =
         write_temp_collection(&collection_bytes, scratch_dir)?;

@@ -765,6 +765,27 @@ fn import_no_media_leaves_the_packages_media_out() {
 }
 
 #[test]
+fn import_refuses_no_media_for_a_colpkg_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Isolated::new(&dir, "restore-media-source");
+    let package = dir.path().join("backup.colpkg");
+    let package_arg = package.to_str().unwrap();
+    source.run(&["export-colpkg", package_arg]);
+
+    let output = source
+        .command()
+        .args(["import", package_arg, "--yes", "--no-media"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("--no-media"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn colpkg_import_replaces_collection_and_restores_conflicting_media() {
     let dir = tempfile::tempdir().unwrap();
     let source = Isolated::new(&dir, "restore-source");

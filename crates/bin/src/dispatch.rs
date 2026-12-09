@@ -124,6 +124,11 @@ pub fn dispatch_command(
             no_media,
             ..
         } => {
+            if run.restore_command && no_media {
+                return Err(CliError::Message(String::from(
+                    "import: --no-media does not apply to a colpkg restore",
+                )));
+            }
             let options = ranki_format::ImportOptions {
                 update_notes,
                 update_notetypes,

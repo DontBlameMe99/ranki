@@ -204,7 +204,8 @@ pub fn import_apkg_with_options(
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     schema::ensure_parent(collection)?;
-    let mut contents = package::read_apkg(imported_package, scratch_dir)?;
+    let mut contents =
+        package::read_apkg(imported_package, scratch_dir, options.with_media)?;
     if contents.kind() == PackageKind::Colpkg {
         return Err(FormatError::new(format!(
             "package {} is a colpkg backup of a whole collection; importing it would replace {} instead of merging",
@@ -588,7 +589,7 @@ pub fn restore_colpkg(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let contents = package::read_apkg(package, scratch_dir)?;
+    let contents = package::read_apkg(package, scratch_dir, true)?;
     if contents.kind() == PackageKind::Apkg {
         return Err(FormatError::new(format!(
             "package {} is an apkg; importing it merges its notes instead of replacing the collection",

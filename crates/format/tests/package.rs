@@ -385,6 +385,21 @@ fn latest_package_uses_zstd_and_validates_media_metadata() {
     )
     .unwrap_err();
     assert!(error.to_string().contains("wrong checksum"), "{error}");
+
+    let collection = fixture.dir.path().join("skip-bad.anki2");
+    let media = fixture.dir.path().join("skip-bad.media");
+    let report = import_apkg_with_options(
+        &bad,
+        &collection,
+        &media,
+        ImportOptions {
+            with_media: false,
+            ..ImportOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(report.media, 0);
+    assert!(!media.join("pic.png").exists());
 }
 
 #[test]
