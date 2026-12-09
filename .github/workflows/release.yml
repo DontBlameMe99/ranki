@@ -353,3 +353,14 @@ jobs:
             --notes "$(cat "$RUNNER_TEMP/notes.md")" \
             --generate-notes \
             dist/*
+
+          # A `latest` tag that only ever moves to a released commit, so a flake
+          # input can follow releases without following main. It stays out of
+          # the releases list and of the `v*` version lookup above.
+          if gh api "repos/$REPO/git/ref/tags/latest" > /dev/null 2>&1; then
+            gh api --method PATCH "repos/$REPO/git/refs/tags/latest" \
+              -f sha="$SHA" -F force=true > /dev/null
+          else
+            gh api --method POST "repos/$REPO/git/refs" \
+              -f ref="refs/tags/latest" -f sha="$SHA" > /dev/null
+          fi
