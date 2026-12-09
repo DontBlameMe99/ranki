@@ -15,7 +15,6 @@ use crate::{
 };
 
 use super::occlusion::{OcclusionMode, upload_image};
-use super::save::validation;
 use super::style as s;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -266,7 +265,7 @@ pub(super) fn occlusion_editor(
             .justify_center()
             .rounded(theme::Rounding::Chip)
             .fill(theme::alpha(colors.mauve, 0.88))
-            .rim(outline)
+            .border(theme::OVERLAY_BORDER_WIDTH, outline)
             .child(
                 text(format!("c{}", number.saturating_add(1)))
                     .font(s::font(14.0, 700.0))
@@ -327,10 +326,10 @@ pub(super) fn occlusion_editor(
             col()
                 .key(format!(
                     "io-mode-{}",
-                    if mode.hides_inactive() {
-                        "hide-one"
-                    } else {
+                    if mode.hides_all() {
                         "hide-all"
+                    } else {
+                        "hide-one"
                     }
                 ))
                 .min_h(s::MODE_MIN_H)
@@ -381,12 +380,6 @@ pub(super) fn occlusion_editor(
             .child(side)
     };
     editor = editor.child(grid.key("io-grid"));
-    if let Some(error) = state.add.errors.get("occlusion") {
-        editor = editor.child(validation(error, colors).margin_t(s::LOWER_GAP));
-    }
-    if let Some(error) = state.add.errors.get("masks") {
-        editor = editor.child(validation(error, colors).margin_t(s::LOWER_GAP));
-    }
     let _ = kit;
     editor
 }

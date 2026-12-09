@@ -1487,6 +1487,105 @@ fn occlusion_mode_titles_sit_in_the_middle_of_their_boxes() -> Result<(), String
     Ok(())
 }
 
+/// Puts an image occlusion draft with the example masks on the form, ready to
+/// save into the fixture's deck.
+fn occlusion_draft(f: &mut Fixture) -> Result<(), String> {
+    let deck = f.deck;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    let index = f
+        .rt
+        .state
+        .models
+        .iter()
+        .position(|model| {
+            StockModelKind::of(model) == Some(StockModelKind::ImageOcclusion)
+        })
+        .ok_or("the form lists no occlusion type")?;
+    click_key(&mut f.rt, &format!("add-model-tab-{index}"))?;
+    f.rt.update(|state, _| {
+        add_card::seed_occlusion_scene(state);
+        state.add.deck_id = Some(deck);
+    });
+    f.rt.frame(STEP);
+    Ok(())
+}
+
+#[test]
+fn occlusion_modes_write_the_masks_they_hide() -> Result<(), String> {
+    for hide_one in [false, true] {
+        let mut f = seed(0, no_save())?;
+        occlusion_draft(&mut f)?;
+        if hide_one {
+            click_key(&mut f.rt, "io-mode-hide-one")?;
+        }
+        f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+        f.rt.frame(STEP);
+        let cards =
+            f.rt.state.store.find_cards("").map_err(|e| e.to_string())?;
+        let card_id = *cards.first().ok_or("the draft was not saved")?;
+        let card =
+            f.rt.state
+                .store
+                .card(card_id)
+                .map_err(|e| e.to_string())?
+                .ok_or("the saved card is gone")?;
+        let note =
+            f.rt.state
+                .store
+                .note(card.note_id)
+                .map_err(|e| e.to_string())?
+                .ok_or("the saved note is gone")?;
+        let occlusion = note
+            .fields
+            .first()
+            .ok_or("the note has no occlusion field")?;
+        assert_eq!(
+            occlusion.matches(":oi=1}}").count(),
+            if hide_one { 0 } else { 3 },
+            "hide all keeps the other masks covered, hide one does not"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn saving_without_masks_shows_an_error_toast() -> Result<(), String> {
+    let mut f = seed(0, no_save())?;
+    occlusion_draft(&mut f)?;
+    for remaining in (1..=3).rev() {
+        click_label(&mut f.rt, "Remove mask")?;
+        if remaining > 1 {
+            click_key(&mut f.rt, "io-mask-0")?;
+        }
+    }
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    f.rt.frame(STEP);
+
+    assert_eq!(
+        f.rt.state.view,
+        View::AddCard,
+        "the draft stays on the form"
+    );
+    assert!(
+        f.rt.state.toasts.iter().any(|toast| {
+            toast.kind == ToastKind::Error
+                && toast.text == "Draw at least one mask on the image"
+        }),
+        "the missing mask becomes an error toast"
+    );
+    assert!(
+        !f.rt.elements().iter().any(|element| {
+            element
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("validation:"))
+        }),
+        "the message no longer sits under the editor as plain text"
+    );
+    Ok(())
+}
+
 #[test]
 fn duplicate_stock_kind_models_stay_selectable() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
