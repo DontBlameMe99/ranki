@@ -1209,6 +1209,47 @@ fn tag_suggestions_open_as_wide_as_the_tag_field() -> Result<(), String> {
 }
 
 #[test]
+fn tag_suggestions_open_and_confirm_while_editing_a_note() -> Result<(), String>
+{
+    let mut f = seed(1, no_save())?;
+    let model =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::Basic)
+            .map_err(|error| error.to_string())?;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: f.deck,
+            fields: vec![String::from("Q"), String::from("A")],
+            tags: vec![String::from("spanish")],
+        })
+        .map_err(|error| error.to_string())?;
+    let card =
+        f.rt.state
+            .store
+            .card(f.cards[0])
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded card")?;
+    f.rt.update(|state, tx| {
+        add_card::edit_note(state, card.id, card.note_id, tx);
+    });
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-tags-input")?;
+    text(&mut f.rt, "sp");
+
+    by_key(&f.rt, "add-tag-popup");
+    press(&mut f.rt, Key::Enter, Mods::default());
+    assert_eq!(
+        f.rt.state.add.draft().tag_chips,
+        ["spanish"],
+        "enter confirms the suggested tag while editing"
+    );
+    Ok(())
+}
+
+#[test]
 fn the_add_card_popups_explain_their_rows() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     let model =
