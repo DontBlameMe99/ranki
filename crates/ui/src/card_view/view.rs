@@ -112,6 +112,11 @@ pub fn body_parts(
     let mut parts = Vec::new();
     if rendered.blocks.is_empty() {
         for line in text_lines(rendered) {
+            if !draws(&line, |run| {
+                (&run.text, &run.source, run.background, run.link.as_deref())
+            }) {
+                continue;
+            }
             parts.push(runs_line(
                 state,
                 &line,
@@ -128,6 +133,16 @@ pub fn body_parts(
         match content {
             CardBlock::Text(lines) => {
                 for line in lines {
+                    if !draws(&line.spans, |span| {
+                        (
+                            &span.text,
+                            &span.source,
+                            span.background,
+                            span.link.as_deref(),
+                        )
+                    }) {
+                        continue;
+                    }
                     parts.push(spans_line(
                         state,
                         &line.spans,
@@ -147,6 +162,25 @@ pub fn body_parts(
         }
     }
     parts
+}
+
+/// Whether a line of a prepared body draws any ink, given its pieces.
+///
+/// Template markup and blank lines leave lines that hold only whitespace. HTML
+/// collapses them, and the stage measures the body without them, so drawing
+/// them would add a row the reviewer can scroll into for nothing. A background
+/// or a link still inks the line, so those keep it.
+fn draws<T>(
+    pieces: &[T],
+    parts: impl Fn(&T) -> (&str, &str, Option<Color>, Option<&str>),
+) -> bool {
+    pieces.iter().any(|part| {
+        let (written, source, background, link) = parts(part);
+        !written.trim().is_empty()
+            || !source.trim().is_empty()
+            || background.is_some()
+            || link.is_some()
+    })
 }
 
 /// The box Anki draws where a `{{type:Field}}` filter was, holding `content`.
