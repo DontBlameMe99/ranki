@@ -840,9 +840,9 @@ fn saving_an_edit_after_the_session_ended_lands_on_the_summary()
     Ok(())
 }
 
-#[test]
-fn an_occlusion_card_cannot_be_edited_and_keeps_the_session()
--> Result<(), String> {
+/// A collection holding one image-occlusion card whose image is missing from
+/// the media directory, so the stage draws the picture from its header alone.
+fn occlusion_seed(viewport: (f32, f32)) -> Result<Fixture, String> {
     let mut f = seed(0, no_save())?;
     let model =
         f.rt.state
@@ -875,7 +875,16 @@ fn an_occlusion_card_cannot_be_edited_and_keeps_the_session()
         })
         .map_err(|error| error.to_string())?;
     f.rt.update(|state, _| state.reload_collection());
+    let state = f.rt.state;
+    f.rt = runtime_at(state, viewport);
     start_review(&mut f);
+    Ok(f)
+}
+
+#[test]
+fn an_occlusion_card_cannot_be_edited_and_keeps_the_session()
+-> Result<(), String> {
+    let mut f = occlusion_seed((1280.0, 800.0))?;
     assert!(
         f.rt.state.review.current.is_some(),
         "the occlusion card is on the stage"
@@ -895,6 +904,30 @@ fn an_occlusion_card_cannot_be_edited_and_keeps_the_session()
         "the form explains why it refused"
     );
     Ok(())
+}
+
+/// The stock template's markup leaves lines of whitespace about the picture.
+/// They draw nothing, so a short card shows whole without scrolling.
+#[test]
+fn an_occlusion_card_needs_no_scrolling_for_its_markup() -> Result<(), String> {
+    for viewport in [(1280.0, 800.0), (390.0, 844.0)] {
+        let mut f = occlusion_seed(viewport)?;
+        assert_stage_fits(&f.rt, viewport, false);
+        press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+        assert_eq!(f.rt.state.review.phase, Phase::Answer);
+        assert_stage_fits(&f.rt, viewport, true);
+    }
+    Ok(())
+}
+
+fn assert_stage_fits(rt: &Rt, viewport: (f32, f32), revealed: bool) {
+    let stage = by_key(rt, "review-stage-scroll").rect;
+    let content = by_key(rt, "review-stage-content").rect;
+    assert!(
+        content[3] <= stage[3] + EPS,
+        "a {viewport:?} stage scrolls {}pt with revealed {revealed}",
+        content[3] - stage[3]
+    );
 }
 
 #[test]

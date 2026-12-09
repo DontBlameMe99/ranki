@@ -20,12 +20,12 @@ fn body_height(card: &Rendered, size: f32, width: f32) -> f32 {
     let options = RichLayoutOptions::new().wrap_anywhere();
     let mut lines = 0.0;
     let mut height = 0.0;
-    for line in card.text.lines() {
+    // A line that draws no ink takes no row, and the body draws it too. A
+    // whitespace-only line still draws when it carries a background or a link,
+    // which only the body's pieces know, so this fit does not charge for it.
+    for line in card.text.lines().filter(|line| !line.trim().is_empty()) {
         lines += 1.0;
-        // A blank line draws as an empty row: a gap, no text.
-        if !line.is_empty() {
-            height += measure_with(line, &[], style, Some(width), options).1;
-        }
+        height += measure_with(line, &[], style, Some(width), options).1;
     }
     (height + (lines - 1.0) * Space::GROUP.px()).max(0.0)
 }
@@ -283,19 +283,22 @@ mod tests {
     }
 
     #[test]
-    fn a_blank_line_costs_a_gap_and_no_text() {
+    fn a_blank_line_costs_nothing() {
         let paragraph = "the subjunctive mood survives in subordinate clauses";
-        let one = body(paragraph, false);
+        let line = body(paragraph, false);
         let stacked = body(&format!("{paragraph}\n{paragraph}"), false);
-        let spaced = body(&format!("{paragraph}\n\n{paragraph}"), false);
-        let height = |card| super::body_height(card, 24.0, 1064.0);
-        let stack = height(&stacked) - height(&one);
-        let space = height(&spaced) - height(&one);
-        assert!(
-            (space - stack - Space::GROUP.px()).abs() < 0.01,
-            "the blank line adds {}pt over a stacked line's {stack}pt",
-            space - stack
-        );
+        let height = |card: &Rendered| super::body_height(card, 24.0, 1064.0);
+        for (kind, blank) in [("empty", ""), ("whitespace", " \t ")] {
+            let spaced =
+                body(&format!("{paragraph}\n{blank}\n{paragraph}"), false);
+            assert!(
+                (height(&spaced) - height(&stacked)).abs() < 0.01,
+                "a {kind} line draws no row, so it takes the same room as a \
+                 plain line break: {}pt against {}pt",
+                height(&spaced) - height(&line),
+                height(&stacked) - height(&line)
+            );
+        }
     }
 
     #[test]
