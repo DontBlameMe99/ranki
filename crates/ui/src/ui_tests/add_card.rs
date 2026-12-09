@@ -1781,6 +1781,7 @@ fn a_low_bar_opens_its_picker_above_itself() -> Result<(), String> {
     let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
     rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
     rt.frame(STEP);
+    click_key(&mut rt, "add-field-1")?;
     let button = toolbar_button_rect(&rt, "add-field-1", "Text color")?;
     click_center(&mut rt, button);
     rt.frame(STEP);
@@ -1801,7 +1802,11 @@ fn a_low_bar_opens_its_picker_above_itself() -> Result<(), String> {
     let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
     rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
     rt.frame(STEP);
+    click_key(&mut rt, "add-field-0")?;
     rt.set_keyboard_inset(320.0);
+    // The keyboard scrolls the focused field into the band before its bar is
+    // tappable.
+    rt.frame(STEP);
     rt.frame(STEP);
     let band = 524.0;
     let button = toolbar_button_rect(&rt, "add-field-0", "Text color")?;
@@ -2265,6 +2270,7 @@ fn add_preview_typesets_math_inside_its_panel() -> Result<(), String> {
         let mut rt = runtime_at(f.rt.state, viewport);
         rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
         rt.frame(STEP);
+        click_key(&mut rt, "add-field-0")?;
         text(&mut rt, r"\[f(-x) = -2(-x)^3 + (-x) - 1 = 2x^3 + x - 1\]");
         rt.frame(STEP);
 

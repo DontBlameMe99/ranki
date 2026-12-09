@@ -190,11 +190,32 @@ fn shortcuts_switch_between_decks_browse_add_and_settings() -> Result<(), String
         ('d', View::Decks),
     ];
     for (key, view) in cases {
-        // Browse and Add focus their first field when they open, as the GPUI
-        // window did, so the keys must arrive with nothing focused.
-        f.rt.update(|_, tx| tx.blur());
         press(&mut f.rt, Key::Text(key.to_string()), Mods::default());
         assert_eq!(f.rt.state.view, view, "shortcut {key}");
+    }
+    Ok(())
+}
+
+#[test]
+fn switching_screens_leaves_the_keyboard_free() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    for (nav, view) in [
+        ("nav-Browse", View::Browse),
+        ("nav-Tags", View::Tags),
+        ("nav-Note types", View::NoteTypes),
+        ("nav-add", View::AddCard),
+        ("nav-Decks", View::Decks),
+    ] {
+        click_key(&mut f.rt, nav)?;
+        f.rt.frame(STEP);
+        assert_eq!(f.rt.state.view, view, "{nav} opens its screen");
+        assert!(
+            !f.rt
+                .elements()
+                .iter()
+                .any(|element| element.focused && !element.exiting),
+            "{nav} leaves nothing focused"
+        );
     }
     Ok(())
 }
@@ -208,10 +229,7 @@ fn the_search_shortcut_focuses_the_search_on_every_screen() -> Result<(), String
         (View::Browse, "browse-search-input"),
         (View::Tags, "tags-search-input"),
     ] {
-        f.rt.update(|state, tx| {
-            state.goto(view, tx);
-            tx.blur();
-        });
+        f.rt.update(|state, tx| state.goto(view, tx));
         f.rt.frame(STEP);
         press(&mut f.rt, Key::Text(String::from("/")), Mods::default());
         assert!(by_key(&f.rt, input).focused, "the slash focuses {input}");

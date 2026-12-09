@@ -26,8 +26,8 @@ use super::{
     writes::Outcome,
 };
 
-/// Keeps Up and Down selecting cards while the search field has focus.
-pub(super) fn navigation_keys(
+/// Keeps Up and Down selecting cards on the Browse page.
+pub fn navigation_keys(
     state: &mut AppState,
     event: &KeyEvent,
     tx: &mut Tx,

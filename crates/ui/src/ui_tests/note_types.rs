@@ -141,8 +141,8 @@ fn the_note_types_screen_opens_from_the_rail() -> Result<(), String> {
         "the editor draws"
     );
     assert!(
-        by_key(&f.rt, "note-type-name").focused,
-        "the name input takes focus"
+        !by_key(&f.rt, "note-type-name").focused,
+        "the screen opens with nothing focused"
     );
 
     let colors = f.rt.state.colors();
