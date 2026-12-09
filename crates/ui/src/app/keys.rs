@@ -3,7 +3,7 @@
 use rune::{Key, KeyEvent, Tx};
 
 use super::{State, UiAction, View, dispatch, keymap, keymap::Action};
-use crate::nav::close_help;
+use crate::{browse, nav::close_help};
 
 /// Keys the app handles once no focused control takes them.
 #[expect(
@@ -32,6 +32,15 @@ pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if let Some(action) = keymap::action_for(state, event) {
         return dispatch_key(state, action.ui_action(), tx);
+    }
+    // The Browse list walks with Up and Down even when no row or field has
+    // the keyboard. A focused control inside the page owns them through the
+    // page's own preview, so this only covers the focused-nothing case.
+    if state.view == View::Browse
+        && matches!(event.key, Key::Up | Key::Down)
+        && browse::navigation_keys(state, event, tx)
+    {
+        return true;
     }
     // Keys the sheet leaves out: the search shortcut every searching screen
     // shares, and the one local key the decks screen owns.

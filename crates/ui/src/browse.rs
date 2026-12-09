@@ -27,7 +27,7 @@ use self::{
     query::{dispatch_query, poll, refresh_browse},
 };
 
-pub use self::actions::{handle, remove_cards};
+pub use self::actions::{handle, navigation_keys, remove_cards};
 pub use self::writes::Queue;
 #[cfg(test)]
 pub use self::writes::{Job, Outcome};
@@ -150,7 +150,6 @@ pub struct State {
 pub fn refresh(state: &mut AppState) {
     state.browse.mark_stale();
     refresh_browse(state);
-    state.browse.search.focused = true;
 }
 
 /// Called from the app's poll loop. Commits a finished worker result, dispatches

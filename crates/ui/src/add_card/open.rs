@@ -95,7 +95,6 @@ pub(super) fn refresh_with(state: &mut AppState, select_first: bool) {
     }
     reset_fields(state);
     update_preview(state);
-    focus_first_field(state);
 }
 
 /// Loads an existing note into the add/edit form.

@@ -414,27 +414,17 @@ impl State {
         self.options.ui_state.view = view.into();
         self.options.ui_state.previous_view = self.previous_view.into();
         self.persist_ui();
+        // A screen opens with nothing focused: the keyboard stays where the
+        // rail or a shortcut left it, and search waits for `/` or a click.
         match view {
             View::Decks if decks::needs_refresh(self) => decks::refresh(self),
             View::Decks | View::Review => {}
-            View::Browse => {
-                browse::refresh(self);
-                tx.focus("browse-search-input", true);
-            }
+            View::Browse => browse::refresh(self),
             View::Statistics => statistics::refresh(self, tx),
-            View::AddCard => {
-                add_card::refresh(self);
-                tx.focus("add-field-0", true);
-            }
+            View::AddCard => add_card::refresh(self),
             View::Settings => settings::refresh(self),
-            View::NoteTypes => {
-                note_types::refresh(self);
-                tx.focus("note-type-name", true);
-            }
-            View::Tags => {
-                tags::refresh(self);
-                tx.focus("tags-search-input", true);
-            }
+            View::NoteTypes => note_types::refresh(self),
+            View::Tags => tags::refresh(self),
         }
     }
 
