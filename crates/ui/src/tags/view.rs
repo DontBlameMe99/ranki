@@ -198,7 +198,7 @@ impl State {
             return empty_state(
                 "tags-empty",
                 "No tags yet",
-                "Add a tag to file notes under it. Tags you add here show up in Browse and while you add a card.",
+                "Tags are labels for your notes. Add one to find related notes quickly in Browse.",
                 style,
             );
         }
