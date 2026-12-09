@@ -293,6 +293,7 @@ fn apply(
             // deck options, and never touches a card the user has studied.
             with_scheduling: false,
             with_deck_configs: false,
+            with_media: true,
         },
     )
     .map(Some)

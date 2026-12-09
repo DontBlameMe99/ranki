@@ -121,6 +121,7 @@ pub fn dispatch_command(
             merge_notetypes,
             no_scheduling,
             no_deck_configs,
+            no_media,
             ..
         } => {
             let options = ranki_format::ImportOptions {
@@ -129,6 +130,7 @@ pub fn dispatch_command(
                 merge_notetypes,
                 with_scheduling: !no_scheduling,
                 with_deck_configs: !no_deck_configs,
+                with_media: !no_media,
             };
             let staged = run.import_snapshot.as_ref().map_or_else(
                 || package.clone(),

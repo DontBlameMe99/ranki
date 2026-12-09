@@ -45,6 +45,7 @@ pub const SCENES: &[Scene] = &[
     ("caught-up", scene_caught_up),
     ("import-csv", scene_import_csv),
     ("export-deck", scene_export),
+    ("import-deck", scene_import),
     ("exam-chip", scene_exam_chip),
     ("exam-dialog", scene_exam_dialog),
     ("exam-dialog-infeasible", scene_exam_dialog_infeasible),
@@ -364,6 +365,11 @@ fn scene_study_ahead(state: &mut State) {
 fn scene_import_csv(state: &mut State) {
     scene_decks(state);
     decks::seed_csv_import(state);
+}
+
+fn scene_import(state: &mut State) {
+    scene_decks(state);
+    decks::seed_import(state);
 }
 
 fn scene_export(state: &mut State) {
