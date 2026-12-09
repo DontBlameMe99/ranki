@@ -3,6 +3,7 @@
 use ranki_model::{
     cloze_ordinal,
     image_occlusion::{ImageOcclusionField, ShapeKind},
+    occlusion::{parse_ratio, parse_scale},
     parse_image_occlusion_field,
 };
 use rune::{
@@ -26,6 +27,8 @@ pub struct MaskOverlay {
     pub height: f32,
     pub points: Vec<(f32, f32)>,
     pub text: Option<String>,
+    /// Label height as a fraction of the image height.
+    pub font_size: f32,
     pub occlude_inactive: bool,
     pub active: bool,
 }
@@ -46,16 +49,30 @@ pub fn occlusion_overlays(
                 .ordinals
                 .iter()
                 .any(|number| cloze_ordinal(*number) == Some(ordinal));
-            let left = parse_ratio(mask.properties.get("left"), 0.0);
-            let top = parse_ratio(mask.properties.get("top"), 0.0);
-            let width = parse_ratio(mask.properties.get("width"), 0.2);
-            let height = parse_ratio(mask.properties.get("height"), 0.1);
+            let property = |key: &str| {
+                mask.properties.get(key).and_then(|v| parse_ratio(v))
+            };
+            let left = property("left").unwrap_or(0.0);
+            let top = property("top").unwrap_or(0.0);
+            // An ellipse is stored as its radii, without a box.
+            let width = property("width").unwrap_or_else(|| {
+                property("rx").map_or(0.2, |radius| radius * 2.0)
+            });
+            let height = property("height").unwrap_or_else(|| {
+                property("ry").map_or(0.1, |radius| radius * 2.0)
+            });
             let points = mask
                 .properties
                 .get("points")
-                .map(|value| parse_points(value, width, height))
+                .map(|value| parse_points(value))
                 .unwrap_or_default();
             let text = mask.properties.get("text").cloned();
+            let font_size = property("fs").unwrap_or(0.05)
+                * mask
+                    .properties
+                    .get("scale")
+                    .and_then(|value| parse_scale(value))
+                    .unwrap_or(1.0);
             let occlude_inactive =
                 mask.properties.get("oi").is_some_and(|v| v == "1");
             MaskOverlay {
@@ -67,55 +84,28 @@ pub fn occlusion_overlays(
                 height,
                 points,
                 text,
+                font_size,
                 occlude_inactive,
                 active,
             }
         })
         .filter(|mask| match side {
+            // A label is part of the picture, so every side shows it.
             Side::Question => true,
-            Side::Answer => mask.active || mask.occlude_inactive,
+            Side::Answer => {
+                mask.active
+                    || mask.occlude_inactive
+                    || mask.shape == ShapeKind::Text
+            }
         })
         .collect()
 }
 
-fn parse_ratio(value: Option<&String>, fallback: f32) -> f32 {
-    let Some(text) = value else {
-        return fallback;
-    };
-    let text = text.trim();
-    let (digits, percent) = text
-        .strip_suffix('%')
-        .map_or((text, false), |digits| (digits, true));
-    let Ok(number) = digits.trim().parse::<f32>() else {
-        return fallback;
-    };
-    if !number.is_finite() {
-        return fallback;
-    }
-    let ratio = if percent || number > 1.0 {
-        number / 100.0
-    } else {
-        number
-    };
-    ratio.clamp(0.0, 1.0)
-}
-fn parse_points(text: &str, width: f32, height: f32) -> Vec<(f32, f32)> {
-    let scale = |value: f32, size: f32| {
-        if value > 1.0 && size > 0.0 && size <= 1.0 {
-            value / 100.0
-        } else {
-            value
-        }
-    };
+fn parse_points(text: &str) -> Vec<(f32, f32)> {
     text.split_whitespace()
         .filter_map(|pair| {
             let (x, y) = pair.split_once(',')?;
-            let x = x.parse::<f32>().ok()?;
-            let y = y.parse::<f32>().ok()?;
-            Some((
-                scale(x, width).clamp(0.0, 1.0),
-                scale(y, height).clamp(0.0, 1.0),
-            ))
+            Some((parse_ratio(x)?, parse_ratio(y)?))
         })
         .collect()
 }
@@ -235,6 +225,20 @@ pub fn occlusion_layer(
 ) -> El {
     let mut layer = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     for mask in masks {
+        if mask.shape == ShapeKind::Text {
+            // Anki draws a label as dark text on a white box, whatever the
+            // card and the picture look like.
+            let label = mask.text.clone().unwrap_or_default();
+            let size = (mask.font_size * height).max(4.0);
+            layer = layer.child(
+                text(label)
+                    .absolute(mask.left * width, mask.top * height)
+                    .font(TextStyle::new(size, 400.0))
+                    .color(rune::Color::BLACK)
+                    .fill(rune::Color::WHITE),
+            );
+            continue;
+        }
         let Some((fill, border)) = mask_paint(mask, colors, reveal) else {
             continue;
         };
@@ -266,16 +270,6 @@ pub fn occlusion_layer(
             .border(OVERLAY_BORDER_WIDTH, border);
         if mask.shape == ShapeKind::Ellipse {
             shape = shape.rounded(Rounding::Pill);
-        } else if mask.shape == ShapeKind::Text {
-            shape = shape.rounded(Rounding::Mark);
-            if reveal && let Some(label) = mask.text.as_ref() {
-                shape = shape.child(
-                    text(label.clone())
-                        .font(TextStyle::new(14.0, 400.0))
-                        .color(colors.text)
-                        .center(),
-                );
-            }
         } else {
             shape = shape.rounded(Rounding::Mark);
         }
@@ -303,6 +297,7 @@ mod tests {
             height: 0.2,
             points: Vec::new(),
             text: None,
+            font_size: 0.05,
             occlude_inactive: false,
             active: false,
         }
@@ -369,5 +364,42 @@ mod tests {
         let answer = occlusion_overlays(field, 1, Side::Answer);
         assert_eq!(answer.len(), 1, "only the guessed mask is left to reveal");
         assert!(answer[0].active);
+    }
+
+    #[test]
+    fn ellipses_read_their_radii_and_labels_show_on_both_sides() {
+        let field = concat!(
+            "{{c1::image-occlusion:ellipse:left=0.4:top=0.1:rx=0.08:ry=0.06}}<br>",
+            "{{c0::image-occlusion:text:left=0.05:top=0.05:text=Title:scale=1:fs=0.06}}"
+        );
+        let question = occlusion_overlays(field, 0, Side::Question);
+        assert_eq!(question.len(), 2);
+        let ellipse = &question[0];
+        assert_eq!(ellipse.shape, ShapeKind::Ellipse);
+        assert!((ellipse.width - 0.16).abs() < 1e-6, "{ellipse:?}");
+        assert!((ellipse.height - 0.12).abs() < 1e-6, "{ellipse:?}");
+        assert!(ellipse.active, "the first card covers the ellipse");
+        let label = &question[1];
+        assert!((label.font_size - 0.06).abs() < 1e-6);
+        assert_eq!(label.text.as_deref(), Some("Title"));
+
+        let answer = occlusion_overlays(field, 0, Side::Answer);
+        assert_eq!(
+            answer.len(),
+            2,
+            "the guessed ellipse and the label stay on the answer"
+        );
+        let other = occlusion_overlays(field, 1, Side::Answer);
+        assert_eq!(other.len(), 1, "another card keeps the ellipse hidden");
+        assert_eq!(other[0].shape, ShapeKind::Text);
+    }
+
+    #[test]
+    fn polygons_keep_the_outline_they_store() {
+        let field = "{{c2::image-occlusion:polygon:left=0.2:top=0.2:points=0.2,0.2 0.6,0.2 0.4,0.6}}";
+        let masks = occlusion_overlays(field, 1, Side::Answer);
+        assert_eq!(masks.len(), 1);
+        assert_eq!(masks[0].shape, ShapeKind::Polygon);
+        assert_eq!(masks[0].points, [(0.2, 0.2), (0.6, 0.2), (0.4, 0.6)]);
     }
 }

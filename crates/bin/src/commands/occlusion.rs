@@ -69,19 +69,30 @@ pub fn parse_rect(value: &str) -> Result<MaskRect, String> {
 
 /// Rectangles first, then ellipses, in the order the flags were given.
 pub fn shapes(rects: &[MaskRect], ellipses: &[MaskRect]) -> Vec<OcclusionMask> {
-    let rect = |mask: &MaskRect, shape: MaskShape| OcclusionMask {
+    let build = |rect: &MaskRect, shape: MaskShape| OcclusionMask {
         shape,
         rect: NormalizedRect {
-            left: mask.left,
-            top: mask.top,
-            width: mask.width,
-            height: mask.height,
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height,
         },
+        ..OcclusionMask::default()
     };
     rects
         .iter()
-        .map(|mask| rect(mask, MaskShape::Rect))
-        .chain(ellipses.iter().map(|mask| rect(mask, MaskShape::Ellipse)))
+        .map(|entry| build(entry, MaskShape::Rect))
+        .chain(
+            ellipses
+                .iter()
+                .map(|entry| build(entry, MaskShape::Ellipse)),
+        )
+        .enumerate()
+        .map(|(index, mut mask)| {
+            mask.ordinal =
+                u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1);
+            mask
+        })
         .collect()
 }
 
@@ -89,7 +100,7 @@ fn occlusion_text(
     occlusions: &[String],
     masks: &[OcclusionMask],
 ) -> CliResult<String> {
-    let built = occlusion_field(masks);
+    let built = occlusion_field(masks, false);
     let raw = occlusions.join("<br>");
     let occlusion = [built, raw]
         .into_iter()
@@ -323,12 +334,13 @@ mod tests {
         assert_eq!(ellipses.len(), 1);
         let masks = shapes(&rects, &ellipses);
         assert_eq!(
-            occlusion_field(&masks),
+            occlusion_field(&masks, false),
             "{{c1::image-occlusion:rect:left=0.1:top=0.2:width=0.3:height=0.4}}<br>\
              {{c2::image-occlusion:rect:left=0:top=0:width=1:height=1}}<br>\
-             {{c3::image-occlusion:ellipse:left=0.5:top=0.5:width=0.2:height=0.2}}"
+             {{c3::image-occlusion:ellipse:left=0.5:top=0.5:rx=0.1:ry=0.1}}"
         );
-        let parsed = parse_image_occlusion_field(&occlusion_field(&masks));
+        let parsed =
+            parse_image_occlusion_field(&occlusion_field(&masks, false));
         assert_eq!(parsed.shapes.len(), 3);
         assert_eq!(parsed.shapes[2].ordinals, [3]);
     }
@@ -353,7 +365,7 @@ mod tests {
     #[test]
     fn add_image_occlusion_needs_markers_or_shapes() {
         assert_eq!(shapes(&[], &[]).len(), 0);
-        assert_eq!(occlusion_field(&[]), "");
+        assert_eq!(occlusion_field(&[], false), "");
         assert!(
             Cli::try_parse_from([
                 "ranki",

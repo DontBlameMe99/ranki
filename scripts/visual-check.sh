@@ -37,6 +37,14 @@ seed add-note --model Basic --deck "$deck_id" \
 seed add-note --model Cloze --deck "$deck_id" \
   --field 'The {{c1::capital}} is Paris.' --field 'Remember it' >/dev/null
 seed deck-create 'rbbk::electrical_engineering' >/dev/null
+io_deck="$(seed decks | awk -F '\t' '$2 == "rbbk::electrical_engineering" {print $1}')"
+convert -size 720x340 gradient:'#4c566a'-'#2e3440' "$dir/diagram.png"
+seed add-image-occlusion --deck "$io_deck" --image "$dir/diagram.png" \
+  --occlusion '{{c1::image-occlusion:rect:left=0.1:top=0.7:width=0.15:height=0.12}}' \
+  --occlusion '{{c2::image-occlusion:ellipse:left=0.4:top=0.7:rx=0.08:ry=0.06}}' \
+  --occlusion '{{c3::image-occlusion:polygon:left=0.6:top=0.7:width=0.15:height=0.15:points=0.6,0.85 0.7,0.7 0.8,0.85}}' \
+  --occlusion '{{c0::image-occlusion:text:left=0.05:top=0.05:text=Memory hierarchy:scale=1:fs=0.06}}' \
+  --header 'Memory hierarchy' --back-extra 'The tiers of memory.' >/dev/null
 [[ -f "$data/ranki/collection.anki2" ]]
 
 # The deck table starts below the fold on a phone, so the chip scenes scroll
@@ -62,10 +70,10 @@ snap() {
     >"$dir/$name.log" 2>&1
 }
 
-for scene in decks browse question answer typing typing-answer add add-long add-typst add-typst-error add-occlusion statistics settings settings-amoled deck-options filtered-deck study-ahead caught-up import-csv export-deck import-deck exam-chip exam-dialog exam-dialog-infeasible exam-consolidate note-types note-types-selected tags tags-selected tags-many tags-confirm help help-editing toast confirm; do
+for scene in decks browse question answer typing typing-answer add add-long add-typst add-typst-error add-occlusion edit-occlusion statistics settings settings-amoled deck-options filtered-deck study-ahead caught-up import-csv export-deck import-deck exam-chip exam-dialog exam-dialog-infeasible exam-consolidate note-types note-types-selected tags tags-selected tags-many tags-confirm help help-editing toast confirm; do
   snap "$scene" 1280x800 "$scene"
 done
-for scene in decks browse question answer typing typing-answer add add-long add-typst add-typst-error add-occlusion statistics settings settings-amoled deck-options filtered-deck study-ahead caught-up import-csv export-deck import-deck exam-dialog exam-dialog-infeasible note-types note-types-selected tags tags-selected tags-many tags-confirm help-typing toast; do
+for scene in decks browse question answer typing typing-answer add add-long add-typst add-typst-error add-occlusion edit-occlusion statistics settings settings-amoled deck-options filtered-deck study-ahead caught-up import-csv export-deck import-deck exam-dialog exam-dialog-infeasible note-types note-types-selected tags tags-selected tags-many tags-confirm help-typing toast; do
   snap "phone-$scene" 390x844 "$scene"
 done
 for scene in exam-chip exam-consolidate; do

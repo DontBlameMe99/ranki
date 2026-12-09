@@ -81,7 +81,7 @@ pub fn refresh(state: &mut AppState) {
 pub(super) fn refresh_with(state: &mut AppState, select_first: bool) {
     list_stock_models(state);
     // Keep a restored model tab; otherwise open on the first tab.
-    let tabs = note_tabs(&state.models, false);
+    let tabs = note_tabs(&state.models);
     if select_first
         && state.add.edit.is_none()
         && !tabs
@@ -118,13 +118,22 @@ pub(super) fn refresh_with(state: &mut AppState, select_first: bool) {
     reason = "module contract fixed by app.rs"
 )]
 pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
+    if load_note(state, card_id, note_id) {
+        tx.instant();
+    }
+}
+
+/// Loads an existing note into the form without asking for a frame.
+///
+/// Returns whether the note reached the form.
+pub fn load_note(state: &mut AppState, card_id: Id, note_id: Id) -> bool {
     let Ok(Some(card)) = state.store.card(card_id) else {
         state.toast(ToastKind::Error, "Could not load card");
-        return;
+        return false;
     };
     let Ok(Some(note)) = state.store.note(note_id) else {
         state.toast(ToastKind::Error, "Could not load note");
-        return;
+        return false;
     };
     list_stock_models(state);
     let Some(index) = state
@@ -134,19 +143,8 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
     else {
         state
             .toast(ToastKind::Error, "This note type is not in the collection");
-        return;
+        return false;
     };
-    if state
-        .models
-        .get(index)
-        .is_some_and(NoteModel::is_image_occlusion)
-    {
-        state.toast(
-            ToastKind::Error,
-            "Image occlusion cards cannot be edited here",
-        );
-        return;
-    }
     discard(state);
     begin_session(state);
     load_known_tags(state);
@@ -179,9 +177,16 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
         field.replace_text(loaded.editor.clone());
         field.set_caret(field.text.len());
     }
+    if state
+        .models
+        .get(index)
+        .is_some_and(NoteModel::is_image_occlusion)
+    {
+        super::occlusion::load(state, &note.fields);
+    }
     update_preview(state);
     focus_first_field(state);
-    tx.instant();
+    true
 }
 
 /// Clears the form and its edit target.

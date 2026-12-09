@@ -18,7 +18,7 @@ use crate::{
     theme,
 };
 use ranki_model::occlusion::{
-    MaskShape, NormalizedRect, OcclusionMask, image_occlusion_fields,
+    NormalizedRect, OcclusionMask, image_occlusion_fields,
 };
 use ranki_model::{
     CardQueue, DeckSettings, FilteredDeck, FilteredOrder, FilteredSearchTerm,
@@ -854,15 +854,16 @@ fn occlusion_seed(viewport: (f32, f32)) -> Result<Fixture, String> {
         "Back",
         "",
         "occlusion.png",
-        &[OcclusionMask {
-            shape: MaskShape::Rect,
-            rect: NormalizedRect {
+        &[OcclusionMask::rect(
+            NormalizedRect {
                 left: 0.1,
                 top: 0.1,
                 width: 0.2,
                 height: 0.2,
             },
-        }],
+            1,
+        )],
+        false,
     );
     let deck = f.deck;
     f.rt.state
@@ -882,8 +883,7 @@ fn occlusion_seed(viewport: (f32, f32)) -> Result<Fixture, String> {
 }
 
 #[test]
-fn an_occlusion_card_cannot_be_edited_and_keeps_the_session()
--> Result<(), String> {
+fn an_occlusion_card_opens_for_editing_in_the_session() -> Result<(), String> {
     let mut f = occlusion_seed((1280.0, 800.0))?;
     assert!(
         f.rt.state.review.current.is_some(),
@@ -891,17 +891,23 @@ fn an_occlusion_card_cannot_be_edited_and_keeps_the_session()
     );
 
     press(&mut f.rt, Key::Text("e".into()), Mods::default());
-    assert_eq!(f.rt.state.view, View::Review);
-    assert!(
-        f.rt.state.review.session_open,
-        "the study session survives the refusal"
+    f.rt.frame(STEP);
+    assert_eq!(f.rt.state.view, View::AddCard, "the form opens the card");
+    assert_eq!(
+        f.rt.state.add.occlusion_image(),
+        Some("occlusion.png"),
+        "the form loads the picture the masks sit on"
+    );
+    assert_eq!(
+        f.rt.state.add.occlusion_masks().len(),
+        1,
+        "the form loads every mask"
     );
     assert!(
-        f.rt.state.toasts.iter().any(|toast| {
-            toast.kind == ToastKind::Error
-                && toast.text.contains("cannot be edited")
+        f.rt.elements().iter().any(|element| {
+            !element.exiting && element.key.as_deref() == Some("io-mask-0")
         }),
-        "the form explains why it refused"
+        "the editor draws the loaded mask on its canvas"
     );
     Ok(())
 }

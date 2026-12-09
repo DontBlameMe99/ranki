@@ -12,6 +12,10 @@ use crate::{
     app::{self, ToastKind, UiAction, View, dispatch},
     theme,
 };
+use ranki_model::occlusion::{
+    MaskShape, NormalizedRect, OcclusionMask, image_occlusion_fields,
+    label_rect,
+};
 use ranki_model::{Id, MathSyntax, NewNote, Note, Settings, StockModelKind};
 use rune::{ElementInfo, Key, Mods};
 use std::sync::{Arc, Mutex};
@@ -260,6 +264,7 @@ fn the_edit_form_offers_every_type_and_keeps_the_note_type_selected()
             "Basic (optional reversed card)",
             "Basic (type in the answer)",
             "Cloze",
+            "Image Occlusion",
         ],
         "the edit form offers every type it can switch the note to"
     );
@@ -1543,11 +1548,11 @@ fn occlusion_modes_show_their_titles_and_switch() -> Result<(), String> {
         .into_iter()
         .find(|element| element.text.as_deref() == Some("Hide one, guess one"))
         .map(|element| element.rect)
-        .ok_or("no second mode button")?;
+        .ok_or("no hide-one button")?;
     click_center(&mut f.rt, target);
     f.rt.frame(STEP);
     let after = mode_style(&f.rt, "Hide one, guess one")?;
-    assert_ne!(before, after, "the second mode becomes the selected one");
+    assert_ne!(before, after, "the other mode becomes the selected one");
     Ok(())
 }
 
@@ -1610,6 +1615,7 @@ fn occlusion_modes_write_the_masks_they_hide() -> Result<(), String> {
     for hide_one in [false, true] {
         let mut f = seed(0, no_save())?;
         occlusion_draft(&mut f)?;
+        let masks = f.rt.state.add.occlusion_masks().len();
         if hide_one {
             click_key(&mut f.rt, "io-mode-hide-one")?;
         }
@@ -1636,8 +1642,8 @@ fn occlusion_modes_write_the_masks_they_hide() -> Result<(), String> {
             .ok_or("the note has no occlusion field")?;
         assert_eq!(
             occlusion.matches(":oi=1}}").count(),
-            if hide_one { 0 } else { 3 },
-            "hide all keeps the other masks covered, hide one does not"
+            if hide_one { 0 } else { masks },
+            "hide all covers every mask, hide one covers only the guess"
         );
     }
     Ok(())
@@ -1647,7 +1653,9 @@ fn occlusion_modes_write_the_masks_they_hide() -> Result<(), String> {
 fn saving_without_masks_shows_an_error_toast() -> Result<(), String> {
     let mut f = seed(0, no_save())?;
     occlusion_draft(&mut f)?;
-    for remaining in (1..=3).rev() {
+    let masks = f.rt.state.add.occlusion_masks().len();
+    assert!(masks > 0, "the scene starts with masks");
+    for remaining in (1..=masks).rev() {
         click_label(&mut f.rt, "Remove mask")?;
         if remaining > 1 {
             click_key(&mut f.rt, "io-mask-0")?;
@@ -2399,6 +2407,307 @@ fn a_mode_change_clears_a_stale_math_error() -> Result<(), String> {
     assert!(
         !f.rt.state.add.errors.contains_key("math:0"),
         "the field is valid again and must not keep the old error"
+    );
+    Ok(())
+}
+
+/// A collection holding one image-occlusion note drawn with every shape.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture builds the note every shape test edits"
+)]
+fn occlusion_note_seed() -> Result<(Fixture, Id, Id), String> {
+    let mut f = seed(0, no_save())?;
+    let model =
+        f.rt.state
+            .store
+            .ensure_model(StockModelKind::ImageOcclusion)
+            .map_err(|error| error.to_string())?;
+    let masks = [
+        OcclusionMask::rect(
+            NormalizedRect {
+                left: 0.1,
+                top: 0.1,
+                width: 0.2,
+                height: 0.2,
+            },
+            1,
+        ),
+        OcclusionMask {
+            shape: MaskShape::Ellipse,
+            rect: NormalizedRect {
+                left: 0.4,
+                top: 0.1,
+                width: 0.2,
+                height: 0.1,
+            },
+            ordinal: 2,
+            ..OcclusionMask::default()
+        },
+        OcclusionMask {
+            shape: MaskShape::Polygon,
+            rect: NormalizedRect {
+                left: 0.4,
+                top: 0.5,
+                width: 0.2,
+                height: 0.2,
+            },
+            points: vec![(0.4, 0.5), (0.6, 0.5), (0.5, 0.7)],
+            ordinal: 3,
+            ..OcclusionMask::default()
+        },
+        OcclusionMask {
+            shape: MaskShape::Text,
+            rect: label_rect((0.7, 0.05), "Keys: a:b", 0.05),
+            text: "Keys: a:b".to_owned(),
+            font_size: 0.05,
+            ..OcclusionMask::default()
+        },
+    ];
+    let fields = image_occlusion_fields(
+        "Header",
+        "Notes",
+        "",
+        "diagram.png",
+        &masks,
+        true,
+    );
+    let deck = f.deck;
+    f.rt.state
+        .store
+        .add_note(&NewNote {
+            model_id: model.id,
+            deck_id: deck,
+            fields,
+            tags: Vec::new(),
+        })
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, _| state.reload_collection());
+    let card =
+        f.rt.state
+            .store
+            .browse_cards("")
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .next()
+            .ok_or("no occlusion card")?;
+    let note_id =
+        f.rt.state
+            .store
+            .card(card.card_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("no occlusion card")?
+            .note_id;
+    Ok((f, card.card_id, note_id))
+}
+
+#[test]
+fn an_occlusion_note_opens_with_every_shape_it_stores() -> Result<(), String> {
+    let (mut f, card_id, note_id) = occlusion_note_seed()?;
+    f.rt.update(|state, tx| {
+        add_card::edit_note(state, card_id, note_id, tx);
+    });
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.view, View::AddCard, "the form opens the note");
+    assert_eq!(
+        f.rt.state.add.occlusion_image(),
+        Some("diagram.png"),
+        "the form loads the picture the masks sit on"
+    );
+    let masks = f.rt.state.add.occlusion_masks().to_vec();
+    assert_eq!(
+        masks.iter().map(|mask| mask.shape).collect::<Vec<_>>(),
+        [
+            MaskShape::Rect,
+            MaskShape::Ellipse,
+            MaskShape::Polygon,
+            MaskShape::Text
+        ],
+        "every stored shape loads"
+    );
+    assert_eq!(
+        masks.iter().map(|mask| mask.ordinal).collect::<Vec<_>>(),
+        [1, 2, 3, 0],
+        "each mask keeps its ordinal, and a label makes no card"
+    );
+    assert_eq!(masks[2].points.len(), 3, "the outline loads");
+    assert_eq!(masks[3].text, "Keys: a:b", "the label text loads");
+    for index in 0..masks.len() {
+        let key = format!("io-mask-{index}");
+        assert!(
+            f.rt.elements().iter().any(|element| !element.exiting
+                && element.key.as_deref() == Some(key.as_str())),
+            "mask {index} is drawn on the canvas"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn saving_an_edited_occlusion_note_keeps_every_mask_marker()
+-> Result<(), String> {
+    let (mut f, card_id, note_id) = occlusion_note_seed()?;
+    let before =
+        f.rt.state
+            .store
+            .note(note_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("no seeded note")?;
+    f.rt.update(|state, tx| {
+        add_card::edit_note(state, card_id, note_id, tx);
+    });
+    f.rt.frame(STEP);
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    f.rt.frame(STEP);
+
+    assert_eq!(f.rt.state.view, View::Browse, "the edit returns to Browse");
+    let after =
+        f.rt.state
+            .store
+            .note(note_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("the edited note is gone")?;
+    assert_eq!(
+        after.fields[0], before.fields[0],
+        "an untouched edit writes the markers back as they were"
+    );
+    assert_eq!(after.fields[1], before.fields[1], "the picture is kept");
+    assert_eq!(&after.fields[2..], &before.fields[2..]);
+    let shapes = ranki_model::parse_image_occlusion_field(&after.fields[0]);
+    assert_eq!(shapes.shapes.len(), 4, "every mask survives the edit");
+    assert_eq!(shapes.shapes[1].shape.as_str(), "ellipse");
+    assert_eq!(shapes.shapes[2].shape.as_str(), "polygon");
+    assert_eq!(shapes.shapes[3].shape.as_str(), "text");
+    Ok(())
+}
+
+#[test]
+fn the_shape_picker_turns_the_selected_mask_into_any_shape()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| add_card::seed_occlusion_scene(state));
+    f.rt.frame(STEP);
+    assert_eq!(
+        f.rt.state.add.occlusion_masks()[1].shape,
+        MaskShape::Rect,
+        "the scene selects a rectangle"
+    );
+
+    click_key(&mut f.rt, "io-shape-polygon")?;
+    f.rt.frame(STEP);
+    let mask = &f.rt.state.add.occlusion_masks()[1];
+    assert_eq!(mask.shape, MaskShape::Polygon, "the picker turns the shape");
+    assert_eq!(
+        mask.points.len(),
+        4,
+        "a rectangle becomes a four-point outline"
+    );
+
+    click_key(&mut f.rt, "io-shape-text")?;
+    f.rt.frame(STEP);
+    let mask = &f.rt.state.add.occlusion_masks()[1];
+    assert_eq!(mask.shape, MaskShape::Text, "the label shape applies");
+    assert_eq!(mask.ordinal, 0, "a label stops hiding a card");
+    assert!(
+        f.rt.elements().iter().any(|element| {
+            !element.exiting && element.key.as_deref() == Some("io-label-input")
+        }),
+        "the label field appears for a label mask"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_shape_switch_saves_the_ordinal_the_mask_had() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    f.rt.update(|state, _| add_card::seed_occlusion_scene(state));
+    f.rt.frame(STEP);
+    // The scene selects the second rectangle, which hides card 2.
+    click_key(&mut f.rt, "io-shape-polygon")?;
+    f.rt.frame(STEP);
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    f.rt.frame(STEP);
+
+    let note = f
+        .rt
+        .state
+        .store
+        .browse_cards("")
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .find_map(|entry| {
+            let card = f.rt.state.store.card(entry.card_id).ok().flatten()?;
+            let note = f.rt.state.store.note(card.note_id).ok().flatten()?;
+            note.fields[0].contains("image-occlusion").then_some(note)
+        })
+        .ok_or("the occlusion note was not saved")?;
+    let shapes = ranki_model::parse_image_occlusion_field(&note.fields[0]);
+    let polygon = shapes
+        .shapes
+        .iter()
+        .find(|shape| shape.shape.as_str() == "polygon")
+        .ok_or("the switched mask was not saved")?;
+    assert_eq!(
+        polygon.ordinals,
+        [2],
+        "the switched mask keeps the card it hid"
+    );
+    Ok(())
+}
+
+#[test]
+fn typing_a_label_reaches_the_canvas_and_the_saved_marker() -> Result<(), String>
+{
+    let (mut f, card_id, note_id) = occlusion_note_seed()?;
+    f.rt.update(|state, _| {
+        add_card::seed_edit_occlusion_scene(state, card_id, note_id);
+    });
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.elements().iter().any(|element| {
+            !element.exiting && element.key.as_deref() == Some("io-label-input")
+        }),
+        "the stored label is selected, so its field shows"
+    );
+
+    click_key(&mut f.rt, "io-label-input")?;
+    text(&mut f.rt, "!");
+    let canvas =
+        f.rt.elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting && element.key.as_deref() == Some("io-mask-3")
+            })
+            .and_then(|element| element.text)
+            .ok_or("the label is not drawn")?;
+    assert_ne!(
+        canvas, "Keys: a:b",
+        "typing changes the label on the canvas"
+    );
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::SaveNote, tx));
+    f.rt.frame(STEP);
+    let note =
+        f.rt.state
+            .store
+            .note(note_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("the edited note is gone")?;
+    let shapes = ranki_model::parse_image_occlusion_field(&note.fields[0]);
+    let label = shapes
+        .shapes
+        .iter()
+        .find(|shape| shape.shape.as_str() == "text")
+        .ok_or("the label marker is gone")?;
+    assert_eq!(
+        label.properties.get("text").map(String::as_str),
+        Some(canvas.as_str()),
+        "the saved marker holds the text the canvas shows"
     );
     Ok(())
 }

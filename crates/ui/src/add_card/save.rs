@@ -168,19 +168,14 @@ fn draft_fields(state: &AppState, model: &NoteModel) -> Vec<String> {
                 .get(index)
                 .map_or_else(String::new, |field| field.text.clone())
         };
-        let mut fields = image_occlusion_fields(
+        image_occlusion_fields(
             &field(2),
             &field(3),
             &field(4),
             state.add.occlusion.image.as_deref().unwrap_or_default(),
             &state.add.occlusion.masks,
-        );
-        if state.add.occlusion.mode.hides_all()
-            && let Some(occlusion) = fields.first_mut()
-        {
-            *occlusion = occlusion.replace("}}", ":oi=1}}");
-        }
-        fields
+            state.add.occlusion.mode.hides_all(),
+        )
     } else {
         state
             .add
@@ -219,7 +214,7 @@ fn validate(
                 "Upload an image first".to_owned(),
             );
         }
-        if occlusion.masks.is_empty() {
+        if occlusion.masks.iter().all(|mask| mask.shape.is_label()) {
             let _ = errors.insert(
                 "masks".to_owned(),
                 "Draw at least one mask on the image".to_owned(),
@@ -279,7 +274,10 @@ impl AppState {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::notice_from;
+    use super::{notice_from, validate};
+    use crate::add_card::occlusion::Occlusion;
+    use ranki_model::occlusion::{MaskShape, OcclusionMask, label_rect};
+    use ranki_model::{Deck, StockModelKind};
 
     #[test]
     fn an_empty_occlusion_editor_reports_why_the_save_stopped() {
@@ -300,5 +298,31 @@ mod tests {
             "the missing picture comes first"
         );
         assert_eq!(notice_from(&BTreeMap::new()), None);
+    }
+
+    #[test]
+    fn a_note_that_only_holds_labels_still_asks_for_a_mask() {
+        let deck = Deck {
+            id: 1,
+            name: "Deck".to_owned(),
+            description: String::new(),
+        };
+        let model = StockModelKind::ImageOcclusion.definition();
+        let occlusion = Occlusion {
+            image: Some("diagram.png".to_owned()),
+            masks: vec![OcclusionMask {
+                shape: MaskShape::Text,
+                rect: label_rect((0.1, 0.1), "Title", 0.05),
+                text: "Title".to_owned(),
+                font_size: 0.05,
+                ..OcclusionMask::default()
+            }],
+            ..Occlusion::default()
+        };
+        let errors = validate(&deck, &model, &[], &occlusion);
+        assert!(
+            errors.contains_key("masks"),
+            "a label makes no card, so the note needs a mask"
+        );
     }
 }
