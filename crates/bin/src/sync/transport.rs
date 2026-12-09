@@ -85,6 +85,13 @@ macro_rules! forward_sync_transport {
             $inner.media_changes(body)
         }
 
+        fn media_upload(
+            &mut $receiver,
+            body: &[u8],
+        ) -> ranki_sync::Result<SyncResponse> {
+            $inner.media_upload(body)
+        }
+
         fn media_download(
             &mut $receiver,
             body: &[u8],

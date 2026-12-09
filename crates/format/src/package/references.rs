@@ -93,7 +93,7 @@ impl ReferenceIndex {
     }
 }
 
-fn is_remote_reference(reference: &str) -> bool {
+pub fn is_remote_reference(reference: &str) -> bool {
     let lowercase = reference.to_ascii_lowercase();
     reference.contains("://")
         || reference.starts_with("//")

@@ -35,6 +35,8 @@ pub struct Outcome {
     pub tags: Vec<(Id, Vec<String>)>,
     /// What a removal deleted, for Ctrl Z.
     pub removed: Option<RemovedCards>,
+    /// The media a removal moved to the trash, for Ctrl Z.
+    pub pruned: Vec<ranki_format::PrunedMedia>,
     /// Whether the write reshaped the cards, so no entry describes them.
     pub reshaped: bool,
     /// The message the write reports, worked out from what it changed.

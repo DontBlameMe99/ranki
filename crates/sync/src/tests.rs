@@ -1,8 +1,11 @@
 use crate::media;
+use crate::media_db::MediaDb;
+use crate::media_db::MediaFile;
+use crate::media_db::db_path as media_db_path;
 use crate::{
     Credentials, MockResponse, MockTransport, ORIGINAL_SIZE_HEADER,
-    RemoteStatus, RetryPolicy, SYNC_PLATFORM, SyncClient, SyncError,
-    SyncMethod, SyncOutcome, SyncResponse, SyncState, SyncTransport,
+    RecordedRequest, RemoteStatus, RetryPolicy, SYNC_PLATFORM, SyncClient,
+    SyncError, SyncMethod, SyncOutcome, SyncResponse, SyncState, SyncTransport,
     client_version, meta_client_version, set_host_key, wire,
 };
 use http::HeaderMap;
@@ -17,7 +20,7 @@ use std::collections::HashMap;
 use std::fs;
 #[cfg(unix)]
 use std::fs::Permissions;
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 #[cfg(unix)]
@@ -30,6 +33,10 @@ use tempfile::TempDir;
 use zip::write::FileOptions;
 
 type TestResult<T = ()> = crate::Result<T>;
+
+/// One upload ZIP's entries: a name and the bytes sent for it, or `None` for a
+/// deletion.
+type UploadedEntries = Vec<(String, Option<Vec<u8>>)>;
 
 /// Files the parallel media transport serves, enough for three ZIP batches.
 const MEDIA_FILES: i32 = 60;
@@ -353,6 +360,27 @@ fn download_ok(bytes: Vec<u8>) -> TestResult<MockResponse> {
     MockResponse::ok_bytes(bytes)
 }
 
+/// Waits out the folder stamp's one-millisecond resolution.
+///
+/// A scan skips a folder whose modification time did not move, so a test that
+/// changes the folder right after tracking it must let the clock move first.
+fn settle() {
+    thread::sleep(Duration::from_millis(5));
+}
+
+/// Records the media folder's files as already on `AnkiWeb`.
+fn mark_media_synced(media: &Path) {
+    let db = MediaDb::open(&media_db_path(media)).expect("open media database");
+    db.scan(media).expect("scan media");
+    let names: Vec<String> = db
+        .pending(1 << 20)
+        .expect("pending media")
+        .into_iter()
+        .map(|file| file.name)
+        .collect();
+    db.mark_clean(&names).expect("mark clean");
+}
+
 fn media_changes_response(
     entries: &[(&str, i32, &str)],
 ) -> TestResult<MockResponse> {
@@ -368,6 +396,46 @@ fn media_download_response(
     bytes: &[u8],
 ) -> TestResult<MockResponse> {
     MockResponse::ok_bytes(media_zip(name, bytes)?)
+}
+
+/// The entries an upload ZIP carries, as name and bytes.
+fn uploaded_entries(request: &RecordedRequest) -> TestResult<UploadedEntries> {
+    let zip = decode_request(request)?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(zip))
+        .map_err(|error| SyncError::Decode(error.to_string()))?;
+    let mut meta = Vec::new();
+    archive
+        .by_name("_meta")
+        .map_err(|error| SyncError::Decode(error.to_string()))?
+        .read_to_end(&mut meta)?;
+    let listed: Vec<(String, Option<String>)> = serde_json::from_slice(&meta)?;
+    let mut entries = Vec::new();
+    for (name, stored_in_zip) in listed {
+        let data = match stored_in_zip {
+            Some(stored) => {
+                let mut bytes = Vec::new();
+                archive
+                    .by_name(&stored)
+                    .map_err(|error| SyncError::Decode(error.to_string()))?
+                    .read_to_end(&mut bytes)?;
+                Some(bytes)
+            }
+            None => None,
+        };
+        entries.push((name, data));
+    }
+    Ok(entries)
+}
+
+/// The reply `msync/uploadChanges` gives after `processed` entries.
+fn upload_reply(
+    processed: usize,
+    current_usn: i32,
+) -> TestResult<MockResponse> {
+    MockResponse::ok_json(&json!({
+        "data": [processed, current_usn],
+        "err": ""
+    }))
 }
 
 fn decode_request(request: &crate::RecordedRequest) -> TestResult<Vec<u8>> {
@@ -1528,6 +1596,10 @@ impl SyncTransport for EditOnUpload {
         self.inner.media_changes(body)
     }
 
+    fn media_upload(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        self.inner.media_upload(body)
+    }
+
     fn media_download(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
         self.inner.media_download(body)
     }
@@ -2223,7 +2295,8 @@ fn unchanged_media_usn_skips_media_requests() -> TestResult {
     let state_path = directory.path().join("sync.json");
     make_collection(&collection, (100, 100, 1))?;
     fs::create_dir_all(&media)?;
-    fs::write(media.join("local.txt"), b"local")?;
+    fs::write(media.join("keep.png"), b"keep")?;
+    mark_media_synced(&media);
     write_state(
         &state_path,
         &SyncState {
@@ -2264,7 +2337,8 @@ fn carried_media_usn_downloads_new_media() -> TestResult {
     let state_path = directory.path().join("sync.json");
     make_collection(&collection, (100, 100, 1))?;
     fs::create_dir_all(&media)?;
-    fs::write(media.join("local.txt"), b"local")?;
+    fs::write(media.join("keep.png"), b"keep")?;
+    mark_media_synced(&media);
     write_state(
         &state_path,
         &SyncState {
@@ -2317,6 +2391,580 @@ fn carried_media_usn_downloads_new_media() -> TestResult {
             SyncMethod::MediaDownload
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn a_new_local_file_is_uploaded_once() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
+    fs::write(fixture.media.join(".keep"), b"keep")?;
+    mark_media_synced(&fixture.media);
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_media_usn: 1,
+            media_scan_usn: 1,
+            ..SyncState::default()
+        },
+    )?;
+    settle();
+    fs::write(fixture.media.join("local.png"), b"local bytes")?;
+    let transport = MockTransport::new()
+        .with_response(SyncMethod::MediaUpload, upload_reply(1, 2)?);
+    let mut client = fixture.client(transport)?;
+
+    client.sync_media_with_usn(1)?;
+
+    let requests = client.transport().requests();
+    assert_eq!(
+        requests
+            .iter()
+            .map(|request| request.method)
+            .collect::<Vec<_>>(),
+        [SyncMethod::MediaUpload]
+    );
+    assert_eq!(
+        uploaded_entries(&requests[0])?,
+        [("local.png".to_owned(), Some(b"local bytes".to_vec()))]
+    );
+    assert_eq!(client.state().last_media_usn, 2);
+
+    client.sync_media_with_usn(2)?;
+    assert_eq!(client.transport().requests().len(), 1);
+    Ok(())
+}
+
+/// A change another program makes to a media file mid-sync.
+type Hook = Box<dyn FnMut() + Send>;
+
+/// Runs a hook on a media request, the way another program changing a file
+/// mid-sync would.
+struct Hooked {
+    inner: MockTransport,
+    on_begin: Option<Hook>,
+    on_changes: Option<Hook>,
+}
+
+impl Hooked {
+    const fn new(inner: MockTransport) -> Self {
+        Self {
+            inner,
+            on_begin: None,
+            on_changes: None,
+        }
+    }
+
+    fn at_begin(mut self, hook: impl FnMut() + Send + 'static) -> Self {
+        self.on_begin = Some(Box::new(hook));
+        self
+    }
+
+    fn at_changes(mut self, hook: impl FnMut() + Send + 'static) -> Self {
+        self.on_changes = Some(Box::new(hook));
+        self
+    }
+
+    fn run(hook: &mut Option<Hook>) {
+        if let Some(callback) = hook {
+            callback();
+        }
+    }
+}
+
+impl SyncTransport for Hooked {
+    fn host_key(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        self.inner.host_key(body)
+    }
+
+    fn meta(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        self.inner.meta(body)
+    }
+
+    fn upload(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        self.inner.upload(body)
+    }
+
+    fn download(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        self.inner.download(body)
+    }
+
+    fn media_begin(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        Self::run(&mut self.on_begin);
+        self.inner.media_begin(body)
+    }
+
+    fn media_changes(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        Self::run(&mut self.on_changes);
+        self.inner.media_changes(body)
+    }
+
+    fn media_upload(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        self.inner.media_upload(body)
+    }
+
+    fn media_download(&mut self, body: &[u8]) -> TestResult<SyncResponse> {
+        self.inner.media_download(body)
+    }
+
+    fn set_endpoint(&mut self, endpoint: &str) -> TestResult<()> {
+        self.inner.set_endpoint(endpoint)
+    }
+
+    fn set_host_key(&mut self, key: &str) {
+        self.inner.set_host_key(key);
+    }
+
+    fn retry_policy(&self) -> RetryPolicy {
+        self.inner.retry_policy()
+    }
+}
+
+#[test]
+fn a_file_emptied_before_its_batch_leaves_no_row_behind() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
+    fs::write(fixture.media.join("keep.png"), b"keep")?;
+    mark_media_synced(&fixture.media);
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_media_usn: 1,
+            media_scan_usn: 1,
+            ..SyncState::default()
+        },
+    )?;
+    settle();
+    fs::write(fixture.media.join("good.png"), b"good bytes")?;
+    fs::write(fixture.media.join("short.png"), b"full bytes")?;
+    let short = fixture.media.join("short.png");
+    let transport = Hooked::new(
+        MockTransport::new()
+            .with_response(SyncMethod::MediaBegin, media_begin(1)?)
+            .with_response(SyncMethod::MediaUpload, upload_reply(1, 2)?),
+    )
+    .at_begin(move || fs::write(&short, b"").expect("empty the file"));
+    let mut client = fixture.client(transport)?;
+
+    client.sync_media()?;
+
+    let requests = client.transport().inner.requests();
+    let upload = requests
+        .iter()
+        .find(|request| request.method == SyncMethod::MediaUpload)
+        .expect("upload request");
+    assert_eq!(
+        uploaded_entries(upload)?,
+        [("good.png".to_owned(), Some(b"good bytes".to_vec()))],
+        "the emptied file does not hold up the batch"
+    );
+    let database = MediaDb::open(&media_db_path(&fixture.media))?;
+    assert!(
+        database.entry("short.png")?.is_none(),
+        "a file the server would refuse leaves no row behind"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_the_server_will_not_take_is_dropped_instead_of_failing() -> TestResult
+{
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
+    fs::write(fixture.media.join("keep.png"), b"keep")?;
+    mark_media_synced(&fixture.media);
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_media_usn: 1,
+            media_scan_usn: 1,
+            ..SyncState::default()
+        },
+    )?;
+    // A row an older Anki wrote on macOS, before names were composed.
+    let database = MediaDb::open(&media_db_path(&fixture.media))?;
+    database.record_row(&MediaFile {
+        name: String::from("e\u{301}.png"),
+        sha1: Some(media::sha1_hex(b"pixels")),
+        mtime: 1,
+        pending: true,
+    })?;
+    drop(database);
+    let mut client = fixture.client(MockTransport::new())?;
+
+    client.sync_media_with_usn(1)?;
+
+    assert_eq!(
+        client.transport().request_count(),
+        0,
+        "the refused row never reaches the wire"
+    );
+    let database = MediaDb::open(&media_db_path(&fixture.media))?;
+    assert!(database.entry("e\u{301}.png")?.is_none());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_file_is_dropped_and_the_sync_continues() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
+    mark_media_synced(&fixture.media);
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_media_usn: 1,
+            media_scan_usn: 1,
+            ..SyncState::default()
+        },
+    )?;
+    settle();
+    fs::write(fixture.media.join("good.png"), b"good bytes")?;
+    fs::write(fixture.media.join("locked.png"), b"pixels")?;
+    let locked = fixture.media.join("locked.png");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000))?;
+    let readable = fs::read(&locked).is_ok();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o644))?;
+    if readable {
+        // The test user reads anything, so there is nothing to prove.
+        return Ok(());
+    }
+    let transport = Hooked::new(
+        MockTransport::new()
+            .with_response(
+                SyncMethod::MediaChanges,
+                media_changes_response(&[])?,
+            )
+            .with_response(SyncMethod::MediaUpload, upload_reply(1, 3)?),
+    )
+    .at_changes(move || {
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000))
+            .expect("lock the file");
+    });
+    let mut client = fixture.client(transport)?;
+
+    client.sync_media_with_usn(2)?;
+
+    let requests = client.transport().inner.requests();
+    let upload = requests
+        .iter()
+        .find(|request| request.method == SyncMethod::MediaUpload)
+        .expect("upload request");
+    assert_eq!(
+        uploaded_entries(upload)?,
+        [("good.png".to_owned(), Some(b"good bytes".to_vec()))],
+        "one unreadable file does not fail the batch"
+    );
+    let database = MediaDb::open(&media_db_path(&fixture.media))?;
+    assert!(database.entry("locked.png")?.is_none());
+    Ok(())
+}
+
+#[test]
+fn a_large_media_batch_stops_at_the_size_budget() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
+    let bytes: usize = 900_000;
+    // One file past the budget's worth of files per batch.
+    #[expect(
+        clippy::integer_division,
+        reason = "the batch holds that many whole files"
+    )]
+    let per_batch = media::UPLOAD_TARGET_BYTES / bytes + 1;
+    let count = per_batch.saturating_mul(2).saturating_add(1);
+    mark_media_synced(&fixture.media);
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_media_usn: 1,
+            media_scan_usn: 1,
+            ..SyncState::default()
+        },
+    )?;
+    settle();
+    let name = |index: usize| format!("big-{index}.png");
+    for index in 0..count {
+        fs::write(fixture.media.join(name(index)), vec![b'b'; bytes])?;
+    }
+    let mut transport = MockTransport::new();
+    let mut sent: usize = 0;
+    while sent < count {
+        let batch = count.saturating_sub(sent).min(per_batch);
+        sent = sent.saturating_add(batch);
+        let usn = i32::try_from(sent.saturating_add(1)).unwrap_or(i32::MAX);
+        transport = transport
+            .with_response(SyncMethod::MediaUpload, upload_reply(batch, usn)?);
+    }
+    let mut client = fixture.client(transport)?;
+
+    client.sync_media_with_usn(1)?;
+
+    let uploads = client
+        .transport()
+        .requests()
+        .iter()
+        .filter(|request| request.method == SyncMethod::MediaUpload)
+        .count();
+    assert_eq!(uploads, 3, "the size budget splits the batch");
+    // One server media USN table entry per file, counted from the one the
+    // folder started at.
+    assert_eq!(
+        client.state().last_media_usn,
+        i32::try_from(count.saturating_add(1)).unwrap_or(i32::MAX)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_removed_locally_uploads_its_deletion() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
+    fs::write(fixture.media.join("keep.png"), b"keep")?;
+    fs::write(fixture.media.join("gone.png"), b"pixels")?;
+    mark_media_synced(&fixture.media);
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_media_usn: 1,
+            media_scan_usn: 1,
+            ..SyncState::default()
+        },
+    )?;
+    settle();
+    fs::remove_file(fixture.media.join("gone.png"))?;
+    let transport = MockTransport::new()
+        .with_response(SyncMethod::MediaUpload, upload_reply(1, 2)?);
+    let mut client = fixture.client(transport)?;
+
+    client.sync_media_with_usn(1)?;
+
+    let requests = client.transport().requests();
+    assert_eq!(
+        requests
+            .iter()
+            .map(|request| request.method)
+            .collect::<Vec<_>>(),
+        [SyncMethod::MediaUpload]
+    );
+    assert_eq!(
+        uploaded_entries(&requests[0])?,
+        [("gone.png".to_owned(), None)]
+    );
+    assert_eq!(client.state().last_media_usn, 2);
+    Ok(())
+}
+
+#[test]
+fn a_folder_with_only_junk_files_refills_instead_of_deleting() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
+    fs::write(fixture.media.join("pic.png"), b"pixels")?;
+    mark_media_synced(&fixture.media);
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_media_usn: 1,
+            media_scan_usn: 1,
+            ..SyncState::default()
+        },
+    )?;
+    // What a wiped media folder looks like on a desktop: one file AnkiWeb
+    // never carries, and none that it does.
+    settle();
+    fs::remove_file(fixture.media.join("pic.png"))?;
+    fs::write(fixture.media.join(".DS_Store"), b"junk")?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::MediaChanges,
+            media_changes_response(&[(
+                "pic.png",
+                1,
+                "09bc7b2dcc9a510f4ab3a40c47f7a4cb77954356",
+            )])?,
+        )
+        .with_response(
+            SyncMethod::MediaDownload,
+            media_download_response("pic.png", b"pixels")?,
+        );
+    let mut client = fixture.client(transport)?;
+
+    client.sync_media_with_usn(1)?;
+
+    assert_eq!(fs::read(fixture.media.join("pic.png"))?, b"pixels");
+    let methods: Vec<SyncMethod> = client
+        .transport()
+        .requests()
+        .iter()
+        .map(|request| request.method)
+        .collect();
+    assert_eq!(
+        methods,
+        [SyncMethod::MediaChanges, SyncMethod::MediaDownload],
+        "a wiped folder refills, it never uploads deletions"
+    );
+
+    // The refill recorded where the folder stands, so the next batch of server
+    // changes resumes from the checkpoint instead of walking everything again.
+    let transport = MockTransport::new()
+        .with_response(SyncMethod::MediaChanges, media_changes_response(&[])?);
+    let mut client = fixture.client(transport)?;
+    client.sync_media_with_usn(2)?;
+    let changes = client
+        .transport()
+        .requests()
+        .iter()
+        .find(|request| request.method == SyncMethod::MediaChanges)
+        .expect("changes request");
+    assert_eq!(changes_last_usn(changes)?, 1);
+    Ok(())
+}
+
+#[test]
+fn a_file_removed_on_the_server_waits_in_the_trash() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
+    fs::write(fixture.media.join(".keep"), b"keep")?;
+    fs::write(fixture.media.join("gone.png"), b"pixels")?;
+    mark_media_synced(&fixture.media);
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_media_usn: 1,
+            media_scan_usn: 1,
+            ..SyncState::default()
+        },
+    )?;
+    let transport = MockTransport::new().with_response(
+        SyncMethod::MediaChanges,
+        media_changes_response(&[("gone.png", 2, "")])?,
+    );
+    let mut client = fixture.client(transport)?;
+
+    client.sync_media_with_usn(2)?;
+
+    assert!(!fixture.media.join("gone.png").exists());
+    assert!(
+        fixture
+            .media
+            .with_file_name("media.trash")
+            .join("gone.png")
+            .exists(),
+        "a remote deletion stays recoverable"
+    );
+    assert_eq!(client.state().last_media_usn, 2);
+    Ok(())
+}
+
+#[test]
+fn media_the_server_already_has_is_not_uploaded_again() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&fixture.media)?;
+    fs::write(fixture.media.join("flag.png"), b"flag bytes")?;
+    fs::write(fixture.media.join("only-here.png"), b"local only")?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_media_usn: 1,
+            media_scan_usn: 1,
+            ..SyncState::default()
+        },
+    )?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::MediaChanges,
+            media_changes_response(&[(
+                "flag.png",
+                1,
+                "b297e6188e634a5e3ec2d366d8ec7cf3564af58a",
+            )])?,
+        )
+        .with_response(SyncMethod::MediaUpload, upload_reply(1, 2)?);
+    let mut client = fixture.client(transport)?;
+
+    client.sync_media_with_usn(1)?;
+
+    let requests = client.transport().requests();
+    assert_eq!(
+        requests
+            .iter()
+            .map(|request| request.method)
+            .collect::<Vec<_>>(),
+        [SyncMethod::MediaChanges, SyncMethod::MediaUpload]
+    );
+    let changes = changes_last_usn(&requests[0])?;
+    assert_eq!(changes, 0, "a folder with no history walks the manifest");
+    assert_eq!(
+        uploaded_entries(&requests[1])?,
+        [("only-here.png".to_owned(), Some(b"local only".to_vec()))]
+    );
+    Ok(())
+}
+
+#[test]
+fn downloaded_media_is_not_uploaded_back() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    fixture.seed_default()?;
+    let transport = MockTransport::new()
+        .with_response(SyncMethod::MediaBegin, media_begin(1)?)
+        .with_response(
+            SyncMethod::MediaChanges,
+            media_changes_response(&[(
+                "flag.png",
+                1,
+                "b297e6188e634a5e3ec2d366d8ec7cf3564af58a",
+            )])?,
+        )
+        .with_response(
+            SyncMethod::MediaDownload,
+            media_download_response("flag.png", b"flag bytes")?,
+        );
+    let mut client = fixture.client(transport)?;
+
+    client.sync_media()?;
+    assert_eq!(fs::read(fixture.media.join("flag.png"))?, b"flag bytes");
+    let downloaded = client.transport().request_count();
+
+    client.sync_media_with_usn(1)?;
+    assert_eq!(client.transport().request_count(), downloaded);
     Ok(())
 }
 
@@ -2577,7 +3225,7 @@ fn failed_media_refill_keeps_retrying() -> TestResult {
     );
 
     fs::create_dir_all(&fixture.media)?;
-    fs::write(fixture.media.join("partial.png"), b"partial")?;
+    fs::write(fixture.media.join(".partial"), b"partial")?;
 
     assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
     client.sync_media()?;
@@ -2595,6 +3243,7 @@ fn a_media_refill_resumes_from_its_checkpoint() -> TestResult {
     fixture.make_collection((100, 100, 1))?;
     fs::create_dir_all(&fixture.media)?;
     fs::write(fixture.media.join("old.png"), b"old bytes")?;
+    mark_media_synced(&fixture.media);
     write_state(
         &fixture.state_path,
         &SyncState {
@@ -2644,6 +3293,7 @@ fn incremental_media_sync_starts_at_the_checkpoint() -> TestResult {
     fixture.make_collection((100, 100, 1))?;
     fs::create_dir_all(&fixture.media)?;
     fs::write(fixture.media.join("old.png"), b"old bytes")?;
+    mark_media_synced(&fixture.media);
     write_state(
         &fixture.state_path,
         &SyncState {
@@ -3051,6 +3701,10 @@ impl SyncTransport for ParallelMedia {
             .map(SyncResponse::from)
     }
 
+    fn media_upload(&mut self, _body: &[u8]) -> crate::Result<SyncResponse> {
+        Err(SyncError::Decode("unexpected media upload".to_owned()))
+    }
+
     fn media_download_worker(&self) -> Option<Box<dyn SyncTransport>> {
         Some(Box::new(self.clone()))
     }
@@ -3248,6 +3902,10 @@ impl SyncTransport for ScriptedMedia {
             .map(SyncResponse::from)
     }
 
+    fn media_upload(&mut self, _body: &[u8]) -> crate::Result<SyncResponse> {
+        Err(SyncError::Decode("unexpected media upload".to_owned()))
+    }
+
     fn media_download_worker(&self) -> Option<Box<dyn SyncTransport>> {
         Some(Box::new(self.clone()))
     }
@@ -3412,6 +4070,10 @@ impl SyncTransport for EditingDownload {
 
     fn media_changes(&mut self, body: &[u8]) -> crate::Result<SyncResponse> {
         self.inner.media_changes(body)
+    }
+
+    fn media_upload(&mut self, body: &[u8]) -> crate::Result<SyncResponse> {
+        self.inner.media_upload(body)
     }
 
     fn media_download(&mut self, body: &[u8]) -> crate::Result<SyncResponse> {

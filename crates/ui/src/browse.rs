@@ -102,10 +102,12 @@ pub enum UndoEntry {
     },
     /// The tags each note had before a tag prompt wrote to it.
     Tags { before: Vec<(Id, Vec<String>)> },
-    /// What a removal deleted, and the cards it dropped from the session.
+    /// What a removal deleted, the cards it dropped from the session, and the
+    /// media it moved to the trash.
     Removed {
         removed: RemovedCards,
         session: Vec<Card>,
+        pruned: Vec<ranki_format::PrunedMedia>,
     },
 }
 

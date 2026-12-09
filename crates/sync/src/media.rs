@@ -1,17 +1,30 @@
-//! `AnkiWeb` media download used after a full collection download.
+//! The `AnkiWeb` media protocol: manifest changes, downloads, and uploads.
 
-use crate::error::{Result, SyncError};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
 use std::fs;
-use std::io::{Cursor, ErrorKind, Read, Write};
+use std::io::Result as IoResult;
+use std::io::{Cursor, Read, Write};
 use std::path::{Component, Path};
 use tempfile::Builder;
+use zip::result::ZipError;
+use zip::write::FileOptions;
 
-/// Anki downloads at most 25 files in one media ZIP.
+use crate::error::{Result, SyncError};
+
+/// `AnkiWeb` sends at most 25 files in one media ZIP.
 pub const DOWNLOAD_BATCH: usize = 25;
+
+/// `AnkiWeb` accepts at most 25 files or deletions in one upload ZIP.
+pub const UPLOAD_BATCH: usize = 25;
+
+/// `AnkiWeb` refuses a media file at or above 100 MiB.
+pub const MAX_UPLOAD_FILE_BYTES: u64 = 100 * 1024 * 1024;
+
+/// One upload stops looking for more files past this many bytes.
+pub const UPLOAD_TARGET_BYTES: usize = 2_621_440;
 
 #[derive(Serialize)]
 pub struct BeginRequest {
@@ -80,6 +93,74 @@ pub fn parse_changes(bytes: &[u8]) -> Result<Vec<MediaChange>> {
     reply.into_data()
 }
 
+#[derive(Deserialize)]
+struct UploadReplyWire(usize, i32);
+
+/// What the server took from an upload ZIP.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UploadReply {
+    /// Entries the server stored, counted from the start of the ZIP.
+    pub processed: usize,
+    /// Server media USN after the upload.
+    pub current_usn: i32,
+}
+
+pub fn parse_upload(bytes: &[u8]) -> Result<UploadReply> {
+    let reply: JsonReply<UploadReplyWire> = serde_json::from_slice(bytes)?;
+    let UploadReplyWire(processed, current_usn) = reply.into_data()?;
+    Ok(UploadReply {
+        processed,
+        current_usn,
+    })
+}
+
+/// One entry of an upload ZIP: file bytes, or `None` to delete the name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UploadEntry {
+    pub name: String,
+    pub data: Option<Vec<u8>>,
+}
+
+/// Builds the ZIP that `msync/uploadChanges` takes.
+///
+/// `_meta` lists every entry as `[filename, stored name or null]`, where a
+/// null stored name means the entry is a deletion.
+///
+/// # Errors
+///
+/// Returns an error when the ZIP cannot be built.
+pub fn zip_upload(entries: &[UploadEntry]) -> Result<Vec<u8>> {
+    let options: FileOptions<'_, '_, ()> = FileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut meta = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.iter().enumerate() {
+        let stored = match &entry.data {
+            Some(data) => {
+                let stored = index.to_string();
+                zip.start_file(stored.as_str(), options)
+                    .map_err(|error| zip_error(&error))?;
+                zip.write_all(data)?;
+                Some(stored)
+            }
+            None => None,
+        };
+        meta.push((entry.name.as_str(), stored));
+    }
+    let encoded = serde_json::to_vec(&meta)?;
+    zip.start_file("_meta", options)
+        .map_err(|error| zip_error(&error))?;
+    zip.write_all(&encoded)?;
+    Ok(zip
+        .finish()
+        .map_err(|error| zip_error(&error))?
+        .into_inner())
+}
+
+fn zip_error(error: &ZipError) -> SyncError {
+    SyncError::Decode(error.to_string())
+}
+
 /// Accepts a single plain filename, never a path or the media ZIP metadata.
 pub fn safe_media_name(name: &str) -> Option<&str> {
     if name == "_meta" || name.is_empty() {
@@ -92,29 +173,42 @@ pub fn safe_media_name(name: &str) -> Option<&str> {
     single.then_some(name)
 }
 
-/// Reports whether the local file already has the server's content.
-pub fn local_matches_sha1(
-    media_dir: &Path,
-    name: &str,
-    remote_sha1: &str,
-) -> Result<bool> {
-    let path = media_dir.join(name);
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Ok(false);
-        }
-        Err(error) => return Err(error.into()),
-    };
-    Ok(sha1_hex(&bytes).eq_ignore_ascii_case(remote_sha1))
-}
-
-fn sha1_hex(bytes: &[u8]) -> String {
+pub fn sha1_hex(bytes: &[u8]) -> String {
     hex::encode(Sha1::digest(bytes))
 }
 
+/// SHA1 of a file's bytes, as `AnkiWeb` reports it.
+pub fn sha1_file(path: &Path) -> IoResult<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha1::new();
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(buffer.get(..read).unwrap_or_default());
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// A media file written from a download ZIP.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtractedFile {
+    pub name: String,
+    pub sha1: String,
+}
+
 /// Writes the files from an `AnkiWeb` media ZIP into the media directory.
-pub fn extract_files(media_dir: &Path, zip: &[u8]) -> Result<usize> {
+///
+/// # Errors
+///
+/// Returns an error when the ZIP cannot be read, names a file outside the
+/// directory, or the write fails.
+pub fn extract_files(
+    media_dir: &Path,
+    zip: &[u8],
+) -> Result<Vec<ExtractedFile>> {
     let mut archive = zip::ZipArchive::new(Cursor::new(zip))
         .map_err(|error| SyncError::Decode(error.to_string()))?;
     let map: HashMap<String, String> = {
@@ -130,7 +224,7 @@ pub fn extract_files(media_dir: &Path, zip: &[u8]) -> Result<usize> {
     }
     fs::create_dir_all(media_dir)?;
 
-    let mut written: usize = 0;
+    let mut written = Vec::new();
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
@@ -159,6 +253,7 @@ pub fn extract_files(media_dir: &Path, zip: &[u8]) -> Result<usize> {
                 "media ZIP has an empty file".to_owned(),
             ));
         }
+        let sha1 = sha1_hex(&bytes);
         let mut file = Builder::new()
             .prefix(".ranki-media-")
             .tempfile_in(media_dir)?;
@@ -166,7 +261,10 @@ pub fn extract_files(media_dir: &Path, zip: &[u8]) -> Result<usize> {
         file.as_file().sync_all()?;
         file.persist(media_dir.join(name))
             .map_err(|error| SyncError::Io(error.to_string()))?;
-        written = written.saturating_add(1);
+        written.push(ExtractedFile {
+            name: name.to_owned(),
+            sha1,
+        });
     }
     Ok(written)
 }
@@ -239,19 +337,70 @@ mod tests {
     fn extracts_named_files_from_a_media_zip() {
         let dir = TempDir::new().expect("tempdir");
         let zip = media_zip(&[("flag.png", b"image bytes")]);
-        assert_eq!(extract_files(dir.path(), &zip).expect("extract"), 1);
+        assert_eq!(
+            extract_files(dir.path(), &zip).expect("extract"),
+            [ExtractedFile {
+                name: "flag.png".to_owned(),
+                sha1: sha1_hex(b"image bytes"),
+            }]
+        );
         assert_eq!(
             fs::read(dir.path().join("flag.png")).expect("read file"),
             b"image bytes"
         );
-        assert!(
-            local_matches_sha1(
-                dir.path(),
-                "flag.png",
-                &sha1_hex(b"image bytes")
-            )
-            .expect("hash")
+    }
+
+    #[test]
+    fn parses_upload_replies() {
+        let reply = framed(&serde_json::json!({
+            "data": [3, 42], "err": ""
+        }));
+        assert_eq!(
+            parse_upload(&reply).expect("upload"),
+            UploadReply {
+                processed: 3,
+                current_usn: 42,
+            }
         );
+        let error = framed(&serde_json::json!({ "err": "no space" }));
+        assert_eq!(
+            parse_upload(&error).unwrap_err(),
+            SyncError::ServerMessage("no space".to_owned())
+        );
+    }
+
+    #[test]
+    fn upload_zip_lists_files_and_deletions() {
+        let entries = [
+            UploadEntry {
+                name: "added.png".to_owned(),
+                data: Some(b"pixels".to_vec()),
+            },
+            UploadEntry {
+                name: "gone.png".to_owned(),
+                data: None,
+            },
+        ];
+        let zip = zip_upload(&entries).expect("zip");
+        let mut archive = zip::ZipArchive::new(Cursor::new(zip)).expect("open");
+        let mut meta = Vec::new();
+        archive
+            .by_name("_meta")
+            .expect("meta")
+            .read_to_end(&mut meta)
+            .expect("read meta");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&meta).expect("json"),
+            serde_json::json!([["added.png", "0"], ["gone.png", null]])
+        );
+        let mut stored = Vec::new();
+        archive
+            .by_name("0")
+            .expect("stored file")
+            .read_to_end(&mut stored)
+            .expect("read stored");
+        assert_eq!(stored, b"pixels");
+        assert_eq!(archive.len(), 2);
     }
 
     #[test]

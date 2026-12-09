@@ -4,8 +4,9 @@
 use super::{
     EPS, Fixture, Rt, STEP, assert_bar_shows, assert_close, assert_menu_rows,
     assert_near, bar_panel, by_key, click_key, click_key_with, contains,
-    counting_seed, descendants, double_click_key, expand_browse_decks, near,
-    no_save, press, row_count, runtime_at, seed, start_review, text, text_in,
+    counting_seed, descendants, double_click_key, expand_browse_decks,
+    fields_seed, near, no_save, press, row_count, runtime_at, seed,
+    start_review, text, text_in,
 };
 use crate::theme::Space;
 use crate::{
@@ -16,6 +17,7 @@ use crate::{
 use ranki_model::{CardQueue, NewNote, StockModelKind};
 use rune::text::primary_extents;
 use rune::{Color, Key, Mods, TextStyle, accesskit::Toggled};
+use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -2558,6 +2560,39 @@ fn browse_dropping_the_anchor_loads_the_next_one() -> Result<(), String> {
     assert!(
         f.rt.state.browse.rows.contains_key(&ids[0]),
         "the card the preview falls back to is loaded"
+    );
+    Ok(())
+}
+
+#[test]
+fn removing_a_browse_card_deletes_media_no_note_names_any_more()
+-> Result<(), String> {
+    let mut f = fields_seed(&[("<img src=\"pic.png\">", "back")])?;
+    let media = f.dir.path().join("collection.media");
+    fs::create_dir_all(&media).map_err(|error| error.to_string())?;
+    fs::write(media.join("pic.png"), b"pixels")
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id = f.cards[0];
+    let directory = media.clone();
+    f.rt.update(move |state, tx| {
+        state.options.paths.media_dir = directory;
+        browse::remove_cards(state, &[id], tx);
+    });
+    f.rt.frame(STEP);
+    assert!(
+        !media.join("pic.png").exists(),
+        "the image goes with the card"
+    );
+
+    f.rt.update(|state, tx| dispatch(state, UiAction::Undo, tx));
+    f.rt.frame(STEP);
+    assert_eq!(
+        fs::read(media.join("pic.png")).map_err(|error| error.to_string())?,
+        b"pixels",
+        "undo puts the image back"
     );
     Ok(())
 }

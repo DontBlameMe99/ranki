@@ -6,6 +6,8 @@
 
 use std::path::Path;
 
+use ranki_storage::Collection;
+
 use ranki_format::shared::LinkedSource;
 use ranki_format::shared::UpdateSummary;
 use ranki_format::shared::forget_links;
@@ -21,6 +23,34 @@ use crate::CliResult;
 use crate::output::emit_status;
 use crate::output::write_json;
 use crate::output::write_line;
+
+/// Removes the media a deleted note named and nothing names any more.
+///
+/// The next media sync uploads the removals, so `AnkiWeb` drops them too. The
+/// files wait in `media.trash` beside the media folder. A collection that
+/// cannot be read or a file that cannot be moved is reported instead of
+/// failing the delete, which already landed.
+pub fn prune_media(
+    collection: &Collection,
+    media_dir: &Path,
+    fields: &[String],
+) {
+    match ranki_format::remove_unused_media(
+        collection.path(),
+        media_dir,
+        fields,
+    ) {
+        Ok(removed) if !removed.is_empty() => {
+            eprintln!(
+                "ranki: media: removed {} unused {}",
+                removed.len(),
+                if removed.len() == 1 { "file" } else { "files" }
+            );
+        }
+        Ok(_) => {}
+        Err(error) => eprintln!("ranki: media: {error}"),
+    }
+}
 
 /// Merges newer copies of every linked package.
 ///

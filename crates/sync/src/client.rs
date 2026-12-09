@@ -1,5 +1,6 @@
 use crate::error::{Result, SyncError};
 use crate::media;
+use crate::media_db::{self, MediaDb, MediaFile};
 use crate::merge;
 use crate::state::SyncState;
 use crate::transport::{
@@ -193,8 +194,9 @@ pub type MediaProgressFn = Arc<dyn Fn(MediaProgress) + Send + Sync>;
 /// Minimal `AnkiWeb` v11 collection sync client.
 ///
 /// The client stores only the host key and sync metadata in its state file.
-/// [`SyncClient::sync_media`] adds or replaces local media files. Media is
-/// never deleted.
+/// [`SyncClient::sync_media`] keeps the media folder in step with `AnkiWeb`:
+/// it downloads files this copy lacks, deletes the ones the server removed,
+/// and uploads the ones it added or deleted.
 pub struct SyncClient<T: SyncTransport> {
     transport: T,
     state: SyncState,
@@ -205,6 +207,7 @@ pub struct SyncClient<T: SyncTransport> {
     expected_local_mod: Option<i64>,
     stage_install: bool,
     staged: Option<StagedCollection>,
+    media_db: Option<MediaDb>,
 }
 
 impl<T: SyncTransport> SyncClient<T> {
@@ -238,6 +241,7 @@ impl<T: SyncTransport> SyncClient<T> {
             expected_local_mod: None,
             stage_install: false,
             staged: None,
+            media_db: None,
         })
     }
 
@@ -282,8 +286,10 @@ impl<T: SyncTransport> SyncClient<T> {
         &self.collection
     }
 
-    /// Media directory supplied by the caller. Full download adds or replaces
-    /// files here; it never deletes them.
+    /// Media directory supplied by the caller.
+    ///
+    /// A media sync adds, replaces, and deletes files here, following
+    /// `AnkiWeb` in both directions.
     #[must_use]
     pub fn media_dir(&self) -> &Path {
         &self.media_dir
@@ -543,17 +549,21 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok(SyncOutcome::Merged)
     }
 
-    /// Refreshes local media from `AnkiWeb`.
+    /// Keeps local media in step with `AnkiWeb`.
     ///
     /// Callers run this after the collection sync, so a large media library
-    /// never holds up the collection itself. Only changes newer than the last
-    /// checkpoint are fetched, unless the media folder is empty and needs a
-    /// refill. Each completed group of changes advances the checkpoint, so a
-    /// refresh that is closed part way through resumes from there.
+    /// never holds up the collection itself. The folder is compared with its
+    /// media database first, then files the server added or replaced are
+    /// downloaded and files it deleted are removed here, and files this copy
+    /// added, changed, or deleted are uploaded.
     ///
-    /// Files already present with the server's hash are left untouched.
-    /// Batches, which `AnkiWeb` caps at 25 files, download in parallel when the
-    /// transport can clone itself.
+    /// Only manifest changes newer than the last checkpoint are fetched, unless
+    /// the media folder is empty and needs a refill, or the folder has never
+    /// been compared with `AnkiWeb` and needs one walk of the whole manifest.
+    /// Each completed group of changes advances the checkpoint, so a refresh
+    /// that is closed part way through resumes from there. Batches, which
+    /// `AnkiWeb` caps at 25 files, download in parallel when the transport can
+    /// clone itself.
     ///
     /// # Errors
     ///
@@ -565,7 +575,7 @@ impl<T: SyncTransport> SyncClient<T> {
         self.sync_media_with_usn(server_usn)
     }
 
-    /// Refreshes local media with a server USN the caller already fetched.
+    /// Keeps local media in step with a server USN the caller already fetched.
     ///
     /// Pass [`RemoteStatus::media_usn`] from [`Self::status`] to avoid another
     /// media begin request. Checkpoints and refills follow the same rules as
@@ -577,33 +587,33 @@ impl<T: SyncTransport> SyncClient<T> {
     /// the state file cannot be written.
     pub fn sync_media_with_usn(&mut self, server_usn: i32) -> Result<()> {
         self.require_host_key()?;
-        if server_usn <= 0 {
-            return Ok(());
-        }
-
         let empty = self.media_dir_is_empty();
+        let untracked = self.scan_media()?;
+        let pending = self.media_db()?.has_pending()?;
         let matching = server_usn == self.state.last_media_usn;
-        if matching && !self.state.media_refill_needed && !empty {
+        if matching && !self.state.media_refill_needed && !empty && !pending {
             return Ok(());
         }
-        if matching && !self.state.media_refill_needed {
-            self.state.media_refill_needed = true;
-            self.state.save(&self.state_path)?;
+        if untracked && !empty && self.state.media_scan_usn != 0 {
+            // Files that predate the change log were never compared with
+            // AnkiWeb. Walk the whole manifest once, so the library the server
+            // already has is matched instead of uploaded again.
+            self.restart_media_walk()?;
         }
         fs::create_dir_all(&self.media_dir)?;
 
         let start_usn = self.media_start_usn(server_usn, empty);
-        if start_usn == server_usn {
-            return self.finish_media_refresh(server_usn);
+        if start_usn < server_usn {
+            self.refresh_media(start_usn, server_usn, empty)?;
         }
-        if start_usn == 0 {
-            self.state.media_scan_usn = 0;
-            self.state.media_refill_needed = true;
-            self.state.save(&self.state_path)?;
-        }
+        let usn = self.send_media_changes(server_usn)?;
+        self.finish_media_refresh(usn)
+    }
 
-        self.refresh_media(start_usn, server_usn)?;
-        self.finish_media_refresh(server_usn)
+    fn restart_media_walk(&mut self) -> Result<()> {
+        self.state.media_scan_usn = 0;
+        self.state.media_refill_needed = true;
+        self.state.save(&self.state_path)
     }
 
     /// Manifest cursor the refresh starts from.
@@ -620,8 +630,48 @@ impl<T: SyncTransport> SyncClient<T> {
         }
     }
 
-    fn refresh_media(&mut self, start_usn: i32, server_usn: i32) -> Result<()> {
-        let missing = self.missing_media(start_usn, server_usn)?;
+    fn scan_media(&mut self) -> Result<bool> {
+        let directory = self.media_dir.clone();
+        let database = self.media_db()?;
+        let untracked = database.untracked()?;
+        database.scan(&directory)?;
+        Ok(untracked)
+    }
+
+    fn media_db(&mut self) -> Result<&mut MediaDb> {
+        if self.media_db.is_none() {
+            let path = media_db::db_path(&self.media_dir);
+            self.media_db = Some(MediaDb::open(&path)?);
+        }
+        self.media_db.as_mut().map_or_else(
+            || {
+                Err(SyncError::Io(
+                    "media database could not be opened".to_owned(),
+                ))
+            },
+            Ok,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a refresh needs its cursor, the server's, and the folder state"
+    )]
+    fn refresh_media(
+        &mut self,
+        start_usn: i32,
+        server_usn: i32,
+        empty: bool,
+    ) -> Result<()> {
+        if empty {
+            // Nothing is left on disk, so every server file has to come back
+            // even though the rows say this copy already had them.
+            self.media_db()?.clear()?;
+        }
+        if start_usn == 0 {
+            self.restart_media_walk()?;
+        }
+        let missing = self.plan_media_changes(start_usn, server_usn)?;
         let mut plan = DownloadPlan::new(&missing)?;
         self.report_media(MediaProgress {
             done: 0,
@@ -637,14 +687,19 @@ impl<T: SyncTransport> SyncClient<T> {
         } else {
             self.download_media_sequential(&mut plan, &mut next_group)?;
         }
+        // The refill wrote files and dropped the folder's stamp, so record
+        // where the folder stands now. Without it the next sync reads the
+        // folder as never compared and walks the manifest it just walked.
+        self.scan_media()?;
         Ok(())
     }
 
-    fn finish_media_refresh(&mut self, server_usn: i32) -> Result<()> {
-        self.state.last_media_usn = server_usn;
-        self.state.media_scan_usn = server_usn;
+    fn finish_media_refresh(&mut self, usn: i32) -> Result<()> {
+        self.state.last_media_usn = usn;
+        self.state.media_scan_usn = usn;
         self.state.media_refill_needed = false;
-        self.state.save(&self.state_path)
+        self.state.save(&self.state_path)?;
+        self.media_db()?.set_usn(usn)
     }
 
     fn download_media_sequential(
@@ -755,9 +810,12 @@ impl<T: SyncTransport> SyncClient<T> {
         self.state.save(&self.state_path)
     }
 
-    fn extract(&self, response: &SyncResponse) -> Result<usize> {
+    fn extract(&mut self, response: &SyncResponse) -> Result<usize> {
         let zip = wire::decode(response)?;
-        media::extract_files(&self.media_dir, &zip)
+        let files = media::extract_files(&self.media_dir, &zip)?;
+        let directory = self.media_dir.clone();
+        self.media_db()?.record_downloaded(&directory, &files)?;
+        Ok(files.len())
     }
 
     fn media_server_usn(&mut self) -> Result<i32> {
@@ -768,13 +826,13 @@ impl<T: SyncTransport> SyncClient<T> {
         media::parse_begin(&wire::decode(&response)?)
     }
 
-    /// Collects groups of names that are missing locally or differ from the
-    /// server, paired with the highest USN in each manifest batch.
+    /// Collects the files each manifest batch tells this copy to download,
+    /// applying the deletions and the rows the server already matches.
     #[expect(
         clippy::excessive_nesting,
         reason = "the manifest walk keeps its cursor and errors local"
     )]
-    fn missing_media(
+    fn plan_media_changes(
         &mut self,
         start_usn: i32,
         server_usn: i32,
@@ -797,7 +855,7 @@ impl<T: SyncTransport> SyncClient<T> {
                 ));
             }
             last_usn = highest;
-            let names = self.missing_names(&batch)?;
+            let names = self.apply_media_changes(&batch)?;
             groups.push(MediaChangesGroup {
                 end_usn: highest,
                 names,
@@ -815,31 +873,155 @@ impl<T: SyncTransport> SyncClient<T> {
         media::parse_changes(&wire::decode(&response)?)
     }
 
-    fn missing_names(
-        &self,
+    /// Moves the files the server removed to the trash, records the rows it
+    /// already matches, and returns the names to download.
+    fn apply_media_changes(
+        &mut self,
         batch: &[media::MediaChange],
     ) -> Result<Vec<String>> {
-        let names = batch
-            .iter()
-            .map(|change| self.missing_name(change))
-            .collect::<Result<Vec<_>>>()?;
-        Ok(names.into_iter().flatten().collect())
+        let mut actions = ChangesToApply::default();
+        for change in batch {
+            self.sort_change(change, &mut actions)?;
+        }
+        for name in &actions.deletions {
+            trash_media(&self.media_dir, name)?;
+        }
+        let database = self.media_db()?;
+        database.forget(&actions.deletions)?;
+        database.mark_clean(&actions.clean)?;
+        Ok(actions.downloads)
     }
 
-    fn missing_name(
-        &self,
+    fn sort_change(
+        &mut self,
         change: &media::MediaChange,
-    ) -> Result<Option<String>> {
-        if change.sha1.is_empty() {
-            return Ok(None);
-        }
+        actions: &mut ChangesToApply,
+    ) -> Result<()> {
         let Some(name) = media::safe_media_name(&change.fname) else {
-            return Ok(None);
+            return Ok(());
         };
-        if media::local_matches_sha1(&self.media_dir, name, &change.sha1)? {
+        let local = self.media_db()?.entry(name)?;
+        match required_change(local.as_ref(), &change.sha1) {
+            RequiredChange::Nothing => {}
+            RequiredChange::Download => actions.downloads.push(name.to_owned()),
+            RequiredChange::Delete => actions.deletions.push(name.to_owned()),
+            RequiredChange::Clean => actions.clean.push(name.to_owned()),
+        }
+        Ok(())
+    }
+
+    /// Uploads pending media in batches and returns the server USN it reached.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "the batch loop exits on three different results"
+    )]
+    fn send_media_changes(&mut self, mut usn: i32) -> Result<i32> {
+        loop {
+            let pending = self.media_db()?.pending(media::UPLOAD_BATCH)?;
+            if pending.is_empty() {
+                return Ok(usn);
+            }
+            match self.send_media_batch(&pending, usn)? {
+                Some(next) => usn = next,
+                None => return Ok(usn),
+            }
+        }
+    }
+
+    /// Sends one batch, returning the server USN, or `None` when the server
+    /// stopped before it took anything and another batch would not help.
+    fn send_media_batch(
+        &mut self,
+        pending: &[MediaFile],
+        usn: i32,
+    ) -> Result<Option<i32>> {
+        let Some(batch) = self.upload_batch(pending)? else {
+            return Ok(Some(usn));
+        };
+        let body = wire::frame(&media::zip_upload(&batch.entries)?)?;
+        let response = self.send(SyncMethod::MediaUpload, &body)?;
+        let reply = media::parse_upload(&wire::decode(&response)?)?;
+        let processed = reply.processed.min(batch.entries.len());
+        let accepted = batch.entries.get(..processed).ok_or_else(|| {
+            SyncError::Decode("upload was not counted".to_owned())
+        })?;
+        let names = |kept: bool| {
+            accepted
+                .iter()
+                .filter(move |entry| entry.data.is_some() == kept)
+                .map(|entry| entry.name.clone())
+                .collect::<Vec<_>>()
+        };
+        let clean = names(true);
+        let gone = names(false);
+        let database = self.media_db()?;
+        database.mark_clean(&clean)?;
+        // AnkiWeb has no use for a row whose file is gone on both sides.
+        database.forget(&gone)?;
+        if processed == 0 {
             return Ok(None);
         }
-        Ok(Some(name.to_owned()))
+        let count = i32::try_from(processed).unwrap_or(i32::MAX);
+        if reply.current_usn == usn.saturating_add(count) {
+            return Ok(Some(reply.current_usn));
+        }
+        Ok(Some(usn))
+    }
+
+    /// Reads one batch for upload, dropping entries the server would refuse.
+    ///
+    /// The batch stops at `AnkiWeb`'s file count or once it holds more bytes
+    /// than one upload should, so a folder of large images never sits in
+    /// memory at once.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "the batch stops on a file count, a byte budget, or a refusal"
+    )]
+    fn upload_batch(
+        &mut self,
+        pending: &[MediaFile],
+    ) -> Result<Option<UploadBatch>> {
+        let mut batch = UploadBatch::default();
+        let mut refused = Vec::new();
+        let mut bytes = 0_usize;
+        for file in pending {
+            if bytes > media::UPLOAD_TARGET_BYTES {
+                break;
+            }
+            let added = self.add_upload_entry(file, &mut batch, &mut refused);
+            bytes = bytes.saturating_add(added);
+        }
+        if !refused.is_empty() {
+            self.media_db()?.forget(&refused)?;
+        }
+        Ok((!batch.entries.is_empty()).then_some(batch))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one entry needs its row, both output lists, and the batch"
+    )]
+    fn add_upload_entry(
+        &self,
+        file: &MediaFile,
+        batch: &mut UploadBatch,
+        refused: &mut Vec<String>,
+    ) -> usize {
+        let data = match upload_contents(self.media_dir.join(&file.name), file)
+        {
+            UploadContents::Data(data) => Some(data),
+            UploadContents::Delete => None,
+            UploadContents::Refused => {
+                refused.push(file.name.clone());
+                return 0;
+            }
+        };
+        let added = data.as_ref().map_or(0, Vec::len);
+        batch.entries.push(media::UploadEntry {
+            name: file.name.clone(),
+            data,
+        });
+        added
     }
 
     fn report_media(&self, progress: MediaProgress) {
@@ -848,11 +1030,23 @@ impl<T: SyncTransport> SyncClient<T> {
         }
     }
 
+    /// Whether the folder holds no file `AnkiWeb` carries.
+    ///
+    /// A stray `.DS_Store` or a leftover staging file must not make a wiped
+    /// folder look full, because a folder with known rows and no files is read
+    /// as a refill, while a full folder would turn every row into a deletion
+    /// and upload that to `AnkiWeb`.
     fn media_dir_is_empty(&self) -> bool {
-        match fs::read_dir(&self.media_dir) {
-            Ok(mut entries) => entries.next().is_none(),
-            Err(error) => error.kind() == ErrorKind::NotFound,
-        }
+        let entries = match fs::read_dir(&self.media_dir) {
+            Ok(entries) => entries,
+            Err(error) => return error.kind() == ErrorKind::NotFound,
+        };
+        !entries.flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(media_db::syncable_name)
+        })
     }
 
     /// Run one safe automatic sync.
@@ -1360,6 +1554,7 @@ fn attempt_transport<T: SyncTransport + ?Sized>(
             SyncMethod::Download => transport.download(body),
             SyncMethod::MediaBegin => transport.media_begin(body),
             SyncMethod::MediaChanges => transport.media_changes(body),
+            SyncMethod::MediaUpload => transport.media_upload(body),
             SyncMethod::MediaDownload => transport.media_download(body),
         };
         let retry =
@@ -1372,6 +1567,128 @@ fn attempt_transport<T: SyncTransport + ?Sized>(
             .saturating_mul(u32::from(attempt).saturating_add(1));
         sleep(delay);
         attempt = attempt.saturating_add(1);
+    }
+}
+
+/// What one server manifest change asks of this copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RequiredChange {
+    /// The two copies already agree.
+    Nothing,
+    /// This copy lacks the server's file, or has an older version of it.
+    Download,
+    /// The server deleted a file this copy still had.
+    Delete,
+    /// This copy's pending upload is already the server's copy.
+    Clean,
+}
+
+/// Picks what a manifest change needs, matching Anki's rules.
+///
+/// A file both copies changed keeps the server's version, unless this copy has
+/// a deletion pending: then the deletion is uploaded and the server's copy is
+/// taken, depending on which side still has a file.
+fn required_change(
+    known: Option<&MediaFile>,
+    remote_sha1: &str,
+) -> RequiredChange {
+    let Some(file) = known else {
+        return if remote_sha1.is_empty() {
+            RequiredChange::Nothing
+        } else {
+            RequiredChange::Download
+        };
+    };
+    let server_deleted = remote_sha1.is_empty();
+    if file.sha1.is_none() {
+        return if server_deleted {
+            RequiredChange::Delete
+        } else {
+            RequiredChange::Download
+        };
+    }
+    if server_deleted {
+        return if file.pending {
+            RequiredChange::Nothing
+        } else {
+            RequiredChange::Delete
+        };
+    }
+    let same = file
+        .sha1
+        .as_deref()
+        .is_some_and(|sha1| sha1.eq_ignore_ascii_case(remote_sha1));
+    match (same, file.pending) {
+        (true, true) => RequiredChange::Clean,
+        (true, false) => RequiredChange::Nothing,
+        (false, _) => RequiredChange::Download,
+    }
+}
+
+/// One batch of media files and deletions ready for upload.
+#[derive(Default)]
+struct UploadBatch {
+    entries: Vec<media::UploadEntry>,
+}
+
+/// What one manifest batch asks this copy to do.
+#[derive(Default)]
+struct ChangesToApply {
+    downloads: Vec<String>,
+    deletions: Vec<String>,
+    clean: Vec<String>,
+}
+
+/// What an upload batch carries for one file.
+enum UploadContents {
+    Data(Vec<u8>),
+    Delete,
+    Refused,
+}
+
+/// Reads a pending file's bytes for upload.
+///
+/// A file that is gone counts as a deletion, because the server may still have
+/// it. An empty or oversized file is refused, since `AnkiWeb` would reject the
+/// whole batch. A file this process cannot read, or one whose name the server
+/// cannot carry, is refused too: Anki drops the same entries rather than
+/// stopping every later sync on them.
+fn upload_contents(path: PathBuf, file: &MediaFile) -> UploadContents {
+    if file.sha1.is_none() {
+        return UploadContents::Delete;
+    }
+    if !unicode_normalization::is_nfc(&file.name) {
+        return UploadContents::Refused;
+    }
+    let data = match fs::read(path) {
+        Ok(data) => data,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return UploadContents::Delete;
+        }
+        Err(_) => return UploadContents::Refused,
+    };
+    let usable = !data.is_empty()
+        && u64::try_from(data.len()).unwrap_or(u64::MAX)
+            <= media::MAX_UPLOAD_FILE_BYTES;
+    if usable {
+        UploadContents::Data(data)
+    } else {
+        UploadContents::Refused
+    }
+}
+
+/// Moves a file the server dropped into the trash folder beside the media
+/// folder, as Anki does.
+///
+/// The file stays recoverable there, so a deletion another device made is not
+/// the one place this change destroys something without an undo.
+fn trash_media(media_dir: &Path, name: &str) -> Result<()> {
+    let trash = media_dir.with_file_name("media.trash");
+    fs::create_dir_all(&trash)?;
+    match fs::rename(media_dir.join(name), trash.join(name)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
     }
 }
 

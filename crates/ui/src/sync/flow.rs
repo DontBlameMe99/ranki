@@ -983,9 +983,13 @@ mod tests {
         frame(&mut state, 200.0, &mut tx);
 
         assert!(state.store.card(card).expect("card").is_some());
+        // A stamp is a millisecond time, and this clock can tie or step back,
+        // so compare against the collection's own stamp before the write
+        // rather than the remote copy's.
         assert_ne!(
             state.store.collection_modified().expect("written stamp"),
-            remote_mod
+            local_mod,
+            "the write moved the collection's stamp"
         );
         let error = state.sync.error.as_deref().unwrap_or_default();
         assert!(error.contains("not installed"), "{error}");

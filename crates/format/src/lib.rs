@@ -34,8 +34,11 @@ use rusqlite::params_from_iter;
 use serde_json::Value;
 use tempfile::NamedTempFile;
 
+pub use crate::media::PrunedMedia;
 use crate::media::copy_media_with_db;
 use crate::media::is_static_media_name;
+pub use crate::media::remove_unused_media;
+pub use crate::media::restore_media;
 use crate::media_db::media_db_path;
 use crate::package::choose_version;
 use crate::package::collection_reference_index;
