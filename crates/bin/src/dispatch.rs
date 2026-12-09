@@ -121,14 +121,21 @@ pub fn dispatch_command(
             merge_notetypes,
             no_scheduling,
             no_deck_configs,
+            no_media,
             ..
         } => {
+            if run.restore_command && no_media {
+                return Err(CliError::Message(String::from(
+                    "import: --no-media does not apply to a colpkg restore",
+                )));
+            }
             let options = ranki_format::ImportOptions {
                 update_notes,
                 update_notetypes,
                 merge_notetypes,
                 with_scheduling: !no_scheduling,
                 with_deck_configs: !no_deck_configs,
+                with_media: !no_media,
             };
             let staged = run.import_snapshot.as_ref().map_or_else(
                 || package.clone(),

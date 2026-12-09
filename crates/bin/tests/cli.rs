@@ -734,6 +734,58 @@ fn export_flags_control_envelope_and_media() {
 }
 
 #[test]
+fn import_no_media_leaves_the_packages_media_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Isolated::new(&dir, "import-media-source");
+    let destination = Isolated::new(&dir, "import-media-destination");
+    let package = dir.path().join("media.apkg");
+    let package_arg = package.to_str().unwrap();
+
+    source.run(&[
+        "add-note",
+        "--model",
+        "1",
+        "--deck",
+        "1",
+        "--field",
+        "<img src=pic.png> front",
+        "--field",
+        "back",
+    ]);
+    fs::create_dir_all(source.media()).unwrap();
+    fs::write(source.media().join("pic.png"), b"image").unwrap();
+    source.run(&["export", package_arg]);
+
+    let report = destination.run(&["import", package_arg, "--no-media"]);
+    assert!(report.contains("cards=1 media=0"), "{report}");
+    let media = destination.media();
+    assert!(!media.join("pic.png").exists());
+    assert!(!media.with_extension("media.db2").exists());
+    assert_ne!(destination.run(&["search", "front"]).trim(), "");
+}
+
+#[test]
+fn import_refuses_no_media_for_a_colpkg_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Isolated::new(&dir, "restore-media-source");
+    let package = dir.path().join("backup.colpkg");
+    let package_arg = package.to_str().unwrap();
+    source.run(&["export-colpkg", package_arg]);
+
+    let output = source
+        .command()
+        .args(["import", package_arg, "--yes", "--no-media"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("--no-media"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn colpkg_import_replaces_collection_and_restores_conflicting_media() {
     let dir = tempfile::tempdir().unwrap();
     let source = Isolated::new(&dir, "restore-source");

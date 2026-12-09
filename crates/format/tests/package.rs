@@ -9,6 +9,7 @@ use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
 use ranki_format::ExportOptions;
+use ranki_format::ImportOptions;
 use ranki_format::PackageKind;
 use ranki_format::detect_package_kind;
 use ranki_format::export_apkg;
@@ -17,6 +18,7 @@ use ranki_format::export_colpkg;
 use ranki_format::export_colpkg_with_options;
 use ranki_format::export_deck_apkg_with_options;
 use ranki_format::import_apkg;
+use ranki_format::import_apkg_with_options;
 use ranki_format::restore_colpkg;
 use ranki_model::NewNote;
 use ranki_model::Store as _;
@@ -313,6 +315,37 @@ fn legacy_one_and_two_packages_read_media_and_ignore_unmapped_entries() {
 }
 
 #[test]
+fn an_import_can_skip_the_packages_media() {
+    let fixture = Fixture::new("<img src=pic.png> front");
+    fs::write(fixture.media.join("pic.png"), b"image").unwrap();
+    let package = fixture.dir.path().join("skip-media.apkg");
+    export_apkg(&fixture.collection, &fixture.media, &package).unwrap();
+
+    let collection = fixture.dir.path().join("skip-media.anki2");
+    let media = fixture.dir.path().join("skip-media.media");
+    let report = import_apkg_with_options(
+        &package,
+        &collection,
+        &media,
+        ImportOptions {
+            with_media: false,
+            ..ImportOptions::default()
+        },
+    )
+    .unwrap();
+
+    assert_eq!(report.media, 0);
+    assert_eq!(report.notes, 1);
+    assert!(!media.join("pic.png").exists());
+    assert!(
+        note_row(&collection)
+            .0
+            .starts_with("<img src=pic.png> front"),
+        "the note keeps its media references"
+    );
+}
+
+#[test]
 fn latest_package_uses_zstd_and_validates_media_metadata() {
     let fixture = Fixture::new("<img src=pic.png> front");
     let collection_bytes = zstd(&fs::read(&fixture.collection).unwrap());
@@ -352,6 +385,21 @@ fn latest_package_uses_zstd_and_validates_media_metadata() {
     )
     .unwrap_err();
     assert!(error.to_string().contains("wrong checksum"), "{error}");
+
+    let collection = fixture.dir.path().join("skip-bad.anki2");
+    let media = fixture.dir.path().join("skip-bad.media");
+    let report = import_apkg_with_options(
+        &bad,
+        &collection,
+        &media,
+        ImportOptions {
+            with_media: false,
+            ..ImportOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(report.media, 0);
+    assert!(!media.join("pic.png").exists());
 }
 
 #[test]

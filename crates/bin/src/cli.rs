@@ -496,6 +496,9 @@ pub enum Command {
         /// Keep the target's deck presets instead of importing new ones.
         #[arg(long)]
         no_deck_configs: bool,
+        /// Do not copy the package's media files.
+        #[arg(long)]
+        no_media: bool,
     },
     /// Export the collection as an Anki package.
     Export {

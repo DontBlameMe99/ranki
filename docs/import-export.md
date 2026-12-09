@@ -9,14 +9,14 @@ ranki export-colpkg backup.colpkg
 
 An `.apkg` import merges notes, cards, and media into the collection.
 `--update-notes` and `--update-notetypes` accept `if-newer` (the default),
-`always`, or `never`. `--no-scheduling`, `--no-deck-configs`, and
+`always`, or `never`. `--no-scheduling`, `--no-deck-configs`, `--no-media`, and
 `--merge-notetypes` change what comes along.
 
-Ranki tells a `.colpkg` from an `.apkg` by its contents, so renaming a file does
-not turn a merge into a restore. A restore replaces the collection and needs
-`--yes`. It validates the package, keeps existing media files, and saves the
-previous collection as `collection.pre-restore.anki2`, or a numbered variant,
-beside it.
+Ranki marks the packages it writes, so renaming one does not turn a merge into
+a restore. A package with no mark is judged by its extension. A restore replaces
+the collection and needs `--yes`. It validates the package, keeps existing media
+files, and saves the previous collection as
+`collection.pre-restore.anki2`, or a numbered variant, beside it.
 
 Export refuses to overwrite an existing file unless you pass `--force`.
 `--no-scheduling`, `--no-deck-configs`, `--no-media`, and `--legacy` control what
@@ -28,9 +28,11 @@ Android. Export .apkg in a deck's menu asks for the file the same way. The
 launch backup and its "Back up now" button are a desktop feature, since they
 rotate copies inside Ranki's data directory, which a phone keeps private.
 
-Import deck on the Decks screen merges `.apkg` files and adds `.csv` notes. It
-refuses a `.colpkg`, since replacing the collection is the command's job. A CSV
-import previews its first rows and maps each column onto a note type field.
+Import deck on the Decks screen merges `.apkg` files and adds `.csv` notes. The
+package dialog chooses whether the package's scheduling and media come along,
+then the import runs. It refuses a `.colpkg`, since replacing the collection is
+the command's job. A CSV import previews its first rows and maps each column
+onto a note type field.
 
 ## Shared decks that update
 

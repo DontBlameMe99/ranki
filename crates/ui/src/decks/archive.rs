@@ -1,7 +1,7 @@
 //! Deck packages: the `.apkg` import and export jobs run off the UI thread.
 
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, PoisonError},
     thread,
 };
@@ -15,10 +15,10 @@ use crate::app::{State as AppState, ToastKind};
 use crate::components::{self, Tip, Tone};
 use crate::icons;
 use crate::save;
-use crate::theme::{Pad, Space, Style, TEXT_LABEL};
+use crate::theme::{Pad, Space, Style, TEXT_CAPTION, TEXT_LABEL};
 
 use super::csv_import::{self, write_notes};
-use super::state::{ArchiveJob, ArchiveResult, Export};
+use super::state::{ArchiveJob, ArchiveResult, Export, Import};
 use super::style::state_colors;
 
 fn run_archive(job: ArchiveJob) -> ArchiveResult {
@@ -29,12 +29,13 @@ fn run_archive(job: ArchiveJob) -> ArchiveResult {
             media_dir,
             name,
             state,
+            options,
         } => {
             let result = ranki_format::import_apkg_with_options(
                 &path,
                 &collection,
                 &media_dir,
-                ranki_format::ImportOptions::default(),
+                options,
             )
             .map(|report| {
                 if let Some(read) = state
@@ -362,29 +363,144 @@ pub(super) fn import_deck(state: &mut AppState, tx: &mut Tx) {
             );
             return;
         }
-        if state.import_running {
+        let kind = ranki_format::detect_package_kind(&path).ok();
+        if !merges(kind, &path) {
             state.toast(
                 ToastKind::Error,
-                "An import is already running. Wait for it to finish.",
+                "A .colpkg replaces the whole collection. Restore it from the command line instead.",
             );
             return;
         }
-        let name = path.display().to_string();
-        let collection = state.options.paths.collection.clone();
-        let media_dir = state.options.paths.media_dir.clone();
-        state.import_running = true;
-        state.toast(ToastKind::Success, format!("Importing {name}..."));
-        spawn_archive(
-            state,
-            ArchiveJob::Import {
-                state: ranki_format::shared::package_state(&path),
-                path,
-                collection,
-                media_dir,
-                name,
-            },
-        );
+        state.decks_ui.import = Some(Import::new(path));
     });
+}
+
+/// The import dialog: what comes along, then the package starts merging.
+pub(super) fn import_dialog(
+    state: &AppState,
+    kit: &kit::Kit,
+    layer: &mut Vec<El>,
+) {
+    let Some(import) = state.decks_ui.import.as_ref() else {
+        return;
+    };
+    let style = state_colors(state);
+    let name = import.path.file_name().map_or_else(
+        || import.path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let body = col()
+        .w_full()
+        .pad(Space::SECTION)
+        .pad_t(Space::NONE)
+        .gap_by(Space::BLOCK)
+        .child(
+            text(name)
+                .font(TEXT_CAPTION)
+                .color(style.colors.subtext)
+                .wrap_anywhere(),
+        )
+        .child(choice(
+            kit,
+            style,
+            "deck-import-scheduling",
+            "Include scheduling information",
+            "Keeps each card's due date and review history from the package. Off starts the cards fresh.",
+            import.with_scheduling,
+            |state: &mut AppState| {
+                if let Some(import) = state.decks_ui.import.as_mut() {
+                    import.with_scheduling = !import.with_scheduling;
+                }
+            },
+        ))
+        .child(choice(
+            kit,
+            style,
+            "deck-import-media",
+            "Include media",
+            "Copies the images and sounds the cards use.",
+            import.with_media,
+            |state: &mut AppState| {
+                if let Some(import) = state.decks_ui.import.as_mut() {
+                    import.with_media = !import.with_media;
+                }
+            },
+        ))
+        .child(
+            row().w_full().justify_end().child(
+                components::button(
+                    style,
+                    Tone::Primary,
+                    &icons::UPLOAD,
+                    "Import",
+                )
+                .key("deck-import-submit")
+                .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
+                    start_import(state);
+                }),
+            ),
+        );
+    kit::Dialog::new("deck-import", "Import deck")
+        .width(420.0)
+        .fit()
+        .open(true)
+        .on_close(|state: &mut AppState| state.decks_ui.import = None)
+        .child(body)
+        .build(kit, layer);
+}
+
+/// Starts the merge with the choices the dialog asked for.
+fn start_import(state: &mut AppState) {
+    let Some(import) = state.decks_ui.import.take() else {
+        return;
+    };
+    let name = import.path.display().to_string();
+    let collection = state.options.paths.collection.clone();
+    let media_dir = state.options.paths.media_dir.clone();
+    let options = import_options(&import);
+    let state_before = ranki_format::shared::package_state(&import.path);
+    state.import_running = true;
+    state.toast(ToastKind::Success, format!("Importing {name}..."));
+    spawn_archive(
+        state,
+        ArchiveJob::Import {
+            state: state_before,
+            path: import.path,
+            collection,
+            media_dir,
+            name,
+            options,
+        },
+    );
+}
+
+/// The package choices the dialog asked for, on Anki's other defaults.
+fn import_options(import: &Import) -> ranki_format::ImportOptions {
+    ranki_format::ImportOptions {
+        with_scheduling: import.with_scheduling,
+        with_media: import.with_media,
+        ..ranki_format::ImportOptions::default()
+    }
+}
+
+/// Seeds the import dialog for the headless renderer.
+pub fn seed_import(state: &mut AppState) {
+    state.decks_ui.import = Some(Import::new(PathBuf::from("shared.apkg")));
+}
+
+/// Whether the package merges instead of replacing the collection.
+///
+/// An unmarked package cannot be told apart from an Anki colpkg by its
+/// contents, so its extension decides, as it does for the command line.
+fn merges(kind: Option<ranki_format::PackageKind>, path: &Path) -> bool {
+    match kind {
+        Some(ranki_format::PackageKind::Apkg) => true,
+        Some(ranki_format::PackageKind::Colpkg) => false,
+        Some(ranki_format::PackageKind::Unknown) | None => !path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("colpkg")),
+    }
 }
 
 fn is_csv(path: &Path) -> bool {
@@ -404,7 +520,7 @@ fn is_anki_package(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
 
     use ranki_model::{DataPaths, NewNote, Store};
@@ -412,8 +528,8 @@ mod tests {
     use rune::FileHandle;
 
     use super::{
-        ArchiveJob, ArchiveResult, Export, export_file_name, package_options,
-        run_archive,
+        ArchiveJob, ArchiveResult, Export, Import, export_file_name,
+        import_options, merges, package_options, run_archive,
     };
     use crate::app::{Launch, State};
 
@@ -506,6 +622,31 @@ mod tests {
         let options = package_options(dialog);
         assert!(!options.with_scheduling, "the package drops the schedule");
         assert!(options.with_media, "the package carries its media");
+    }
+
+    #[test]
+    fn the_import_choices_become_the_package_options() {
+        let dialog = Import::new(PathBuf::from("shared.apkg"));
+        assert!(!dialog.with_scheduling, "scheduling starts off");
+        assert!(dialog.with_media, "media starts on");
+
+        let options = import_options(&dialog);
+        assert!(!options.with_scheduling, "the merge drops the schedule");
+        assert!(options.with_media, "the merge copies its media");
+    }
+
+    #[test]
+    fn an_unmarked_colpkg_is_refused_like_a_marked_one() {
+        use ranki_format::PackageKind;
+
+        let colpkg = Path::new("backup.colpkg");
+        assert!(!merges(Some(PackageKind::Colpkg), colpkg));
+        assert!(!merges(Some(PackageKind::Unknown), colpkg));
+        assert!(!merges(None, colpkg));
+
+        let apkg = Path::new("shared.apkg");
+        assert!(merges(Some(PackageKind::Apkg), apkg));
+        assert!(merges(Some(PackageKind::Unknown), apkg));
     }
 
     #[test]

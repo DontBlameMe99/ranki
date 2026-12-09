@@ -15,7 +15,7 @@ use crate::{
     decks, review, theme,
 };
 use ranki_model::{CardQueue, CardType, NewNote, StockModelKind, Store};
-use rune::{Color, ElementInfo, Key, KeyEvent, Mods};
+use rune::{Color, ElementInfo, FileHandle, Key, KeyEvent, Mods};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -1890,5 +1890,96 @@ fn cancelling_the_export_picker_keeps_the_dialog_and_its_choices()
             .export
             .ok_or("cancelling the picker closed the dialog")?;
     assert!(export.with_scheduling, "the choices outlive the picker");
+    Ok(())
+}
+
+/// An apkg import asks what comes along before it merges.
+#[test]
+fn the_import_dialog_starts_with_scheduling_off_and_media_on()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    click_key(&mut f.rt, "decks-import")?;
+    let package = f.dir.path().join("shared.apkg");
+    f.rt.resolve_file_dialog_handle(Some(FileHandle::from_path(&package)))
+        .map_err(|error| error.to_string())?;
+    f.rt.frame(STEP);
+    {
+        let import =
+            f.rt.state
+                .decks_ui
+                .import
+                .as_ref()
+                .ok_or("the picker opened no dialog")?;
+        assert_eq!(import.path, package, "the dialog keeps the package");
+        assert!(!import.with_scheduling, "scheduling starts off");
+        assert!(import.with_media, "media starts on");
+    }
+
+    click_key(&mut f.rt, "deck-import-scheduling")?;
+    f.rt.frame(STEP);
+    {
+        let import =
+            f.rt.state
+                .decks_ui
+                .import
+                .as_ref()
+                .ok_or("the switch closed it")?;
+        assert!(import.with_scheduling, "the scheduling switch turns on");
+    }
+
+    click_key(&mut f.rt, "deck-import-media")?;
+    f.rt.frame(STEP);
+    {
+        let import =
+            f.rt.state
+                .decks_ui
+                .import
+                .as_ref()
+                .ok_or("the switch closed it")?;
+        assert!(!import.with_media, "the media switch turns off");
+    }
+
+    click_key(&mut f.rt, "deck-import-submit")?;
+    assert!(
+        f.rt.state.decks_ui.import.is_none(),
+        "Import takes the dialog and starts the merge"
+    );
+    Ok(())
+}
+
+/// A colpkg replaces the collection, so it never reaches the merge dialog.
+#[test]
+fn picking_a_colpkg_is_refused_before_the_merge_dialog() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let package = f.dir.path().join("backup.colpkg");
+    ranki_format::export_colpkg(
+        &f.dir.path().join("collection.anki2"),
+        &f.dir.path().join("collection.media"),
+        &package,
+    )
+    .map_err(|error| error.to_string())?;
+
+    click_key(&mut f.rt, "decks-import")?;
+    f.rt.resolve_file_dialog_handle(Some(FileHandle::from_path(&package)))
+        .map_err(|error| error.to_string())?;
+    f.rt.frame(STEP);
+
+    assert!(
+        f.rt.state.decks_ui.import.is_none(),
+        "a restore has no merge choices"
+    );
+    assert!(!f.rt.state.import_running, "nothing starts");
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.text.contains(".colpkg")),
+        "the refusal names the package: {:?}",
+        f.rt.state
+            .toasts
+            .iter()
+            .map(|toast| &toast.text)
+            .collect::<Vec<_>>()
+    );
     Ok(())
 }

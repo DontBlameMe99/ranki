@@ -50,6 +50,24 @@ impl Export {
     }
 }
 
+/// The package import dialog: the file waiting and Anki's two choices.
+pub struct Import {
+    pub path: PathBuf,
+    pub with_scheduling: bool,
+    pub with_media: bool,
+}
+
+impl Import {
+    /// A new dialog, off on scheduling and on media, as Anki opens it.
+    pub const fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            with_scheduling: false,
+            with_media: true,
+        }
+    }
+}
+
 /// A package job running off the UI thread.
 pub(super) enum ArchiveJob {
     Import {
@@ -59,6 +77,7 @@ pub(super) enum ArchiveJob {
         name: String,
         /// The package's state before the import reads it.
         state: Option<ranki_format::shared::PackageState>,
+        options: ranki_format::ImportOptions,
     },
     /// Notes already mapped from a CSV file, written through the store.
     ImportCsv {
@@ -111,6 +130,8 @@ pub struct State {
     pub csv: Option<csv_import::Import>,
     /// The deck waiting for the export dialog's choices.
     pub export: Option<Export>,
+    /// The package waiting for the import dialog's choices.
+    pub import: Option<Import>,
     // `view` rebuilds this cache with only `&self`.
     pub(super) rows: RefCell<Vec<DeckRow>>,
     pub(super) revision: Cell<u64>,
@@ -140,6 +161,7 @@ impl Default for State {
             create_error: None,
             csv: None,
             export: None,
+            import: None,
             rows: RefCell::new(Vec::new()),
             revision: Cell::new(0),
             dirty: Cell::new(true),

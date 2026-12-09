@@ -15,7 +15,7 @@ use crate::{
 use super::{
     State,
     actions::{open_create, start_rename, study, submit_create, submit_rename},
-    archive::{export_dialog, import_deck, open_export},
+    archive::{export_dialog, import_deck, import_dialog, open_export},
     csv_import, refresh,
     style::state_colors,
     tree::{due_total, forecast_height},
@@ -176,6 +176,7 @@ impl State {
         }
         csv_import::dialog(state, kit, layer);
         export_dialog(state, kit, layer);
+        import_dialog(state, kit, layer);
         if let Some(id) = self.rename {
             dialog(
                 state,

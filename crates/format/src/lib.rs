@@ -149,6 +149,7 @@ pub struct ImportOptions {
     pub merge_notetypes: bool,
     pub with_scheduling: bool,
     pub with_deck_configs: bool,
+    pub with_media: bool,
 }
 
 impl Default for ImportOptions {
@@ -159,6 +160,7 @@ impl Default for ImportOptions {
             merge_notetypes: false,
             with_scheduling: true,
             with_deck_configs: true,
+            with_media: true,
         }
     }
 }
@@ -202,7 +204,8 @@ pub fn import_apkg_with_options(
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     schema::ensure_parent(collection)?;
-    let mut contents = package::read_apkg(imported_package, scratch_dir)?;
+    let mut contents =
+        package::read_apkg(imported_package, scratch_dir, options.with_media)?;
     if contents.kind() == PackageKind::Colpkg {
         return Err(FormatError::new(format!(
             "package {} is a colpkg backup of a whole collection; importing it would replace {} instead of merging",
@@ -211,24 +214,28 @@ pub fn import_apkg_with_options(
         )));
     }
     let source_crt = package_creation_time(contents.path())?;
-    let reference_index = {
-        let connection = schema::open_collection(contents.path())?;
-        collection_reference_index(&connection)?
+    let (copied, media_count) = if options.with_media {
+        let reference_index = {
+            let connection = schema::open_collection(contents.path())?;
+            collection_reference_index(&connection)?
+        };
+        contents.media.retain(|entry| {
+            is_static_media_name(&entry.name)
+                || reference_index.contains(&entry.name)
+        });
+        let copied = copy_media_with_db(
+            media_dir,
+            &media_db_path(media_dir),
+            &contents.media,
+        )?;
+        {
+            let connection = schema::open_collection(contents.path())?;
+            rewrite_note_media(&connection, copied.renames())?;
+        }
+        (Some(copied), contents.media.len())
+    } else {
+        (None, 0)
     };
-    contents.media.retain(|entry| {
-        is_static_media_name(&entry.name)
-            || reference_index.contains(&entry.name)
-    });
-    let copied = copy_media_with_db(
-        media_dir,
-        &media_db_path(media_dir),
-        &contents.media,
-    )?;
-    let media_count = contents.media.len();
-    {
-        let connection = schema::open_collection(contents.path())?;
-        rewrite_note_media(&connection, copied.renames())?;
-    }
 
     let mut connection =
         schema::open_or_create_for_import(collection, Some(source_crt))?;
@@ -245,7 +252,9 @@ pub fn import_apkg_with_options(
         .map_err(error::db_error("cannot close package collection"));
     let report = result?;
     indexes?;
-    copied.keep();
+    if let Some(staged) = copied {
+        staged.keep();
+    }
     detach?;
     Ok(report)
 }
@@ -580,7 +589,7 @@ pub fn restore_colpkg(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let contents = package::read_apkg(package, scratch_dir)?;
+    let contents = package::read_apkg(package, scratch_dir, true)?;
     if contents.kind() == PackageKind::Apkg {
         return Err(FormatError::new(format!(
             "package {} is an apkg; importing it merges its notes instead of replacing the collection",
