@@ -363,10 +363,8 @@ pub(super) fn import_deck(state: &mut AppState, tx: &mut Tx) {
             );
             return;
         }
-        if matches!(
-            ranki_format::detect_package_kind(&path),
-            Ok(ranki_format::PackageKind::Colpkg)
-        ) {
+        let kind = ranki_format::detect_package_kind(&path).ok();
+        if !merges(kind, &path) {
             state.toast(
                 ToastKind::Error,
                 "A .colpkg replaces the whole collection. Restore it from the command line instead.",
@@ -490,6 +488,21 @@ pub fn seed_import(state: &mut AppState) {
     state.decks_ui.import = Some(Import::new(PathBuf::from("shared.apkg")));
 }
 
+/// Whether the package merges instead of replacing the collection.
+///
+/// An unmarked package cannot be told apart from an Anki colpkg by its
+/// contents, so its extension decides, as it does for the command line.
+fn merges(kind: Option<ranki_format::PackageKind>, path: &Path) -> bool {
+    match kind {
+        Some(ranki_format::PackageKind::Apkg) => true,
+        Some(ranki_format::PackageKind::Colpkg) => false,
+        Some(ranki_format::PackageKind::Unknown) | None => !path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("colpkg")),
+    }
+}
+
 fn is_csv(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
@@ -516,7 +529,7 @@ mod tests {
 
     use super::{
         ArchiveJob, ArchiveResult, Export, Import, export_file_name,
-        import_options, package_options, run_archive,
+        import_options, merges, package_options, run_archive,
     };
     use crate::app::{Launch, State};
 
@@ -620,6 +633,20 @@ mod tests {
         let options = import_options(&dialog);
         assert!(!options.with_scheduling, "the merge drops the schedule");
         assert!(options.with_media, "the merge copies its media");
+    }
+
+    #[test]
+    fn an_unmarked_colpkg_is_refused_like_a_marked_one() {
+        use ranki_format::PackageKind;
+
+        let colpkg = Path::new("backup.colpkg");
+        assert!(!merges(Some(PackageKind::Colpkg), colpkg));
+        assert!(!merges(Some(PackageKind::Unknown), colpkg));
+        assert!(!merges(None, colpkg));
+
+        let apkg = Path::new("shared.apkg");
+        assert!(merges(Some(PackageKind::Apkg), apkg));
+        assert!(merges(Some(PackageKind::Unknown), apkg));
     }
 
     #[test]

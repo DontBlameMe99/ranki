@@ -12,11 +12,11 @@ An `.apkg` import merges notes, cards, and media into the collection.
 `always`, or `never`. `--no-scheduling`, `--no-deck-configs`, `--no-media`, and
 `--merge-notetypes` change what comes along.
 
-Ranki tells a `.colpkg` from an `.apkg` by its contents, so renaming a file does
-not turn a merge into a restore. A restore replaces the collection and needs
-`--yes`. It validates the package, keeps existing media files, and saves the
-previous collection as `collection.pre-restore.anki2`, or a numbered variant,
-beside it.
+Ranki marks the packages it writes, so renaming one does not turn a merge into
+a restore. A package with no mark is judged by its extension. A restore replaces
+the collection and needs `--yes`. It validates the package, keeps existing media
+files, and saves the previous collection as
+`collection.pre-restore.anki2`, or a numbered variant, beside it.
 
 Export refuses to overwrite an existing file unless you pass `--force`.
 `--no-scheduling`, `--no-deck-configs`, `--no-media`, and `--legacy` control what
