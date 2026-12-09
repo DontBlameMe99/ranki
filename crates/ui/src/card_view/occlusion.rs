@@ -5,13 +5,15 @@ use ranki_model::{
     image_occlusion::{ImageOcclusionField, ShapeKind},
     parse_image_occlusion_field,
 };
-use rune::{El, LineCap, Shape, SurfaceFit, TextStyle, canvas_with, el, text};
+use rune::{
+    Color, El, LineCap, Shape, SurfaceFit, TextStyle, canvas_with, el, text,
+};
 
 use crate::app::State as AppState;
 use crate::card_view::content::Side;
 use crate::card_view::media::{MediaRef, media_path, picture_size};
 use crate::card_view::render::Rendered;
-use crate::theme::{Bordered, Palette, Rounding, alpha};
+use crate::theme::{Bordered, OVERLAY_BORDER_WIDTH, Palette, Rounding, alpha};
 
 /// Occlusion overlay with image-relative coordinates.
 #[derive(Clone, Debug, PartialEq)]
@@ -193,6 +195,35 @@ pub fn occlusion_media(
         ))
 }
 
+/// Fill and border for one mask, or `None` when the mask stays hidden on this
+/// side.
+///
+/// Guessing covers the mask the card asks for in red and every other mask
+/// drawn with it in the quiet surface ink, so the guessed one reads as the
+/// target. The revealed side drops the cover and leaves the same shapes as
+/// outlines: the guessed one keeps its red, the others keep the dark rim they
+/// were covered in.
+fn mask_paint(
+    mask: &MaskOverlay,
+    colors: Palette,
+    reveal: bool,
+) -> Option<(Color, Color)> {
+    if reveal {
+        return Some(if mask.active {
+            (alpha(colors.red, 0.30), colors.red)
+        } else {
+            (Color::TRANSPARENT, colors.crust)
+        });
+    }
+    if mask.active {
+        Some((colors.red, colors.red))
+    } else if mask.occlude_inactive {
+        Some((colors.surface1, colors.crust))
+    } else {
+        None
+    }
+}
+
 /// Occlusion shapes over an image, in image-relative coordinates.
 #[must_use]
 pub fn occlusion_layer(
@@ -204,17 +235,8 @@ pub fn occlusion_layer(
 ) -> El {
     let mut layer = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     for mask in masks {
-        let fill = if reveal {
-            alpha(colors.red, 0.10)
-        } else if mask.active || mask.occlude_inactive {
-            colors.red
-        } else {
+        let Some((fill, border)) = mask_paint(mask, colors, reveal) else {
             continue;
-        };
-        let border = if reveal {
-            alpha(colors.red, 0.7)
-        } else {
-            colors.crust
         };
         if mask.shape == ShapeKind::Polygon && !mask.points.is_empty() {
             let points = mask
@@ -225,7 +247,7 @@ pub fn occlusion_layer(
             let shape = Shape::new().fill(points.clone(), fill).stroke_with(
                 points,
                 true,
-                1.0,
+                OVERLAY_BORDER_WIDTH,
                 LineCap::Butt,
                 border,
             );
@@ -241,7 +263,7 @@ pub fn occlusion_layer(
             .absolute(mask.left * width, mask.top * height)
             .size(mask.width * width, mask.height * height)
             .fill(fill)
-            .rim(border);
+            .border(OVERLAY_BORDER_WIDTH, border);
         if mask.shape == ShapeKind::Ellipse {
             shape = shape.rounded(Rounding::Pill);
         } else if mask.shape == ShapeKind::Text {
@@ -260,4 +282,92 @@ pub fn occlusion_layer(
         layer = layer.child(shape);
     }
     layer
+}
+
+#[cfg(test)]
+mod tests {
+    use ranki_model::image_occlusion::ShapeKind;
+    use rune::Color;
+
+    use super::{MaskOverlay, mask_paint, occlusion_overlays};
+    use crate::card_view::content::Side;
+    use crate::theme::mocha;
+
+    fn mask() -> MaskOverlay {
+        MaskOverlay {
+            shape: ShapeKind::Rect,
+            ordinals: vec![1],
+            left: 0.1,
+            top: 0.1,
+            width: 0.2,
+            height: 0.2,
+            points: Vec::new(),
+            text: None,
+            occlude_inactive: false,
+            active: false,
+        }
+    }
+
+    fn guess() -> MaskOverlay {
+        MaskOverlay {
+            active: true,
+            ..mask()
+        }
+    }
+
+    fn other() -> MaskOverlay {
+        MaskOverlay {
+            occlude_inactive: true,
+            ..mask()
+        }
+    }
+
+    #[test]
+    fn guess_covers_every_mask_in_the_hide_all_mode() {
+        let colors = mocha();
+        let (fill, border) =
+            mask_paint(&guess(), colors, false).expect("the guess is covered");
+        assert_eq!(fill, colors.red, "the mask to guess is the red one");
+        assert_eq!(border, colors.red, "its rim matches the cover");
+        let (fill, border) = mask_paint(&other(), colors, false)
+            .expect("the other masks are covered");
+        assert_eq!(
+            fill, colors.surface1,
+            "the other masks stay covered in the quiet ink"
+        );
+        assert_eq!(border, colors.crust, "the other covers keep the dark rim");
+    }
+
+    #[test]
+    fn the_revealed_guess_is_red_and_the_others_stay_quiet() {
+        let colors = mocha();
+        let (fill, border) =
+            mask_paint(&guess(), colors, true).expect("the guess is outlined");
+        assert_eq!(border, colors.red);
+        assert!(fill.a < 0.5, "the guess reveals the picture under it");
+        let (fill, border) = mask_paint(&other(), colors, true)
+            .expect("the other masks outline");
+        assert_eq!(fill, Color::TRANSPARENT);
+        assert_eq!(
+            border, colors.crust,
+            "the other areas keep the rim they were covered in"
+        );
+    }
+
+    #[test]
+    fn a_single_mask_mode_draws_only_the_mask_it_asks_for() {
+        let field = concat!(
+            "{{c1::image-occlusion:rect:left=0.1:top=0.1:width=0.2:height=0.2}}<br>",
+            "{{c2::image-occlusion:rect:left=0.4:top=0.1:width=0.2:height=0.2}}<br>",
+            "{{c3::image-occlusion:rect:left=0.7:top=0.1:width=0.2:height=0.2}}",
+        );
+        assert_eq!(
+            occlusion_overlays(field, 1, Side::Question).len(),
+            3,
+            "the question can draw every parsed shape"
+        );
+        let answer = occlusion_overlays(field, 1, Side::Answer);
+        assert_eq!(answer.len(), 1, "only the guessed mask is left to reveal");
+        assert!(answer[0].active);
+    }
 }

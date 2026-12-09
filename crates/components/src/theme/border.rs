@@ -12,6 +12,10 @@ use rune::{Color, El};
 /// all draw one point, so edges stack and align the same on every screen.
 pub const BORDER_WIDTH: f32 = 1.0;
 
+/// The border thickness of a shape drawn over a picture, in points. A mask sits
+/// on pixels rather than on a panel edge, so one point gets lost in the image.
+pub const OVERLAY_BORDER_WIDTH: f32 = 2.5;
+
 /// How far a box rounds. A step is one kind of box, on one scale, in every
 /// screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

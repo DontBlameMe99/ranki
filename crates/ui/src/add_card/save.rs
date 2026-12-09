@@ -52,6 +52,9 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
         }
     }
     state.add.errors = validate(&deck, &model, &fields, &state.add.occlusion);
+    if let Some(message) = notice_from(&state.add.errors) {
+        state.toast(ToastKind::Error, message);
+    }
     if !state.add.errors.is_empty() {
         return;
     }
@@ -146,6 +149,16 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
     }
 }
 
+/// The occlusion editor's draft-level message. It keeps its place in the
+/// errors so the save still waits for it, but it becomes a toast instead of a
+/// line under a field.
+fn notice_from(errors: &BTreeMap<String, String>) -> Option<String> {
+    errors
+        .get("occlusion")
+        .or_else(|| errors.get("masks"))
+        .cloned()
+}
+
 fn draft_fields(state: &AppState, model: &NoteModel) -> Vec<String> {
     if model.is_image_occlusion() {
         let field = |index: usize| {
@@ -162,7 +175,7 @@ fn draft_fields(state: &AppState, model: &NoteModel) -> Vec<String> {
             state.add.occlusion.image.as_deref().unwrap_or_default(),
             &state.add.occlusion.masks,
         );
-        if state.add.occlusion.mode.hides_inactive()
+        if state.add.occlusion.mode.hides_all()
             && let Some(occlusion) = fields.first_mut()
         {
             *occlusion = occlusion.replace("}}", ":oi=1}}");
@@ -259,5 +272,33 @@ impl AppState {
             .store
             .collection_modified()
             .unwrap_or(self.collection_modified);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::notice_from;
+
+    #[test]
+    fn an_empty_occlusion_editor_reports_why_the_save_stopped() {
+        let mut errors = BTreeMap::new();
+        errors.insert(
+            "masks".to_owned(),
+            "Draw at least one mask on the image".to_owned(),
+        );
+        assert_eq!(
+            notice_from(&errors).as_deref(),
+            Some("Draw at least one mask on the image")
+        );
+        errors
+            .insert("occlusion".to_owned(), "Upload an image first".to_owned());
+        assert_eq!(
+            notice_from(&errors).as_deref(),
+            Some("Upload an image first"),
+            "the missing picture comes first"
+        );
+        assert_eq!(notice_from(&BTreeMap::new()), None);
     }
 }

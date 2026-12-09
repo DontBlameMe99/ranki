@@ -10,7 +10,7 @@ use crate::app::{State as AppState, ToastKind};
 
 const MIN_MASK_SIZE: f32 = 0.01;
 
-/// How inactive masks behave on the answer side.
+/// How the masks that are not being guessed look on the question side.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum OcclusionMode {
     #[default]
@@ -19,8 +19,8 @@ pub(super) enum OcclusionMode {
 }
 
 impl OcclusionMode {
-    pub(super) fn hides_inactive(self) -> bool {
-        self == Self::HideOneGuessOne
+    pub(super) fn hides_all(self) -> bool {
+        self == Self::HideAllGuessOne
     }
 }
 

@@ -12,7 +12,9 @@ use rune::color::{hex, srgb_decode, srgb_encode};
 use rune::tok::TextStyle;
 use std::sync::OnceLock;
 
-pub use border::{BORDER_WIDTH, Bordered, Edge, Rounding};
+pub use border::{
+    BORDER_WIDTH, Bordered, Edge, OVERLAY_BORDER_WIDTH, Rounding,
+};
 pub use space::{Pad, Space};
 pub use swatches::card_colors;
 
