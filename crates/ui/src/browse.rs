@@ -206,15 +206,6 @@ impl State {
         }
     }
 
-    pub(crate) fn restore_ui(
-        &mut self,
-        expanded: &[String],
-        selected: Option<Id>,
-    ) {
-        self.expanded = expanded.iter().cloned().collect();
-        self.selection = Selection::from_saved(selected);
-    }
-
     pub fn mark_stale(&mut self) {
         self.query = None;
         self.modified = None;

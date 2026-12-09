@@ -32,8 +32,8 @@ Linux, `XDG_CONFIG_HOME/ranki/config.toml` or
 `HOME/Library/Application Support/ranki/config.toml` on macOS, and
 `APPDATA/ranki/config.toml` on Windows. A missing file means defaults.
 
-The cache directory holds `ui-state.json`, which is the last screen, the layout,
-filters, and the Add Card draft. `RANKI_CACHE_DIR` wins, then
+The cache directory holds `ui-state.json`, which remembers the sidebar width
+and the deck a new card goes to. `RANKI_CACHE_DIR` wins, then
 `XDG_CACHE_HOME/ranki` or `HOME/.cache/ranki` on Linux, `XDG_CACHE_HOME/ranki` or
 `HOME/Library/Caches/ranki` on macOS, and `LOCALAPPDATA/ranki` on Windows.
 

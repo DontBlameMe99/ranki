@@ -19,7 +19,6 @@ mod filtered_deck;
 mod menu;
 mod nav;
 mod note_types;
-mod persist;
 mod review;
 mod save;
 mod selection;

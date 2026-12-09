@@ -45,13 +45,13 @@ pub use self::scenes::{
 pub struct State {
     pub deck_id: Option<Id>,
     pub model_index: usize,
-    fields: Vec<TextEdit>,
+    pub(crate) fields: Vec<TextEdit>,
     /// The syntax this draft's text is written in, when it came from storage.
     loaded_syntax: Option<ranki_model::MathSyntax>,
     loaded_fields: Vec<ranki_math::LoadedField>,
     fallback_field: TextEdit,
-    tags: TextEdit,
-    tag_chips: Vec<String>,
+    pub(crate) tags: TextEdit,
+    pub(crate) tag_chips: Vec<String>,
     known_tags: Vec<String>,
     tag_suggestion: usize,
     tag_suggestions_dismissed: bool,
@@ -137,37 +137,6 @@ impl State {
             session_active: false,
             revision: 0,
         }
-    }
-
-    /// The parts of an unfinished note that survive a restart.
-    pub(crate) fn draft(&self) -> ranki_model::AddCardUi {
-        ranki_model::AddCardUi {
-            deck: self.deck_id,
-            model_index: self.model_index,
-            fields: self
-                .fields
-                .iter()
-                .map(|field| field.text.clone())
-                .collect(),
-            tags: self.tags.text.clone(),
-            deck_filter: self.deck_filter.text.clone(),
-            tag_chips: self.tag_chips.clone(),
-            color_hex: self.color_hex.text.clone(),
-        }
-    }
-
-    pub(crate) fn restore_draft(&mut self, draft: &ranki_model::AddCardUi) {
-        self.deck_id = draft.deck;
-        self.model_index = draft.model_index;
-        self.fields = draft
-            .fields
-            .iter()
-            .map(|text| TextEdit::new(text.clone()))
-            .collect();
-        self.tags = TextEdit::new(draft.tags.clone());
-        self.deck_filter = TextEdit::new(draft.deck_filter.clone());
-        self.tag_chips.clone_from(&draft.tag_chips);
-        self.color_hex = TextEdit::new(draft.color_hex.clone());
     }
 }
 

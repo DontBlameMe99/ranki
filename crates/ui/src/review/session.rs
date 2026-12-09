@@ -159,7 +159,7 @@ pub fn end(state: &mut AppState, tx: &mut Tx) {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use ranki_model::{NewNote, StockModelKind, Store, UiView};
+    use ranki_model::{NewNote, StockModelKind, Store};
     use rune::{Env, Runtime};
 
     use super::{end, start};
@@ -169,7 +169,7 @@ mod tests {
     };
 
     #[test]
-    fn ending_a_session_saves_the_decks_screen() {
+    fn ending_a_session_lands_on_the_decks_screen() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("collection.anki2");
         let mut store =
@@ -184,16 +184,10 @@ mod tests {
         };
         store.add_note(&note).expect("note");
 
-        let saved = Arc::new(Mutex::new(None));
-        let capture = Arc::clone(&saved);
         let state = State::launch(Launch {
             store: Box::new(store),
             options: Options::default(),
-            save_settings: Arc::new(move |settings| {
-                *capture.lock().expect("save lock") =
-                    Some(settings.ui_state.view);
-                Ok(())
-            }),
+            save_settings: Arc::new(|_| Ok(())),
             sync_at_startup: false,
             startup_sync_result: Arc::new(Mutex::new(None)),
             shared_update: None,
@@ -210,6 +204,5 @@ mod tests {
         rt.update(end);
         assert_eq!(rt.state.view, View::Decks);
         assert!(rt.state.review.queue.is_empty());
-        assert_eq!(*saved.lock().expect("saved view"), Some(UiView::Decks));
     }
 }

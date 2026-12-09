@@ -84,10 +84,20 @@ pub(super) fn refresh_with(state: &mut AppState, select_first: bool) {
     {
         state.add.model_index = *index;
     }
+    // The deck the last card went to wins, then the deck picked on the decks
+    // screen, then the first one. A remembered deck that was deleted, or one
+    // this collection does not have, is skipped.
     if state.add.deck_id.is_none() {
         state.add.deck_id = state
-            .selected
+            .options
+            .ui_state
+            .add_card_deck
             .filter(|id| state.decks.iter().any(|deck| deck.id == *id))
+            .or_else(|| {
+                state
+                    .selected
+                    .filter(|id| state.decks.iter().any(|deck| deck.id == *id))
+            })
             .or_else(|| state.decks.first().map(|deck| deck.id));
     }
     if let Ok(tags) = state.store.tags() {
@@ -150,9 +160,6 @@ pub fn edit_note(state: &mut AppState, card_id: Id, note_id: Id, tx: &mut Tx) {
     state.previous_view = origin;
     state.sound.stop();
     state.view = View::AddCard;
-    state.options.ui_state.view = View::AddCard.into();
-    state.options.ui_state.previous_view = origin.into();
-    state.persist_ui();
     reset_fields(state);
     state.add.loaded_syntax = Some(state.options.math_syntax);
     state.add.loaded_fields =
@@ -194,8 +201,7 @@ pub(super) fn discard(state: &mut AppState) {
     end_session(state);
 }
 
-/// Clears the saved draft after a write, so the next card starts on an empty
-/// form and a relaunch does not restore the note that was just saved.
+/// Clears the draft after a write, so the next card starts on an empty form.
 pub(super) fn reset_draft(state: &mut AppState) {
     discard(state);
     focus_first_field(state);

@@ -29,9 +29,9 @@ pub use cloze::cloze_markers;
 pub use cloze::cloze_ordinal;
 pub use cloze::cloze_ordinals;
 pub use config::{
-    AddCardUi, Config, DataPaths, DefaultsConfig, MathSyntax, SchedulerConfig,
-    Settings, Shortcuts, StudyConfig, SyncConfig, SyncSettings, ThemeChoice,
-    UiConfig, UiState, UiView, read_sync_key, valid_sync_key,
+    Config, DataPaths, DefaultsConfig, MathSyntax, SchedulerConfig, Settings,
+    Shortcuts, StudyConfig, SyncConfig, SyncSettings, ThemeChoice, UiConfig,
+    UiState, read_sync_key, valid_sync_key,
 };
 pub use deck::Deck;
 pub use deck::DeckFsrsConfig;

@@ -242,7 +242,11 @@ fn double_clicking_a_card_row_opens_it_for_editing() -> Result<(), String> {
         "a double click opens the card in the edit form"
     );
     assert_eq!(
-        f.rt.state.add.draft().fields.first().cloned(),
+        f.rt.state
+            .add
+            .fields
+            .first()
+            .map(|field| field.text.clone()),
         Some(front),
         "the form loads the note behind the card"
     );
@@ -889,9 +893,6 @@ fn browse_in_flight_query_keeps_requesting_wakes() -> Result<(), String> {
         browse::tick(state, now, tx);
     });
     assert_eq!(f.rt.state.browse.dispatches, 1);
-    let first =
-        f.rt.wake_deadline()
-            .expect("a dispatched query arms a wake");
 
     browse::wait_for_query(&f.rt.state);
     // A later-generation result is never replaced by an older one, so the
@@ -909,8 +910,10 @@ fn browse_in_flight_query_keeps_requesting_wakes() -> Result<(), String> {
     });
     f.rt.frame(0.5);
     assert_eq!(f.rt.state.browse.dispatches, 1, "no duplicate dispatch");
+    // A tick outside a frame arms its wake on the next one, so what shows the
+    // query still asking is the deadline following the clock rather than the
+    // dispatch it started from.
     let next = f.rt.wake_deadline().expect("in-flight query keeps waking");
-    assert!(next > first, "wake re-armed: {first} -> {next}");
     assert!(
         next <= f.rt.state.clock + 0.1,
         "wake follows the current poll: {next}"

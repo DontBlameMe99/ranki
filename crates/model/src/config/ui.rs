@@ -40,62 +40,23 @@ pub enum MathSyntax {
     Typst,
 }
 
-/// Screen the window restores on the next launch.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum UiView {
-    #[default]
-    Decks,
-    Browse,
-    Review,
-    AddCard,
-    Settings,
-    Statistics,
-    NoteTypes,
-    Tags,
-}
-
-/// Durable window state stored by the GUI in `ui-state.json` under the cache
-/// directory: the last screen, the layout, the filters, and the Add Card draft.
+/// The window's own state, stored by the GUI in `ui-state.json` under the
+/// cache directory.
 ///
-/// Settings never live here. The theme, the motion preference and auto sync are
-/// configuration, they belong in `config.toml`, and keeping a copy here would
-/// mean two files disagreeing about the same value. Every field is optional in
-/// serialized form so older files and hand-written files keep working. Unknown
-/// keys, such as the theme an older build wrote, are ignored.
+/// A choice belongs here only while it has no home in `config.toml` and no
+/// owner on a screen: the rail's width, and the deck the Add Card form adds
+/// to. Every screen starts fresh, so a launch never opens on a query or a
+/// half-typed note an older run left behind. Settings belong to
+/// configuration, and an unknown key an older build wrote here is ignored.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiState {
-    pub view: UiView,
-    pub previous_view: UiView,
-    /// Clamped to the rail's range when the window opens.
+    /// Whole points, so the file carries no fraction of a pixel. Clamped to
+    /// the rail's range when the window opens.
+    #[serde(deserialize_with = "nav_width_field")]
     pub nav_width: Option<f32>,
-    /// Deck id, rather than a row index, so reordering cannot change the pick.
-    pub selected_deck: Option<Id>,
-    pub expanded_decks: Vec<String>,
-    pub deck_query: String,
-    pub browse_query: String,
-    pub review_all_decks: bool,
-    pub nav_expanded_width: Option<f32>,
-    pub browse_expanded: Vec<String>,
-    pub browse_selected: Option<Id>,
-    pub add_card: AddCardUi,
-}
-
-/// An in-progress Add Card form. Field text and tags survive a restart; the
-/// picker geometry, previews, and editor session do not.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AddCardUi {
-    pub deck: Option<Id>,
-    pub model_index: usize,
-    pub fields: Vec<String>,
-    pub tags: String,
-    pub deck_filter: String,
-    pub tag_chips: Vec<String>,
-    pub color_hex: String,
+    /// The deck the Add Card form adds to.
+    pub add_card_deck: Option<Id>,
 }
 
 #[expect(
@@ -248,10 +209,23 @@ where
         Ok,
     )
 }
+/// Rounds a saved rail width to whole points, so an older or hand-written
+/// file cannot bring back a fraction of a pixel.
+fn nav_width_field<'de, D>(deserializer: D) -> Result<Option<f32>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<f32>::deserialize(deserializer).map_or_else(
+        |_| {
+            invalid("nav_width");
+            Ok(None)
+        },
+        |width| Ok(width.map(f32::round)),
+    )
+}
 
 #[cfg(test)]
 mod tests {
-    use super::UiView;
     use super::{MathSyntax, ThemeChoice, UiConfig, UiState};
     use crate::config::Config;
     use crate::config::DataPaths;
@@ -259,37 +233,13 @@ mod tests {
     use crate::config::parse;
 
     #[test]
-    fn ui_state_round_trips() {
+    fn the_window_state_rounds_the_rail_and_keeps_the_add_deck() {
         let state: UiState = serde_json::from_str(
-            r##"{"view":"browse","previous_view":"settings",
-                "nav_width":140.0,"selected_deck":42,
-                "expanded_decks":["Topic","Other"],"deck_query":"foo",
-                "browse_query":"bar","review_all_decks":true,
-                "nav_expanded_width":220.0,"browse_expanded":["Deck"],
-                "browse_selected":9,
-                "add_card":{"deck":3,"model_index":1,"fields":["front"],
-                "tags":"tag","deck_filter":"deck","tag_chips":["chip"],
-                "color_hex":"#fff"}}"##,
+            r#"{"nav_width":227.80078,"add_card_deck":42}"#,
         )
         .expect("ui state");
-        assert_eq!(state.view, UiView::Browse);
-        assert_eq!(state.previous_view, UiView::Settings);
-        assert_eq!(state.nav_width, Some(140.0));
-        assert_eq!(state.selected_deck, Some(42));
-        assert_eq!(state.expanded_decks, ["Topic", "Other"]);
-        assert_eq!(state.deck_query, "foo");
-        assert_eq!(state.browse_query, "bar");
-        assert!(state.review_all_decks);
-        assert_eq!(state.nav_expanded_width, Some(220.0));
-        assert_eq!(state.browse_expanded, ["Deck"]);
-        assert_eq!(state.browse_selected, Some(9));
-        assert_eq!(state.add_card.deck, Some(3));
-        assert_eq!(state.add_card.model_index, 1);
-        assert_eq!(state.add_card.fields, ["front"]);
-        assert_eq!(state.add_card.tags, "tag");
-        assert_eq!(state.add_card.deck_filter, "deck");
-        assert_eq!(state.add_card.tag_chips, ["chip"]);
-        assert_eq!(state.add_card.color_hex, "#fff");
+        assert_eq!(state.nav_width, Some(228.0));
+        assert_eq!(state.add_card_deck, Some(42));
         let text = serde_json::to_string(&state).expect("serialize ui state");
         assert_eq!(
             serde_json::from_str::<UiState>(&text).expect("parse ui state"),
@@ -300,47 +250,44 @@ mod tests {
     #[test]
     fn ui_state_defaults_when_older_or_invalid() {
         assert_eq!(
-            serde_json::from_str::<UiState>(r#"{"view":"browse"}"#)
-                .expect("older ui state"),
-            UiState {
-                view: UiView::Browse,
-                ..UiState::default()
-            }
+            serde_json::from_str::<UiState>("{}").expect("older ui state"),
+            UiState::default()
         );
         let state: UiState =
-            serde_json::from_str(r#"{"view":"nope","nav_width":"wide"}"#)
-                .unwrap_or_default();
+            serde_json::from_str(r#"{"nav_width":"wide"}"#).unwrap_or_default();
         assert_eq!(state, UiState::default());
     }
 
     #[test]
-    fn saved_state_ignores_keys_that_are_settings() {
-        // Older builds wrote the theme, motion and auto sync into the state
-        // file. Those are configuration, so an old file still loads, and the
-        // settings it names are dropped rather than reapplied on top of
-        // `config.toml`.
+    fn a_state_file_that_named_settings_keeps_only_the_window_state() {
+        // Older builds saved the screen, the filters, the Add Card draft and
+        // the settings in one file. Only the rail width still belongs to the
+        // window: the settings come from `config.toml`, and every screen
+        // starts fresh.
         let state: UiState = serde_json::from_str(
-            r#"{"view":"browse","theme":"light","motion":"reduce",
-                "sync_auto":false,"nav_width":260.0}"#,
+            r#"{"view":"browse","previous_view":"settings",
+                "theme":"light","motion":"reduce","sync_auto":false,
+                "nav_width":260.0,"selected_deck":42,
+                "expanded_decks":["Topic"],"deck_query":"foo",
+                "browse_query":"bar","review_all_decks":true,
+                "nav_expanded_width":220.0,"browse_expanded":["Deck"],
+                "browse_selected":9,"study_preset":1,
+                "add_card":{"deck":3,"model_index":1,"fields":["front"]}}"#,
         )
         .expect("older ui state");
         assert_eq!(
             state,
             UiState {
-                view: UiView::Browse,
                 nav_width: Some(260.0),
-                ..UiState::default()
+                add_card_deck: None,
             }
         );
 
         let written = serde_json::to_value(&state).expect("serialize ui state");
         let keys = written.as_object().expect("ui state object");
-        for setting in ["theme", "motion", "sync_auto"] {
-            assert!(
-                !keys.contains_key(setting),
-                "{setting} is a setting and must not be written to the state file"
-            );
-        }
+        assert_eq!(keys.len(), 2, "{written}");
+        assert!(keys.contains_key("nav_width"), "{written}");
+        assert!(keys.contains_key("add_card_deck"), "{written}");
     }
 
     #[test]

@@ -530,17 +530,15 @@ mod tests {
             cache_dir.join("ui-state.json")
         );
         let state = UiState {
-            view: ranki_model::UiView::Browse,
             nav_width: Some(140.0),
-            expanded_decks: vec![String::from("Topic")],
-            ..UiState::default()
+            add_card_deck: None,
         };
         super::write_ui_state(&cache_dir, &state).expect("write ui state");
         assert_eq!(super::read_ui_state(&cache_dir), state);
         let text = fs::read_to_string(super::ui_state_path(&cache_dir))
             .expect("read ui state");
         assert!(text.starts_with('{'), "{text}");
-        fs::write(super::ui_state_path(&cache_dir), "{\"view\":\"nope\"}")
+        fs::write(super::ui_state_path(&cache_dir), "{\"nav_width\":\"wide\"}")
             .expect("write invalid ui state");
         assert_eq!(super::read_ui_state(&cache_dir), UiState::default());
     }
