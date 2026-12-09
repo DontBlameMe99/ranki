@@ -41,7 +41,7 @@ fn picture_size(state: &AppState, name: &str) -> Option<(f32, f32)> {
 /// Name the shape picker shows for a mask kind.
 const fn shape_name(shape: MaskShape) -> &'static str {
     match shape {
-        MaskShape::Rect => "Rect",
+        MaskShape::Rect => "Rectangle",
         MaskShape::Ellipse => "Ellipse",
         MaskShape::Polygon => "Polygon",
         MaskShape::Text => "Text",
@@ -474,54 +474,59 @@ pub(super) fn occlusion_editor(
             .gap_by(s::OCCLUSION_LABEL_GAP)
             .child(text("Shape").font(s::field_label()).color(colors.subtext))
             .child(
-                row().gap_by(Space::GROUP).flex_wrap().children(
-                    [
-                        MaskShape::Rect,
-                        MaskShape::Ellipse,
-                        MaskShape::Polygon,
-                        MaskShape::Text,
-                    ]
-                    .into_iter()
-                    .map(|shape| {
-                        let chosen = mask.shape == shape;
-                        col()
-                            .key(format!("io-shape-{}", shape.as_str()))
-                            .h(32.0)
-                            .pad_x(Space::RELATED)
-                            .justify_center()
-                            .rounded(theme::Rounding::Chip)
-                            .rim(if chosen {
-                                colors.mauve
-                            } else {
-                                colors.surface0
-                            })
-                            .fill(if chosen {
-                                theme::alpha(colors.mauve, 0.12)
-                            } else {
-                                colors.mantle
-                            })
-                            .role("radio")
-                            .checked(chosen)
-                            .label(shape_name(shape))
-                            .cursor(rune::Cursor::Pointer)
-                            .on_press_tx(
-                                move |s: &mut AppState, tx: &mut Tx| {
-                                    s.add.occlusion.set_shape(shape);
-                                    s.add.errors.remove("masks");
-                                    tx.instant();
-                                },
-                            )
-                            .child(
-                                text(shape_name(shape))
-                                    .font(s::font(13.0, 600.0))
-                                    .color(if chosen {
-                                        colors.mauve
-                                    } else {
-                                        colors.text
-                                    }),
-                            )
-                    }),
-                ),
+                el().w_full()
+                    .equal_columns(2)
+                    .gap_by(Space::GROUP)
+                    .children(
+                        [
+                            MaskShape::Rect,
+                            MaskShape::Ellipse,
+                            MaskShape::Polygon,
+                            MaskShape::Text,
+                        ]
+                        .into_iter()
+                        .map(|shape| {
+                            let chosen = mask.shape == shape;
+                            row()
+                                .key(format!("io-shape-{}", shape.as_str()))
+                                .w_full()
+                                .h(32.0)
+                                .items_center()
+                                .justify_center()
+                                .pad_x(Space::RELATED)
+                                .rounded(theme::Rounding::Chip)
+                                .rim(if chosen {
+                                    colors.mauve
+                                } else {
+                                    colors.surface0
+                                })
+                                .fill(if chosen {
+                                    theme::alpha(colors.mauve, 0.12)
+                                } else {
+                                    colors.mantle
+                                })
+                                .role("radio")
+                                .checked(chosen)
+                                .label(shape_name(shape))
+                                .cursor(rune::Cursor::Pointer)
+                                .on_press_tx(
+                                    move |s: &mut AppState, tx: &mut Tx| {
+                                        s.add.occlusion.set_shape(shape);
+                                        s.add.errors.remove("masks");
+                                        tx.instant();
+                                    },
+                                )
+                                .child(
+                                    text(shape_name(shape))
+                                        .font(s::font(13.0, 600.0))
+                                        .color(if chosen {
+                                            colors.mauve
+                                        } else {
+                                            colors.text
+                                        }),
+                                )
+                        }),
+                    ),
             );
         side = side.child(picker);
         if mask.shape.is_label() {
