@@ -80,6 +80,49 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
 }
 
 #[test]
+fn enter_in_a_note_field_starts_a_new_line() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    for field in ["add-field-0", "add-field-1"] {
+        click_key(&mut f.rt, field)?;
+        text(&mut f.rt, "first");
+        press(&mut f.rt, Key::Enter, Mods::default());
+        text(&mut f.rt, "second");
+        press(
+            &mut f.rt,
+            Key::Enter,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
+        text(&mut f.rt, "third");
+    }
+    assert_eq!(
+        f.rt.state.add.draft().fields,
+        ["first\nsecond\nthird", "first\nsecond\nthird"],
+        "Enter and Shift+Enter both break the line in every field"
+    );
+    press(
+        &mut f.rt,
+        Key::Enter,
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    let hits =
+        f.rt.state
+            .store
+            .browse_cards("first")
+            .map_err(|e| e.to_string())?;
+    assert_eq!(hits.len(), 1, "the primary Enter still saves from a field");
+    Ok(())
+}
+
+#[test]
 fn a_bare_save_note_binding_keeps_typing_in_the_field() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
     f.rt.update(|state, tx| {

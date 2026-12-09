@@ -74,6 +74,7 @@ pub(super) fn field_box(
         add.fields.get(index).unwrap_or(&add.fallback_field),
     )
     .plain()
+    .return_inserts_newline(true)
     .wrap_anywhere()
     .width(None)
     .rows(2)
