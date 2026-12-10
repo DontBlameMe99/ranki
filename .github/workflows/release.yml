@@ -339,7 +339,6 @@ jobs:
             set -euo pipefail
             cachix authtoken "$CACHIX_AUTH_TOKEN"
             cachix push ranki ./result
-            cachix pin ranki latest ./result --keep-revisions 1
             cachix pin ranki "v$VERSION" ./result --keep-revisions 1
           '
 
@@ -414,3 +413,31 @@ jobs:
             gh api --method POST "repos/$REPO/git/refs" \
               -f ref="refs/tags/latest" -f sha="$SHA" > /dev/null
           fi
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            extra-substituters = https://ranki.cachix.org
+            extra-trusted-public-keys = ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=
+
+      # Pin latest only now that the release and its tag exist. The nix job
+      # pins the version as soon as it pushes, but `latest` must never
+      # point at a build whose release failed to publish.
+      - name: Pin the released package as latest
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CACHIX_AUTH_TOKEN" ]; then
+            echo "::error::CACHIX_AUTH_TOKEN is not set, so the released package could not be pinned as latest"
+            exit 1
+          fi
+          nix build "github:${GITHUB_REPOSITORY}?rev=${SHA}#packages.x86_64-linux.default" --print-build-logs -o result
+          nix shell nixpkgs#cachix --command bash -c '
+            set -euo pipefail
+            cachix authtoken "$CACHIX_AUTH_TOKEN"
+            cachix pin ranki latest ./result --keep-revisions 1
+          '

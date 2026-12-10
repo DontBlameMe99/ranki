@@ -105,7 +105,12 @@ jobs:
           commit="$(git rev-parse "$latest_ref^{commit}")"
           version="$(git tag --list 'v*' --points-at "$commit" --sort=-v:refname | head -n1 || true)"
           if [ -n "$version" ]; then
-            cachix pin ranki "$version" "$(pin_path latest)" --keep-revisions 1
+            store_path="$(pin_path latest)"
+            # `cachix pin` rejects a path that is not realised in the local
+            # store, and the live-pin return above skips the build, so pull
+            # the pinned root down before pinning it under the version name.
+            nix-store --realise "$store_path" >/dev/null
+            cachix pin ranki "$version" "$store_path" --keep-revisions 1
           fi
 
       - name: Clear unpinned paths
