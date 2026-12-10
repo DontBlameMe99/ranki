@@ -15,8 +15,27 @@ use crate::package::sql::ids_from;
 use crate::package::sql::placeholders;
 use crate::package::sql::table_exists;
 
-use super::canonical_tags;
-use super::conf_id;
+fn canonical_tags(tags: &str) -> String {
+    let kept = tags
+        .split_whitespace()
+        .filter(|tag| {
+            !tag.eq_ignore_ascii_case("marked")
+                && !tag.eq_ignore_ascii_case("leech")
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    if kept.is_empty() {
+        String::new()
+    } else {
+        format!(" {kept} ")
+    }
+}
+
+fn conf_id(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_str().and_then(|text| text.parse::<i64>().ok()))
+}
 
 #[expect(
     clippy::fn_params_excessive_bools,
@@ -26,7 +45,7 @@ use super::conf_id;
     clippy::too_many_arguments,
     reason = "connection, three export choices, and filtering mode are separate inputs"
 )]
-pub(super) fn apply_normalization(
+pub(crate) fn apply_normalization(
     connection: &Connection,
     with_scheduling: bool,
     with_deck_configs: bool,

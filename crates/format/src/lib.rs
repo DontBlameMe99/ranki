@@ -32,7 +32,6 @@ use rusqlite::OptionalExtension;
 use rusqlite::params;
 use rusqlite::params_from_iter;
 use serde_json::Value;
-use tempfile::NamedTempFile;
 
 pub use crate::media::MediaCheck;
 use crate::media::MediaEntry;
@@ -46,7 +45,7 @@ pub use crate::media::restore_media;
 use crate::media_db::media_db_path;
 use crate::package::choose_version;
 use crate::package::collection_reference_index;
-use crate::package::placeholders;
+use crate::package::sql::placeholders;
 use crate::package::rewrite_note_media;
 use crate::package::validate_collection_ids;
 
@@ -429,30 +428,6 @@ fn push_csv_row(text: &mut String, row: &[String], delimiter: char) {
     text.push('\n');
 }
 
-/// Export one deck and its subdecks into an `.apkg` file Anki can import.
-///
-/// # Errors
-///
-/// Returns an error when the deck does not exist, the collection cannot be
-/// read, or the destination package cannot be written.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "collection, media, destination, and deck id are separate inputs"
-)]
-pub fn export_deck_apkg(
-    collection: &Path,
-    media_dir: &Path,
-    destination: &Path,
-    deck_id: Id,
-) -> Result<(), FormatError> {
-    export_deck_apkg_with_options(
-        collection,
-        media_dir,
-        destination,
-        deck_id,
-        ExportOptions::default(),
-    )
-}
 
 /// Export one deck and its subdecks with Anki's common package choices.
 ///
@@ -484,7 +459,7 @@ fn export_package(
     options: ExportOptions,
     deck_id: Option<Id>,
 ) -> Result<(), FormatError> {
-    let snapshot = deck_snapshot(collection)?;
+    let snapshot = package::snapshot_collection(collection)?;
     if let Some(id) = deck_id {
         let subtree = deck_subtree(snapshot.path(), id)?;
         if subtree.is_empty() {
@@ -497,7 +472,7 @@ fn export_package(
     }
     let connection = schema::open_collection(snapshot.path())?;
     validate_collection_ids(&connection)?;
-    package::normalize_export_collection(
+    package::apply_normalization(
         &connection,
         options.with_scheduling,
         options.with_deck_configs,
@@ -531,9 +506,6 @@ fn export_package(
     )
 }
 
-fn deck_snapshot(collection: &Path) -> Result<NamedTempFile, FormatError> {
-    package::snapshot_collection(collection)
-}
 
 fn deck_subtree(path: &Path, deck_id: Id) -> Result<Vec<Id>, FormatError> {
     let store = Collection::open(path).map_err(|error| {
@@ -653,7 +625,7 @@ pub fn export_colpkg_with_options(
     destination: &Path,
     options: ExportOptions,
 ) -> Result<(), FormatError> {
-    let snapshot = deck_snapshot(collection)?;
+    let snapshot = package::snapshot_collection(collection)?;
     let version = choose_version(
         package::collection_schema_version(snapshot.path())?,
         options.legacy,
@@ -661,7 +633,7 @@ pub fn export_colpkg_with_options(
     let connection = schema::open_collection(snapshot.path())?;
     validate_collection_ids(&connection)?;
     if !options.with_scheduling || !options.with_deck_configs {
-        package::normalize_export_collection(
+        package::apply_normalization(
             &connection,
             options.with_scheduling,
             options.with_deck_configs,
