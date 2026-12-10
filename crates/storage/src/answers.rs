@@ -51,22 +51,25 @@ fn deck_exists(conn: &Connection, deck_id: Id) -> Result<bool, StoreError> {
         .query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))
         .map_err(backend)?;
     if version >= 18 && table_exists(conn, "decks")? {
-        return conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM decks WHERE id = ?1)",
-                [deck_id],
-                |row| row.get(0),
-            )
+        let mut statement = conn
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM decks WHERE id = ?1)")
+            .map_err(backend)?;
+        return statement
+            .query_row([deck_id], |row| row.get(0))
             .map_err(backend);
     }
-    let decks: String = conn
-        .query_row("SELECT decks FROM col WHERE id = 1", [], |row| row.get(0))
+    // One JSON probe instead of moving and parsing the whole decks
+    // document to test one key. Presence matches either way: a key
+    // stored with a null value still reports a type.
+    let path = format!("$.\"{deck_id}\"");
+    let mut statement = conn
+        .prepare_cached(
+            "SELECT json_type(decks, ?1) IS NOT NULL FROM col WHERE id = 1",
+        )
         .map_err(backend)?;
-    let value: serde_json::Value = serde_json::from_str(&decks)
-        .map_err(|error| invalid(error.to_string()))?;
-    Ok(value
-        .as_object()
-        .is_some_and(|object| object.contains_key(&deck_id.to_string())))
+    statement
+        .query_row([path], |row| row.get(0))
+        .map_err(backend)
 }
 
 fn check_deck_ids(conn: &Connection, card: &Card) -> Result<(), StoreError> {
@@ -91,30 +94,32 @@ pub fn write_card_row(
     usn: i32,
 ) -> Result<(), StoreError> {
     check_deck_ids(conn, card)?;
-    let updated = conn
-        .execute(
+    let mut statement = conn
+        .prepare_cached(
             "UPDATE cards SET did = ?1, mod = ?2, usn = ?3, type = ?4, queue = ?5, due = ?6, \
              ivl = ?7, factor = ?8, reps = ?9, lapses = ?10, left = ?11, odue = ?12, odid = \
              ?13, flags = ?14, data = ?15 WHERE id = ?16",
-            params![
-                card.deck_id,
-                modified,
-                usn,
-                card.card_type.code(),
-                card.queue.code(),
-                card.due,
-                card.interval,
-                card.factor,
-                card.reps,
-                card.lapses,
-                card.left,
-                card.original_due,
-                card.original_deck_id,
-                card.flags,
-                card.data,
-                card.id,
-            ],
         )
+        .map_err(backend)?;
+    let updated = statement
+        .execute(params![
+            card.deck_id,
+            modified,
+            usn,
+            card.card_type.code(),
+            card.queue.code(),
+            card.due,
+            card.interval,
+            card.factor,
+            card.reps,
+            card.lapses,
+            card.left,
+            card.original_due,
+            card.original_deck_id,
+            card.flags,
+            card.data,
+            card.id,
+        ])
         .map_err(backend)?;
     if updated == 0 {
         return Err(StoreError::NotFound(format!("card {}", card.id)));
@@ -169,13 +174,13 @@ pub fn bury_card(
 /// Adds a signed delta to a deck's today counters, and to each parent deck.
 pub fn adjust_deck_counts(
     conn: &Connection,
-    decks_in: &[EffectiveDeck],
+    decks: &mut [EffectiveDeck],
     deck_id: Id,
     today: u32,
     new_delta: i64,
     review_delta: i64,
+    normalized: bool,
 ) -> Result<(), StoreError> {
-    let mut decks = decks_in.to_vec();
     let schema_modified = read_stamps(conn)?.scm;
     let Some(root) = decks.iter().find(|deck| deck.id == deck_id).cloned()
     else {
@@ -198,7 +203,7 @@ pub fn adjust_deck_counts(
             .and_then(|deck| deck.name.rsplit_once("::"))
             .map(|entry| entry.0);
     }
-    for deck in &mut decks {
+    for deck in decks.iter_mut() {
         if !affected.contains(&deck.id) {
             continue;
         }
@@ -223,7 +228,7 @@ pub fn adjust_deck_counts(
         deck.overrides.new_today.today = u32::try_from(new_count).unwrap_or(0);
         deck.overrides.review_today.today =
             u32::try_from(review_count).unwrap_or(0);
-        options::write_deck(conn, deck)?;
+        options::write_deck_with_layout(conn, deck, normalized)?;
     }
     conn.execute("UPDATE col SET scm = ?1 WHERE id = 1", [schema_modified])
         .map_err(backend)?;
@@ -396,6 +401,7 @@ pub fn unbury_cards(
 
 #[expect(
     clippy::too_many_arguments,
+    clippy::fn_params_excessive_bools,
     reason = "a review write needs the transaction, stamp, decision, day and note effects"
 )]
 /// Writes one scheduled card and its review log entry inside `transaction`.
@@ -405,6 +411,9 @@ pub fn write_review(
     decision: &ReviewDecision,
     today: u32,
     leech_enabled: bool,
+    decks: &mut [EffectiveDeck],
+    presets: &[DeckPreset],
+    normalized: bool,
 ) -> Result<AppliedReview, StoreError> {
     let card = &decision.card;
     let previous: Option<(i64, i64, i64)> = {
@@ -427,22 +436,24 @@ pub fn write_review(
     write_card_row(transaction, card, card.modified, usn)?;
     let log = &decision.revlog;
     let log_id = fresh_revlog_id(transaction, log.id)?;
-    transaction
-        .execute(
+    let mut statement = transaction
+        .prepare_cached(
             "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) VALUES \
              (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                log_id,
-                card.id,
-                usn,
-                log.ease,
-                log.interval,
-                log.last_interval,
-                log.factor,
-                log.time_ms,
-                log.kind.code(),
-            ],
         )
+        .map_err(backend)?;
+    statement
+        .execute(params![
+            log_id,
+            card.id,
+            usn,
+            log.ease,
+            log.interval,
+            log.last_interval,
+            log.factor,
+            log.time_ms,
+            log.kind.code(),
+        ])
         .map_err(backend)?;
     let (new_delta, review_delta) = match from_queue {
         CardQueue::New => (1_i64, 0_i64),
@@ -453,28 +464,27 @@ pub fn write_review(
         | CardQueue::ManuallyBuried
         | CardQueue::Preview => (0, 0),
     };
-    let decks = options::effective_decks(transaction)?;
-    let presets = options::presets(transaction)?;
     adjust_deck_counts(
         transaction,
-        &decks,
+        decks,
         home,
         today,
         new_delta,
         review_delta,
+        normalized,
     )?;
     bury_siblings_after_answer(
         transaction,
-        &decks,
-        &presets,
+        decks,
+        presets,
         decision,
         from_queue,
         usn,
     )?;
     let leech_tag_added = mark_leech(
         transaction,
-        &decks,
-        &presets,
+        decks,
+        presets,
         decision,
         from_queue,
         home,

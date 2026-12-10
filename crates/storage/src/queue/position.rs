@@ -28,7 +28,16 @@ pub const fn restore_queue(card_type: CardType, due: i64) -> i64 {
 pub(super) fn unbury_if_day_rolled_over(
     conn: &Connection,
     today: u32,
+    prefetched_last: i64,
 ) -> Result<(), StoreError> {
+    // The prefetched stamp came from the same config sources this reads
+    // again inside the transaction, so a fresh value skips the write
+    // probe entirely. A stale value rechecks under the transaction.
+    if prefetched_last >= i64::from(today)
+        && prefetched_last <= i64::from(today.saturating_add(7))
+    {
+        return Ok(());
+    }
     // A read-only view keeps `query_only` on and cannot persist the unbury.
     // Anki only restores buried cards when it opens the collection for writing.
     let query_only = conn

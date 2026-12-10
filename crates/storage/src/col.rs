@@ -19,8 +19,10 @@ use std::iter::once;
 use std::str;
 
 pub fn col_mod(conn: &Connection) -> Result<i64, StoreError> {
-    conn.query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
-        .map_err(backend)
+    let mut statement = conn
+        .prepare_cached("SELECT mod FROM col WHERE id = 1")
+        .map_err(backend)?;
+    statement.query_row([], |row| row.get(0)).map_err(backend)
 }
 
 #[expect(
