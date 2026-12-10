@@ -1184,6 +1184,18 @@ impl Store for Collection {
         self.load_balance_window(deck_id, note_id, timing)
     }
 
+    fn load_balancer_enabled(&self) -> Result<bool, StoreError> {
+        Self::load_balancer_enabled(self)
+    }
+
+    fn fsrs_enabled(&self) -> Result<bool, StoreError> {
+        Self::fsrs_enabled(self)
+    }
+
+    fn collection_warnings(&self) -> Result<Vec<String>, StoreError> {
+        Self::collection_warnings(self)
+    }
+
     fn deck_settings(
         &self,
         deck_id: Id,

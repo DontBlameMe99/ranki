@@ -1154,3 +1154,50 @@ fn search_operators_match_anki_meanings() {
         assert!(store.find_cards(query).is_err(), "{query}");
     }
 }
+
+#[test]
+fn load_balancer_toggle_disables_the_window() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let deck = store.create_deck("Toggle").expect("deck");
+    let added = store
+        .add_note(&note(&["Front", "Back"], &[]))
+        .expect("note");
+    let card_id = added[0];
+    let card = store.card(card_id).expect("card").expect("card");
+    let now = now_secs();
+    let timing = store.timing(now).expect("timing");
+    assert!(
+        store
+            .load_balance(deck.id, card.note_id, &timing)
+            .expect("load balance")
+            .is_some()
+    );
+
+    let conn = Connection::open(&path).expect("connection");
+    let text: String = conn
+        .query_row("SELECT conf FROM col WHERE id = 1", [], |row| row.get(0))
+        .expect("conf");
+    let mut parsed: Value = serde_json::from_str(&text).expect("conf json");
+    parsed["loadBalancerEnabled"] = json!(false);
+    parsed["fsrs"] = json!(false);
+    conn.execute(
+        "UPDATE col SET conf = ?1 WHERE id = 1",
+        [serde_json::to_string(&parsed).expect("conf text")],
+    )
+    .expect("write conf");
+    drop(conn);
+
+    let reopened = Collection::open(&path).expect("reopen");
+    let timing = reopened.timing(now).expect("timing");
+    assert!(!reopened.load_balancer_enabled().expect("toggle"));
+    assert!(
+        reopened
+            .load_balance(deck.id, card.note_id, &timing)
+            .expect("load balance")
+            .is_none()
+    );
+    let warnings = reopened.collection_warnings().expect("warnings");
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("FSRS disabled"));
+}

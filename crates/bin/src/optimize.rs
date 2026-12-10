@@ -40,6 +40,9 @@ pub(super) fn maybe_auto_optimize(
     if !config.scheduler.auto_optimize {
         return;
     }
+    if !store.fsrs_enabled().unwrap_or(true) {
+        return;
+    }
     let today = timing.days_elapsed;
     if !day_gate(u64::from(today), u64::from(config.scheduler.last_optimized)) {
         return;
@@ -422,6 +425,15 @@ mod tests {
                 params: self.preset().fsrs_params().to_vec(),
                 maximum_interval: 36_500,
             }))
+        }
+        fn load_balancer_enabled(&self) -> Result<bool, StoreError> {
+            self.inner.load_balancer_enabled()
+        }
+        fn fsrs_enabled(&self) -> Result<bool, StoreError> {
+            self.inner.fsrs_enabled()
+        }
+        fn collection_warnings(&self) -> Result<Vec<String>, StoreError> {
+            self.inner.collection_warnings()
         }
         fn max_taken_secs(&self, deck_id: Id) -> Result<u32, StoreError> {
             self.inner.max_taken_secs(deck_id)

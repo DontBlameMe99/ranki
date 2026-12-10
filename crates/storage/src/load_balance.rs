@@ -35,6 +35,9 @@ impl Collection {
         note_id: Id,
         timing: &Timing,
     ) -> Result<Option<LoadBalance>, StoreError> {
+        if !self.load_balancer_enabled()? {
+            return Ok(None);
+        }
         let (decks, presets) = self.queue_options()?;
         let Some(deck) = decks.iter().find(|deck| deck.id == deck_id) else {
             return Ok(None);

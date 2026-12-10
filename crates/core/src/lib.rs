@@ -84,9 +84,10 @@ pub fn scheduler_for_card<S: Store + ?Sized>(
     if let Some(ease) = store.initial_ease(home_deck_id).unwrap_or(None) {
         deck_scheduler = deck_scheduler.with_initial_ease(ease);
     }
-    if let Some(load) = store
-        .load_balance(home_deck_id, card.note_id, timing)
-        .unwrap_or(None)
+    if store.load_balancer_enabled().unwrap_or(true)
+        && let Some(load) = store
+            .load_balance(home_deck_id, card.note_id, timing)
+            .unwrap_or(None)
     {
         deck_scheduler = deck_scheduler.with_load_balance(load);
     }
