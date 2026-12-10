@@ -576,7 +576,12 @@ impl Store for Collection {
             let today = anki::local_day(now_secs)?;
             let stats = self.uncapped_deck_stats(now_secs)?;
             exam::apply_plan_limits(
-                &mut decks, &presets, &plans, &stats, today,
+                &mut decks,
+                &presets,
+                &plans,
+                &stats,
+                today,
+                i64::from(timing.days_elapsed),
             );
         }
         queue::gather_due_cards(

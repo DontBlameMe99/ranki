@@ -37,6 +37,7 @@ use crate::conn::backend;
 use crate::conn::invalid;
 use crate::decks::deck_list_from;
 use crate::records;
+use crate::scheduling::clamped_retention;
 
 /// Returns every stored plan.
 pub(crate) fn read_exam_plans(
@@ -137,6 +138,7 @@ pub(crate) fn exam_preview(
     now_secs: i64,
 ) -> Result<ExamStatus, StoreError> {
     let today = anki::local_day(now_secs)?;
+    let collection_day = i64::from(collection.timing(now_secs)?.days_elapsed);
     let decks = collection.effective_decks()?;
     let deck = decks
         .iter()
@@ -147,13 +149,19 @@ pub(crate) fn exam_preview(
     let state = exam_state(
         deck,
         preset.new_per_day,
-        today,
+        collection_day,
         counts.get(&plan.deck).copied().unwrap_or_default(),
     );
     Ok(ExamStatus {
         plan: *plan,
         phase: plan.phase(today),
-        projection: project(today, plan, state, &preset),
+        projection: project(
+            today,
+            plan,
+            state,
+            &preset,
+            clamped_retention(deck.desired_retention(&preset)),
+        ),
     })
 }
 
@@ -171,6 +179,7 @@ pub(crate) fn apply_plan_limits(
     plans: &[ExamPlan],
     stats: &HashMap<Id, DeckStats>,
     today: i64,
+    collection_day: i64,
 ) {
     let mut by_deck = HashMap::with_capacity(plans.len());
     for plan in plans {
@@ -195,7 +204,7 @@ pub(crate) fn apply_plan_limits(
                 || DeckPreset::default().new_per_day,
                 |preset| preset.new_per_day,
             );
-        let deck_state = exam_state(deck, preset_limit, today, counts);
+        let deck_state = exam_state(deck, preset_limit, collection_day, counts);
         if let Some(applied) = plan_limit(today, &plan, deck_state) {
             deck.overrides.new_limit = Some(applied);
         }
@@ -209,7 +218,7 @@ pub(crate) fn apply_plan_limits(
 fn exam_state(
     deck: &EffectiveDeck,
     preset_limit: u32,
-    today: i64,
+    collection_day: i64,
     counts: DeckStats,
 ) -> ExamDeckState {
     ExamDeckState {
@@ -217,13 +226,16 @@ fn exam_state(
         due: u32::try_from(counts.review_cards).unwrap_or(u32::MAX),
         manual_new_limit: deck.overrides.new_limit,
         preset_new_limit: preset_limit,
-        introduced_today: introduced_today(deck, today),
+        introduced_today: introduced_today(deck, collection_day),
     }
 }
 
 /// Cards this deck introduced today, which the queue subtracts from its limit.
-fn introduced_today(deck: &EffectiveDeck, today: i64) -> u32 {
-    if i64::from(deck.common.last_day_studied) != today {
+///
+/// `last_day_studied` counts collection days, so the comparison must use the
+/// collection day number and not the calendar day a plan date uses.
+fn introduced_today(deck: &EffectiveDeck, collection_day: i64) -> u32 {
+    if i64::from(deck.common.last_day_studied) != collection_day {
         return 0;
     }
     deck.common.new_studied.max(0).unsigned_abs()
