@@ -25,6 +25,7 @@ use crate::media::sha1_bytes;
 use crate::media::write_new_file;
 use crate::proto;
 
+use super::compression::MAX_ENTRY_BYTES;
 use super::compression::decode_versioned;
 use super::compression::maybe_decompress;
 use super::read::read_bytes;
@@ -49,10 +50,17 @@ pub(super) fn extract_media_file(
         )));
     }
     let target = media_dir.join(filename);
-    if target.exists() {
-        return Ok(());
-    }
     let bytes = maybe_decompress(read_bytes(archive, entry)?)?;
+    if target.exists() {
+        let existing = fs::read(&target)
+            .map_err(io_error(format!("cannot read {}", target.display())))?;
+        if existing == bytes {
+            return Ok(());
+        }
+        return Err(FormatError::new(format!(
+            "media filename collision in package: '{name}'"
+        )));
+    }
     write_new_file(&target, &bytes, &target.display().to_string())
 }
 
@@ -69,9 +77,15 @@ pub(super) fn read_media_entries(
     version: PackageVersion,
 ) -> Result<Vec<MediaEntry>, FormatError> {
     let bytes = match archive.by_name("media") {
-        Ok(mut file) => {
+        Ok(file) => {
+            if file.size() > MAX_ENTRY_BYTES {
+                return Err(FormatError::new(
+                    "media mapping exceeds the maximum entry size",
+                ));
+            }
             let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes)
+            file.take(MAX_ENTRY_BYTES + 1)
+                .read_to_end(&mut bytes)
                 .map_err(io_error("cannot read media mapping"))?;
             decode_versioned(bytes, version.zstd(), "media mapping")?
         }
@@ -86,7 +100,16 @@ pub(super) fn read_media_entries(
         parse_legacy_mapping(&bytes)?
     };
     let mut media = Vec::new();
+    let mut seen_indices = BTreeSet::new();
     for entry in mapping {
+        // Aliases such as "01" parse to the same index. Reading the entry
+        // once per alias would multiply its bytes in memory.
+        if !seen_indices.insert(entry.index) {
+            return Err(FormatError::new(format!(
+                "duplicate media entry index '{}' in package",
+                entry.index
+            )));
+        }
         if !names.contains(&entry.index.to_string()) {
             return Err(FormatError::new(format!(
                 "media entry '{}' is missing from package",

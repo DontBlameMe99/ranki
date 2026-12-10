@@ -17,6 +17,7 @@ impl State {
             Ok(models) => self.models = models,
             Err(error) => self.toast(ToastKind::Error, error.to_string()),
         }
+        add_card::sync_model_index(self);
         note_collection_change(self);
         self.stale_external = false;
         self.decks_ui.mark_stale();

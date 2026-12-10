@@ -106,6 +106,8 @@ pub(crate) const fn home_deck(deck_id: Id, original_deck_id: Id) -> Id {
     }
 }
 
+type TimingNowCache = ((i64, i64), Timing);
+
 /// An Anki collection backed by a SQLite file.
 pub struct Collection {
     conn: Connection,
@@ -113,8 +115,8 @@ pub struct Collection {
     path: PathBuf,
     read_only: bool,
     created: OnceCell<i64>,
-    timing_config: OnceCell<TimingConfig>,
-    timing_now: Cell<Option<(i64, Timing)>>,
+    timing_config: RefCell<Option<(i64, TimingConfig)>>,
+    timing_now: Cell<Option<TimingNowCache>>,
     options_cache: RefCell<Option<OptionsCache>>,
     preset_cache: RefCell<Option<PresetCache>>,
     tags_cache: RefCell<Option<TagsCache>>,

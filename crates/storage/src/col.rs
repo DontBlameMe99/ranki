@@ -139,10 +139,13 @@ pub fn upgrade_scheduler_v2(conn: &mut Connection) -> Result<bool, StoreError> {
         }
     }
     let conf_value = serde_json::to_string(&conf_json).map_err(backend)?;
+    let current_scm: i64 = transaction
+        .query_row("SELECT scm FROM col WHERE id = 1", [], |row| row.get(0))
+        .map_err(backend)?;
     transaction
         .execute(
             "UPDATE col SET conf = ?1, scm = ?2 WHERE id = 1",
-            params![conf_value, anki::now_ms()?],
+            params![conf_value, next_stamp(current_scm, anki::now_ms()?)],
         )
         .map_err(backend)?;
     transaction.commit().map_err(backend)?;

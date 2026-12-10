@@ -14,6 +14,7 @@ use rusqlite::Connection;
 use rusqlite::params;
 use serde_json::Map;
 use serde_json::Value as Json;
+use serde_json::json;
 use std::slice;
 use std::str;
 
@@ -27,6 +28,13 @@ pub fn fresh_id(conn: &Connection, table: &str) -> Result<Id, StoreError> {
     if highest.is_some_and(|maximum| id <= maximum) {
         id = highest.unwrap_or(id).saturating_add(1);
     }
+    let has_graves: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'graves')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(backend)?;
     loop {
         let exists: bool = conn
             .query_row(
@@ -35,10 +43,24 @@ pub fn fresh_id(conn: &Connection, table: &str) -> Result<Id, StoreError> {
                 |row| row.get(0),
             )
             .map_err(backend)?;
-        if !exists {
+        // An id with a grave is dead. Reusing it would let a later sync
+        // deletion land on the live row that took the id.
+        let graved: bool = if has_graves {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM graves WHERE oid = ?1)",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(backend)?
+        } else {
+            false
+        };
+        if !exists && !graved {
             return Ok(id);
         }
-        id = id.saturating_add(1);
+        id = id
+            .checked_add(1)
+            .ok_or_else(|| invalid("id space exhausted"))?;
     }
 }
 
@@ -60,20 +82,33 @@ pub fn fresh_model_id(
 ) -> Result<Id, StoreError> {
     let mut id = fresh_id(conn, "notes")?;
     while existing.iter().any(|entry| entry.id == id) {
-        id = id.saturating_add(1);
+        id = id
+            .checked_add(1)
+            .ok_or_else(|| invalid("id space exhausted"))?;
     }
     Ok(id)
 }
 
 /// Adds one model to `col.models` JSON and returns the new document.
+///
+/// The installed entry carries the write stamp, matching the table layout
+/// paths. Keeping the stored (mod, usn) pair would make sync skip the upload.
 pub fn models_json_installing(
     json: &str,
     model: &NoteModel,
+    stamp: &ColStamp,
 ) -> Result<String, StoreError> {
     let mut object: Map<String, Json> =
         serde_json::from_str(json).unwrap_or_default();
     if let Some(entry) = models_to_json(slice::from_ref(model)).as_object() {
         object.extend(entry.clone());
+    }
+    if let Some(entry) = object
+        .get_mut(&model.id.to_string())
+        .and_then(Json::as_object_mut)
+    {
+        let _ = entry.insert("mod".into(), json!(stamp.now_secs));
+        let _ = entry.insert("usn".into(), json!(stamp.usn));
     }
     serde_json::to_string(&Json::Object(object))
         .map_err(|error| invalid(error.to_string()))

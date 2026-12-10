@@ -21,6 +21,7 @@ mod test_cli;
 
 use std::io;
 use std::io::IsTerminal;
+use std::io::Write as _;
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -45,7 +46,7 @@ fn main() -> ExitCode {
     }
     if let Some(Command::Completions { shell }) = &cli.command {
         if let Err(error) = cli::write_completions(*shell, &mut io::stdout()) {
-            eprintln!("ranki: {error}");
+            let _ = writeln!(io::stderr(), "ranki: {error}");
             return ExitCode::FAILURE;
         }
         return ExitCode::SUCCESS;
@@ -53,7 +54,7 @@ fn main() -> ExitCode {
     match run::run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("ranki: {error}");
+            let _ = writeln!(io::stderr(), "ranki: {error}");
             ExitCode::FAILURE
         }
     }

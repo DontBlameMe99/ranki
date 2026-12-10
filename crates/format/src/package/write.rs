@@ -91,12 +91,16 @@ pub fn write_apkg_bytes_with_version(
         &collection_bytes,
         collection_method,
     )?;
-    write_entry(
-        &mut writer,
-        PackageVersion::Legacy1.collection_name(),
-        &dummy,
-        CompressionMethod::Stored,
-    )?;
+    // The dummy only fills the Legacy1 name for older readers. When both
+    // names are the same entry it would shadow the real collection.
+    if PackageVersion::Legacy1.collection_name() != version.collection_name() {
+        write_entry(
+            &mut writer,
+            PackageVersion::Legacy1.collection_name(),
+            &dummy,
+            CompressionMethod::Stored,
+        )?;
+    }
     let mut media_mapping = MediaMappingBuilder::new(version);
     for (index, media) in media_files.iter().enumerate() {
         let bytes = read_media_bytes(media, version)?;

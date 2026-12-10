@@ -28,7 +28,7 @@ pub(super) fn due_cards(
     let limit = validate_limit(input.limit)?;
     let offset = validate_due_offset(input.offset)?;
     let now = now_or_default(input.now_secs)?;
-    let store = server.store()?;
+    let store = server.store();
     if let Some(id) = input.deck_id {
         validate_deck_id(&store, id)?;
     }
@@ -65,7 +65,7 @@ pub(super) fn get_card(
     server: &RankiMcp,
     input: &GetCardInput,
 ) -> Result<Json<CardAndNote>, ToolError> {
-    let store = server.store()?;
+    let store = server.store();
     let card = store.card(input.id)?.ok_or_else(|| {
         ToolError::from(ranki_model::StoreError::NotFound(format!(
             "card {}",
@@ -84,7 +84,7 @@ pub(super) fn get_cards(
     input: &GetCardsInput,
 ) -> Result<Json<CardList>, ToolError> {
     validate_card_ids(&input.card_ids)?;
-    let store = server.store()?;
+    let store = server.store();
     let cards = input
         .card_ids
         .iter()

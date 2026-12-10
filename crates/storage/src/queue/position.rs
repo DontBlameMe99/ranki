@@ -10,6 +10,7 @@ use rusqlite::Connection;
 use super::config::config_number;
 use super::config::set_config_number;
 use crate::backend;
+use crate::col::update_col;
 
 const UNIX_DUE_THRESHOLD: i64 = 1_000_000_000;
 
@@ -53,6 +54,7 @@ pub(super) fn unbury_if_day_rolled_over(
         )
         .map_err(backend)?;
     set_config_number(&transaction, "lastUnburied", i64::from(today))?;
+    update_col(&transaction, false)?;
     transaction.commit().map_err(backend)
 }
 

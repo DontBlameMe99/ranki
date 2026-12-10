@@ -11,7 +11,7 @@ use crate::mcp::views::model_view;
 pub(super) fn list_models(
     server: &RankiMcp,
 ) -> Result<Json<ModelList>, ToolError> {
-    let models = server.store()?.models()?;
+    let models = server.store().models()?;
     Ok(Json(ModelList {
         models: models.iter().map(model_view).collect(),
         stock_models: ranki_model::stock_models()

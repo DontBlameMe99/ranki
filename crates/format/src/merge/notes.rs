@@ -51,8 +51,8 @@ pub(super) fn rewrite_incoming_notes(
         )
         .map_err(db_error("cannot rewrite package media references"))?;
     for (id, fields, sort_field) in rows {
-        let new_fields = matcher.rewrite(&fields);
-        let new_sort = matcher.rewrite(&sort_field);
+        let new_fields = matcher.rewrite_css(&fields);
+        let new_sort = matcher.rewrite_css(&sort_field);
         if new_fields.as_ref() != fields.as_str()
             || new_sort.as_ref() != sort_field.as_str()
         {

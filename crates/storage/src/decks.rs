@@ -200,7 +200,10 @@ pub fn deck_creation_plan(
 
 pub fn validate_deck_name(name: &str) -> Result<&str, StoreError> {
     let trimmed = name.trim();
+    // U+001F is the schema 18 hierarchy separator, so a literal one in a
+    // name would come back as "::".
     if trimmed.is_empty()
+        || trimmed.contains('\u{001f}')
         || trimmed.split("::").any(|part| part.trim().is_empty())
     {
         Err(invalid("invalid deck name"))

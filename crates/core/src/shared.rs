@@ -102,13 +102,20 @@ const fn maybe_round_in_days(seconds: u32) -> u32 {
     days.saturating_mul(DAY)
 }
 
+#[expect(
+    clippy::integer_division,
+    reason = "Anki averages adjacent learning steps"
+)]
 fn first_step_hard_delay(steps: &[u32]) -> Option<u32> {
     let first = steps.first().copied().unwrap_or(60);
     let seconds = if let Some(second) = steps.get(1) {
         half_sum(u64::from(first), u64::from(*second))?
     } else {
-        half_sum(u64::from(first).saturating_mul(3), 0)?
-            .min(first.saturating_add(86_400))
+        // Cap in u64 before casting back. Casting the 1.5x average to u32
+        // first fails above u32::MAX / 1.5 and would graduate the card.
+        let half = u64::from(first).saturating_mul(3) / 2;
+        let capped = half.min(u64::from(first).saturating_add(86_400));
+        u32::try_from(capped).unwrap_or(u32::MAX)
     };
     Some(maybe_round_in_days(seconds))
 }
@@ -179,6 +186,8 @@ pub fn stored_last_review_secs(card: &Card) -> Option<i64> {
     serde_json::from_str::<serde_json::Value>(&card.data)
         .ok()
         .and_then(|data| data.get("lrt").and_then(serde_json::Value::as_i64))
+        // An lrt of 0 is the absence of a stamp, not a review at the epoch.
+        .filter(|secs| *secs > 0)
 }
 
 pub fn review_kind(ctx: &ReviewContext<'_>) -> RevLogKind {
@@ -189,7 +198,9 @@ pub fn review_kind(ctx: &ReviewContext<'_>) -> RevLogKind {
         // gathered card carries its home due in `original_due`. Answering it
         // ahead of that due is a cram answer, not a review.
         CardType::Review
-            if ctx.card.original_due > i64::from(ctx.timing.days_elapsed) =>
+            if ctx.card.original_deck_id != 0
+                && ctx.card.original_due
+                    > i64::from(ctx.timing.days_elapsed) =>
         {
             RevLogKind::Filtered
         }
@@ -237,7 +248,8 @@ pub fn learning_placement(
         )
     } else {
         let delay =
-            learning_delay_with_fuzz(ctx.card.id, ctx.card.reps, seconds);
+            learning_delay_with_fuzz(ctx.card.id, ctx.card.reps, seconds)
+                .min(until_rollover.saturating_sub(1));
         (
             CardQueue::Learning,
             ctx.timing.now.saturating_add(i64::from(delay)),
@@ -481,6 +493,8 @@ pub fn fuzz_interval(input: FuzzInput) -> i32 {
     }
     let (lower, upper) = fuzz_bounds(raw, minimum, maximum);
     let seed = fuzz_seed(input.card_id, input.reps);
+    // The factor is a pure function of the seed, so draw it per call. A
+    // cache keyed by seed grows by one entry per answered review forever.
     let factor = StdRng::seed_from_u64(seed).random_range(0.0..1.0);
     let span = as_f32_u32(upper.saturating_sub(lower).saturating_add(1));
     let picked = (as_f32_u32(lower) + factor * span).floor();

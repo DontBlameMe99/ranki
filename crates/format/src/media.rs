@@ -393,7 +393,7 @@ fn named_files(media_dir: &Path, fields: &[String]) -> Vec<String> {
     let mut names = Vec::new();
     let mut seen = HashSet::new();
     for field in fields {
-        let references = media_reference_names(field, false)
+        let references = media_reference_names(field, true)
             .into_iter()
             .filter(|reference| !is_remote_reference(reference))
             .chain(latex_media_names(field));
@@ -621,10 +621,6 @@ impl ReferenceMatcher {
         }
     }
 
-    pub fn rewrite<'a>(&self, text: &'a str) -> Cow<'a, str> {
-        self.rewrite_with(text, false)
-    }
-
     pub fn rewrite_css<'a>(&self, text: &'a str) -> Cow<'a, str> {
         self.rewrite_with(text, true)
     }
@@ -761,11 +757,11 @@ mod tests {
         ];
         let matcher = ReferenceMatcher::new(&renames);
         assert_eq!(
-            matcher.rewrite("<img src=pic%3Aa.png>").as_ref(),
+            matcher.rewrite_css("<img src=pic%3Aa.png>").as_ref(),
             "<img src=first.png>"
         );
         assert_eq!(
-            matcher.rewrite("<img src=pic:a.png>").as_ref(),
+            matcher.rewrite_css("<img src=pic:a.png>").as_ref(),
             "<img src=second.png>"
         );
     }
@@ -777,7 +773,7 @@ mod tests {
             to: "my-photo.png".to_owned(),
         }]);
         assert_eq!(
-            matcher.rewrite("<img src=My%20Photo.png>").as_ref(),
+            matcher.rewrite_css("<img src=My%20Photo.png>").as_ref(),
             "<img src=my-photo.png>"
         );
     }
@@ -796,7 +792,7 @@ mod tests {
         ]);
         let text =
             "<img src=\"Yo soy bajo..mp3\"> [sound:Él tiene un monopatín..mp3]";
-        let rewritten = matcher.rewrite(text);
+        let rewritten = matcher.rewrite_css(text);
         assert!(matches!(&rewritten, Cow::Borrowed(_)));
         assert_eq!(rewritten, text);
     }
@@ -814,7 +810,7 @@ mod tests {
             },
         ]);
         assert_eq!(
-            matcher.rewrite("<img src=PIC.PNG>").as_ref(),
+            matcher.rewrite_css("<img src=PIC.PNG>").as_ref(),
             "<img src=PIC.PNG>"
         );
     }
@@ -826,7 +822,7 @@ mod tests {
             to: "pic-hash.png".to_owned(),
         }]);
         assert_eq!(
-            matcher.rewrite("<img src=PIC.PNG>").as_ref(),
+            matcher.rewrite_css("<img src=PIC.PNG>").as_ref(),
             "<img src=pic-hash.png>"
         );
     }
@@ -869,10 +865,13 @@ mod tests {
         let text =
             "pic:a.png plain <img src=\"pic:a.png.bak\"> [sound:pic%3Aa.png]";
         assert_eq!(
-            matcher.rewrite(text).as_ref(),
+            matcher.rewrite_css(text).as_ref(),
             "pic:a.png plain <img src=\"backup.png\"> [sound:pic_a.png]"
         );
-        assert!(matches!(matcher.rewrite("plain text"), Cow::Borrowed(_)));
+        assert!(matches!(
+            matcher.rewrite_css("plain text"),
+            Cow::Borrowed(_)
+        ));
     }
 
     #[test]

@@ -10,6 +10,7 @@ use zip::ZipArchive;
 use crate::FormatError;
 use crate::error::io_error;
 use crate::error::zip_error;
+use crate::media::MediaEntry;
 use crate::media::sanitize_filename;
 use crate::media::write_new_file;
 
@@ -72,14 +73,7 @@ pub fn extract_colpkg(
     let extracted = read_media_entries(&mut archive, &names, version)?;
 
     for media in extracted {
-        let target = media_dir.join(sanitize_filename(&media.name));
-        if !target.exists() {
-            write_new_file(
-                &target,
-                &media.bytes,
-                &target.display().to_string(),
-            )?;
-        }
+        write_extracted_media(&media_dir, &media)?;
     }
 
     for entry in names.iter().filter(|name| is_media_entry(name)) {
@@ -99,4 +93,22 @@ pub fn extract_colpkg(
         }
     }
     Ok(destination)
+}
+fn write_extracted_media(
+    media_dir: &Path,
+    media: &MediaEntry,
+) -> Result<(), FormatError> {
+    let target = media_dir.join(sanitize_filename(&media.name));
+    if target.exists() {
+        let existing = fs::read(&target)
+            .map_err(io_error(format!("cannot read {}", target.display())))?;
+        if existing != media.bytes {
+            return Err(FormatError::new(format!(
+                "media filename collision in package: '{}'",
+                media.name
+            )));
+        }
+        return Ok(());
+    }
+    write_new_file(&target, &media.bytes, &target.display().to_string())
 }

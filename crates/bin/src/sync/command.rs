@@ -278,7 +278,7 @@ mod tests {
             .with_response(
                 SyncMethod::MediaChanges,
                 MockResponse::ok_json(&serde_json::json!({
-                    "data": [["flag.png", 2, "b297e6188e634a5e3ec2d366d8ec7cf3564af58a"]],
+                    "data": [["flag.png", 2, "2c9b909597809f08627b19a7371e5cc6bd03c143"]],
                     "err": ""
                 }))
                 .unwrap(),

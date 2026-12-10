@@ -10,6 +10,7 @@ mod typing;
 mod view;
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::mem::take;
 
 use ranki_model::{Card, Id, Note, Rating};
 use rune::{TextEdit, Tx};
@@ -155,12 +156,50 @@ pub fn tick(state: &mut AppState, now: f64) -> bool {
     changed && session_complete(state)
 }
 
+fn unwind_grade(state: &mut State, rating: Rating, spent: f64) {
+    state.answered = state.answered.saturating_sub(1);
+    if rating == Rating::Again {
+        state.again_count = state.again_count.saturating_sub(1);
+    }
+    state.studied = (state.studied - spent).max(0.0);
+}
+
 /// Drops cards a browser write changed from the session, so a resumed session
 /// never shows a card that is now suspended, buried, moved or gone.
 ///
 /// The card on the stage gives way to the next queued card. Returns the cards
 /// it dropped, so an undo can put them back.
-pub fn forget_cards(state: &mut AppState, ids: &[Id]) -> Vec<Card> {
+pub fn forget_cards(
+    state: &mut AppState,
+    ids: &[Id],
+    unwind_grades: bool,
+) -> Vec<Card> {
+    // Undo entries for forgotten cards can never replay. Drop them here.
+    // Only a removal deletes their revlog, so only then unwind the
+    // counters the way a successful undo does. A suspend, bury, or move
+    // keeps the revlog, and the browse undo that puts the card back
+    // must leave the summary counting its grades.
+    let mut undo = Vec::new();
+    let entries = take(&mut state.review.undo);
+    for entry in entries {
+        let (card_id, grade) = match &entry {
+            UndoEntry::Grade {
+                card,
+                rating,
+                spent,
+                ..
+            } => (card.id, Some((*rating, *spent))),
+            UndoEntry::SetAside { card, .. } => (card.id, None),
+        };
+        match (ids.contains(&card_id), grade) {
+            (true, Some((rating, spent))) if unwind_grades => {
+                unwind_grade(&mut state.review, rating, spent);
+            }
+            (true, _) => {}
+            (false, _) => undo.push(entry),
+        }
+    }
+    state.review.undo = undo;
     let mut dropped = Vec::new();
     state.review.queue.retain(|card| {
         let keep = !ids.contains(&card.id);
@@ -181,14 +220,21 @@ pub fn forget_cards(state: &mut AppState, ids: &[Id]) -> Vec<Card> {
         .current
         .as_ref()
         .is_some_and(|card| ids.contains(&card.id));
-    if !staged {
-        return dropped;
-    }
-    if let Some(card) = state.review.current.take() {
+    if staged && let Some(card) = state.review.current.take() {
         dropped.push(card);
     }
-    clear_stage(state);
-    ensure_current(state);
+    // Dropped cards leave the progress denominator too. Their weights
+    // stay recorded, so restoring the cards adds them back.
+    for card in &dropped {
+        if let Some(weight) = state.review.weights.get(&card.id).copied() {
+            state.review.session_weight =
+                state.review.session_weight.saturating_sub(weight);
+        }
+    }
+    if staged {
+        clear_stage(state);
+        ensure_current(state);
+    }
     dropped
 }
 
@@ -199,6 +245,10 @@ pub fn restore_cards(state: &mut AppState, cards: &[Card]) {
     }
     for card in cards {
         state.review.seen.remove(&card.id);
+        if let Some(weight) = state.review.weights.get(&card.id).copied() {
+            state.review.session_weight =
+                state.review.session_weight.saturating_add(weight);
+        }
         if waits_in_session(card.queue) {
             insert_pending(&mut state.review.pending, card.clone());
         } else {

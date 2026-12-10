@@ -2224,7 +2224,7 @@ fn deck_steps_read_schema18_preset() {
     let connection = Connection::open(&path).expect("open");
     connection
         .execute_batch(
-            "UPDATE col SET decks = '{}', dconf = '{}' WHERE id = 1;
+            "UPDATE col SET ver = 18, decks = '{}', dconf = '{}' WHERE id = 1;
              CREATE TABLE decks (id INTEGER PRIMARY KEY, name TEXT, mtime_secs INTEGER,
                  usn INTEGER, common BLOB, kind BLOB);
              CREATE TABLE deck_config (id INTEGER PRIMARY KEY, name TEXT, mtime_secs INTEGER,

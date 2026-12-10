@@ -29,7 +29,7 @@ pub(super) fn import_apkg(
             input.path
         )));
     }
-    server.store()?.checkpoint()?;
+    server.store().checkpoint()?;
     // The link records the file this import reads, so its state is taken first.
     let read = package_state(&path);
     let report = ranki_format::import_apkg(
@@ -63,7 +63,7 @@ pub(super) fn export_apkg(
         )));
     }
     {
-        let store = server.store()?;
+        let store = server.store();
         store.checkpoint()?;
     }
     ranki_format::export_apkg_with_options(

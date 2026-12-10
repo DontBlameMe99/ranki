@@ -241,6 +241,7 @@ pub(super) fn select_model(state: &mut AppState, index: usize, tx: &mut Tx) {
         return;
     };
     state.add.model_index = index;
+    state.add.model_id = Some(model.id);
     state.add.errors.clear();
     if model.id > 0 {
         reset_fields(state);
@@ -256,6 +257,10 @@ pub(super) fn select_model(state: &mut AppState, index: usize, tx: &mut Tx) {
         .map_err(|error| error.to_string())
     {
         Ok(installed) => {
+            // Point at the installed model before the reload re-resolves
+            // by id. The placeholder id 0 resolves nowhere, and the
+            // fallback in sync_model_index would drop the carried text.
+            state.add.model_id = Some(installed.id);
             state.reload_collection();
             if let Some(found) = state.models.iter().position(|item| {
                 item.name == installed.name

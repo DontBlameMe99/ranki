@@ -127,13 +127,9 @@ impl MediaDb {
         let Ok(dirmod) = folder_mtime(media_dir) else {
             return Ok(());
         };
-        // An unchanged folder costs one `stat` for the folder rather than one
-        // per file. Anki skips the same way, so a file overwritten in place,
-        // which leaves the folder's time alone, waits for the next change that
-        // does move it.
-        if self.folder_stamp()? == dirmod {
-            return Ok(());
-        }
+        // No folder shortcut: rewriting a file in place leaves the folder
+        // time alone, so an unchanged stamp would skip the edit forever.
+        // Each entry is statted below and only a moved mtime is rehashed.
         let mut known = self.all_files()?;
         let mut changed = Vec::new();
         for dir_entry in fs::read_dir(media_dir)? {
@@ -175,7 +171,9 @@ impl MediaDb {
             });
         }
         for (name, stored) in known {
-            if stored.sha1.is_none() {
+            // A name the server cannot carry never becomes a deletion:
+            // the upload path refuses and forgets such a row instead.
+            if stored.sha1.is_none() || !is_nfc(&name) {
                 continue;
             }
             changed.push(MediaFile {
@@ -321,14 +319,6 @@ impl MediaDb {
         self.connection
             .execute("UPDATE meta SET lastUsn = ?1", params![usn])?;
         Ok(())
-    }
-
-    fn folder_stamp(&self) -> Result<i64> {
-        let dirmod: Option<i64> = self
-            .connection
-            .query_row("SELECT dirMod FROM meta LIMIT 1", [], |row| row.get(0))
-            .optional()?;
-        Ok(dirmod.unwrap_or_default())
     }
 
     fn all_files(&self) -> Result<HashMap<String, MediaFile>> {

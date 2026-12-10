@@ -18,6 +18,7 @@ use ranki_model::StoreError;
 use rusqlite::Connection;
 use rusqlite::params;
 use rusqlite::types::Value as SqlValue;
+use serde_json::json;
 
 /// Schema 18 moved decks, presets, and note types into normalized tables.
 pub fn normalized(conn: &Connection) -> Result<bool, StoreError> {
@@ -53,9 +54,7 @@ pub fn presets(conn: &Connection) -> Result<Vec<DeckPreset>, StoreError> {
         };
         let mut presets = Vec::with_capacity(object.len());
         for (key, entry) in object {
-            let id = key
-                .parse::<Id>()
-                .map_err(|_| invalid("invalid deck config id"))?;
+            let id = records::canonical_id(key, "deck config id")?;
             presets.push(preset_from_json(id, entry));
         }
         presets.sort_unstable_by_key(|preset| preset.id);
@@ -103,7 +102,7 @@ pub fn effective_decks(
     };
     let mut decks = Vec::with_capacity(object.len());
     for (key, entry) in object {
-        let id = key.parse::<Id>().map_err(|_| invalid("invalid deck id"))?;
+        let id = records::canonical_id(key, "deck id")?;
         decks.push(deck_from_json(id, entry));
     }
     decks.sort_unstable_by_key(|deck| deck.id);
@@ -165,8 +164,8 @@ pub fn write_preset(
                  mtime_secs = excluded.mtime_secs, usn = excluded.usn, config = excluded.config",
                 params![
                     preset.name,
-                    preset.mtime_secs,
-                    preset.usn,
+                    stamp.now_secs,
+                    stamp.usn,
                     preset_to_proto(preset),
                     preset.id,
                 ],
@@ -187,7 +186,10 @@ pub fn write_preset(
             let Some(object) = decks.as_object_mut() else {
                 return Err(invalid("dconf is not an object"));
             };
-            object.insert(preset.id.to_string(), preset_to_json(preset));
+            let mut stamped = preset.clone();
+            stamped.mtime_secs = stamp.now_secs;
+            stamped.usn = stamp.usn;
+            object.insert(preset.id.to_string(), preset_to_json(&stamped));
             let json = serde_json::to_string(&decks)
                 .map_err(|error| invalid(error.to_string()))?;
             conn.execute(
@@ -211,18 +213,22 @@ pub fn write_deck(
         atomic_write(conn, |conn| {
             let col = records::read_col(conn)?;
             let stamp = crate::col_stamp(&col)?;
-            conn.execute(
-                "UPDATE decks SET name = ?1, mtime_secs = ?2, usn = ?3, common = ?4, kind = ?5 WHERE id = ?6",
-                params![
-                    crate::anki::encode_deck_name(&deck.name),
-                    stamp.now_secs,
-                    stamp.usn,
-                    common,
-                    kind,
-                    deck.id,
-                ],
-            )
-            .map_err(crate::backend)?;
+            let updated = conn
+                .execute(
+                    "UPDATE decks SET name = ?1, mtime_secs = ?2, usn = ?3, common = ?4, kind = ?5 WHERE id = ?6",
+                    params![
+                        crate::anki::encode_deck_name(&deck.name),
+                        stamp.now_secs,
+                        stamp.usn,
+                        common,
+                        kind,
+                        deck.id,
+                    ],
+                )
+                .map_err(crate::backend)?;
+            if updated != 1 {
+                return Err(invalid("unknown deck id"));
+            }
             conn.execute(
                 "UPDATE col SET mod = ?1, scm = ?2 WHERE id = 1",
                 params![stamp.modified, stamp.scm],
@@ -239,7 +245,15 @@ pub fn write_deck(
         let Some(object) = decks.as_object_mut() else {
             return Err(invalid("decks is not an object"));
         };
-        object.insert(deck.id.to_string(), deck_to_json(deck));
+        let mut entry = deck_to_json(deck);
+        if let Some(entry_object) = entry.as_object_mut() {
+            entry_object.insert("mod".into(), json!(stamp.now_secs));
+            entry_object.insert("usn".into(), json!(stamp.usn));
+        }
+        if !object.contains_key(&deck.id.to_string()) {
+            return Err(invalid("unknown deck id"));
+        }
+        object.insert(deck.id.to_string(), entry);
         let json = serde_json::to_string(&decks)
             .map_err(|error| invalid(error.to_string()))?;
         conn.execute(

@@ -10,9 +10,12 @@ mod rpc;
 mod test_support;
 
 use std::io::Read;
+use std::panic::AssertUnwindSafe;
+use std::panic::catch_unwind;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::PoisonError;
 use std::thread;
 
 use ranki_core::FsrsScheduler;
@@ -162,10 +165,19 @@ fn read_and_dispatch(
     if let Some(result) = dispatch_without_store(&request.action) {
         return result.map_or_else(RpcResponse::error, RpcResponse::ok);
     }
-    let Ok(mut guard) = store.lock() else {
-        return RpcResponse::error("collection lock poisoned");
-    };
-    dispatch_request(&mut guard, media_dir, &request, scheduler, math_syntax)
+    // Recover a poisoned lock instead of failing every later request, and
+    // turn a dispatch panic into an error response so the worker lives on.
+    let mut guard = store.lock().unwrap_or_else(PoisonError::into_inner);
+    catch_unwind(AssertUnwindSafe(|| {
+        dispatch_request(
+            &mut guard,
+            media_dir,
+            &request,
+            scheduler,
+            math_syntax,
+        )
+    }))
+    .unwrap_or_else(|_| RpcResponse::error("request failed"))
 }
 
 #[cfg(test)]

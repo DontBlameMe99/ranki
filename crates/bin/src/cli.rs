@@ -15,6 +15,7 @@ use std::env;
 use std::fmt;
 use std::fmt::Display;
 use std::io;
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
@@ -684,10 +685,10 @@ pub fn complete_request() -> Option<ExitCode> {
 pub fn print_help_for_pipe() -> ExitCode {
     let mut command = Cli::command();
     if let Err(error) = command.print_help() {
-        eprintln!("ranki: cannot print help: {error}");
+        let _ = writeln!(io::stderr(), "ranki: cannot print help: {error}");
         return ExitCode::FAILURE;
     }
-    println!();
+    let _ = writeln!(io::stdout());
     ExitCode::SUCCESS
 }
 

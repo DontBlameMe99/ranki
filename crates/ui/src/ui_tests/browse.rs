@@ -616,8 +616,14 @@ fn browse_async_tick_reports_a_worker_query_error() -> Result<(), String> {
     assert!(f.rt.state.browse.rows.is_empty());
     assert!(f.rt.state.browse.expanded.is_empty());
     assert_eq!(f.rt.state.browse.selection.items().len(), 0);
-    assert_eq!(f.rt.state.browse.query, None);
+    assert_eq!(f.rt.state.browse.query.as_deref(), Some("Question 1"));
     assert!(!f.rt.state.browse.loading);
+    // The failed pair stays cached, so the next tick does not redispatch.
+    let dispatches = f.rt.state.browse.dispatches;
+    f.rt.update(|state, tx| {
+        browse::tick(state, now, tx);
+    });
+    assert_eq!(f.rt.state.browse.dispatches, dispatches);
     Ok(())
 }
 

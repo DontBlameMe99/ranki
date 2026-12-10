@@ -202,11 +202,23 @@ fn el_grow(child: El) -> El {
 fn overlays(state: &State, cx: &mut Cx<State>) -> Vec<El> {
     let mut layer = Vec::new();
     let kit = state.kit();
-    state.decks_ui.overlays(state, cx, &mut layer, &kit);
-    state.browse.overlays(state, cx, &mut layer, &kit);
-    state.add.overlays(state, cx, &mut layer, &kit);
-    state.note_types.overlays(state, &mut layer, &kit);
-    state.tags.overlays(state, &mut layer, &kit);
+    // Per-screen overlays draw only on their own screen, even if a
+    // transient menu somehow survives navigation.
+    if state.view == View::Decks {
+        state.decks_ui.overlays(state, cx, &mut layer, &kit);
+    }
+    if state.view == View::Browse {
+        state.browse.overlays(state, cx, &mut layer, &kit);
+    }
+    if state.view == View::AddCard {
+        state.add.overlays(state, cx, &mut layer, &kit);
+    }
+    if state.view == View::NoteTypes {
+        state.note_types.overlays(state, &mut layer, &kit);
+    }
+    if state.view == View::Tags {
+        state.tags.overlays(state, &mut layer, &kit);
+    }
     state.sync.overlays(state, cx, &mut layer);
     nav::overlays(state, cx, &mut layer);
     filtered_deck::dialog(state, cx, &mut layer);

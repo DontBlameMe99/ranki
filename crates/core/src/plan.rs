@@ -140,6 +140,11 @@ impl Plan {
             };
             let size = today_room.min(remaining);
             if size == 0 {
+                // Today can be out of room while later days are not. Only an
+                // exhausted unseen pool ends the walk.
+                if offset == 0 && remaining > 0 {
+                    continue;
+                }
                 break;
             }
             remaining = remaining.saturating_sub(size);
@@ -161,7 +166,7 @@ impl Plan {
                     self.maximum_interval,
                 );
                 let day = last.saturating_add(i64::from(interval.max(1)));
-                if day > plan.date {
+                if day > plan.date || day == last {
                     break;
                 }
                 let counts = review_counts.entry(day).or_insert(0);
@@ -243,6 +248,9 @@ pub fn project(
             peak: row_peak,
             coverage: coverage(&planning, &cohorts, day),
         });
+        if day == end {
+            break;
+        }
         day = day.saturating_add(1);
     }
     let coverage = coverage(&planning, &cohorts, plan.date);

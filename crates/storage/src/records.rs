@@ -162,9 +162,7 @@ pub fn decks_from_json(json: &str) -> Result<Vec<Deck>, StoreError> {
         .ok_or_else(|| crate::invalid("decks is not an object"))?;
     let mut decks = Vec::with_capacity(object.len());
     for (key, value) in object {
-        let id = key
-            .parse::<Id>()
-            .map_err(|_| crate::invalid("invalid deck id"))?;
+        let id = canonical_id(key, "deck id")?;
         decks.push(Deck {
             id,
             name: value
@@ -217,10 +215,22 @@ pub fn models_from_json(json: &str) -> Result<Vec<NoteModel>, StoreError> {
     Ok(models)
 }
 
-fn model_from_json(key: &str, value: &Json) -> Result<NoteModel, StoreError> {
+/// Parses an id key from a schema-11 JSON object.
+///
+/// Only the canonical decimal spelling is accepted. `"01"` parses to 1 as an
+/// integer, and accepting it would hand back two rows with id 1.
+pub(crate) fn canonical_id(key: &str, what: &str) -> Result<Id, StoreError> {
     let id = key
         .parse::<Id>()
-        .map_err(|_| crate::invalid("invalid model id"))?;
+        .map_err(|_| crate::invalid(format!("invalid {what}")))?;
+    if key == id.to_string() {
+        Ok(id)
+    } else {
+        Err(crate::invalid(format!("invalid {what}")))
+    }
+}
+fn model_from_json(key: &str, value: &Json) -> Result<NoteModel, StoreError> {
+    let id = canonical_id(key, "model id")?;
     let templates = value.get("tmpls").and_then(Json::as_array);
     let kind = NoteKind::from_code(
         value
