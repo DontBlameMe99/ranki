@@ -4,8 +4,6 @@
 //! publishes its sync state invalidation before the collection changes.
 
 use ranki_format::ExportOptions;
-use ranki_format::export_apkg_with_options;
-use ranki_format::export_colpkg_with_options;
 use ranki_format::restore_colpkg;
 use serde_json::Value;
 use serde_json::json;
@@ -426,7 +424,7 @@ type Exporter = fn(
     clippy::too_many_arguments,
     reason = "the export helper takes collection, media, package, options, and exporter"
 )]
-fn export_with_checkpoint(
+pub(crate) fn export_with_checkpoint(
     path: &Path,
     media_dir: &Path,
     package: &Path,
@@ -494,43 +492,6 @@ fn resolved_path(path: &Path) -> PathBuf {
     resolved
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "collection, media, package, and options are separate inputs"
-)]
-pub fn export_package(
-    path: &Path,
-    media_dir: &Path,
-    package: &Path,
-    options: ExportOptions,
-) -> CliResult<()> {
-    export_with_checkpoint(
-        path,
-        media_dir,
-        package,
-        options,
-        export_apkg_with_options,
-    )
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "collection, media, package, and options are separate inputs"
-)]
-pub fn export_colpkg_package(
-    path: &Path,
-    media_dir: &Path,
-    package: &Path,
-    options: ExportOptions,
-) -> CliResult<()> {
-    export_with_checkpoint(
-        path,
-        media_dir,
-        package,
-        options,
-        export_colpkg_with_options,
-    )
-}
 
 #[expect(
     clippy::too_many_arguments,
@@ -592,8 +553,8 @@ mod tests {
 
     use std::fs;
     use std::io;
-    use std::path::Path;
 
+    use crate::test_cli::seeded_package_source;
     use ranki_format::export_colpkg;
 
     #[test]
@@ -665,18 +626,6 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
-    }
-
-    fn seeded_package_source(path: &Path) {
-        let mut store = Collection::create(path).unwrap();
-        store
-            .add_note(&NewNote {
-                model_id: ranki_model::DEFAULT_MODEL_ID,
-                deck_id: ranki_model::DEFAULT_DECK_ID,
-                fields: vec!["package front".to_owned(), "back".to_owned()],
-                tags: Vec::new(),
-            })
-            .unwrap();
     }
 
     #[test]

@@ -9,15 +9,15 @@ license.workspace = true
 chrono.workspace = true
 html5gum.workspace = true
 rand.workspace = true
-sha1 = "0.10"
+sha1.workspace = true
 ranki-core.workspace = true
 ranki-model.workspace = true
 rusqlite = { workspace = true, features = ["collation", "functions"] }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
-unicase = "2"
-unicode-normalization = "0.1"
+unicase.workspace = true
+unicode-normalization.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 [lints]

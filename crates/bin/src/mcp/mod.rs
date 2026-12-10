@@ -159,10 +159,6 @@ impl RankiMcp {
         }
         Ok(resolved)
     }
-
-    fn media_dir(&self) -> PathBuf {
-        self.paths.media_dir.clone()
-    }
 }
 
 /// Runs one blocking tool job. A panicking tool answers with an error
@@ -261,23 +257,18 @@ impl rmcp::ServerHandler for RankiMcp {
     }
 }
 
-pub fn collection_path(paths: &DataPaths) -> CliResult<PathBuf> {
-    let path = paths.collection.clone();
-    fs::canonicalize(&path).map_err(|error| {
-        CliError::Message(format!(
-            "collection not found: {}: {error}",
-            path.display()
-        ))
-    })
-}
-
 pub fn serve(
     paths: &DataPaths,
     scheduler: FsrsScheduler,
     math_syntax: ranki_model::MathSyntax,
 ) -> CliResult<()> {
     let collection = store::open_or_create(&paths.collection)?;
-    let path = collection_path(paths)?;
+    let path = fs::canonicalize(&paths.collection).map_err(|error| {
+        CliError::Message(format!(
+            "collection not found: {}: {error}",
+            paths.collection.display()
+        ))
+    })?;
     let resolved_paths = DataPaths {
         collection: path,
         ..paths.clone()

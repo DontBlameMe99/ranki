@@ -1,64 +1,17 @@
 //! JSON-RPC envelopes, error mapping, and request parsing.
 
-use std::fmt;
-
 use ranki_math::FieldError;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::CliError;
 use crate::error::ErrorCode;
 use crate::error::InterfaceError;
 
 pub const API_VERSION: u32 = 6;
 pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 
-#[derive(Debug)]
-pub struct RpcError(InterfaceError);
-
-impl From<InterfaceError> for RpcError {
-    fn from(error: InterfaceError) -> Self {
-        Self(error)
-    }
-}
-
-impl From<ranki_model::StoreError> for RpcError {
-    fn from(error: ranki_model::StoreError) -> Self {
-        Self(error.into())
-    }
-}
-
-impl From<CliError> for RpcError {
-    fn from(error: CliError) -> Self {
-        Self(error.into())
-    }
-}
-
-impl From<String> for RpcError {
-    fn from(error: String) -> Self {
-        Self(InterfaceError::message(error))
-    }
-}
-
-impl From<&str> for RpcError {
-    fn from(error: &str) -> Self {
-        Self(InterfaceError::message(error))
-    }
-}
-
-impl fmt::Display for RpcError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
-    }
-}
-
-impl From<RpcError> for InterfaceError {
-    fn from(error: RpcError) -> Self {
-        error.0
-    }
-}
-
+pub type RpcError = InterfaceError;
 #[derive(Debug, Deserialize)]
 pub struct RpcRequest {
     pub action: String,

@@ -34,81 +34,6 @@ impl<T> LazyTransport<T> {
     }
 }
 
-macro_rules! forward_sync_transport {
-    ($receiver:ident, $inner:expr, $retry_policy:expr) => {
-        fn host_key(
-            &mut $receiver,
-            body: &[u8],
-        ) -> ranki_sync::Result<SyncResponse> {
-            $inner.host_key(body)
-        }
-
-        fn meta(
-            &mut $receiver,
-            body: &[u8],
-        ) -> ranki_sync::Result<SyncResponse> {
-            $inner.meta(body)
-        }
-
-        fn upload(
-            &mut $receiver,
-            body: &[u8],
-        ) -> ranki_sync::Result<SyncResponse> {
-            $inner.upload(body)
-        }
-
-        fn download(
-            &mut $receiver,
-            body: &[u8],
-        ) -> ranki_sync::Result<SyncResponse> {
-            $inner.download(body)
-        }
-
-        fn media_begin(
-            &mut $receiver,
-            body: &[u8],
-        ) -> ranki_sync::Result<SyncResponse> {
-            $inner.media_begin(body)
-        }
-
-        fn media_changes(
-            &mut $receiver,
-            body: &[u8],
-        ) -> ranki_sync::Result<SyncResponse> {
-            $inner.media_changes(body)
-        }
-
-        fn media_upload(
-            &mut $receiver,
-            body: &[u8],
-        ) -> ranki_sync::Result<SyncResponse> {
-            $inner.media_upload(body)
-        }
-
-        fn media_download(
-            &mut $receiver,
-            body: &[u8],
-        ) -> ranki_sync::Result<SyncResponse> {
-            $inner.media_download(body)
-        }
-
-        fn set_endpoint(
-            &mut $receiver,
-            endpoint: &str,
-        ) -> ranki_sync::Result<()> {
-            $inner.set_endpoint(endpoint)
-        }
-
-        fn set_host_key(&mut $receiver, key: &str) {
-            $inner.set_host_key(key);
-        }
-
-        fn retry_policy(&$receiver) -> RetryPolicy {
-            $retry_policy
-        }
-    };
-}
-
 /// HTTP transport with the configured retry settings, built lazily.
 #[must_use]
 pub(crate) fn lazy_http_transport(
@@ -131,7 +56,25 @@ pub(crate) fn lazy_http_transport(
 }
 
 impl<T: SyncTransport> SyncTransport for LazyTransport<T> {
-    forward_sync_transport!(self, self.transport(), self.retry_policy);
+    fn call(
+        &mut self,
+        method: ranki_sync::SyncMethod,
+        body: &[u8],
+    ) -> ranki_sync::Result<SyncResponse> {
+        self.transport().call(method, body)
+    }
+
+    fn set_endpoint(&mut self, endpoint: &str) -> ranki_sync::Result<()> {
+        self.transport().set_endpoint(endpoint)
+    }
+
+    fn set_host_key(&mut self, key: &str) {
+        self.transport().set_host_key(key);
+    }
+
+    fn retry_policy(&self) -> RetryPolicy {
+        self.retry_policy
+    }
 
     fn media_download_worker(
         &self,
@@ -146,7 +89,25 @@ impl<T: SyncTransport> SyncTransport for LazyTransport<T> {
 pub(crate) struct TransportRef<'a>(pub &'a mut dyn SyncTransport);
 
 impl SyncTransport for TransportRef<'_> {
-    forward_sync_transport!(self, self.0, self.0.retry_policy());
+    fn call(
+        &mut self,
+        method: ranki_sync::SyncMethod,
+        body: &[u8],
+    ) -> ranki_sync::Result<SyncResponse> {
+        self.0.call(method, body)
+    }
+
+    fn set_endpoint(&mut self, endpoint: &str) -> ranki_sync::Result<()> {
+        self.0.set_endpoint(endpoint)
+    }
+
+    fn set_host_key(&mut self, key: &str) {
+        self.0.set_host_key(key);
+    }
+
+    fn retry_policy(&self) -> RetryPolicy {
+        self.0.retry_policy()
+    }
 
     fn media_download_worker(
         &self,

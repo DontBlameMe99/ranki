@@ -353,7 +353,7 @@ impl<T: SyncTransport> SyncClient<T> {
             .msg
             .clone()
             .filter(|message| !message.trim().is_empty());
-        if !meta.flags.cont.is_on() {
+        if !meta.flags.cont {
             return Err(SyncError::ServerMessage(
                 message.unwrap_or_else(|| "server stopped sync".to_owned()),
             ));
@@ -367,7 +367,7 @@ impl<T: SyncTransport> SyncClient<T> {
             schema_mod_time: meta.scm,
             usn: meta.usn,
             server_time: meta.ts,
-            empty: meta.flags.empty.is_on(),
+            empty: meta.flags.empty,
             media_usn: meta.media_usn,
             message,
         })
@@ -1508,35 +1508,14 @@ struct MetaWire {
 #[derive(Clone, Copy, Deserialize)]
 struct MetaFlags {
     #[serde(default)]
-    empty: SyncFlag,
-    #[serde(default = "cont_true")]
-    cont: SyncFlag,
+    empty: bool,
+    #[serde(default = "true_default")]
+    cont: bool,
 }
 
-#[derive(Clone, Copy, Default, Deserialize)]
-#[serde(from = "bool")]
-enum SyncFlag {
-    On,
-    #[default]
-    Off,
+const fn true_default() -> bool {
+    true
 }
-
-impl From<bool> for SyncFlag {
-    fn from(value: bool) -> Self {
-        if value { Self::On } else { Self::Off }
-    }
-}
-
-impl SyncFlag {
-    const fn is_on(self) -> bool {
-        matches!(self, Self::On)
-    }
-}
-
-const fn cont_true() -> SyncFlag {
-    SyncFlag::On
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct LocalInfo {
     mod_time: i64,
@@ -1613,16 +1592,7 @@ fn attempt_transport<T: SyncTransport + ?Sized>(
     let mut attempt = 0_u8;
     let Request { method, body } = request;
     loop {
-        let result = match method {
-            SyncMethod::HostKey => transport.host_key(body),
-            SyncMethod::Meta => transport.meta(body),
-            SyncMethod::Upload => transport.upload(body),
-            SyncMethod::Download => transport.download(body),
-            SyncMethod::MediaBegin => transport.media_begin(body),
-            SyncMethod::MediaChanges => transport.media_changes(body),
-            SyncMethod::MediaUpload => transport.media_upload(body),
-            SyncMethod::MediaDownload => transport.media_download(body),
-        };
+        let result = transport.call(method, body);
         let retry =
             is_retryable_result(&result, method) && attempt < policy.retries;
         if !retry {
@@ -1997,11 +1967,10 @@ fn read_local_info(path: &Path, count_cards: bool) -> Result<LocalInfo> {
 
 pub fn register_collations(connection: &Connection) -> Result<()> {
     connection.create_collation("unicase", |left, right| {
-        left.to_lowercase().cmp(&right.to_lowercase())
+        unicase::UniCase::new(left).cmp(&unicase::UniCase::new(right))
     })?;
     Ok(())
 }
-
 fn local_info(connection: &Connection, count_cards: bool) -> Result<LocalInfo> {
     let (mod_time, schema_mod_time, usn): (i64, i64, i32) = connection
         .query_row("SELECT mod, scm, usn FROM col WHERE id = 1", [], |row| {
@@ -2103,12 +2072,4 @@ fn now_ms() -> Result<i64> {
     let millis = unix_duration()?.as_millis();
     i64::try_from(millis)
         .map_err(|_| SyncError::State("clock is out of range".to_owned()))
-}
-
-#[cfg(test)]
-mod download_plan_tests {
-
-    // 01349849: a completed manifest group advances the persisted cursor,
-    // so the plan must batch inside each group and remember which group
-    // every request belongs to.
 }
