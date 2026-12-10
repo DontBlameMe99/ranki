@@ -142,12 +142,19 @@ jobs:
             mkdir -p "$dir/crates/bench"
             cp -R "$GITHUB_WORKSPACE/crates/bench/." "$dir/crates/bench/"
           fi
+          if grep -q 'pub enum BenchKey' "$dir/crates/ui/src/bench.rs" 2>/dev/null; then
+            # Older variants route an ignored key through frame. The copied
+            # harness calls frame() with none, so pass the ignored argument
+            # those builds expect. Without it the GUI bench cannot compile
+            # against them and the variant produces no ranki binary.
+            sed -i 's/\.frame()/.frame(None)/g' "$dir/crates/bench/src/measure.rs"
+          fi
           skip_gui=0
           if [ "$SHA" != "$HEAD_SHA" ]; then
             if grep -q 'ranki_ui::BenchKey' "$GITHUB_WORKSPACE/crates/bench/src/measure.rs"; then
               grep -q 'pub enum BenchKey' "$dir/crates/ui/src/bench.rs" 2>/dev/null || skip_gui=1
             else
-              grep -q 'pub struct BenchApp' "$dir/crates/ui/src/app.rs" 2>/dev/null || skip_gui=1
+              grep -q 'pub struct BenchApp' "$dir/crates/ui/src/bench.rs" "$dir/crates/ui/src/app.rs" 2>/dev/null || skip_gui=1
             fi
           fi
           legacy_api=0
