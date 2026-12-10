@@ -642,7 +642,23 @@ fn mask_from_shape(shape: &ShapeMask) -> OcclusionMask {
             mask.rect = bounds;
         }
     }
+    mask.extra_properties = extra_properties(shape);
     mask
+}
+
+/// Properties the editor does not read ride along untouched, so saving a
+/// mask never drops keys a newer Anki wrote. `oi` is the editor mode.
+fn extra_properties(shape: &ShapeMask) -> Vec<(String, String)> {
+    const KNOWN: [&str; 12] = [
+        "left", "top", "width", "height", "rx", "ry", "points", "text",
+        "scale", "fs", "oi", "shape",
+    ];
+    shape
+        .properties
+        .iter()
+        .filter(|(key, _)| !KNOWN.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
 }
 
 fn polygon_points(text: &str) -> Vec<(f32, f32)> {

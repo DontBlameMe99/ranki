@@ -27,6 +27,8 @@ const TAG_WINDOW: usize = 16;
 pub struct Typing {
     /// `{{type:nc:Field}}` ignores accents, as Anki's `nc:` prefix does.
     pub combining: bool,
+    /// `{{type:cm:Field}}` and `{{type:ci:Field}}` ignore case.
+    pub ignore_case: bool,
     /// The expected answer, stripped the way Anki compares it.
     pub expected: String,
 }
@@ -146,7 +148,8 @@ pub fn compare(typing: &Typing, typed: &str) -> Comparison {
             expected: vec![Token::plain(expected)],
         };
     }
-    let normalized = Normalized::new(typed, expected, typing.combining);
+    let normalized =
+        Normalized::new(typed, expected, typing.combining, typing.ignore_case);
     if normalized.typed == normalized.expected {
         return Comparison {
             typed: None,
@@ -191,8 +194,13 @@ fn without_media_tags(field: &str) -> String {
 /// `a` and still draws as `á`.
 struct Normalized {
     typed: Vec<char>,
+    typed_display: Vec<char>,
+    typed_map: Vec<usize>,
     expected: Vec<char>,
     display: Vec<String>,
+    expected_map: Vec<usize>,
+    typed_shown: std::cell::RefCell<Vec<bool>>,
+    expected_shown: std::cell::RefCell<Vec<bool>>,
 }
 
 /// One stretch of the alignment: what both answers share, or where they part.
@@ -219,25 +227,107 @@ enum Step {
     Expected,
 }
 
+/// The characters compared, with the index of the shown character each
+/// one came from. Lowercasing runs on the whole string, so context rules
+/// such as the final sigma apply, and a character that folds to several
+/// characters maps all of them back to its own slot.
+fn fold_compare(
+    original: &[char],
+    ignore_case: bool,
+) -> (Vec<char>, Vec<usize>) {
+    if !ignore_case {
+        return (original.to_vec(), (0..original.len()).collect());
+    }
+    // Case folding maps both sigma forms to one letter, where whole
+    // string lowercasing keeps the final form apart from the plain one.
+    let folded: Vec<char> = original
+        .iter()
+        .collect::<String>()
+        .to_lowercase()
+        .chars()
+        .map(|character| if character == 'ς' { 'σ' } else { character })
+        .collect();
+    let mut map = Vec::with_capacity(folded.len());
+    for (index, character) in original.iter().enumerate() {
+        map.extend(std::iter::repeat_n(
+            index,
+            character.to_lowercase().count(),
+        ));
+    }
+    // Whole string and per character folds can differ in length only for
+    // context mappings, which keep the count. Clamp anyway so a range
+    // never walks past the shown text.
+    map.truncate(folded.len());
+    while map.len() < folded.len() {
+        map.push(original.len().saturating_sub(1));
+    }
+    (folded, map)
+}
+
+/// Shown character indices a compared range covers, each once across the
+/// whole comparison, so a character that folds to several compared
+/// characters shows only in the first run that reaches it.
+fn shown_indices(
+    map: &[usize],
+    range: &Range<usize>,
+    shown: &std::cell::RefCell<Vec<bool>>,
+) -> Vec<usize> {
+    let mut seen = shown.borrow_mut();
+    let mut indices = Vec::new();
+    for index in map.get(range.clone()).unwrap_or_default() {
+        if let Some(slot) = seen.get_mut(*index)
+            && !*slot
+        {
+            *slot = true;
+            indices.push(*index);
+        }
+    }
+    indices
+}
 #[expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
     reason = "the comparison walks indices of its own character arrays"
 )]
 impl Normalized {
-    fn new(typed: &str, expected: &str, combining: bool) -> Self {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "combining and ignore_case are the two typing modifiers"
+    )]
+    fn new(
+        typed: &str,
+        expected: &str,
+        combining: bool,
+        ignore_case: bool,
+    ) -> Self {
         if combining {
-            let typed = typed.nfc().collect::<Vec<_>>();
-            let expected = expected.nfc().collect::<Vec<_>>();
-            let display =
-                expected.iter().map(char::to_string).collect::<Vec<_>>();
+            let typed_original = typed.nfc().collect::<Vec<_>>();
+            let expected_original = expected.nfc().collect::<Vec<_>>();
+            let display = expected_original
+                .iter()
+                .map(char::to_string)
+                .collect::<Vec<_>>();
+            let typed_len = typed_original.len();
+            let expected_len = display.len();
+            let (typed_chars, typed_map) =
+                fold_compare(&typed_original, ignore_case);
+            let (expected_chars, expected_map) =
+                fold_compare(&expected_original, ignore_case);
             return Self {
-                typed,
-                expected,
+                typed: typed_chars,
+                typed_display: typed_original,
+                typed_map,
+                expected: expected_chars,
                 display,
+                expected_map,
+                typed_shown: std::cell::RefCell::new(vec![false; typed_len]),
+                expected_shown: std::cell::RefCell::new(vec![
+                    false;
+                    expected_len
+                ]),
             };
         }
-        let typed = typed
+        let typed_original = typed
             .nfkd()
             .filter(|character| !is_combining_mark(*character))
             .collect::<Vec<_>>();
@@ -253,19 +343,39 @@ impl Normalized {
                 display.push(character.to_string());
             }
         }
+        let typed_len = typed_original.len();
+        let expected_len = display.len();
+        let (typed_chars, typed_map) =
+            fold_compare(&typed_original, ignore_case);
+        let (expected_chars, expected_map) =
+            fold_compare(&stripped, ignore_case);
         Self {
-            typed,
-            expected: stripped,
+            typed: typed_chars,
+            typed_display: typed_original,
+            typed_map,
+            expected: expected_chars,
             display,
+            expected_map,
+            typed_shown: std::cell::RefCell::new(vec![false; typed_len]),
+            expected_shown: std::cell::RefCell::new(vec![false; expected_len]),
         }
     }
 
     fn typed_text(&self, range: Range<usize>) -> String {
-        self.typed.get(range).unwrap_or_default().iter().collect()
+        shown_indices(&self.typed_map, &range, &self.typed_shown)
+            .iter()
+            .copied()
+            .filter_map(|index| self.typed_display.get(index))
+            .collect()
     }
 
     fn expected_text(&self, range: Range<usize>) -> String {
-        self.display.get(range).unwrap_or_default().concat()
+        shown_indices(&self.expected_map, &range, &self.expected_shown)
+            .iter()
+            .copied()
+            .filter_map(|index| self.display.get(index))
+            .cloned()
+            .collect()
     }
 
     /// The typed line and the expected line, token by token.
@@ -392,6 +502,7 @@ mod tests {
     fn typing(expected: &str) -> Typing {
         Typing {
             combining: true,
+            ignore_case: false,
             expected: strip_expected(expected),
         }
     }
@@ -419,5 +530,13 @@ mod tests {
                 token(TokenKind::Good, "aris"),
             ])
         );
+    }
+
+    #[test]
+    fn ignore_case_modifier_matches_a_different_case() {
+        let mut prompt = typing("Paris");
+        prompt.ignore_case = true;
+        assert_eq!(compare(&prompt, "paris").typed, None);
+        assert!(compare(&typing("Paris"), "paris").typed.is_some());
     }
 }

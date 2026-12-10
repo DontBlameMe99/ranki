@@ -3,26 +3,40 @@
 use crate::card_view::content::{MathKind, MathSegment};
 
 /// Anki enables only these two delimiters, so a dollar sign stays text.
-const MATH_DELIMITERS: [(&str, &str, MathKind); 2] = [
+/// The bracket forms are the legacy LaTeX markers Anki stored before
+/// `MathJax` delimiters, converted here at view time so storage is untouched.
+const MATH_DELIMITERS: [(&str, &str, MathKind); 5] = [
     ("\\(", "\\)", MathKind::Inline),
     ("\\[", "\\]", MathKind::Block),
+    ("[latex]", "[/latex]", MathKind::Inline),
+    ("[$]", "[/$]", MathKind::Inline),
+    ("[$$]", "[/$$]", MathKind::Block),
 ];
 
 /// Splits card text into plain runs and `MathJax` expressions.
 #[must_use]
 pub fn math_segments(input: &str) -> Vec<MathSegment> {
+    // ASCII lowercasing keeps byte offsets, so legacy markers match in
+    // any case at the same positions. Lowercasing once keeps a run of
+    // unmatched openers from rescanning the suffix for every marker.
+    let lower_input = input.to_ascii_lowercase();
+    let mut exhausted = [false; MATH_DELIMITERS.len()];
     let mut segments = Vec::new();
     let mut cursor = 0usize;
-    while let Some(rest) = input.get(cursor..) {
-        let mut found: Option<(usize, &str, &str, MathKind)> = None;
-        for (open, close, kind) in MATH_DELIMITERS {
-            if let Some(at) = rest.find(open)
+    while input.get(cursor..).is_some() {
+        let lower = lower_input.get(cursor..).unwrap_or("");
+        let mut found: Option<(usize, usize, &str, &str, MathKind)> = None;
+        for (index, (open, close, kind)) in MATH_DELIMITERS.iter().enumerate() {
+            if exhausted.get(index).copied().unwrap_or(false) {
+                continue;
+            }
+            if let Some(at) = lower.find(open)
                 && found.is_none_or(|(earliest, ..)| at < earliest)
             {
-                found = Some((at, open, close, kind));
+                found = Some((at, index, open, close, *kind));
             }
         }
-        let Some((at, open, close, kind)) = found else {
+        let Some((at, index, open, close, kind)) = found else {
             break;
         };
         let start = cursor.saturating_add(at);
@@ -30,7 +44,13 @@ pub fn math_segments(input: &str) -> Vec<MathSegment> {
         let Some(body) = input.get(body_start..) else {
             break;
         };
-        let Some(end) = body.find(close) else {
+        let lower_body = lower_input.get(body_start..).unwrap_or("");
+        let Some(end) = lower_body.find(close) else {
+            // No closer remains in the suffix, so this delimiter can
+            // never match again at a later cursor.
+            if let Some(slot) = exhausted.get_mut(index) {
+                *slot = true;
+            }
             push_plain_segment(
                 &mut segments,
                 input.get(cursor..body_start).unwrap_or(""),
@@ -42,6 +62,9 @@ pub fn math_segments(input: &str) -> Vec<MathSegment> {
             &mut segments,
             input.get(cursor..start).unwrap_or(""),
         );
+        // Callers pass text that already went through styled markup, so
+        // entities are decoded. Parsing it as HTML again would eat real
+        // angle brackets out of the expression.
         let expression = body.get(..end).unwrap_or("");
         segments.push(MathSegment {
             text: display_math(expression),
@@ -448,4 +471,29 @@ fn script_glyph(token: &str, superscript: bool) -> Option<String> {
         output.push(glyph);
     }
     Some(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::math_segments;
+    use crate::card_view::content::MathKind;
+
+    #[test]
+    fn legacy_bracket_latex_becomes_math() {
+        for (input, kind) in [
+            ("a [latex]x^2[/latex] b", MathKind::Inline),
+            ("a [$]x^2[/$] b", MathKind::Inline),
+            ("a [$$]x^2[/$$] b", MathKind::Block),
+        ] {
+            let segments = math_segments(input);
+            let math: Vec<_> = segments
+                .iter()
+                .filter(|segment| segment.kind != MathKind::Text)
+                .collect();
+            assert_eq!(math.len(), 1, "{input}");
+            assert_eq!(math[0].kind, kind, "{input}");
+            assert_eq!(math[0].source, "x^2", "{input}");
+            assert!(math[0].text.contains('x'), "{input}");
+        }
+    }
 }
