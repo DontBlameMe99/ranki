@@ -619,6 +619,17 @@ pub trait Store {
         Ok(Vec::new())
     }
 
+    /// Returns the preset in effect for a deck, when the store tracks
+    /// deck presets.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection metadata cannot be read.
+    fn preset_for_deck(
+        &self,
+        _deck_id: Id,
+    ) -> Result<Option<DeckPreset>, StoreError> {
+        Ok(None)
+    }
     /// Returns every stored exam plan.
     ///
     /// Stores without collection config return no plans.

@@ -1130,6 +1130,20 @@ impl Store for Collection {
         read_deck_steps(&self.conn, deck_id)
     }
 
+    fn preset_for_deck(
+        &self,
+        deck_id: Id,
+    ) -> Result<Option<DeckPreset>, StoreError> {
+        let decks = self.effective_decks()?;
+        let Some(preset_id) = decks
+            .iter()
+            .find(|deck| deck.id == deck_id)
+            .map(|deck| deck.preset_id)
+        else {
+            return Ok(None);
+        };
+        self.preset(preset_id)
+    }
     fn max_taken_secs(&self, deck_id: Id) -> Result<u32, StoreError> {
         let decks = self.effective_decks()?;
         let Some(preset_id) = decks

@@ -55,12 +55,18 @@ pub fn view(
         - 2.0 * (crate::theme::PAGE_X.px() + crate::theme::STAGE_PADDING.px()))
     .clamp(0.0, 520.0);
     let answer = rendered.side == Side::Answer;
-    let base = if answer { colors.mauve } else { colors.text };
-    let mut body = col()
-        .w_full()
-        .items_center()
-        .gap_by(Space::GROUP)
-        .color(base);
+    let night = srgb_encode(colors.base.r) <= 0.5;
+    let base = rendered.css.card_color(night).unwrap_or(if answer {
+        colors.mauve
+    } else {
+        colors.text
+    });
+    let mut body = col().w_full().gap_by(Space::GROUP).color(base);
+    body = match rendered.css.align {
+        rune::Align::Start => body.items_start(),
+        rune::Align::End => body.items_end(),
+        rune::Align::Center => body.items_center(),
+    };
     if let Some(image) = &rendered.occlusion
         && !rendered.masks.is_empty()
     {
@@ -110,6 +116,10 @@ pub fn body_parts(
     max_width: f32,
 ) -> Vec<El> {
     let mut parts = Vec::new();
+    let night = srgb_encode(state.colors().base.r) <= 0.5;
+    let cloze_color = rendered.css.cloze_color(night);
+    let base = rendered.css.card_color(night).unwrap_or(base);
+    let align = rendered.css.align;
     if rendered.blocks.is_empty() {
         for line in text_lines(rendered) {
             if !draws(&line, |run| {
@@ -124,6 +134,8 @@ pub fn body_parts(
                 base,
                 style,
                 max_width,
+                align,
+                cloze_color,
             ));
         }
         return parts;
@@ -150,6 +162,8 @@ pub fn body_parts(
                         base,
                         style,
                         max_width,
+                        align,
+                        cloze_color,
                     ));
                 }
             }
@@ -299,6 +313,8 @@ fn runs_line(
     base: Color,
     style: TextStyle,
     max_width: f32,
+    align: rune::Align,
+    cloze_color: Option<Color>,
 ) -> El {
     let colors = state.colors();
     let styled = runs
@@ -307,17 +323,27 @@ fn runs_line(
             let link = run.link.as_deref();
             SpanStyle {
                 text: run.text.as_str(),
-                color: span_color(run.foreground, link, base, colors),
+                color: if run.cloze_active {
+                    cloze_color.unwrap_or_else(|| {
+                        span_color(run.foreground, link, base, colors)
+                    })
+                } else {
+                    span_color(run.foreground, link, base, colors)
+                },
                 background: run.background,
                 source: run.source.as_str(),
                 kind: run.kind,
                 math: run.math,
                 code: run.code,
+                bold: run.bold,
+                italic: run.italic,
+                underline: run.underline,
+                strikethrough: run.strikethrough,
                 link,
             }
         })
         .collect::<Vec<_>>();
-    styled_line(state, &styled, prepared, base, style, max_width)
+    styled_line(state, &styled, prepared, base, style, max_width, align)
 }
 
 fn spans_line(
@@ -327,6 +353,8 @@ fn spans_line(
     base: Color,
     style: TextStyle,
     max_width: f32,
+    align: rune::Align,
+    cloze_color: Option<Color>,
 ) -> El {
     let colors = state.colors();
     let styled = spans
@@ -335,17 +363,27 @@ fn spans_line(
             let link = span.link.as_deref();
             SpanStyle {
                 text: span.text.as_str(),
-                color: span_color(span.foreground, link, base, colors),
+                color: if span.cloze_active {
+                    cloze_color.unwrap_or_else(|| {
+                        span_color(span.foreground, link, base, colors)
+                    })
+                } else {
+                    span_color(span.foreground, link, base, colors)
+                },
                 background: span.background,
                 source: span.source.as_str(),
                 kind: span.math_kind,
                 math: span.math,
                 code: span.kind == TextSpanKind::Code,
+                bold: span.bold,
+                italic: span.italic,
+                underline: span.underline,
+                strikethrough: span.strikethrough,
                 link,
             }
         })
         .collect::<Vec<_>>();
-    styled_line(state, &styled, prepared, base, style, max_width)
+    styled_line(state, &styled, prepared, base, style, max_width, align)
 }
 
 /// Draws one note field with the same markup and math pipeline as a card body,
@@ -380,6 +418,8 @@ pub fn field_view(
                     let mut content = String::new();
                     let mut ranges = Vec::new();
                     let mut anchors = Vec::new();
+                    let mut strikes: Vec<(usize, usize, Option<Color>)> =
+                        Vec::new();
                     for span in line.spans {
                         let link = span.link.as_deref();
                         let styled = SpanStyle {
@@ -395,6 +435,10 @@ pub fn field_view(
                             kind: span.math_kind,
                             math: span.math,
                             code: span.kind == TextSpanKind::Code,
+                            bold: span.bold,
+                            italic: span.italic,
+                            underline: span.underline,
+                            strikethrough: span.strikethrough,
                             link,
                         };
                         if styled.math && !styled.source.is_empty() {
@@ -403,6 +447,7 @@ pub fn field_view(
                                     &content,
                                     &ranges,
                                     &anchors,
+                                    &strikes,
                                     style,
                                     base,
                                     has_math,
@@ -412,6 +457,7 @@ pub fn field_view(
                                 content.clear();
                                 ranges.clear();
                                 anchors.clear();
+                                strikes.clear();
                             }
                             line_el = line_el.child(
                                 math::fitted_element(
@@ -431,6 +477,7 @@ pub fn field_view(
                                 &mut content,
                                 &mut ranges,
                                 &mut anchors,
+                                &mut strikes,
                                 &styled,
                             );
                         }
@@ -440,6 +487,7 @@ pub fn field_view(
                             &content,
                             &ranges,
                             &anchors,
+                            &strikes,
                             style,
                             base,
                             has_math,
@@ -476,6 +524,7 @@ fn field_text(
     content: &str,
     ranges: &[Span],
     links: &[Link],
+    strikes: &[(usize, usize, Option<Color>)],
     style: TextStyle,
     base: Color,
     inline_math: bool,
@@ -483,6 +532,7 @@ fn field_text(
     key: &mut Option<String>,
 ) -> El {
     let mut el = rich(content.to_owned(), ranges.to_vec())
+        .strikes(strikes.iter().copied())
         .font(style)
         .color(base)
         .wrap_anywhere();
@@ -505,6 +555,10 @@ struct SpanStyle<'a> {
     kind: MathKind,
     math: bool,
     code: bool,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strikethrough: bool,
     link: Option<&'a str>,
 }
 
@@ -542,45 +596,50 @@ fn styled_line(
     base: Color,
     style: TextStyle,
     max_width: f32,
+    align: rune::Align,
 ) -> El {
     let colors = state.colors();
     if !spans
         .iter()
         .any(|span| span.math && !span.source.is_empty())
     {
-        let (content, ranges, links) = plain_ranges(spans);
+        let (content, ranges, links, strikes) = plain_ranges(spans);
         if content.is_empty() {
             return row().w_full();
         }
         return linked(
             rich(content, ranges)
+                .strikes(strikes)
                 .font(style)
                 .color(base)
                 .wrap_anywhere()
                 .w_full()
-                .align(rune::Align::Center),
+                .align(align),
             &links,
             colors,
         );
     }
-    let mut line = row()
-        .w_full()
-        .flex_wrap()
-        .justify_center()
-        .items_start()
-        .gap_by(Space::NONE);
+    let mut line = row().w_full().flex_wrap().gap_by(Space::NONE).items_start();
+    line = match align {
+        rune::Align::Start => line.justify_start(),
+        rune::Align::End => line.justify_end(),
+        rune::Align::Center => line.justify_center(),
+    };
     let mut content = String::new();
     let mut ranges: Vec<Span> = Vec::new();
     let mut links = Vec::new();
+    let mut strikes: Vec<(usize, usize, Option<Color>)> = Vec::new();
     for span in spans {
         if span.math && !span.source.is_empty() {
             if !content.is_empty() {
                 line = line.child(rich_text(
-                    &content, &ranges, &links, style, base, colors,
+                    &content, &ranges, &links, &strikes, style, base, colors,
+                    align,
                 ));
                 content.clear();
                 ranges.clear();
                 links.clear();
+                strikes.clear();
             }
             line = line.child(math::fitted_element(
                 state.images.as_ref(),
@@ -593,11 +652,18 @@ fn styled_line(
             ));
             continue;
         }
-        push_span_range(&mut content, &mut ranges, &mut links, span);
+        push_span_range(
+            &mut content,
+            &mut ranges,
+            &mut links,
+            &mut strikes,
+            span,
+        );
     }
     if !content.is_empty() {
-        line = line
-            .child(rich_text(&content, &ranges, &links, style, base, colors));
+        line = line.child(rich_text(
+            &content, &ranges, &links, &strikes, style, base, colors, align,
+        ));
     }
 
     line
@@ -607,6 +673,7 @@ fn push_span_range(
     content: &mut String,
     ranges: &mut Vec<Span>,
     links: &mut Vec<Link>,
+    strikes: &mut Vec<(usize, usize, Option<Color>)>,
     span: &SpanStyle<'_>,
 ) {
     let start = content.len();
@@ -618,6 +685,18 @@ fn push_span_range(
     let mut range = Span::new(start, end).color(span.color);
     if span.code {
         range = range.mono();
+    }
+    if span.bold {
+        range = range.bold();
+    }
+    if span.italic {
+        range = range.italic();
+    }
+    if span.underline {
+        range = range.underline(span.color);
+    }
+    if span.strikethrough {
+        strikes.push((start, end, Some(span.color)));
     }
     if span.math {
         range = range.italic();
@@ -632,14 +711,28 @@ fn push_span_range(
     ranges.push(range);
 }
 
-fn plain_ranges(spans: &[SpanStyle<'_>]) -> (String, Vec<Span>, Vec<Link>) {
+fn plain_ranges(
+    spans: &[SpanStyle<'_>],
+) -> (
+    String,
+    Vec<Span>,
+    Vec<Link>,
+    Vec<(usize, usize, Option<Color>)>,
+) {
     let mut content = String::new();
     let mut ranges = Vec::new();
     let mut links = Vec::new();
+    let mut strikes = Vec::new();
     for span in spans {
-        push_span_range(&mut content, &mut ranges, &mut links, span);
+        push_span_range(
+            &mut content,
+            &mut ranges,
+            &mut links,
+            &mut strikes,
+            span,
+        );
     }
-    (content, ranges, links)
+    (content, ranges, links, strikes)
 }
 
 #[expect(
@@ -650,17 +743,20 @@ fn rich_text(
     content: &str,
     ranges: &[Span],
     links: &[Link],
+    strikes: &[(usize, usize, Option<Color>)],
     style: TextStyle,
     base: Color,
     colors: Palette,
+    align: rune::Align,
 ) -> El {
     linked(
         rich(content.to_owned(), ranges.to_vec())
+            .strikes(strikes.iter().copied())
             .font(style)
             .color(base)
             .wrap_anywhere()
             .shrink()
-            .align(rune::Align::Center),
+            .align(align),
         links,
         colors,
     )

@@ -220,6 +220,7 @@ impl Store for ReopeningCollection {
         collection_created() -> Result<i64, StoreError>;
         anki_config() -> Result<AnkiConfig, StoreError>;
         deck_presets() -> Result<Vec<DeckPreset>, StoreError>;
+        preset_for_deck(deck_id: Id) -> Result<Option<DeckPreset>, StoreError>;
         timing(now_secs: i64) -> Result<Timing, StoreError>;
         max_taken_secs(deck_id: Id) -> Result<u32, StoreError>;
         desired_retention(deck_id: Id) -> Result<Option<f32>, StoreError>;

@@ -88,12 +88,38 @@ fn refresh_previews(state: &mut AppState) {
         scheduler.preview_all_timed(&card, &timing, last_review);
 }
 
+/// Plays a shown side's sounds, unless its deck preset turns autoplay
+/// off. Clicking a sound row keeps working either way.
+pub(super) fn autoplay(
+    state: &AppState,
+    rendered: &card_view::Rendered,
+    deck_id: ranki_model::Id,
+) {
+    let disabled = matches!(
+        state.store.preset_for_deck(deck_id),
+        Ok(Some(preset)) if preset.disable_autoplay
+    );
+    if disabled {
+        return;
+    }
+    for media in &rendered.media {
+        if media.kind == card_view::MediaKind::Sound
+            && let Some(path) = card_view::media_path(
+                &state.options.paths.media_dir,
+                &media.name,
+            )
+        {
+            state.sound.play_queued(&path);
+        }
+    }
+}
 pub(super) fn apply_loaded(
     state: &mut AppState,
     card: &Card,
     loaded: LoadedCard,
 ) {
     state.review.phase = Phase::Question;
+    autoplay(state, &loaded.question, card.deck_id);
     state.review.current = Some(card.clone());
     state.review.note = Some(loaded.note);
     state.review.question = Some(loaded.question);

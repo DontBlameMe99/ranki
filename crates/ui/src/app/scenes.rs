@@ -2,7 +2,8 @@
 
 use ranki_core::CardMemory;
 use ranki_model::{
-    Card, CardQueue, CardType, Deck, DeckStats, Note, StockModelKind, TagUsage,
+    Card, CardQueue, CardTemplate, CardType, Deck, DeckStats, Note, NoteKind,
+    NoteModel, StockModelKind, TagUsage,
 };
 use rune::TextEdit;
 
@@ -25,6 +26,8 @@ pub const SCENES: &[Scene] = &[
     ("answer", scene_answer),
     ("typing", scene_typing),
     ("typing-answer", scene_typing_answer),
+    ("question-rich", scene_question_rich),
+    ("answer-rich", scene_answer_rich),
     ("add", scene_add),
     ("add-occlusion", scene_add_occlusion),
     ("edit-occlusion", scene_edit_occlusion),
@@ -177,6 +180,97 @@ fn scene_typing_card(state: &mut State, reveal: bool) {
     state.review.current = Some(card);
     state.review.typed = TextEdit::new("Pariss");
     state.review.typed.focused = !reveal;
+    state.review.session_weight = 2;
+    let _ = state.review.weights.insert(1, 2);
+    state.review.previews = [-60, -600, 1, 4];
+    state.review.phase = if reveal {
+        Phase::Answer
+    } else {
+        Phase::Question
+    };
+}
+
+fn scene_question_rich(state: &mut State) {
+    scene_rich_card(state, false);
+}
+
+fn scene_answer_rich(state: &mut State) {
+    scene_rich_card(state, true);
+}
+
+/// A fabricated cloze card with note type CSS, inline formatting, a hidden
+/// helper block, and media tags, for the headless rich rendering checks.
+fn scene_rich_card(state: &mut State, reveal: bool) {
+    let model = NoteModel {
+        id: 1,
+        name: String::from("Rich Cloze"),
+        fields: vec![String::from("Text"), String::from("Back Extra")],
+        templates: vec![CardTemplate {
+            name: String::from("Cloze"),
+            question_format: String::from("{{cloze:Text}}"),
+            answer_format: String::from("{{cloze:Text}}<br>\n{{Back Extra}}"),
+            ord: 0,
+        }],
+        css: String::from(
+            ".card {\n    font-size: 26px;\n    text-align: left;\n    color: #ffcc00;\n}\n.cloze {\n    color: #00ff88;\n}\n.nightMode .cloze {\n    color: #88ccff;\n}\n.nightMode .card {\n    color: #ffcc00;\n}\n",
+        ),
+        sort_field_index: 0,
+        kind: NoteKind::Cloze,
+        original_stock_kind: Some(5),
+        field_tags: vec![Some(0), Some(1)],
+        template_ordinals: vec![0],
+        raw_config: None,
+        raw_json: None,
+    };
+    let note = Note {
+        id: 1,
+        guid: String::new(),
+        model_id: model.id,
+        modified: 0,
+        usn: 0,
+        tags: Vec::new(),
+        fields: vec![
+            String::from(
+                "The {{c1::hidden word}} has <b>bold</b> <i>italic</i> <u>under</u> <s>struck</s> r&#233;sum&#233;.<div style=\"display: none\">hidden helper</div><video src=\"clip.mp4\"></video><audio src=\"tone.mp3\"></audio><img src=\"pic.png\">",
+            ),
+            String::from(
+                "Back <b>bold</b> text [sound:back.mp3]<button>Toggle masks</button>",
+            ),
+        ],
+        sort_field: String::new(),
+        checksum: 0,
+        flags: 0,
+        data: String::new(),
+    };
+    let card = Card {
+        id: 1,
+        note_id: 1,
+        deck_id: 1,
+        ordinal: 0,
+        modified: 0,
+        usn: 0,
+        card_type: CardType::New,
+        queue: CardQueue::New,
+        due: 0,
+        interval: 0,
+        factor: 0,
+        reps: 0,
+        lapses: 0,
+        left: 0,
+        original_due: 0,
+        original_deck_id: 0,
+        flags: 0,
+        data: String::new(),
+    };
+    state.view = View::Review;
+    state.review.scope_all = true;
+    select_first_deck(state);
+    state.review.question =
+        Some(card_view::build(&model, &note, 0, Side::Question));
+    state.review.answer =
+        Some(card_view::build(&model, &note, 0, Side::Answer));
+    state.review.note = Some(note);
+    state.review.current = Some(card);
     state.review.session_weight = 2;
     let _ = state.review.weights.insert(1, 2);
     state.review.previews = [-60, -600, 1, 4];
