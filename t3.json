@@ -2,6 +2,14 @@
   "$schema": "https://t3.codes/schema/t3.json",
   "scripts": [
     {
+      "name": "Setup",
+      "command": "nix develop -c true",
+      "icon": "configure",
+      "runOnWorktreeCreate": true,
+      "runOnSettle": false,
+      "async": false
+    },
+    {
       "name": "Cleanup",
       "command": "command rm -rf .tmp target scripts/__pycache__",
       "icon": "play",
