@@ -636,22 +636,30 @@ impl Store for Collection {
         &self,
         ids: &[Id],
     ) -> Result<Vec<CardWithNote>, StoreError> {
-        let unique_ids: HashSet<Id> = ids.iter().copied().collect();
+        // One bound parameter per id stays well under SQLite's variable
+        // limit when an unpaged search matches a whole collection.
+        const CHUNK: usize = 1_000;
+        let unique_ids: Vec<Id> = ids
+            .iter()
+            .copied()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
         if unique_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let card_list = placeholders(1, unique_ids.len());
-        let card_sql = format!(
-            "SELECT {} FROM cards WHERE id IN ({card_list})",
-            records::CARD_COLUMNS
-        );
         let mut cards = HashMap::with_capacity(unique_ids.len());
-        {
+        for chunk in unique_ids.chunks(CHUNK) {
+            let card_list = placeholders(1, chunk.len());
+            let card_sql = format!(
+                "SELECT {} FROM cards WHERE id IN ({card_list})",
+                records::CARD_COLUMNS
+            );
             let mut statement =
                 self.conn.prepare(&card_sql).map_err(backend)?;
             let rows = statement
                 .query_map(
-                    params_from_iter(unique_ids.iter().copied()),
+                    params_from_iter(chunk.iter().copied()),
                     records::card_from_row,
                 )
                 .map_err(backend)?;
@@ -663,20 +671,24 @@ impl Store for Collection {
         if cards.is_empty() {
             return Ok(Vec::new());
         }
-        let note_ids: HashSet<Id> =
-            cards.values().map(|card| card.note_id).collect();
-        let note_list = placeholders(1, note_ids.len());
-        let note_sql = format!(
-            "SELECT id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, \
-             data FROM notes WHERE id IN ({note_list})"
-        );
+        let note_ids: Vec<Id> = cards
+            .values()
+            .map(|card| card.note_id)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
         let mut notes = HashMap::with_capacity(note_ids.len());
-        {
+        for chunk in note_ids.chunks(CHUNK) {
+            let note_list = placeholders(1, chunk.len());
+            let note_sql = format!(
+                "SELECT id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, \
+                 data FROM notes WHERE id IN ({note_list})"
+            );
             let mut statement =
                 self.conn.prepare(&note_sql).map_err(backend)?;
             let rows = statement
                 .query_map(
-                    params_from_iter(note_ids.iter().copied()),
+                    params_from_iter(chunk.iter().copied()),
                     records::note_from_row,
                 )
                 .map_err(backend)?;
