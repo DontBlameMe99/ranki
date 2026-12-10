@@ -11,6 +11,7 @@ use serde::Deserializer;
 use serde::Serialize;
 
 use super::checked;
+use super::checked_field;
 use super::section_value;
 use super::warn;
 
@@ -160,39 +161,18 @@ where
     })
 }
 
-unchecked_field!(sync_enabled_field, bool, "sync.enabled", false);
-unchecked_field!(sync_auto_field, bool, "sync.auto_sync", true);
-fn sync_username_field<'de, D>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    optional_text(deserializer, "sync.username")
-}
-
-fn key_file_field<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    optional_text(deserializer, "sync.key_file")
-}
-
-fn retries_field<'de, D>(deserializer: D) -> Result<u8, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "sync.retries", 2, |value| *value <= 5)
-}
-
-fn backoff_field<'de, D>(deserializer: D) -> Result<u64, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "sync.backoff_ms", 1_000, |value| {
-        *value <= 10_000
-    })
-}
+checked_field!(sync_enabled_field, bool, "sync.enabled", false, |_| true);
+checked_field!(sync_auto_field, bool, "sync.auto_sync", true, |_| true);
+checked_field!(
+    sync_username_field,
+    Option<String>,
+    "sync.username",
+    optional
+);
+checked_field!(key_file_field, Option<String>, "sync.key_file", optional);
+checked_field!(retries_field, u8, "sync.retries", 2, |value| *value <= 5);
+checked_field!(backoff_field, u64, "sync.backoff_ms", 1_000, |value| *value
+    <= 10_000);
 
 fn endpoint_field<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where

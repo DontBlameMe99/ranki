@@ -30,6 +30,7 @@ use crate::col::write_col_metadata;
 use crate::col::write_graves;
 use crate::conn::backend;
 use crate::conn::invalid;
+use crate::conn::query_all;
 use crate::decks::delete_cards;
 use crate::ids::delete_model_tables;
 use crate::ids::fresh_id;
@@ -197,14 +198,19 @@ impl Collection {
         let col = records::read_col(&transaction)?;
         let stamp = col_stamp(&col)?;
         let tables = models_in_tables(&transaction, &col)?;
-        let card_ids = ids_where(
+        let card_ids = query_all(
             &transaction,
             "SELECT id FROM cards WHERE nid IN \
              (SELECT id FROM notes WHERE mid = ?1)",
-            id,
+            [id],
+            |row| row.get(0),
         )?;
-        let note_ids =
-            ids_where(&transaction, "SELECT id FROM notes WHERE mid = ?1", id)?;
+        let note_ids = query_all(
+            &transaction,
+            "SELECT id FROM notes WHERE mid = ?1",
+            [id],
+            |row| row.get(0),
+        )?;
         delete_cards(&transaction, &card_ids)?;
         transaction
             .execute("DELETE FROM notes WHERE mid = ?1", params![id])
@@ -236,19 +242,12 @@ impl Collection {
 
 /// The note type ids at least one card belongs to.
 pub fn models_with_cards(conn: &Connection) -> Result<Vec<Id>, StoreError> {
-    let mut statement = conn
-        .prepare(
-            "SELECT DISTINCT n.mid FROM cards c JOIN notes n ON n.id = c.nid",
-        )
-        .map_err(backend)?;
-    let rows = statement
-        .query_map([], |row| row.get::<_, Id>(0))
-        .map_err(backend)?;
-    let mut ids = Vec::new();
-    for row in rows {
-        ids.push(row.map_err(backend)?);
-    }
-    Ok(ids)
+    query_all(
+        conn,
+        "SELECT DISTINCT n.mid FROM cards c JOIN notes n ON n.id = c.nid",
+        [],
+        |row| row.get(0),
+    )
 }
 
 /// One note type row write, in either collection layout.
@@ -282,22 +281,6 @@ fn write_model_row(
         return insert_model_tables(conn, row.model, row.stamp);
     }
     update_model_tables(conn, row.model, row.stamp)
-}
-
-fn ids_where(
-    conn: &Connection,
-    sql: &str,
-    id: Id,
-) -> Result<Vec<Id>, StoreError> {
-    let mut statement = conn.prepare(sql).map_err(backend)?;
-    let rows = statement
-        .query_map([id], |row| row.get::<_, Id>(0))
-        .map_err(backend)?;
-    let mut ids = Vec::new();
-    for row in rows {
-        ids.push(row.map_err(backend)?);
-    }
-    Ok(ids)
 }
 
 /// How a saved field list maps onto the stored one.
@@ -536,24 +519,16 @@ fn fill_model_cards(
         for ord in ords {
             let due = next;
             let card_id = fresh_id(transaction, "cards")?;
-            transaction
-                .execute(
-                    "INSERT INTO cards (id, nid, did, ord, mod, usn, type, \
-                     queue, due, ivl, factor, reps, lapses, left, odue, \
-                     odid, flags, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, \
-                     0, ?7, 0, 0, 0, 0, 0, 0, 0, 0, ?8)",
-                    params![
-                        card_id,
-                        note_id,
-                        deck_id,
-                        i64::from(ord),
-                        stamp.now_secs,
-                        stamp.usn,
-                        due,
-                        format!("{{\"pos\":{due}}}"),
-                    ],
-                )
-                .map_err(backend)?;
+            records::insert_new_card(
+                transaction,
+                card_id,
+                note_id,
+                deck_id,
+                i64::from(ord),
+                stamp.now_secs,
+                stamp.usn,
+                due,
+            )?;
             next = next.saturating_add(1);
         }
     }

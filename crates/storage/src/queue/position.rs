@@ -7,9 +7,11 @@ use ranki_model::CardType;
 use ranki_model::StoreError;
 use rusqlite::Connection;
 
-use super::config::config_number;
-use super::config::set_config_number;
+use serde_json::json;
+
 use crate::backend;
+use crate::col::config_i64;
+use crate::col::set_config_value;
 use crate::col::update_col;
 
 const UNIX_DUE_THRESHOLD: i64 = 1_000_000_000;
@@ -47,7 +49,7 @@ pub(super) fn unbury_if_day_rolled_over(
         return Ok(());
     }
     let transaction = conn.unchecked_transaction().map_err(backend)?;
-    let last = config_number(&transaction, "lastUnburied", 0);
+    let last = config_i64(&transaction, "lastUnburied", 0);
     if last >= i64::from(today) && last <= i64::from(today.saturating_add(7)) {
         return Ok(());
     }
@@ -62,7 +64,13 @@ pub(super) fn unbury_if_day_rolled_over(
             [UNIX_DUE_THRESHOLD],
         )
         .map_err(backend)?;
-    set_config_number(&transaction, "lastUnburied", i64::from(today))?;
+    set_config_value(
+        &transaction,
+        "lastUnburied",
+        &json!(i64::from(today)),
+        false,
+        false,
+    )?;
     update_col(&transaction, false)?;
     transaction.commit().map_err(backend)
 }

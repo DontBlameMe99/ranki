@@ -13,10 +13,13 @@ use crate::answers::write_card_row;
 use crate::answers::write_review;
 use crate::col::col_mod;
 use crate::col::conf_text;
+use crate::col::config_i64;
+use crate::col::config_table_value;
 use crate::col::next_stamp;
 use crate::col::parse_conf;
 use crate::col::parse_position;
 use crate::col::read_stamps;
+use crate::col::set_config_value;
 use crate::col::update_col;
 use crate::conn::backend;
 use crate::conn::invalid;
@@ -41,7 +44,6 @@ use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 use rusqlite::Transaction;
 use rusqlite::params;
-use rusqlite::types::Value as SqlValue;
 use serde_json::Value as Json;
 use serde_json::json;
 
@@ -219,20 +221,8 @@ fn fallback_position(conn: &Connection) -> Result<i64, StoreError> {
 /// `col.conf` empty, so both paths are supported.
 pub fn next_position(conn: &Connection) -> Result<i64, StoreError> {
     if records::table_exists(conn, "config")? {
-        let stored: Option<SqlValue> = conn
-            .query_row(
-                "SELECT val FROM config WHERE key = 'nextPos'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(backend)?;
-        let position = match stored {
-            Some(SqlValue::Blob(bytes)) => parse_position(&bytes),
-            Some(SqlValue::Text(text)) => text.parse().ok(),
-            Some(SqlValue::Integer(value)) => Some(value),
-            _ => None,
-        };
+        let position = config_table_value(conn, "nextPos")?
+            .and_then(|value| value.as_i64());
         return position.map_or_else(|| fallback_position(conn), Ok);
     }
     let col = records::read_col(conn)?;
@@ -247,30 +237,7 @@ pub fn set_next_position(
     transaction: &Transaction<'_>,
     position: i64,
 ) -> Result<(), StoreError> {
-    if records::table_exists(transaction, "config")? {
-        return transaction
-            .execute(
-                "INSERT INTO config (key, usn, mtime_secs, val) \
-                 VALUES ('nextPos', -1, ?1, ?2) \
-                 ON CONFLICT(key) DO UPDATE SET val = excluded.val, \
-                 mtime_secs = excluded.mtime_secs, usn = excluded.usn",
-                params![anki::now_secs()?, position.to_string().into_bytes()],
-            )
-            .map(|_| ())
-            .map_err(backend);
-    }
-    let col = records::read_col(transaction)?;
-    let mut config = parse_conf(&col.conf)?;
-    let object = config
-        .as_object_mut()
-        .ok_or_else(|| invalid("conf is not an object"))?;
-    object.insert("nextPos".into(), json!(position));
-    let config_json = serde_json::to_string(&config)
-        .map_err(|error| invalid(error.to_string()))?;
-    transaction
-        .execute("UPDATE col SET conf = ?1 WHERE id = 1", [config_json])
-        .map(|_| ())
-        .map_err(backend)
+    set_config_value(transaction, "nextPos", &json!(position), true, true)
 }
 
 #[derive(Clone, Copy)]
@@ -330,39 +297,20 @@ pub(crate) fn timing_config(
     conn: &Connection,
 ) -> Result<TimingConfig, StoreError> {
     if records::table_exists(conn, "config")? {
-        let value = |key: &str| -> Result<Option<Json>, StoreError> {
-            let stored: Option<SqlValue> = conn
-                .query_row(
-                    "SELECT val FROM config WHERE key = ?1",
-                    [key],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(backend)?;
-            Ok(match stored {
-                Some(SqlValue::Blob(bytes)) => {
-                    serde_json::from_slice(&bytes).ok()
-                }
-                Some(SqlValue::Text(text)) => serde_json::from_str(&text).ok(),
-                Some(SqlValue::Integer(number)) => Some(Json::from(number)),
-                _ => None,
-            })
-        };
-        let learn_ahead = match value("collapseTime")? {
+        let learn_ahead = match config_table_value(conn, "collapseTime")? {
             Some(json) if let Some(secs) = json.as_i64() => {
                 secs.clamp(0, 86_400)
             }
-            _ => queue::config_number(conn, "collapseTime", 1200)
-                .clamp(0, 86_400),
+            _ => config_i64(conn, "collapseTime", 1200).clamp(0, 86_400),
         };
         return Ok(TimingConfig {
-            creation_offset: value("creationOffset")?
+            creation_offset: config_table_value(conn, "creationOffset")?
                 .and_then(|json| json.as_i64())
                 .and_then(|number| i32::try_from(number).ok()),
-            rollover: value("rollover")?
+            rollover: config_table_value(conn, "rollover")?
                 .and_then(|json| json.as_u64())
                 .and_then(|number| u8::try_from(number).ok()),
-            scheduler_v1: value("schedVer")?
+            scheduler_v1: config_table_value(conn, "schedVer")?
                 .and_then(|json| json.as_i64())
                 .is_none_or(|version| version < 2),
             learn_ahead,
@@ -481,31 +429,13 @@ impl Collection {
         let clamped = hour.min(23);
         let transaction = self.conn.transaction().map_err(backend)?;
         let _ = update_col(&transaction, false)?;
-        if records::table_exists(&transaction, "config")? {
-            transaction
-                .execute(
-                    "INSERT INTO config (key, usn, mtime_secs, val) \
-                     VALUES ('rollover', -1, ?1, ?2) \
-                     ON CONFLICT(key) DO UPDATE SET val = excluded.val, \
-                     mtime_secs = excluded.mtime_secs, usn = excluded.usn",
-                    params![
-                        anki::now_secs()?,
-                        json!(clamped).to_string().into_bytes()
-                    ],
-                )
-                .map_err(backend)?;
-        } else {
-            let col = records::read_col(&transaction)?;
-            let mut config = parse_conf(&col.conf)?;
-            let object = config
-                .as_object_mut()
-                .ok_or_else(|| invalid("conf is not an object"))?;
-            let _ = object.insert(String::from("rollover"), json!(clamped));
-            let text = serde_json::to_string(&config).map_err(backend)?;
-            transaction
-                .execute("UPDATE col SET conf = ?1 WHERE id = 1", [text])
-                .map_err(backend)?;
-        }
+        set_config_value(
+            &transaction,
+            "rollover",
+            &json!(clamped),
+            true,
+            true,
+        )?;
         transaction.commit().map_err(backend)?;
         *self.timing_config.borrow_mut() = None;
         let _ = self.timing_now.take();

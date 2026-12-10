@@ -108,6 +108,10 @@ pub enum StoreError {
     Unsupported(String),
 }
 
+fn unsupported<T>(message: impl Into<String>) -> Result<T, StoreError> {
+    Err(StoreError::Unsupported(message.into()))
+}
+
 /// Synchronous collection access. Implementations must be atomic per call.
 pub trait Store {
     /// Lists the decks shown to the user. An empty default deck with no
@@ -139,9 +143,7 @@ pub trait Store {
     /// Returns [`StoreError`] if the deck is missing, is the Default deck,
     /// or the write fails.
     fn remove_deck(&mut self, id: Id) -> Result<(), StoreError> {
-        Err(StoreError::Unsupported(format!(
-            "remove_deck is not supported for deck {id}"
-        )))
+        unsupported(format!("remove_deck is not supported for deck {id}"))
     }
 
     /// Renames a deck and every subdeck, preserving all ids.
@@ -157,9 +159,9 @@ pub trait Store {
     /// Returns [`StoreError`] if the deck is missing, the name is invalid,
     /// or the write fails.
     fn rename_deck(&mut self, id: Id, name: &str) -> Result<Deck, StoreError> {
-        Err(StoreError::Unsupported(format!(
+        unsupported(format!(
             "rename_deck is not supported for deck {id} to {name}"
-        )))
+        ))
     }
 
     /// Reads a deck's filtered definition, when it is a filtered deck.
@@ -191,9 +193,7 @@ pub trait Store {
         _definition: &crate::FilteredDeck,
         _allow_empty: bool,
     ) -> Result<(Id, usize), StoreError> {
-        Err(StoreError::Unsupported(String::from(
-            "filtered decks are not supported",
-        )))
+        unsupported("filtered decks are not supported")
     }
 
     /// Replaces a filtered deck's definition and refills it.
@@ -211,9 +211,7 @@ pub trait Store {
         _definition: &crate::FilteredDeck,
         _allow_empty: bool,
     ) -> Result<usize, StoreError> {
-        Err(StoreError::Unsupported(String::from(
-            "filtered decks are not supported",
-        )))
+        unsupported("filtered decks are not supported")
     }
 
     /// Puts a filtered deck's cards back and gathers them again.
@@ -224,9 +222,7 @@ pub trait Store {
         &mut self,
         _deck_id: Id,
     ) -> Result<usize, StoreError> {
-        Err(StoreError::Unsupported(String::from(
-            "filtered decks are not supported",
-        )))
+        unsupported("filtered decks are not supported")
     }
 
     /// Returns every card in a filtered deck to its home deck.
@@ -237,9 +233,7 @@ pub trait Store {
         &mut self,
         _deck_id: Id,
     ) -> Result<usize, StoreError> {
-        Err(StoreError::Unsupported(String::from(
-            "filtered decks are not supported",
-        )))
+        unsupported("filtered decks are not supported")
     }
 
     /// Lists note models with their templates.
@@ -256,9 +250,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the collection cannot be read.
     fn models_with_cards(&self) -> Result<Vec<Id>, StoreError> {
-        Err(StoreError::Unsupported(
-            "note type usage is not supported by this store".to_owned(),
-        ))
+        unsupported("note type usage is not supported by this store".to_owned())
     }
 
     /// Lists every note type with the number of notes it has, leaving out
@@ -270,9 +262,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the collection cannot be read.
     fn model_note_counts(&self) -> Result<HashMap<Id, usize>, StoreError> {
-        Err(StoreError::Unsupported(
-            "note counts are not supported by this store".to_owned(),
-        ))
+        unsupported("note counts are not supported by this store".to_owned())
     }
 
     /// Lists distinct tags already used by notes in the collection.
@@ -283,9 +273,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the collection cannot be read.
     fn tags(&self) -> Result<Vec<String>, StoreError> {
-        Err(StoreError::Unsupported(
-            "tags are not supported by this store".to_owned(),
-        ))
+        unsupported("tags are not supported by this store".to_owned())
     }
     /// Lists every tag with the number of notes carrying it.
     ///
@@ -295,9 +283,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the collection cannot be read.
     fn tag_counts(&self) -> Result<Vec<TagUsage>, StoreError> {
-        Err(StoreError::Unsupported(
-            "tag counts are not supported by this store".to_owned(),
-        ))
+        unsupported("tag counts are not supported by this store".to_owned())
     }
 
     /// Renames a tag and the tags under it on every note that carries them,
@@ -310,9 +296,7 @@ pub trait Store {
         _from: &str,
         _to: &str,
     ) -> Result<usize, StoreError> {
-        Err(StoreError::Unsupported(
-            "tag renames are not supported by this store".to_owned(),
-        ))
+        unsupported("tag renames are not supported by this store".to_owned())
     }
 
     /// Removes a tag and the tags under it from every note that carries them.
@@ -321,9 +305,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the write fails.
     fn remove_tag(&mut self, _tag: &str) -> Result<usize, StoreError> {
-        Err(StoreError::Unsupported(
-            "tag removal is not supported by this store".to_owned(),
-        ))
+        unsupported("tag removal is not supported by this store".to_owned())
     }
 
     /// Removes several tags and the tags under them, in one pass when the
@@ -348,9 +330,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the collection cannot be read.
     fn unused_tags(&self) -> Result<Vec<String>, StoreError> {
-        Err(StoreError::Unsupported(
-            "tag reads are not supported by this store".to_owned(),
-        ))
+        unsupported("tag reads are not supported by this store".to_owned())
     }
 
     /// Deletes every tag that no note carries, and returns how many were
@@ -359,9 +339,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the write fails.
     fn remove_unused_tags(&mut self) -> Result<usize, StoreError> {
-        Err(StoreError::Unsupported(
-            "tag removal is not supported by this store".to_owned(),
-        ))
+        unsupported("tag removal is not supported by this store".to_owned())
     }
 
     /// Registers a tag so completions offer it before any note carries it,
@@ -371,9 +349,9 @@ pub trait Store {
     /// Returns [`StoreError`] if the name is empty, the collection already
     /// holds that tag without case, or the write fails.
     fn register_tag(&mut self, _tag: &str) -> Result<String, StoreError> {
-        Err(StoreError::Unsupported(
+        unsupported(
             "tag registration is not supported by this store".to_owned(),
-        ))
+        )
     }
 
     /// Installs a stock note type and returns the stored model.
@@ -390,10 +368,10 @@ pub trait Store {
         &mut self,
         kind: StockModelKind,
     ) -> Result<NoteModel, StoreError> {
-        Err(StoreError::Unsupported(format!(
+        unsupported(format!(
             "ensure_model is not supported for {}",
             kind.name()
-        )))
+        ))
     }
 
     /// Creates a note type and returns it with its stored id and name.
@@ -412,9 +390,9 @@ pub trait Store {
         &mut self,
         _model: &NoteModel,
     ) -> Result<NoteModel, StoreError> {
-        Err(StoreError::Unsupported(
+        unsupported(
             "note type creation is not supported by this store".to_owned(),
-        ))
+        )
     }
 
     /// Replaces a note type's name, fields, card templates, CSS, and sort
@@ -431,9 +409,9 @@ pub trait Store {
     /// Returns [`StoreError`] when the note type is missing, the definition is
     /// invalid, or the write fails.
     fn update_model(&mut self, _model: &NoteModel) -> Result<(), StoreError> {
-        Err(StoreError::Unsupported(
+        unsupported(
             "note type updates are not supported by this store".to_owned(),
-        ))
+        )
     }
 
     /// Deletes a note type with every note and card of it.
@@ -445,9 +423,9 @@ pub trait Store {
     /// Returns [`StoreError`] when the note type is missing or the write
     /// fails.
     fn remove_model(&mut self, _id: Id) -> Result<(), StoreError> {
-        Err(StoreError::Unsupported(
+        unsupported(
             "note type deletion is not supported by this store".to_owned(),
-        ))
+        )
     }
 
     /// Finds card ids matching an Anki-style search query.
@@ -515,9 +493,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if `hour` is invalid or the write fails.
     fn set_rollover(&mut self, hour: u8) -> Result<(), StoreError> {
-        Err(StoreError::Unsupported(format!(
-            "set_rollover is not supported for hour {hour}"
-        )))
+        unsupported(format!("set_rollover is not supported for hour {hour}"))
     }
 
     /// Returns the learning and relearning steps configured for a deck.
@@ -528,9 +504,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the collection metadata cannot be read.
     fn deck_steps(&self, _deck_id: Id) -> Result<DeckSteps, StoreError> {
-        Err(StoreError::Unsupported(
-            "deck steps are not supported by this store".to_owned(),
-        ))
+        unsupported("deck steps are not supported by this store".to_owned())
     }
 
     /// Returns the FSRS parameters and maximum interval of a deck's preset.
@@ -640,9 +614,7 @@ pub trait Store {
         _deck_id: Id,
         _settings: &DeckSettings,
     ) -> Result<(), StoreError> {
-        Err(StoreError::Unsupported(
-            "deck settings are not supported by this store".to_owned(),
-        ))
+        unsupported("deck settings are not supported by this store".to_owned())
     }
 
     /// Reschedules a deck subtree after a retention or weight change.
@@ -697,9 +669,7 @@ pub trait Store {
     /// Returns [`StoreError`] if the plan is invalid, names a missing deck, or
     /// the write fails.
     fn write_exam_plan(&mut self, _plan: &ExamPlan) -> Result<(), StoreError> {
-        Err(StoreError::Unsupported(
-            "exam plans are not supported by this store".to_owned(),
-        ))
+        unsupported("exam plans are not supported by this store".to_owned())
     }
 
     /// Removes a deck's exam plan, returning whether one was stored.
@@ -731,9 +701,7 @@ pub trait Store {
         _plan: &ExamPlan,
         _now_secs: i64,
     ) -> Result<ExamStatus, StoreError> {
-        Err(StoreError::Unsupported(
-            "exam plans are not supported by this store".to_owned(),
-        ))
+        unsupported("exam plans are not supported by this store".to_owned())
     }
 
     /// Writes one Anki deck preset, replacing it when the id already exists.
@@ -744,10 +712,10 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the preset is invalid or the write fails.
     fn write_preset(&mut self, preset: &DeckPreset) -> Result<(), StoreError> {
-        Err(StoreError::Unsupported(format!(
+        unsupported(format!(
             "write_preset is not supported for preset {}",
             preset.id
-        )))
+        ))
     }
 
     /// Returns the time of a card's last review log, in Unix seconds.
@@ -838,9 +806,7 @@ pub trait Store {
         _note: &Note,
         _deck_id: Id,
     ) -> Result<(), StoreError> {
-        Err(StoreError::Unsupported(
-            "update_note is not supported by this store".to_owned(),
-        ))
+        unsupported("update_note is not supported by this store".to_owned())
     }
 
     /// Replaces a note's fields, tags, and note type, leaving its cards in the
@@ -859,9 +825,9 @@ pub trait Store {
         &mut self,
         _note: &Note,
     ) -> Result<Vec<Id>, StoreError> {
-        Err(StoreError::Unsupported(
+        unsupported(
             "update_note_type is not supported by this store".to_owned(),
-        ))
+        )
     }
 
     /// Adds and removes tags on notes, leaving their cards where they are.
@@ -882,9 +848,7 @@ pub trait Store {
         _add: &[String],
         _remove: &[String],
     ) -> Result<usize, StoreError> {
-        Err(StoreError::Unsupported(
-            "edit_note_tags is not supported by this store".to_owned(),
-        ))
+        unsupported("edit_note_tags is not supported by this store".to_owned())
     }
 
     /// Buries cards for the rest of the day, Anki's manual bury.
@@ -897,9 +861,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the cards cannot be written.
     fn bury_cards(&mut self, _ids: &[Id]) -> Result<usize, StoreError> {
-        Err(StoreError::Unsupported(
-            "bury_cards is not supported by this store".to_owned(),
-        ))
+        unsupported("bury_cards is not supported by this store".to_owned())
     }
 
     /// Restores buried cards to the queue their type and due date imply.
@@ -911,9 +873,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the cards cannot be read or written.
     fn unbury_cards(&mut self, _ids: &[Id]) -> Result<usize, StoreError> {
-        Err(StoreError::Unsupported(
-            "unbury_cards is not supported by this store".to_owned(),
-        ))
+        unsupported("unbury_cards is not supported by this store".to_owned())
     }
 
     /// Returns the given cards to the new queue with their scheduling
@@ -1033,9 +993,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the card is missing or the write fails.
     fn remove_card(&mut self, id: Id) -> Result<(), StoreError> {
-        Err(StoreError::Unsupported(format!(
-            "remove_card is not supported for card {id}"
-        )))
+        unsupported(format!("remove_card is not supported for card {id}"))
     }
 
     /// Deletes cards with their review logs, deletes the notes left without
@@ -1051,9 +1009,7 @@ pub trait Store {
         &mut self,
         _ids: &[Id],
     ) -> Result<RemovedCards, StoreError> {
-        Err(StoreError::Unsupported(String::from(
-            "remove_cards is not supported by this store",
-        )))
+        unsupported("remove_cards is not supported by this store")
     }
 
     /// Puts back what [`Self::remove_cards`] deleted, with the ids, fields,
@@ -1069,9 +1025,7 @@ pub trait Store {
         &mut self,
         _removed: &RemovedCards,
     ) -> Result<(), StoreError> {
-        Err(StoreError::Unsupported(String::from(
-            "restore_removed is not supported by this store",
-        )))
+        unsupported("restore_removed is not supported by this store")
     }
 
     /// Persists a scheduled review and its log entry atomically.
@@ -1096,9 +1050,7 @@ pub trait Store {
         now_secs: i64,
     ) -> Result<(), StoreError> {
         let _ = (card, now_secs);
-        Err(StoreError::Unsupported(
-            "update_card is not supported by this store".to_owned(),
-        ))
+        unsupported("update_card is not supported by this store".to_owned())
     }
 
     /// Marks one card suspended (`queue = -1`) without writing a review log.
@@ -1109,10 +1061,10 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the card changed or the write fails.
     fn suspend_card(&mut self, card: &Card) -> Result<(), StoreError> {
-        Err(StoreError::Unsupported(format!(
+        unsupported(format!(
             "suspend_card is not supported for card {}",
             card.id
-        )))
+        ))
     }
 
     /// Marks one card manually buried (`queue = -3`) without a review log, so
@@ -1124,10 +1076,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the card changed or the write fails.
     fn bury_card(&mut self, card: &Card) -> Result<(), StoreError> {
-        Err(StoreError::Unsupported(format!(
-            "bury_card is not supported for card {}",
-            card.id
-        )))
+        unsupported(format!("bury_card is not supported for card {}", card.id))
     }
 
     /// Reverses one persisted review: deletes the review log and restores the
@@ -1144,10 +1093,10 @@ pub trait Store {
         before: &Card,
         _revlog_id: Id,
     ) -> Result<bool, StoreError> {
-        Err(StoreError::Unsupported(format!(
+        unsupported(format!(
             "undo_review is not supported for card {}",
             before.id
-        )))
+        ))
     }
 
     /// Returns every review log, ordered by card and then by log id.
@@ -1158,9 +1107,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the collection cannot be read.
     fn review_history(&self) -> Result<Vec<RevLog>, StoreError> {
-        Err(StoreError::Unsupported(
-            "review_history is not supported by this store".to_owned(),
-        ))
+        unsupported("review_history is not supported by this store".to_owned())
     }
     /// Counts review logs newer than `cutoff_ms`.
     ///
@@ -1189,9 +1136,7 @@ pub trait Store {
         _days: usize,
         _now_secs: i64,
     ) -> Result<Vec<usize>, StoreError> {
-        Err(StoreError::Unsupported(
-            "due_forecast is not supported by this store".to_owned(),
-        ))
+        unsupported("due_forecast is not supported by this store".to_owned())
     }
 
     /// Returns card counts for a deck.
@@ -1213,9 +1158,7 @@ pub trait Store {
     /// # Errors
     /// Returns [`StoreError`] if the collection cannot be read.
     fn deck_stats(&self, _now_secs: i64) -> Result<DeckTotals, StoreError> {
-        Err(StoreError::Unsupported(
-            "deck_stats is not supported by this store".to_owned(),
-        ))
+        unsupported("deck_stats is not supported by this store".to_owned())
     }
     /// Keeps resources for a burst of related store calls.
     ///

@@ -23,7 +23,6 @@ use ranki_model::Id;
 use ranki_model::StoreError;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
-use rusqlite::params;
 use rusqlite::types::Value as SqlValue;
 use serde_json::Value as Json;
 
@@ -32,6 +31,7 @@ use crate::anki;
 use crate::col::conf_has_duplicate_key;
 use crate::col::conf_text;
 use crate::col::parse_conf;
+use crate::col::set_config_value;
 use crate::col::update_col;
 use crate::conn::backend;
 use crate::conn::invalid;
@@ -271,30 +271,7 @@ fn write_plans(
     plans: &[ExamPlan],
 ) -> Result<(), StoreError> {
     let value = serde_json::to_value(plans).map_err(backend)?;
-    if records::table_exists(conn, "config")? {
-        conn.execute(
-            "INSERT INTO config (key, usn, mtime_secs, val) VALUES (?1, -1, ?2, ?3) \
-             ON CONFLICT(key) DO UPDATE SET val = excluded.val, \
-             mtime_secs = excluded.mtime_secs, usn = excluded.usn",
-            params![
-                EXAM_PLANS_KEY,
-                anki::now_secs()?,
-                value.to_string().into_bytes()
-            ],
-        )
-        .map_err(backend)?;
-        return Ok(());
-    }
-    let col = records::read_col(conn)?;
-    let mut config = parse_conf(&col.conf)?;
-    let object = config
-        .as_object_mut()
-        .ok_or_else(|| invalid("conf is not an object"))?;
-    let _ = object.insert(EXAM_PLANS_KEY.to_owned(), value);
-    let text = serde_json::to_string(&config).map_err(backend)?;
-    conn.execute("UPDATE col SET conf = ?1 WHERE id = 1", [text])
-        .map(|_| ())
-        .map_err(backend)
+    set_config_value(conn, EXAM_PLANS_KEY, &value, true, true)
 }
 
 fn config_value(

@@ -17,6 +17,7 @@ use crate::anki;
 use crate::anki::proto_bool;
 use crate::anki::proto_i64;
 use crate::anki::proto_u32;
+use crate::conn::query_all;
 use ranki_model::Card;
 use ranki_model::CardQueue;
 use ranki_model::CardTemplate;
@@ -35,6 +36,7 @@ use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 use rusqlite::Result as SqlResult;
 use rusqlite::Row;
+use rusqlite::params;
 use rusqlite::types::Type;
 use rusqlite::types::Value;
 use serde_json::Map;
@@ -70,22 +72,11 @@ pub fn read_col(conn: &Connection) -> Result<ColData, StoreError> {
     .map_err(crate::backend)
 }
 
-/// Reads one `col` text column without loading the other JSON columns.
-fn read_col_column(
-    conn: &Connection,
-    column: &str,
-) -> Result<String, StoreError> {
-    let sql = match column {
-        "decks" => "SELECT decks FROM col WHERE id = 1",
-        "models" => "SELECT models FROM col WHERE id = 1",
-        _ => return Err(crate::invalid("invalid col column")),
-    };
-    conn.query_row(sql, [], |row| Ok(text(row.get::<_, Value>(0)?)))
-        .map_err(crate::backend)
-}
-
 pub fn read_col_decks(conn: &Connection) -> Result<String, StoreError> {
-    read_col_column(conn, "decks")
+    conn.query_row("SELECT decks FROM col WHERE id = 1", [], |row| {
+        Ok(text(row.get::<_, Value>(0)?))
+    })
+    .map_err(crate::backend)
 }
 
 /// The card columns `card_from_row` reads, in order.
@@ -102,6 +93,69 @@ pub fn read_col_ver(conn: &Connection) -> Result<i64, StoreError> {
         .query_row([], |row| row.get(0))
         .map_err(crate::backend)
 }
+
+/// Inserts a new card with Anki's zeroed scheduling columns and its
+/// position recorded in `data`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a new card row needs its ids, stamp and position"
+)]
+pub(crate) fn insert_new_card(
+    conn: &Connection,
+    card_id: Id,
+    note_id: Id,
+    deck_id: Id,
+    ordinal: i64,
+    modified: i64,
+    usn: i32,
+    due: i64,
+) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl,          factor, reps, lapses, left, odue, odid, flags, data) VALUES (?1, ?2, ?3,          ?4, ?5, ?6, 0, 0, ?7, 0, 0, 0, 0, 0, 0, 0, 0, ?8)",
+        params![
+            card_id,
+            note_id,
+            deck_id,
+            ordinal,
+            modified,
+            usn,
+            due,
+            format!("{{\"pos\":{due}}}"),
+        ],
+    )
+    .map(|_| ())
+    .map_err(crate::backend)
+}
+
+/// Inserts one review log row.
+pub(crate) fn insert_revlog_row(
+    conn: &Connection,
+    log_id: Id,
+    card_id: Id,
+    usn: i32,
+    log: &RevLog,
+) -> Result<(), StoreError> {
+    let mut insert = conn
+        .prepare_cached(
+            "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time,              type) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        )
+        .map_err(crate::backend)?;
+    insert
+        .execute(params![
+            log_id,
+            card_id,
+            usn,
+            log.ease,
+            log.interval,
+            log.last_interval,
+            log.factor,
+            log.time_ms,
+            log.kind.code(),
+        ])
+        .map(|_| ())
+        .map_err(crate::backend)
+}
+
 pub fn card_from_row(row: &Row<'_>) -> SqlResult<Card> {
     let ordinal = anki::as_u16(row.get(3)?).map_err(conversion)?;
     let factor = anki::as_u32(row.get(10)?).map_err(conversion)?;
@@ -318,11 +372,8 @@ fn model_from_json(key: &str, value: &Json) -> Result<NoteModel, StoreError> {
 }
 
 pub fn decks_from_tables(conn: &Connection) -> Result<Vec<Deck>, StoreError> {
-    let mut statement = conn
-        .prepare("SELECT id, name, common FROM decks")
-        .map_err(crate::backend)?;
-    let rows = statement
-        .query_map([], |row| {
+    let mut decks =
+        query_all(conn, "SELECT id, name, common FROM decks", [], |row| {
             let blob: Value = row.get(2)?;
             let description = match blob {
                 Value::Blob(bytes) => {
@@ -338,12 +389,7 @@ pub fn decks_from_tables(conn: &Connection) -> Result<Vec<Deck>, StoreError> {
                 name: anki::decode_deck_name(&text(row.get::<_, Value>(1)?)),
                 description,
             })
-        })
-        .map_err(crate::backend)?;
-    let mut decks = Vec::new();
-    for row in rows {
-        decks.push(row.map_err(crate::backend)?);
-    }
+        })?;
     decks.sort_unstable_by_key(|deck| deck.id);
     Ok(decks)
 }
@@ -659,10 +705,6 @@ fn json_string(entry: &Json, key: &str) -> Option<String> {
     entry.get(key).and_then(Json::as_str).map(ToOwned::to_owned)
 }
 
-fn put_varint_u64(bytes: &mut Vec<u8>, field: u32, value: u64) {
-    anki::put_varint(bytes, field, value);
-}
-
 fn put_string(bytes: &mut Vec<u8>, field: u32, value: Option<String>) {
     if let Some(value) = value {
         anki::put_bytes(bytes, field, value.as_bytes());
@@ -706,8 +748,8 @@ fn put_reqs(bytes: &mut Vec<u8>, model: &NoteModel) {
             _ => 0,
         };
         let mut message = Vec::new();
-        put_varint_u64(&mut message, 1, card_ord);
-        put_varint_u64(&mut message, 2, kind);
+        anki::put_varint(&mut message, 1, card_ord);
+        anki::put_varint(&mut message, 2, kind);
         let mut fields = Vec::new();
         if let Some(ords) = parts.get(2).and_then(Json::as_array) {
             for ord in ords.iter().filter_map(Json::as_u64) {
@@ -723,28 +765,28 @@ fn put_reqs(bytes: &mut Vec<u8>, model: &NoteModel) {
 
 pub(crate) fn notetype_config_for(model: &NoteModel) -> Vec<u8> {
     let mut bytes = Vec::new();
-    put_varint_u64(
+    anki::put_varint(
         &mut bytes,
         1,
         u64::try_from(model.kind.code()).unwrap_or(0),
     );
-    put_varint_u64(&mut bytes, 2, u64::from(model.sort_field_index));
+    anki::put_varint(&mut bytes, 2, u64::from(model.sort_field_index));
     anki::put_bytes(&mut bytes, 3, model.css.as_bytes());
     if let Some(entry) = parsed_raw_entry(model) {
         put_string(&mut bytes, 5, json_string(&entry, "latexPre"));
         put_string(&mut bytes, 6, json_string(&entry, "latexPost"));
         if json_bool(&entry, "latexSvg") || json_bool(&entry, "latexsvg") {
-            put_varint_u64(&mut bytes, 7, 1);
+            anki::put_varint(&mut bytes, 7, 1);
         }
         if let Some(stock) = model.original_stock_kind {
-            put_varint_u64(&mut bytes, 9, u64::try_from(stock).unwrap_or(0));
+            anki::put_varint(&mut bytes, 9, u64::try_from(stock).unwrap_or(0));
         }
         put_unknown(&mut bytes, &entry, "_rankiUnknown");
         if let Some(original) = json_u64(&entry, "originalId") {
-            put_varint_u64(&mut bytes, 10, original);
+            anki::put_varint(&mut bytes, 10, original);
         }
     } else if let Some(stock) = model.original_stock_kind {
-        put_varint_u64(&mut bytes, 9, u64::try_from(stock).unwrap_or(0));
+        anki::put_varint(&mut bytes, 9, u64::try_from(stock).unwrap_or(0));
     }
     if let Some(raw) = &model.raw_config {
         if !raw.is_empty() {
@@ -768,14 +810,14 @@ pub(crate) fn field_config_for(
         .and_then(|fields| fields.get(ord))
     {
         if json_bool(entry, "sticky") {
-            put_varint_u64(&mut bytes, 1, 1);
+            anki::put_varint(&mut bytes, 1, 1);
         }
         if json_bool(entry, "rtl") {
-            put_varint_u64(&mut bytes, 2, 1);
+            anki::put_varint(&mut bytes, 2, 1);
         }
         put_string(&mut bytes, 3, json_string(entry, "font"));
         if let Some(size) = json_u64(entry, "size") {
-            put_varint_u64(&mut bytes, 4, size);
+            anki::put_varint(&mut bytes, 4, size);
         }
         put_string(&mut bytes, 5, json_string(entry, "description"));
         for (field, key) in [
@@ -785,11 +827,11 @@ pub(crate) fn field_config_for(
             (11, "preventDeletion"),
         ] {
             if json_bool(entry, key) {
-                put_varint_u64(&mut bytes, field, 1);
+                anki::put_varint(&mut bytes, field, 1);
             }
         }
         if let Some(id) = json_u64(entry, "id") {
-            put_varint_u64(&mut bytes, 9, id);
+            anki::put_varint(&mut bytes, 9, id);
         }
         put_other(&mut bytes, entry, "_rankiOther");
         put_unknown(&mut bytes, entry, "_rankiUnknown");
@@ -804,7 +846,7 @@ pub(crate) fn field_config_for(
             .and_then(Json::as_u64)
             .and_then(|tag| u32::try_from(tag).ok())
     }) {
-        put_varint_u64(&mut bytes, 10, u64::from(tag));
+        anki::put_varint(&mut bytes, 10, u64::from(tag));
     }
     bytes
 }
@@ -827,14 +869,14 @@ pub(crate) fn template_config_for(
         put_string(&mut bytes, 3, json_string(entry, "bqfmt"));
         put_string(&mut bytes, 4, json_string(entry, "bafmt"));
         if let Some(did) = json_u64(entry, "did") {
-            put_varint_u64(&mut bytes, 5, did);
+            anki::put_varint(&mut bytes, 5, did);
         }
         put_string(&mut bytes, 6, json_string(entry, "bfont"));
         if let Some(size) = json_u64(entry, "bsize") {
-            put_varint_u64(&mut bytes, 7, size);
+            anki::put_varint(&mut bytes, 7, size);
         }
         if let Some(id) = json_u64(entry, "id") {
-            put_varint_u64(&mut bytes, 8, id);
+            anki::put_varint(&mut bytes, 8, id);
         }
         put_other(&mut bytes, entry, "_rankiOther");
         put_unknown(&mut bytes, entry, "_rankiUnknown");

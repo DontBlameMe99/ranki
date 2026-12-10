@@ -271,3 +271,43 @@ where
         }
     }
 }
+
+/// Generates one `deserialize_with` field validator with the same name and
+/// path the hand-written wrapper had.
+macro_rules! checked_field {
+    ($name:ident, $ty:ty, $key:literal, optional) => {
+        fn $name<'de, D>(deserializer: D) -> Result<$ty, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            optional_text(deserializer, $key)
+        }
+    };
+    ($name:ident, $ty:ty, $key:literal, $fallback:expr, $($text:literal => $variant:expr),+ $(,)?) => {
+        fn $name<'de, D>(deserializer: D) -> Result<$ty, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            let value = choice_text(deserializer, $key)?;
+            match value.as_str() {
+                $($text => Ok($variant),)+
+                _ => {
+                    if !value.is_empty() {
+                        invalid($key);
+                    }
+                    Ok($fallback)
+                }
+            }
+        }
+    };
+    ($name:ident, $ty:ty, $key:literal, $default:expr, $accepts:expr) => {
+        fn $name<'de, D>(deserializer: D) -> Result<$ty, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            checked(deserializer, $key, $default, $accepts)
+        }
+    };
+}
+
+pub(crate) use checked_field;

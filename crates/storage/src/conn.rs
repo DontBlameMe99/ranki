@@ -2,6 +2,7 @@
 
 use ranki_model::StoreError;
 use rusqlite::Connection;
+use rusqlite::Row;
 use rusqlite::functions::FunctionFlags;
 use std::fmt::Display;
 use std::str;
@@ -70,6 +71,26 @@ pub fn fnv_hash(first: i64, second: i64) -> i64 {
         }
     }
     i64::from_ne_bytes(hash.to_ne_bytes())
+}
+
+/// Runs a query and collects every row through `map`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a query is its connection, SQL, parameters and row mapper"
+)]
+pub fn query_all<T, P, F>(
+    conn: &Connection,
+    sql: &str,
+    params: P,
+    map: F,
+) -> Result<Vec<T>, StoreError>
+where
+    P: rusqlite::Params,
+    F: FnMut(&Row<'_>) -> rusqlite::Result<T>,
+{
+    let mut statement = conn.prepare(sql).map_err(backend)?;
+    let rows = statement.query_map(params, map).map_err(backend)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(backend)
 }
 
 pub fn backend(error: impl Display) -> StoreError {

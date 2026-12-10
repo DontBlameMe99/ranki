@@ -20,6 +20,7 @@ use crate::anki;
 use crate::backend;
 use crate::col::next_stamp;
 use crate::col::update_col;
+use crate::conn::query_all;
 use crate::invalid;
 use crate::records;
 
@@ -199,6 +200,22 @@ pub fn registry_names(conn: &Connection) -> Result<Vec<String>, StoreError> {
     Ok(names)
 }
 
+/// Calls `visit` for every tag on every note, in storage order.
+fn for_each_note_tags(
+    conn: &Connection,
+    mut visit: impl FnMut(&str),
+) -> Result<(), StoreError> {
+    let rows = query_all(conn, "SELECT tags FROM notes", [], |row| {
+        row.get::<_, String>(0)
+    })?;
+    for encoded in rows {
+        for tag in split_tags(&encoded) {
+            visit(tag);
+        }
+    }
+    Ok(())
+}
+
 /// Returns the registered tags and tags found only on notes.
 ///
 /// # Errors
@@ -212,17 +229,9 @@ pub fn all_from_registry(
     for name in registry {
         tags.insert(UniCase::new(name.clone()));
     }
-    let mut statement =
-        conn.prepare("SELECT tags FROM notes").map_err(backend)?;
-    let rows = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(backend)?;
-    for row in rows {
-        let encoded = row.map_err(backend)?;
-        for tag in split_tags(&encoded) {
-            tags.insert(UniCase::new(tag.to_owned()));
-        }
-    }
+    for_each_note_tags(conn, |tag| {
+        tags.insert(UniCase::new(tag.to_owned()));
+    })?;
     let mut sorted: Vec<UniCase<String>> = tags.into_iter().collect();
     sorted.sort_unstable();
     Ok(sorted.into_iter().map(UniCase::into_inner).collect())
@@ -238,24 +247,16 @@ pub fn counts(conn: &Connection) -> Result<Vec<TagUsage>, StoreError> {
         let _ = counts
             .insert(UniCase::new(name.clone()), TagUsage { name, notes: 0 });
     }
-    let mut statement =
-        conn.prepare("SELECT tags FROM notes").map_err(backend)?;
-    let rows = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(backend)?;
-    for row in rows {
-        let encoded = row.map_err(backend)?;
-        for tag in split_tags(&encoded) {
-            let usage = counts
+    for_each_note_tags(conn, |tag| {
+        let usage =
+            counts
                 .entry(UniCase::new(tag.to_owned()))
                 .or_insert_with(|| TagUsage {
                     name: tag.to_owned(),
                     notes: 0,
                 });
-            usage.notes = usage.notes.saturating_add(1);
-        }
-    }
-    drop(statement);
+        usage.notes = usage.notes.saturating_add(1);
+    })?;
     let mut list: Vec<TagUsage> = counts.into_values().collect();
     list.sort_unstable_by(|left, right| {
         left.name
@@ -318,21 +319,13 @@ fn carried_names(
     conn: &Connection,
 ) -> Result<HashSet<UniCase<String>>, StoreError> {
     let mut carried = HashSet::new();
-    let mut statement =
-        conn.prepare("SELECT tags FROM notes").map_err(backend)?;
-    let rows = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(backend)?;
-    for row in rows {
-        let encoded = row.map_err(backend)?;
-        for tag in split_tags(&encoded) {
-            let mut name = Some(tag);
-            while let Some(part) = name {
-                let _ = carried.insert(UniCase::new(part.to_owned()));
-                name = parent_name(part);
-            }
+    for_each_note_tags(conn, |tag| {
+        let mut name = Some(tag);
+        while let Some(part) = name {
+            let _ = carried.insert(UniCase::new(part.to_owned()));
+            name = parent_name(part);
         }
-    }
+    })?;
     Ok(carried)
 }
 
@@ -541,6 +534,21 @@ fn rewrite(
     Ok(changed)
 }
 
+/// The legacy `col.tags` object, cloned out of its JSON text.
+fn col_tag_map(conn: &Connection) -> Result<Map<String, Json>, StoreError> {
+    let raw = conn
+        .query_row("SELECT tags FROM col WHERE id = 1", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .map_err(backend)?;
+    let parsed: Json = serde_json::from_str(&raw)
+        .map_err(|error| invalid(error.to_string()))?;
+    parsed
+        .as_object()
+        .cloned()
+        .ok_or_else(|| invalid("collection tags must be an object"))
+}
+
 /// Drops or moves every registry entry under `roots`, in either collection
 /// layout. `to` names the new root, or `None` drops the entries.
 #[expect(
@@ -604,16 +612,7 @@ fn retag_registry(
         }
         return Ok(());
     }
-    let raw = conn
-        .query_row("SELECT tags FROM col WHERE id = 1", [], |row| {
-            row.get::<_, String>(0)
-        })
-        .map_err(backend)?;
-    let parsed: Json = serde_json::from_str(&raw)
-        .map_err(|error| invalid(error.to_string()))?;
-    let Some(mut col_tags) = parsed.as_object().cloned() else {
-        return Err(invalid("collection tags must be an object"));
-    };
+    let mut col_tags = col_tag_map(conn)?;
     let mut edits = Vec::new();
     for name in col_tags.keys() {
         if let Some(new) = moved(name) {
@@ -750,17 +749,7 @@ impl<'a> Registry<'a> {
                 dirty: false,
             });
         }
-        let raw = conn
-            .query_row("SELECT tags FROM col WHERE id = 1", [], |row| {
-                row.get::<_, String>(0)
-            })
-            .map_err(backend)?;
-        let parsed: Json = serde_json::from_str(&raw)
-            .map_err(|error| invalid(error.to_string()))?;
-        let col_tags = parsed
-            .as_object()
-            .ok_or_else(|| invalid("collection tags must be an object"))?
-            .clone();
+        let col_tags = col_tag_map(conn)?;
         let mut names = HashMap::new();
         for name in col_tags.keys() {
             if let Entry::Vacant(entry) =

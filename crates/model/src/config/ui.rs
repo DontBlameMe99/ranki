@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
+use super::checked_field;
 use super::{checked, invalid};
 use crate::Id;
 
@@ -91,59 +92,43 @@ where
     })
 }
 
-fn theme_field<'de, D>(deserializer: D) -> Result<ThemeChoice, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let value = choice_text(deserializer, "ui.theme")?;
-    match value.as_str() {
-        "dark" => Ok(ThemeChoice::Dark),
-        "light" => Ok(ThemeChoice::Light),
-        "system" => Ok(ThemeChoice::System),
-        _ => {
-            if !value.is_empty() {
-                invalid("ui.theme");
-            }
-            Ok(ThemeChoice::System)
-        }
-    }
-}
+checked_field!(
+    theme_field,
+    ThemeChoice,
+    "ui.theme",
+    ThemeChoice::System,
+    "dark" => ThemeChoice::Dark,
+    "light" => ThemeChoice::Light,
+    "system" => ThemeChoice::System
+);
+checked_field!(
+    math_syntax_field,
+    MathSyntax,
+    "ui.math_syntax",
+    MathSyntax::Latex,
+    "latex" => MathSyntax::Latex,
+    "typst" => MathSyntax::Typst
+);
+checked_field!(font_size_field, f32, "ui.font_size", 16.0, |value| value
+    .is_finite()
+    && (8.0..=40.0).contains(value));
+checked_field!(
+    batch_size_field,
+    usize,
+    "ui.review_batch_size",
+    20,
+    |value| (1..=500).contains(value)
+);
+checked_field!(hints_field, bool, "ui.show_keyboard_hints", true, |_| true);
+checked_field!(amoled_field, bool, "ui.amoled", false, |_| true);
+checked_field!(
+    reduced_motion_field,
+    Option<bool>,
+    "ui.reduce_motion",
+    None,
+    |_| true
+);
 
-fn math_syntax_field<'de, D>(deserializer: D) -> Result<MathSyntax, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let value = choice_text(deserializer, "ui.math_syntax")?;
-    match value.as_str() {
-        "latex" => Ok(MathSyntax::Latex),
-        "typst" => Ok(MathSyntax::Typst),
-        _ => {
-            if !value.is_empty() {
-                invalid("ui.math_syntax");
-            }
-            Ok(MathSyntax::Latex)
-        }
-    }
-}
-
-fn batch_size_field<'de, D>(deserializer: D) -> Result<usize, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "ui.review_batch_size", 20, |value| {
-        (1..=500).contains(value)
-    })
-}
-
-unchecked_field!(amoled_field, bool, "ui.amoled", false);
-fn reduced_motion_field<'de, D>(
-    deserializer: D,
-) -> Result<Option<bool>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "ui.reduce_motion", None, |_| true)
-}
 /// Rounds a saved rail width to whole points, so an older or hand-written
 /// file cannot bring back a fraction of a pixel.
 fn nav_width_field<'de, D>(deserializer: D) -> Result<Option<f32>, D::Error>

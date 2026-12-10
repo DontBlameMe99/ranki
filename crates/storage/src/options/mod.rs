@@ -11,7 +11,7 @@
 )]
 //! Codec between Anki deck options and their stored JSON/protobuf forms.
 
-mod codec;
+pub mod codec;
 mod deck;
 mod preset;
 mod store;

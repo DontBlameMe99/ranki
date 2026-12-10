@@ -9,6 +9,7 @@ use crate::records;
 use ranki_model::Id;
 use ranki_model::StoreError;
 use rusqlite::Connection;
+use rusqlite::OptionalExtension;
 use rusqlite::params;
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
@@ -368,7 +369,111 @@ pub fn parse_conf(conf: &str) -> Result<Json, StoreError> {
     serde_json::from_str(conf).map_err(|error| invalid(error.to_string()))
 }
 
-/// Reads a decimal position stored as UTF-8 bytes in the config table.
-pub fn parse_position(bytes: &[u8]) -> Option<i64> {
-    str::from_utf8(bytes).ok()?.parse().ok()
+/// Reads one config value the lenient queue way: the `config` table's JSON
+/// first, then `col.conf` through `json_extract`. Any failure or miss is
+/// `None`, and text values are parsed as JSON.
+pub fn config_value(conn: &Connection, key: &str) -> Option<Json> {
+    let stored: Option<Vec<u8>> = conn
+        .query_row("SELECT val FROM config WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })
+        .optional()
+        .unwrap_or(None);
+    if let Some(bytes) = stored
+        && let Ok(value) = serde_json::from_slice::<Json>(&bytes)
+    {
+        return Some(value);
+    }
+    let path = format!("$.{key}");
+    let value: Option<SqlValue> = conn
+        .query_row(
+            "SELECT json_extract(conf, ?1) FROM col WHERE id = 1",
+            [path],
+            |row| row.get(0),
+        )
+        .optional()
+        .unwrap_or(None);
+    match value {
+        Some(SqlValue::Integer(number)) => Some(json!(number)),
+        Some(SqlValue::Real(number)) => Some(json!(number)),
+        Some(SqlValue::Text(text)) => serde_json::from_str(&text).ok(),
+        _ => None,
+    }
+}
+
+/// Reads one lenient config value as a number, or `default`.
+pub fn config_i64(conn: &Connection, key: &str, default: i64) -> i64 {
+    config_value(conn, key)
+        .and_then(|value| value.as_i64())
+        .unwrap_or(default)
+}
+
+/// Reads one `config` table value for callers that already know the table
+/// exists. Query failures are errors, and a blob or text that fails to
+/// parse is `None`.
+pub fn config_table_value(
+    conn: &Connection,
+    key: &str,
+) -> Result<Option<Json>, StoreError> {
+    let stored: Option<SqlValue> = conn
+        .query_row("SELECT val FROM config WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(backend)?;
+    Ok(match stored {
+        Some(SqlValue::Blob(bytes)) => serde_json::from_slice(&bytes).ok(),
+        Some(SqlValue::Text(text)) => serde_json::from_str(&text).ok(),
+        Some(SqlValue::Integer(number)) => Some(Json::from(number)),
+        _ => None,
+    })
+}
+
+/// Writes one config value in either layout. `update_usn` keeps `usn =
+/// excluded.usn` on conflict; `require_object` rejects a legacy `conf`
+/// that is not an object instead of leaving it unchanged.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    clippy::too_many_arguments,
+    reason = "the two flags preserve two different writers' conflict and legacy-object behavior"
+)]
+pub fn set_config_value(
+    conn: &Connection,
+    key: &str,
+    value: &Json,
+    update_usn: bool,
+    require_object: bool,
+) -> Result<(), StoreError> {
+    if records::table_exists(conn, "config")? {
+        let sql = if update_usn {
+            "INSERT INTO config (key, usn, mtime_secs, val) VALUES (?1, -1, ?2, ?3) \
+             ON CONFLICT(key) DO UPDATE SET val = excluded.val, \
+             mtime_secs = excluded.mtime_secs, usn = excluded.usn"
+        } else {
+            "INSERT INTO config (key, usn, mtime_secs, val) VALUES (?1, -1, ?2, ?3) \
+             ON CONFLICT(key) DO UPDATE SET val = excluded.val, \
+             mtime_secs = excluded.mtime_secs"
+        };
+        conn.execute(
+            sql,
+            params![key, anki::now_secs()?, value.to_string().into_bytes()],
+        )
+        .map(|_| ())
+        .map_err(backend)?;
+        return Ok(());
+    }
+    let col = records::read_col(conn)?;
+    let mut config = parse_conf(&col.conf)?;
+    if require_object {
+        let object = config
+            .as_object_mut()
+            .ok_or_else(|| invalid("conf is not an object"))?;
+        let _ = object.insert(key.to_owned(), value.clone());
+    } else if let Some(object) = config.as_object_mut() {
+        let _ = object.insert(key.to_owned(), value.clone());
+    }
+    let text = serde_json::to_string(&config).map_err(backend)?;
+    conn.execute("UPDATE col SET conf = ?1 WHERE id = 1", [text])
+        .map(|_| ())
+        .map_err(backend)
 }

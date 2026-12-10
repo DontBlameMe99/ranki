@@ -5,6 +5,7 @@ use serde::Deserializer;
 use serde::Serialize;
 
 use super::checked;
+use super::checked_field;
 
 /// Starting values for a collection Ranki creates.
 ///
@@ -35,34 +36,19 @@ impl Default for DefaultsConfig {
 /// Largest daily limit the deck options editor accepts.
 pub const MAX_LIMIT: u32 = 9999;
 
-fn rollover_field<'de, D>(deserializer: D) -> Result<u8, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "defaults.rollover", 4, |value| *value <= 23)
-}
-
-fn new_per_day_field<'de, D>(deserializer: D) -> Result<u32, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    limit_field(deserializer, "defaults.new_per_day", 20)
-}
-
-fn reviews_per_day_field<'de, D>(deserializer: D) -> Result<u32, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    limit_field(deserializer, "defaults.reviews_per_day", 200)
-}
-
-fn limit_field<'de, D>(
-    deserializer: D,
-    field: &str,
-    default: u32,
-) -> Result<u32, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, field, default, |value| *value <= MAX_LIMIT)
-}
+checked_field!(rollover_field, u8, "defaults.rollover", 4, |value| *value
+    <= 23);
+checked_field!(
+    new_per_day_field,
+    u32,
+    "defaults.new_per_day",
+    20,
+    |value| *value <= MAX_LIMIT
+);
+checked_field!(
+    reviews_per_day_field,
+    u32,
+    "defaults.reviews_per_day",
+    200,
+    |value| *value <= MAX_LIMIT
+);

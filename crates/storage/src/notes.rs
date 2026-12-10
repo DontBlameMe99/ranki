@@ -6,12 +6,14 @@ use crate::anki;
 use crate::answers::write_card;
 use crate::col::Graves;
 use crate::col::col_stamp;
+use crate::col::config_table_value;
 use crate::col::parse_conf;
 use crate::col::update_col;
 use crate::col::write_graves;
 use crate::col::write_modification;
 use crate::conn::backend;
 use crate::conn::invalid;
+use crate::conn::query_all;
 use crate::decks::deck_list_from;
 use crate::decks::deck_subtree_ids;
 use crate::decks::delete_cards;
@@ -159,17 +161,15 @@ pub fn delete_orphan_notes(
         return Ok(Vec::new());
     }
     let list = placeholders(1, note_ids.len());
-    let mut statement = conn
-        .prepare(&format!(
+    let deleted = query_all(
+        conn,
+        &format!(
             "SELECT id FROM notes WHERE id IN ({list}) AND NOT EXISTS \
              (SELECT 1 FROM cards WHERE cards.nid = notes.id)"
-        ))
-        .map_err(backend)?;
-    let rows = statement
-        .query_map(params_from_iter(note_ids), |row| row.get::<_, Id>(0))
-        .map_err(backend)?;
-    let deleted = rows.collect::<Result<Vec<_>, _>>().map_err(backend)?;
-    drop(statement);
+        ),
+        params_from_iter(note_ids),
+        |row| row.get(0),
+    )?;
     if !deleted.is_empty() {
         let list = placeholders(1, deleted.len());
         conn.execute(
@@ -185,13 +185,12 @@ fn select_card_ids(
     conn: &Connection,
     note_id: Id,
 ) -> Result<Vec<Id>, StoreError> {
-    let mut statement = conn
-        .prepare("SELECT id FROM cards WHERE nid = ?1 ORDER BY id")
-        .map_err(backend)?;
-    let rows = statement
-        .query_map([note_id], |row| row.get::<_, Id>(0))
-        .map_err(backend)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(backend)
+    query_all(
+        conn,
+        "SELECT id FROM cards WHERE nid = ?1 ORDER BY id",
+        [note_id],
+        |row| row.get(0),
+    )
 }
 
 /// Deck of a note's first card, used when a write does not name one. A card
@@ -263,24 +262,16 @@ fn reshape_cards(
             i64::try_from(offset).unwrap_or_default(),
             false,
         );
-        transaction
-            .execute(
-                "INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, \
-                 due, ivl, factor, reps, lapses, left, odue, odid, flags, \
-                 data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, 0, 0, 0, 0, \
-                 0, 0, 0, 0, ?8)",
-                params![
-                    card_id,
-                    note_id,
-                    deck_id,
-                    **ordinal,
-                    modified,
-                    usn,
-                    due,
-                    format!("{{\"pos\":{due}}}"),
-                ],
-            )
-            .map_err(backend)?;
+        records::insert_new_card(
+            transaction,
+            card_id,
+            note_id,
+            deck_id,
+            i64::from(**ordinal),
+            modified,
+            usn,
+            due,
+        )?;
     }
     set_next_position(
         transaction,
@@ -293,16 +284,8 @@ fn reshape_cards(
 /// Anki's `normalize_note_text` preference, enabled by default.
 pub fn normalize_note_text(conn: &Connection) -> Result<bool, StoreError> {
     if records::table_exists(conn, "config")? {
-        let raw: Option<Vec<u8>> = conn
-            .query_row(
-                "SELECT val FROM config WHERE key = 'normalize_note_text'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(backend)?;
-        return Ok(raw
-            .and_then(|value| serde_json::from_slice(&value).ok())
+        return Ok(config_table_value(conn, "normalize_note_text")?
+            .and_then(|value| value.as_bool())
             .unwrap_or(true));
     }
     let col = records::read_col(conn)?;

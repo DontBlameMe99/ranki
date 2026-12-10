@@ -10,10 +10,10 @@ use super::preset::preset_from_proto;
 use super::preset::preset_to_json;
 use super::preset::preset_to_proto;
 use crate::conn::invalid;
+use crate::conn::query_all;
 use crate::records;
 use ranki_model::DeckPreset;
 use ranki_model::EffectiveDeck;
-use ranki_model::Id;
 use ranki_model::StoreError;
 use rusqlite::Connection;
 use rusqlite::params;
@@ -58,30 +58,25 @@ pub fn presets(conn: &Connection) -> Result<Vec<DeckPreset>, StoreError> {
         presets.sort_unstable_by_key(|preset| preset.id);
         return Ok(presets);
     }
-    let mut statement = conn
-        .prepare("SELECT id, name, mtime_secs, usn, config FROM deck_config")
-        .map_err(crate::backend)?;
-    let rows = statement
-        .query_map([], |row| {
+    let mut presets = query_all(
+        conn,
+        "SELECT id, name, mtime_secs, usn, config FROM deck_config",
+        [],
+        |row| {
             let config: SqlValue = row.get(4)?;
-            Ok((
-                row.get::<_, Id>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
+            let bytes = match config {
+                SqlValue::Blob(bytes) => bytes,
+                _ => Vec::new(),
+            };
+            Ok(preset_from_proto(
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
                 i32::try_from(row.get::<_, i64>(3)?).unwrap_or_default(),
-                config,
+                &bytes,
             ))
-        })
-        .map_err(crate::backend)?;
-    let mut presets = Vec::new();
-    for row in rows {
-        let (id, name, mtime, usn, value) = row.map_err(crate::backend)?;
-        let bytes = match value {
-            SqlValue::Blob(bytes) => bytes,
-            _ => Vec::new(),
-        };
-        presets.push(preset_from_proto(id, name, mtime, usn, &bytes));
-    }
+        },
+    )?;
     presets.sort_unstable_by_key(|preset| preset.id);
     Ok(presets)
 }
@@ -110,25 +105,25 @@ pub fn effective_decks(
 fn decks_from_tables(
     conn: &Connection,
 ) -> Result<Vec<EffectiveDeck>, StoreError> {
-    let mut statement = conn
-        .prepare("SELECT id, name, common, kind FROM decks")
-        .map_err(crate::backend)?;
-    let rows = statement
-        .query_map([], |row| {
+    let mut decks = query_all(
+        conn,
+        "SELECT id, name, common, kind FROM decks",
+        [],
+        |row| {
             let common: SqlValue = row.get(2)?;
             let kind: SqlValue = row.get(3)?;
-            Ok((row.get::<_, Id>(0)?, row.get::<_, String>(1)?, common, kind))
-        })
-        .map_err(crate::backend)?;
-    let mut decks = Vec::new();
-    for row in rows {
-        let (id, name, common, kind) = row.map_err(crate::backend)?;
-        let blob = |value: SqlValue| match value {
-            SqlValue::Blob(bytes) => bytes,
-            _ => Vec::new(),
-        };
-        decks.push(deck_from_proto(id, &name, &blob(common), &blob(kind)));
-    }
+            let blob = |value: SqlValue| match value {
+                SqlValue::Blob(bytes) => bytes,
+                _ => Vec::new(),
+            };
+            Ok(deck_from_proto(
+                row.get(0)?,
+                &row.get::<_, String>(1)?,
+                &blob(common),
+                &blob(kind),
+            ))
+        },
+    )?;
     decks.sort_unstable_by_key(|deck| deck.id);
     Ok(decks)
 }
