@@ -543,6 +543,14 @@ pub enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Export the collection as delimited text.
+    ExportCsv {
+        /// Destination `.csv`, `.tsv`, or `.txt` path.
+        package: PathBuf,
+        /// Overwrite an existing file.
+        #[arg(long)]
+        force: bool,
+    },
     /// Check that the collection can be read.
     Check {
         /// Delete orphan revlog rows and empty cards, then report what is left.

@@ -532,6 +532,57 @@ pub fn export_colpkg_package(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the exporter signature is fixed by the shared export helper"
+)]
+fn export_csv_file(
+    collection: &Path,
+    _media_dir: &Path,
+    destination: &Path,
+    options: ExportOptions,
+) -> Result<(), ranki_format::FormatError> {
+    ranki_format::export_csv(
+        collection,
+        destination,
+        csv_delimiter(destination),
+        options.overwrite,
+    )
+}
+
+fn csv_delimiter(package: &Path) -> char {
+    let extension = package
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map_or_else(String::new, str::to_ascii_lowercase);
+    match extension.as_str() {
+        "tsv" | "txt" => '\t',
+        _ => ',',
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the export helper takes collection, media, and package paths"
+)]
+pub fn export_csv_package(
+    path: &Path,
+    media_dir: &Path,
+    package: &Path,
+    force: bool,
+) -> CliResult<()> {
+    export_with_checkpoint(
+        path,
+        media_dir,
+        package,
+        ExportOptions {
+            overwrite: force,
+            ..ExportOptions::default()
+        },
+        export_csv_file,
+    )
+}
+
 #[cfg(test)]
 mod tests {
 

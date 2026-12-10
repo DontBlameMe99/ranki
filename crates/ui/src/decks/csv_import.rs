@@ -45,7 +45,7 @@ pub(super) fn open(state: &mut AppState, path: &Path) {
             return;
         }
     };
-    let csv = match ranki_format::csv::parse(&bytes) {
+    let mut csv = match ranki_format::csv::parse(&bytes) {
         Ok(csv) => csv,
         Err(error) => {
             state.toast(
@@ -55,7 +55,15 @@ pub(super) fn open(state: &mut AppState, path: &Path) {
             return;
         }
     };
-    let Some(model) = matching_model(&state.models, &csv.header).cloned()
+    let named_model = csv.directives.notetype.as_ref().and_then(|name| {
+        state
+            .models
+            .iter()
+            .find(|model| model.name.eq_ignore_ascii_case(name))
+    });
+    let Some(model) = named_model
+        .cloned()
+        .or_else(|| matching_model(&state.models, &csv.header).cloned())
     else {
         state.toast(
             ToastKind::Error,
@@ -63,9 +71,36 @@ pub(super) fn open(state: &mut AppState, path: &Path) {
         );
         return;
     };
-    let deck_id = state
-        .selected
-        .filter(|id| state.decks.iter().any(|deck| deck.id == *id))
+    if csv.has_header && !header_matches_fields(&csv.header, &model.fields) {
+        // No header name matches a field of the chosen note type, so the
+        // first record is data. The dialog says so instead of eating it.
+        let mut first = csv.header.clone();
+        if csv.directives.html == Some(false) {
+            for field in &mut first {
+                ranki_format::csv::escape_plain_text(field);
+            }
+        }
+        csv.header = vec![String::new(); first.len()];
+        csv.rows.insert(0, first);
+        csv.has_header = false;
+        if csv.directives.header_tags_column {
+            csv.directives.tags_column = None;
+            csv.directives.header_tags_column = false;
+        }
+    }
+    let named_deck = csv.directives.deck.as_ref().and_then(|name| {
+        state
+            .decks
+            .iter()
+            .find(|deck| deck.name.eq_ignore_ascii_case(name))
+    });
+    let deck_id = named_deck
+        .map(|deck| deck.id)
+        .or_else(|| {
+            state
+                .selected
+                .filter(|id| state.decks.iter().any(|deck| deck.id == *id))
+        })
         .or_else(|| state.decks.first().map(|deck| deck.id));
     let Some(deck_id) = deck_id else {
         state.toast(
@@ -83,6 +118,14 @@ pub(super) fn open(state: &mut AppState, path: &Path) {
         model_id: model.id,
         mapping,
     });
+}
+
+fn header_matches_fields(header: &[String], fields: &[String]) -> bool {
+    header.iter().any(|name| {
+        fields
+            .iter()
+            .any(|field| name.trim().eq_ignore_ascii_case(field.trim()))
+    })
 }
 
 /// The note type whose fields match the most header names, preferring the
@@ -182,6 +225,54 @@ fn blocking(state: &AppState, import: &Import) -> Option<String> {
     .map(|error| error.to_string())
 }
 
+/// One imported note: the dialog choices, overridden per row by any deck or
+/// note type column the file declared, with tags from the file directives
+/// and tags column.
+fn row_note(state: &AppState, import: &Import, columns: &[String]) -> NewNote {
+    let deck_id = import
+        .csv
+        .directives
+        .deck_column
+        .and_then(|column| columns.get(column))
+        .and_then(|name| {
+            state
+                .decks
+                .iter()
+                .find(|deck| deck.name.eq_ignore_ascii_case(name.trim()))
+                .map(|deck| deck.id)
+        })
+        .unwrap_or(import.deck_id);
+    let row_model = import
+        .csv
+        .directives
+        .notetype_column
+        .and_then(|column| columns.get(column))
+        .and_then(|name| {
+            state
+                .models
+                .iter()
+                .find(|model| model.name.eq_ignore_ascii_case(name.trim()))
+        });
+    let (model_id, fields) = match row_model {
+        Some(model) if model.id != import.model_id => {
+            let mapping = ranki_format::csv::initial_mapping(
+                &import.csv.header,
+                &model.fields,
+            );
+            (model.id, ranki_format::csv::row_fields(columns, &mapping))
+        }
+        _ => (
+            import.model_id,
+            ranki_format::csv::row_fields(columns, &import.mapping),
+        ),
+    };
+    NewNote {
+        model_id,
+        deck_id,
+        fields,
+        tags: ranki_format::csv::row_tags(&import.csv, columns),
+    }
+}
 /// Writes the mapped rows into the collection on a worker thread.
 fn submit(state: &mut AppState) {
     if state.import_running {
@@ -206,12 +297,7 @@ fn submit(state: &mut AppState) {
         .csv
         .rows
         .iter()
-        .map(|columns| NewNote {
-            model_id: import.model_id,
-            deck_id: import.deck_id,
-            fields: ranki_format::csv::row_fields(columns, &import.mapping),
-            tags: Vec::new(),
-        })
+        .map(|columns| row_note(state, import, columns))
         .collect::<Vec<_>>();
     let name = import.path.display().to_string();
     let collection = state.options.paths.collection.clone();
@@ -310,10 +396,11 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
         .pad_b(Space::BLOCK)
         .child(
             text(format!(
-                "{}: {} rows, {} separated",
+                "{}: {} rows, {} separated{}",
                 file_name(&import.path),
                 import.csv.rows.len(),
-                delimiter_name(import.csv.delimiter)
+                delimiter_name(import.csv.delimiter),
+                mode_suffix(&import.csv),
             ))
             .font(TEXT_CAPTION)
             .color(colors.subtext)
@@ -571,6 +658,36 @@ fn file_name(path: &Path) -> String {
     )
 }
 
+/// What the preview must not hide: which reading mode ran for this file.
+fn mode_suffix(csv: &Csv) -> String {
+    let mut suffix = String::new();
+    if csv.directives.named_columns {
+        suffix.push_str(", columns from file");
+    } else if !csv.has_header {
+        suffix.push_str(", no header row");
+    }
+    match csv.directives.html {
+        Some(false) => suffix.push_str(", plain text escaped"),
+        Some(true) => suffix.push_str(", html"),
+        None => {}
+    }
+    if !csv.directives.tags.is_empty() || csv.directives.tags_column.is_some() {
+        suffix.push_str(", tags from file");
+    }
+    if csv.directives.deck.is_some() {
+        suffix.push_str(", deck from file");
+    }
+    if csv.directives.deck_column.is_some() {
+        suffix.push_str(", deck per row");
+    }
+    if csv.directives.notetype.is_some() {
+        suffix.push_str(", note type from file");
+    }
+    if csv.directives.notetype_column.is_some() {
+        suffix.push_str(", note type per row");
+    }
+    suffix
+}
 const fn delimiter_name(delimiter: char) -> &'static str {
     match delimiter {
         ',' => "comma",
@@ -647,5 +764,62 @@ mod tests {
                 .unwrap();
         assert_eq!(store.stats(Some(deck), 0).unwrap().total_cards, 2);
         assert!(dir.path().join("collection.anki2").is_file());
+    }
+
+    #[test]
+    fn directives_and_headerless_files_land_tags_and_fields() {
+        use std::fs;
+
+        use super::open;
+        use super::row_note;
+
+        let (dir, mut state, deck) = launched();
+        let tagged = dir.path().join("tagged.txt");
+        fs::write(
+            &tagged,
+            "#separator:tab\n#html:false\n#tags:spanish verbs\nFront\tBack\ngato\t<d>cat</d>\n",
+        )
+        .unwrap();
+        open(&mut state, &tagged);
+        let import = state.decks_ui.csv.as_ref().unwrap();
+        assert!(import.csv.has_header);
+        assert_eq!(import.csv.directives.html, Some(false));
+        let note = row_note(&state, import, &import.csv.rows[0].clone());
+        assert_eq!(note.tags, ["spanish", "verbs"]);
+        assert_eq!(note.fields[0], "gato");
+        assert_eq!(note.fields[1], "&lt;d&gt;cat&lt;/d&gt;");
+
+        let plain = dir.path().join("plain.csv");
+        fs::write(&plain, "perro,dog\npez,fish\n").unwrap();
+        open(&mut state, &plain);
+        let import = state.decks_ui.csv.as_ref().unwrap();
+        assert!(!import.csv.has_header);
+        assert_eq!(import.csv.rows.len(), 2);
+        let notes: Vec<NewNote> = import
+            .csv
+            .rows
+            .iter()
+            .map(|columns| row_note(&state, import, columns))
+            .collect();
+        let message =
+            write_notes(&state.options.paths.collection, &notes).unwrap();
+        assert_eq!(message, "Imported 2 notes, 2 cards");
+
+        let store =
+            ranki_storage::Collection::open(&state.options.paths.collection)
+                .unwrap();
+        assert_eq!(store.stats(Some(deck), 0).unwrap().total_cards, 2);
+        let card_id = store.find_cards("perro").unwrap()[0];
+        let card = store.card(card_id).unwrap().unwrap();
+        let saved = store.note(card.note_id).unwrap().unwrap();
+        assert_eq!(saved.fields, ["perro", "dog"]);
+
+        let raw = dir.path().join("raw.txt");
+        fs::write(&raw, "#html:false\nx<y,plain\n").unwrap();
+        open(&mut state, &raw);
+        let import = state.decks_ui.csv.as_ref().unwrap();
+        assert!(!import.csv.has_header);
+        let note = row_note(&state, import, &import.csv.rows[0].clone());
+        assert_eq!(note.fields[0], "x&lt;y");
     }
 }

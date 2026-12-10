@@ -19,6 +19,42 @@ pub struct Csv {
     pub delimiter: char,
     pub header: Vec<String>,
     pub rows: Vec<Vec<String>>,
+    /// The `#` directives the file declared above its data.
+    pub directives: Directives,
+    /// False when a `#columns:` directive named the columns or the importer
+    /// found no header row, so the first record is data.
+    pub has_header: bool,
+}
+
+/// Anki text file directives for one note file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the two flags record independent directive facts"
+)]
+pub struct Directives {
+    /// `#html:` value. `Some(false)` means field text arrives as written and
+    /// is escaped on the way in. `Some(true)` means the text is HTML as
+    /// written. `None` keeps today's plain handling.
+    pub html: Option<bool>,
+    /// `#tags:` values applied to every imported note.
+    pub tags: Vec<String>,
+    /// `#deck:` name applied to every imported note.
+    pub deck: Option<String>,
+    /// `#notetype:` name applied to every imported note.
+    pub notetype: Option<String>,
+    /// Zero-based column index from a `#deck column:` directive.
+    pub deck_column: Option<usize>,
+    /// Zero-based column index from a `#notetype column:` directive.
+    pub notetype_column: Option<usize>,
+    /// Zero-based column whose whitespace separated values tag each row,
+    /// from a `#tags column:` directive or a `tags` header name.
+    pub tags_column: Option<usize>,
+    /// True when `tags_column` came from a header name rather than a
+    /// `#tags column:` directive. A headerless reread drops it.
+    pub header_tags_column: bool,
+    /// True when a `#columns:` directive named the columns.
+    pub named_columns: bool,
 }
 
 impl Csv {
@@ -41,13 +77,16 @@ impl Csv {
     }
 }
 
-/// Parses a note file, reading its first record as the header row.
+/// Parses a note file, reading its first record as the header row unless a
+/// `#columns:` directive names the columns.
 ///
 /// Lines above the header that start with `#` are Anki's plain-text notes
-/// annotations and are skipped, and a `#separator:` line chooses the
-/// separator. The record after them is always the header, so a file exported
-/// without one loses its first note to the header and shows that in the
-/// preview.
+/// annotations. The ones Ranki honors are `#separator:`, `#html:`,
+/// `#tags:`, `#deck:`, `#notetype:`, `#columns:`, and the `#deck column:`,
+/// `#notetype column:`, and `#tags column:` forms with one-based numbers.
+/// With `#html:false` the field text arrives as written and is escaped, so
+/// angle brackets display literally. With `#columns:` the first record is
+/// data, not a header.
 ///
 /// # Errors
 ///
@@ -57,32 +96,158 @@ pub fn parse(bytes: &[u8]) -> Result<Csv, FormatError> {
     let decoded = str::from_utf8(bytes)
         .map_err(|_| FormatError::new("the file is not UTF-8 text"))?;
     let text = decoded.strip_prefix('\u{feff}').unwrap_or(decoded);
-    let (body, named) = annotations(text);
+    let (body, mut directives, named, columns) = annotations(text);
     let delimiter = named.unwrap_or_else(|| detect_delimiter(body));
     let mut records = split(body, delimiter)?.into_iter();
-    let Some(header) = records.next() else {
-        return Err(FormatError::new("the file has no rows"));
+    let (header, mut rows, has_header) = if let Some(raw_columns) = columns {
+        directives.named_columns = true;
+        (
+            split_columns(&raw_columns, delimiter),
+            records.collect::<Vec<_>>(),
+            false,
+        )
+    } else {
+        let Some(header) = records.next() else {
+            return Err(FormatError::new("the file has no rows"));
+        };
+        (header, records.collect::<Vec<_>>(), true)
     };
+    if rows.is_empty() && header.is_empty() {
+        return Err(FormatError::new("the file has no rows"));
+    }
+    if directives.tags_column.is_none() {
+        directives.tags_column = header
+            .iter()
+            .position(|name| name.trim().eq_ignore_ascii_case("tags"));
+        directives.header_tags_column = directives.tags_column.is_some();
+    }
+    if directives.html == Some(false) {
+        for field in rows.iter_mut().flatten() {
+            escape_plain_text(field);
+        }
+    }
     Ok(Csv {
         delimiter,
         header,
-        rows: records.collect(),
+        rows,
+        directives,
+        has_header,
     })
+}
+
+/// Escapes plain text the way Anki does for a `#html:false` file, so angle
+/// brackets and ampersands display as written instead of reading as markup.
+pub fn escape_plain_text(field: &mut String) {
+    if field.contains(['<', '>', '&']) {
+        *field = field
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+    }
 }
 
 /// Drops the `#` annotation lines above the header and reports the separator
 /// a `#separator:` line names.
-fn annotations(text: &str) -> (&str, Option<char>) {
+#[expect(
+    clippy::type_complexity,
+    reason = "the annotation pass returns body, directives, and two options"
+)]
+fn annotations(text: &str) -> (&str, Directives, Option<char>, Option<String>) {
     let mut body = text;
+    let mut directives = Directives::default();
     let mut named = None;
+    let mut columns = None;
     while let Some(line) = body.strip_prefix('#') {
         let (text, rest) = line.split_once('\n').unwrap_or((line, ""));
-        if let Some(name) = text.trim_end().strip_prefix("separator:") {
-            named = separator_named(name.trim());
-        }
+        let trimmed = text.trim_end().trim_end_matches('\r');
+        apply_directive(trimmed, &mut directives, &mut named, &mut columns);
         body = rest;
     }
-    (body, named)
+    (body, directives, named, columns)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one directive updates the shared parse state"
+)]
+fn apply_directive(
+    text: &str,
+    directives: &mut Directives,
+    named: &mut Option<char>,
+    columns: &mut Option<String>,
+) {
+    let Some((raw_key, raw_value)) = text.split_once(':') else {
+        return;
+    };
+    let key = raw_key.trim().to_ascii_lowercase();
+    let value = raw_value.trim();
+    match key.as_str() {
+        "separator" => *named = separator_named(value),
+        "html" => {
+            directives.html = match value.to_ascii_lowercase().as_str() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            };
+        }
+        "tags" => {
+            directives.tags =
+                value.split_whitespace().map(str::to_owned).collect();
+        }
+        "tags column" => {
+            directives.tags_column = column_directive(value);
+        }
+        "deck" => {
+            if !value.is_empty() {
+                directives.deck = Some(value.to_owned());
+            }
+        }
+        "deck column" => {
+            directives.deck_column = column_directive(value);
+        }
+        "notetype" => {
+            if !value.is_empty() {
+                directives.notetype = Some(value.to_owned());
+            }
+        }
+        "notetype column" => {
+            directives.notetype_column = column_directive(value);
+        }
+        "columns" => {
+            *columns = Some(value.to_owned());
+        }
+        _ => {}
+    }
+}
+
+/// Column directives count from one, the way Anki writes them.
+fn column_directive(value: &str) -> Option<usize> {
+    value
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .and_then(|one_based| one_based.checked_sub(1))
+}
+
+/// Splits a `#columns:` value on the file separator, falling back to the
+/// separators the value actually uses.
+fn split_columns(raw: &str, delimiter: char) -> Vec<String> {
+    let candidates = [delimiter, ',', ';', '|', '\t'];
+    let separator = candidates
+        .iter()
+        .copied()
+        .find(|candidate| raw.contains(*candidate))
+        .unwrap_or(delimiter);
+    let parts: Vec<&str> = if separator == ' ' {
+        raw.split_whitespace().collect()
+    } else {
+        raw.split(separator).collect()
+    };
+    parts
+        .into_iter()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .collect()
 }
 
 fn separator_named(name: &str) -> Option<char> {
@@ -294,9 +459,103 @@ pub fn row_fields(row: &[String], mapping: &[Option<usize>]) -> Vec<String> {
         .collect()
 }
 
+/// One field written back out: quoted when it holds the delimiter, a quote,
+/// or a line break, with inner quotes doubled. The reader in this module
+/// takes that shape back apart.
+#[must_use]
+pub(crate) fn escape_field(field: &str, delimiter: char) -> String {
+    let needs_quotes = field.contains(delimiter)
+        || field.contains('"')
+        || field.contains(['\n', '\r']);
+    if !needs_quotes {
+        return field.to_owned();
+    }
+    let mut escaped = String::with_capacity(field.len().saturating_add(2));
+    escaped.push('"');
+    for character in field.chars() {
+        if character == '"' {
+            escaped.push('"');
+        }
+        escaped.push(character);
+    }
+    escaped.push('"');
+    escaped
+}
+
+/// The tags one record lands with: the file tags plus its tags column,
+/// without repeats.
+#[must_use]
+pub fn row_tags(csv: &Csv, row: &[String]) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    let mut push = |tag: &str| {
+        if !tag.is_empty()
+            && !tags.iter().any(|taken| taken.eq_ignore_ascii_case(tag))
+        {
+            tags.push(tag.to_owned());
+        }
+    };
+    for tag in &csv.directives.tags {
+        push(tag);
+    }
+    if let Some(column) = csv.directives.tags_column
+        && let Some(cell) = row.get(column)
+    {
+        for tag in cell.split_whitespace() {
+            push(tag);
+        }
+    }
+    tags
+}
+
 #[cfg(test)]
 mod tests {
+    use super::parse;
+    use super::row_tags;
 
-    // CSV reading and column mapping, generalized from the quoted-field and
-    // short-row example cases above.
+    #[test]
+    fn directives_name_the_file_and_its_columns() {
+        let csv = parse(
+            b"#separator:tab\n#html:false\n#tags:spanish verbs\n#deck column:3\n#notetype:Basic\nFront\tBack\tDeck\nuno\tone\tSpanish\n",
+        )
+        .unwrap();
+        assert_eq!(csv.delimiter, '\t');
+        assert_eq!(csv.directives.html, Some(false));
+        assert_eq!(csv.directives.tags, ["spanish", "verbs"]);
+        assert_eq!(csv.directives.notetype.as_deref(), Some("Basic"));
+        assert_eq!(csv.directives.deck_column, Some(2));
+        assert!(csv.has_header);
+        assert_eq!(csv.rows, [["uno", "one", "Spanish"]]);
+        assert_eq!(row_tags(&csv, &csv.rows[0]), ["spanish", "verbs"]);
+    }
+
+    #[test]
+    fn html_false_escapes_field_text() {
+        let csv =
+            parse(b"#html:false\nFront,Back\n<b>x</b> & y,plain\n").unwrap();
+        assert_eq!(csv.rows[0][0], "&lt;b&gt;x&lt;/b&gt; &amp; y");
+        assert_eq!(csv.rows[0][1], "plain");
+    }
+
+    #[test]
+    fn columns_directive_makes_the_first_row_data() {
+        let csv = parse(
+            b"#separator:tab\n#columns:Front\tBack\nuno\tone\ndos\ttwo\n",
+        )
+        .unwrap();
+        assert!(!csv.has_header);
+        assert_eq!(csv.header, ["Front", "Back"]);
+        assert_eq!(csv.rows.len(), 2);
+        assert_eq!(csv.rows[0], ["uno", "one"]);
+        let piped =
+            parse(b"#separator:pipe\n#columns:Front|Back\nuno|one\n").unwrap();
+        assert_eq!(piped.header, ["Front", "Back"]);
+        assert!(piped.directives.named_columns);
+    }
+
+    #[test]
+    fn a_tags_header_names_the_tags_column() {
+        let csv = parse(b"Front,Back,Tags\nuno,one,spanish verbs\n").unwrap();
+        assert_eq!(csv.directives.tags_column, Some(2));
+        assert_eq!(row_tags(&csv, &csv.rows[0]), ["spanish", "verbs"]);
+    }
 }
