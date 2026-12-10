@@ -46,7 +46,7 @@ On NixOS:
 ```nix
 nix.settings.extra-substituters = ["https://ranki.cachix.org"];
 nix.settings.extra-trusted-public-keys = [
-  "ranki.cachix.org-1:TODO-PUBLIC-KEY"
+  "ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k="
 ];
 ```
 
@@ -54,7 +54,7 @@ Elsewhere, in `/etc/nix/nix.conf`:
 
 ```ini
 extra-substituters = https://ranki.cachix.org
-extra-trusted-public-keys = ranki.cachix.org-1:TODO-PUBLIC-KEY
+extra-trusted-public-keys = ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=
 ```
 
 The flake input tracks the moving `latest` tag, and the release workflow
