@@ -219,7 +219,7 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         .gap_by(Space::GROUP)
         .child(components::divider(colors.surface0))
         .child(actions);
-    let mut dialog = components::Modal::new(
+    let dialog = components::Modal::new(
         "help",
         "Shortcuts",
         width,
@@ -237,10 +237,8 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         }
         consumed
     })
-    .footer(footer);
-    if mobile {
-        dialog = dialog.inset(Space::nearest(theme::MOBILE_NAV_HEIGHT));
-    }
+    .footer(footer)
+    .inset_if_mobile(mobile);
     layer.push(dialog.build(style, &kit));
 }
 
@@ -344,6 +342,21 @@ fn shortcut_row(
     row
 }
 
+/// The keycap box every help row shares: its height, padding, rounding, and
+/// centering. `min_w` is the floor a fixed key's box keeps.
+fn keycap_shell(min_w: Option<f32>, fill: rune::Color) -> El {
+    let mut shell = row()
+        .h(24.0)
+        .pad_x(Space::GROUP)
+        .rounded(Rounding::Chip)
+        .fill(fill)
+        .items_center()
+        .justify_center();
+    if let Some(floor) = min_w {
+        shell = shell.min_w(floor);
+    }
+    shell
+}
 /// The key that rebinds an action when pressed.
 fn keycap_button(colors: theme::Palette, action: Action, sequence: &str) -> El {
     let empty = sequence.is_empty();
@@ -376,17 +389,10 @@ fn keycap_button(colors: theme::Palette, action: Action, sequence: &str) -> El {
     );
     components::pressable(
         shades,
-        row()
+        keycap_shell(Some(28.0), shades.fill)
             .key(format!("help-key-{}", action.id()))
             .role("button")
             .label(label)
-            .h(24.0)
-            .min_w(28.0)
-            .pad_x(Space::GROUP)
-            .rounded(Rounding::Chip)
-            .fill(shades.fill)
-            .items_center()
-            .justify_center()
             .focusable(true)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                 keymap::listen(
@@ -405,16 +411,10 @@ fn listening_keycap(colors: theme::Palette, action: Action) -> El {
     let shades = capture_shades(colors.mauve);
     components::pressable(
         shades,
-        row()
+        keycap_shell(None, theme::alpha(colors.mauve, 0.14))
             .key(format!("help-listening-{}", action.id()))
             .role("button")
             .label(format!("{}: press a key to change it.", action.label()))
-            .h(24.0)
-            .pad_x(Space::GROUP)
-            .rounded(Rounding::Chip)
-            .fill(theme::alpha(colors.mauve, 0.14))
-            .items_center()
-            .justify_center()
             .focusable(true)
             .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                 keymap::listen(
@@ -433,16 +433,10 @@ fn listening_keycap(colors: theme::Palette, action: Action) -> El {
 }
 
 /// The refused keycap, showing the key another action already holds.
+/// The refused keycap, showing the key another action already holds.
 fn refused_keycap(colors: theme::Palette, sequence: &str) -> El {
-    row()
-        .h(24.0)
-        .min_w(28.0)
-        .pad_x(Space::GROUP)
-        .rounded(Rounding::Chip)
-        .fill(theme::alpha(colors.red, 0.12))
+    keycap_shell(Some(28.0), theme::alpha(colors.red, 0.12))
         .rim(colors.red)
-        .items_center()
-        .justify_center()
         .child(
             text(keycap_text(sequence))
                 .font(TextStyle::new(11.0, 600.0).mono())

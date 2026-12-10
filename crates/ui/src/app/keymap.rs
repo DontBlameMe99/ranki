@@ -365,7 +365,7 @@ pub fn set_key(state: &mut State, action: Action, sequence: &str) -> bool {
     } else if !state.options.shortcuts.insert(action.id(), sequence) {
         return false;
     }
-    save(state);
+    state.save_toast("Could not save shortcuts");
     true
 }
 
@@ -381,16 +381,7 @@ pub fn reset(state: &mut State, action: Action) {
         return;
     }
     state.options.shortcuts.remove(action.id());
-    save(state);
-}
-
-fn save(state: &mut State) {
-    if let Err(error) = state.save_now() {
-        state.toast(
-            super::ToastKind::Error,
-            format!("Could not save shortcuts: {error}"),
-        );
-    }
+    state.save_toast("Could not save shortcuts");
 }
 
 /// A row listening for its new key.

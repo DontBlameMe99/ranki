@@ -16,9 +16,9 @@ const CHIP_PAD_LEFT: Space = Space::RELATED;
 const CHIP_PAD_RIGHT: Space = Space::GROUP;
 const CHIP_GAP: Space = Space::GROUP;
 /// The box's smallest height: one chip row and its padding.
-pub const MIN_H: f32 = 60.0;
-pub const PAD_X: Space = Space::RELATED;
-pub const PAD_Y: Space = Space::GROUP;
+pub(crate) const MIN_H: f32 = 60.0;
+pub(crate) const PAD_X: Space = Space::RELATED;
+pub(crate) const PAD_Y: Space = Space::GROUP;
 /// The narrowest the entry field gets before the chips wrap around it.
 pub const INPUT_MIN_W: f32 = 120.0;
 

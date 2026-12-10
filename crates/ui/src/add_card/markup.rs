@@ -58,18 +58,25 @@ pub(super) fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
         ("Code", "Code block", "<pre><code>", "</code></pre>"),
         ("Math", "Inline math", math_open, math_close),
     ] {
-        row_el =
-            row_el.child(tool_button(colors, label, tip, None, move |s, _| {
+        row_el = row_el.child(tool_button(
+            label,
+            tip,
+            None,
+            plain_shades(colors),
+            None,
+            move |s, _| {
                 wrap_markup(s, index, open, close);
-            }));
+            },
+        ));
     }
     row_el = row_el.children(color_buttons(colors, index));
     row_el = row_el.child(link_button(colors, index));
     row_el = row_el.child(tool_button(
-        colors,
         "Media",
         "Add media",
         Some((&icons::TOOL_MEDIA, 20.0)),
+        plain_shades(colors),
+        None,
         move |_s: &mut AppState, tx: &mut Tx| upload_media(index, tx),
     ));
     if state
@@ -90,70 +97,80 @@ pub(super) fn toolbar(state: &AppState, colors: Palette, index: usize) -> El {
     row_el
 }
 
+/// The shades every plain toolbar button wears.
+pub(super) fn plain_shades(colors: Palette) -> components::Shades {
+    components::Shades {
+        border: colors.surface0,
+        fill: Color::TRANSPARENT,
+        ink: colors.text,
+        hover: theme::blend(colors.surface0, colors.surface1, 0.5),
+        press: colors.surface1,
+        focus: colors.mauve,
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "one button's visual and handler"
 )]
 pub(super) fn tool_button(
-    colors: Palette,
     label: &str,
     tip: impl Into<String>,
     glyph: Option<(&'static Icon, f32)>,
+    shades: components::Shades,
+    trailing: Option<El>,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
     let content = match label {
         "I" => text(label.to_owned())
             .font(s::toolbar_button().italic())
-            .color(colors.text),
+            .color(shades.ink),
         "U" => rich(
             label.to_owned(),
-            vec![Span::new(0, label.len()).underline(colors.text)],
+            vec![Span::new(0, label.len()).underline(shades.ink)],
         )
         .font(s::toolbar_button())
-        .color(colors.text),
+        .color(shades.ink),
         "Code" => text("</>".to_owned())
             .font(s::toolbar_button())
-            .color(colors.text),
+            .color(shades.ink),
         "Math" => text("Σ".to_owned())
             .font(s::toolbar_button())
-            .color(colors.text),
+            .color(shades.ink),
         _ => glyph.map_or_else(
             || {
                 text(label.to_owned())
                     .font(s::toolbar_button())
-                    .color(colors.text)
+                    .color(shades.ink)
             },
-            |(icon, size)| components::icon(icon, size, colors.text),
+            |(icon, size)| components::icon(icon, size, shades.ink),
         ),
     };
     components::pressable(
-        components::Shades {
-            border: colors.surface0,
-            fill: Color::TRANSPARENT,
-            ink: colors.text,
-            hover: theme::blend(colors.surface0, colors.surface1, 0.5),
-            press: colors.surface1,
-            focus: colors.mauve,
-        },
+        shades,
         row()
             .min_w(s::TOOLBAR_BUTTON_H)
             .min_h(s::TOOLBAR_BUTTON_H)
             .pad_x(Space::RELATED)
             .rounded(Rounding::Control)
-            .rim(colors.surface0)
-            .fill(Color::TRANSPARENT)
-            .color(colors.text)
+            .rim(shades.border)
+            .fill(shades.fill)
+            .color(shades.ink)
             .items_center()
             .justify_center()
             .gap_by(Space::GROUP)
             .tip(tip.into())
             .on_press_tx(on_press)
-            .child(content),
+            .child(content)
+            .children(trailing),
     )
 }
 
 fn cloze_button(colors: Palette, index: usize, hints: bool) -> El {
-    components::interaction(
+    tool_button(
+        "Cloze",
+        "Cloze",
+        None,
         components::Shades {
             border: colors.mauve,
             fill: colors.mauve,
@@ -162,24 +179,10 @@ fn cloze_button(colors: Palette, index: usize, hints: bool) -> El {
             press: colors.mauve,
             focus: colors.crust,
         },
-        row()
-            .min_w(s::TOOLBAR_BUTTON_H)
-            .min_h(s::TOOLBAR_BUTTON_H)
-            .pad_x(Space::RELATED)
-            .rounded(Rounding::Control)
-            .rim(colors.mauve)
-            .fill(colors.mauve)
-            .color(colors.crust)
-            .items_center()
-            .justify_center()
-            .gap_by(Space::GROUP)
-            .tip("Cloze")
-            .cursor(rune::Cursor::Pointer)
-            .on_press_tx(move |s: &mut AppState, _tx: &mut Tx| {
-                wrap_markup(s, index, "{{c1::", "}}");
-            })
-            .child(text("Cloze").font(s::toolbar_button()).color(colors.crust))
-            .children(hints.then(|| accent_keycap(colors, "Ctrl+Shift+C"))),
+        hints.then(|| accent_keycap(colors, "Ctrl+Shift+C")),
+        move |s: &mut AppState, _tx: &mut Tx| {
+            wrap_markup(s, index, "{{c1::", "}}");
+        },
     )
 }
 

@@ -5,7 +5,6 @@ mod save;
 mod view;
 
 use crate::app::now_secs;
-use crate::theme::Space;
 use ranki_core::{
     CardMemory, FsrsParams, FsrsPreset, card_memories, clamp_desired_retention,
     estimated_reviews,
@@ -13,11 +12,7 @@ use ranki_core::{
 use ranki_model::{Id, Timing, format_steps};
 use rune::{Cx, El, TextEdit};
 
-use crate::{
-    app::State as AppState,
-    components,
-    theme::{self, Style},
-};
+use crate::{app::State as AppState, components, theme::Style};
 
 /// Open dialog state. Closed while `deck` is `None`.
 #[derive(Default)]
@@ -127,7 +122,7 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     let title = format!("Options: {}", state.deck_options.name);
 
     let body = view::body(&state.deck_options, &kit, colors, width);
-    let mut dialog = components::Modal::new(
+    let dialog = components::Modal::new(
         "deck-options",
         title,
         width,
@@ -135,12 +130,12 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
         body,
         close,
     )
-    .keys(view::key_preview)
+    .keys(|app, event, _tx| {
+        components::escape_enter(app, event, close, save::save)
+    })
     .footer(view::footer(style))
-    .error(state.deck_options.error.clone());
-    if mobile {
-        dialog = dialog.inset(Space::nearest(theme::MOBILE_NAV_HEIGHT));
-    }
+    .error(state.deck_options.error.clone())
+    .inset_if_mobile(mobile);
     Some(dialog.build(style, &kit))
 }
 

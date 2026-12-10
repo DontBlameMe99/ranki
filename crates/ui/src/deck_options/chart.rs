@@ -37,7 +37,7 @@ pub(super) fn estimate(ui: &State, colors: Palette, width: f32) -> El {
                     )),
             )
             .child(
-                text(total_label(total))
+                text(theme::counted(total, "review"))
                     .font(theme::text_style(12.0, 700.0))
                     .color(if total == 0 {
                         colors.overlay
@@ -77,13 +77,6 @@ pub(super) fn estimate(ui: &State, colors: Palette, width: f32) -> El {
             .child(axis_label(String::from("Today"), colors))
             .child(axis_label(format!("{DAYS} days"), colors)),
     )
-}
-
-fn total_label(total: usize) -> String {
-    if total == 1 {
-        return String::from("1 review");
-    }
-    format!("{total} reviews")
 }
 
 fn axis_label(label: String, colors: Palette) -> El {

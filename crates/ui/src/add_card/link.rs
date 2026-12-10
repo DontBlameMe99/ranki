@@ -10,7 +10,7 @@ use crate::{
     theme::{self, Bordered, Palette, Rounding},
 };
 
-use super::markup::tool_button;
+use super::markup::{plain_shades, tool_button};
 use super::overlay;
 use super::preview::update_preview;
 use crate::theme::Pad;
@@ -19,10 +19,11 @@ use crate::theme::Space;
 /// The toolbar button that opens the link dialog for one field.
 pub(super) fn link_button(colors: Palette, index: usize) -> El {
     tool_button(
-        colors,
         "Link",
         "Add link",
         Some((&icons::LINK, 16.0)),
+        plain_shades(colors),
+        None,
         move |s: &mut AppState, tx: &mut Tx| {
             s.add.link_picker = Some(index);
             s.add.link_name.replace_text(selected(s, index));

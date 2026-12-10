@@ -5,9 +5,6 @@ use ranki_model::ExamPlan;
 use ranki_model::ExamStatus;
 use ranki_model::Projection;
 use rune::El;
-use rune::Key;
-use rune::KeyEvent;
-use rune::TextEdit;
 use rune::TextStyle;
 use rune::Tx;
 use rune::col;
@@ -27,7 +24,6 @@ use crate::theme::{BUTTON_HEIGHT, Bordered, Rounding};
 
 use super::State;
 use super::calendar::calendar;
-use super::close;
 use super::local_day;
 use super::now_secs;
 use super::refresh_preview;
@@ -53,47 +49,18 @@ pub(super) fn body(
         .gap_by(Space::RELATED)
         .child(calendar(ui, colors, today))
         .child(buffer_field(kit, ui));
-    fields = fields.child(text_field(
-        kit,
-        "Review cap",
-        "The most reviews a day may hold while the plan paces this deck.",
-        &ui.review_cap,
-        "200",
-        |state: &mut AppState| &mut state.exam.review_cap,
-    ));
+    fields = fields.child(
+        components::LabelledField::new(kit, "Review cap", &ui.review_cap)
+            .help("The most reviews a day may hold while the plan paces this deck.")
+            .placeholder("200")
+            .on_edit(|state: &mut AppState| &mut state.exam.review_cap)
+            .on_change(|state: &mut AppState, _tx: &mut Tx| {
+                refresh_preview(state);
+            })
+            .build(),
+    );
     fields = fields.child(preview_block(colors, ui, preview));
     fields
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a field is its label, help, value, placeholder and state accessor"
-)]
-fn text_field(
-    kit: &kit::Kit,
-    label: &'static str,
-    help: &'static str,
-    edit: &TextEdit,
-    placeholder: &'static str,
-    access: fn(&mut AppState) -> &mut TextEdit,
-) -> El {
-    components::text_field(
-        kit::Field::new()
-            .label(label)
-            .control(
-                kit::TextInput::new(edit)
-                    .label(label)
-                    .placeholder(placeholder)
-                    .width(None)
-                    .on_edit(access)
-                    .on_change(|state: &mut AppState, _tx: &mut Tx| {
-                        refresh_preview(state);
-                    })
-                    .build(kit),
-            )
-            .build(kit),
-    )
-    .tip(help)
 }
 
 fn buffer_field(kit: &kit::Kit, ui: &State) -> El {
@@ -276,26 +243,4 @@ pub(super) fn footer(style: Style, stored: bool) -> El {
         )
         .on_press_tx(|state: &mut AppState, _tx: &mut Tx| save(state)),
     )
-}
-
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "only dialog keys are consumed; every other key continues"
-)]
-pub(super) fn key_preview(
-    app: &mut AppState,
-    event: &KeyEvent,
-    _tx: &mut Tx,
-) -> bool {
-    match event.key {
-        Key::Escape => {
-            close(app);
-            true
-        }
-        Key::Enter => {
-            save(app);
-            true
-        }
-        _ => false,
-    }
 }

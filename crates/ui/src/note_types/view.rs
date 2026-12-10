@@ -181,13 +181,14 @@ impl State {
                         "note-types-create-cloze",
                     )),
             );
-        let mut name = line_input(
+        let mut name = components::line_input(
             style,
             &create.name,
             "note-types-create-name",
             "Note type name",
             "Note type name",
-            dialog_name_of,
+            theme::control_border(style.colors),
+            |state: &mut AppState| state.note_types.edit_create(),
         );
         if create.error.is_some() {
             name = name.rim(style.colors.red);
@@ -455,7 +456,7 @@ impl State {
                         save(state);
                     }),
             )
-            .child(icon_action(
+            .child(components::icon_action(
                 style,
                 "note-type-browse",
                 &icons::DECK_SEARCH,
@@ -505,13 +506,16 @@ impl State {
             .min_w(0.0)
             .gap_by(Space::RELATED)
             .child(section_title(colors, "Name"))
-            .child(line_input(
+            .child(components::line_input(
                 style,
                 &draft.name,
                 "note-type-name",
                 "Note type name",
                 "Name",
-                name_of,
+                theme::control_border(colors),
+                |state: &mut AppState| {
+                    state.note_types.edit(|draft| Some(&mut draft.name))
+                },
             ))
     }
 
@@ -529,19 +533,24 @@ impl State {
                 .items_center()
                 .gap_by(Space::GROUP)
                 .child(
-                    line_input(
+                    components::line_input(
                         style,
                         field,
                         format!("note-field-{index}"),
                         "Field name",
                         "Field name",
-                        move |state: &mut AppState| field_of(state, index),
+                        theme::control_border(colors),
+                        move |state: &mut AppState| {
+                            state
+                                .note_types
+                                .edit(|draft| draft.fields.get_mut(index))
+                        },
                     )
                     .grow(1.0)
                     .min_w(0.0),
                 );
             if draft.fields.len() > 1 && !draft.field_is_required(index) {
-                line = line.child(icon_action(
+                line = line.child(components::icon_action(
                     style,
                     format!("note-field-remove-{index}"),
                     &icons::X,
@@ -586,19 +595,27 @@ impl State {
                 .items_center()
                 .gap_by(Space::GROUP)
                 .child(
-                    line_input(
+                    components::line_input(
                         style,
                         &template.name,
                         format!("note-card-{index}"),
                         "Card name",
                         "Card name",
-                        move |state: &mut AppState| card_name_of(state, index),
+                        theme::control_border(colors),
+                        move |state: &mut AppState| {
+                            state.note_types.edit(|draft| {
+                                draft
+                                    .templates
+                                    .get_mut(index)
+                                    .map(|template| &mut template.name)
+                            })
+                        },
                     )
                     .grow(1.0)
                     .min_w(0.0),
                 );
             if draft.templates.len() > 1 {
-                name = name.child(icon_action(
+                name = name.child(components::icon_action(
                     style,
                     format!("note-card-remove-{index}"),
                     &icons::X,
@@ -627,7 +644,14 @@ impl State {
                         &template.front,
                         format!("note-card-front-{index}"),
                         TEMPLATE_HEIGHT,
-                        move |state: &mut AppState| card_front_of(state, index),
+                        move |state: &mut AppState| {
+                            state.note_types.edit(|draft| {
+                                draft
+                                    .templates
+                                    .get_mut(index)
+                                    .map(|template| &mut template.front)
+                            })
+                        },
                     ))
                     .child(block_input(
                         style,
@@ -637,7 +661,14 @@ impl State {
                         &template.back,
                         format!("note-card-back-{index}"),
                         TEMPLATE_HEIGHT,
-                        move |state: &mut AppState| card_back_of(state, index),
+                        move |state: &mut AppState| {
+                            state.note_types.edit(|draft| {
+                                draft
+                                    .templates
+                                    .get_mut(index)
+                                    .map(|template| &mut template.back)
+                            })
+                        },
                     )),
             );
         }
@@ -679,7 +710,9 @@ impl State {
                 &draft.css,
                 "note-css",
                 CSS_HEIGHT,
-                css_of,
+                |state: &mut AppState| {
+                    state.note_types.edit(|draft| Some(&mut draft.css))
+                },
             ))
     }
 }
@@ -726,7 +759,7 @@ fn list_row(state: &AppState, style: Style, model: &NoteModel) -> El {
                     .help_when_truncated(model.name.clone()),
             )
             .child(
-                text(counted(notes, "note"))
+                text(theme::counted(notes, "note"))
                     .font(theme::text_style(12.0, 400.0))
                     .color(colors.subtext)
                     .truncate()
@@ -744,85 +777,6 @@ fn stored_name(state: &AppState, draft: &Draft) -> String {
         .iter()
         .find(|model| model.id == draft.id())
         .map_or_else(|| draft.name.text.clone(), |model| model.name.clone())
-}
-
-/// The draft's editors, or a scratch one when a stale frame still asks for a
-/// field after the draft went away.
-fn name_of(state: &mut AppState) -> &mut TextEdit {
-    match state.note_types.draft.as_mut().map(|draft| &mut draft.name) {
-        Some(name) => name,
-        None => &mut state.note_types.fallback,
-    }
-}
-
-fn field_of(state: &mut AppState, index: usize) -> &mut TextEdit {
-    let slot = state
-        .note_types
-        .draft
-        .as_mut()
-        .and_then(|draft| draft.fields.get_mut(index));
-    match slot {
-        Some(field) => field,
-        None => &mut state.note_types.fallback,
-    }
-}
-
-fn card_name_of(state: &mut AppState, index: usize) -> &mut TextEdit {
-    let slot = state
-        .note_types
-        .draft
-        .as_mut()
-        .and_then(|draft| draft.templates.get_mut(index))
-        .map(|template| &mut template.name);
-    match slot {
-        Some(name) => name,
-        None => &mut state.note_types.fallback,
-    }
-}
-
-fn card_front_of(state: &mut AppState, index: usize) -> &mut TextEdit {
-    let slot = state
-        .note_types
-        .draft
-        .as_mut()
-        .and_then(|draft| draft.templates.get_mut(index))
-        .map(|template| &mut template.front);
-    match slot {
-        Some(front) => front,
-        None => &mut state.note_types.fallback,
-    }
-}
-
-fn card_back_of(state: &mut AppState, index: usize) -> &mut TextEdit {
-    let slot = state
-        .note_types
-        .draft
-        .as_mut()
-        .and_then(|draft| draft.templates.get_mut(index))
-        .map(|template| &mut template.back);
-    match slot {
-        Some(back) => back,
-        None => &mut state.note_types.fallback,
-    }
-}
-
-fn css_of(state: &mut AppState) -> &mut TextEdit {
-    match state.note_types.draft.as_mut().map(|draft| &mut draft.css) {
-        Some(css) => css,
-        None => &mut state.note_types.fallback,
-    }
-}
-
-fn dialog_name_of(state: &mut AppState) -> &mut TextEdit {
-    match state
-        .note_types
-        .create
-        .as_mut()
-        .map(|create| &mut create.name)
-    {
-        Some(name) => name,
-        None => &mut state.note_types.fallback,
-    }
 }
 
 /// Enter creates the note type the dialog describes.
@@ -920,15 +874,6 @@ fn section_title(colors: Palette, label: &'static str) -> El {
         )
 }
 
-/// A count with its unit, as in `2 fields`.
-fn counted(count: usize, noun: &str) -> String {
-    if count == 1 {
-        format!("{count} {noun}")
-    } else {
-        format!("{count} {noun}s")
-    }
-}
-
 fn sans_style() -> TextStyle {
     theme::text_style(13.0, 400.0)
 }
@@ -936,58 +881,6 @@ fn sans_style() -> TextStyle {
 /// Monospace text, for a template or a stylesheet.
 fn mono_style() -> TextStyle {
     theme::text_style(13.0, 400.0).family(Family::Named(theme::MONO_FAMILY))
-}
-
-fn icon_action(
-    style: Style,
-    key: impl Into<String>,
-    glyph: &'static rune::Icon,
-    label: &'static str,
-    handler: impl Fn(&mut AppState, &mut Tx) + 'static,
-) -> El {
-    components::icon_button(style, Tone::Ghost, glyph, label)
-        .key(key)
-        .size(theme::MOBILE_TOUCH_TARGET, theme::MOBILE_TOUCH_TARGET)
-        .on_press_tx(handler)
-}
-
-/// A one-line input in its box. The key sits on the text itself, so a press
-/// focuses the field.
-fn line_input<F>(
-    style: Style,
-    edit: &TextEdit,
-    key: impl Into<String>,
-    label: &'static str,
-    placeholder: &'static str,
-    access: F,
-) -> El
-where
-    F: for<'a> Fn(&'a mut AppState) -> &'a mut TextEdit + 'static,
-{
-    let colors = style.colors;
-    row()
-        .w_full()
-        .min_w(0.0)
-        .h(theme::BUTTON_HEIGHT)
-        .items_center()
-        .pad_x(Space::RELATED)
-        .gap_by(Space::GROUP)
-        .rounded(theme::Rounding::Control)
-        .fill(colors.surface0)
-        .rim(theme::control_border(colors))
-        .child(
-            rune::text_input(edit, theme::text_style(14.0, 400.0))
-                .key(key)
-                .label(label)
-                .single_line()
-                .grow(1.0)
-                .min_w(0.0)
-                .color(colors.text)
-                .placeholder(placeholder, theme::placeholder_color(style.theme))
-                .caret(colors.text, theme::alpha(colors.mauve, 0.3))
-                .reveal_caret_on_focus(true)
-                .on_edit(access),
-        )
 }
 
 /// A captioned multi-line editor in its box. A block whose section already

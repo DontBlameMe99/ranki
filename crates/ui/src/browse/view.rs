@@ -418,6 +418,98 @@ const fn toggle_dropdown(state: &mut AppState) {
     }
 }
 
+/// A prompt with one select field and a footer, mounted above the shell.
+///
+/// The listbox is mounted after the panel: before it, it would take the
+/// panel's place in the layer, and Rune would remount the dialog on each open.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a prompt is its dialog, select, choices, footer, and handler"
+)]
+fn select_prompt(
+    state: &AppState,
+    layer: &mut Vec<El>,
+    kit: &kit::Kit,
+    dialog_key: &'static str,
+    title: &'static str,
+    description: &'static str,
+    select_key: &'static str,
+    label: &'static str,
+    names: &[String],
+    current: Option<&str>,
+    placeholder: &'static str,
+    open: bool,
+    footer: El,
+    on_choose: impl Fn(&mut AppState, &str, &mut Tx) + Clone + 'static,
+) {
+    let width = prompt_width(state);
+    let mut popups = Vec::new();
+    // The listbox opens as wide as the field it hangs under.
+    let select = kit::Select::new(select_key, names)
+        .label(label)
+        .appearance(kit::SelectAppearance::Field)
+        .fill()
+        .current(current)
+        .placeholder(placeholder)
+        .open(open)
+        .menu_width(width - 2.0 * Space::SECTION.px())
+        .on_toggle(toggle_dropdown)
+        .on_close(close_dropdown)
+        .on_choose(on_choose);
+    let field = kit::Field::new()
+        .label(label)
+        .control(select.build(kit, &mut popups))
+        .build(kit);
+    let body = col()
+        .w_full()
+        .pad_x(Space::SECTION)
+        .pad_b(Space::SECTION)
+        .gap_by(Space::BLOCK)
+        .child(field)
+        .child(footer);
+    Dialog::new(dialog_key, title)
+        .description(description)
+        .width(width)
+        .fit()
+        .open(true)
+        .on_close(|app: &mut AppState| app.browse.prompt = None)
+        .child(body)
+        .build(kit, layer);
+    layer.append(&mut popups);
+}
+
+/// A prompt's footer: its confirm button, dimmed until the choice enables it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a footer action is its style, glyph, key, label, and handler"
+)]
+fn prompt_actions(
+    style: Style,
+    glyph: &'static rune::Icon,
+    key: &'static str,
+    label: &'static str,
+    enabled: bool,
+    on_confirm: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    let button = components::dialog_button(
+        style,
+        Tone::Primary,
+        glyph,
+        key,
+        label,
+        None,
+    );
+    let confirm = if enabled {
+        button.on_press_tx(on_confirm)
+    } else {
+        button.disabled(true).dim(DISABLED_ALPHA)
+    };
+    row()
+        .w_full()
+        .gap_by(Space::GROUP)
+        .justify_end()
+        .child(confirm)
+}
 /// The deck picker the move action opens.
 #[expect(
     clippy::too_many_arguments,
@@ -432,7 +524,6 @@ fn deck_prompt(
     layer: &mut Vec<El>,
     kit: &kit::Kit,
 ) {
-    let width = prompt_width(state);
     let names = state
         .decks
         .iter()
@@ -441,79 +532,50 @@ fn deck_prompt(
     let current = choice
         .and_then(|id| state.decks.iter().find(|deck| deck.id == id))
         .map(|deck| components::deck_label(&deck.name));
-    // The listbox is mounted after the panel below: before it, it would take the
-    // panel's place in the layer, and Rune would remount the dialog on each open.
-    let mut popups = Vec::new();
-    // The listbox opens as wide as the field it hangs under.
-    let select = kit::Select::new("browse-deck-select", &names)
-        .label("Deck")
-        .appearance(kit::SelectAppearance::Field)
-        .fill()
-        .current(current.as_deref())
-        .placeholder("Choose a deck")
-        .open(open)
-        .menu_width(width - 2.0 * Space::SECTION.px())
-        .on_toggle(toggle_dropdown)
-        .on_close(close_dropdown)
-        .on_choose(|state: &mut AppState, name: &str, _tx: &mut Tx| {
-            let chosen = state
+    select_prompt(
+        state,
+        layer,
+        kit,
+        "browse-deck-prompt",
+        "Move to deck",
+        "Choose the deck the selected cards move to.",
+        "browse-deck-select",
+        "Deck",
+        &names,
+        current.as_deref(),
+        "Choose a deck",
+        open,
+        deck_actions(state, ids.to_vec(), choice),
+        |s: &mut AppState, name: &str, _tx: &mut Tx| {
+            let chosen = s
                 .decks
                 .iter()
                 .find(|deck| components::deck_label(&deck.name) == name)
                 .map(|deck| deck.id);
-            if let Some(Prompt::Deck { choice, .. }) = &mut state.browse.prompt
-            {
+            if let Some(Prompt::Deck { choice, .. }) = &mut s.browse.prompt {
                 *choice = chosen;
             }
-            close_dropdown(state);
-        });
-    let field = kit::Field::new()
-        .label("Deck")
-        .control(select.build(kit, &mut popups))
-        .build(kit);
-    let body = col()
-        .w_full()
-        .pad_x(Space::SECTION)
-        .pad_b(Space::SECTION)
-        .gap_by(Space::BLOCK)
-        .child(field)
-        .child(deck_actions(state, ids.to_vec(), choice));
-    Dialog::new("browse-deck-prompt", "Move to deck")
-        .description("Choose the deck the selected cards move to.")
-        .width(width)
-        .fit()
-        .open(true)
-        .on_close(|app: &mut AppState| app.browse.prompt = None)
-        .child(body)
-        .build(kit, layer);
-    layer.append(&mut popups);
+            close_dropdown(s);
+        },
+    );
 }
 
 /// The prompt's footer: Move, once a deck is chosen.
 fn deck_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
     let style = Style::new(state.colors(), state.theme());
-    let button = components::dialog_button(
+    prompt_actions(
         style,
-        Tone::Primary,
         &DECK_BOOK,
         "browse-deck-move",
         "Move",
-        None,
-    );
-    let confirm = match choice {
-        Some(deck_id) => {
-            button.on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-                state.browse.prompt = None;
+        choice.is_some(),
+        move |state: &mut AppState, _tx: &mut Tx| {
+            state.browse.prompt = None;
+            if let Some(deck_id) = choice {
                 move_cards(state, &ids, deck_id);
-            })
-        }
-        None => button.disabled(true).dim(DISABLED_ALPHA),
-    };
-    row()
-        .w_full()
-        .gap_by(Space::GROUP)
-        .justify_end()
-        .child(confirm)
+            }
+        },
+    )
 }
 
 /// The installed note types a selection can turn into, leaving out the image
@@ -542,7 +604,6 @@ fn note_type_prompt(
     layer: &mut Vec<El>,
     kit: &kit::Kit,
 ) {
-    let width = prompt_width(state);
     let models = note_type_choices(state);
     let names = models
         .iter()
@@ -551,82 +612,51 @@ fn note_type_prompt(
     let current = choice
         .and_then(|id| models.iter().find(|model| model.id == id))
         .map(|model| model.name.clone());
-    // The listbox is mounted after the panel below: before it, it would take the
-    // panel's place in the layer, and Rune would remount the dialog on each open.
-    let mut popups = Vec::new();
-    // The listbox opens as wide as the field it hangs under.
-    let select = kit::Select::new("browse-note-type-select", &names)
-        .label("Note type")
-        .appearance(kit::SelectAppearance::Field)
-        .fill()
-        .current(current.as_deref())
-        .placeholder("Choose a type")
-        .open(open)
-        .menu_width(width - 2.0 * Space::SECTION.px())
-        .on_toggle(toggle_dropdown)
-        .on_close(close_dropdown)
-        .on_choose(|state: &mut AppState, name: &str, _tx: &mut Tx| {
-            let chosen = note_type_choices(state)
+    select_prompt(
+        state,
+        layer,
+        kit,
+        "browse-note-type-prompt",
+        "Change note type",
+        "The selected notes become this type. Fields carry over by \
+         position, and a note that would make no cards is skipped.",
+        "browse-note-type-select",
+        "Note type",
+        &names,
+        current.as_deref(),
+        "Choose a type",
+        open,
+        note_type_actions(state, ids.to_vec(), choice),
+        |s: &mut AppState, name: &str, _tx: &mut Tx| {
+            let chosen = note_type_choices(s)
                 .iter()
                 .find(|model| model.name == name)
                 .map(|model| model.id);
-            if let Some(Prompt::NoteType { choice, .. }) =
-                &mut state.browse.prompt
+            if let Some(Prompt::NoteType { choice, .. }) = &mut s.browse.prompt
             {
                 *choice = chosen;
             }
-            close_dropdown(state);
-        });
-    let field = kit::Field::new()
-        .label("Note type")
-        .control(select.build(kit, &mut popups))
-        .build(kit);
-    let body = col()
-        .w_full()
-        .pad_x(Space::SECTION)
-        .pad_b(Space::SECTION)
-        .gap_by(Space::BLOCK)
-        .child(field)
-        .child(note_type_actions(state, ids.to_vec(), choice));
-    Dialog::new("browse-note-type-prompt", "Change note type")
-        .description(
-            "The selected notes become this type. Fields carry over by \
-             position, and a note that would make no cards is skipped.",
-        )
-        .width(width)
-        .fit()
-        .open(true)
-        .on_close(|app: &mut AppState| app.browse.prompt = None)
-        .child(body)
-        .build(kit, layer);
-    layer.append(&mut popups);
+            close_dropdown(s);
+        },
+    );
 }
 
 /// The note-type prompt's footer: Change, once a type is chosen.
 fn note_type_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
     let style = Style::new(state.colors(), state.theme());
-    let button = components::dialog_button(
+    prompt_actions(
         style,
-        Tone::Primary,
         &CARD_BASIC,
         "browse-note-type-change",
         "Change",
-        None,
-    );
-    let confirm = match choice {
-        Some(model_id) => {
-            button.on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
-                state.browse.prompt = None;
+        choice.is_some(),
+        move |state: &mut AppState, _tx: &mut Tx| {
+            state.browse.prompt = None;
+            if let Some(model_id) = choice {
                 change_note_types(state, &ids, model_id);
-            })
-        }
-        None => button.disabled(true).dim(DISABLED_ALPHA),
-    };
-    row()
-        .w_full()
-        .gap_by(Space::GROUP)
-        .justify_end()
-        .child(confirm)
+            }
+        },
+    )
 }
 
 /// The tag prompt the add and remove tag actions open.
@@ -773,9 +803,11 @@ fn suspend_item(ids: Vec<Id>, suspend: bool) -> kit::MenuItem {
     } else {
         ("Unsuspend", "browse-unsuspend", &PLAY)
     };
-    menu::item(label, icon).key(key).on_select_tx(
+    menu::toggle_item(
+        label,
+        key,
+        icon,
         move |state: &mut AppState, _tx: &mut Tx| {
-            state.browse.menu = None;
             suspend_cards(state, &ids, suspend);
         },
     )
@@ -787,9 +819,11 @@ fn bury_item(ids: Vec<Id>, bury: bool) -> kit::MenuItem {
     } else {
         ("Unbury", "browse-unbury", &UNBURY)
     };
-    menu::item(label, icon).key(key).on_select_tx(
+    menu::toggle_item(
+        label,
+        key,
+        icon,
         move |state: &mut AppState, _tx: &mut Tx| {
-            state.browse.menu = None;
             bury_cards(state, &ids, bury);
         },
     )
@@ -801,9 +835,11 @@ fn tags_item(ids: Vec<Id>, remove: bool) -> kit::MenuItem {
     } else {
         ("Add tags", "browse-add-tags")
     };
-    menu::item(label, &TAG_THIN).key(key).on_select_tx(
+    menu::prompt_item(
+        label,
+        key,
+        &TAG_THIN,
         move |state: &mut AppState, tx: &mut Tx| {
-            state.browse.menu = None;
             state.browse.tag_input.clear();
             state.browse.tag_chips.clear();
             state.browse.prompt = Some(Prompt::Tags {
@@ -816,29 +852,33 @@ fn tags_item(ids: Vec<Id>, remove: bool) -> kit::MenuItem {
 }
 
 fn deck_item(ids: Vec<Id>) -> kit::MenuItem {
-    menu::item("Move to deck", &DECK_BOOK)
-        .key("browse-move")
-        .on_select_tx(move |state: &mut AppState, _tx: &mut Tx| {
-            state.browse.menu = None;
+    menu::prompt_item(
+        "Move to deck",
+        "browse-move",
+        &DECK_BOOK,
+        move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.prompt = Some(Prompt::Deck {
                 ids: ids.clone(),
                 choice: None,
                 open: false,
             });
-        })
+        },
+    )
 }
 
 fn note_type_item(ids: Vec<Id>) -> kit::MenuItem {
-    menu::item("Change note type", &CARD_BASIC)
-        .key("browse-note-type")
-        .on_select_tx(move |state: &mut AppState, _tx: &mut Tx| {
-            state.browse.menu = None;
+    menu::prompt_item(
+        "Change note type",
+        "browse-note-type",
+        &CARD_BASIC,
+        move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.prompt = Some(Prompt::NoteType {
                 ids: ids.clone(),
                 choice: None,
                 open: false,
             });
-        })
+        },
+    )
 }
 
 fn remove_item(ids: Vec<Id>, front: String) -> kit::MenuItem {

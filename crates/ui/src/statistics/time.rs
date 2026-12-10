@@ -11,7 +11,7 @@ use crate::{
 
 use super::aggregate::{HOURS, Slice, Trend};
 use super::chart::{PLOT_HEIGHT, bar, bar_hue, gap_for, plot};
-use super::{State, card, days_copy, duration_label, grouped, label};
+use super::{State, card, duration_label, grouped, label};
 use crate::theme::Pad;
 use crate::theme::Space;
 
@@ -45,7 +45,7 @@ impl State {
             "Time of day",
             Some(format!(
                 "{}, by the hour you reviewed",
-                days_copy(trend.days)
+                theme::counted(trend.days, "day")
             )),
             None,
         )

@@ -3,7 +3,6 @@
 //! Opening it previews how many cards each day adds, so a week of reviews
 //! cannot turn into one 400 card session by surprise.
 
-use crate::components::Tip;
 use ranki_model::FilteredDeck;
 use ranki_model::FilteredOrder;
 use ranki_model::FilteredSearchTerm;
@@ -387,7 +386,7 @@ pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
                 .wrap(),
         );
     }
-    let mut dialog = components::Modal::new(
+    let dialog = components::Modal::new(
         "study-ahead",
         title,
         width,
@@ -396,10 +395,8 @@ pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
         close,
     )
     .fit()
-    .footer(footer(state, style));
-    if mobile {
-        dialog = dialog.inset(Space::nearest(theme::MOBILE_NAV_HEIGHT));
-    }
+    .footer(footer(state, style))
+    .inset_if_mobile(mobile);
     layer.push(dialog.build(style, &kit));
 }
 
@@ -410,48 +407,30 @@ fn fields(app: &AppState, kit: &kit::Kit) -> El {
         .gap_by(Space::BLOCK)
         .child(
             col().grow(1.0).min_w(0.0).child(
-                components::text_field(
-                    kit::Field::new()
-                        .label("Days ahead")
-                        .control(
-                            kit::TextInput::new(&app.study_ahead.days)
-                                .label("Days ahead")
-                                .placeholder(DEFAULT_DAYS.to_string())
-                                .width(None)
-                                .on_edit(|state: &mut AppState| {
-                                    &mut state.study_ahead.days
-                                })
-                                .on_change(|state: &mut AppState, _tx| {
-                                    reload_preview(state);
-                                })
-                                .build(kit),
-                        )
-                        .build(kit),
+                components::LabelledField::new(
+                    kit,
+                    "Days ahead",
+                    &app.study_ahead.days,
                 )
-                .tip("How many days ahead to gather cards from."),
+                .help("How many days ahead to gather cards from.")
+                .placeholder(DEFAULT_DAYS.to_string())
+                .on_edit(|state: &mut AppState| &mut state.study_ahead.days)
+                .on_change(|state: &mut AppState, _tx| reload_preview(state))
+                .build(),
             ),
         )
         .child(
             col().grow(1.0).min_w(0.0).child(
-                components::text_field(
-                    kit::Field::new()
-                        .label("Card limit")
-                        .control(
-                            kit::TextInput::new(&app.study_ahead.limit)
-                                .label("Card limit")
-                                .placeholder("200")
-                                .width(None)
-                                .on_edit(|state: &mut AppState| {
-                                    &mut state.study_ahead.limit
-                                })
-                                .on_change(|state: &mut AppState, _tx| {
-                                    reload_preview(state);
-                                })
-                                .build(kit),
-                        )
-                        .build(kit),
+                components::LabelledField::new(
+                    kit,
+                    "Card limit",
+                    &app.study_ahead.limit,
                 )
-                .tip("The most cards to pull into the session."),
+                .help("The most cards to pull into the session.")
+                .placeholder("200")
+                .on_edit(|state: &mut AppState| &mut state.study_ahead.limit)
+                .on_change(|state: &mut AppState, _tx| reload_preview(state))
+                .build(),
             ),
         )
 }

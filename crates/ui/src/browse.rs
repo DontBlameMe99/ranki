@@ -285,6 +285,10 @@ impl State {
         self.menu = None;
         self.prompt = None;
     }
+    /// Drops the card menu alone, as a menu row's action does before it runs.
+    pub fn close_menu(&mut self) {
+        self.menu = None;
+    }
 
     /// Drops the undo snapshot of the last browser write.
     ///

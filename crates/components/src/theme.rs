@@ -550,6 +550,16 @@ pub fn stage_width(viewport_width: f32) -> f32 {
     (viewport_width - PAGE_X.times(2).px()).clamp(0.0, STAGE_WIDTH)
 }
 
+/// A count with the word it counts, pluralized: `1 card`, else `2 cards`.
+#[must_use]
+pub fn counted(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
+}
+
 /// The label a preview rating shows: a delay, or `(end)` when the card goes
 /// home instead of coming back.
 #[must_use]

@@ -283,12 +283,7 @@ fn finish(state: &mut AppState, result: JobResult, tx: &mut Tx) {
             state.options.sync.username = Some(username);
             state.sync.password.clear();
             apply_outcome(state, &result, true, false, None, media_usn, tx);
-            if let Err(error) = state.save_now() {
-                state.toast(
-                    ToastKind::Error,
-                    format!("Could not save sync setting: {error}"),
-                );
-            }
+            state.save_toast("Could not save sync setting");
         }
         JobResult::Outcome {
             result,

@@ -533,19 +533,13 @@ fn dialog<F, C, S>(
         .pad(Space::SECTION)
         .pad_t(Space::NONE)
         .gap_by(Space::BLOCK)
-        .child(components::text_field(
-            kit::Field::new()
-                .label("Name")
-                .control(
-                    kit::TextInput::new(edit)
-                        .label("Deck name")
-                        .placeholder("Deck name")
-                        .width(None)
-                        .on_edit(access)
-                        .build(kit),
-                )
-                .build(kit),
-        ));
+        .child(
+            components::LabelledField::new(kit, "Name", edit)
+                .input_label("Deck name")
+                .placeholder("Deck name")
+                .on_edit(access)
+                .build(),
+        );
     if let Some(error) = error {
         body = body.child(
             text(error)

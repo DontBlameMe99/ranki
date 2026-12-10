@@ -99,13 +99,8 @@ pub(super) fn occlusion_editor(
         header_button(style, components::Tone::Primary, "Add mask", add_font)
             .key("io-add-mask")
             .children((!theme::is_mobile_width(state.width)).then(|| {
-                row()
+                super::markup::accent_keycap(colors, "Ctrl+M")
                     .key("io-add-mask-keycap")
-                    .pad_x(Space::GROUP)
-                    .pad_y(Space::INLINE)
-                    .rounded(theme::Rounding::Chip)
-                    .fill(theme::alpha(colors.crust, 0.18))
-                    .child(text("Ctrl+M").font(s::keycap()).color(colors.crust))
             }))
             .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
                 s.add.occlusion.add_mask();

@@ -10,7 +10,7 @@ use crate::{
     theme::{self, Bordered, Edge, Palette, Rounding},
 };
 
-use super::markup::{tool_button, wrap_markup};
+use super::markup::{plain_shades, tool_button, wrap_markup};
 use super::overlay;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -69,10 +69,11 @@ pub(super) fn color_buttons(colors: Palette, index: usize) -> Vec<El> {
     .into_iter()
     .map(|(label, tip, glyph, target)| {
         tool_button(
-            colors,
             label,
             tip,
             Some((glyph, 16.0)),
+            plain_shades(colors),
+            None,
             move |s: &mut AppState, tx: &mut Tx| {
                 s.add.color_picker = Some((target, index));
                 s.add.color_hex.replace_text(String::new());

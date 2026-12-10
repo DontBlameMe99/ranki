@@ -1,7 +1,6 @@
 //! Deck options dialog layout: the scroll body, its fields, and its footer.
 
-use crate::components::Tip;
-use rune::{El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, row, text};
+use rune::{El, TextStyle, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::{
@@ -13,7 +12,6 @@ use crate::{
 
 use super::State;
 use super::chart;
-use super::close;
 use super::save::save;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -56,43 +54,56 @@ pub(super) fn body(
 fn daily_fields(kit: &kit::Kit, ui: &State) -> El {
     col()
         .gap_by(Space::RELATED)
-        .child(labeled_field(
-            kit,
-            "New cards/day",
-            "Cards this deck introduces each day. They become reviews once you learn them.",
-            &ui.new_per_day,
-            "20",
-            |app: &mut AppState| &mut app.deck_options.new_per_day,
-        ))
-        .child(labeled_field(
-            kit,
-            "Reviews/day",
-            "The most review cards this deck shows in a day. The rest wait for tomorrow.",
-            &ui.reviews_per_day,
-            "200",
-            |app: &mut AppState| &mut app.deck_options.reviews_per_day,
-        ))
+        .child(
+            components::LabelledField::new(
+                kit,
+                "New cards/day",
+                &ui.new_per_day,
+            )
+            .help(
+                "Cards this deck introduces each day. They become reviews \
+                     once you learn them.",
+            )
+            .placeholder("20")
+            .on_edit(|app: &mut AppState| &mut app.deck_options.new_per_day)
+            .build(),
+        )
+        .child(
+            components::LabelledField::new(
+                kit,
+                "Reviews/day",
+                &ui.reviews_per_day,
+            )
+            .help(
+                "The most review cards this deck shows in a day. The rest \
+                     wait for tomorrow.",
+            )
+            .placeholder("200")
+            .on_edit(|app: &mut AppState| &mut app.deck_options.reviews_per_day)
+            .build(),
+        )
 }
 
 fn learning_fields(kit: &kit::Kit, ui: &State) -> El {
     col()
         .gap_by(Space::RELATED)
-        .child(labeled_field(
-            kit,
-            "Learning steps",
-            "Waits for a new card, as in 1m 10m. The last step graduates the card.",
-            &ui.learning_steps,
-            "1m 10m",
-            |app: &mut AppState| &mut app.deck_options.learning_steps,
-        ))
-        .child(labeled_field(
-            kit,
-            "Relearning steps",
-            "Waits for a forgotten card. 10m brings it back ten minutes later.",
-            &ui.relearning_steps,
-            "10m",
-            |app: &mut AppState| &mut app.deck_options.relearning_steps,
-        ))
+        .child(
+            components::LabelledField::new(kit, "Learning steps", &ui.learning_steps)
+                .help(
+                    "Waits for a new card, as in 1m 10m. The last step \
+                     graduates the card.",
+                )
+                .placeholder("1m 10m")
+                .on_edit(|app: &mut AppState| &mut app.deck_options.learning_steps)
+                .build(),
+        )
+        .child(
+            components::LabelledField::new(kit, "Relearning steps", &ui.relearning_steps)
+                .help("Waits for a forgotten card. 10m brings it back ten minutes later.")
+                .placeholder("10m")
+                .on_edit(|app: &mut AppState| &mut app.deck_options.relearning_steps)
+                .build(),
+        )
 }
 
 #[expect(
@@ -107,14 +118,22 @@ fn fsrs_fields(
 ) -> El {
     col()
         .gap_by(Space::RELATED)
-        .child(labeled_field(
-            kit,
-            "Desired retention",
-            "The share of due cards you want to remember. Higher means shorter intervals and more reviews.",
-            &ui.desired_retention,
-            "0.9",
-            |app: &mut AppState| &mut app.deck_options.desired_retention,
-        ))
+        .child(
+            components::LabelledField::new(
+                kit,
+                "Desired retention",
+                &ui.desired_retention,
+            )
+            .help(
+                "The share of due cards you want to remember. Higher means \
+                     shorter intervals and more reviews.",
+            )
+            .placeholder("0.9")
+            .on_edit(|app: &mut AppState| {
+                &mut app.deck_options.desired_retention
+            })
+            .build(),
+        )
         .child(chart::estimate(ui, colors, width))
 }
 
@@ -136,28 +155,6 @@ pub(super) fn footer(style: Style) -> El {
         .child(save)
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "only dialog keys are consumed; every other key continues"
-)]
-pub(super) fn key_preview(
-    app: &mut AppState,
-    event: &KeyEvent,
-    _tx: &mut Tx,
-) -> bool {
-    match event.key {
-        Key::Escape => {
-            close(app);
-            true
-        }
-        Key::Enter => {
-            save(app);
-            true
-        }
-        _ => false,
-    }
-}
-
 fn section(
     colors: theme::Palette,
     label: &'static str,
@@ -167,35 +164,4 @@ fn section(
         .font(TextStyle::new(13.0, 700.0))
         .color(colors.mauve)
         .help(help)
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one field needs a label, help, value, placeholder and state accessor"
-)]
-fn labeled_field<F>(
-    kit: &kit::Kit,
-    label: &'static str,
-    help: &'static str,
-    edit: &TextEdit,
-    placeholder: &'static str,
-    access: F,
-) -> El
-where
-    F: for<'a> Fn(&'a mut AppState) -> &'a mut TextEdit + 'static,
-{
-    components::text_field(
-        kit::Field::new()
-            .label(label)
-            .control(
-                kit::TextInput::new(edit)
-                    .label(label)
-                    .placeholder(placeholder)
-                    .width(None)
-                    .on_edit(access)
-                    .build(kit),
-            )
-            .build(kit),
-    )
-    .tip(help)
 }
