@@ -1,15 +1,10 @@
 //! The `[defaults]` table: the values a new collection starts with.
 
-#![expect(
-    clippy::unnecessary_wraps,
-    reason = "serde field validators must return Result"
-)]
-
 use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
-use super::invalid;
+use super::checked;
 
 /// Starting values for a collection Ranki creates.
 ///
@@ -44,13 +39,7 @@ fn rollover_field<'de, D>(deserializer: D) -> Result<u8, D::Error>
 where
     D: Deserializer<'de>,
 {
-    match u8::deserialize(deserializer) {
-        Ok(value) if value <= 23 => Ok(value),
-        _ => {
-            invalid("defaults.rollover");
-            Ok(4)
-        }
-    }
+    checked(deserializer, "defaults.rollover", 4, |value| *value <= 23)
 }
 
 fn new_per_day_field<'de, D>(deserializer: D) -> Result<u32, D::Error>
@@ -75,13 +64,7 @@ fn limit_field<'de, D>(
 where
     D: Deserializer<'de>,
 {
-    match u32::deserialize(deserializer) {
-        Ok(value) if value <= MAX_LIMIT => Ok(value),
-        _ => {
-            invalid(field);
-            Ok(default)
-        }
-    }
+    checked(deserializer, field, default, |value| *value <= MAX_LIMIT)
 }
 
 #[cfg(test)]

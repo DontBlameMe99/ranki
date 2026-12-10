@@ -2,16 +2,11 @@
 //!
 //! These are the `[ui]` keys of `config.toml` plus the GUI's own state file.
 
-#![expect(
-    clippy::unnecessary_wraps,
-    reason = "serde field validators must return Result"
-)]
-
 use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
-use super::invalid;
+use super::{checked, invalid};
 use crate::Id;
 
 /// Which visual theme the review window should use.
@@ -101,13 +96,9 @@ fn choice_text<'de, D>(deserializer: D, key: &str) -> Result<String, D::Error>
 where
     D: Deserializer<'de>,
 {
-    match String::deserialize(deserializer) {
-        Ok(value) if !value.trim().is_empty() => Ok(value),
-        _ => {
-            invalid(key);
-            Ok(String::new())
-        }
-    }
+    checked(deserializer, key, String::new(), |value| {
+        !value.trim().is_empty()
+    })
 }
 
 fn theme_field<'de, D>(deserializer: D) -> Result<ThemeChoice, D::Error>
@@ -120,7 +111,9 @@ where
         "light" => Ok(ThemeChoice::Light),
         "system" => Ok(ThemeChoice::System),
         _ => {
-            invalid("ui.theme");
+            if !value.is_empty() {
+                invalid("ui.theme");
+            }
             Ok(ThemeChoice::System)
         }
     }
@@ -135,7 +128,9 @@ where
         "latex" => Ok(MathSyntax::Latex),
         "typst" => Ok(MathSyntax::Typst),
         _ => {
-            invalid("ui.math_syntax");
+            if !value.is_empty() {
+                invalid("ui.math_syntax");
+            }
             Ok(MathSyntax::Latex)
         }
     }
@@ -145,54 +140,32 @@ fn font_size_field<'de, D>(deserializer: D) -> Result<f32, D::Error>
 where
     D: Deserializer<'de>,
 {
-    match f32::deserialize(deserializer) {
-        Ok(value) if value.is_finite() && (8.0..=40.0).contains(&value) => {
-            Ok(value)
-        }
-        _ => {
-            invalid("ui.font_size");
-            Ok(16.0)
-        }
-    }
+    checked(deserializer, "ui.font_size", 16.0, |value| {
+        value.is_finite() && (8.0..=40.0).contains(value)
+    })
 }
 
 fn batch_size_field<'de, D>(deserializer: D) -> Result<usize, D::Error>
 where
     D: Deserializer<'de>,
 {
-    match usize::deserialize(deserializer) {
-        Ok(value) if (1..=500).contains(&value) => Ok(value),
-        _ => {
-            invalid("ui.review_batch_size");
-            Ok(20)
-        }
-    }
+    checked(deserializer, "ui.review_batch_size", 20, |value| {
+        (1..=500).contains(value)
+    })
 }
 
 fn hints_field<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
     D: Deserializer<'de>,
 {
-    bool::deserialize(deserializer).map_or_else(
-        |_| {
-            invalid("ui.show_keyboard_hints");
-            Ok(true)
-        },
-        Ok,
-    )
+    checked(deserializer, "ui.show_keyboard_hints", true, |_| true)
 }
 
 fn amoled_field<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
     D: Deserializer<'de>,
 {
-    bool::deserialize(deserializer).map_or_else(
-        |_| {
-            invalid("ui.amoled");
-            Ok(false)
-        },
-        Ok,
-    )
+    checked(deserializer, "ui.amoled", false, |_| true)
 }
 
 fn reduced_motion_field<'de, D>(
@@ -201,13 +174,7 @@ fn reduced_motion_field<'de, D>(
 where
     D: Deserializer<'de>,
 {
-    Option::<bool>::deserialize(deserializer).map_or_else(
-        |_| {
-            invalid("ui.reduce_motion");
-            Ok(None)
-        },
-        Ok,
-    )
+    checked(deserializer, "ui.reduce_motion", None, |_| true)
 }
 /// Rounds a saved rail width to whole points, so an older or hand-written
 /// file cannot bring back a fraction of a pixel.
@@ -215,13 +182,9 @@ fn nav_width_field<'de, D>(deserializer: D) -> Result<Option<f32>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    Option::<f32>::deserialize(deserializer).map_or_else(
-        |_| {
-            invalid("nav_width");
-            Ok(None)
-        },
-        |width| Ok(width.map(f32::round)),
-    )
+    let parsed: Result<Option<f32>, D::Error> =
+        checked(deserializer, "nav_width", None, |_| true);
+    parsed.map(|width| width.map(f32::round))
 }
 
 #[cfg(test)]

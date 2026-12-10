@@ -41,6 +41,7 @@ const CARD_PADDING_X: Space = Space::units(7);
 const CARD_PADDING_Y: Space = Space::SECTION;
 
 /// Cached statistics for the screen.
+#[derive(Default)]
 pub struct State {
     /// Collection stamp the cached statistics were built from.
     pub built_at: i64,
@@ -63,26 +64,6 @@ pub struct State {
     /// 0 means it still owes an alignment for the next measured width.
     pub heatmap_aligned_width: f32,
     result: PendingResult,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            built_at: 0,
-            next_day_at: 0,
-            collection_start: 0,
-            stats: Statistics::default(),
-            forecast: Vec::new(),
-            totals: DeckStats::default(),
-            error: None,
-            hover: None,
-            range: Range::Month,
-            generation: 0,
-            pending: false,
-            heatmap_aligned_width: 0.0,
-            result: PendingResult::default(),
-        }
-    }
 }
 
 impl State {

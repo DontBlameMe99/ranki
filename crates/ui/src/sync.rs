@@ -9,7 +9,6 @@ mod panel;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use ranki_sync::{MediaProgress, SyncState};
 use rune::{Cx, El, TextEdit};
@@ -145,15 +144,6 @@ impl State {
         _layer: &mut Vec<El>,
     ) {
     }
-}
-
-fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        .try_into()
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

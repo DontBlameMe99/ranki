@@ -27,18 +27,10 @@ type Report = Result<String, String>;
 
 /// The export job: whether one is running, and what the last one left for the
 /// UI thread.
+#[derive(Default)]
 pub struct Job {
     pub running: bool,
     result: Arc<Mutex<Option<Report>>>,
-}
-
-impl Default for Job {
-    fn default() -> Self {
-        Self {
-            running: false,
-            result: Arc::new(Mutex::new(None)),
-        }
-    }
 }
 
 /// The paths one export reads from, and the file it fills.

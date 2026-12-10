@@ -1,10 +1,5 @@
 //! The `[sync]` table and the `AnkiWeb` host key it points at.
 
-#![expect(
-    clippy::unnecessary_wraps,
-    reason = "serde field validators must return Result"
-)]
-
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -15,7 +10,7 @@ use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
-use super::invalid;
+use super::checked;
 use super::section_value;
 use super::warn;
 
@@ -154,39 +149,23 @@ fn optional_text<'de, D>(
 where
     D: Deserializer<'de>,
 {
-    match Option::<String>::deserialize(deserializer) {
-        Ok(Some(value)) if !value.trim().is_empty() => Ok(Some(value)),
-        _ => {
-            invalid(key);
-            Ok(None)
-        }
-    }
+    checked(deserializer, key, None, |value| {
+        value.as_ref().is_some_and(|text| !text.trim().is_empty())
+    })
 }
 
 fn sync_enabled_field<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
     D: Deserializer<'de>,
 {
-    bool::deserialize(deserializer).map_or_else(
-        |_| {
-            invalid("sync.enabled");
-            Ok(false)
-        },
-        Ok,
-    )
+    checked(deserializer, "sync.enabled", false, |_| true)
 }
 
 fn sync_auto_field<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
     D: Deserializer<'de>,
 {
-    bool::deserialize(deserializer).map_or_else(
-        |_| {
-            invalid("sync.auto_sync");
-            Ok(true)
-        },
-        Ok,
-    )
+    checked(deserializer, "sync.auto_sync", true, |_| true)
 }
 
 fn sync_username_field<'de, D>(
@@ -209,26 +188,16 @@ fn retries_field<'de, D>(deserializer: D) -> Result<u8, D::Error>
 where
     D: Deserializer<'de>,
 {
-    match u8::deserialize(deserializer) {
-        Ok(value) if value <= 5 => Ok(value),
-        _ => {
-            invalid("sync.retries");
-            Ok(2)
-        }
-    }
+    checked(deserializer, "sync.retries", 2, |value| *value <= 5)
 }
 
 fn backoff_field<'de, D>(deserializer: D) -> Result<u64, D::Error>
 where
     D: Deserializer<'de>,
 {
-    match u64::deserialize(deserializer) {
-        Ok(value) if value <= 10_000 => Ok(value),
-        _ => {
-            invalid("sync.backoff_ms");
-            Ok(1_000)
-        }
-    }
+    checked(deserializer, "sync.backoff_ms", 1_000, |value| {
+        *value <= 10_000
+    })
 }
 
 #[cfg(test)]

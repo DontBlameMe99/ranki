@@ -52,21 +52,16 @@ pub enum DeckKind {
 }
 
 impl DeckKind {
+    const TABLE: &[(Self, i32)] = &[(Self::Normal, 0), (Self::Filtered, 1)];
+
     #[must_use]
-    pub const fn code(self) -> i32 {
-        match self {
-            Self::Normal => 0,
-            Self::Filtered => 1,
-        }
+    pub fn code(self) -> i32 {
+        crate::code_of(Self::TABLE, self, 0)
     }
 
     #[must_use]
-    pub const fn from_code(code: i32) -> Self {
-        if code == 0 {
-            Self::Normal
-        } else {
-            Self::Filtered
-        }
+    pub fn from_code(code: i32) -> Self {
+        crate::enum_of(Self::TABLE, code, Self::Filtered)
     }
 }
 
@@ -81,21 +76,16 @@ pub enum LeechAction {
 }
 
 impl LeechAction {
+    const TABLE: &[(Self, u32)] = &[(Self::Suspend, 0), (Self::TagOnly, 1)];
+
     #[must_use]
-    pub const fn code(self) -> u32 {
-        match self {
-            Self::Suspend => 0,
-            Self::TagOnly => 1,
-        }
+    pub fn code(self) -> u32 {
+        crate::code_of(Self::TABLE, self, 0)
     }
 
     #[must_use]
-    pub const fn from_code(code: u32) -> Self {
-        if code == 0 {
-            Self::Suspend
-        } else {
-            Self::TagOnly
-        }
+    pub fn from_code(code: u32) -> Self {
+        crate::enum_of(Self::TABLE, code, Self::TagOnly)
     }
 }
 

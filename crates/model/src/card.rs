@@ -17,25 +17,22 @@ pub enum CardType {
 }
 
 impl CardType {
+    const TABLE: &[(Self, i64)] = &[
+        (Self::New, 0),
+        (Self::Learning, 1),
+        (Self::Review, 2),
+        (Self::Relearning, 3),
+    ];
+
     #[must_use]
-    pub const fn code(self) -> i64 {
-        match self {
-            Self::New => 0,
-            Self::Learning => 1,
-            Self::Review => 2,
-            Self::Relearning => 3,
-        }
+    pub fn code(self) -> i64 {
+        crate::code_of(Self::TABLE, self, 0)
     }
 
     /// Unknown values are treated as new, matching Anki's tolerant readers.
     #[must_use]
-    pub const fn from_code(code: i64) -> Self {
-        match code {
-            1 => Self::Learning,
-            2 => Self::Review,
-            3 => Self::Relearning,
-            _ => Self::New,
-        }
+    pub fn from_code(code: i64) -> Self {
+        crate::enum_of(Self::TABLE, code, Self::New)
     }
 }
 
@@ -52,33 +49,26 @@ pub enum CardQueue {
 }
 
 impl CardQueue {
+    const TABLE: &[(Self, i64)] = &[
+        (Self::New, 0),
+        (Self::Learning, 1),
+        (Self::Review, 2),
+        (Self::DayLearning, 3),
+        (Self::Suspended, -1),
+        (Self::Buried, -2),
+        (Self::ManuallyBuried, -3),
+        (Self::Preview, 4),
+    ];
+
     #[must_use]
-    pub const fn code(self) -> i64 {
-        match self {
-            Self::New => 0,
-            Self::Learning => 1,
-            Self::Review => 2,
-            Self::DayLearning => 3,
-            Self::Suspended => -1,
-            Self::Buried => -2,
-            Self::ManuallyBuried => -3,
-            Self::Preview => 4,
-        }
+    pub fn code(self) -> i64 {
+        crate::code_of(Self::TABLE, self, -1)
     }
 
     /// Unknown values are treated as suspended so they are never shown by accident.
     #[must_use]
-    pub const fn from_code(code: i64) -> Self {
-        match code {
-            0 => Self::New,
-            1 => Self::Learning,
-            2 => Self::Review,
-            3 => Self::DayLearning,
-            -2 => Self::Buried,
-            -3 => Self::ManuallyBuried,
-            4 => Self::Preview,
-            _ => Self::Suspended,
-        }
+    pub fn from_code(code: i64) -> Self {
+        crate::enum_of(Self::TABLE, code, Self::Suspended)
     }
 
     #[must_use]

@@ -1,19 +1,12 @@
 //! Session clock, progress fraction, elapsed time, and summary copy.
 
 use std::collections::VecDeque;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use ranki_model::{Card, CardType, DeckStats, DeckSteps, Rating};
 
 use crate::app::{State as AppState, View};
 
-pub(super) fn now_secs() -> i64 {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    i64::try_from(secs).unwrap_or(0)
-}
+pub(super) use crate::app::now_secs;
 
 #[expect(
     clippy::cast_possible_truncation,

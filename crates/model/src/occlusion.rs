@@ -4,7 +4,6 @@
 //! Anki's `Occlusion` field and drawn by the add-card editor.
 
 use std::fmt::Write as _;
-use std::fs;
 use std::io;
 use std::path::Path;
 
@@ -17,8 +16,9 @@ pub const MIN_MASK_SIZE: f32 = 0.01;
 const DEFAULT_STEP: f32 = 0.04;
 
 /// Shape kinds Anki stores in an `Occlusion` field.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MaskShape {
+    #[default]
     Rect,
     Ellipse,
     Polygon,
@@ -47,7 +47,7 @@ impl MaskShape {
 }
 
 /// Mask geometry, relative to the image: all values are `0..=1`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NormalizedRect {
     pub left: f32,
     pub top: f32,
@@ -113,7 +113,7 @@ pub fn contain_rect(
 }
 
 /// One drawn occlusion shape.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct OcclusionMask {
     pub shape: MaskShape,
     /// Bounding box in image-relative coordinates. For a label it holds the
@@ -127,24 +127,6 @@ pub struct OcclusionMask {
     pub font_size: f32,
     /// One-based cloze ordinal. A label carries `0` and makes no card.
     pub ordinal: u32,
-}
-
-impl Default for OcclusionMask {
-    fn default() -> Self {
-        Self {
-            shape: MaskShape::Rect,
-            rect: NormalizedRect {
-                left: 0.0,
-                top: 0.0,
-                width: 0.0,
-                height: 0.0,
-            },
-            points: Vec::new(),
-            text: String::new(),
-            font_size: 0.0,
-            ordinal: 0,
-        }
-    }
 }
 
 impl OcclusionMask {
@@ -298,24 +280,6 @@ pub fn is_image_name(name: &str) -> bool {
             .iter()
             .any(|known| known.eq_ignore_ascii_case(extension))
     })
-}
-
-/// Image files in `dir`, sorted by name. A missing directory lists nothing.
-#[must_use]
-pub fn media_images(dir: &Path) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut names = entries
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            entry.file_type().is_ok_and(|kind| kind.is_file())
-                && is_image_name(&entry.file_name().to_string_lossy())
-        })
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-    names.sort();
-    names
 }
 
 /// Copies `source` into the collection media directory and returns its file

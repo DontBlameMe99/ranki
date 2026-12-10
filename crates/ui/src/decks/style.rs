@@ -1,7 +1,5 @@
 //! Deck screen colors and the local clock helper.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use crate::{app::State as AppState, theme::Style};
 
 pub(super) fn state_colors(state: &AppState) -> Style {
@@ -12,12 +10,4 @@ pub(super) fn contains_lowercase(haystack: &str, needle_lower: &str) -> bool {
     haystack.to_lowercase().contains(needle_lower)
 }
 
-pub fn unix_now() -> i64 {
-    i64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs(),
-    )
-    .unwrap_or(i64::MAX)
-}
+pub use crate::app::now_secs as unix_now;

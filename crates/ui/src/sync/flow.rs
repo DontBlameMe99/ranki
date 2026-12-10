@@ -378,7 +378,7 @@ mod tests {
         MEDIA_RETRIES, MEDIA_RETRY_SECONDS, RETURN_SYNC_SECONDS, adopt_startup,
         focus, foreground, poll, return_to_app,
     };
-    use crate::sync::now_secs;
+    use crate::app::now_secs;
 
     /// A window whose media runner counts calls instead of reaching the
     /// network.

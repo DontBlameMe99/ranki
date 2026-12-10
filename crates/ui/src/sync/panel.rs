@@ -15,7 +15,7 @@ use crate::{
 
 use super::SyncActivity;
 use super::actions::{resolve_conflict, sign_in, sign_out, start_sync};
-use super::now_secs;
+use crate::app::now_secs;
 use crate::theme::Pad;
 use crate::theme::Space;
 

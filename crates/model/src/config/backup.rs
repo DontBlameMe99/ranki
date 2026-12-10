@@ -1,15 +1,10 @@
 //! The `[backup]` table: automatic collection backups on launch.
 
-#![expect(
-    clippy::unnecessary_wraps,
-    reason = "serde field validators must return Result"
-)]
-
 use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
-use super::invalid;
+use super::checked;
 
 /// How many older copies a launch keeps beside the newest one.
 pub const MAX_BACKUP_KEEP: u32 = 99;
@@ -39,26 +34,16 @@ fn enabled_field<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
     D: Deserializer<'de>,
 {
-    bool::deserialize(deserializer).map_or_else(
-        |_| {
-            invalid("backup.enabled");
-            Ok(true)
-        },
-        Ok,
-    )
+    checked(deserializer, "backup.enabled", true, |_| true)
 }
 
 fn keep_field<'de, D>(deserializer: D) -> Result<u32, D::Error>
 where
     D: Deserializer<'de>,
 {
-    match u32::deserialize(deserializer) {
-        Ok(value) if value <= MAX_BACKUP_KEEP => Ok(value),
-        _ => {
-            invalid("backup.keep");
-            Ok(DEFAULT_BACKUP_KEEP)
-        }
-    }
+    checked(deserializer, "backup.keep", DEFAULT_BACKUP_KEEP, |value| {
+        *value <= MAX_BACKUP_KEEP
+    })
 }
 
 #[cfg(test)]

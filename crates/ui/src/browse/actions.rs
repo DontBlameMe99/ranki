@@ -6,7 +6,6 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use ranki_model::{
     Card, CardQueue, Id, Note, NoteModel, RemovedCards, Store, StoreError,
@@ -15,7 +14,7 @@ use ranki_motion::animations;
 use rune::{Key, KeyEvent, PointerPress, Tx};
 
 use crate::app::{
-    SetAside, State as AppState, ToastKind, UiAction, View, dispatch,
+    SetAside, State as AppState, ToastKind, UiAction, View, dispatch, now_secs,
     set_aside_for_key,
 };
 use crate::{add_card, review};
@@ -1052,12 +1051,4 @@ fn count_message(
         format!("{changed} cards {done}")
     };
     (ToastKind::Success, message)
-}
-
-fn now_secs() -> i64 {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    i64::try_from(secs).unwrap_or(0)
 }
