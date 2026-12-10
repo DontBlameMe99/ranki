@@ -597,7 +597,7 @@ fn changing_the_note_type_reshapes_the_note_cards() {
 
     let reversed = store
         .ensure_model(StockModelKind::BasicAndReversed)
-        .expect("reversed model");
+        .expect("optional reversed model");
     let mut edited = store.note(first.note_id).expect("note").expect("exists");
     edited.model_id = reversed.id;
     store.update_note(&edited, 1).expect("change type");
@@ -1009,4 +1009,148 @@ fn search_grammar_or_not_groups_and_unknown_operands() {
     assert!(store.find_cards("alpha bogus:1").is_err());
     assert!(store.browse_cards("bogus:1").is_err());
     assert!(store.find_cards("alpha OR").is_err());
+}
+
+/// Operator results below follow the Anki meanings: young review cards have
+/// interval under 21 days and mature ones 21 or more, added and edited count
+/// days back from the next day boundary, and rated reads the review log.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fabricated collection covers every operator"
+)]
+fn search_operators_match_anki_meanings() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let now_ms = now.saturating_mul(1_000);
+    let mut labels = BTreeMap::new();
+    let mut card_ids = BTreeMap::new();
+    {
+        let mut store = Collection::open(&path).expect("open");
+        for (front, back, tags, label) in [
+            ("dog alpha", "one", vec!["leech"], "A"),
+            ("beta", "dog two", vec!["marked"], "B"),
+            ("gamma dog", "three", vec![], "C"),
+            ("delta", "four", vec![], "D"),
+            ("echo", "five", vec![], "E"),
+            ("foxtrot", "six", vec![], "F"),
+        ] {
+            let ids =
+                store.add_note(&note(&[front, back], &tags)).expect("note");
+            labels.insert(ids[0], label);
+            card_ids.insert(label, ids[0]);
+        }
+        let reversed = store
+            .ensure_model(StockModelKind::BasicOptionalReversed)
+            .expect("optional reversed model");
+        let mut wide = note(&["rev front", "rev back", "dog tail"], &[]);
+        wide.model_id = reversed.id;
+        let ids = store.add_note(&wide).expect("wide note");
+        for id in &ids {
+            labels.insert(*id, "G");
+        }
+        card_ids.insert("G", ids[0]);
+    }
+    let card = |label: &str| card_ids[label];
+    {
+        let conn = Connection::open(&path).expect("write connection");
+        // (label, type, ivl, reps, lapses)
+        for (label, card_type, ivl, reps, lapses) in [
+            ("A", 2, 25, 12, 3),
+            ("B", 2, 10, 4, 1),
+            ("C", 2, 21, 0, 0),
+            ("D", 0, 0, 0, 0),
+            ("E", 0, 0, 0, 0),
+            ("F", 0, 0, 0, 0),
+        ] {
+            conn.execute(
+                "UPDATE cards SET type = ?1, ivl = ?2, reps = ?3, lapses = ?4 \
+                 WHERE id = ?5",
+                rusqlite::params![card_type, ivl, reps, lapses, card(label)],
+            )
+            .expect("card update");
+        }
+        let note_b = conn
+            .query_row(
+                "SELECT nid FROM cards WHERE id = ?1",
+                rusqlite::params![card("B")],
+                |row| row.get::<_, i64>(0),
+            )
+            .expect("note B");
+        conn.execute("UPDATE notes SET mod = 0", [])
+            .expect("clear note mod");
+        conn.execute(
+            "UPDATE notes SET mod = ?1 WHERE id = ?2",
+            rusqlite::params![now, note_b],
+        )
+        .expect("note mod");
+        conn.execute(
+            "UPDATE cards SET nid = ?1 WHERE id = ?2",
+            rusqlite::params![now_ms - 10 * 86_400_000, card("F")],
+        )
+        .expect("old note id");
+        for (id, label, ease, time_ms) in [
+            (now_ms, "A", 3, 12_500),
+            (now_ms - 1_000, "A", 2, 3_000),
+            (now_ms - 2_000, "B", 1, 3_000),
+            (now_ms - 10 * 86_400_000, "C", 4, 60_000),
+        ] {
+            conn.execute(
+                "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, \
+                 time, type) VALUES (?1, ?2, -1, ?3, 1, 0, 2500, ?4, 1)",
+                rusqlite::params![id, card(label), ease, time_ms],
+            )
+            .expect("revlog");
+        }
+    }
+    let store = Collection::open(&path).expect("reopen");
+    let found = |query: &str| {
+        let mut names: Vec<&str> = store
+            .find_cards(query)
+            .unwrap_or_else(|error| panic!("{query}: {error}"))
+            .iter()
+            .map(|id| labels[id])
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(found("is:mature"), ["A", "C"]);
+    assert_eq!(found("is:young"), ["B"]);
+    assert_eq!(found("is:leech"), ["A"]);
+    assert_eq!(found("is:marked"), ["B"]);
+    assert_eq!(found("prop:reps>=4"), ["A", "B"]);
+    assert_eq!(found("prop:lapses>1"), ["A"]);
+    assert_eq!(found("prop:secs>10"), ["A", "C"]);
+    assert_eq!(found("prop:secs=15"), ["A"]);
+    assert_eq!(found("prop:time=3"), ["B"]);
+    assert_eq!(found("added:1"), ["A", "B", "C", "D", "E", "G", "G"]);
+    assert_eq!(found("added:30"), ["A", "B", "C", "D", "E", "F", "G", "G"]);
+    assert_eq!(found("edited:1"), ["B"]);
+    assert_eq!(found("rated:1"), ["A", "B"]);
+    assert_eq!(found("rated:1:1"), ["B"]);
+    assert_eq!(found("rated:1:3"), ["A"]);
+    assert_eq!(found("rated:30"), ["A", "B", "C"]);
+    assert_eq!(
+        found(&format!("cid:{},{}", card("A"), card("C"))),
+        ["A", "C"]
+    );
+    let note_b = store.card(card("B")).expect("card").expect("card").note_id;
+    assert_eq!(found(&format!("nid:{note_b}")), ["B"]);
+    assert_eq!(found("Front:dog"), ["A", "C"]);
+    assert_eq!(found("front:dog"), ["A", "C"]);
+    assert_eq!(found("Fr*:dog"), ["A", "C"]);
+    assert_eq!(found("Back:dog"), ["B"]);
+    assert_eq!(found("\"Add Reverse:dog\""), ["G", "G"]);
+    assert_eq!(store.browse_cards("Front:dog").expect("browse").len(), 2);
+    for query in [
+        "Nope:dog",
+        "added:abc",
+        "rated:1:9",
+        "rated:x",
+        "cid:12x",
+        "cid:",
+        "prop:reps<-1",
+    ] {
+        assert!(store.find_cards(query).is_err(), "{query}");
+    }
 }

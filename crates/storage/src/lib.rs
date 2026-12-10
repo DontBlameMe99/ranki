@@ -15,7 +15,11 @@
 //! - `deck:Name` matches a deck and all of its subdecks.
 //! - `tag:Name` matches a note tag.
 //! - `note:Name` matches a note model name.
-//! - `is:new`, `is:learn`, `is:review`, `is:suspended`, `is:buried`.
+//! - `is:new`, `is:learn`, `is:review`, `is:suspended`, `is:buried`,
+//!   `is:young`, `is:mature`, `is:leech`, `is:marked`.
+//! - `prop:due`, `prop:ivl`, `prop:reps`, `prop:lapses`, `prop:secs`.
+//! - `added:N`, `edited:N`, `rated:N`, `cid:ID`, `nid:ID`, and field scoped
+//!   searches such as `Front:text`.
 //! - Plain words match note fields. `*` matches any number of characters.
 //! - Quoted text keeps spaces inside one term. Terms combine with AND, `OR`
 //!   and parentheses group them, and a leading `-` negates a term or group.

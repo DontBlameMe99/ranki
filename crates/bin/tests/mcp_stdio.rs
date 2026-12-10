@@ -392,6 +392,8 @@ fn stdio_rejects_unconfirmed_and_invalid_calls() {
         client.invalid_params("find_cards", json!({"query": "  "})),
         "query must not be empty"
     );
+    let bogus = client.tool_failure("find_cards", json!({"query": "bogus:1"}));
+    assert!(bogus.contains("unsupported search operand"), "{bogus}");
     assert_eq!(
         client.invalid_params("due_cards", json!({"limit": 201})),
         "limit must be between 1 and 200"

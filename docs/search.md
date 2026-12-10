@@ -9,8 +9,18 @@
 | `tag:TAG` | Cards whose notes carry the tag. |
 | `note:TYPE` | Cards of a note type. |
 | `is:new`, `is:learn`, `is:review`, `is:due`, `is:suspended`, `is:buried` | Card state. |
+| `is:young`, `is:mature` | Review cards by interval. Young is under 21 days, mature is 21 or more. |
+| `is:leech`, `is:marked` | Notes with the `leech` or `marked` tag. |
 | `prop:due<OP>N` | Days away from today. |
 | `prop:ivl<OP>N` | Interval in days. |
+| `prop:reps<OP>N` | Times answered. |
+| `prop:lapses<OP>N` | Times forgotten. |
+| `prop:secs<OP>N`, `prop:time<OP>N` | Total review time in seconds. |
+| `added:N` | Notes added in the last N days, by note id time. |
+| `edited:N` | Notes edited in the last N days. |
+| `rated:N`, `rated:N:E` | Cards answered in the last N days, optionally button E (1 to 4). |
+| `cid:ID,...`, `nid:ID,...` | Card or note ids. |
+| `FIELD:text` | Notes whose field contains text, such as `Front:dog`. |
 | plain text | Note fields. Quotes group words and `*` is a wildcard. |
 
 The browser's search box also matches plain text against tags, deck names, and
@@ -21,10 +31,13 @@ than AND, so `alpha beta OR gamma` means `(alpha beta) OR gamma`. A leading
 `-` negates a term or a group, as in `-beta` and `-(alpha OR beta)`, and
 parentheses group terms. Quotes keep words such as `or` literal. An unknown
 operand such as `bogus:1` is an error, not a plain text search. A quoted or
-escaped colon stays plain text, so `"12:30"` and `12\:30` search for a colon.
+escaped colon stays plain text, so `"12:30"` and `12\:30` search for a colon,
+unless the quoted text names a field, as in `"Add Reverse:dog"`.
 `<OP>` is one of `=`, `!=`, `<`, `<=`, `>`, `>=`. `prop:due` counts days from
 today, so `0` is today and `-1` is yesterday, and it only reads cards in a
-queue, so new, suspended, and buried cards never match.
+queue, so new, suspended, and buried cards never match. A field search
+matches inside that one field only, so `Front:dog` never matches text that
+spans the join between fields.
 
 ```bash
 ranki search 'deck:Languages prop:due<=7 prop:ivl>=21'

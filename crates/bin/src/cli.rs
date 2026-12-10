@@ -304,7 +304,9 @@ pub enum Command {
     /// Find cards with an Anki-style query.
     Search {
         /// Supports `deck:`, `tag:`, `note:`, `is:`, `prop:due`, `prop:ivl`,
-        /// quoted text, `*`, `OR`, `-` negation, and parentheses.
+        /// `prop:reps`, `prop:lapses`, `prop:secs`, `added:`, `edited:`,
+        /// `rated:`, `cid:`, `nid:`, field searches, quoted text, `*`, `OR`,
+        /// `-` negation, and parentheses.
         ///
         /// Prints one card id per line in search order. Use `--limit` and
         /// `--offset` to page through results, and `--long` to include fields.

@@ -361,4 +361,39 @@ mod tests {
             "outer inner end"
         );
     }
+
+    #[test]
+    fn find_cards_rejects_unknown_operands() {
+        let (_dir, mut store) = fixture();
+        add_card(&mut store);
+        for query in ["bogus:1", "rated:1:9"] {
+            let params = json!({"query": query});
+            let error = dispatch(
+                &mut store,
+                media(),
+                "findCards",
+                &params,
+                &scheduler(),
+                MathSyntax::Latex,
+            )
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("unsupported search operand")
+                    || error.to_string().contains("invalid rated:"),
+                "{query}: {error}"
+            );
+        }
+        let params = json!({"query": "Front:*"});
+        assert!(
+            dispatch(
+                &mut store,
+                media(),
+                "findCards",
+                &params,
+                &scheduler(),
+                MathSyntax::Latex,
+            )
+            .is_ok()
+        );
+    }
 }
