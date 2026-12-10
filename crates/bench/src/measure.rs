@@ -608,8 +608,8 @@ fn measure_gui(fixture: &Fixture, recorder: &mut Recorder) -> BenchResult<()> {
         },
     )?;
     recorder.measure_with_setup(
-        "gui/frame/deck-rebuild",
-        "render the deck tree frame after a refresh within 100 ms",
+        "gui/frame/reveal",
+        "render the answer reveal frame within 100 ms",
         100.0,
         10,
         1,
