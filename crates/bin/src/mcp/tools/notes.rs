@@ -18,6 +18,7 @@ use crate::mcp::inputs::validate_fields;
 use crate::mcp::views::NoteCards;
 use crate::mcp::views::NoteView;
 use crate::mcp::views::note_view;
+use crate::store::check_expected_modified;
 
 pub(super) fn get_note(
     server: &RankiMcp,
@@ -92,12 +93,8 @@ pub(super) fn update_note(
             input.id
         )))
     })?;
-    if input
-        .expected_modified
-        .is_some_and(|expected| expected != note.modified)
-    {
-        return Err(ToolError::call("note changed; read it again"));
-    }
+    check_expected_modified(note.modified, input.expected_modified)
+        .map_err(ToolError::call)?;
     if let Some(editor_text) = input.fields {
         let loaded = ranki_math::to_editor(server.math_syntax, &note.fields);
         let missing = loaded

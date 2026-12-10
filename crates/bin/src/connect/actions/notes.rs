@@ -21,13 +21,14 @@ use crate::connect::actions::media::prepare_media;
 use crate::connect::actions::media::publish_media;
 use crate::connect::actions::media::rollback_media;
 use crate::connect::actions::media::stage_media;
-use crate::connect::params::find_deck;
-use crate::connect::params::find_model;
 use crate::connect::params::member;
 use crate::connect::params::param_ids;
 use crate::connect::params::param_str;
 use crate::connect::rpc::RpcError;
 use crate::connect::rpc::math_rpc_error;
+use crate::store::find_deck_named;
+use crate::store::find_model_by_id;
+use crate::store::find_model_named;
 
 struct NoteRequest<'a> {
     note: &'a Value,
@@ -91,9 +92,9 @@ pub fn add_note(
 
     let decks = store.deck_list()?;
     let models = store.models()?;
-    let deck = find_deck(&decks, deck_name)
+    let deck = find_deck_named(&decks, deck_name)
         .ok_or_else(|| format!("deck not found: {deck_name}"))?;
-    let model = find_model(&models, model_name)
+    let model = find_model_named(&models, model_name)
         .ok_or_else(|| format!("model not found: {model_name}"))?;
 
     for key in fields.keys() {
@@ -173,10 +174,8 @@ pub fn update_note_fields(
     let mut stored = store
         .note(id)?
         .ok_or_else(|| format!("note not found: {id}"))?;
-    let model = store
-        .models()?
-        .into_iter()
-        .find(|model| model.id == stored.model_id)
+    let models = store.models()?;
+    let model = find_model_by_id(&models, stored.model_id)
         .ok_or_else(|| format!("model not found: {}", stored.model_id))?;
     for key in supplied.keys() {
         if !model
@@ -254,7 +253,7 @@ fn note_options(
             .ok_or("invalid parameter: duplicateScopeOptions")?;
         match scoped_options.get("deckName") {
             Some(Value::String(name)) if !name.trim().is_empty() => {
-                let deck = find_deck(decks, name)
+                let deck = find_deck_named(decks, name)
                     .ok_or_else(|| format!("deck not found: {name}"))?;
                 duplicate_scope.deck_id = Some(deck.id);
             }

@@ -13,13 +13,16 @@ use crate::CliError;
 use crate::CliResult;
 use crate::cli::DeckRef;
 use crate::cli::ModelRef;
-use crate::commands::decks::resolve_deck;
-use crate::commands::models::resolve_model;
 use crate::commands::shared::prune_media;
 use crate::output::emit_status;
-use crate::output::math_error_json;
 use crate::output::write_json;
 use crate::output::write_line;
+use crate::store::check_expected_modified;
+use crate::store::math_error_value;
+use crate::store::model_by_id;
+use crate::store::resolve_deck_ref;
+use crate::store::resolve_model_ref;
+use crate::store::validate_note_fields;
 
 #[expect(
     clippy::too_many_arguments,
@@ -33,7 +36,7 @@ pub fn convert_math_fields(
 ) -> CliResult<Vec<String>> {
     ranki_math::to_storage(syntax, fields, loaded).map_err(|errors| {
         if json {
-            let _ = write_json(&math_error_json(&errors));
+            let _ = write_json(&math_error_value(&errors));
         }
         let messages = errors
             .iter()
@@ -55,24 +58,10 @@ fn build_note(
     fields: Vec<String>,
     tags: Vec<String>,
 ) -> CliResult<NewNote> {
-    let model_id = resolve_model(collection, model)?;
-    let deck_id = resolve_deck(collection, deck)?;
-    let model = collection
-        .models()?
-        .into_iter()
-        .find(|entry| entry.id == model_id)
-        .ok_or_else(|| {
-            CliError::Message(format!("model not found: {model_id}"))
-        })?;
-    if fields.len() != model.fields.len() {
-        return Err(CliError::Message(format!(
-            "{} fields for {}; expected {} in order: {}",
-            fields.len(),
-            model.name,
-            model.fields.len(),
-            model.fields.join(", ")
-        )));
-    }
+    let model_id = resolve_model_ref(collection, model, true)?;
+    let deck_id = resolve_deck_ref(collection, deck)?;
+    let model = model_by_id(collection, model_id)?;
+    validate_note_fields(&model, &fields, false).map_err(CliError::Message)?;
     Ok(NewNote {
         model_id,
         deck_id,
@@ -136,7 +125,7 @@ pub fn print_note_edit(
     }
     let deck_id = deck
         .as_ref()
-        .map(|selected| resolve_deck(collection, selected))
+        .map(|selected| resolve_deck_ref(collection, selected))
         .transpose()?;
     collection.update_note_checked(&note, deck_id, expected_modified)?;
     let modified = collection
@@ -159,36 +148,10 @@ fn validate_note_edit(
     fields: &[String],
     expected_modified: Option<i64>,
 ) -> CliResult<()> {
-    if expected_modified.is_some_and(|expected| expected != note.modified) {
-        return Err(CliError::Message(String::from(
-            "note changed; read it again",
-        )));
-    }
-    let Some(model) = collection
-        .models()?
-        .into_iter()
-        .find(|model| model.id == note.model_id)
-    else {
-        return Err(CliError::Message(format!(
-            "model not found: {}",
-            note.model_id
-        )));
-    };
-    if !fields.is_empty() && fields.len() != model.fields.len() {
-        return Err(CliError::Message(format!(
-            "{} fields for {}; expected {} in order: {}",
-            fields.len(),
-            model.name,
-            model.fields.len(),
-            model.fields.join(", ")
-        )));
-    }
-    if fields.first().is_some_and(|field| field.trim().is_empty()) {
-        return Err(CliError::Message(String::from(
-            "first field must not be empty",
-        )));
-    }
-    Ok(())
+    check_expected_modified(note.modified, expected_modified)
+        .map_err(CliError::Message)?;
+    let model = model_by_id(collection, note.model_id)?;
+    validate_note_fields(&model, fields, true).map_err(CliError::Message)
 }
 
 #[expect(

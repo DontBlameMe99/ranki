@@ -1,8 +1,6 @@
 //! Parameter access and name lookups shared by the action handlers.
 
-use ranki_model::Deck;
 use ranki_model::Id;
-use ranki_model::NoteModel;
 use serde_json::Value;
 
 use crate::connect::rpc::RpcError;
@@ -34,19 +32,4 @@ pub fn param_ids(params: &Value, key: &str) -> Result<Vec<Id>, RpcError> {
             })
         })
         .collect()
-}
-
-pub fn find_deck<'a>(decks: &'a [Deck], name: &str) -> Option<&'a Deck> {
-    decks
-        .iter()
-        .find(|deck| deck.name.eq_ignore_ascii_case(name))
-}
-
-pub fn find_model<'a>(
-    models: &'a [NoteModel],
-    name: &str,
-) -> Option<&'a NoteModel> {
-    models
-        .iter()
-        .find(|model| model.name.eq_ignore_ascii_case(name))
 }

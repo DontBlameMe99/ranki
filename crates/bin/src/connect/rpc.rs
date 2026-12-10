@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::error::ErrorCode;
 use crate::error::InterfaceError;
+use crate::store::math_error_message;
 
 pub const API_VERSION: u32 = 6;
 pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
@@ -51,15 +52,7 @@ impl RpcResponse {
 }
 
 pub fn math_rpc_error(errors: &[FieldError]) -> RpcError {
-    let messages = errors
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join("; ");
-    InterfaceError::new(
-        ErrorCode::InvalidData,
-        format!("invalid math: {messages}"),
-    )
+    InterfaceError::new(ErrorCode::InvalidData, math_error_message(errors))
 }
 
 pub fn parse_request(body: &[u8]) -> Result<RpcRequest, RpcResponse> {

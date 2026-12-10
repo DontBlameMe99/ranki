@@ -21,11 +21,11 @@ use std::path::PathBuf;
 use crate::CliError;
 use crate::CliResult;
 use crate::cli::DeckRef;
-use crate::cli::ModelRef;
-use crate::commands::decks::resolve_deck;
-use crate::commands::models::resolve_model;
 use crate::commands::notes::convert_math_fields;
 use crate::output::write_line;
+use crate::store::find_model_by_id;
+use crate::store::resolve_deck_ref;
+use crate::store::resolve_model_name;
 
 /// `--rect`/`--ellipse` coordinates: normalized, comma separated.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -117,17 +117,11 @@ fn occlusion_text(
 }
 
 fn image_occlusion_model(collection: &mut Collection) -> CliResult<Id> {
-    let model_id = resolve_model(
-        collection,
-        &ModelRef::Name("Image Occlusion".to_owned()),
-    )?;
-    let model = collection
-        .models()?
-        .into_iter()
-        .find(|entry| entry.id == model_id)
-        .ok_or_else(|| {
-            CliError::Message("image occlusion model missing".into())
-        })?;
+    let model_id = resolve_model_name(collection, "Image Occlusion", true)?;
+    let models = collection.models()?;
+    let model = find_model_by_id(&models, model_id).ok_or_else(|| {
+        CliError::Message("image occlusion model missing".into())
+    })?;
     if model.fields.len() != 5 {
         return Err(CliError::Message(format!(
             "image occlusion model needs 5 fields, found {}",
@@ -205,7 +199,7 @@ pub fn add_image_occlusion(
     json: bool,
 ) -> CliResult<()> {
     let occlusion = occlusion_text(occlusions, &shapes(rects, ellipses))?;
-    let deck_id = resolve_deck(collection, deck)?;
+    let deck_id = resolve_deck_ref(collection, deck)?;
     let model_id = image_occlusion_model(collection)?;
     let media_name = safe_media_name(image)?;
     fs::create_dir_all(media_dir)?;

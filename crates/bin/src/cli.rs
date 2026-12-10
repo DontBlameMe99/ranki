@@ -10,7 +10,6 @@ use ranki_format::UpdateCondition;
 use ranki_model::FilteredOrder;
 use ranki_model::Id;
 use ranki_model::Rating;
-use ranki_model::config::MAX_LIMIT;
 use std::env;
 use std::fmt;
 use std::fmt::Display;
@@ -22,6 +21,8 @@ use std::str::FromStr;
 
 use crate::commands::occlusion::MaskRect;
 use crate::commands::occlusion::parse_rect;
+use crate::store::validate_daily_limit;
+use crate::store::validate_rollover;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelRef {
@@ -677,20 +678,14 @@ fn parse_daily_limit(value: &str) -> Result<u32, String> {
     let limit = value
         .parse::<u32>()
         .map_err(|_| format!("invalid limit '{value}'"))?;
-    if limit > MAX_LIMIT {
-        return Err(format!("limit must be between 0 and {MAX_LIMIT}"));
-    }
-    Ok(limit)
+    validate_daily_limit(limit)
 }
 
 fn parse_rollover(value: &str) -> Result<u8, String> {
     let hour = value
         .parse::<u8>()
         .map_err(|_| format!("invalid rollover hour '{value}'"))?;
-    if hour > 23 {
-        return Err(String::from("rollover hour must be between 0 and 23"));
-    }
-    Ok(hour)
+    validate_rollover(hour)
 }
 
 fn parse_interval_days(value: &str) -> Result<i32, String> {

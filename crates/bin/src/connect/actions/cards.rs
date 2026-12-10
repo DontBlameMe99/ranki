@@ -211,8 +211,8 @@ fn card_info(
     let note = store.note(card.note_id)?;
     let model = note
         .as_ref()
-        .and_then(|entry| models.iter().find(|item| item.id == entry.model_id));
-    let deck = decks.iter().find(|entry| entry.id == card.deck_id);
+        .and_then(|entry| store::find_model_by_id(models, entry.model_id));
+    let deck = store::find_deck_by_id(decks, card.deck_id);
     let (question, answer) =
         if let (Some(found_model), Some(found_note)) = (model, note.as_ref()) {
             rendered_sides(found_model, found_note, card.ordinal)

@@ -1,6 +1,5 @@
 //! Stdout and JSON rendering shared by the command families.
 
-use ranki_math::FieldError;
 use ranki_model::Id;
 use ranki_model::Store;
 use ranki_storage::Collection;
@@ -13,7 +12,7 @@ use std::io::Write;
 
 use crate::CliError;
 use crate::CliResult;
-
+use crate::store::find_model_by_id;
 pub fn write_line(args: fmt::Arguments<'_>) -> CliResult<()> {
     writeln!(io::stdout().lock(), "{args}")?;
     Ok(())
@@ -29,14 +28,26 @@ pub fn write_json(value: &Value) -> CliResult<()> {
     write_line(format_args!("{text}"))
 }
 
-pub fn math_error_json(errors: &[FieldError]) -> Value {
-    json!({
-        "error": "invalid math",
-        "fields": errors
-            .iter()
-            .map(|error| json!({"field": error.field, "message": &error.message}))
-            .collect::<Vec<_>>()
-    })
+pub fn model_field_pairs(
+    model: &ranki_model::NoteModel,
+    note: &ranki_model::Note,
+) -> Vec<(String, String)> {
+    model
+        .fields
+        .iter()
+        .zip(&note.fields)
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
+}
+
+pub fn model_fields_map(
+    model: &ranki_model::NoteModel,
+    note: &ranki_model::Note,
+) -> serde_json::Map<String, Value> {
+    model_field_pairs(model, note)
+        .into_iter()
+        .map(|(name, value)| (name, json!(value)))
+        .collect()
 }
 
 pub struct FieldDetails {
@@ -51,18 +62,11 @@ pub fn field_details(
     let models = collection.models()?;
     let mut details = HashMap::new();
     for (card, note) in collection.cards_with_notes(ids)? {
-        let model = models
-            .iter()
-            .find(|model| model.id == note.model_id)
-            .ok_or_else(|| {
+        let model =
+            find_model_by_id(&models, note.model_id).ok_or_else(|| {
                 CliError::Message(format!("model not found: {}", note.model_id))
             })?;
-        let fields = model
-            .fields
-            .iter()
-            .zip(&note.fields)
-            .map(|(name, value)| (name.clone(), value.clone()))
-            .collect();
+        let fields = model_field_pairs(model, &note);
         let question = note.fields.first().cloned().unwrap_or_default();
         details.insert(card.id, FieldDetails { fields, question });
     }

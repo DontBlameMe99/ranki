@@ -12,16 +12,17 @@ use serde_json::json;
 use crate::CliError;
 use crate::CliResult;
 use crate::cli::DeckRef;
-use crate::commands::decks::deck_by_id;
-use crate::commands::decks::resolve_deck;
 use crate::commands::shared::prune_media;
 use crate::output::card_json;
 use crate::output::emit_status;
 use crate::output::field_details;
+use crate::output::model_fields_map;
 use crate::output::print_fields;
 use crate::output::write_json;
 use crate::output::write_line;
-use crate::store::{now_secs, restored_queue};
+use crate::store::{
+    deck_by_id, model_by_id, now_secs, resolve_deck_ref, restored_queue,
+};
 
 #[expect(
     clippy::too_many_arguments,
@@ -36,7 +37,7 @@ pub fn print_due(
     json: bool,
 ) -> CliResult<()> {
     let deck_id = deck
-        .map(|selected| resolve_deck(collection, selected))
+        .map(|selected| resolve_deck_ref(collection, selected))
         .transpose()?;
     let cards =
         collection.due_cards(deck_id, limit.unwrap_or(20), now_secs()?)?;
@@ -79,20 +80,9 @@ pub fn print_card(
         CliError::Message(format!("note not found: {}", card.note_id))
     })?;
     let deck = deck_by_id(collection, card.deck_id)?;
-    let model = collection
-        .models()?
-        .into_iter()
-        .find(|model| model.id == note.model_id)
-        .ok_or_else(|| {
-            CliError::Message(format!("model not found: {}", note.model_id))
-        })?;
+    let model = model_by_id(collection, note.model_id)?;
     if json {
-        let fields = model
-            .fields
-            .iter()
-            .zip(&note.fields)
-            .map(|(name, value)| (name.clone(), json!(value)))
-            .collect::<serde_json::Map<String, Value>>();
+        let fields = model_fields_map(&model, &note);
         return write_json(&json!({
             "card": {
                 "card_id": card.id,
@@ -261,7 +251,7 @@ pub fn move_card(
     deck: &DeckRef,
     json: bool,
 ) -> CliResult<()> {
-    let deck_id = resolve_deck(collection, deck)?;
+    let deck_id = resolve_deck_ref(collection, deck)?;
     let mut card = load_card(collection, card_id)?;
     if card.original_deck_id != 0 {
         if card.original_due != 0 {

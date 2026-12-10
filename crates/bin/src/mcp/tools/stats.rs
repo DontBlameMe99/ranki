@@ -9,7 +9,6 @@ use crate::mcp::inputs::StatsInput;
 use crate::mcp::inputs::now_or_default;
 use crate::mcp::inputs::validate_deck_id;
 use crate::mcp::views::StatsResult;
-use crate::mcp::views::StatsView;
 
 pub(super) fn stats(
     server: &RankiMcp,
@@ -22,11 +21,6 @@ pub(super) fn stats(
     }
     let stats = store.stats(input.deck_id, now)?;
     Ok(Json(StatsResult {
-        stats: StatsView {
-            new_cards: stats.new_cards,
-            learning_cards: stats.learning_cards,
-            review_cards: stats.review_cards,
-            total_cards: stats.total_cards,
-        },
+        stats: stats.into(),
     }))
 }

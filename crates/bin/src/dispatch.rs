@@ -22,6 +22,7 @@ use crate::commands::cards::suspend_card;
 use crate::commands::cards::unsuspend_card;
 use crate::commands::check::check;
 use crate::commands::check::media_purge;
+use crate::commands::decks::DeckCommand;
 use crate::commands::decks::list_decks;
 use crate::commands::decks::run_deck_command;
 use crate::commands::decks::run_filter_command;
@@ -290,34 +291,28 @@ pub fn dispatch_command(
             reviews: None,
             ..
         }
-        | Command::Rollover { set: None } => {
-            let mut collection = open_existing_read_only(collection_path)?;
-            run_store_command(
-                &mut collection,
-                command,
-                &scheduler,
-                media_dir,
-                run.settings.math_syntax,
-                run.json,
-            )
-        }
+        | Command::Rollover { set: None } => with_open_collection(
+            &OpenMode::ReadOnly,
+            collection_path,
+            command,
+            run,
+            &scheduler,
+            media_dir,
+        ),
         Command::DeckCreate { .. }
         | Command::DeckRename { .. }
         | Command::DeckRemove { .. }
         | Command::DeckFilter { .. }
         | Command::AddNote { .. }
         | Command::NoteEdit { .. }
-        | Command::AddImageOcclusion { .. } => {
-            let mut collection = open_or_create(collection_path)?;
-            run_store_command(
-                &mut collection,
-                command,
-                &scheduler,
-                media_dir,
-                run.settings.math_syntax,
-                run.json,
-            )
-        }
+        | Command::AddImageOcclusion { .. } => with_open_collection(
+            &OpenMode::Create,
+            collection_path,
+            command,
+            run,
+            &scheduler,
+            media_dir,
+        ),
         Command::CardSuspend { .. }
         | Command::CardUnsuspend { .. }
         | Command::CardMove { .. }
@@ -328,17 +323,14 @@ pub fn dispatch_command(
         | Command::NoteDelete { .. }
         | Command::Answer { .. }
         | Command::DeckLimits { .. }
-        | Command::Rollover { .. } => {
-            let mut collection = open_existing(collection_path)?;
-            run_store_command(
-                &mut collection,
-                command,
-                &scheduler,
-                media_dir,
-                run.settings.math_syntax,
-                run.json,
-            )
-        }
+        | Command::Rollover { .. } => with_open_collection(
+            &OpenMode::Existing,
+            collection_path,
+            command,
+            run,
+            &scheduler,
+            media_dir,
+        ),
     }
 }
 
@@ -357,9 +349,15 @@ pub fn run_store_command(
 ) -> CliResult<()> {
     match command {
         Command::Decks => list_decks(collection, json),
-        Command::DeckCreate { .. }
-        | Command::DeckRename { .. }
-        | Command::DeckRemove { .. } => run_deck_command(collection, command),
+        Command::DeckCreate { name } => {
+            run_deck_command(collection, DeckCommand::Create { name })
+        }
+        Command::DeckRename { deck, name } => {
+            run_deck_command(collection, DeckCommand::Rename { deck, name })
+        }
+        Command::DeckRemove { deck, force } => {
+            run_deck_command(collection, DeckCommand::Remove { deck, force })
+        }
         Command::DeckFilter { .. } => {
             run_filter_command(collection, command, json)
         }
@@ -475,6 +473,38 @@ pub fn run_store_command(
     }
 }
 
+enum OpenMode {
+    ReadOnly,
+    Create,
+    Existing,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "opening helper shares the dispatch inputs"
+)]
+fn with_open_collection(
+    mode: &OpenMode,
+    path: &Path,
+    command: Command,
+    run: &SyncRun,
+    scheduler: &FsrsScheduler,
+    media_dir: &Path,
+) -> CliResult<()> {
+    let mut collection = match mode {
+        OpenMode::ReadOnly => open_existing_read_only(path)?,
+        OpenMode::Create => open_or_create(path)?,
+        OpenMode::Existing => open_existing(path)?,
+    };
+    run_store_command(
+        &mut collection,
+        command,
+        scheduler,
+        media_dir,
+        run.settings.math_syntax,
+        run.json,
+    )
+}
 #[cfg(test)]
 mod tests {
 

@@ -1,15 +1,17 @@
 //! Daily new and review limits, and the hour a new Anki day starts.
 
-use ranki_model::Store;
 use ranki_storage::Collection;
 use serde_json::json;
 
 use crate::CliResult;
 use crate::cli::DeckRef;
-use crate::commands::decks::deck_by_id;
-use crate::commands::decks::resolve_deck;
 use crate::output::write_json;
 use crate::output::write_line;
+use crate::store::deck_by_id;
+use crate::store::get_rollover;
+use crate::store::resolve_deck_ref;
+use crate::store::set_rollover;
+use crate::store::update_deck_limits;
 
 /// Prints a deck's limits, writing the ones the caller named first.
 #[expect(
@@ -23,17 +25,8 @@ pub fn deck_limits(
     reviews: Option<u32>,
     json: bool,
 ) -> CliResult<()> {
-    let deck_id = resolve_deck(collection, deck)?;
-    let mut settings = collection.deck_settings(deck_id)?.unwrap_or_default();
-    if let Some(limit) = new {
-        settings.new_per_day = limit;
-    }
-    if let Some(limit) = reviews {
-        settings.reviews_per_day = limit;
-    }
-    if new.is_some() || reviews.is_some() {
-        collection.write_deck_settings(deck_id, &settings)?;
-    }
+    let deck_id = resolve_deck_ref(collection, deck)?;
+    let settings = update_deck_limits(collection, deck_id, new, reviews)?;
     if json {
         return write_json(&json!({
             "deck": deck_id,
@@ -55,10 +48,10 @@ pub fn rollover(
     set: Option<u8>,
     json: bool,
 ) -> CliResult<()> {
-    if let Some(hour) = set {
-        collection.set_rollover(hour)?;
-    }
-    let hour = collection.anki_config()?.rollover;
+    let hour = match set {
+        Some(hour) => set_rollover(collection, hour)?,
+        None => get_rollover(collection)?,
+    };
     if json {
         return write_json(&json!({"rollover": hour}));
     }
