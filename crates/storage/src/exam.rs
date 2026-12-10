@@ -29,6 +29,7 @@ use serde_json::Value as Json;
 
 use crate::Collection;
 use crate::anki;
+use crate::col::conf_has_duplicate_key;
 use crate::col::conf_text;
 use crate::col::parse_conf;
 use crate::col::update_col;
@@ -296,6 +297,12 @@ fn config_value(
             .optional()
             .map_err(backend)?;
         return stored.map(stored_json).transpose();
+    }
+    // SQLite json_extract returns the first duplicate key while the parse
+    // path below keeps the last, matching write_plans. Duplicates parse.
+    if conf_has_duplicate_key(conn, key) {
+        let config = parse_conf(&conf_text(conn)?)?;
+        return Ok(config.get(key).cloned());
     }
     let path = format!("$.\"{key}\"");
     let fast = conn.query_row(

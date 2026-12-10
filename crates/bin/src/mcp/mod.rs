@@ -127,7 +127,7 @@ impl RankiMcp {
         math_syntax: ranki_model::MathSyntax,
     ) -> Self {
         let parent =
-            collection.path().parent().unwrap_or_else(|| Path::new("."));
+            paths.collection.parent().unwrap_or_else(|| Path::new("."));
         let root =
             fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
         Self {

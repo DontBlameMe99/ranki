@@ -17,7 +17,6 @@ use crate::col::Graves;
 use crate::col::col_mod;
 use crate::col::col_stamp;
 use crate::col::ensure_due_indexes;
-use crate::col::legacy_scheduler_v1;
 use crate::col::read_stamps;
 use crate::col::update_col;
 use crate::col::upgrade_scheduler_v2;
@@ -26,7 +25,6 @@ use crate::col::write_col_metadata;
 use crate::col::write_graves;
 use crate::col::write_modification;
 use crate::conn::backend;
-use crate::conn::column_exists;
 use crate::conn::configure_connection;
 use crate::conn::invalid;
 use crate::conn::register_collations;
@@ -116,10 +114,9 @@ use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::fs;
 use std::fs::File;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::str;
 
 impl Store for Collection {
@@ -1388,7 +1385,7 @@ impl Collection {
     /// collection. These errors do not necessarily name `path`.
     #[expect(
         clippy::too_many_lines,
-        reason = "the direct open and the copy fallback stay in one place"
+        reason = "copying the collection and its sidecars stays in one place"
     )]
     pub fn open_read_only(path: &Path) -> Result<Self, StoreError> {
         if !path.exists() {
@@ -1396,15 +1393,6 @@ impl Collection {
                 "collection does not exist: {}",
                 path.display()
             )));
-        }
-        // A checkpointed collection with no live WAL or hot journal reads
-        // in place through an immutable connection, which touches no
-        // sidecar files. Anything else, and any collection still needing
-        // the scheduler migration, falls back to the copy below.
-        let clean = !sidecar_nonempty(path, "-wal")
-            && !sidecar_nonempty(path, "-journal");
-        if clean && let Ok(collection) = Self::open_read_only_direct(path) {
-            return Ok(collection);
         }
         let name = path.file_name().ok_or_else(|| {
             invalid(format!("invalid collection path: {}", path.display()))
@@ -1477,58 +1465,6 @@ impl Collection {
         Ok(Self {
             conn,
             scratch: Some(scratch),
-            path: path.to_path_buf(),
-            read_only: true,
-            created: OnceCell::new(),
-            timing_config: RefCell::new(None),
-            timing_now: Cell::new(None),
-            options_cache: RefCell::new(None),
-            preset_cache: RefCell::new(None),
-            tags_cache: RefCell::new(None),
-        })
-    }
-
-    /// Opens `path` read-only in place. Fails when the collection still
-    /// needs the scheduler migration, which only a writable copy can run.
-    fn open_read_only_direct(path: &Path) -> Result<Self, StoreError> {
-        use std::fmt::Write as _;
-        let mut escaped = String::new();
-        for c in path.to_string_lossy().chars() {
-            match c {
-                '%' | '?' | '#' => {
-                    let _ = write!(escaped, "%{:02X}", u32::from(c));
-                }
-                _ => escaped.push(c),
-            }
-        }
-        let uri = format!("file:{escaped}?immutable=1");
-        let conn = Connection::open_with_flags(
-            uri,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-        )
-        .map_err(backend)?;
-        register_collations(&conn)?;
-        register_functions(&conn)?;
-        if !records::table_exists(&conn, "col")? {
-            return Err(invalid(format!(
-                "not an Anki collection: {}",
-                path.display()
-            )));
-        }
-        let needs_upgrade = !records::table_exists(&conn, "config")?
-            && legacy_scheduler_v1(&conn)?
-            && records::table_exists(&conn, "cards")?
-            && records::table_exists(&conn, "revlog")?
-            && column_exists(&conn, "revlog", "ease")?;
-        if needs_upgrade {
-            return Err(invalid("collection needs the scheduler migration"));
-        }
-        conn.set_prepared_statement_cache_capacity(64);
-        conn.execute_batch("PRAGMA query_only = ON;")
-            .map_err(backend)?;
-        Ok(Self {
-            conn,
-            scratch: None,
             path: path.to_path_buf(),
             read_only: true,
             created: OnceCell::new(),
@@ -1685,15 +1621,6 @@ pub(crate) fn scratch_dir() -> io::Result<tempfile::TempDir> {
     tempfile::Builder::new().tempdir()
 }
 
-fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
-    name.push(suffix);
-    PathBuf::from(name)
-}
-
-fn sidecar_nonempty(path: &Path, suffix: &str) -> bool {
-    fs::metadata(sidecar_path(path, suffix)).is_ok_and(|meta| meta.len() > 0)
-}
 pub(crate) fn stats_sql(deck_and: &str, deck_where: &str) -> String {
     format!(
         "SELECT \
