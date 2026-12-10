@@ -313,38 +313,24 @@ type NoteInsert = (
     String,
 );
 
-/// Inserts collected notes in multi-row statements: one execute per
-/// chunk instead of one per note. Chunks stay under the oldest SQLite
-/// parameter limit.
+/// Inserts collected notes with one cached statement. Measured
+/// slower as multi-row VALUES on CI runners, so rows stay single.
 fn flush_note_inserts(
     transaction: &Transaction<'_>,
     pending: &mut Vec<NoteInsert>,
 ) -> Result<(), FormatError> {
-    for chunk in pending.chunks(64) {
-        let mut sql = String::from(
-            "INSERT INTO main.notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data) VALUES ",
-        );
-        let mut parameters: Vec<SqlValue> =
-            Vec::with_capacity(chunk.len().saturating_mul(11));
-        for (index, row) in chunk.iter().enumerate() {
-            if index > 0 {
-                sql.push(',');
-            }
-            sql.push_str("(?,?,?,?,?,?,?,?,?,?,?)");
-            parameters.push(SqlValue::Integer(row.0));
-            parameters.push(SqlValue::Text(row.1.clone()));
-            parameters.push(SqlValue::Integer(row.2));
-            parameters.push(SqlValue::Integer(row.3));
-            parameters.push(SqlValue::Integer(i64::from(row.4)));
-            parameters.push(SqlValue::Text(row.5.clone()));
-            parameters.push(SqlValue::Text(row.6.clone()));
-            parameters.push(SqlValue::Text(row.7.clone()));
-            parameters.push(SqlValue::Integer(row.8));
-            parameters.push(SqlValue::Integer(i64::from(row.9)));
-            parameters.push(SqlValue::Text(row.10.clone()));
-        }
-        transaction
-            .execute(&sql, rusqlite::params_from_iter(parameters))
+    let mut insert = transaction
+        .prepare_cached(
+            "INSERT INTO main.notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .map_err(db_error("cannot insert imported note"))?;
+    for row in pending.iter() {
+        insert
+            .execute(params![
+                row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, row.8,
+                row.9, row.10,
+            ])
             .map_err(db_error("cannot insert imported note"))?;
     }
     pending.clear();
