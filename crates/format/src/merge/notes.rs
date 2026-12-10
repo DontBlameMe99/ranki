@@ -166,6 +166,21 @@ pub(super) fn merge_notes(
              WHERE id = ?",
         )
         .map_err(db_error("cannot update imported note"))?;
+    let identity_by_model: HashMap<i64, bool> = state
+        .field_maps
+        .iter()
+        .map(|(mid, map)| {
+            (
+                *mid,
+                map.positions.len() == map.len
+                    && map.positions.iter().enumerate().all(
+                        |(position, target)| {
+                            *target == u16::try_from(position).ok()
+                        },
+                    ),
+            )
+        })
+        .collect();
     for mut note in incoming {
         if note.id <= 0
             || note.mid <= 0
@@ -185,28 +200,28 @@ pub(super) fn merge_notes(
             .get(&note.mid)
             .copied()
             .unwrap_or_default();
-        let identity = state.field_maps.get(&note.mid).is_some_and(|map| {
-            map.positions.len() == map.len
-                && map.positions.iter().enumerate().all(|(position, target)| {
-                    *target == u16::try_from(position).ok()
-                })
-        });
+        let identity =
+            identity_by_model.get(&note.mid).copied().unwrap_or(false);
         if !identity
             && let Some(fields) = state.field_maps.get(&note.mid)
             && !fields.is_empty()
         {
             note.fields = reorder_fields(&note.fields, fields);
         }
-        let fields = note
-            .fields
-            .split('\u{001f}')
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        let first = fields.first().map_or("", String::as_str);
-        note.checksum =
-            ranki_storage::csum_value(ranki_storage::checksum(first));
-        note.sort_field =
-            ranki_storage::sort_field_with(&fields, sort_index, true);
+        let mut parts = note.fields.split('\u{001f}');
+        let first = parts.next().unwrap_or_default();
+        if sort_index == 0 {
+            let (checksum, sort_field) =
+                ranki_storage::checksum_and_sort_field(first);
+            note.checksum = checksum;
+            note.sort_field = sort_field;
+        } else {
+            note.checksum =
+                ranki_storage::csum_value(ranki_storage::checksum(first));
+            let sort_raw =
+                parts.nth(sort_index.saturating_sub(1)).unwrap_or_default();
+            note.sort_field = ranki_storage::stripped_field(sort_raw, true);
+        }
         note.tags = tag_cache.get(&note.tags).cloned().unwrap_or_default();
         let _ = state.note_model.insert(note.id, note.mid);
         if let Some((target_id, target_mid, target_modified)) =

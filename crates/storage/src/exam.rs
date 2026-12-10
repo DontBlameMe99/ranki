@@ -297,6 +297,45 @@ fn config_value(
             .map_err(backend)?;
         return stored.map(stored_json).transpose();
     }
+    let path = format!("$.\"{key}\"");
+    let fast = conn.query_row(
+        "SELECT json_type(conf, ?1), json_extract(conf, ?1) FROM col WHERE id = 1",
+        [&path],
+        |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, SqlValue>(1)?,
+            ))
+        },
+    );
+    match fast {
+        Ok((None, _)) => return Ok(None),
+        Ok((Some(kind), SqlValue::Text(text))) if kind == "text" => {
+            return Ok(Some(Json::String(text)));
+        }
+        Ok((Some(kind), _)) if kind == "true" => {
+            return Ok(Some(Json::Bool(true)));
+        }
+        Ok((Some(kind), _)) if kind == "false" => {
+            return Ok(Some(Json::Bool(false)));
+        }
+        Ok((Some(_), SqlValue::Null)) => return Ok(Some(Json::Null)),
+        Ok((Some(_), SqlValue::Text(text))) => {
+            return serde_json::from_str(&text)
+                .map(Some)
+                .map_err(|error| invalid(error.to_string()));
+        }
+        Ok((Some(_), SqlValue::Integer(number))) => {
+            return Ok(Some(Json::from(number)));
+        }
+        Ok((Some(_), SqlValue::Real(number))) => {
+            return Ok(Some(
+                serde_json::Number::from_f64(number)
+                    .map_or(Json::Null, Json::Number),
+            ));
+        }
+        _ => {}
+    }
     let config = parse_conf(&conf_text(conn)?)?;
     Ok(config.get(key).cloned())
 }

@@ -15,7 +15,6 @@ use crate::error::db_error;
 use super::CardRow;
 use super::MergeState;
 use super::RevlogRow;
-use super::all_ids;
 use super::claim_id;
 use super::text_value;
 
@@ -77,20 +76,26 @@ pub(super) fn merge_cards(
     state: &mut MergeState,
 ) -> Result<(), FormatError> {
     let mut existing_ords = BTreeSet::new();
+    let mut used: HashSet<i64> = HashSet::new();
     let mut statement = transaction
-        .prepare("SELECT nid, ord FROM main.cards")
+        .prepare("SELECT id, nid, ord FROM main.cards")
         .map_err(db_error("cannot read existing cards"))?;
-    let pairs = statement
-        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
-        .map_err(db_error("cannot read existing cards"))?
-        .collect::<rusqlite::Result<Vec<_>>>()
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })
         .map_err(db_error("cannot read existing cards"))?;
-    drop(statement);
-    for pair in pairs {
-        let _ = existing_ords.insert(pair);
+    for row in rows {
+        let (id, nid, ord) =
+            row.map_err(db_error("cannot read existing cards"))?;
+        let _ = existing_ords.insert((nid, ord));
+        let _ = used.insert(id);
     }
-    let mut used: HashSet<i64> =
-        all_ids(transaction, "main", "cards")?.into_iter().collect();
+    drop(statement);
     let rows = read_cards(transaction, "incoming")?;
     let mut insert = transaction
         .prepare_cached(

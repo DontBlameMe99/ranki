@@ -9,12 +9,10 @@ use crate::Collection;
 use crate::anki;
 use crate::col::ColStamp;
 use crate::col::col_mod;
-use crate::col::uses_deck_table;
 use crate::conn::backend;
 use crate::conn::invalid;
 use crate::ids::placeholders;
 use crate::options;
-use crate::queue;
 use crate::records;
 use ranki_model::Deck;
 use ranki_model::DeckPreset;
@@ -39,11 +37,12 @@ pub type DeckRenames = Vec<(Id, String)>;
 pub type CardsAndNotes = (Vec<Id>, Vec<Id>);
 
 pub fn deck_list_from(conn: &Connection) -> Result<Vec<Deck>, StoreError> {
-    let col = records::read_col(conn)?;
-    if uses_deck_table(conn, &col)? {
+    let ver = records::read_col_ver(conn)?;
+    if ver >= 18 && records::table_exists(conn, "decks")? {
         return records::decks_from_tables(conn);
     }
-    records::decks_from_json(&col.decks)
+    let decks = records::read_col_decks(conn)?;
+    records::decks_from_json(&decks)
 }
 
 /// A deck's raw counts, with day learning kept apart for the review budget.
@@ -422,8 +421,7 @@ impl Collection {
     ) -> Result<HashMap<Id, DeckStats>, StoreError> {
         let decks = self.deck_list()?;
         let today = i64::from(self.timing(now_secs)?.days_elapsed);
-        let learn_cutoff =
-            now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
+        let learn_cutoff = now_secs.saturating_add(self.learn_ahead_secs()?);
         let counts = deck_card_counts(&self.conn, today, learn_cutoff)?;
         let ids_by_name = decks
             .iter()

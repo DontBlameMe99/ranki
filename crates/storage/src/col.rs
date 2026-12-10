@@ -40,13 +40,30 @@ pub fn conf_text(conn: &Connection) -> Result<String, StoreError> {
 
 /// True when a legacy collection still declares the original scheduler.
 pub fn legacy_scheduler_v1(conn: &Connection) -> Result<bool, StoreError> {
-    let raw = conf_text(conn)?;
-    let object: Json = serde_json::from_str(&raw).unwrap_or(Json::Null);
-    Ok(object.is_object()
-        && object
-            .get("schedVer")
-            .and_then(Json::as_i64)
-            .is_none_or(|version| version < 2))
+    let version: Result<(bool, SqlValue), StoreError> = conn
+        .query_row(
+            "SELECT json_type(conf) = 'object', json_extract(conf, '$.schedVer') \
+             FROM col WHERE id = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(backend);
+    match version {
+        Ok((true, SqlValue::Integer(sched))) => Ok(sched < 2),
+        Ok((true, _)) => Ok(true),
+        Ok(_) => Ok(false),
+        Err(_) => {
+            // Malformed JSON or a build without JSON1: fall back to parsing
+            // `conf` the way this check always has.
+            let raw = conf_text(conn)?;
+            let object: Json = serde_json::from_str(&raw).unwrap_or(Json::Null);
+            Ok(object.is_object()
+                && object
+                    .get("schedVer")
+                    .and_then(Json::as_i64)
+                    .is_none_or(|version| version < 2))
+        }
+    }
 }
 
 pub fn ensure_due_indexes(conn: &Connection) -> Result<(), StoreError> {
@@ -98,15 +115,15 @@ pub fn ensure_due_indexes(conn: &Connection) -> Result<(), StoreError> {
 /// # Errors
 /// Returns an error when the collection cannot be read or written.
 pub fn upgrade_scheduler_v2(conn: &mut Connection) -> Result<bool, StoreError> {
-    let transaction = conn.transaction().map_err(backend)?;
-    if records::table_exists(&transaction, "config")?
-        || !legacy_scheduler_v1(&transaction)?
-        || !records::table_exists(&transaction, "cards")?
-        || !records::table_exists(&transaction, "revlog")?
-        || !column_exists(&transaction, "revlog", "ease")?
+    if records::table_exists(conn, "config")?
+        || !legacy_scheduler_v1(conn)?
+        || !records::table_exists(conn, "cards")?
+        || !records::table_exists(conn, "revlog")?
+        || !column_exists(conn, "revlog", "ease")?
     {
         return Ok(false);
     }
+    let transaction = conn.transaction().map_err(backend)?;
     transaction
         .execute(
             "UPDATE revlog SET ease = ease + 1 WHERE ease IN (2, 3) AND type IN (0, 2)",

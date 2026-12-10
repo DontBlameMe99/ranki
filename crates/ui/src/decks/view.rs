@@ -1,7 +1,7 @@
 //! Deck table: visible rows, row rendering, and the empty state.
 
 use crate::components::Tip;
-use std::{borrow::Cow, collections::HashSet};
+use std::{borrow::Cow, collections::HashSet, sync::Arc};
 
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -63,6 +63,10 @@ impl State {
         let query = state.decks_ui.search.text.trim().to_lowercase();
         let rows =
             visible_rows(&state.decks, &self.stats, &state.expanded, &query);
+        *self.offsets.borrow_mut() = Arc::from(components::fold::offsets(
+            rows.iter().map(|row| (row.path.as_str(), true)),
+            SUB_ROW_HEIGHT,
+        ));
         *self.rows.borrow_mut() = rows;
         self.dirty.set(false);
     }
@@ -139,13 +143,7 @@ impl State {
         // Rows sit in a growth stack keyed by deck path, the shape the browse
         // table uses, so a deck folds its subdecks shut instead of dropping
         // them on the row below. The stack draws only the rows it shows.
-        let offsets = {
-            let rows = self.rows.borrow();
-            components::fold::offsets(
-                rows.iter().map(|row| (row.path.as_str(), true)),
-                SUB_ROW_HEIGHT,
-            )
-        };
+        let offsets = { self.offsets.borrow().clone() };
         let rows = col()
             .key("decks-rows")
             .w_full()

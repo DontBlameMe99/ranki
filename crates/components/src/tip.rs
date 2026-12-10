@@ -11,6 +11,7 @@
 //! view run. No control gains or loses a child on hover, which would shift the paint of its own
 //! content for a frame.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 
 use rune::{El, Live, PointerEvent, Spring, Tx, el};
@@ -19,7 +20,7 @@ use crate::pointer;
 
 thread_local! {
     /// The rows of the tooltips the pointer rests on, innermost last.
-    static SHOWN: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
+    static SHOWN: RefCell<Vec<Vec<Cow<'static, str>>>> = const { RefCell::new(Vec::new()) };
     /// Where the pointer is, in window points, for the anchor that shows them.
     static AT: Live<[f32; 2]> = Live::new([0.0; 2]);
 }
@@ -30,18 +31,24 @@ pub trait Tip {
     ///
     /// It takes the control's pointer-move handler and adds to its hover handler, so a control
     /// takes one tip. A control inside another takes the tooltip while the pointer is on it.
-    fn tip(self, words: impl Into<String>) -> El;
+    fn tip(self, words: impl Into<Cow<'static, str>>) -> El;
 
     /// [`Tip::tip`] with a row under the first, as a web tooltip lists a click and a drag.
-    fn tip_rows(self, rows: impl IntoIterator<Item = impl Into<String>>) -> El;
+    fn tip_rows(
+        self,
+        rows: impl IntoIterator<Item = impl Into<Cow<'static, str>>>,
+    ) -> El;
 }
 
 impl Tip for El {
-    fn tip(self, words: impl Into<String>) -> El {
+    fn tip(self, words: impl Into<Cow<'static, str>>) -> El {
         explain(self, [words.into()])
     }
 
-    fn tip_rows(self, rows: impl IntoIterator<Item = impl Into<String>>) -> El {
+    fn tip_rows(
+        self,
+        rows: impl IntoIterator<Item = impl Into<Cow<'static, str>>>,
+    ) -> El {
         explain(self, rows.into_iter().map(Into::into))
     }
 }
@@ -52,16 +59,19 @@ impl Tip for El {
 /// runs against the tree the finger built, and it has to place the anchor under the mouse
 /// before the next build restores the rest. A finger records no rows, so the anchor stays
 /// empty under it, and the control keeps its own help for a screen reader.
-fn explain(element: El, lines: impl IntoIterator<Item = String>) -> El {
-    let rows: Vec<String> = lines.into_iter().collect();
+fn explain(
+    element: El,
+    lines: impl IntoIterator<Item = Cow<'static, str>>,
+) -> El {
+    let rows: Vec<Cow<'static, str>> = lines.into_iter().collect();
     let Some(first) = rows.first().cloned() else {
         return element;
     };
     let hovered = rows.clone();
     // The control keeps its own help, so a screen reader still names it.
-    let mut control = element.help(first);
+    let mut control = element.help(first.into_owned());
     for row in rows.iter().skip(1) {
-        control = control.help_row(row.clone());
+        control = control.help_row(row.clone().into_owned());
     }
     control
         .on_pointer_move_any(|point: PointerEvent, tx: &mut Tx| {
@@ -101,10 +111,10 @@ pub fn tip_layer() -> El {
     }
     match SHOWN.with_borrow(|shown| shown.last().cloned()) {
         Some(rows) => {
-            let mut tooltip =
-                anchor.help(rows.first().cloned().unwrap_or_default());
+            let mut tooltip = anchor
+                .help(rows.first().cloned().unwrap_or_default().into_owned());
             for row in rows.iter().skip(1) {
-                tooltip = tooltip.help_row(row.clone());
+                tooltip = tooltip.help_row(row.clone().into_owned());
             }
             tooltip
         }
@@ -116,7 +126,7 @@ pub fn tip_layer() -> El {
 ///
 /// The innermost control the pointer is on keeps the tooltip: a row's count names its own help
 /// while the row's own help waits under it.
-fn rest(rows: &[String], inside: bool) {
+fn rest(rows: &[Cow<'static, str>], inside: bool) {
     SHOWN.with_borrow_mut(|shown| {
         let found = shown.iter().rposition(|held| held == rows);
         match found {

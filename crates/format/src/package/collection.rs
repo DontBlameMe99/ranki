@@ -116,14 +116,9 @@ pub fn snapshot_collection(
     {
         let backup = Backup::new(&source, &mut snapshot_db)
             .map_err(db_error("cannot snapshot collection"))?;
-        let mut result = backup
-            .step(100)
+        let result = backup
+            .step(-1)
             .map_err(db_error("cannot snapshot collection"))?;
-        while result == StepResult::More {
-            result = backup
-                .step(100)
-                .map_err(db_error("cannot snapshot collection"))?;
-        }
         if result != StepResult::Done {
             return Err(FormatError::new("collection snapshot is busy"));
         }
@@ -202,23 +197,36 @@ fn normalize_table_usns(
 pub(super) fn normalize_col_metadata(
     conn: &Connection,
 ) -> Result<(), FormatError> {
-    for key in ["conf", "models", "decks", "dconf", "tags"] {
-        let raw: Option<String> = conn
-            .query_row(
-                &format!("SELECT {key} FROM col WHERE id = 1"),
-                [],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(db_error("cannot read collection metadata"))?;
-        let Some(value) = raw else {
-            continue;
-        };
-        if !value.contains("\"usn\":-1") {
+    let keys = ["conf", "models", "decks", "dconf", "tags"];
+    let row = conn
+        .query_row(
+            "SELECT conf, models, decks, dconf, tags FROM col WHERE id = 1",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(db_error("cannot read collection metadata"))?;
+    let Some(values) = row else {
+        return Ok(());
+    };
+    for (key, value) in keys
+        .into_iter()
+        .zip([values.0, values.1, values.2, values.3, values.4])
+    {
+        let Some(text) = value else { continue };
+        if !text.contains("\"usn\":-1") {
             continue;
         }
-        let serialized = normalize_metadata(&value)?;
-        if serialized != value {
+        let serialized = normalize_metadata(&text)?;
+        if serialized != text {
             conn.execute(
                 &format!("UPDATE col SET {key} = ?1 WHERE id = 1"),
                 [serialized],

@@ -174,6 +174,15 @@ pub fn merge_collection(
     let transaction = connection
         .transaction()
         .map_err(db_error("cannot start import transaction"))?;
+    // The merge resolves notes, cards, and revlog in memory, so these
+    // indexes only tax its inserts. They return before the commit below.
+    transaction
+        .execute_batch(
+            "DROP INDEX IF EXISTS ix_notes_guid; \
+             DROP INDEX IF EXISTS ix_cards_nid; \
+             DROP INDEX IF EXISTS ix_revlog_cid;",
+        )
+        .map_err(db_error("cannot drop import indexes"))?;
     rewrite_incoming_notes(&transaction, renames)?;
 
     let destination = read_col_meta(&transaction, "main")?;

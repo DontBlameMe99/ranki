@@ -17,6 +17,7 @@ use crate::col::Graves;
 use crate::col::col_mod;
 use crate::col::col_stamp;
 use crate::col::ensure_due_indexes;
+use crate::col::legacy_scheduler_v1;
 use crate::col::read_stamps;
 use crate::col::update_col;
 use crate::col::upgrade_scheduler_v2;
@@ -25,6 +26,7 @@ use crate::col::write_col_metadata;
 use crate::col::write_graves;
 use crate::col::write_modification;
 use crate::conn::backend;
+use crate::conn::column_exists;
 use crate::conn::configure_connection;
 use crate::conn::invalid;
 use crate::conn::register_collations;
@@ -109,14 +111,14 @@ use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
 use serde_json::Value as Json;
 use serde_json::json;
-use std::cell::Cell;
 use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::fs;
 use std::fs::File;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str;
 
 impl Store for Collection {
@@ -511,7 +513,7 @@ impl Store for Collection {
             "SELECT c.id FROM {source} WHERE {} ORDER BY c.id",
             search.clause
         );
-        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
         let rows = statement
             .query_map(params_from_iter(search.params), |row| {
                 row.get::<_, Id>(0)
@@ -535,7 +537,7 @@ impl Store for Collection {
              WHERE {} ORDER BY c.id",
             search.clause
         );
-        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
         let rows = statement
             .query_map(params_from_iter(search.params), |row| {
                 Ok(ranki_model::BrowseCard {
@@ -606,15 +608,13 @@ impl Store for Collection {
     }
 
     fn card(&self, id: Id) -> Result<Option<Card>, StoreError> {
-        self.conn
-            .query_row(
-                &format!(
-                    "SELECT {} FROM cards WHERE id = ?1",
-                    records::CARD_COLUMNS
-                ),
-                [id],
-                records::card_from_row,
-            )
+        let sql = format!(
+            "SELECT {} FROM cards WHERE id = ?1",
+            records::CARD_COLUMNS
+        );
+        let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
+        statement
+            .query_row([id], records::card_from_row)
             .optional()
             .map_err(backend)
     }
@@ -979,8 +979,7 @@ impl Store for Collection {
             return Ok(DeckStats::default());
         }
         let today = i64::from(self.timing(now_secs)?.days_elapsed);
-        let learn_cutoff =
-            now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
+        let learn_cutoff = now_secs.saturating_add(self.learn_ahead_secs()?);
         let (deck_and, deck_where) = if filter.params.is_empty() {
             (String::new(), String::new())
         } else {
@@ -1025,10 +1024,9 @@ impl Store for Collection {
         let horizon = today
             .checked_add(last)
             .ok_or_else(|| invalid("forecast overflow"))?;
-        let learn_cutoff =
-            now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
+        let learn_cutoff = now_secs.saturating_add(self.learn_ahead_secs()?);
         let sql = due_forecast_sql();
-        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
         let rows = statement
             .query_map(params![today, learn_cutoff, horizon], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
@@ -1046,8 +1044,7 @@ impl Store for Collection {
     fn deck_stats(&self, now_secs: i64) -> Result<DeckTotals, StoreError> {
         let timing = self.timing(now_secs)?;
         let today = i64::from(timing.days_elapsed);
-        let learn_cutoff =
-            now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
+        let learn_cutoff = now_secs.saturating_add(self.learn_ahead_secs()?);
         let own = deck_card_counts(&self.conn, today, learn_cutoff)?;
         let (decks, presets) = self.queue_options()?;
         let totals = queue::capped_deck_totals(
@@ -1388,12 +1385,25 @@ impl Collection {
     /// Other errors are returned when the copy or read-only connection cannot
     /// be created, connection setup fails, or the file is not an Anki
     /// collection. These errors do not necessarily name `path`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the direct open and the copy fallback stay in one place"
+    )]
     pub fn open_read_only(path: &Path) -> Result<Self, StoreError> {
         if !path.exists() {
             return Err(StoreError::NotFound(format!(
                 "collection does not exist: {}",
                 path.display()
             )));
+        }
+        // A checkpointed collection with no live WAL or hot journal reads
+        // in place through an immutable connection, which touches no
+        // sidecar files. Anything else, and any collection still needing
+        // the scheduler migration, falls back to the copy below.
+        let clean = !sidecar_nonempty(path, "-wal")
+            && !sidecar_nonempty(path, "-journal");
+        if clean && let Ok(collection) = Self::open_read_only_direct(path) {
+            return Ok(collection);
         }
         let name = path.file_name().ok_or_else(|| {
             invalid(format!("invalid collection path: {}", path.display()))
@@ -1431,6 +1441,14 @@ impl Collection {
                 &scratch.path().join(wal_name),
             )?;
         }
+        let mut journal_name = name.to_os_string();
+        journal_name.push("-journal");
+        if path.with_file_name(&journal_name).is_file() {
+            copy(
+                &path.with_file_name(&journal_name),
+                &scratch.path().join(journal_name),
+            )?;
+        }
         let mut conn = Connection::open_with_flags(
             &scratch_path,
             OpenFlags::SQLITE_OPEN_READ_WRITE,
@@ -1444,6 +1462,7 @@ impl Collection {
         // Reads interpret scheduling exactly like writes do. The upgrade runs
         // on the private copy, so the collection on disk keeps its rows.
         let _ = upgrade_scheduler_v2(&mut conn)?;
+        conn.set_prepared_statement_cache_capacity(64);
         conn.execute_batch("PRAGMA query_only = ON;")
             .map_err(backend)?;
         register_collations(&conn)?;
@@ -1457,6 +1476,57 @@ impl Collection {
         Ok(Self {
             conn,
             scratch: Some(scratch),
+            path: path.to_path_buf(),
+            read_only: true,
+            created: OnceCell::new(),
+            timing_config: RefCell::new(None),
+            timing_now: Cell::new(None),
+            preset_cache: RefCell::new(None),
+            tags_cache: RefCell::new(None),
+        })
+    }
+
+    /// Opens `path` read-only in place. Fails when the collection still
+    /// needs the scheduler migration, which only a writable copy can run.
+    fn open_read_only_direct(path: &Path) -> Result<Self, StoreError> {
+        use std::fmt::Write as _;
+        let mut escaped = String::new();
+        for c in path.to_string_lossy().chars() {
+            match c {
+                '%' | '?' | '#' => {
+                    let _ = write!(escaped, "%{:02X}", u32::from(c));
+                }
+                _ => escaped.push(c),
+            }
+        }
+        let uri = format!("file:{escaped}?immutable=1");
+        let conn = Connection::open_with_flags(
+            uri,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+        )
+        .map_err(backend)?;
+        register_collations(&conn)?;
+        register_functions(&conn)?;
+        if !records::table_exists(&conn, "col")? {
+            return Err(invalid(format!(
+                "not an Anki collection: {}",
+                path.display()
+            )));
+        }
+        let needs_upgrade = !records::table_exists(&conn, "config")?
+            && legacy_scheduler_v1(&conn)?
+            && records::table_exists(&conn, "cards")?
+            && records::table_exists(&conn, "revlog")?
+            && column_exists(&conn, "revlog", "ease")?;
+        if needs_upgrade {
+            return Err(invalid("collection needs the scheduler migration"));
+        }
+        conn.set_prepared_statement_cache_capacity(64);
+        conn.execute_batch("PRAGMA query_only = ON;")
+            .map_err(backend)?;
+        Ok(Self {
+            conn,
+            scratch: None,
             path: path.to_path_buf(),
             read_only: true,
             created: OnceCell::new(),
@@ -1613,6 +1683,15 @@ pub(crate) fn scratch_dir() -> io::Result<tempfile::TempDir> {
     tempfile::Builder::new().tempdir()
 }
 
+fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn sidecar_nonempty(path: &Path, suffix: &str) -> bool {
+    fs::metadata(sidecar_path(path, suffix)).is_ok_and(|meta| meta.len() > 0)
+}
 pub(crate) fn stats_sql(deck_and: &str, deck_where: &str) -> String {
     format!(
         "SELECT \

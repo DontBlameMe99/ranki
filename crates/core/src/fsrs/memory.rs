@@ -34,8 +34,11 @@ pub(super) struct CardData {
 
 impl CardData {
     pub(super) fn parse(data: &str) -> Self {
-        let object: Map<String, Value> =
-            serde_json::from_str(data).ok().unwrap_or_default();
+        let object: Map<String, Value> = if data.is_empty() {
+            Map::new()
+        } else {
+            serde_json::from_str(data).ok().unwrap_or_default()
+        };
         let memory = read_memory(&object);
         Self { object, memory }
     }
@@ -202,7 +205,10 @@ fn read_memory(object: &Map<String, Value>) -> Option<MemoryState> {
 
 fn json_number(value: f32, decimals: usize) -> Value {
     let text = format!("{value:.decimals$}");
-    serde_json::from_str(&text).unwrap_or(Value::Null)
+    text.parse::<f64>()
+        .ok()
+        .and_then(serde_json::Number::from_f64)
+        .map_or(Value::Null, Value::Number)
 }
 fn rounded(value: f32, factor: f32) -> f32 {
     (value * factor).round() / factor

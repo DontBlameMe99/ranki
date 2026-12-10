@@ -57,9 +57,9 @@ pub use anki::normal_deck_kind;
 pub use anki::protobuf_floats;
 pub use anki::with_deck_kind_config_id;
 pub use anki::{
-    checksum, csum_value, html_to_text_line, legacy_checksum,
-    legacy_field_text, sort_field, sort_field_with, strip_html,
-    strip_html_preserving_media_filenames,
+    checksum, checksum_and_sort_field, csum_value, html_to_text_line,
+    legacy_checksum, legacy_field_text, sort_field, sort_field_with,
+    strip_html, strip_html_preserving_media_filenames, stripped_field,
 };
 pub use col::upgrade_scheduler_v2;
 pub use conn::register_collations;
@@ -92,7 +92,6 @@ use ranki_model::Id;
 use ranki_model::Timing;
 use rusqlite::Connection;
 use scheduling::TimingConfig;
-use std::cell::Cell;
 use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::path::PathBuf;

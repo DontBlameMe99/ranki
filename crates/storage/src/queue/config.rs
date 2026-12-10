@@ -50,15 +50,6 @@ pub fn config_number(conn: &Connection, key: &str, default: i64) -> i64 {
 }
 
 #[expect(
-    clippy::unnecessary_wraps,
-    reason = "the Store contract returns a Result for collection reads"
-)]
-pub fn learn_ahead_secs(conn: &Connection) -> Result<i64, StoreError> {
-    let secs = config_number(conn, "collapseTime", DEFAULT_LEARN_AHEAD_SECS);
-    Ok(secs.clamp(0, 86_400))
-}
-
-#[expect(
     clippy::struct_excessive_bools,
     reason = "these flags mirror independent collection booleans"
 )]

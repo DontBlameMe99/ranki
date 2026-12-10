@@ -35,6 +35,7 @@
 
 use rune::tok::motion;
 use rune::{Anim, Curve, Easing, El, Spring, Transition};
+use std::sync::OnceLock;
 
 /// How far a toast rises into place, in points.
 const TOAST_RISE: f32 = 12.0;
@@ -179,8 +180,7 @@ pub struct Animations {
 }
 
 /// The app's animation list. Edit here; every screen follows.
-#[must_use]
-pub fn animations() -> Animations {
+fn build_animations() -> Animations {
     Animations {
         hover: Pair {
             enter: Anim::INSTANT,
@@ -215,6 +215,13 @@ pub fn animations() -> Animations {
             exit: Anim::new(Curve::ease_in_out(0.12)),
         },
     }
+}
+
+/// The app's animation list. Edit here; every screen follows.
+#[must_use]
+pub fn animations() -> Animations {
+    static CACHE: OnceLock<Animations> = OnceLock::new();
+    *CACHE.get_or_init(build_animations)
 }
 
 /// `spring` when animations play, [`Spring::NONE`] when they are off. For the

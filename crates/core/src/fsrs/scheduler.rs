@@ -393,7 +393,17 @@ impl FsrsScheduler {
         let learning = Self::rounds_before_fuzz(ctx);
         let mut intervals = [0_i32; 4];
         let mut previous_interval = 0_i32;
-        for (index, slot) in intervals.iter_mut().take(needed).enumerate() {
+        // A learning card's buttons do not depend on each other (the fuzz
+        // factor is seeded per card), so reviews need only their own slot.
+        // Previews ask for all four and keep the full loop.
+        let (start, count) = if learning && needed < 4 {
+            (needed.saturating_sub(1), 1)
+        } else {
+            (0, needed)
+        };
+        for (index, slot) in
+            intervals.iter_mut().enumerate().skip(start).take(count)
+        {
             let raw = states.get(index).map_or(0.0, |state| state.interval);
             let earlier = u32::try_from(previous_interval)
                 .unwrap_or(maximum)
