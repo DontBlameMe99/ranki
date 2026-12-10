@@ -199,6 +199,8 @@ struct Normalized {
     expected: Vec<char>,
     display: Vec<String>,
     expected_map: Vec<usize>,
+    typed_shown: std::cell::RefCell<Vec<bool>>,
+    expected_shown: std::cell::RefCell<Vec<bool>>,
 }
 
 /// One stretch of the alignment: what both answers share, or where they part.
@@ -236,11 +238,14 @@ fn fold_compare(
     if !ignore_case {
         return (original.to_vec(), (0..original.len()).collect());
     }
+    // Case folding maps both sigma forms to one letter, where whole
+    // string lowercasing keeps the final form apart from the plain one.
     let folded: Vec<char> = original
         .iter()
         .collect::<String>()
         .to_lowercase()
         .chars()
+        .map(|character| if character == 'ς' { 'σ' } else { character })
         .collect();
     let mut map = Vec::with_capacity(folded.len());
     for (index, character) in original.iter().enumerate() {
@@ -259,21 +264,25 @@ fn fold_compare(
     (folded, map)
 }
 
-/// Shown character indices a compared range covers, each once.
-fn shown_indices<'a>(
-    map: &'a [usize],
+/// Shown character indices a compared range covers, each once across the
+/// whole comparison, so a character that folds to several compared
+/// characters shows only in the first run that reaches it.
+fn shown_indices(
+    map: &[usize],
     range: &Range<usize>,
-) -> impl Iterator<Item = usize> + 'a {
-    let mut last: Option<usize> = None;
-    map.get(range.clone())
-        .unwrap_or_default()
-        .iter()
-        .copied()
-        .filter(move |index| {
-            let fresh = last != Some(*index);
-            last = Some(*index);
-            fresh
-        })
+    shown: &std::cell::RefCell<Vec<bool>>,
+) -> Vec<usize> {
+    let mut seen = shown.borrow_mut();
+    let mut indices = Vec::new();
+    for index in map.get(range.clone()).unwrap_or_default() {
+        if let Some(slot) = seen.get_mut(*index)
+            && !*slot
+        {
+            *slot = true;
+            indices.push(*index);
+        }
+    }
+    indices
 }
 #[expect(
     clippy::arithmetic_side_effects,
@@ -298,6 +307,8 @@ impl Normalized {
                 .iter()
                 .map(char::to_string)
                 .collect::<Vec<_>>();
+            let typed_len = typed_original.len();
+            let expected_len = display.len();
             let (typed_chars, typed_map) =
                 fold_compare(&typed_original, ignore_case);
             let (expected_chars, expected_map) =
@@ -309,6 +320,11 @@ impl Normalized {
                 expected: expected_chars,
                 display,
                 expected_map,
+                typed_shown: std::cell::RefCell::new(vec![false; typed_len]),
+                expected_shown: std::cell::RefCell::new(vec![
+                    false;
+                    expected_len
+                ]),
             };
         }
         let typed_original = typed
@@ -327,6 +343,8 @@ impl Normalized {
                 display.push(character.to_string());
             }
         }
+        let typed_len = typed_original.len();
+        let expected_len = display.len();
         let (typed_chars, typed_map) =
             fold_compare(&typed_original, ignore_case);
         let (expected_chars, expected_map) =
@@ -338,17 +356,23 @@ impl Normalized {
             expected: expected_chars,
             display,
             expected_map,
+            typed_shown: std::cell::RefCell::new(vec![false; typed_len]),
+            expected_shown: std::cell::RefCell::new(vec![false; expected_len]),
         }
     }
 
     fn typed_text(&self, range: Range<usize>) -> String {
-        shown_indices(&self.typed_map, &range)
+        shown_indices(&self.typed_map, &range, &self.typed_shown)
+            .iter()
+            .copied()
             .filter_map(|index| self.typed_display.get(index))
             .collect()
     }
 
     fn expected_text(&self, range: Range<usize>) -> String {
-        shown_indices(&self.expected_map, &range)
+        shown_indices(&self.expected_map, &range, &self.expected_shown)
+            .iter()
+            .copied()
             .filter_map(|index| self.display.get(index))
             .cloned()
             .collect()

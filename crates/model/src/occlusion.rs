@@ -375,7 +375,9 @@ pub fn parse_scale(text: &str) -> Option<f32> {
 
 /// Escapes a property value the way Anki writes it in a marker.
 fn escape_property(text: &str) -> String {
-    text.replace('\\', "\\\\").replace(':', "\\:")
+    text.replace('\\', "\\\\")
+        .replace(':', "\\:")
+        .replace('=', "\\=")
 }
 
 /// Box a text label covers, from the corner it is drawn at.

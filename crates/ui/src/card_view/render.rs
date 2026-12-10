@@ -139,7 +139,7 @@ pub fn build(
     let masks = if is_occlusion(model, note) {
         note.fields
             .iter()
-            .find(|field| field.contains("image-occlusion:"))
+            .find(|field| occlusion_field(field))
             .map(|field| occlusion_overlays(field, ordinal, side))
             .unwrap_or_default()
     } else {
@@ -172,15 +172,20 @@ pub fn build(
         text_size: 0.0,
     }
 }
+/// True when a field holds a supported occlusion marker. A bare substring
+/// is not enough, so ordinary text mentioning the marker stays ordinary.
+fn occlusion_field(field: &str) -> bool {
+    field.contains("image-occlusion:")
+        && !ranki_model::parse_image_occlusion_field(field)
+            .shapes
+            .is_empty()
+}
 /// Image occlusion by stock kind or name, or by an occlusion marker in a
 /// field value. Imports can miss the stock kind, and those notes must draw
 /// masks instead of showing the mask JSON as text.
 fn is_occlusion(model: &NoteModel, note: &Note) -> bool {
     model.is_image_occlusion()
-        || note
-            .fields
-            .iter()
-            .any(|field| field.contains("image-occlusion:"))
+        || note.fields.iter().any(|field| occlusion_field(field))
 }
 
 /// The field a side asks for, compared the way Anki compares it.

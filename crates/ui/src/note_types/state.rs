@@ -176,10 +176,25 @@ impl Draft {
             .collect();
         model.template_ordinals = ordinals;
         self.css.text.clone_into(&mut model.css);
+        // Preserved generation requirements describe the stored fields
+        // and templates. When either changes, they no longer match, so
+        // generation falls back to the template guards until the type is
+        // rewritten with fresh requirements.
+        if model.fields != self.base.fields
+            || model.templates != self.base.templates
+        {
+            model.raw_json = model.raw_json.as_deref().and_then(strip_req);
+        }
         model
     }
 }
 
+/// The raw model JSON with its preserved requirements removed.
+fn strip_req(raw: &str) -> Option<String> {
+    let mut entry: serde_json::Value = serde_json::from_str(raw).ok()?;
+    entry.as_object_mut()?.remove("req");
+    serde_json::to_string(&entry).ok()
+}
 /// Field tag slots for an edited field list: the stored ones that are kept.
 fn tag_slots(stored: &[Option<u32>], count: usize) -> Vec<Option<u32>> {
     (0..count)
