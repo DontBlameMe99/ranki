@@ -166,6 +166,10 @@ pub struct FilteredDeck {
     pub preview_again_secs: u32,
     pub preview_hard_secs: u32,
     pub preview_good_secs: u32,
+    /// Unknown protobuf fields kept verbatim, including the legacy delay
+    /// fields (3 and 4) this build does not read.
+    #[serde(default)]
+    pub unknown_fields: Vec<u8>,
 }
 
 impl Default for FilteredDeck {
@@ -176,6 +180,7 @@ impl Default for FilteredDeck {
             preview_again_secs: 60,
             preview_hard_secs: 600,
             preview_good_secs: 0,
+            unknown_fields: Vec::new(),
         }
     }
 }

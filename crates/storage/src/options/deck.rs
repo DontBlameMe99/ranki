@@ -103,6 +103,9 @@ pub fn deck_from_json(id: Id, value: &Json) -> EffectiveDeck {
             .unwrap_or_default(),
         raw_json: serde_json::to_string(value).ok(),
         raw_common: Vec::new(),
+        unknown_common_fields: Vec::new(),
+        unknown_normal_fields: Vec::new(),
+        unknown_kind_fields: Vec::new(),
         raw_kind: None,
         filtered,
     }
@@ -153,6 +156,7 @@ fn filtered_from_json(value: &Json) -> FilteredDeck {
             .unwrap_or_default(),
         preview_good_secs: unsigned(value.get("previewGoodSecs"))
             .unwrap_or_default(),
+        unknown_fields: Vec::new(),
     }
 }
 
@@ -176,6 +180,7 @@ fn filtered_from_proto(bytes: &[u8]) -> FilteredDeck {
         preview_again_secs: proto_u32(bytes, 7).unwrap_or_default(),
         preview_hard_secs: proto_u32(bytes, 5).unwrap_or_default(),
         preview_good_secs: proto_u32(bytes, 6).unwrap_or_default(),
+        unknown_fields: anki::protobuf_unknown_fields(bytes, &[1, 2, 5, 6, 7]),
     }
 }
 
@@ -211,6 +216,7 @@ fn filtered_to_proto(filtered: &FilteredDeck) -> Vec<u8> {
     if filtered.preview_again_secs != 0 {
         put_u32(&mut bytes, 7, filtered.preview_again_secs);
     }
+    bytes.extend_from_slice(&filtered.unknown_fields);
     bytes
 }
 
@@ -235,6 +241,11 @@ pub fn deck_from_proto(
             DeckKind::Normal
         },
         raw_common: anki::protobuf_bytes(common, 255).unwrap_or_default(),
+        unknown_common_fields: anki::protobuf_unknown_fields(
+            common,
+            &[1, 2, 3, 4, 5, 6, 7],
+        ),
+        unknown_kind_fields: anki::protobuf_unknown_fields(kind, &[1, 2]),
         filtered: filtered.as_deref().map(filtered_from_proto),
         raw_kind: filtered,
         ..default
@@ -252,6 +263,10 @@ pub fn deck_from_proto(
     };
     if anki::protobuf_bytes(kind, 1).is_some() {
         deck.preset_id = proto_i64(normal, 1).unwrap_or(1);
+        deck.unknown_normal_fields = anki::protobuf_unknown_fields(
+            normal,
+            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        );
         deck.description = anki::protobuf_string(normal, 4).unwrap_or_default();
         deck.markdown_description =
             anki::protobuf_varint(normal, 5).unwrap_or_default() != 0;
@@ -293,6 +308,7 @@ pub fn deck_to_proto(deck: &EffectiveDeck) -> (Vec<u8>, Vec<u8>) {
     put_i32(&mut common, 5, deck.common.review_studied);
     put_i32(&mut common, 6, deck.common.learning_studied);
     put_i32(&mut common, 7, deck.common.milliseconds_studied);
+    common.extend_from_slice(&deck.unknown_common_fields);
     if !deck.raw_common.is_empty() {
         anki::put_bytes(&mut common, 255, &deck.raw_common);
     }
@@ -303,6 +319,7 @@ pub fn deck_to_proto(deck: &EffectiveDeck) -> (Vec<u8>, Vec<u8>) {
         );
         let mut kind = Vec::new();
         anki::put_bytes(&mut kind, 2, &filtered);
+        kind.extend_from_slice(&deck.unknown_kind_fields);
         return (common, kind);
     }
     let mut normal = Vec::new();
@@ -326,8 +343,10 @@ pub fn deck_to_proto(deck: &EffectiveDeck) -> (Vec<u8>, Vec<u8>) {
     if let Some(retention) = deck.overrides.desired_retention {
         anki::put_f32(&mut normal, 10, retention);
     }
+    normal.extend_from_slice(&deck.unknown_normal_fields);
     let mut kind = Vec::new();
     anki::put_bytes(&mut kind, 1, &normal);
+    kind.extend_from_slice(&deck.unknown_kind_fields);
     (common, kind)
 }
 

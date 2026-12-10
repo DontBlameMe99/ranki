@@ -16,6 +16,44 @@ pub fn signed_i32(unsigned: u32) -> i32 {
     }
 }
 
+/// The raw chunks of every field that is neither in `known` nor the `other`
+/// field (255) that Anki reserves for bytes it does not expose. Keeping the
+/// chunks verbatim lets a rewrite by this build carry fields a newer Anki
+/// added. Parsing stops at the first malformed field and keeps what came
+/// before it.
+#[must_use]
+pub fn protobuf_unknown_fields(bytes: &[u8], known: &[u32]) -> Vec<u8> {
+    let mut result = Vec::new();
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let start = pos;
+        let Some(tag) = read_varint(bytes, &mut pos) else {
+            break;
+        };
+        let field = u32::try_from(tag >> 3).unwrap_or_default();
+        let chunk_end = match tag & 7 {
+            0 => read_varint(bytes, &mut pos).map(|_| pos),
+            1 => pos.checked_add(8),
+            2 => read_varint(bytes, &mut pos)
+                .and_then(|length| usize::try_from(length).ok())
+                .and_then(|length| pos.checked_add(length)),
+            5 => pos.checked_add(4),
+            _ => None,
+        };
+        let Some(bound_end) = chunk_end.filter(|bound| *bound <= bytes.len())
+        else {
+            break;
+        };
+        pos = bound_end;
+        if field != 255
+            && !known.contains(&field)
+            && let Some(chunk) = bytes.get(start..pos)
+        {
+            result.extend_from_slice(chunk);
+        }
+    }
+    result
+}
 pub fn as_u32(value: i64) -> Result<u32, StoreError> {
     u32::try_from(value).map_err(|_| {
         StoreError::InvalidData(format!("value out of range: {value}"))

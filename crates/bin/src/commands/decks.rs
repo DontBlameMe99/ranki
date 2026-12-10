@@ -141,6 +141,7 @@ pub fn run_filter_command(
                 preview_again_secs: preview_again,
                 preview_hard_secs: preview_hard,
                 preview_good_secs: preview_good,
+                unknown_fields: Vec::new(),
             };
             let (id, cards) = collection.create_filtered_deck(
                 &name,
