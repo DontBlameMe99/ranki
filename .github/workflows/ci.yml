@@ -281,6 +281,9 @@ jobs:
     name: Flake package
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    concurrency:
+      group: cachix-mutation
+      queue: max
     steps:
       # A manual run can name another ref here, for example the latest
       # tag, so that exact commit gets built and pushed to the cache.

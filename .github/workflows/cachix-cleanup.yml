@@ -22,9 +22,13 @@ on:
 permissions:
   contents: read
 
+# One repository-wide group serializes every cache mutation: this
+# workflow, the CI flake job, and the release nix and publish jobs.
+# queue: max keeps pending runs waiting instead of letting a newer
+# arrival cancel one that is already queued.
 concurrency:
-  group: cachix-cleanup
-  cancel-in-progress: false
+  group: cachix-mutation
+  queue: max
 
 jobs:
   cleanup:

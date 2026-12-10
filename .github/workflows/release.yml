@@ -303,6 +303,9 @@ jobs:
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    concurrency:
+      group: cachix-mutation
+      queue: max
     steps:
       - uses: actions/checkout@v7
         with:
@@ -349,6 +352,9 @@ jobs:
     needs: [prepare, desktop, android, nix]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    concurrency:
+      group: cachix-mutation
+      queue: max
     steps:
       - uses: actions/download-artifact@v8
         with:
