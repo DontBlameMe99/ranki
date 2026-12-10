@@ -1201,3 +1201,170 @@ fn load_balancer_toggle_disables_the_window() {
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("FSRS disabled"));
 }
+
+fn preset_with_minimum(
+    store: &Collection,
+    minimum: u32,
+) -> ranki_model::DeckPreset {
+    let mut preset = store.preset(1).expect("preset").expect("default preset");
+    preset.new_per_day_minimum = minimum;
+    preset.new_per_day = 0;
+    preset.reviews_per_day = 0;
+    preset
+}
+
+#[test]
+fn new_per_day_minimum_guarantees_new_cards() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    store
+        .write_preset(&preset_with_minimum(&store, 2))
+        .expect("write preset");
+    let deck = store.create_deck("Guaranteed").expect("deck");
+    for index in 0..5 {
+        let mut fields = note(&["Front", "Back"], &[]);
+        fields.deck_id = deck.id;
+        fields.fields = vec![format!("Q{index}"), String::from("A")];
+        store.add_note(&fields).expect("note");
+    }
+    let due = store
+        .due_cards(Some(deck.id), 10, now_secs())
+        .expect("due cards");
+    let new_in_deck = due
+        .iter()
+        .filter(|card| card.queue == CardQueue::New)
+        .count();
+    assert_eq!(new_in_deck, 2);
+}
+
+#[test]
+fn new_per_day_minimum_beats_a_parent_limit() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    store
+        .write_preset(&preset_with_minimum(&store, 2))
+        .expect("write preset");
+    let parent = store.create_deck("Parent").expect("parent");
+    let child = store.create_deck("Parent::Child").expect("child");
+    let mut parent_row = store
+        .effective_decks()
+        .expect("decks")
+        .into_iter()
+        .find(|deck| deck.id == parent.id)
+        .expect("parent row");
+    parent_row.overrides.new_limit = Some(0);
+    store.write_deck(&parent_row).expect("write parent");
+    for index in 0..5 {
+        let mut fields = note(&["Front", "Back"], &[]);
+        fields.deck_id = child.id;
+        fields.fields = vec![format!("Q{index}"), String::from("A")];
+        store.add_note(&fields).expect("note");
+    }
+    let due = store.due_cards(None, 10, now_secs()).expect("due cards");
+    let new_in_child = due
+        .iter()
+        .filter(|card| card.deck_id == child.id && card.queue == CardQueue::New)
+        .count();
+    assert_eq!(new_in_child, 2);
+}
+
+fn mark_introduced(store: &Collection, deck_id: ranki_model::Id, count: i32) {
+    let today = store.timing(now_secs()).expect("timing").days_elapsed;
+    let mut row = store
+        .effective_decks()
+        .expect("decks")
+        .into_iter()
+        .find(|deck| deck.id == deck_id)
+        .expect("deck row");
+    row.common.last_day_studied = today;
+    row.common.new_studied = count;
+    store.write_deck(&row).expect("write deck");
+}
+
+fn add_notes(store: &mut Collection, deck_id: ranki_model::Id, count: usize) {
+    for index in 0..count {
+        let mut fields = note(&["Front", "Back"], &[]);
+        fields.deck_id = deck_id;
+        fields.fields = vec![format!("Q{index}"), String::from("A")];
+        store.add_note(&fields).expect("note");
+    }
+}
+
+#[test]
+fn guarantee_counts_each_introduction_once_in_nested_decks() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    store
+        .write_preset(&preset_with_minimum(&store, 2))
+        .expect("write preset");
+    let parent = store.create_deck("Parent").expect("parent");
+    let child = store.create_deck("Parent::Child").expect("child");
+    // Answers increment the studied deck and every ancestor. One card
+    // introduced in the child today shows as one on both decks.
+    mark_introduced(&store, child.id, 1);
+    mark_introduced(&store, parent.id, 1);
+    add_notes(&mut store, child.id, 5);
+    let due = store.due_cards(None, 10, now_secs()).expect("due cards");
+    let new_in_child = due
+        .iter()
+        .filter(|card| card.deck_id == child.id && card.queue == CardQueue::New)
+        .count();
+    assert_eq!(new_in_child, 1);
+}
+
+#[test]
+fn guarantee_spans_siblings_outside_the_selected_deck() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    store
+        .write_preset(&preset_with_minimum(&store, 2))
+        .expect("write preset");
+    let selected = store.create_deck("Selected").expect("selected");
+    let sibling = store.create_deck("Sibling").expect("sibling");
+    mark_introduced(&store, sibling.id, 1);
+    add_notes(&mut store, selected.id, 5);
+    let due = store
+        .due_cards(Some(selected.id), 10, now_secs())
+        .expect("due cards");
+    let new_in_selected = due
+        .iter()
+        .filter(|card| {
+            card.deck_id == selected.id && card.queue == CardQueue::New
+        })
+        .count();
+    assert_eq!(new_in_selected, 1);
+}
+
+#[test]
+fn child_guarantee_survives_a_spent_root_preset() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    store
+        .write_preset(&preset_with_minimum(&store, 0))
+        .expect("write preset");
+    let mut child_preset = preset_with_minimum(&store, 2);
+    child_preset.id = 2;
+    child_preset.name = String::from("Child preset");
+    store
+        .write_preset(&child_preset)
+        .expect("write child preset");
+    let parent = store.create_deck("Parent").expect("parent");
+    let child = store.create_deck("Parent::Child").expect("child");
+    let mut child_row = store
+        .effective_decks()
+        .expect("decks")
+        .into_iter()
+        .find(|deck| deck.id == child.id)
+        .expect("child row");
+    child_row.preset_id = 2;
+    store.write_deck(&child_row).expect("write child");
+    add_notes(&mut store, child.id, 5);
+    let due = store
+        .due_cards(Some(parent.id), 10, now_secs())
+        .expect("due cards");
+    let new_in_child = due
+        .iter()
+        .filter(|card| card.deck_id == child.id && card.queue == CardQueue::New)
+        .count();
+    assert_eq!(new_in_child, 2);
+}

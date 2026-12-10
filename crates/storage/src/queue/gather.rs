@@ -70,6 +70,8 @@ pub(super) struct Limits {
     parents: HashMap<Id, Id>,
     children: HashMap<Id, Vec<Id>>,
     cap_new_to_review: bool,
+    preset_of_deck: HashMap<Id, Id>,
+    new_guarantees: HashMap<Id, u32>,
 }
 
 impl Limits {
@@ -138,11 +140,15 @@ impl Limits {
             }
             let _ = remaining.insert(deck.id, Remaining { new, review });
         }
+        let (preset_of_deck, new_guarantees) =
+            new_guarantees(lookup, &children, today);
         Self {
             remaining,
             parents,
             children,
             cap_new_to_review: !new_cards_ignore_review_limit,
+            preset_of_deck,
+            new_guarantees,
         }
     }
 
@@ -159,6 +165,28 @@ impl Limits {
             current = self.parents.get(&id).copied();
         }
         false
+    }
+
+    /// True when the preset still owes new cards today for this deck.
+    fn new_guaranteed(&self, deck_id: Id) -> bool {
+        self.preset_of_deck
+            .get(&deck_id)
+            .and_then(|preset_id| self.new_guarantees.get(preset_id))
+            .is_some_and(|remaining| *remaining > 0)
+    }
+
+    /// New-card limit reached with the preset guarantee still honored.
+    fn reached_new(&self, deck_id: Id) -> bool {
+        self.reached(deck_id, LimitKind::New) && !self.new_guaranteed(deck_id)
+    }
+
+    /// Counts one gathered new card against its preset guarantee.
+    fn spend_new_guarantee(&mut self, deck_id: Id) {
+        if let Some(preset_id) = self.preset_of_deck.get(&deck_id).copied()
+            && let Some(remaining) = self.new_guarantees.get_mut(&preset_id)
+        {
+            *remaining = remaining.saturating_sub(1);
+        }
     }
 
     #[expect(
@@ -184,6 +212,59 @@ impl Limits {
             current = self.parents.get(&id).copied();
         }
     }
+}
+
+/// Per-preset new-card guarantees left today, and each deck preset.
+///
+/// The guarantee spans every deck on the preset, including decks outside
+/// the gathered subtree. A deck count includes its descendants, because
+/// answers increment every ancestor, so each deck contributes only its own
+/// introductions: its gated count minus its immediate children counts.
+#[expect(
+    clippy::type_complexity,
+    reason = "the run returns the deck presets and the remaining guarantees"
+)]
+fn new_guarantees(
+    lookup: &DeckLookup<'_>,
+    children: &HashMap<Id, Vec<Id>>,
+    today: u32,
+) -> (HashMap<Id, Id>, HashMap<Id, u32>) {
+    let gated_new = |deck: &EffectiveDeck| {
+        if deck.common.last_day_studied == today {
+            u32::try_from(deck.common.new_studied).unwrap_or(0)
+        } else {
+            0
+        }
+    };
+    let mut preset_of_deck = HashMap::new();
+    let mut minimums: HashMap<Id, u32> = HashMap::new();
+    let mut done: HashMap<Id, u32> = HashMap::new();
+    for deck in lookup.decks {
+        let _ = preset_of_deck.insert(deck.id, deck.preset_id);
+        let minimum = lookup
+            .presets
+            .get(&deck.preset_id)
+            .map_or(0, |entry| entry.new_per_day_minimum);
+        let _ = minimums.entry(deck.preset_id).or_insert(minimum);
+        let children_new = children.get(&deck.id).map_or(0, |kids| {
+            kids.iter().fold(0_u32, |total, kid| {
+                let kid_new =
+                    lookup.by_id.get(kid).map_or(0, |entry| gated_new(entry));
+                total.saturating_add(kid_new)
+            })
+        });
+        let own = gated_new(deck).saturating_sub(children_new);
+        let entry = done.entry(deck.preset_id).or_insert(0);
+        *entry = entry.saturating_add(own);
+    }
+    let guarantees = minimums
+        .into_iter()
+        .map(|(preset_id, minimum)| {
+            let introduced = done.get(&preset_id).copied().unwrap_or(0);
+            (preset_id, minimum.saturating_sub(introduced))
+        })
+        .collect();
+    (preset_of_deck, guarantees)
 }
 
 const fn current_limit(
@@ -296,7 +377,15 @@ pub(super) struct Gather<'a> {
 
 impl Gather<'_> {
     fn root_reached(&self, kind: LimitKind) -> bool {
-        self.root.is_some_and(|id| self.limits.reached(id, kind))
+        match kind {
+            // A spent root limit must not stop the gather here. A child on
+            // another preset can still hold a guarantee, and the pending
+            // set plus per-card checks already gate every deck.
+            LimitKind::New => false,
+            LimitKind::Review => {
+                self.root.is_some_and(|id| self.limits.reached(id, kind))
+            }
+        }
     }
 
     #[expect(
@@ -330,7 +419,11 @@ impl Gather<'_> {
             .iter()
             .copied()
             .filter(|id| {
-                with_cards.contains(id) && !self.limits.reached(*id, kind)
+                with_cards.contains(id)
+                    && (match kind {
+                        LimitKind::New => !self.limits.reached_new(*id),
+                        LimitKind::Review => !self.limits.reached(*id, kind),
+                    })
             })
             .collect())
     }
@@ -358,6 +451,18 @@ impl Gather<'_> {
         changed: &[Id],
         kind: LimitKind,
     ) {
+        if kind == LimitKind::New {
+            // A preset guarantee can reopen a deck whose own or parent
+            // limit is spent, so prune by the guarantee-aware check. Skip
+            // the scan until a changed deck actually reaches its limit.
+            let spent = changed
+                .iter()
+                .any(|id| self.limits.reached(*id, LimitKind::New));
+            if spent {
+                pending.retain(|id| !self.limits.reached_new(*id));
+            }
+            return;
+        }
         for id in changed {
             if !self.limits.reached(*id, kind) {
                 continue;
@@ -568,7 +673,7 @@ impl Gather<'_> {
         pending: &mut HashSet<Id>,
     ) -> Result<(), StoreError> {
         if pending.is_empty()
-            || (deck_id != 0 && self.limits.reached(deck_id, LimitKind::New))
+            || (deck_id != 0 && self.limits.reached_new(deck_id))
             || self.root_reached(LimitKind::New)
         {
             return Ok(());
@@ -593,7 +698,7 @@ impl Gather<'_> {
         let mut changed = Vec::new();
         for row in rows {
             let card = row.map_err(backend)?;
-            if self.limits.reached(card.deck_id, LimitKind::New)
+            if self.limits.reached_new(card.deck_id)
                 || !self.keep(&card, LimitKind::New, false)
             {
                 continue;
@@ -602,11 +707,11 @@ impl Gather<'_> {
             self.limits.decrement(card.deck_id, LimitKind::New, |id| {
                 changed.push(id);
             });
+            self.limits.spend_new_guarantee(card.deck_id);
             self.new.push(card);
             self.prune_pending(&mut *pending, &changed, LimitKind::New);
             if pending.is_empty()
-                || (deck_id != 0
-                    && self.limits.reached(deck_id, LimitKind::New))
+                || (deck_id != 0 && self.limits.reached_new(deck_id))
                 || self.root_reached(LimitKind::New)
             {
                 break;
