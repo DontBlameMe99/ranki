@@ -222,7 +222,10 @@ jobs:
               features=(--no-default-features)
             fi
             export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
-            (cd "$DIR" && nix develop --command cargo build --release -p ranki -p ranki-bench "${features[@]}")
+            # The nix shell of an older variant can point CARGO_TARGET_DIR at
+            # its own tree. The flag wins over the environment, so the copy
+            # below reads the binary this build just produced.
+            (cd "$DIR" && nix develop --command cargo build --release --target-dir "$CARGO_TARGET_DIR" -p ranki -p ranki-bench "${features[@]}")
             mkdir -p binaries
             cp "$CARGO_TARGET_DIR/release/ranki" "$CARGO_TARGET_DIR/release/ranki-bench" binaries/
           fi
