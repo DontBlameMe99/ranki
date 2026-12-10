@@ -76,9 +76,6 @@ impl BenchApp {
     }
 
     /// Runs the work of one frame.
-    ///
-    /// The key is not routed: on this scene it opens a study session, and the
-    /// frame times the deck tree.
     pub fn frame(&mut self) {
         self.runtime.frame(1.0 / 60.0);
     }

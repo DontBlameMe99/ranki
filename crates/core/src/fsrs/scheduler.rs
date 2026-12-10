@@ -243,7 +243,6 @@ impl FsrsScheduler {
     }
 
     /// Applies a deck's imported learning and relearning steps.
-    /// Applies a deck's imported learning and relearning steps.
     #[must_use]
     pub fn with_steps(mut self, steps: &DeckSteps) -> Self {
         self.preset
