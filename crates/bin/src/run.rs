@@ -341,6 +341,10 @@ pub const fn automatic_sync_allowed(command: &Command) -> bool {
 /// The launch backup copies the collection before a command can write to it.
 /// Read-only commands never write, so they skip the stamp check entirely.
 pub const fn backup_needed(command: Option<&Command>) -> bool {
+    #[cfg(feature = "desktop")]
+    if matches!(command, Some(Command::Gui { .. })) {
+        return false;
+    }
     !matches!(
         command,
         None | Some(
@@ -358,7 +362,6 @@ pub const fn backup_needed(command: Option<&Command>) -> bool {
                 }
                 | Command::Rollover { set: None }
                 | Command::Sync { status: true, .. }
-                | Command::Gui { .. }
         )
     )
 }
