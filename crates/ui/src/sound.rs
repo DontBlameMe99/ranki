@@ -56,6 +56,15 @@ impl Player {
         output.play(path.to_path_buf());
     }
 
+    /// Lines `path` up behind what plays, in call order. Autoplay uses
+    /// this instead of the click toggle, so a side with several sounds
+    /// hears each one in order.
+    pub fn play_queued(&self, path: &Path) {
+        if let Some(output) = &self.output {
+            output.enqueue(path.to_path_buf());
+        }
+    }
+
     /// Silences the output, for a card that left the stage or a screen that
     /// went away.
     pub fn stop(&self) {

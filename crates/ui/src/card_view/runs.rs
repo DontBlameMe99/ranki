@@ -2,7 +2,8 @@
 
 use crate::card_view::{
     content::{
-        CardBlock, MathKind, Side, TextRun, TextSpan, TextSpanKind, blocks_text,
+        CardBlock, ClozeKind, MathKind, Side, TextRun, TextSpan, TextSpanKind,
+        blocks_text,
     },
     markup::{
         blocks::card_blocks,
@@ -35,7 +36,16 @@ pub(super) fn parse_content(
     let mut blocks = if cloze {
         let markup = cloze_segments(rendered_source, ordinal, side)
             .into_iter()
-            .map(|segment| segment.text)
+            .map(|segment| {
+                if matches!(
+                    segment.kind,
+                    ClozeKind::ActiveQuestion | ClozeKind::ActiveAnswer
+                ) {
+                    format!("<span class=\"cloze\">{}</span>", segment.text)
+                } else {
+                    segment.text
+                }
+            })
             .collect::<String>();
         card_blocks(&markup)
     } else {
@@ -63,6 +73,10 @@ fn cloze_runs(styled: &[TextRun], spans: &[ClozeSpan]) -> Vec<TextRun> {
             map.push_mapped_slice(
                 span.label_start..span.label_end,
                 &span.segment.text,
+                matches!(
+                    span.segment.kind,
+                    ClozeKind::ActiveQuestion | ClozeKind::ActiveAnswer
+                ),
                 &mut result,
             );
         } else if let Some(run) = map.style_at(span.start, span.end) {
@@ -71,6 +85,15 @@ fn cloze_runs(styled: &[TextRun], spans: &[ClozeSpan]) -> Vec<TextRun> {
                 foreground: run.foreground,
                 background: run.background,
                 math: false,
+                bold: run.bold,
+                italic: run.italic,
+                underline: run.underline,
+                strikethrough: run.strikethrough,
+                cloze_active: run.cloze_active
+                    || matches!(
+                        span.segment.kind,
+                        ClozeKind::ActiveQuestion | ClozeKind::ActiveAnswer
+                    ),
                 link: run.link.clone(),
                 ..Default::default()
             });
@@ -111,12 +134,17 @@ impl<'a> RunMap<'a> {
         self.runs.get(*index)
     }
 
-    fn styled_run(text: &str, source: &TextRun) -> TextRun {
+    fn styled_run(text: &str, source: &TextRun, cloze_active: bool) -> TextRun {
         TextRun {
             text: text.to_owned(),
             foreground: source.foreground,
             background: source.background,
             math: false,
+            bold: source.bold,
+            italic: source.italic,
+            underline: source.underline,
+            strikethrough: source.strikethrough,
+            cloze_active: source.cloze_active || cloze_active,
             link: source.link.clone(),
             ..Default::default()
         }
@@ -135,7 +163,7 @@ impl<'a> RunMap<'a> {
             if let Some(text) = run.text.get(from_offset..to_offset)
                 && !text.is_empty()
             {
-                output.push(Self::styled_run(text, run));
+                output.push(Self::styled_run(text, run, false));
             }
         }
     }
@@ -144,6 +172,7 @@ impl<'a> RunMap<'a> {
         &self,
         range: std::ops::Range<usize>,
         label: &str,
+        cloze_active: bool,
         output: &mut Vec<TextRun>,
     ) {
         for &(from, to, index) in &self.bounds {
@@ -160,7 +189,7 @@ impl<'a> RunMap<'a> {
             if let Some(text) = label.get(label_from..label_to)
                 && !text.is_empty()
             {
-                output.push(Self::styled_run(text, run));
+                output.push(Self::styled_run(text, run, cloze_active));
             }
         }
     }
@@ -207,6 +236,11 @@ fn apply_math(
                 && last.foreground == run.foreground
                 && last.background == run.background
                 && last.link == run.link
+                && last.bold == run.bold
+                && last.italic == run.italic
+                && last.underline == run.underline
+                && last.strikethrough == run.strikethrough
+                && last.cloze_active == run.cloze_active
             {
                 last.text.push_str(&segment.text);
             } else {
@@ -218,6 +252,11 @@ fn apply_math(
                     kind: segment.kind,
                     math: is_math,
                     code: false,
+                    bold: run.bold,
+                    italic: run.italic,
+                    underline: run.underline,
+                    strikethrough: run.strikethrough,
+                    cloze_active: run.cloze_active,
                     link: run.link.clone(),
                 });
             }
@@ -258,6 +297,11 @@ pub(super) fn prepare_blocks(
                         source: segment.source,
                         math: is_math,
                         math_kind: segment.kind,
+                        bold: span.bold,
+                        italic: span.italic,
+                        underline: span.underline,
+                        strikethrough: span.strikethrough,
+                        cloze_active: span.cloze_active,
                         link: span.link.clone(),
                     });
                 }
@@ -285,6 +329,11 @@ pub(super) fn split_lines(runs: &[TextRun]) -> Vec<Vec<TextRun>> {
                     kind: run.kind,
                     math: run.math,
                     code: false,
+                    bold: run.bold,
+                    italic: run.italic,
+                    underline: run.underline,
+                    strikethrough: run.strikethrough,
+                    cloze_active: run.cloze_active,
                     link: run.link.clone(),
                 });
             }

@@ -1,6 +1,7 @@
 //! The platform backend: a sound file decodes on a worker thread and streams
 //! into Rune's audio output.
 
+use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -46,7 +47,18 @@ pub struct Output {
 }
 
 impl Output {
+    /// Lines a sound up. A click replaces what waits and lets go of what
+    /// streams. Autoplay only appends, so a side's sounds play in order.
     pub(super) fn play(&self, path: PathBuf) {
+        self.push(path, true);
+    }
+
+    /// Lines `path` up behind what already plays, in call order.
+    pub(super) fn enqueue(&self, path: PathBuf) {
+        self.push(path, false);
+    }
+
+    fn push(&self, path: PathBuf, replace: bool) {
         if !path.is_file() {
             return;
         }
@@ -54,10 +66,11 @@ impl Output {
         let Ok(mut queue) = device.queue.lock() else {
             return;
         };
-        queue.asked = Some(path);
-        // The worker lets go of the sound it streams, so a click replaces it
-        // instead of lining up behind it.
-        queue.generation = queue.generation.wrapping_add(1);
+        if replace {
+            queue.pending.clear();
+            queue.generation = queue.generation.wrapping_add(1);
+        }
+        queue.pending.push_back(path);
         if queue.working {
             return;
         }
@@ -72,7 +85,7 @@ impl Output {
         if started.is_err()
             && let Ok(mut queue) = device.queue.lock()
         {
-            queue.asked = None;
+            queue.pending.clear();
             queue.working = false;
         }
     }
@@ -81,7 +94,7 @@ impl Output {
         let Ok(mut queue) = self.device.queue.lock() else {
             return;
         };
-        queue.asked = None;
+        queue.pending.clear();
         queue.current = None;
         queue.generation = queue.generation.wrapping_add(1);
         drop(queue);
@@ -110,7 +123,7 @@ struct Queue {
     /// The sound the worker streams, so a click on it stops instead of playing.
     current: Option<PathBuf>,
     /// The sound the worker has yet to start.
-    asked: Option<PathBuf>,
+    pending: VecDeque<PathBuf>,
     working: bool,
     /// Counts clicks, so a worker streaming an older sound lets go of it.
     generation: u64,
@@ -129,7 +142,7 @@ impl Device {
     /// waits.
     fn next_sound(&self) -> Option<(PathBuf, u64)> {
         let mut queue = self.queue.lock().ok()?;
-        let Some(path) = queue.asked.take() else {
+        let Some(path) = queue.pending.pop_front() else {
             queue.working = false;
             queue.current = None;
             return None;

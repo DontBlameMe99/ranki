@@ -115,10 +115,17 @@ pub fn stage_text_sizes(
         }
         total
     };
-    let fitted = fit_size(height, available, max);
-    let question_size = fitted.clamp(MIN_STAGE_TEXT_SIZE, max);
-    let answer_size =
-        answer_visible.then(|| fitted.clamp(MIN_STAGE_TEXT_SIZE, 32.0));
+    // The question CSS size raises the ceiling the fit searches under,
+    // so larger card text still fits the stage height instead of
+    // overflowing it.
+    let fit_max = question
+        .map_or(max, |card| card.css.scaled_size(max))
+        .max(MIN_STAGE_TEXT_SIZE);
+    let fitted = fit_size(height, available, fit_max);
+    let question_size = fitted.clamp(MIN_STAGE_TEXT_SIZE, fit_max);
+    let answer_size = answer_visible
+        .then(|| fitted.clamp(MIN_STAGE_TEXT_SIZE, 32.0))
+        .map(|size| answer.map_or(size, |card| card.css.scaled_size(size)));
     (question_size, answer_size)
 }
 
@@ -135,4 +142,30 @@ pub const fn image_height(stage_height: f32) -> f32 {
 #[must_use]
 pub fn occlusion_image_height(stage_height: f32) -> f32 {
     (stage_height * 0.5).clamp(96.0, 400.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stage_text_sizes;
+    use crate::card_view::css::CardCss;
+    use crate::card_view::render::Rendered;
+
+    fn sized(css: &str) -> Rendered {
+        Rendered {
+            text: String::from("Hello"),
+            css: CardCss::parse(css),
+            ..Rendered::default()
+        }
+    }
+
+    #[test]
+    fn css_font_size_scales_the_stage_size() {
+        let plain = sized(".card { font-size: 20px; }");
+        let large = sized(".card { font-size: 40px; }");
+        let (plain_size, _) =
+            stage_text_sizes(Some(&plain), None, 800.0, 1280.0, false);
+        let (large_size, _) =
+            stage_text_sizes(Some(&large), None, 800.0, 1280.0, false);
+        assert!(large_size > plain_size, "{large_size} <= {plain_size}");
+    }
 }

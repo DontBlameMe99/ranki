@@ -15,6 +15,7 @@
 //! Card bodies: note fields turned into drawable blocks.
 
 mod content;
+mod css;
 mod markup;
 mod math;
 mod media;

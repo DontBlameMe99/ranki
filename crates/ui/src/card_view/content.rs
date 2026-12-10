@@ -22,6 +22,16 @@ pub struct TextRun {
     pub math: bool,
     /// Inline code rendered in the monospace font.
     pub code: bool,
+    /// Bold markup such as `b` and `strong` tags.
+    pub bold: bool,
+    /// Italic markup such as `i` and `em` tags.
+    pub italic: bool,
+    /// Underline markup such as `u` tags and underline text decoration.
+    pub underline: bool,
+    /// Strikethrough markup such as `s` and `del` tags.
+    pub strikethrough: bool,
+    /// Inside the active cloze deletion, so note type CSS can color it.
+    pub cloze_active: bool,
     /// Address this run links to, when it sits inside an anchor.
     pub link: Option<String>,
 }
@@ -61,6 +71,16 @@ pub struct TextSpan {
     pub source: String,
     pub math: bool,
     pub math_kind: MathKind,
+    /// Bold markup such as `b` and `strong` tags.
+    pub bold: bool,
+    /// Italic markup such as `i` and `em` tags.
+    pub italic: bool,
+    /// Underline markup such as `u` tags and underline text decoration.
+    pub underline: bool,
+    /// Strikethrough markup such as `s` and `del` tags.
+    pub strikethrough: bool,
+    /// Inside the active cloze deletion, so note type CSS can color it.
+    pub cloze_active: bool,
     /// Address this span links to, when it sits inside an anchor.
     pub link: Option<String>,
 }

@@ -4,6 +4,7 @@
     clippy::too_many_lines,
     reason = "the entity table is a direct transcription of Anki's decoder"
 )]
+#[must_use]
 pub fn named(name: &str) -> Option<&'static str> {
     match name {
         "AElig" => Some("Æ"),

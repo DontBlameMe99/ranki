@@ -7,7 +7,7 @@ use crate::app::{SetAside, State as AppState, ToastKind, View};
 
 use super::{
     DEBOUNCE_SECS, Phase, UndoEntry,
-    cards::{apply_loaded, clear_stage, render_state},
+    cards::{apply_loaded, autoplay, clear_stage, render_state},
     progress::{answer_millis, now_secs, progress_fraction, session_complete},
     queue::{self, ensure_current, insert_pending, requeue_learning},
     store::{
@@ -27,6 +27,11 @@ pub fn reveal(state: &mut AppState, tx: &mut Tx) {
             tx.instant();
             state.review.phase = Phase::Answer;
             typing::focus(state, false);
+            if let (Some(card), Some(answer)) =
+                (&state.review.current, &state.review.answer)
+            {
+                autoplay(state, answer, card.deck_id);
+            }
             state.review.last_tick = Some(state.clock);
             tx.scroll_into_view("review-answer");
         }
@@ -47,6 +52,11 @@ pub fn toggle_reveal(state: &mut AppState, tx: &mut Tx) {
     };
     typing::focus(state, !revealing);
     if revealing {
+        if let (Some(card), Some(answer)) =
+            (&state.review.current, &state.review.answer)
+        {
+            autoplay(state, answer, card.deck_id);
+        }
         tx.scroll_into_view("review-answer");
     }
     state.review.last_tick = Some(state.clock);

@@ -34,6 +34,8 @@ pub struct Rendered {
     /// Overrides the size chosen by [`view`](crate::card_view::view) when
     /// nonzero.
     pub text_size: f32,
+    /// The note type CSS subset this body honors.
+    pub css: crate::card_view::css::CardCss,
 }
 
 impl Rendered {
@@ -156,6 +158,13 @@ pub fn build(
     } else {
         None
     };
+    let css = crate::card_view::css::CardCss::parse(&model.css);
+    // Stock CSS sizes cards at 20px, so other sizes scale against the
+    // stage sizes the view would otherwise choose for this side.
+    let text_size = css.font_size.map_or(0.0, |size| {
+        let stage = if side == Side::Question { 48.0 } else { 32.0 };
+        (stage * size / 20.0).clamp(10.0, 120.0)
+    });
     Rendered {
         text,
         runs,
@@ -166,7 +175,8 @@ pub fn build(
         occlusion,
         typing,
         side,
-        text_size: 0.0,
+        text_size,
+        css,
     }
 }
 /// True when a field holds a supported occlusion marker. A bare substring
