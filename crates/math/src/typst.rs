@@ -8,6 +8,7 @@ use typst_syntax::ast::AstNode;
 use typst_syntax::{SyntaxKind, SyntaxNode, ast};
 
 use crate::cloze_signature;
+use crate::is_name_char;
 use crate::gate::{check_mathjax, mask_text_bodies};
 use crate::latex::NAMED_COMMANDS;
 use crate::matrix::parenthesized;
@@ -192,10 +193,6 @@ fn string_length(source: &str) -> usize {
     length
 }
 
-/// Whether a character continues a Typst identifier.
-const fn is_name_char(character: char) -> bool {
-    character.is_ascii_alphanumeric() || matches!(character, '_' | '.')
-}
 
 /// The parentheses Typst draws a matrix or a vector in by default.
 const DEFAULT_DELIMITER: &str = "\"(\"";

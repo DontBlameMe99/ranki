@@ -64,7 +64,7 @@ pub fn scheduler_for_card<S: Store + ?Sized>(
     let steps = store.deck_steps(home_deck_id).unwrap_or_default();
     let max_taken = store.max_taken_secs(home_deck_id).unwrap_or(60);
     let mut deck_scheduler =
-        scheduler.with_steps(&steps).with_max_taken_secs(max_taken);
+        scheduler.clone().with_steps(&steps).with_max_taken_secs(max_taken);
     if let Some(config) = store.deck_fsrs_config(home_deck_id).unwrap_or(None) {
         deck_scheduler =
             deck_scheduler.with_maximum_interval(config.maximum_interval);

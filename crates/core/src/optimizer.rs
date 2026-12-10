@@ -24,16 +24,17 @@ use crate::fsrs::{ANKI_DEFAULT_PARAMS, FsrsParams};
 use crate::shared::f32_from_f64;
 
 /// Anki training epochs used by the pinned fsrs-rs version.
-pub const EPOCHS: u32 = 8;
-pub const BATCH_SIZE: usize = 512;
-pub const RANDOM_SEED: u64 = 2023;
-pub const LEARNING_RATE: f64 = 4e-2;
-pub const L2_GAMMA: f64 = 1.0;
-pub const MAX_SEQUENCE_LENGTH: usize = 256;
+/// Anki training epochs used by the pinned fsrs-rs version.
+const EPOCHS: u32 = 8;
+const BATCH_SIZE: usize = 512;
+const RANDOM_SEED: u64 = 2023;
+const LEARNING_RATE: f64 = 4e-2;
+const L2_GAMMA: f64 = 1.0;
+const MAX_SEQUENCE_LENGTH: usize = 256;
 pub const MIN_TRAINING_ITEMS: usize = 64;
-pub const HEALTH_CHECK_ITEMS: usize = 300;
-pub const HEALTH_LOG_LOSS: f64 = 1.11;
-pub const AUTO_OPTIMIZE_MIN_DAYS: u32 = 30;
+const HEALTH_CHECK_ITEMS: usize = 300;
+const HEALTH_LOG_LOSS: f64 = 1.11;
+const AUTO_OPTIMIZE_MIN_DAYS: u32 = 30;
 pub const AUTO_OPTIMIZE_MIN_REVIEWS: u32 = 1000;
 
 const STABILITY_MIN: f64 = 0.001;
@@ -80,12 +81,6 @@ pub struct OptimizationTrigger {
     pub optimization_running: bool,
 }
 
-impl OptimizationTrigger {
-    #[must_use]
-    pub const fn should_optimize(self) -> bool {
-        should_auto_optimize(self)
-    }
-}
 
 /// Cheap day-gate precheck that needs no review log.
 ///
@@ -351,7 +346,7 @@ fn fit(
             update_weights(&mut weights, &gradient, rate);
         }
     }
-    FsrsParams::from_fsrs6(&weights).unwrap_or_else(|| current.clone())
+    FsrsParams::from_slice(&weights).unwrap_or_else(|| current.clone())
 }
 
 fn health_check(items: &[TrainingItem], loss: f64) -> Option<bool> {

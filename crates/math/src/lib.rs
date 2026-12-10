@@ -21,7 +21,6 @@ use ranki_model::MathSyntax;
 
 pub use compat::for_renderer;
 pub use gate::check_mathjax;
-pub use glyphs::macro_glyphs;
 pub use glyphs::mathjax_glyph;
 /// New Computer Modern Math, the face Typst draws math with: the Computer
 /// Modern design LaTeX uses, extended to the whole symbol catalog.
@@ -225,6 +224,34 @@ pub(crate) fn cloze_signature(text: &str) -> Vec<u32> {
         numbers.extend(marker.numbers);
     }
     numbers
+}
+
+/// The first byte that is not whitespace, at or after `cursor`.
+pub(crate) fn skip_spaces(latex: &str, cursor: usize) -> usize {
+    let rest = latex.get(cursor..).unwrap_or_default();
+    cursor.saturating_add(rest.len().saturating_sub(rest.trim_start().len()))
+}
+
+/// Byte index of the brace that closes the group whose opening brace precedes
+/// `rest`.
+pub(crate) fn brace_close(rest: &str) -> Option<usize> {
+    let mut depth = 1usize;
+    for (index, character) in rest.char_indices() {
+        depth = match character {
+            '{' => depth.saturating_add(1),
+            '}' => depth.checked_sub(1)?,
+            _ => depth,
+        };
+        if depth == 0 {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// Whether a character continues a name, as the `c` in `frac(` does.
+pub(crate) const fn is_name_char(character: char) -> bool {
+    character.is_ascii_alphanumeric() || matches!(character, '_' | '.')
 }
 
 #[cfg(test)]

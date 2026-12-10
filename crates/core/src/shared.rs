@@ -353,11 +353,6 @@ pub fn unchanged(ctx: &ReviewContext<'_>) -> ReviewDecision {
     }
 }
 
-/// The interval a rating would write to the review log.
-#[must_use]
-pub const fn preview_interval(outcome: &ReviewOutcome) -> i32 {
-    outcome.interval
-}
 
 pub fn finish(
     ctx: &ReviewContext<'_>,
