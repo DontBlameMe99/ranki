@@ -214,7 +214,6 @@ pub fn preset_from_proto(
         proto_u32(bytes, 21).unwrap_or(defaults.leech_action.code());
     preset.leech_action = LeechAction::from_code(leech_action);
     preset.leech_threshold =
-    preset.leech_threshold =
         proto_u32(bytes, 22).unwrap_or(defaults.leech_threshold);
     preset.disable_autoplay =
         anki::protobuf_varint(bytes, 23).unwrap_or_default() != 0;
