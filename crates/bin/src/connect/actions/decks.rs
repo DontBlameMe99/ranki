@@ -318,7 +318,7 @@ pub fn save_deck_config(
                 unsupported.join(", ")
             ),
         )
-        .into());
+        );
     }
     if let Some(limit) = config_per_day(config, "new")? {
         preset.new_per_day = limit;
@@ -401,7 +401,7 @@ fn preset_name_param(params: &Value) -> Result<String, RpcError> {
             ErrorCode::InvalidData,
             String::from("invalid parameter: name"),
         )
-        .into());
+        );
     }
     Ok(name.to_owned())
 }
@@ -418,7 +418,7 @@ fn check_preset_name_free(
             ErrorCode::InvalidData,
             format!("deck config already exists: {name}"),
         )
-        .into());
+        );
     }
     Ok(())
 }
