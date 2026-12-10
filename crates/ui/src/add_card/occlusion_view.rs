@@ -269,31 +269,39 @@ pub(super) fn occlusion_editor(
         let key = format!("io-mask-{number}");
         let mask_el = if mask.shape == MaskShape::Text {
             let size = (mask.font_size * fitted.height * ch).max(8.0);
-            text(mask.text.clone())
+            let pad = Space::GROUP.px();
+            row()
                 .key(key)
-                .absolute(x, y)
-                .font(s::font(size, 400.0))
-                .color(rune::Color::BLACK)
+                .absolute(x - pad, y - pad)
+                .pad(Space::GROUP)
                 .fill(rune::Color::WHITE)
-                .on_layout_tx(move |s: &mut AppState, rect, tx| {
-                    let width = fitted.width * cw;
-                    let height = fitted.height * ch;
-                    if width <= 0.0 || height <= 0.0 {
-                        return;
-                    }
-                    let measured = (rect[2] / width, rect[3] / height);
-                    let Some(mask) = s.add.occlusion.masks.get_mut(number)
-                    else {
-                        return;
-                    };
-                    if (mask.rect.width - measured.0).abs() > 0.0005
-                        || (mask.rect.height - measured.1).abs() > 0.0005
-                    {
-                        mask.rect.width = measured.0;
-                        mask.rect.height = measured.1;
-                        tx.instant();
-                    }
-                })
+                .border(theme::OVERLAY_BORDER_WIDTH, outline)
+                .child(
+                    text(mask.text.clone())
+                        .font(s::font(size, 400.0))
+                        .color(rune::Color::BLACK)
+                        .on_layout_tx(move |s: &mut AppState, rect, tx| {
+                            let width = fitted.width * cw;
+                            let height = fitted.height * ch;
+                            if width <= 0.0 || height <= 0.0 {
+                                return;
+                            }
+                            let measured = (rect[2] / width, rect[3] / height);
+                            let Some(mask) =
+                                s.add.occlusion.masks.get_mut(number)
+                            else {
+                                return;
+                            };
+                            if (mask.rect.width - measured.0).abs() > 0.0005
+                                || (mask.rect.height - measured.1).abs()
+                                    > 0.0005
+                            {
+                                mask.rect.width = measured.0;
+                                mask.rect.height = measured.1;
+                                tx.instant();
+                            }
+                        }),
+                )
         } else if mask.shape == MaskShape::Polygon && mask.points.len() >= 3 {
             let points = mask
                 .points
@@ -343,16 +351,6 @@ pub(super) fn occlusion_editor(
                 )
         };
         canvas = canvas.child(mask_el);
-        // A label's outline is drawn beside it: a child would shrink the text
-        // element to the child's size and clip the glyphs.
-        if selected && mask.shape == MaskShape::Text {
-            canvas = canvas.child(
-                el().key("io-label-outline")
-                    .absolute(x, y)
-                    .size(w.max(1.0), h.max(1.0))
-                    .border(theme::OVERLAY_BORDER_WIDTH, outline),
-            );
-        }
         if mask.shape == MaskShape::Polygon && mask.points.len() >= 3 {
             canvas = canvas.child(
                 text(format!("c{}", mask.ordinal))
@@ -363,22 +361,24 @@ pub(super) fn occlusion_editor(
             );
         }
         if selected {
-            // A label's box is its glyphs, so its remove button sits beside the
-            // box instead of covering the last letters.
-            let handle_y = if mask.shape.is_label() {
-                let gap = Space::INLINE.px();
-                if y >= s::MASK_HANDLE_SIZE + gap {
-                    y - s::MASK_HANDLE_SIZE - gap
-                } else {
-                    y + h + gap
-                }
+            // A label's button rides its padded corner, the way the other
+            // masks' buttons sit on their boxes.
+            let (handle_x, handle_y) = if mask.shape.is_label() {
+                let pad = Space::GROUP.px();
+                (
+                    x + w + pad - s::MASK_HANDLE_SIZE / 2.0,
+                    y - pad - s::MASK_HANDLE_SIZE / 2.0,
+                )
             } else {
-                y + Space::INLINE.px() * 0.5
+                (
+                    x + (w - s::MASK_HANDLE_SIZE).max(0.0),
+                    y + Space::INLINE.px() * 0.5,
+                )
             };
             canvas = canvas.child(
                 row()
                     .key("io-mask-remove")
-                    .absolute(x + (w - s::MASK_HANDLE_SIZE).max(0.0), handle_y)
+                    .absolute(handle_x, handle_y)
                     .size(s::MASK_HANDLE_SIZE, s::MASK_HANDLE_SIZE)
                     .center()
                     .rounded(theme::Rounding::Pill)
@@ -531,32 +531,30 @@ pub(super) fn occlusion_editor(
         side = side.child(picker);
         if mask.shape.is_label() {
             side = side.child(
-                col()
-                    .key("io-label")
-                    .gap_by(s::OCCLUSION_LABEL_GAP)
-                    .child(
-                        text("Label")
-                            .font(s::field_label())
-                            .color(colors.subtext),
-                    )
-                    .child(
-                        kit::TextInput::new(&images.label)
-                            .width(None)
-                            .placeholder("Label text")
-                            .label("Label text")
-                            .text_style(s::font(15.0, 400.0))
-                            .on_edit(|s: &mut AppState| {
-                                &mut s.add.occlusion.label
-                            })
-                            .on_change(|s: &mut AppState, _| {
-                                s.add.occlusion.label_changed();
-                                s.add.errors.remove("masks");
-                            })
-                            .build(kit)
-                            .key("io-label-input")
-                            .w_full()
-                            .min_w(0.0),
-                    ),
+                components::text_field(
+                    kit::Field::new()
+                        .label("Label")
+                        .control(
+                            kit::TextInput::new(&images.label)
+                                .label("Label")
+                                .placeholder("Label text")
+                                .width(None)
+                                .on_edit(|s: &mut AppState| {
+                                    &mut s.add.occlusion.label
+                                })
+                                .on_change(|s: &mut AppState, _| {
+                                    s.add.occlusion.label_changed();
+                                    s.add.errors.remove("masks");
+                                })
+                                .build(kit)
+                                .key("io-label-input")
+                                .w_full()
+                                .min_w(0.0),
+                        )
+                        .build(kit),
+                )
+                .key("io-label")
+                .w_full(),
             );
         }
     }

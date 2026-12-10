@@ -2677,14 +2677,10 @@ fn typing_a_label_reaches_the_canvas_and_the_saved_marker() -> Result<(), String
 
     click_key(&mut f.rt, "io-label-input")?;
     text(&mut f.rt, "!");
-    let canvas =
-        f.rt.elements()
-            .into_iter()
-            .find(|element| {
-                !element.exiting && element.key.as_deref() == Some("io-mask-3")
-            })
-            .and_then(|element| element.text)
-            .ok_or("the label is not drawn")?;
+    let canvas = descendants(&f.rt, "io-mask-3")
+        .into_iter()
+        .find_map(|element| element.text)
+        .ok_or("the label is not drawn")?;
     assert_ne!(
         canvas, "Keys: a:b",
         "typing changes the label on the canvas"
