@@ -532,10 +532,13 @@ mod tests {
     }
 
     fn timing() -> Timing {
+        // Keep the clock in the past. Scheduling stamps revlog ids from it
+        // through a process wide counter, and ids ahead of the wall clock
+        // fail identifier validation in parallel tests.
         Timing {
-            now: 1_800_000_000,
+            now: 1_600_000_000,
             days_elapsed: 100,
-            next_day_at: 1_800_086_400,
+            next_day_at: 1_600_086_400,
         }
     }
 
@@ -586,7 +589,7 @@ mod tests {
             note_id: 3,
             deck_id: 1,
             ordinal: 0,
-            modified: 1_700_000_000,
+            modified: 1_600_000_000,
             usn: -1,
             card_type: CardType::New,
             queue: ranki_model::CardQueue::New,
