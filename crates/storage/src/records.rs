@@ -85,6 +85,9 @@ pub fn read_col_decks(conn: &Connection) -> Result<String, StoreError> {
     read_col_column(conn, "decks")
 }
 
+/// The card columns `card_from_row` reads, in order.
+pub(crate) const CARD_COLUMNS: &str = "id, nid, did, ord, mod, usn, type, queue, due, ivl, \
+    factor, reps, lapses, left, odue, odid, flags, data";
 pub fn card_from_row(row: &Row<'_>) -> SqlResult<Card> {
     let ordinal = anki::as_u16(row.get(3)?).map_err(conversion)?;
     let factor = anki::as_u32(row.get(10)?).map_err(conversion)?;

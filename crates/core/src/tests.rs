@@ -3,11 +3,13 @@ use ranki_model::{Card, CardQueue, CardType, DeckSteps, Rating, RevLogKind};
 use super::{
     ANKI_DEFAULT_PARAMS, CardMemory, DEFAULT_DECAY, FsrsParams, FsrsPreset,
     FsrsScheduler, MAX_DESIRED_RETENTION, MIN_DESIRED_RETENTION, card_memories,
-    clamp_desired_retention, estimated_reviews, interval_days_for_stability,
-    raw_interval_days_for_stability,
+    clamp_desired_retention, estimated_reviews,
 };
 
 use crate::fsrs::RATINGS;
+use crate::fsrs::{
+    interval_days_for_stability, raw_interval_days_for_stability,
+};
 use crate::shared::FuzzInput;
 use crate::shared::INITIAL_CARD_FACTOR;
 use crate::shared::as_f32;

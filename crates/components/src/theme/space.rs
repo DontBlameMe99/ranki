@@ -101,10 +101,6 @@ pub trait Pad: Sized {
     /// Space between children.
     #[must_use]
     fn gap_by(self, space: Space) -> Self;
-    /// Space outside the left and right edges.
-    #[must_use]
-    fn margin_x(self, space: Space) -> Self;
-    /// Space outside the top edge.
     #[must_use]
     fn margin_t(self, space: Space) -> Self;
     /// Space outside the bottom edge.
@@ -146,10 +142,6 @@ impl Pad for El {
 
     fn gap_by(self, space: Space) -> Self {
         self.gap(space.px())
-    }
-
-    fn margin_x(self, space: Space) -> Self {
-        self.mx(space.px())
     }
 
     fn margin_t(self, space: Space) -> Self {

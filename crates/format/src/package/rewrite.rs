@@ -16,6 +16,7 @@ use crate::error::json_error;
 use crate::media::MediaRename;
 use crate::media::ReferenceMatcher;
 use crate::media::sha1_bytes;
+use crate::proto::{append_varint, read_varint};
 
 pub fn rewrite_note_media(
     connection: &Connection,
@@ -258,22 +259,24 @@ fn rewrite_protobuf_strings(
     let mut output = Vec::with_capacity(bytes.len());
     let mut cursor = 0;
     while cursor < bytes.len() {
-        let Some((tag, after_tag)) = read_protobuf_varint(bytes, cursor) else {
+        let start = cursor;
+        let Some(tag) = read_varint(bytes, &mut cursor) else {
             return bytes.to_vec();
         };
-        output.extend_from_slice(
-            bytes.get(cursor..after_tag).unwrap_or_default(),
-        );
+        let after_tag = cursor;
+        output
+            .extend_from_slice(bytes.get(start..after_tag).unwrap_or_default());
         cursor = after_tag;
         let field = tag >> 3;
         match tag & 0x07 {
             0 => {
-                let Some((_, next)) = read_protobuf_varint(bytes, cursor)
-                else {
+                let start = cursor;
+                let Some(_) = read_varint(bytes, &mut cursor) else {
                     return bytes.to_vec();
                 };
+                let next = cursor;
                 output.extend_from_slice(
-                    bytes.get(cursor..next).unwrap_or_default(),
+                    bytes.get(start..next).unwrap_or_default(),
                 );
                 cursor = next;
             }
@@ -290,11 +293,11 @@ fn rewrite_protobuf_strings(
                 cursor = end;
             }
             2 => {
-                let Some((raw_length, after_length)) =
-                    read_protobuf_varint(bytes, cursor)
-                else {
+                let start = cursor;
+                let Some(raw_length) = read_varint(bytes, &mut cursor) else {
                     return bytes.to_vec();
                 };
+                let after_length = cursor;
                 let Ok(length) = usize::try_from(raw_length) else {
                     return bytes.to_vec();
                 };
@@ -308,11 +311,11 @@ fn rewrite_protobuf_strings(
                     && let Ok(text) = str::from_utf8(value)
                 {
                     let rewritten = matcher.rewrite_css(text);
-                    append_protobuf_varint(&mut output, rewritten.len() as u64);
+                    append_varint(&mut output, rewritten.len() as u64);
                     output.extend_from_slice(rewritten.as_bytes());
                 } else {
                     output.extend_from_slice(
-                        bytes.get(cursor..after_length).unwrap_or_default(),
+                        bytes.get(start..after_length).unwrap_or_default(),
                     );
                     output.extend_from_slice(value);
                 }
@@ -322,32 +325,6 @@ fn rewrite_protobuf_strings(
         }
     }
     output
-}
-
-fn read_protobuf_varint(
-    bytes: &[u8],
-    mut cursor: usize,
-) -> Option<(u64, usize)> {
-    let mut value = 0_u64;
-    let mut shift = 0_u32;
-    loop {
-        let byte = *bytes.get(cursor)?;
-        cursor = cursor.checked_add(1)?;
-        value =
-            value.checked_add(u64::from(byte & 0x7F).checked_shl(shift)?)?;
-        if byte & 0x80 == 0 {
-            return Some((value, cursor));
-        }
-        shift = shift.checked_add(7)?;
-    }
-}
-
-fn append_protobuf_varint(bytes: &mut Vec<u8>, mut value: u64) {
-    while value >= 0x80 {
-        bytes.push(u8::try_from(value & 0x7F).unwrap_or_default() | 0x80);
-        value >>= 7;
-    }
-    bytes.push(u8::try_from(value & 0x7F).unwrap_or_default());
 }
 
 #[expect(

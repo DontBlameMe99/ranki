@@ -47,12 +47,6 @@ impl Tone {
     pub const fn uses_accent_ink(self) -> bool {
         matches!(self, Self::Primary | Self::Destructive)
     }
-
-    /// Whether the tone draws a filled box at rest.
-    #[must_use]
-    pub const fn filled(self) -> bool {
-        !matches!(self, Self::Ghost | Self::Outline)
-    }
 }
 
 /// Outline, rest fill, ink, hover fill, pressed fill, and focus ring.
@@ -191,6 +185,11 @@ mod tests {
         for (theme, style) in styles() {
             for tone in [Tone::Primary, Tone::Neutral, Tone::Destructive] {
                 let shades = shades(tone, style);
+                assert_ne!(
+                    shades.fill,
+                    Color::TRANSPARENT,
+                    "{tone:?} on {theme:?} has no fill"
+                );
                 let ratio = contrast(shades.ink, shades.fill);
                 assert!(ratio >= 4.5, "{tone:?} on {theme:?} reads {ratio:.2}");
             }
@@ -212,13 +211,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn only_ghost_and_outline_rest_without_a_box() {
-        assert_eq!(
-            Tone::ALL.map(Tone::filled),
-            [true, true, true, false, false]
-        );
     }
 }

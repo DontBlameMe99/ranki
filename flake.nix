@@ -72,10 +72,11 @@
             # The glyph and Typst identifier tables, embedded with
             # `include_str!`.
             || (pkgs.lib.hasSuffix ".tsv" path && type == "regular")
-            # The window icon and the Windows executable icon, embedded with
-            # `include_bytes!` and the build script.
+            # The window icon, the Windows executable icon, and the
+            # occlusion scene image, embedded with `include_bytes!` and
+            # the build script.
             || (
-              pkgs.lib.hasInfix "/assets/icons/" (toString path)
+              pkgs.lib.hasInfix "/assets/" (toString path)
               && type == "regular"
             )
             || (pkgs.lib.hasSuffix ".proto" path && type == "regular");

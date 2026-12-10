@@ -9,6 +9,7 @@
 //! background afterwards.
 
 use crate::Collection;
+use crate::records::CARD_COLUMNS;
 use crate::records::card_from_row;
 use crate::records::note_from_row;
 use ranki_model::AddNoteOptions;
@@ -257,8 +258,7 @@ impl Store for ReopeningCollection {
                 .collect::<Vec<_>>()
                 .join(", ");
             let card_sql = format!(
-                "SELECT id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, \
-                 left, odue, odid, flags, data FROM cards WHERE id IN ({placeholders})"
+                "SELECT {CARD_COLUMNS} FROM cards WHERE id IN ({placeholders})"
             );
             let mut cards = HashMap::with_capacity(unique_ids.len());
             {

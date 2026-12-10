@@ -19,6 +19,7 @@ use crate::FormatError;
 use crate::error::io_error;
 use crate::error::zip_error;
 use crate::media::MediaEntry;
+use crate::proto::read_varint;
 
 use super::compression::decode_versioned;
 use super::media::read_media_entries;
@@ -168,13 +169,12 @@ pub(super) fn read_version(
     let mut offset = 0;
     let mut version = None;
     while offset < bytes.len() {
-        let (tag, next) = read_varint(&bytes, offset)?;
-        offset = next;
+        let tag = read_varint(&bytes, &mut offset).ok_or_else(invalid_meta)?;
         let field = tag >> 3;
         match tag & 0x07 {
             0 => {
-                let (value, next) = read_varint(&bytes, offset)?;
-                offset = next;
+                let value = read_varint(&bytes, &mut offset)
+                    .ok_or_else(invalid_meta)?;
                 if field == 1 {
                     version = Some(
                         PackageVersion::from_byte(value).ok_or_else(|| {
@@ -187,8 +187,9 @@ pub(super) fn read_version(
             }
             1 => offset = offset.checked_add(8).ok_or_else(invalid_meta)?,
             2 => {
-                let (length, next) = read_varint(&bytes, offset)?;
-                offset = next
+                let length = read_varint(&bytes, &mut offset)
+                    .ok_or_else(invalid_meta)?;
+                offset = offset
                     .checked_add(
                         usize::try_from(length).map_err(|_| invalid_meta())?,
                     )
@@ -206,26 +207,6 @@ pub(super) fn read_version(
 
 pub(super) fn invalid_meta() -> FormatError {
     FormatError::new("invalid package metadata")
-}
-
-pub(super) fn read_varint(
-    bytes: &[u8],
-    mut offset: usize,
-) -> Result<(u64, usize), FormatError> {
-    let mut value = 0_u64;
-    let mut shift = 0_u32;
-    loop {
-        let byte = *bytes.get(offset).ok_or_else(invalid_meta)?;
-        offset = offset.checked_add(1).ok_or_else(invalid_meta)?;
-        let part = u64::from(byte & 0x7F)
-            .checked_shl(shift)
-            .ok_or_else(invalid_meta)?;
-        value = value.checked_add(part).ok_or_else(invalid_meta)?;
-        if byte & 0x80 == 0 {
-            return Ok((value, offset));
-        }
-        shift = shift.checked_add(7).ok_or_else(invalid_meta)?;
-    }
 }
 
 pub(super) fn entry_names(

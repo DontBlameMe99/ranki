@@ -20,6 +20,7 @@ pub use estimate::card_memories;
 pub use estimate::estimated_reviews;
 pub use interval::clamp_desired_retention;
 pub use interval::interval_days_for_stability;
+#[cfg(test)]
 pub use interval::raw_interval_days_for_stability;
 pub use params::ANKI_DEFAULT_PARAMS;
 pub use params::DEFAULT_DECAY;

@@ -227,13 +227,13 @@ impl Collection {
             now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
         let mut statement = self
             .conn
-            .prepare(
-                "SELECT id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, \
-                 reps, lapses, left, odue, odid, flags, data FROM cards \
-                 WHERE did = ?1 AND (queue IN (0, 2, 3) \
-                 OR (queue IN (1, 4) AND due <= ?2)) \
-                 ORDER BY due, ord, id LIMIT ?3",
-            )
+            .prepare(&format!(
+                "SELECT {} FROM cards \
+                     WHERE did = ?1 AND (queue IN (0, 2, 3) \
+                     OR (queue IN (1, 4) AND due <= ?2)) \
+                     ORDER BY due, ord, id LIMIT ?3",
+                records::CARD_COLUMNS
+            ))
             .map_err(backend)?;
         let rows = statement
             .query_map(

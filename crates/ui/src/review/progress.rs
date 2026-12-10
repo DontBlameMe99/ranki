@@ -7,7 +7,6 @@ use ranki_model::{Card, CardType, DeckStats, DeckSteps, Rating};
 use crate::app::{State as AppState, View};
 
 pub(super) use crate::app::now_secs;
-
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,

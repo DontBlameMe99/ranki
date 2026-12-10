@@ -2,9 +2,7 @@
 
 use std::collections::HashSet;
 
-use ranki_model::Card;
 use ranki_model::CardQueue;
-use ranki_model::CardType;
 use ranki_model::Store;
 use ranki_storage::Collection;
 use serde_json::Value;
@@ -34,26 +32,12 @@ pub fn set_suspended(
         card.queue = if suspend {
             CardQueue::Suspended
         } else {
-            queue_for(&card)
+            store::restored_queue(&card)
         };
         cards.push(card);
     }
     store.update_cards(&cards, now_secs)?;
     Ok(json!(suspend))
-}
-
-const fn queue_for(card: &Card) -> CardQueue {
-    match card.card_type {
-        CardType::New => CardQueue::New,
-        CardType::Review => CardQueue::Review,
-        CardType::Learning | CardType::Relearning => {
-            if ranki_model::Timing::is_unix_due(card.due) {
-                CardQueue::Learning
-            } else {
-                CardQueue::DayLearning
-            }
-        }
-    }
 }
 
 pub fn change_deck(

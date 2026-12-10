@@ -53,7 +53,6 @@ pub use state::{SyncState, clear_host_key, set_host_key};
 pub use transport::{
     DEFAULT_ENDPOINT, HttpTransport, ORIGINAL_SIZE_HEADER, RetryPolicy,
     SYNC_PLATFORM, SyncMethod, SyncResponse, SyncTransport, TransportConfig,
-    client_version, meta_client_version,
 };
 
 #[cfg(test)]
