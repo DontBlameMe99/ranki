@@ -11,9 +11,12 @@ use base64::engine::DecodePaddingMode;
 use base64::engine::general_purpose::GeneralPurpose;
 use base64::engine::general_purpose::GeneralPurposeConfig;
 use ranki_model::Id;
+use ranki_sync::safe_media_name;
 use serde_json::Value;
+use serde_json::json;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::connect::params::member;
 use crate::connect::params::param_str;
 use crate::connect::rpc::RpcError;
 
@@ -309,6 +312,64 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, RpcError> {
     BASE64
         .decode(encoded)
         .map_err(|_| RpcError::from("invalid base64 media data"))
+}
+
+fn standalone_media_name(filename: &str) -> Result<String, RpcError> {
+    safe_media_name(filename).map_or_else(
+        || Err(format!("invalid media filename: {filename}").into()),
+        |name| Ok(name.to_owned()),
+    )
+}
+
+pub fn store_media_file(
+    media_dir: &Path,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let filename = param_str(params, "filename")?;
+    let data = member(params, "data")?
+        .as_str()
+        .ok_or("invalid parameter: data")?;
+    let safe_name = standalone_media_name(filename)?;
+    let bytes = decode_base64(data)?;
+    let attachment = MediaAttachment {
+        filename: safe_name,
+        bytes,
+        marker: String::new(),
+        field_indices: Vec::new(),
+    };
+    let attachments = vec![attachment];
+    let (stage, staged) = stage_media(&attachments, media_dir)?;
+    let published =
+        match publish_media(&attachments, &staged, &stage, media_dir) {
+            Ok(published) => published,
+            Err(error) => {
+                cleanup_stage(&stage);
+                return Err(error);
+            }
+        };
+    finish_media(&published)?;
+    Ok(json!(true))
+}
+
+pub fn retrieve_media_file(
+    media_dir: &Path,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let filename = param_str(params, "filename")?;
+    let safe_name = standalone_media_name(filename)?;
+    let path = media_dir.join(&safe_name);
+    if !path.is_file() {
+        return Err(format!("media file not found: {safe_name}").into());
+    }
+    let bytes = fs::read(&path)
+        .map_err(|error| format!("cannot read media file: {error}"))?;
+    Ok(json!(BASE64.encode(bytes)))
+}
+
+pub fn get_media_files_directory(media_dir: &Path) -> Value {
+    let path =
+        fs::canonicalize(media_dir).unwrap_or_else(|_| media_dir.to_path_buf());
+    json!(path.to_string_lossy())
 }
 
 #[cfg(test)]

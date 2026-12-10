@@ -22,9 +22,11 @@ use crate::records;
 use crate::scheduling::next_position;
 use crate::scheduling::set_next_position;
 use crate::tags;
+use ranki_model::AddNoteOptions;
 use ranki_model::Card;
 use ranki_model::DuplicateScope;
 use ranki_model::Id;
+use ranki_model::NewNote;
 use ranki_model::Note;
 use ranki_model::StoreError;
 use rusqlite::Connection;
@@ -363,6 +365,64 @@ impl Collection {
         note_id: Id,
     ) -> Result<Vec<Id>, StoreError> {
         select_card_ids(&self.conn, note_id)
+    }
+
+    /// Reports whether a note could be added, without writing it.
+    ///
+    /// Mirrors the checks `add_note` runs before its write: the model and
+    /// deck exist, the field count matches, the first field is not empty,
+    /// and no duplicate sits in scope.
+    ///
+    /// # Errors
+    /// Returns an error when the collection cannot be read.
+    pub fn can_add_note(
+        &self,
+        note: &NewNote,
+        options: &AddNoteOptions,
+    ) -> Result<bool, StoreError> {
+        let Some(model) = self
+            .model_list()?
+            .into_iter()
+            .find(|model| model.id == note.model_id)
+        else {
+            return Ok(false);
+        };
+        if note.fields.is_empty() || note.fields.len() != model.fields.len() {
+            return Ok(false);
+        }
+        if !self.deck_subtree(note.deck_id)?.contains(&note.deck_id) {
+            return Ok(false);
+        }
+        let normalize_text = normalize_note_text(&self.conn)?;
+        let mut fields = note.fields.clone();
+        for field in &mut fields {
+            anki::normalize_field(field, normalize_text);
+        }
+        let first = fields.first().map_or("", String::as_str);
+        let stripped_first = anki::strip_html_preserving_media_filenames_with(
+            first,
+            normalize_text,
+        );
+        if stripped_first.trim().is_empty() {
+            return Ok(false);
+        }
+        if options.allow_duplicate {
+            return Ok(true);
+        }
+        let checksum = anki::checksum_with(first, normalize_text);
+        let original_first = note.fields.first().map_or("", String::as_str);
+        let legacy_sum = anki::legacy_checksum(original_first);
+        let legacy_first = anki::legacy_field_text(original_first);
+        Ok(!duplicate_exists(
+            &self.conn,
+            note.model_id,
+            checksum,
+            legacy_sum,
+            &stripped_first,
+            &legacy_first,
+            normalize_text,
+            &options.duplicate_scope,
+        )?)
     }
 
     /// Replaces a note's fields, tags, and note type.

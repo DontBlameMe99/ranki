@@ -48,6 +48,7 @@ pub use client::{
     StagedCollection, SyncClient, SyncOutcome, SyncedCollection,
 };
 pub use error::{Result, SyncError};
+pub use media::safe_media_name;
 pub use mock::{MockResponse, MockTransport, RecordedRequest};
 pub use state::{SyncState, clear_host_key, set_host_key};
 pub use transport::{
