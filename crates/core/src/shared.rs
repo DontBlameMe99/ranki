@@ -182,14 +182,6 @@ pub fn fuzzed_learning_delay(seed: u64, seconds: u32) -> u32 {
     }
 }
 
-pub fn stored_last_review_secs(card: &Card) -> Option<i64> {
-    serde_json::from_str::<serde_json::Value>(&card.data)
-        .ok()
-        .and_then(|data| data.get("lrt").and_then(serde_json::Value::as_i64))
-        // An lrt of 0 is the absence of a stamp, not a review at the epoch.
-        .filter(|secs| *secs > 0)
-}
-
 pub fn review_kind(ctx: &ReviewContext<'_>) -> RevLogKind {
     match ctx.card.card_type {
         CardType::New | CardType::Learning => RevLogKind::Learn,

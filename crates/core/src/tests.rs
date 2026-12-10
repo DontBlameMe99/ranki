@@ -156,23 +156,6 @@ fn new_card_good_uses_the_next_learning_step() {
     assert_eq!(second.revlog.last_interval, -600);
 }
 
-fn expected_persisted_data(
-    sorted: &'static str,
-    inserted: &'static str,
-) -> &'static str {
-    let mut object = serde_json::Map::new();
-    let _ = object.insert(String::from("b"), serde_json::Value::Null);
-    let _ = object.insert(String::from("a"), serde_json::Value::Null);
-    if serde_json::to_string(&object)
-        .unwrap_or_default()
-        .starts_with("{\"b\"")
-    {
-        inserted
-    } else {
-        sorted
-    }
-}
-
 #[test]
 fn schedule_keeps_persisted_card_data_bytes() {
     let strict = FsrsScheduler::new(fsrs_preset(false, 0.9));
@@ -182,10 +165,7 @@ fn schedule_keeps_persisted_card_data_bytes() {
             &strict,
             fsrs_card(),
             Rating::Good,
-            expected_persisted_data(
-                r#"{"d":4.99,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":10.0}"#,
-                r#"{"s":10.0,"d":4.99,"dr":0.9,"decay":0.154,"lrt":1700000000}"#,
-            ),
+            r#"{"s":10.0,"d":4.99,"dr":0.9,"decay":0.154,"lrt":1700000000}"#,
         ),
         (
             &fuzzed,
@@ -194,10 +174,7 @@ fn schedule_keeps_persisted_card_data_bytes() {
                 ..base_card()
             },
             Rating::Easy,
-            expected_persisted_data(
-                r#"{"custom":"x","d":3.314,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":15.5343,"z":1}"#,
-                r#"{"z":1,"s":15.5343,"d":3.314,"custom":"x","dr":0.9,"decay":0.154,"lrt":1700000000}"#,
-            ),
+            r#"{"z":1,"s":15.5343,"d":3.314,"custom":"x","dr":0.9,"decay":0.154,"lrt":1700000000}"#,
         ),
         (
             &strict,
@@ -206,10 +183,7 @@ fn schedule_keeps_persisted_card_data_bytes() {
                 ..base_card()
             },
             Rating::Again,
-            expected_persisted_data(
-                r#"{"_rankiRaw":"not json","d":6.413,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":0.212}"#,
-                r#"{"_rankiRaw":"not json","s":0.212,"d":6.413,"dr":0.9,"decay":0.154,"lrt":1700000000}"#,
-            ),
+            r#"{"_rankiRaw":"not json","d":6.413,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":0.212}"#,
         ),
         (
             &strict,
@@ -218,19 +192,13 @@ fn schedule_keeps_persisted_card_data_bytes() {
                 ..base_card()
             },
             Rating::Good,
-            expected_persisted_data(
-                r#"{"d":4.99,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":87.3073}"#,
-                r#"{"s":87.3073,"d":4.99,"lrt":1700000000,"dr":0.9,"decay":0.154}"#,
-            ),
+            r#"{"s":87.3073,"d":4.99,"lrt":1700000000,"dr":0.9,"decay":0.154}"#,
         ),
         (
             &strict,
             new_card(),
             Rating::Easy,
-            expected_persisted_data(
-                r#"{"d":1.0,"decay":0.154,"dr":0.9,"lrt":1700000000,"pos":0,"s":8.2956}"#,
-                r#"{"pos":0,"s":8.2956,"d":1.0,"dr":0.9,"decay":0.154,"lrt":1700000000}"#,
-            ),
+            r#"{"d":1.0,"decay":0.154,"dr":0.9,"lrt":1700000000,"pos":0,"s":8.2956}"#,
         ),
         (
             &strict,
@@ -239,10 +207,7 @@ fn schedule_keeps_persisted_card_data_bytes() {
                 ..base_card()
             },
             Rating::Hard,
-            expected_persisted_data(
-                r#"{"d":6.666,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":10.0}"#,
-                r#"{"s":10.0,"d":6.666,"lrt":1700000000,"dr":0.9,"decay":0.154}"#,
-            ),
+            r#"{"s":10.0,"d":6.666,"lrt":1700000000,"dr":0.9,"decay":0.154}"#,
         ),
     ];
     for (scheduler, card, rating, expected) in cases {

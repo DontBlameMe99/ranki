@@ -26,11 +26,12 @@ pub fn card_memories(cards: &[Card], timing: &Timing) -> Vec<CardMemory> {
         .iter()
         .filter(|card| card.queue.is_due())
         .filter_map(|card| {
-            let memory = CardData::parse(&card.data).memory?;
+            let parsed = CardData::parse(&card.data);
+            let memory = parsed.memory?;
             Some(CardMemory {
                 stability: memory.stability,
                 difficulty: memory.difficulty,
-                elapsed_days: CardData::elapsed_days(card, None, *timing),
+                elapsed_days: parsed.elapsed_days(card, None, *timing),
             })
         })
         .collect()
