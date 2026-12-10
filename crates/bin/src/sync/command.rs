@@ -363,6 +363,74 @@ mod tests {
     }
 
     #[test]
+    fn manual_safe_sync_uploads_new_media() {
+        let directory = tempfile::tempdir().unwrap();
+        collection_with_cards(directory.path());
+        let settings = settings(directory.path());
+        fs::create_dir_all(&settings.paths.media_dir).unwrap();
+        fs::write(settings.paths.media_dir.join("picture.png"), b"pixels")
+            .unwrap();
+        fs::write(
+            &settings.paths.sync_state,
+            serde_json::json!({
+                "version": 1,
+                "endpoint": ranki_sync::DEFAULT_ENDPOINT,
+                "host_key": "stored-hkey",
+                "last_mod": 1_700_000_000_000_i64,
+                "last_usn": 0,
+                "last_media_usn": 0,
+                "last_success": null,
+                "failures": 0,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut transport = MockTransport::new()
+            .with_response(SyncMethod::Meta, meta(false))
+            .with_response(
+                SyncMethod::Upload,
+                MockResponse::ok_bytes(b"OK".to_vec()).unwrap(),
+            )
+            .with_response(SyncMethod::Meta, meta(false))
+            .with_response(
+                SyncMethod::MediaUpload,
+                MockResponse::ok_json(&serde_json::json!({
+                    "data": [1, 1],
+                    "err": ""
+                }))
+                .unwrap(),
+            );
+        let report = manual_sync(
+            TransportRef(&mut transport),
+            &settings,
+            Some(&SyncAuth::stored("stored-hkey")),
+            SyncMode::Safe,
+        )
+        .unwrap();
+        assert_eq!(report.text, "uploaded");
+        assert!(report.media_error.is_none());
+        let methods: Vec<SyncMethod> = transport
+            .requests()
+            .iter()
+            .map(|request| request.method)
+            .collect();
+        assert_eq!(
+            methods,
+            [
+                SyncMethod::Meta,
+                SyncMethod::Upload,
+                SyncMethod::Meta,
+                SyncMethod::MediaUpload,
+            ]
+        );
+        let state: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(&settings.paths.sync_state).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(state["last_media_usn"], 1);
+    }
+
+    #[test]
     fn manual_full_upload_is_an_explicit_escape_hatch() {
         let directory = tempfile::tempdir().unwrap();
         collection_with_cards(directory.path());

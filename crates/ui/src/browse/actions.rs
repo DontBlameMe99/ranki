@@ -5,6 +5,7 @@
 //! change at once, and a failure is reported when it arrives.
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ranki_model::{
@@ -121,9 +122,13 @@ fn undo(state: &mut AppState) {
         UndoEntry::Tags { before } => {
             queue_write(state, move |store| restore_tags(store, &before));
         }
-        UndoEntry::Removed { removed, session } => {
+        UndoEntry::Removed {
+            removed,
+            session,
+            pruned,
+        } => {
             queue_write(state, move |store| {
-                restore_removed(store, &removed, session)
+                restore_removed(store, &removed, session, &pruned)
             });
         }
     }
@@ -668,13 +673,75 @@ fn show_tags(
 }
 
 /// Removes cards, and drops them from the table at once.
+///
+/// The images and sounds the removed notes named go with them once nothing
+/// else names them, so a removal here also takes the media off the device and,
+/// on the next sync, off `AnkiWeb`.
 pub fn remove_cards(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     if ids.is_empty() {
         return;
     }
+    let collection = state.options.paths.collection.clone();
+    let media_dir = state.options.paths.media_dir.clone();
     show_removed(state, ids);
     let targets = ids.to_vec();
-    queue_write(state, move |store| remove_cards_in(store, &targets));
+    queue_write(state, move |store| {
+        // The rows in the table are virtualized, so the store is the only
+        // complete record of what the removed notes said.
+        let fields = removed_note_fields(store, &targets);
+        let mut outcome = remove_cards_in(store, &targets);
+        outcome.pruned = prune_media(&collection, &media_dir, &fields);
+        outcome
+    });
+}
+
+/// The fields of the notes behind `ids`, read before their rows go.
+fn removed_note_fields(store: &dyn Store, ids: &[Id]) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut notes = HashSet::new();
+    for id in ids {
+        let Ok(Some(card)) = store.card(*id) else {
+            continue;
+        };
+        if !notes.insert(card.note_id) {
+            continue;
+        }
+        if let Ok(Some(note)) = store.note(card.note_id) {
+            fields.extend(note.fields);
+        }
+    }
+    fields
+}
+
+/// Removes the media the deleted notes named and nothing names any more.
+///
+/// The files wait in `media.trash`, so an undone removal puts them back. The
+/// delete already landed, so a cleanup failure is reported on stderr rather
+/// than as a failed removal.
+fn prune_media(
+    collection: &Path,
+    media_dir: &Path,
+    fields: &[String],
+) -> Vec<ranki_format::PrunedMedia> {
+    if fields.is_empty() {
+        return Vec::new();
+    }
+    match ranki_format::remove_unused_media(collection, media_dir, fields) {
+        Ok(removed) => {
+            if !removed.is_empty() {
+                eprintln!(
+                    "ranki: media: removed {} unused {}",
+                    removed.len(),
+                    if removed.len() == 1 { "file" } else { "files" }
+                );
+            }
+            removed
+        }
+        Err(error) => {
+            eprintln!("ranki: media: {error}");
+            Vec::new()
+        }
+    }
 }
 
 /// Removes the cards behind `ids`, which is what the worker writes.
@@ -734,6 +801,7 @@ pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
         before,
         tags,
         removed: removed_set,
+        pruned,
         reshaped,
         toast,
         error: failure,
@@ -744,7 +812,11 @@ pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
     if reshaped {
         state.browse.undo = None;
     } else if let Some(removed) = removed_set {
-        state.browse.undo = Some(UndoEntry::Removed { removed, session });
+        state.browse.undo = Some(UndoEntry::Removed {
+            removed,
+            session,
+            pruned,
+        });
     } else if !tags.is_empty() {
         state.browse.undo = Some(UndoEntry::Tags { before: tags });
     } else if !before.is_empty() {
@@ -857,15 +929,23 @@ fn restore_card(
 
 /// Puts back every card, note, and log a removal deleted, and returns the
 /// restored cards to the session.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an undo needs the rows, the session, and the trashed media"
+)]
 fn restore_removed(
     store: &mut dyn Store,
     removed: &RemovedCards,
     session: Vec<Card>,
+    pruned: &[ranki_format::PrunedMedia],
 ) -> Outcome {
     let mut outcome = Outcome::default();
     match store.restore_removed(removed) {
         Ok(()) => outcome.restored = session,
         Err(error) => outcome.error = Some(error),
+    }
+    if let Err(error) = ranki_format::restore_media(pruned) {
+        eprintln!("ranki: media: {error}");
     }
     outcome
 }

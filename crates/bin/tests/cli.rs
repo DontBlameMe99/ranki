@@ -1406,6 +1406,48 @@ fn search_prop_due_skips_new_cards() {
 }
 
 #[test]
+fn deleting_a_note_removes_the_media_only_it_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Isolated::new(&dir, "app");
+    app.run(&["check"]);
+    let mut cards = Vec::new();
+    for (name, rect) in [
+        ("first.png", "0.1,0.1,0.2,0.2"),
+        ("second.png", "0.3,0.3,0.1,0.1"),
+    ] {
+        let image = dir.path().join(name);
+        fs::write(&image, format!("fake {name}")).unwrap();
+        let card = app.run(&[
+            "add-image-occlusion",
+            "--deck",
+            "1",
+            "--image",
+            image.to_str().unwrap(),
+            "--rect",
+            rect,
+        ]);
+        cards.push(card.trim().parse::<i64>().unwrap());
+    }
+    let media = app.media();
+    assert_eq!(media_names(&media), ["first.png", "second.png"]);
+
+    let note = stored_note_and_card(&app, cards[0]).0.id;
+    let output = app
+        .command()
+        .args(["note-delete", &note.to_string()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("removed 1 unused file"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(media_names(&media), ["second.png"]);
+}
+
+#[test]
 fn image_occlusion_failures_clean_up_staged_and_reserved_media() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");

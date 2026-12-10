@@ -7,12 +7,14 @@
 //! later modification time, and a deletion on either side wins over an edit of
 //! the same row. A sync is refused when the two copies no longer agree on the
 //! collection's structure, or when the local collection may be newer.
-//! [`SyncClient::sync_media`] refreshes local media on its own, so a large
-//! media library never holds up the collection. [`SyncClient::sync_with_media_usn`]
+//! [`SyncClient::sync_media`] keeps media in step on its own, so a large media
+//! library never holds up the collection. [`SyncClient::sync_with_media_usn`]
 //! returns the media USN seen by the collection sync, which callers can pass to
 //! [`SyncClient::sync_media_with_usn`] without a second media begin request.
-//! Media refreshes checkpoint their manifest cursor, so a later run resumes
-//! after the last completed group. Local media is never deleted.
+//! Media syncs checkpoint their manifest cursor, so a later run resumes after
+//! the last completed group. A file added, changed, or deleted on either copy
+//! reaches the other: the change log lives in Anki's own
+//! `collection.media.db2` beside the media folder.
 //!
 //! HTTP lives behind the object-safe [`SyncTransport`] trait. [`HttpTransport`]
 //! uses a blocking client, sends the `anki-sync` header fields `v`, `k`, `c`,
@@ -34,6 +36,7 @@
 mod client;
 mod error;
 mod media;
+mod media_db;
 mod merge;
 mod mock;
 mod state;

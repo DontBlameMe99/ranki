@@ -369,10 +369,10 @@ pub fn run_store_command(
             move_card(collection, card_id, &deck, json)
         }
         Command::CardDelete { card_id } => {
-            delete_card(collection, card_id, json)
+            delete_card(collection, card_id, media_dir, json)
         }
         Command::NoteDelete { note_id } => {
-            delete_note(collection, note_id, json)
+            delete_note(collection, note_id, media_dir, json)
         }
         Command::AddNote {
             model,

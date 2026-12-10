@@ -19,6 +19,7 @@ hex = { workspace = true }
 http = { workspace = true }
 rayon = { workspace = true }
 rand = { workspace = true }
+unicode-normalization = { workspace = true }
 
 [dev-dependencies]
 ranki-model.workspace = true

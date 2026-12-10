@@ -33,7 +33,7 @@ pub const ORIGINAL_SIZE_HEADER: &str = "anki-original-size";
 /// Length of the random session key sent in the `anki-sync` header.
 const SESSION_KEY_LEN: usize = 11;
 
-/// The four collection endpoints used by this crate.
+/// The collection and media endpoints used by this crate.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum SyncMethod {
     /// Exchange username and password for a host key.
@@ -48,6 +48,8 @@ pub enum SyncMethod {
     MediaBegin,
     /// Read the remote media manifest changes.
     MediaChanges,
+    /// Upload a batch of media files and deletions.
+    MediaUpload,
     /// Download a batch of media files.
     MediaDownload,
 }
@@ -61,6 +63,7 @@ impl fmt::Display for SyncMethod {
             Self::Download => "sync/download",
             Self::MediaBegin => "msync/begin",
             Self::MediaChanges => "msync/mediaChanges",
+            Self::MediaUpload => "msync/uploadChanges",
             Self::MediaDownload => "msync/downloadFiles",
         };
         formatter.write_str(name)
@@ -172,6 +175,12 @@ pub trait SyncTransport: Send {
     ///
     /// Returns a transport error on a network or HTTP failure.
     fn media_changes(&mut self, body: &[u8]) -> Result<SyncResponse>;
+    /// Call `msync/uploadChanges`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport error on a network or HTTP failure.
+    fn media_upload(&mut self, body: &[u8]) -> Result<SyncResponse>;
     /// Call `msync/downloadFiles`.
     ///
     /// # Errors
@@ -223,6 +232,10 @@ impl<T: SyncTransport + ?Sized> SyncTransport for Box<T> {
 
     fn media_changes(&mut self, body: &[u8]) -> Result<SyncResponse> {
         (**self).media_changes(body)
+    }
+
+    fn media_upload(&mut self, body: &[u8]) -> Result<SyncResponse> {
+        (**self).media_upload(body)
     }
 
     fn media_download(&mut self, body: &[u8]) -> Result<SyncResponse> {
@@ -388,6 +401,10 @@ impl SyncTransport for HttpTransport {
         self.request(SyncMethod::MediaChanges, body)
     }
 
+    fn media_upload(&mut self, body: &[u8]) -> Result<SyncResponse> {
+        self.request(SyncMethod::MediaUpload, body)
+    }
+
     fn media_download(&mut self, body: &[u8]) -> Result<SyncResponse> {
         self.request(SyncMethod::MediaDownload, body)
     }
@@ -514,6 +531,10 @@ mod tests {
             (
                 SyncMethod::MediaChanges,
                 "https://sync.ankiweb.net/msync/mediaChanges",
+            ),
+            (
+                SyncMethod::MediaUpload,
+                "https://sync.ankiweb.net/msync/uploadChanges",
             ),
             (
                 SyncMethod::MediaDownload,

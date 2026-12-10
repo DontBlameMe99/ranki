@@ -20,8 +20,13 @@ use unicode_normalization::is_nfc;
 use crate::FormatError;
 use crate::error::io_error;
 use crate::media_db::MediaRecord;
+use crate::package::collection_reference_index;
+use crate::package::is_remote_reference;
+use crate::schema;
 
 use crate::media_db::record_media;
+use crate::text::latex_media_names;
+use crate::text::media_reference_names;
 use crate::text::rewrite_media_references;
 
 const MAX_MEDIA_FILENAME_LENGTH: usize = 120;
@@ -302,6 +307,132 @@ fn file_mtime(path: &Path) -> Result<i64, FormatError> {
         .map_err(|_| FormatError::new("media file time is out of range"))
 }
 
+/// A media file taken out of the folder, and where it waits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrunedMedia {
+    /// Where the file was.
+    pub original: PathBuf,
+    /// Where it waits, so a removal can be undone.
+    pub trashed: PathBuf,
+}
+
+/// The folder pruned media waits in, as Anki names it.
+pub fn trash_dir(media_dir: &Path) -> PathBuf {
+    media_dir.with_file_name("media.trash")
+}
+
+/// Removes the media the deleted note's `fields` referred to and nothing else
+/// refers to any more.
+///
+/// An image or sound another note or a note type still names is kept, so a
+/// file shared between notes survives the deletion of one of them. The names
+/// come from the note as it was before it was deleted. The next media sync
+/// uploads the removals, so `AnkiWeb` drops the files too.
+///
+/// A file is moved into [`trash_dir`] rather than deleted, so undoing the
+/// removal can put it back.
+///
+/// # Errors
+///
+/// Returns an error when the collection cannot be read or a file that should
+/// go cannot be moved.
+pub fn remove_unused_media(
+    collection: &Path,
+    media_dir: &Path,
+    fields: &[String],
+) -> Result<Vec<PrunedMedia>, FormatError> {
+    let named = named_files(media_dir, fields);
+    if named.is_empty() {
+        return Ok(Vec::new());
+    }
+    let referenced = {
+        let connection = schema::open_collection_read_only(collection)?;
+        collection_reference_index(&connection)?
+    };
+    let mut removed = Vec::new();
+    for name in named {
+        if referenced.contains(&name) {
+            continue;
+        }
+        if let Some(file) = trash_file(media_dir, &name)? {
+            removed.push(file);
+        }
+    }
+    Ok(removed)
+}
+
+/// Moves pruned files back where they were, for an undone removal.
+///
+/// # Errors
+///
+/// Returns an error when a file cannot be moved back.
+pub fn restore_media(pruned: &[PrunedMedia]) -> Result<(), FormatError> {
+    for file in pruned {
+        if file.original.exists() || !file.trashed.exists() {
+            continue;
+        }
+        if let Some(parent) = file.original.parent() {
+            fs::create_dir_all(parent).map_err(io_error(format!(
+                "cannot create {}",
+                parent.display()
+            )))?;
+        }
+        fs::rename(&file.trashed, &file.original).map_err(io_error(
+            format!("cannot restore media file {}", file.original.display()),
+        ))?;
+    }
+    Ok(())
+}
+
+/// The distinct files in `media_dir` that the note's fields name.
+#[expect(
+    clippy::excessive_nesting,
+    reason = "each field contributes ordinary and LaTeX references"
+)]
+fn named_files(media_dir: &Path, fields: &[String]) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut seen = HashSet::new();
+    for field in fields {
+        let references = media_reference_names(field, false)
+            .into_iter()
+            .filter(|reference| !is_remote_reference(reference))
+            .chain(latex_media_names(field));
+        for reference in references {
+            let name = sanitize_filename(&reference);
+            let known = !name.is_empty()
+                && seen.insert(name.clone())
+                && media_dir.join(&name).is_file();
+            if known {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+/// Moves one file into the trash folder, as Anki does.
+///
+/// A name already in the trash is replaced, so the folder cannot grow a second
+/// copy of the same file.
+fn trash_file(
+    media_dir: &Path,
+    name: &str,
+) -> Result<Option<PrunedMedia>, FormatError> {
+    let trash = trash_dir(media_dir);
+    fs::create_dir_all(&trash)
+        .map_err(io_error(format!("cannot create {}", trash.display())))?;
+    let original = media_dir.join(name);
+    let trashed = trash.join(name);
+    match fs::rename(&original, &trashed) {
+        Ok(()) => Ok(Some(PrunedMedia { original, trashed })),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(io_error(format!(
+            "cannot remove unused media file {}",
+            original.display()
+        ))(error)),
+    }
+}
+
 /// True for the package media Anki copies without tracking a reference.
 ///
 /// Anki imports every entry whose name starts with an underscore or `latex-`,
@@ -534,10 +665,18 @@ mod tests {
     use super::Cow;
     use super::MediaEntry;
     use super::MediaRename;
+    use super::PrunedMedia;
     use super::ReferenceMatcher;
     use super::copy_media_with_db;
+    use super::remove_unused_media;
+    use super::restore_media;
     use super::sanitize_filename;
     use super::sha1_bytes;
+    use super::trash_dir;
+    use ranki_model::NewNote;
+    use ranki_model::Store as _;
+    use ranki_storage::Collection;
+    use tempfile::TempDir;
 
     #[test]
     fn normalizes_unicode_device_names_and_length() {
@@ -771,5 +910,127 @@ mod tests {
             "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"
         );
         assert_eq!(sha1_bytes(b"hello").len(), 20);
+    }
+
+    #[test]
+    fn removes_only_the_media_nothing_else_names() {
+        let directory = TempDir::new().unwrap();
+        let collection = directory.path().join("collection.anki2");
+        let media = directory.path().join("collection.media");
+        fs::create_dir_all(&media).unwrap();
+        for name in ["solo.png", "shared.png", "kept.png", "orphan.png"] {
+            fs::write(media.join(name), b"bytes").unwrap();
+        }
+        let mut store = Collection::create(&collection).unwrap();
+        let deleted_fields = vec![
+            String::from("<img src=\"solo.png\"><img src=\"shared.png\">"),
+            String::from("back"),
+        ];
+        let deleted_card = store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: deleted_fields.clone(),
+                tags: Vec::new(),
+            })
+            .unwrap()[0];
+        let deleted_note = store.card(deleted_card).unwrap().unwrap().note_id;
+        store.remove_note(deleted_note).unwrap();
+        store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec![
+                    String::from(
+                        "<img src=\"shared.png\"><img src=\"kept.png\">",
+                    ),
+                    String::from("back"),
+                ],
+                tags: Vec::new(),
+            })
+            .unwrap();
+        drop(store);
+
+        let removed =
+            remove_unused_media(&collection, &media, &deleted_fields).unwrap();
+
+        assert_eq!(
+            removed,
+            [PrunedMedia {
+                original: media.join("solo.png"),
+                trashed: trash_dir(&media).join("solo.png"),
+            }]
+        );
+        assert!(!media.join("solo.png").exists());
+        assert!(trash_dir(&media).join("solo.png").exists());
+        for name in ["shared.png", "kept.png", "orphan.png"] {
+            assert!(media.join(name).exists(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_pruned_file_can_be_put_back() {
+        let directory = TempDir::new().unwrap();
+        let collection = directory.path().join("collection.anki2");
+        let media = directory.path().join("collection.media");
+        fs::create_dir_all(&media).unwrap();
+        fs::write(media.join("solo.png"), b"bytes").unwrap();
+        let mut store = Collection::create(&collection).unwrap();
+        let fields =
+            vec![String::from("<img src=\"solo.png\">"), String::from("back")];
+        let card = store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: fields.clone(),
+                tags: Vec::new(),
+            })
+            .unwrap()[0];
+        let note = store.card(card).unwrap().unwrap().note_id;
+        store.remove_note(note).unwrap();
+        drop(store);
+
+        let pruned = remove_unused_media(&collection, &media, &fields).unwrap();
+        restore_media(&pruned).unwrap();
+
+        assert_eq!(fs::read(media.join("solo.png")).unwrap(), b"bytes");
+        assert!(!trash_dir(&media).join("solo.png").exists());
+    }
+
+    #[test]
+    fn keeps_a_file_a_note_type_still_uses() {
+        let directory = TempDir::new().unwrap();
+        let collection = directory.path().join("collection.anki2");
+        let media = directory.path().join("collection.media");
+        fs::create_dir_all(&media).unwrap();
+        fs::write(media.join("background.png"), b"bytes").unwrap();
+        let mut store = Collection::create(&collection).unwrap();
+        let mut model = store
+            .models()
+            .unwrap()
+            .into_iter()
+            .find(|model| model.id == ranki_model::DEFAULT_MODEL_ID)
+            .unwrap();
+        model.css = String::from("#card { background: url(background.png); }");
+        store.update_model(&model).unwrap();
+        let fields = vec![
+            String::from("<img src=\"background.png\">"),
+            String::from("back"),
+        ];
+        store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: fields.clone(),
+                tags: Vec::new(),
+            })
+            .unwrap();
+        drop(store);
+
+        let removed =
+            remove_unused_media(&collection, &media, &fields).unwrap();
+
+        assert!(removed.is_empty(), "{removed:?}");
+        assert!(media.join("background.png").exists());
     }
 }

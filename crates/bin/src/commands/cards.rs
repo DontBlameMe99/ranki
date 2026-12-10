@@ -1,5 +1,7 @@
 //! Due-card listing, card inspection, and card state changes.
 
+use std::path::Path;
+
 use ranki_model::CardQueue;
 use ranki_model::Id;
 use ranki_model::Store;
@@ -12,6 +14,7 @@ use crate::CliResult;
 use crate::cli::DeckRef;
 use crate::commands::decks::deck_by_id;
 use crate::commands::decks::resolve_deck;
+use crate::commands::shared::prune_media;
 use crate::output::card_json;
 use crate::output::emit_status;
 use crate::output::field_details;
@@ -222,13 +225,23 @@ pub fn move_card(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a delete needs its card, the media folder, and the output mode"
+)]
 pub fn delete_card(
     collection: &mut Collection,
     card_id: Id,
+    media_dir: &Path,
     json: bool,
 ) -> CliResult<()> {
-    load_card(collection, card_id)?;
+    let card = load_card(collection, card_id)?;
+    let fields = collection
+        .note(card.note_id)?
+        .map(|note| note.fields)
+        .unwrap_or_default();
     collection.remove_card(card_id)?;
+    prune_media(collection, media_dir, &fields);
     emit_status(
         json,
         &json!({"action": "card-delete", "card_id": card_id}),
@@ -331,6 +344,7 @@ mod tests {
     fn card_mutations_update_queue_deck_and_delete_state() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("collection.anki2");
+        let media_dir = directory.path().join("collection.media");
         let mut store = Collection::create(&path).unwrap();
         let _ = store
             .add_note(&NewNote {
@@ -374,7 +388,7 @@ mod tests {
         assert_eq!(due["deck_id"], card.deck_id);
         assert_eq!(due["due"], card.due);
 
-        delete_card(&mut store, card_id, true).unwrap();
+        delete_card(&mut store, card_id, &media_dir, true).unwrap();
         assert!(store.card(card_id).unwrap().is_none());
         assert!(store.note(note_id).unwrap().is_none());
     }

@@ -228,6 +228,10 @@ impl SyncTransport for MockTransport {
         self.dispatch(SyncMethod::MediaChanges, body)
     }
 
+    fn media_upload(&mut self, body: &[u8]) -> Result<SyncResponse> {
+        self.dispatch(SyncMethod::MediaUpload, body)
+    }
+
     fn media_download(&mut self, body: &[u8]) -> Result<SyncResponse> {
         self.dispatch(SyncMethod::MediaDownload, body)
     }

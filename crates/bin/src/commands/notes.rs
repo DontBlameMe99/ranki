@@ -1,5 +1,7 @@
 //! Note creation, in-place editing, and deletion.
 
+use std::path::Path;
+
 use ranki_model::Id;
 use ranki_model::MathSyntax;
 use ranki_model::NewNote;
@@ -13,6 +15,7 @@ use crate::cli::DeckRef;
 use crate::cli::ModelRef;
 use crate::commands::decks::resolve_deck;
 use crate::commands::models::resolve_model;
+use crate::commands::shared::prune_media;
 use crate::output::emit_status;
 use crate::output::math_error_json;
 use crate::output::write_json;
@@ -188,18 +191,24 @@ fn validate_note_edit(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a delete needs its note, the media folder, and the output mode"
+)]
 pub fn delete_note(
     collection: &mut Collection,
     note_id: Id,
+    media_dir: &Path,
     json: bool,
 ) -> CliResult<()> {
-    if collection.note(note_id)?.is_none() {
+    let Some(note) = collection.note(note_id)? else {
         return Err(CliError::Message(format!("note not found: {note_id}")));
-    }
+    };
     if collection.card_ids_for_note(note_id)?.is_empty() {
         return Err(CliError::Message(format!("note has no cards: {note_id}")));
     }
     collection.remove_note(note_id)?;
+    prune_media(collection, media_dir, &note.fields);
     emit_status(
         json,
         &json!({"action": "note-delete", "note_id": note_id}),
@@ -219,6 +228,7 @@ mod tests {
     fn note_delete_removes_only_the_requested_note() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("collection.anki2");
+        let media_dir = directory.path().join("collection.media");
         let mut store = Collection::create(&path).unwrap();
         let target = store
             .add_note(&NewNote {
@@ -239,7 +249,7 @@ mod tests {
         let target_note = store.card(target).unwrap().unwrap().note_id;
         let kept_note = store.card(kept).unwrap().unwrap().note_id;
 
-        delete_note(&mut store, target_note, true).unwrap();
+        delete_note(&mut store, target_note, &media_dir, true).unwrap();
 
         assert!(store.card(target).unwrap().is_none());
         assert!(store.note(target_note).unwrap().is_none());
@@ -251,6 +261,7 @@ mod tests {
     fn note_delete_removes_every_card_of_a_multi_card_note() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("collection.anki2");
+        let media_dir = directory.path().join("collection.media");
         let mut store = Collection::create(&path).unwrap();
         let model = store
             .ensure_model(ranki_model::StockModelKind::BasicAndReversed)
@@ -275,7 +286,7 @@ mod tests {
         let target_note = store.card(target_ids[0]).unwrap().unwrap().note_id;
         let kept_note = store.card(kept_ids[0]).unwrap().unwrap().note_id;
 
-        delete_note(&mut store, target_note, true).unwrap();
+        delete_note(&mut store, target_note, &media_dir, true).unwrap();
 
         for id in target_ids {
             assert!(store.card(id).unwrap().is_none());
