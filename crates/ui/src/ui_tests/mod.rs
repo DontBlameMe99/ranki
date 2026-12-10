@@ -147,6 +147,14 @@ impl Store for CountingStore {
     fn collection_warnings(&self) -> Result<Vec<String>, StoreError> {
         self.inner.collection_warnings()
     }
+
+    fn reschedule_deck(
+        &mut self,
+        deck_id: Id,
+        settings: &ranki_model::Settings,
+    ) -> Result<usize, StoreError> {
+        self.inner.reschedule_deck(deck_id, settings)
+    }
     fn max_taken_secs(&self, deck_id: Id) -> Result<u32, StoreError> {
         self.inner.max_taken_secs(deck_id)
     }

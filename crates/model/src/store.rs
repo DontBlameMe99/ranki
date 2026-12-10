@@ -18,6 +18,7 @@ use crate::Note;
 use crate::NoteModel;
 use crate::RevLog;
 use crate::ReviewDecision;
+use crate::Settings;
 use crate::StockModelKind;
 use crate::Timing;
 use crate::options::AnkiConfig;
@@ -632,6 +633,23 @@ pub trait Store {
     ) -> Result<(), StoreError> {
         Err(StoreError::Unsupported(
             "deck settings are not supported by this store".to_owned(),
+        ))
+    }
+
+    /// Reschedules a deck subtree after a retention or weight change.
+    ///
+    /// Returns how many cards changed due. Stores without scheduling
+    /// support return [`StoreError::Unsupported`].
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection cannot be read or written.
+    fn reschedule_deck(
+        &mut self,
+        _deck_id: Id,
+        _settings: &Settings,
+    ) -> Result<usize, StoreError> {
+        Err(StoreError::Unsupported(
+            "rescheduling is not supported by this store".to_owned(),
         ))
     }
 

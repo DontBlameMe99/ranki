@@ -41,6 +41,15 @@ pub fn initial_memory(params: &FsrsParams, rating: Rating) -> (f32, f32) {
     (memory.stability, memory.difficulty)
 }
 
+/// Whole days since a card last review on the collection clock.
+#[must_use]
+pub fn card_elapsed_days(
+    card: &ranki_model::Card,
+    timing: &ranki_model::Timing,
+) -> u32 {
+    memory::CardData::elapsed_days(card, None, *timing)
+}
+
 /// Probability a card with `stability` is still remembered `days` later.
 #[must_use]
 pub fn retrievability(params: &FsrsParams, stability: f32, days: u32) -> f32 {

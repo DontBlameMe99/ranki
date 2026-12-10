@@ -463,6 +463,55 @@ fn fsrs_answers_match_anki_memory_states() {
     }
 }
 
+#[test]
+fn reschedule_recomputes_due_from_the_last_review() {
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let card = reviewed_fsrs_card();
+    let at_preset = FsrsScheduler::new(fsrs_preset(false, 0.9))
+        .reschedule_timed(&card, &timing, None);
+    let decision = FsrsScheduler::new(fsrs_preset(false, 0.99))
+        .reschedule_timed(&card, &timing, None)
+        .expect("rescheduled decision");
+    assert_eq!(decision.card.interval, 1);
+    assert_eq!(decision.revlog.kind, RevLogKind::Rescheduled);
+    assert_eq!(decision.revlog.interval, 1);
+    assert_eq!(decision.revlog.last_interval, 10);
+    assert_ne!(at_preset.map_or(0, |item| item.card.due), decision.card.due);
+    // The last review day is twenty days before the timing day count.
+    let last_day = i64::from(timing.days_elapsed).saturating_sub(20);
+    assert_eq!(decision.card.due, last_day.saturating_add(1));
+    assert_eq!(stored_stability(&decision.card.data), 10.0);
+}
+
+#[test]
+fn reschedule_skips_cards_without_memory_state() {
+    let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.99));
+    assert!(
+        scheduler
+            .reschedule_timed(&base_card(), &timing, None)
+            .is_none()
+    );
+    let mut new_card = new_card();
+    new_card.data = String::from(r#"{"s":10.0,"d":5.0,"lrt":1698272000}"#);
+    assert!(
+        scheduler
+            .reschedule_timed(&new_card, &timing, None)
+            .is_none()
+    );
+    // A card already stamped with this retention and decay is left alone,
+    // so a repeat pass cannot ratchet its interval through the fuzz floor.
+    let mut stamped = reviewed_fsrs_card();
+    stamped.data = String::from(
+        r#"{"s":10.0,"d":5.0,"lrt":1698272000,"dr":0.99,"decay":0.154}"#,
+    );
+    assert!(
+        scheduler
+            .reschedule_timed(&stamped, &timing, None)
+            .is_none()
+    );
+}
+
 // Property tests over the scheduling rules the fix history pinned by
 // example: button order and fuzz (88ab6bd8), relearning graduation
 // (d2bdd4e0), preview delay fuzz (d5349b4e), interval bounds (e21a5f94).

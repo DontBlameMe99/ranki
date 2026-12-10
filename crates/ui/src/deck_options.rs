@@ -148,6 +148,11 @@ pub const fn close(state: &mut AppState) {
     state.deck_options.deck = None;
 }
 
+/// Reschedules a deck subtree after a retention change.
+pub fn reschedule(state: &mut AppState, deck: Id) {
+    save::reschedule(state, deck);
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -156,6 +161,7 @@ mod tests {
 
     use super::open;
     use super::save::save;
+    use crate::app::Confirmation;
     use crate::app::{Launch, State};
 
     fn seeded() -> (tempfile::TempDir, State, ranki_model::Id) {
@@ -203,5 +209,24 @@ mod tests {
             .expect("settings")
             .expect("deck settings");
         assert_eq!(settings.new_per_day, 12);
+    }
+
+    #[test]
+    fn retention_change_offers_rescheduling() {
+        let (_dir, mut state, deck) = seeded();
+        open(&mut state, deck);
+        state.deck_options.desired_retention = rune::TextEdit::new("0.95");
+        save(&mut state);
+        assert_eq!(
+            state.confirmation,
+            Some(Confirmation::RescheduleDeck { deck })
+        );
+        super::reschedule(&mut state, deck);
+        assert!(
+            state
+                .toasts
+                .iter()
+                .any(|toast| toast.text == "No cards needed rescheduling")
+        );
     }
 }

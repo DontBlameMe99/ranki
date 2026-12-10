@@ -12,7 +12,7 @@ use crate::{
     },
     browse,
     components::{self, Tone},
-    decks, icons, note_types, tags,
+    deck_options, decks, icons, note_types, tags,
     theme::{self, Bordered, Rounding},
 };
 
@@ -116,6 +116,14 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
                 "This ends the current review session and loads the latest collection.",
             ),
             String::from("Reload"),
+            Tone::Primary,
+        ),
+        Confirmation::RescheduleDeck { .. } => (
+            String::from("Reschedule cards?"),
+            String::from(
+                "Due dates in this deck are recomputed from each card last review at the new retention.",
+            ),
+            String::from("Reschedule"),
             Tone::Primary,
         ),
     };
@@ -712,5 +720,8 @@ pub fn confirm(state: &mut AppState, tx: &mut Tx) {
         }
         Confirmation::RemoveUnusedTags { .. } => tags::remove_unused(state),
         Confirmation::Reload => state.reload_collection(),
+        Confirmation::RescheduleDeck { deck } => {
+            deck_options::reschedule(state, deck);
+        }
     }
 }

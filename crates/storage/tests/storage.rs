@@ -1368,3 +1368,66 @@ fn child_guarantee_survives_a_spent_root_preset() {
         .count();
     assert_eq!(new_in_child, 2);
 }
+
+#[test]
+fn reschedule_rewrites_due_after_a_retention_change() {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let card_id;
+    {
+        let mut store = Collection::open(&path).expect("open");
+        let deck = store.create_deck("Retentions").expect("deck");
+        let mut fields = note(&["Front", "Back"], &[]);
+        fields.deck_id = deck.id;
+        card_id = store.add_note(&fields).expect("note")[0];
+        let conn = Connection::open(&path).expect("connection");
+        let created = now.saturating_sub(30 * 86_400);
+        let last_review = now.saturating_sub(20 * 86_400);
+        conn.execute("UPDATE col SET crt = ?1 WHERE id = 1", [created])
+            .expect("age the collection");
+        conn.execute(
+            "UPDATE cards SET type = 2, queue = 2, due = 20, ivl = 10, \
+             reps = 5, data = ?1 WHERE id = ?2",
+            rusqlite::params![
+                format!(r#"{{"s":10.0,"d":5.0,"lrt":{last_review}}}"#),
+                card_id
+            ],
+        )
+        .expect("seed review card");
+        conn.execute(
+            "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) \
+             VALUES (?1, ?2, -1, 3, 10, 0, 2500, 100, 0)",
+            rusqlite::params![last_review.saturating_mul(1_000), card_id],
+        )
+        .expect("seed review log");
+    }
+    let mut store = Collection::open(&path).expect("reopen");
+    let deck_id = store.card(card_id).expect("card").expect("card").deck_id;
+    let mut settings = store
+        .deck_settings(deck_id)
+        .expect("settings")
+        .expect("settings");
+    settings.desired_retention = 0.99;
+    store
+        .write_deck_settings(deck_id, &settings)
+        .expect("write settings");
+    assert_eq!(
+        store
+            .reschedule_deck(deck_id, &ranki_model::Settings::default())
+            .expect("reschedule"),
+        1
+    );
+    let card = store.card(card_id).expect("card").expect("card");
+    assert_eq!(card.interval, 1);
+    assert!(card.due > 0 && card.due < 20, "due {}", card.due);
+    let history = store.review_history().expect("history");
+    assert!(history.iter().any(|log| {
+        log.card_id == card_id && log.kind == RevLogKind::Rescheduled
+    }));
+    assert_eq!(
+        store
+            .reschedule_deck(deck_id, &ranki_model::Settings::default())
+            .expect("reschedule again"),
+        0
+    );
+}

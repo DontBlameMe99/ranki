@@ -2,7 +2,11 @@
 
 use ranki_model::{DeckSettings, parse_steps};
 
-use crate::app::{State as AppState, ToastKind};
+use ranki_model::Id;
+
+use crate::app::Confirmation;
+use crate::app::State as AppState;
+use crate::app::ToastKind;
 
 use super::close;
 
@@ -71,7 +75,31 @@ pub(super) fn save(state: &mut AppState) {
             Some(format!("Could not save options: {error}"));
         return;
     }
+    let retention_changed = (settings.desired_retention
+        - state.deck_options.preset.desired_retention)
+        .abs()
+        > f32::EPSILON;
     close(state);
     state.reload_collection();
-    state.toast(ToastKind::Success, "Deck options saved");
+    if retention_changed {
+        state.confirmation = Some(Confirmation::RescheduleDeck { deck });
+    } else {
+        state.toast(ToastKind::Success, "Deck options saved");
+    }
+}
+
+/// Reschedules a deck subtree and reports how many cards changed due.
+pub(super) fn reschedule(state: &mut AppState, deck: Id) {
+    match state.store.reschedule_deck(deck, &state.options) {
+        Ok(0) => {
+            state.toast(ToastKind::Success, "No cards needed rescheduling");
+        }
+        Ok(count) => state
+            .toast(ToastKind::Success, format!("Rescheduled {count} cards")),
+        Err(error) => state.toast(
+            ToastKind::Error,
+            format!("Could not reschedule cards: {error}"),
+        ),
+    }
+    state.reload_collection();
 }

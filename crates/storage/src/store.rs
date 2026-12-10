@@ -1287,6 +1287,14 @@ impl Store for Collection {
         Ok(())
     }
 
+    fn reschedule_deck(
+        &mut self,
+        deck_id: Id,
+        settings: &ranki_model::Settings,
+    ) -> Result<usize, StoreError> {
+        self.reschedule_deck_cards(deck_id, settings)
+    }
+
     fn last_review_secs(&self, card_id: Id) -> Result<Option<i64>, StoreError> {
         self.conn
             .query_row(
