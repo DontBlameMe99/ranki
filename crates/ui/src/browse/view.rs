@@ -835,7 +835,7 @@ fn tags_item(ids: Vec<Id>, remove: bool) -> kit::MenuItem {
     } else {
         ("Add tags", "browse-add-tags")
     };
-    menu::prompt_item(
+    menu::toggle_item(
         label,
         key,
         &TAG_THIN,
@@ -852,7 +852,7 @@ fn tags_item(ids: Vec<Id>, remove: bool) -> kit::MenuItem {
 }
 
 fn deck_item(ids: Vec<Id>) -> kit::MenuItem {
-    menu::prompt_item(
+    menu::toggle_item(
         "Move to deck",
         "browse-move",
         &DECK_BOOK,
@@ -867,7 +867,7 @@ fn deck_item(ids: Vec<Id>) -> kit::MenuItem {
 }
 
 fn note_type_item(ids: Vec<Id>) -> kit::MenuItem {
-    menu::prompt_item(
+    menu::toggle_item(
         "Change note type",
         "browse-note-type",
         &CARD_BASIC,

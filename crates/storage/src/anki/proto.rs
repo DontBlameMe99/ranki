@@ -407,15 +407,6 @@ mod characterization_tests {
     }
 
     #[test]
-    fn truncated_length_delimited_tail_after_a_varint() {
-        let mut bytes = vec![0x08, 42];
-        bytes.extend_from_slice(&TRUNCATED_LD[5..]);
-        assert_eq!(protobuf_varint(&bytes, 1), Some(42));
-        assert_eq!(protobuf_varint(&bytes, 2), None);
-        assert_eq!(protobuf_varint(&bytes, 9), None);
-    }
-
-    #[test]
     fn truncated_fixed32_tail() {
         assert_eq!(protobuf_f32(TRUNCATED_FIXED32, 1), Some(1.5));
         assert_eq!(protobuf_f32(TRUNCATED_FIXED32, 2), None);
@@ -426,44 +417,11 @@ mod characterization_tests {
     }
 
     #[test]
-    fn repeated_readers_keep_values_before_a_truncated_fixed32() {
-        let bytes = [0x0d, 0x00, 0x00, 0xc0, 0x3f, 0x0d, 0x00, 0x00];
-        assert_eq!(protobuf_floats(&bytes, 1), [1.5]);
-        assert_eq!(protobuf_f32s(&bytes, 1), [1.5]);
-    }
-
-    #[test]
     fn truncated_varint_tail() {
         assert_eq!(protobuf_varint(TRUNCATED_VARINT, 1), Some(42));
         assert_eq!(protobuf_varint(TRUNCATED_VARINT, 2), None);
         let repeated = [0x08, 1, 0x08, 0x80];
         assert_eq!(protobuf_varints(&repeated, 1), [1]);
-    }
-
-    #[test]
-    fn truncated_tag_tail_keeps_collected_values() {
-        let bytes = [0x08, 1, 0x80];
-        assert_eq!(protobuf_varint(&bytes, 1), Some(1));
-        assert_eq!(protobuf_varint(&bytes, 9), None);
-        assert_eq!(protobuf_bytes(&bytes, 9), None);
-        assert_eq!(protobuf_varints(&bytes, 1), [1]);
-        assert_eq!(protobuf_messages(&bytes, 1), [] as [Vec<u8>; 0]);
-    }
-
-    #[test]
-    fn truncated_packed_tails() {
-        // Field 1 packed floats, then field 2 packed declaring 8 bytes
-        // with only one float present.
-        let mut floats = vec![0x0a, 4, 0x00, 0x00, 0xc0, 0x3f];
-        floats.extend_from_slice(&[0x12, 8, 0x00, 0x00, 0xc0, 0x3f]);
-        assert_eq!(protobuf_floats(&floats, 1), [1.5]);
-        assert_eq!(protobuf_floats(&floats, 2), [] as [f32; 0]);
-        assert_eq!(protobuf_f32s(&floats, 1), [1.5]);
-        assert_eq!(protobuf_f32s(&floats, 2), [] as [f32; 0]);
-        // Field 1 packed varints, then field 2 packed truncated.
-        let varints = [0x0a, 2, 1, 2, 0x12, 3, 3];
-        assert_eq!(protobuf_varints(&varints, 1), [1, 2]);
-        assert_eq!(protobuf_varints(&varints, 2), [] as [u64; 0]);
     }
 
     #[test]

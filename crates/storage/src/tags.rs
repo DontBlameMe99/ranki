@@ -20,7 +20,6 @@ use crate::anki;
 use crate::backend;
 use crate::col::next_stamp;
 use crate::col::update_col;
-use crate::conn::query_all;
 use crate::invalid;
 use crate::records;
 
@@ -205,10 +204,11 @@ fn for_each_note_tags(
     conn: &Connection,
     mut visit: impl FnMut(&str),
 ) -> Result<(), StoreError> {
-    let rows = query_all(conn, "SELECT tags FROM notes", [], |row| {
-        row.get::<_, String>(0)
-    })?;
-    for encoded in rows {
+    let mut statement =
+        conn.prepare("SELECT tags FROM notes").map_err(backend)?;
+    let mut rows = statement.query([]).map_err(backend)?;
+    while let Some(row) = rows.next().map_err(backend)? {
+        let encoded: String = row.get(0).map_err(backend)?;
         for tag in split_tags(&encoded) {
             visit(tag);
         }

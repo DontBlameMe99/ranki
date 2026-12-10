@@ -32,18 +32,3 @@ pub fn toggle_item(
         },
     )
 }
-
-/// A menu row that closes the Browse card menu, then opens `handler`'s prompt.
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a menu row is its label, key, icon, and handler"
-)]
-pub fn prompt_item(
-    label: impl Into<String>,
-    key: &'static str,
-    icon: &'static Icon,
-    handler: impl Fn(&mut AppState, &mut Tx) + 'static,
-) -> kit::MenuItem {
-    toggle_item(label, key, icon, handler)
-}
