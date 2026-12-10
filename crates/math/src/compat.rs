@@ -6,7 +6,8 @@
 //! to its source text.
 
 use crate::matrix::parenthesized;
-use crate::skip_spaces;
+use crate::scan::balanced_group_end;
+use crate::scan::control_word;
 
 /// How one LaTeX command is rewritten.
 enum Rule {
@@ -826,6 +827,20 @@ fn skip_one_space(latex: &str, cursor: usize) -> usize {
         Some(' ') => cursor.saturating_add(1),
         _ => cursor,
     }
+}
+
+/// Index of the first character that is not whitespace. This keeps the wider
+/// Unicode whitespace set `trim_start` would leave behind.
+fn skip_spaces(latex: &str, cursor: usize) -> usize {
+    let Some(rest) = latex.get(cursor..) else {
+        return cursor;
+    };
+    let spaces = rest
+        .chars()
+        .take_while(|character| character.is_whitespace())
+        .map(char::len_utf8)
+        .sum::<usize>();
+    cursor.saturating_add(spaces)
 }
 
 #[cfg(test)]
