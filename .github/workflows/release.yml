@@ -327,7 +327,7 @@ jobs:
         with:
           name: ranki
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
-          pushFilter: "(-ranki-cargo-vendor-sources$)"
+          pushFilter: "(-ranki-cargo-vendor(-sources)?$)"
 
       - run: nix build .#packages.x86_64-linux.default --print-build-logs
 

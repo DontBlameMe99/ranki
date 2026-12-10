@@ -315,6 +315,6 @@ jobs:
           name: ranki
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
           skipPush: "${{ github.event_name == 'pull_request' }}"
-          pushFilter: "(-ranki-cargo-vendor-sources$)"
+          pushFilter: "(-ranki-cargo-vendor(-sources)?$)"
 
       - run: nix build .#packages.x86_64-linux.default --print-build-logs
