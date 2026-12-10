@@ -25,9 +25,13 @@ use crate::package::collection_reference_index;
 use crate::package::is_remote_reference;
 use crate::schema;
 
+use crate::media_db::MediaRowBackup;
 use crate::media_db::media_checksums;
 use crate::media_db::media_db_path;
+use crate::media_db::media_row_backup;
 use crate::media_db::record_media;
+use crate::media_db::restore_media_row;
+use crate::media_db::tombstone_media;
 use crate::text::latex_media_names;
 use crate::text::media_reference_names;
 use crate::text::rewrite_media_references;
@@ -306,7 +310,7 @@ fn file_mtime(path: &Path) -> Result<i64, FormatError> {
     let elapsed = modified.duration_since(UNIX_EPOCH).map_err(|_| {
         FormatError::new("media file time is before the Unix epoch")
     })?;
-    i64::try_from(elapsed.as_millis())
+    i64::try_from(elapsed.as_secs())
         .map_err(|_| FormatError::new("media file time is out of range"))
 }
 
@@ -317,6 +321,9 @@ pub struct PrunedMedia {
     pub original: PathBuf,
     /// Where it waits, so a removal can be undone.
     pub trashed: PathBuf,
+    /// The media row as it stood before the file was trashed, so undoing
+    /// the removal can put it back instead of leaving the tombstone.
+    pub prior_row: Option<MediaRowBackup>,
 }
 
 /// The folder pruned media waits in, as Anki names it.
@@ -431,8 +438,8 @@ pub fn check_media(
 }
 
 /// Moves every unreferenced file into the trash, as [`remove_unused_media`]
-/// does for one deleted note. The media database row stays, so the next
-/// media sync turns the missing file into a pending deletion. Files are
+/// does for one deleted note. Each media database row becomes a tombstone
+/// so the next media sync uploads the deletion. Files are
 /// trashed rather than deleted, so a caller can put them back.
 ///
 /// # Errors
@@ -513,6 +520,19 @@ pub fn restore_media(pruned: &[PrunedMedia]) -> Result<(), FormatError> {
         fs::rename(&file.trashed, &file.original).map_err(io_error(
             format!("cannot restore media file {}", file.original.display()),
         ))?;
+        let Some(media_dir) = file.original.parent() else {
+            continue;
+        };
+        let Some(name) =
+            file.original.file_name().and_then(|name| name.to_str())
+        else {
+            continue;
+        };
+        restore_media_row(
+            &media_db_path(media_dir),
+            name,
+            file.prior_row.as_ref(),
+        )?;
     }
     Ok(())
 }
@@ -555,14 +575,30 @@ fn trash_file(
     fs::create_dir_all(&trash)
         .map_err(io_error(format!("cannot create {}", trash.display())))?;
     let original = media_dir.join(name);
+    if !original.exists() {
+        return Ok(None);
+    }
     let trashed = trash.join(name);
+    let db_path = media_db_path(media_dir);
+    let prior_row = media_row_backup(&db_path, name)?;
+    tombstone_media(&db_path, name)?;
     match fs::rename(&original, &trashed) {
-        Ok(()) => Ok(Some(PrunedMedia { original, trashed })),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(io_error(format!(
-            "cannot remove unused media file {}",
-            original.display()
-        ))(error)),
+        Ok(()) => Ok(Some(PrunedMedia {
+            original,
+            trashed,
+            prior_row,
+        })),
+        Err(error) => {
+            let _ = restore_media_row(&db_path, name, prior_row.as_ref());
+            if error.kind() == io::ErrorKind::NotFound {
+                Ok(None)
+            } else {
+                Err(io_error(format!(
+                    "cannot remove unused media file {}",
+                    original.display()
+                ))(error))
+            }
+        }
     }
 }
 
@@ -789,14 +825,12 @@ pub fn percent_encode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{check_media, purge_unused_media, sha1_bytes};
-    use crate::media_db::{
-        MediaRecord, media_checksums, media_db_path, record_media,
-    };
+    use crate::media_db::{MediaRecord, media_db_path, record_media};
     use crate::schema::open_or_create_for_import;
     use std::fs;
 
     #[test]
-    fn purge_trashes_unreferenced_files_and_keeps_their_media_rows() {
+    fn purge_trashes_unreferenced_files_and_tombstones_their_media_rows() {
         let directory = tempfile::tempdir().unwrap();
         let collection = directory.path().join("collection.anki2");
         let media_dir = directory.path().join("collection.media");
@@ -811,7 +845,7 @@ mod tests {
             &[MediaRecord {
                 name: "stray.png".to_owned(),
                 sha1: sha1_bytes(b"stray"),
-                mtime: 1_700_000_000_000,
+                mtime: 1_700_000_000,
                 dirty: false,
             }],
         )
@@ -824,10 +858,37 @@ mod tests {
         assert_eq!(removed.len(), 1);
         assert!(!media_dir.join("stray.png").exists());
         assert!(removed[0].trashed.exists());
-        // The row stays so the next media sync turns the absent file into a
-        // pending deletion instead of the file coming back from AnkiWeb.
-        let recorded = media_checksums(&media_db_path(&media_dir)).unwrap();
-        assert!(recorded.contains_key("stray.png"));
+        // The row becomes a tombstone (no checksum, dirty) so the next
+        // media sync uploads the deletion instead of fetching the file
+        // back from AnkiWeb.
+        let connection =
+            rusqlite::Connection::open(media_db_path(&media_dir)).unwrap();
+        let row: (Option<String>, i64, i64) = connection
+            .query_row(
+                "SELECT csum, mtime, dirty FROM media WHERE fname = 'stray.png'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (None, 0, 1));
+        // Undoing the purge puts the file and its prior row back.
+        super::restore_media(&removed).unwrap();
+        assert!(media_dir.join("stray.png").exists());
+        let row: (Option<String>, i64, i64) = connection
+            .query_row(
+                "SELECT csum, mtime, dirty FROM media WHERE fname = 'stray.png'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                Some(super::encode_hex(&sha1_bytes(b"stray"))),
+                1_700_000_000,
+                0
+            )
+        );
     }
 
     #[test]

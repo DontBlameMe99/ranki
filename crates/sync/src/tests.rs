@@ -1097,3 +1097,20 @@ fn download_does_not_replace_a_collection_edited_while_it_runs() -> TestResult {
     assert_eq!(mod_time, 777, "the local edit must survive the download");
     Ok(())
 }
+
+#[test]
+fn media_rows_record_mtime_in_seconds() -> TestResult<()> {
+    let directory = TempDir::new()?;
+    let media = directory.path().join("collection.media");
+    fs::create_dir_all(&media)?;
+    fs::write(media.join("pic.png"), b"image")?;
+    let db = MediaDb::open(&media_db_path(&media))?;
+    db.scan(&media)?;
+    let entry = db.entry("pic.png")?.expect("recorded");
+    assert!(
+        (1_600_000_000..2_000_000_000).contains(&entry.mtime),
+        "mtime {} must be seconds since the epoch, as Anki records it",
+        entry.mtime
+    );
+    Ok(())
+}
