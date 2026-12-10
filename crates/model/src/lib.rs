@@ -57,8 +57,8 @@ pub use note::Note;
 pub use note::NoteKind;
 pub use note::NoteModel;
 pub use options::{
-    AnkiConfig, ApplyReviewOptions, DayLimit, DeckCommon, DeckKind,
-    DeckOverrides, DeckPreset, DeckSettings, EffectiveDeck, LeechAction,
+    AnkiConfig, DayLimit, DeckCommon, DeckKind, DeckOverrides, DeckPreset,
+    DeckSettings, EffectiveDeck, LeechAction,
 };
 pub use options::{MAX_STEP_MINUTES, format_steps, parse_steps};
 pub use raw::decode_hex;
@@ -68,8 +68,6 @@ pub use review::Rating;
 pub use review::RevLog;
 pub use review::RevLogKind;
 pub use review::ReviewDecision;
-pub use review::UndoReviewContext;
-pub use review::UndoReviewContextData;
 pub use review::review_streak;
 pub use stock::StockModelKind;
 pub use stock::stock_models;

@@ -6,8 +6,7 @@ use rune::Tx;
 
 use super::collection::current_stamp;
 use super::{
-    EXTERNAL_CHANGE_MESSAGE, PendingScene, State, ToastKind, View,
-    poll_startup_load,
+    EXTERNAL_CHANGE_MESSAGE, State, ToastKind, View, poll_startup_load,
 };
 use crate::{browse, decks, review, settings, statistics, sync};
 
@@ -106,16 +105,12 @@ fn poll_startup(state: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// Runs the scene work queued by the headless tooling.
 fn poll_pending_scene(state: &mut State, tx: &mut Tx) -> bool {
-    let Some(scene) = state.pending_scene.take() else {
+    let Some(reveal) = state.pending_scene.take() else {
         return false;
     };
-    match scene {
-        PendingScene::Review { reveal } => {
-            review::start(state, None, tx);
-            if reveal {
-                review::reveal(state, tx);
-            }
-        }
+    review::start(state, None, tx);
+    if reveal {
+        review::reveal(state, tx);
     }
     true
 }

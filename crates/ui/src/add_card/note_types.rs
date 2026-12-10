@@ -7,7 +7,7 @@ use rune_kit as kit;
 
 use crate::{
     app::State as AppState,
-    components, icons, stock_types as names,
+    components, icons,
     theme::{self, Bordered, Rounding},
 };
 
@@ -16,7 +16,19 @@ use super::open::refresh_with;
 use super::preview::update_preview;
 use super::style as s;
 use crate::theme::Pad;
+
 use crate::theme::Space;
+/// Short name a stock kind shows as before the collection installs it.
+const fn short_name(kind: StockModelKind) -> &'static str {
+    match kind {
+        StockModelKind::Basic => "Basic",
+        StockModelKind::BasicAndReversed => "Basic + reversed",
+        StockModelKind::BasicOptionalReversed => "Optional reversed",
+        StockModelKind::BasicTyping => "Type the answer",
+        StockModelKind::Cloze => "Cloze",
+        StockModelKind::ImageOcclusion => "Image occlusion",
+    }
+}
 
 /// Distinct note-type tabs, one per stored note type.
 ///
@@ -33,7 +45,7 @@ pub(super) fn note_tabs(models: &[NoteModel]) -> Vec<(String, usize)> {
                 .filter(|(_, model)| StockModelKind::of(model) == Some(*kind))
                 .min_by_key(|(_, model)| tab_rank(model, *kind))?;
             let label = if model.id == 0 {
-                names::short_name(*kind).to_owned()
+                short_name(*kind).to_owned()
             } else {
                 model.name.clone()
             };
@@ -87,7 +99,7 @@ fn tab_help(state: &AppState, index: usize) -> String {
     let Some(model) = state.models.get(index) else {
         return String::new();
     };
-    let detail = names::shown_kind(model)
+    let detail = StockModelKind::of(model)
         .map_or_else(|| custom_help(model), |kind| note_help(kind).to_owned());
     format!("{}: {detail}", model.name)
 }
@@ -177,7 +189,7 @@ pub(super) fn note_cards(
     for (label, index) in tabs {
         let index = *index;
         let selected = index == state.add.model_index;
-        let kind = state.models.get(index).and_then(names::shown_kind);
+        let kind = state.models.get(index).and_then(StockModelKind::of);
         let icon = kind.map_or(&icons::CARD_BASIC, note_icon);
         let ink = if selected { colors.mauve } else { colors.text };
         let mut card = if wide {

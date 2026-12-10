@@ -1,8 +1,3 @@
-#![expect(
-    dead_code,
-    reason = "the shared token set covers both add-card artboards"
-)]
-
 //! Measured layout and type tokens for the new-card form.
 
 use crate::theme::Space;
@@ -26,7 +21,6 @@ pub const DECK_PAD_Y: Space = Space::GROUP;
 pub const SECTION_GAP: Space = Space::RELATED;
 pub const TYPE_GAP: Space = Space::RELATED;
 pub const TYPE_MIN_W: f32 = 180.0;
-pub const TYPE_MIN_H: f32 = 112.0;
 pub const TYPE_CARD_H: f32 = 88.0;
 pub const TYPE_PAD: Space = Space::BLOCK;
 /// Side padding of a note type card, tight enough that a stock name fits.
@@ -64,7 +58,6 @@ pub const OCCLUSION_HEADER_MB: Space = Space::BLOCK;
 pub const OCCLUSION_LABEL_GAP: Space = Space::GROUP;
 pub const MASK_HANDLE_SIZE: f32 = 22.0;
 pub const CLOZE_SPAN_PAD_X: f32 = 6.0;
-pub const CLOZE_SPAN_PAD_Y: f32 = 2.0;
 
 /// Any size and weight in the form's font stack.
 #[must_use]
@@ -100,12 +93,6 @@ pub const fn type_title() -> TextStyle {
 #[must_use]
 pub const fn deck_name() -> TextStyle {
     font(15.0, 600.0).lh(19.0)
-}
-
-/// Note type card description.
-#[must_use]
-pub const fn type_caption() -> TextStyle {
-    font(13.0, 400.0).lh(18.2)
 }
 
 /// Field label.

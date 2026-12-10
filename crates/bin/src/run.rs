@@ -327,7 +327,6 @@ pub const fn automatic_sync_allowed(command: &Command) -> bool {
             | Command::Due { .. }
             | Command::Search { .. }
             | Command::Show { .. }
-            | Command::CardInfo { .. }
             | Command::Models
             | Command::Stats { .. }
             | Command::DeckLimits {
@@ -353,7 +352,6 @@ pub const fn backup_needed(command: Option<&Command>) -> bool {
                 | Command::Due { .. }
                 | Command::Search { .. }
                 | Command::Show { .. }
-                | Command::CardInfo { .. }
                 | Command::Models
                 | Command::Stats { .. }
                 | Command::DeckLimits {
@@ -449,19 +447,16 @@ pub fn optimize_pass(
 #[cfg(test)]
 mod tests {
     use ranki_format::export_colpkg;
-    use ranki_model::NewNote;
-    use ranki_model::Store as _;
-    use ranki_storage::Collection;
     use ranki_sync::MockResponse;
     use ranki_sync::MockTransport;
     use ranki_sync::SyncMethod;
     use std::fs;
-    use std::path::Path;
 
     use super::run_with_sync;
     use crate::store::now_secs;
     use crate::store::open_or_create;
     use crate::test_cli::parse;
+    use crate::test_cli::seeded_package_source;
 
     fn uploaded() -> MockResponse {
         MockResponse::ok_bytes(b"OK".to_vec()).unwrap()
@@ -485,18 +480,6 @@ mod tests {
             "cont": true,
         }))
         .unwrap()
-    }
-
-    fn seeded_package_source(path: &Path) {
-        let mut store = Collection::create(path).unwrap();
-        store
-            .add_note(&NewNote {
-                model_id: ranki_model::DEFAULT_MODEL_ID,
-                deck_id: ranki_model::DEFAULT_DECK_ID,
-                fields: vec!["package front".to_owned(), "back".to_owned()],
-                tags: Vec::new(),
-            })
-            .unwrap();
     }
 
     #[test]

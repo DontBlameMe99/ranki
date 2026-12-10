@@ -175,14 +175,8 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     let colors = state.colors();
     let style = theme::Style::new(colors, state.theme());
     let kit = state.kit();
-    let mobile = theme::is_mobile_width(state.width);
-    let reserved = if mobile {
-        theme::MOBILE_NAV_HEIGHT
-    } else {
-        0.0
-    };
-    let viewport = cx.layout("root").map_or(state.height, |rect| rect[3]);
-    let height = (viewport - 32.0 - reserved).clamp(0.0, 640.0);
+    let (width, height, mobile) =
+        components::dialog_size(state, cx, 560.0, 640.0);
     let rows = col()
         .key("help-rows")
         .w_full()
@@ -220,7 +214,7 @@ fn help_dialog(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     let mut dialog = components::Modal::new(
         "help",
         "Shortcuts",
-        (state.width - 32.0).clamp(0.0, 560.0),
+        width,
         height,
         body,
         close_help,
@@ -540,7 +534,7 @@ fn reset_button(
     action: Action,
 ) -> El {
     let style = theme::Style::new(colors, state.theme());
-    components::icon_button_sized(
+    ranki_components::icon_button_sized::<AppState>(
         style,
         Tone::Ghost,
         &icons::UNDO,

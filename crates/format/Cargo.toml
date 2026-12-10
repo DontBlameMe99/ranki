@@ -20,7 +20,7 @@ zstd = "0.13"
 percent-encoding.workspace = true
 regex = "1"
 sha1.workspace = true
-unicode-normalization = "0.1"
+unicode-normalization.workspace = true
 
 [build-dependencies]
 prost.workspace = true

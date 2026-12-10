@@ -357,15 +357,8 @@ pub fn overlays(state: &AppState, cx: &Cx<AppState>, layer: &mut Vec<El>) {
     let colors = state.colors();
     let style = Style::new(colors, state.theme());
     let kit = state.kit();
-    let width = (state.width - 32.0).clamp(0.0, 460.0);
-    let viewport = cx.layout("root").map_or(state.height, |rect| rect[3]);
-    let mobile = theme::is_mobile_width(state.width);
-    let reserved = if mobile {
-        theme::MOBILE_NAV_HEIGHT
-    } else {
-        0.0
-    };
-    let height = (viewport - 32.0 - reserved).clamp(0.0, 720.0);
+    let (width, height, mobile) =
+        components::dialog_size(state, cx, 460.0, 720.0);
     let title = format!("Study ahead: {}", state.study_ahead.name);
 
     // The body scrolls: the split, the fields, and the footer do not fit a

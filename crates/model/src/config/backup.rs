@@ -30,13 +30,7 @@ impl Default for BackupConfig {
     }
 }
 
-fn enabled_field<'de, D>(deserializer: D) -> Result<bool, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "backup.enabled", true, |_| true)
-}
-
+unchecked_field!(enabled_field, bool, "backup.enabled", true);
 fn keep_field<'de, D>(deserializer: D) -> Result<u32, D::Error>
 where
     D: Deserializer<'de>,

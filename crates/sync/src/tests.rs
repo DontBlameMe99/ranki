@@ -1010,42 +1010,21 @@ struct EditingDownload {
 }
 
 impl SyncTransport for EditingDownload {
-    fn host_key(&mut self, body: &[u8]) -> crate::Result<SyncResponse> {
-        self.inner.host_key(body)
-    }
-
-    fn meta(&mut self, body: &[u8]) -> crate::Result<SyncResponse> {
-        self.inner.meta(body)
-    }
-
-    fn upload(&mut self, body: &[u8]) -> crate::Result<SyncResponse> {
-        self.inner.upload(body)
-    }
-
-    fn download(&mut self, body: &[u8]) -> crate::Result<SyncResponse> {
-        let response = self.inner.download(body)?;
-        let connection = Connection::open(&self.collection)?;
-        connection
-            .execute("UPDATE col SET mod = ?1 WHERE id = 1", params![777])?;
+    fn call(
+        &mut self,
+        method: SyncMethod,
+        body: &[u8],
+    ) -> crate::Result<SyncResponse> {
+        let response = self.inner.call(method, body)?;
+        if method == SyncMethod::Download {
+            let connection = Connection::open(&self.collection)?;
+            connection.execute(
+                "UPDATE col SET mod = ?1 WHERE id = 1",
+                params![777],
+            )?;
+        }
         Ok(response)
     }
-
-    fn media_begin(&mut self, body: &[u8]) -> crate::Result<SyncResponse> {
-        self.inner.media_begin(body)
-    }
-
-    fn media_changes(&mut self, body: &[u8]) -> crate::Result<SyncResponse> {
-        self.inner.media_changes(body)
-    }
-
-    fn media_upload(&mut self, body: &[u8]) -> crate::Result<SyncResponse> {
-        self.inner.media_upload(body)
-    }
-
-    fn media_download(&mut self, body: &[u8]) -> crate::Result<SyncResponse> {
-        self.inner.media_download(body)
-    }
-
     fn set_endpoint(&mut self, endpoint: &str) -> crate::Result<()> {
         self.inner.set_endpoint(endpoint)
     }

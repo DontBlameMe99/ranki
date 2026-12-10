@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 
-use crate::AppliedReview;
 use crate::Card;
 use crate::CardWithNote;
 use crate::Deck;
@@ -21,9 +20,7 @@ use crate::RevLog;
 use crate::ReviewDecision;
 use crate::StockModelKind;
 use crate::Timing;
-use crate::UndoReviewContext;
 use crate::options::AnkiConfig;
-use crate::options::ApplyReviewOptions;
 use crate::options::DeckPreset;
 use crate::options::DeckSettings;
 
@@ -47,17 +44,6 @@ pub struct DuplicateScope {
     pub deck_id: Option<Id>,
     pub check_children: bool,
     pub check_all_models: bool,
-}
-
-impl AddNoteOptions {
-    /// Creates options that permit a duplicate on the first field.
-    #[must_use]
-    pub const fn allowing_duplicates() -> Self {
-        Self {
-            allow_duplicate: true,
-            duplicate_scope: DuplicateScope::new_collection(),
-        }
-    }
 }
 
 impl DuplicateScope {
@@ -926,34 +912,6 @@ pub trait Store {
         decision: &ReviewDecision,
     ) -> Result<Id, StoreError>;
 
-    /// Persists a review with leech-marking options.
-    ///
-    /// Stores that do not handle leech options fall back to [`Self::apply_review`].
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the card does not exist or the write fails.
-    fn apply_review_with_options(
-        &mut self,
-        decision: &ReviewDecision,
-        _options: &ApplyReviewOptions,
-    ) -> Result<Id, StoreError> {
-        self.apply_review(decision)
-    }
-
-    /// Persists a review and reports side effects on the note.
-    ///
-    /// Stores without leech support fall back to [`Self::apply_review`].
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the card does not exist or the write fails.
-    fn apply_review_with_effects(
-        &mut self,
-        decision: &ReviewDecision,
-        _options: &ApplyReviewOptions,
-    ) -> Result<AppliedReview, StoreError> {
-        self.apply_review(decision).map(AppliedReview::from)
-    }
-
     /// Writes card state without creating a review log.
     ///
     /// The card's stored modification time and sync revision must still match
@@ -1019,48 +977,6 @@ pub trait Store {
             "undo_review is not supported for card {}",
             before.id
         )))
-    }
-
-    /// Reverses a review and restores note tags changed by leech marking.
-    ///
-    /// `before_note` is the note snapshot taken before the review, when leech
-    /// marking changed its tags. Stores without note undo fall back to
-    /// [`Self::undo_review`].
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the card or note cannot be restored.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "undo needs the card, note snapshot, and review log id"
-    )]
-    fn undo_review_with_note(
-        &mut self,
-        before: &Card,
-        _before_note: Option<&Note>,
-        revlog_id: Id,
-    ) -> Result<bool, StoreError> {
-        self.undo_review(before, revlog_id)
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "undo needs the card, review log id, and context"
-    )]
-    /// Reverses a review using values captured when it was applied.
-    ///
-    /// `context.answer_day` is the study day charged by the review, so a later
-    /// rollover change cannot move the counter adjustment. When
-    /// `leech_tag_added` is true, only that tag is removed from the note.
-    ///
-    /// # Errors
-    /// Returns [`StoreError`] if the card or note cannot be restored.
-    fn undo_review_with_context(
-        &mut self,
-        before: &Card,
-        revlog_id: Id,
-        _context: &UndoReviewContext<'_>,
-    ) -> Result<bool, StoreError> {
-        self.undo_review(before, revlog_id)
     }
 
     /// Returns every review log, ordered by card and then by log id.

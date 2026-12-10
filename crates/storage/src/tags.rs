@@ -33,31 +33,12 @@ pub fn canonify(
     conn: &Connection,
     usn: i32,
 ) -> Result<Vec<String>, StoreError> {
-    let mut registry = Registry::open(conn)?;
-    let mut seen = HashSet::new();
-    let mut result = Vec::new();
-
-    for entry in tags {
-        for part in split_tags(entry) {
-            let normalized = normalize_name(part);
-            let name = registry.lookup(&normalized).map_or_else(
-                || registry.adjust_case(&normalized),
-                str::to_owned,
-            );
-            if seen.insert(UniCase::new(name.clone())) {
-                registry.register(&name, usn)?;
-                result.push(name);
-            }
-        }
-    }
-
-    let mut sorted: Vec<UniCase<String>> =
-        result.into_iter().map(UniCase::new).collect();
-    sorted.sort_unstable();
-    let canonified: Vec<String> =
-        sorted.into_iter().map(UniCase::into_inner).collect();
-    registry.flush()?;
-    Ok(canonified)
+    let flat: Vec<String> = tags
+        .iter()
+        .flat_map(|entry| split_tags(entry).map(ToOwned::to_owned))
+        .collect();
+    let mut lists = canonify_lists([flat.as_slice()], conn, usn)?;
+    Ok(lists.pop().unwrap_or_default())
 }
 
 /// Canonifies several tag fields in one pass over the tag registry.

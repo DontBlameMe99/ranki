@@ -35,7 +35,7 @@ pub(super) fn import_apkg(
     let report = ranki_format::import_apkg(
         &path,
         &server.paths.collection,
-        &server.media_dir(),
+        &server.paths.media_dir,
     )?;
     if let Some(state) = read
         && let Err(error) = record_link(&server.paths.collection, &path, state)
@@ -68,7 +68,7 @@ pub(super) fn export_apkg(
     }
     ranki_format::export_apkg_with_options(
         &server.paths.collection,
-        &server.media_dir(),
+        &server.paths.media_dir,
         &path,
         ranki_format::ExportOptions {
             overwrite: false,

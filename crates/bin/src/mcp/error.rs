@@ -7,11 +7,11 @@ use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::model::CallToolResponse;
 use rmcp::model::CallToolResult;
 use rmcp::model::ContentBlock;
-use serde_json::json;
 
 use crate::CliError;
 use crate::error::ErrorCode;
 use crate::error::InterfaceError;
+use crate::output::math_error_json;
 
 /// Protocol errors stay protocol errors; operational failures become tool errors.
 pub(super) enum ToolError {
@@ -71,16 +71,9 @@ fn tool_message(code: ErrorCode, message: String) -> String {
 }
 
 pub(super) fn math_tool_error(errors: &[ranki_math::FieldError]) -> ToolError {
-    let value = json!({
-        "error": "invalid math",
-        "fields": errors
-            .iter()
-            .map(|error| json!({"field": error.field, "message": &error.message}))
-            .collect::<Vec<_>>()
-    });
     ToolError::Call(InterfaceError::new(
         ErrorCode::InvalidData,
-        value.to_string(),
+        math_error_json(errors).to_string(),
     ))
 }
 

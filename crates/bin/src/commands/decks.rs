@@ -63,7 +63,6 @@ pub fn run_deck_command(
         | Command::Due { .. }
         | Command::Search { .. }
         | Command::Show { .. }
-        | Command::CardInfo { .. }
         | Command::CardSuspend { .. }
         | Command::CardUnsuspend { .. }
         | Command::CardMove { .. }

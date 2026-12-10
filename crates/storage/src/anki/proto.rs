@@ -1,7 +1,6 @@
 //! Reading and writing the protobuf blobs stored in a collection.
 
 use ranki_model::StoreError;
-use std::ops::Range;
 
 pub fn signed_i32(unsigned: u32) -> i32 {
     if unsigned > 2_147_483_647 {
@@ -94,6 +93,20 @@ pub fn protobuf_string(bytes: &[u8], wanted: u32) -> Option<String> {
         .and_then(|value| String::from_utf8(value).ok())
 }
 
+/// Reads a varint field as a boolean, with an absent field reading false.
+pub fn proto_bool(bytes: &[u8], field: u32) -> bool {
+    protobuf_varint(bytes, field).unwrap_or_default() != 0
+}
+
+/// Reads a varint field as a `u32`.
+pub fn proto_u32(bytes: &[u8], field: u32) -> Option<u32> {
+    protobuf_varint(bytes, field).and_then(|value| u32::try_from(value).ok())
+}
+
+/// Reads a varint field as an `i64`.
+pub fn proto_i64(bytes: &[u8], field: u32) -> Option<i64> {
+    protobuf_varint(bytes, field).and_then(|value| i64::try_from(value).ok())
+}
 /// Reads a varint field from an Anki protobuf config blob.
 ///
 /// Length-delimited and fixed-width fields are skipped so callers can read
@@ -192,58 +205,6 @@ fn push_floats(result: &mut Vec<f32>, bytes: &[u8]) {
     for &[a, b, c, d] in chunks {
         result.push(f32::from_le_bytes([a, b, c, d]));
     }
-}
-
-#[expect(
-    clippy::excessive_nesting,
-    reason = "protobuf wire types are handled together"
-)]
-pub(super) fn protobuf_field_range(
-    bytes: &[u8],
-    wanted: u32,
-    wire: u64,
-) -> Option<Range<usize>> {
-    let wanted_field = u64::from(wanted);
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        let tag = read_varint(bytes, &mut pos)?;
-        let matched = tag >> 3 == wanted_field && tag & 7 == wire;
-        let mut start = pos;
-        match tag & 7 {
-            0 => {
-                let _ = read_varint(bytes, &mut pos)?;
-                if matched {
-                    return Some(start..pos);
-                }
-            }
-            1 => {
-                pos = pos.checked_add(8)?;
-                if matched {
-                    return Some(start..pos);
-                }
-            }
-            2 => {
-                let length =
-                    usize::try_from(read_varint(bytes, &mut pos)?).ok()?;
-                start = pos;
-                pos = pos.checked_add(length)?;
-                if matched {
-                    return Some(start..pos);
-                }
-            }
-            5 => {
-                pos = pos.checked_add(4)?;
-                if matched {
-                    return Some(start..pos);
-                }
-            }
-            _ => return None,
-        }
-        if pos > bytes.len() {
-            return None;
-        }
-    }
-    None
 }
 
 /// Reads a nested message or `bytes` field from an Anki protobuf blob.

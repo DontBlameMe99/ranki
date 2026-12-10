@@ -6,7 +6,7 @@
 
 use crate::app::State as AppState;
 use ranki_components::theme::Style;
-use rune::{Cursor, El, Icon, Tx};
+use rune::{Cursor, Cx, El, Icon, Tx};
 
 pub use ranki_components::*;
 
@@ -89,25 +89,6 @@ pub fn icon_button(
     ranki_components::icon_button::<AppState>(style, tone, glyph, label)
 }
 
-/// A square icon-only control at the size the caller picks.
-#[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "an icon control is its style, tone, glyph, size, mark, and label"
-)]
-pub fn icon_button_sized(
-    style: Style,
-    tone: Tone,
-    glyph: &'static Icon,
-    target: f32,
-    glyph_size: f32,
-    label: impl Into<String>,
-) -> El {
-    ranki_components::icon_button_sized::<AppState>(
-        style, tone, glyph, target, glyph_size, label,
-    )
-}
-
 /// Applies one interaction's rest, hover, pressed, and focus visuals.
 #[must_use]
 pub fn interaction(shades: Shades, element: El) -> El {
@@ -136,4 +117,27 @@ pub fn text_field(field: El) -> El {
 #[must_use]
 pub fn land(control: El) -> El {
     control.motion(rune::Spring::NONE)
+}
+
+/// Dialog width, height, and mobile flag for the current window: the shared
+/// clamp every modal uses, reserving the phone nav bar on mobile widths.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the window, its context, and the two caps are separate inputs"
+)]
+#[must_use]
+pub fn dialog_size(
+    state: &AppState,
+    cx: &Cx<AppState>,
+    max_width: f32,
+    max_height: f32,
+) -> (f32, f32, bool) {
+    use crate::theme::{MOBILE_NAV_HEIGHT, is_mobile_width};
+
+    let mobile = is_mobile_width(state.width);
+    let reserved = if mobile { MOBILE_NAV_HEIGHT } else { 0.0 };
+    let width = (state.width - 32.0).clamp(0.0, max_width);
+    let viewport = cx.layout("root").map_or(state.height, |rect| rect[3]);
+    let height = (viewport - 32.0 - reserved).clamp(0.0, max_height);
+    (width, height, mobile)
 }

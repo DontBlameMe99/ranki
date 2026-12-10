@@ -16,7 +16,6 @@ use crate::col::next_stamp;
 use crate::col::parse_conf;
 use crate::col::parse_position;
 use crate::col::update_col;
-use crate::col::upgrade_scheduler_v2;
 use crate::conn::backend;
 use crate::conn::invalid;
 use crate::home_deck;
@@ -371,19 +370,7 @@ impl Collection {
         {
             return Ok(*cached);
         }
-        let cached_config =
-            self.timing_config
-                .borrow()
-                .and_then(|(cached_mod, config)| {
-                    (cached_mod == col_mod).then_some(config)
-                });
-        let config = if let Some(config) = cached_config {
-            config
-        } else {
-            let config = timing_config(&self.conn)?;
-            *self.timing_config.borrow_mut() = Some((col_mod, config));
-            config
-        };
+        let config = self.timing_config_at(col_mod)?;
         let created = self.collection_created()?;
         let timing = if config.scheduler_v1 {
             Timing::v1(now_secs, created)
@@ -457,6 +444,13 @@ impl Collection {
             .conn
             .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
             .map_err(backend)?;
+        self.timing_config_at(col_mod)
+    }
+
+    fn timing_config_at(
+        &self,
+        col_mod: i64,
+    ) -> Result<TimingConfig, StoreError> {
         if let Some((cached_mod, config)) = self.timing_config.borrow().as_ref()
             && *cached_mod == col_mod
         {
@@ -474,17 +468,6 @@ impl Collection {
     /// Returns an error when the collection config cannot be read.
     pub fn learn_ahead_secs(&self) -> Result<i64, StoreError> {
         self.timing_config_cached().map(|config| config.learn_ahead)
-    }
-
-    /// Runs the scheduler-v1 upgrade on this collection.
-    ///
-    /// # Errors
-    /// Returns an error when the collection cannot be written.
-    pub fn upgrade_scheduler_v2(&mut self) -> Result<bool, StoreError> {
-        let upgraded = upgrade_scheduler_v2(&mut self.conn)?;
-        *self.timing_config.borrow_mut() = None;
-        let _ = self.timing_now.take();
-        Ok(upgraded)
     }
 
     /// Returns a single review log entry by id.

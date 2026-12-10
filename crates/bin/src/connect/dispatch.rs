@@ -163,8 +163,7 @@ pub fn dispatch(
         _ => Err(InterfaceError::new(
             ErrorCode::Unsupported,
             format!("unsupported action: {action}"),
-        )
-        .into()),
+        )),
     }
 }
 

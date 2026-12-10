@@ -31,9 +31,8 @@ use crate::commands::notes::add_note;
 use crate::commands::notes::delete_note;
 use crate::commands::notes::print_note_edit;
 use crate::commands::occlusion::add_image_occlusion;
-use crate::commands::package::export_colpkg_package;
 use crate::commands::package::export_csv_package;
-use crate::commands::package::export_package;
+use crate::commands::package::export_with_checkpoint;
 use crate::commands::package::import_package;
 use crate::commands::package::restore_package;
 use crate::commands::review::print_answer;
@@ -179,7 +178,7 @@ pub fn dispatch_command(
             no_deck_configs,
             no_media,
             force,
-        } => export_package(
+        } => export_with_checkpoint(
             collection_path,
             media_dir,
             &package,
@@ -190,6 +189,7 @@ pub fn dispatch_command(
                 with_media: !no_media,
                 overwrite: force,
             },
+            ranki_format::export_apkg_with_options,
         ),
         Command::ExportColpkg {
             package,
@@ -198,7 +198,7 @@ pub fn dispatch_command(
             no_deck_configs,
             no_media,
             force,
-        } => export_colpkg_package(
+        } => export_with_checkpoint(
             collection_path,
             media_dir,
             &package,
@@ -209,6 +209,7 @@ pub fn dispatch_command(
                 with_media: !no_media,
                 overwrite: force,
             },
+            ranki_format::export_colpkg_with_options,
         ),
         Command::ExportCsv { package, force } => {
             export_csv_package(collection_path, media_dir, &package, force)
@@ -279,7 +280,6 @@ pub fn dispatch_command(
         | Command::Due { .. }
         | Command::Search { .. }
         | Command::Show { .. }
-        | Command::CardInfo { .. }
         | Command::Models
         | Command::Stats { .. }
         | Command::DeckLimits {
@@ -367,7 +367,6 @@ pub fn run_store_command(
             long,
         } => print_search(collection, &query, limit, offset, long, json),
         Command::Show { card_id } => print_card(collection, card_id, json),
-        Command::CardInfo { card_id } => print_card(collection, card_id, json),
         Command::CardSuspend { card_id } => {
             suspend_card(collection, card_id, json)
         }

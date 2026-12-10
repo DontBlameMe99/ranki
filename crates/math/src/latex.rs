@@ -2,7 +2,9 @@
 
 use std::ops::Range;
 
+use crate::brace_close;
 use crate::glyphs::mathjax_glyph;
+use crate::is_name_char;
 use crate::typst::to_storage as typst_to_storage;
 
 /// Anki's math delimiters, matching the card view's scanner.
@@ -398,29 +400,13 @@ fn group(latex: &str) -> (&str, &str) {
     let Some(inner) = trimmed.strip_prefix('{') else {
         return ("", latex);
     };
-    let Some(end) = group_end(inner) else {
+    let Some(end) = brace_close(inner) else {
         return (inner, "");
     };
     (
         inner.get(..end).unwrap_or_default(),
         inner.get(end.saturating_add(1)..).unwrap_or_default(),
     )
-}
-
-/// Byte index of the brace that closes the group `inner` starts in.
-fn group_end(inner: &str) -> Option<usize> {
-    let mut depth = 1usize;
-    for (index, character) in inner.char_indices() {
-        depth = match character {
-            '{' => depth.saturating_add(1),
-            '}' => depth.checked_sub(1)?,
-            _ => depth,
-        };
-        if depth == 0 {
-            return Some(index);
-        }
-    }
-    None
 }
 
 /// Rewrites `#text[word]` as the Typst string `"word"`.
@@ -655,12 +641,7 @@ fn delimited(latex: &str, at: usize) -> bool {
     else {
         return false;
     };
-    !head.chars().next_back().is_some_and(continues_name)
-}
-
-/// Whether a character continues a name, as the `c` in `frac(` does.
-const fn continues_name(character: char) -> bool {
-    character.is_ascii_alphanumeric() || matches!(character, '_' | '.')
+    !head.chars().next_back().is_some_and(is_name_char)
 }
 
 /// The text after the `,` at `cursor`, or `cursor` when no comma starts there.

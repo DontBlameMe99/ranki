@@ -126,7 +126,6 @@ by hand. A few keys:
 ```toml
 [ui]
 theme = "system"           # dark | light | system
-font_size = 16.0
 
 [scheduler]
 desired_retention = 0.9

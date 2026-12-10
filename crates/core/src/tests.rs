@@ -1,4 +1,4 @@
-use ranki_model::{Card, CardQueue, CardType, Rating, RevLogKind};
+use ranki_model::{Card, CardQueue, CardType, Rating, RevLogKind, Timing};
 
 use super::{
     ANKI_DEFAULT_PARAMS, DEFAULT_DECAY, FsrsParams, FsrsPreset, FsrsScheduler,
@@ -425,7 +425,7 @@ fn fsrs_parameters_are_clipped_like_fsrs_rs() {
     // Initial stabilities clip at the crate's 100, not the interval ceiling.
     let mut high = ANKI_DEFAULT_PARAMS;
     high[0] = 1_000.0;
-    let clipped = FsrsParams::from_fsrs6(&high).unwrap_or_default();
+    let clipped = FsrsParams::from_slice(&high).unwrap_or_default();
     assert_eq!(clipped.weights()[0], 100.0);
 }
 
@@ -515,9 +515,12 @@ proptest! {
             ),
             ..fsrs_card()
         };
-        let batched = scheduler.preview_all(&card, NOW, COLLECTION_START);
+        let timing = Timing::v1(NOW, COLLECTION_START);
+        let batched = scheduler.preview_all_timed(&card, &timing, None);
         for (index, rating) in RATINGS.iter().enumerate() {
-            let single = scheduler.preview(&card, *rating, NOW, COLLECTION_START);
+            let single = scheduler
+                .schedule_timed(&card, *rating, &timing, None, 0)
+                .map_or(card.interval, |decision| decision.revlog.interval);
             prop_assert_eq!(Some(batched[index]), Some(single), "{}", rating.code());
         }
         prop_assert!(

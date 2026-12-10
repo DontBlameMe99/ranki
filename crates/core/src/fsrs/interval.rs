@@ -4,7 +4,6 @@ use crate::shared::as_i32;
 
 use super::params::DEFAULT_DECAY;
 use super::params::DEFAULT_DESIRED_RETENTION;
-use super::params::FsrsParams;
 use super::params::MAX_DECAY;
 use super::params::MAX_DESIRED_RETENTION;
 use super::params::MIN_DECAY;
@@ -43,10 +42,11 @@ pub fn raw_interval_days_for_stability(
         DEFAULT_DECAY
     };
     let retention = clamp_desired_retention(desired_retention);
-    FsrsParams::default()
-        .with_decay(bounded_decay)
-        .model()
-        .next_interval(Some(bounded_stability), retention, 0)
+    // The fsrs crate formula with the crate's negative decay sign. Inlining
+    // it avoids building two checked models per call.
+    let decay = -bounded_decay;
+    let factor = (0.9_f32.ln() / decay).exp() - 1.0;
+    bounded_stability / factor * (retention.powf(1.0 / decay) - 1.0)
 }
 
 /// Rounded and bounded Anki interval without fuzz.

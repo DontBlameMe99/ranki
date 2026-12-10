@@ -4,43 +4,26 @@
 //! Rune owns the output device, so a sink decodes the file and hands Rune's
 //! audio stream interleaved PCM.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::Path;
 
 use rune::tooling::is_headless;
 
 mod output;
 
-/// Where a player hands its files. One implementation per platform.
-pub trait Sink: Send + Sync {
-    /// Starts `path` playing without blocking the caller, replacing whatever
-    /// plays.
-    ///
-    /// Decoding and the device live on a worker thread, so a slow, broken, or
-    /// half-copied file never holds the frame.
-    fn play(&self, path: PathBuf);
-
-    /// Silences the output now, dropping what plays and what was waiting.
-    fn stop(&self);
-
-    /// The file playing now, or nothing once it has finished.
-    fn playing(&self) -> Option<PathBuf>;
-}
-
 /// A screen's handle on sound playback.
 ///
-/// A player without a sink draws the same rows and plays nothing: every test,
+/// A player without an output draws the same rows and plays nothing: every test,
 /// every headless render, and any machine where the output device cannot open.
 #[derive(Clone)]
 pub struct Player {
-    sink: Option<Arc<dyn Sink>>,
+    output: Option<output::Output>,
 }
 
 impl Player {
     /// A player that plays nothing and never fails.
     #[must_use]
     pub const fn silent() -> Self {
-        Self { sink: None }
+        Self { output: None }
     }
 
     /// The window's player: the system output, or a silent one when this run
@@ -51,7 +34,7 @@ impl Player {
             return Self::silent();
         }
         Self {
-            sink: Some(Arc::new(output::Output::default())),
+            output: Some(output::Output::default()),
         }
     }
 
@@ -63,21 +46,21 @@ impl Player {
     /// A missing or unsupported file plays nothing, the way a broken sound in
     /// an Anki collection does.
     pub fn play(&self, path: &Path) {
-        let Some(sink) = &self.sink else {
+        let Some(output) = &self.output else {
             return;
         };
-        if sink.playing().is_some_and(|playing| playing == path) {
-            sink.stop();
+        if output.playing().is_some_and(|playing| playing == path) {
+            output.stop();
             return;
         }
-        sink.play(path.to_path_buf());
+        output.play(path.to_path_buf());
     }
 
     /// Silences the output, for a card that left the stage or a screen that
     /// went away.
     pub fn stop(&self) {
-        if let Some(sink) = &self.sink {
-            sink.stop();
+        if let Some(output) = &self.output {
+            output.stop();
         }
     }
 }

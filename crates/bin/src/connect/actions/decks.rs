@@ -59,7 +59,6 @@ fn required_string<'a>(
             ErrorCode::InvalidData,
             format!("invalid parameter: {key}"),
         )
-        .into()
     })
 }
 
@@ -318,8 +317,7 @@ pub fn save_deck_config(
                 "unsupported deck config fields: {}",
                 unsupported.join(", ")
             ),
-        )
-        .into());
+        ));
     }
     if let Some(limit) = config_per_day(config, "new")? {
         preset.new_per_day = limit;
@@ -371,8 +369,7 @@ fn config_per_day(
                 Err(InterfaceError::new(
                     ErrorCode::InvalidData,
                     format!("invalid parameter: config.{group}.perDay"),
-                )
-                .into())
+                ))
             },
             |limit| Ok(Some(limit)),
         )
@@ -402,8 +399,7 @@ fn preset_name_param(params: &Value) -> Result<String, RpcError> {
         return Err(InterfaceError::new(
             ErrorCode::InvalidData,
             String::from("invalid parameter: name"),
-        )
-        .into());
+        ));
     }
     Ok(name.to_owned())
 }
@@ -419,8 +415,7 @@ fn check_preset_name_free(
         return Err(InterfaceError::new(
             ErrorCode::InvalidData,
             format!("deck config already exists: {name}"),
-        )
-        .into());
+        ));
     }
     Ok(())
 }

@@ -20,8 +20,6 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia::default::{get_codecs, get_probe};
 
-use super::Sink;
-
 /// The rate every sound mixes to, so one device serves them all.
 const SAMPLE_RATE: u32 = 44_100;
 /// The channel count every sound mixes to.
@@ -42,13 +40,13 @@ const ROOM_WAIT: Duration = Duration::from_secs(5);
 const DRAIN_WAIT: Duration = Duration::from_secs(5);
 
 /// The system audio device, opened by the first sound that needs it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Output {
     device: Arc<Device>,
 }
 
-impl Sink for Output {
-    fn play(&self, path: PathBuf) {
+impl Output {
+    pub(super) fn play(&self, path: PathBuf) {
         if !path.is_file() {
             return;
         }
@@ -79,7 +77,7 @@ impl Sink for Output {
         }
     }
 
-    fn stop(&self) {
+    pub(super) fn stop(&self) {
         let Ok(mut queue) = self.device.queue.lock() else {
             return;
         };
@@ -94,7 +92,7 @@ impl Sink for Output {
         }
     }
 
-    fn playing(&self) -> Option<PathBuf> {
+    pub(super) fn playing(&self) -> Option<PathBuf> {
         self.device.queue.lock().ok()?.current.clone()
     }
 }

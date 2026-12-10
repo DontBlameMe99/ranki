@@ -5,6 +5,8 @@
 //! `MathJax` draws without delimiters, so the card draws that matrix in the
 //! parentheses a matrix has, unless the author already bracketed it.
 
+use crate::brace_close;
+use crate::skip_spaces;
 /// The matrix environments that draw a pair of parentheses.
 const BARE: [&str; 2] = ["matrix", "smallmatrix"];
 
@@ -127,30 +129,14 @@ fn braced(latex: &str, cursor: usize) -> Option<(&str, usize)> {
 fn group_end(latex: &str, cursor: usize) -> Option<usize> {
     let start = skip_spaces(latex, cursor);
     let rest = latex.get(start..)?.strip_prefix('{')?;
-    let mut depth = 1usize;
-    for (offset, character) in rest.char_indices() {
-        depth = match character {
-            '{' => depth.saturating_add(1),
-            '}' => depth.checked_sub(1)?,
-            _ => depth,
-        };
-        if depth == 0 {
-            return Some(start.saturating_add(offset).saturating_add(2));
-        }
-    }
-    None
+    let offset = brace_close(rest)?;
+    Some(start.saturating_add(offset).saturating_add(2))
 }
 
 /// Whether the author already put a delimiter right before the matrix at `at`.
 fn bracketed(latex: &str, at: usize) -> bool {
     let before = latex.get(..at).unwrap_or_default().trim_end();
     OPENERS.iter().any(|opener| before.ends_with(opener))
-}
-
-/// The first byte that is not whitespace, at or after `cursor`.
-fn skip_spaces(latex: &str, cursor: usize) -> usize {
-    let rest = latex.get(cursor..).unwrap_or_default();
-    cursor.saturating_add(rest.len().saturating_sub(rest.trim_start().len()))
 }
 
 #[cfg(test)]

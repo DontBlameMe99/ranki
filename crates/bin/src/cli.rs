@@ -323,16 +323,11 @@ pub enum Command {
         long: bool,
     },
     /// Inspect a card, its note, and its field values.
+    #[command(visible_alias = "card-info")]
     Show {
         /// Card id to inspect.
         card_id: Id,
     },
-    /// Inspect a card's stored state without writing to the collection.
-    CardInfo {
-        /// Card id to inspect.
-        card_id: Id,
-    },
-    /// Suspend a card so it is not due.
     CardSuspend {
         /// Card id to suspend.
         card_id: Id,

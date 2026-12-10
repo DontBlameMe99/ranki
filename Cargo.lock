@@ -3960,6 +3960,7 @@ dependencies = [
  "sha1",
  "tempfile",
  "thiserror 2.0.21",
+ "unicase",
  "unicode-normalization",
  "ureq",
  "zip",

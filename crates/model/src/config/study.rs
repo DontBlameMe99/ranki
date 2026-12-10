@@ -4,8 +4,6 @@ use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
-use super::checked;
-
 /// Local study preferences stored in `[study]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -22,9 +20,4 @@ impl Default for StudyConfig {
     }
 }
 
-fn leech_enabled_field<'de, D>(deserializer: D) -> Result<bool, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "study.leech_enabled", true, |_| true)
-}
+unchecked_field!(leech_enabled_field, bool, "study.leech_enabled", true);

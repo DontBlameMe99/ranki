@@ -54,21 +54,13 @@ pub struct UiState {
     pub add_card_deck: Option<Id>,
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "the [ui] keys are independent switches, each defaulting on its own"
-)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
     #[serde(deserialize_with = "theme_field")]
     pub theme: ThemeChoice,
-    #[serde(deserialize_with = "font_size_field")]
-    pub font_size: f32,
     #[serde(deserialize_with = "batch_size_field")]
     pub review_batch_size: usize,
-    #[serde(deserialize_with = "hints_field")]
-    pub show_keyboard_hints: bool,
     #[serde(default, deserialize_with = "reduced_motion_field")]
     pub reduce_motion: Option<bool>,
     #[serde(deserialize_with = "math_syntax_field")]
@@ -82,9 +74,7 @@ impl Default for UiConfig {
     fn default() -> Self {
         Self {
             theme: ThemeChoice::System,
-            font_size: 16.0,
             review_batch_size: 20,
-            show_keyboard_hints: true,
             reduce_motion: None,
             math_syntax: MathSyntax::Latex,
             amoled: false,
@@ -136,15 +126,6 @@ where
     }
 }
 
-fn font_size_field<'de, D>(deserializer: D) -> Result<f32, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "ui.font_size", 16.0, |value| {
-        value.is_finite() && (8.0..=40.0).contains(value)
-    })
-}
-
 fn batch_size_field<'de, D>(deserializer: D) -> Result<usize, D::Error>
 where
     D: Deserializer<'de>,
@@ -154,20 +135,7 @@ where
     })
 }
 
-fn hints_field<'de, D>(deserializer: D) -> Result<bool, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "ui.show_keyboard_hints", true, |_| true)
-}
-
-fn amoled_field<'de, D>(deserializer: D) -> Result<bool, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "ui.amoled", false, |_| true)
-}
-
+unchecked_field!(amoled_field, bool, "ui.amoled", false);
 fn reduced_motion_field<'de, D>(
     deserializer: D,
 ) -> Result<Option<bool>, D::Error>

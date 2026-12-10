@@ -18,8 +18,6 @@ pub const MIN_DESIRED_RETENTION: f32 = 0.7;
 pub const MAX_DESIRED_RETENTION: f32 = 0.99;
 
 const PARAMS_LEN: usize = 21;
-const FSRS4_PARAMS_LEN: usize = 17;
-const FSRS5_PARAMS_LEN: usize = 19;
 const DECAY_INDEX: usize = PARAMS_LEN - 1;
 pub(super) const MIN_DECAY: f32 = 0.1;
 pub(super) const MAX_DECAY: f32 = 0.8;
@@ -54,24 +52,6 @@ impl FsrsParams {
     #[must_use]
     pub fn from_slice(values: &[f32]) -> Option<Self> {
         Self::from_filled(check_and_fill_parameters(values).ok()?)
-    }
-
-    /// Converts fsrs-rs 17-weight FSRS-4.5 parameters to 21 weights.
-    #[must_use]
-    pub fn from_fsrs45(weights: &[f32; FSRS4_PARAMS_LEN]) -> Option<Self> {
-        Self::from_filled(check_and_fill_parameters(weights).ok()?)
-    }
-
-    /// Converts fsrs-rs 19-weight FSRS-5 parameters to 21 weights.
-    #[must_use]
-    pub fn from_fsrs5(weights: &[f32; FSRS5_PARAMS_LEN]) -> Option<Self> {
-        Self::from_filled(check_and_fill_parameters(weights).ok()?)
-    }
-
-    /// Uses fsrs-rs 21-weight FSRS-6 parameters directly.
-    #[must_use]
-    pub fn from_fsrs6(weights: &[f32; PARAMS_LEN]) -> Option<Self> {
-        Self::from_filled(check_and_fill_parameters(weights).ok()?)
     }
 
     #[must_use]

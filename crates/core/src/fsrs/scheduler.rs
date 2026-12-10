@@ -34,7 +34,6 @@ use crate::shared::fuzzed_learning_delay;
 use crate::shared::is_schedulable;
 use crate::shared::learning_placement;
 use crate::shared::minimum_review_fuzz_interval;
-use crate::shared::preview_interval;
 use crate::shared::review_kind;
 use crate::shared::step_delay_seconds;
 use crate::shared::step_outcome;
@@ -238,20 +237,6 @@ impl FsrsScheduler {
     }
 
     #[must_use]
-    pub const fn preset(&self) -> &FsrsPreset {
-        &self.preset
-    }
-
-    #[must_use]
-    pub const fn params(&self) -> &FsrsParams {
-        &self.params
-    }
-
-    pub const fn set_params(&mut self, params: FsrsParams) {
-        self.params = params;
-    }
-
-    #[must_use]
     pub const fn with_params(mut self, params: FsrsParams) -> Self {
         self.params = params;
         self
@@ -259,18 +244,14 @@ impl FsrsScheduler {
 
     /// Applies a deck's imported learning and relearning steps.
     #[must_use]
-    pub fn with_steps(&self, steps: &DeckSteps) -> Self {
-        let mut preset = self.preset.clone();
-        preset.learning_steps_seconds.clone_from(&steps.learning);
-        preset
+    pub fn with_steps(mut self, steps: &DeckSteps) -> Self {
+        self.preset
+            .learning_steps_seconds
+            .clone_from(&steps.learning);
+        self.preset
             .relearning_steps_seconds
             .clone_from(&steps.relearning);
-        Self {
-            preset,
-            params: self.params.clone(),
-            preview: self.preview.clone(),
-            load_balance: self.load_balance.clone(),
-        }
+        self
     }
 
     /// Applies a deck's desired retention, clamped to Anki's valid range.
@@ -621,31 +602,6 @@ impl FsrsScheduler {
             .unwrap_or_else(|| unchanged(&ctx))
     }
 
-    /// Convenience wrapper using the original scheduler's day boundaries.
-    #[must_use]
-    pub fn preview(
-        &self,
-        card: &Card,
-        rating: Rating,
-        now_secs: i64,
-        collection_start_secs: i64,
-    ) -> i32 {
-        let timing = Timing::v1(now_secs, collection_start_secs);
-        self.preview_timed(card, rating, &timing, None)
-    }
-
-    /// Convenience wrapper using the original scheduler's day boundaries.
-    #[must_use]
-    pub fn preview_all(
-        &self,
-        card: &Card,
-        now_secs: i64,
-        collection_start_secs: i64,
-    ) -> [i32; 4] {
-        let timing = Timing::v1(now_secs, collection_start_secs);
-        self.preview_all_timed(card, &timing, None)
-    }
-
     /// Schedules `card` after `rating`, or returns `None` for a card that
     /// cannot be answered. Answer time is capped by the effective preset.
     #[must_use]
@@ -670,27 +626,6 @@ impl FsrsScheduler {
             settle_filtered_card(&mut decision);
         }
         Some(decision)
-    }
-
-    /// Returns the interval a rating would produce without writing a log.
-    ///
-    /// Negative intervals are learning delays in seconds.
-    #[must_use]
-    pub fn preview_timed(
-        &self,
-        card: &Card,
-        rating: Rating,
-        timing: &Timing,
-        last_review_secs: Option<i64>,
-    ) -> i32 {
-        if !is_schedulable(card) {
-            return card.interval;
-        }
-        if let Some(deck) = self.is_preview() {
-            return preview_seconds(deck, rating);
-        }
-        let ctx = self.context(card, rating, timing, last_review_secs, 0);
-        preview_interval(&self.plan(&ctx))
     }
 
     /// Returns the four rating intervals from one shared memory pass.

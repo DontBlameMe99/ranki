@@ -14,6 +14,9 @@
 use std::collections::BTreeMap;
 
 use crate::anki;
+use crate::anki::proto_bool;
+use crate::anki::proto_i64;
+use crate::anki::proto_u32;
 use ranki_model::Card;
 use ranki_model::CardQueue;
 use ranki_model::CardTemplate;
@@ -346,20 +349,6 @@ fn config_blob(value: &Value) -> Vec<u8> {
         Value::Blob(bytes) => bytes.clone(),
         _ => Vec::new(),
     }
-}
-
-fn proto_bool(bytes: &[u8], field: u32) -> bool {
-    anki::protobuf_varint(bytes, field).unwrap_or_default() != 0
-}
-
-fn proto_u32(bytes: &[u8], field: u32) -> Option<u32> {
-    anki::protobuf_varint(bytes, field)
-        .and_then(|value| u32::try_from(value).ok())
-}
-
-fn proto_i64(bytes: &[u8], field: u32) -> Option<i64> {
-    anki::protobuf_varint(bytes, field)
-        .and_then(|value| i64::try_from(value).ok())
 }
 
 fn other_hex(bytes: &[u8]) -> String {

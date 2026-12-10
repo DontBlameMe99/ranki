@@ -72,9 +72,8 @@ use crate::search::PlainMatch;
 use crate::tags;
 use ranki_model::AddNoteOptions;
 use ranki_model::AnkiConfig;
-use ranki_model::AppliedReview;
-use ranki_model::ApplyReviewOptions;
 use ranki_model::Card;
+use ranki_model::CardWithNote;
 use ranki_model::DEFAULT_DECK_ID;
 use ranki_model::Deck;
 use ranki_model::DeckFsrsConfig;
@@ -99,7 +98,6 @@ use ranki_model::StockModelKind;
 use ranki_model::Store;
 use ranki_model::StoreError;
 use ranki_model::Timing;
-use ranki_model::UndoReviewContext;
 use rusqlite::Connection;
 use rusqlite::OpenFlags;
 use rusqlite::OptionalExtension;
@@ -634,6 +632,84 @@ impl Store for Collection {
             .map_err(backend)
     }
 
+    fn cards_with_notes(
+        &self,
+        ids: &[Id],
+    ) -> Result<Vec<CardWithNote>, StoreError> {
+        // One bound parameter per id stays well under SQLite's variable
+        // limit when an unpaged search matches a whole collection.
+        const CHUNK: usize = 1_000;
+        let unique_ids: Vec<Id> = ids
+            .iter()
+            .copied()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if unique_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut cards = HashMap::with_capacity(unique_ids.len());
+        for chunk in unique_ids.chunks(CHUNK) {
+            let card_list = placeholders(1, chunk.len());
+            let card_sql = format!(
+                "SELECT {} FROM cards WHERE id IN ({card_list})",
+                records::CARD_COLUMNS
+            );
+            let mut statement =
+                self.conn.prepare(&card_sql).map_err(backend)?;
+            let rows = statement
+                .query_map(
+                    params_from_iter(chunk.iter().copied()),
+                    records::card_from_row,
+                )
+                .map_err(backend)?;
+            for row in rows {
+                let card = row.map_err(backend)?;
+                let _ = cards.insert(card.id, card);
+            }
+        }
+        if cards.is_empty() {
+            return Ok(Vec::new());
+        }
+        let note_ids: Vec<Id> = cards
+            .values()
+            .map(|card| card.note_id)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let mut notes = HashMap::with_capacity(note_ids.len());
+        for chunk in note_ids.chunks(CHUNK) {
+            let note_list = placeholders(1, chunk.len());
+            let note_sql = format!(
+                "SELECT id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, \
+                 data FROM notes WHERE id IN ({note_list})"
+            );
+            let mut statement =
+                self.conn.prepare(&note_sql).map_err(backend)?;
+            let rows = statement
+                .query_map(
+                    params_from_iter(chunk.iter().copied()),
+                    records::note_from_row,
+                )
+                .map_err(backend)?;
+            for row in rows {
+                let note = row.map_err(backend)?;
+                let _ = notes.insert(note.id, note);
+            }
+        }
+        let mut loaded = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(card) = cards.get(id) else {
+                continue;
+            };
+            let Some(note) = notes.get(&card.note_id) else {
+                continue;
+            };
+            loaded.push((card.clone(), note.clone()));
+        }
+        Ok(loaded)
+    }
+
     fn add_note(&mut self, note: &NewNote) -> Result<Vec<Id>, StoreError> {
         self.add_note_with_options(note, &AddNoteOptions::default())
     }
@@ -900,23 +976,6 @@ impl Store for Collection {
             .map(|applied| applied.log_id)
     }
 
-    fn apply_review_with_options(
-        &mut self,
-        decision: &ReviewDecision,
-        options: &ApplyReviewOptions,
-    ) -> Result<Id, StoreError> {
-        self.apply_review_with_leech(decision, options.leech_enabled)
-            .map(|applied| applied.log_id)
-    }
-
-    fn apply_review_with_effects(
-        &mut self,
-        decision: &ReviewDecision,
-        options: &ApplyReviewOptions,
-    ) -> Result<AppliedReview, StoreError> {
-        self.apply_review_with_leech(decision, options.leech_enabled)
-    }
-
     fn update_card(
         &mut self,
         card: &Card,
@@ -947,29 +1006,6 @@ impl Store for Collection {
         revlog_id: Id,
     ) -> Result<bool, StoreError> {
         self.undo_review_impl(before, revlog_id, None, false)
-    }
-
-    fn undo_review_with_note(
-        &mut self,
-        before: &Card,
-        _before_note: Option<&Note>,
-        revlog_id: Id,
-    ) -> Result<bool, StoreError> {
-        self.undo_review_impl(before, revlog_id, None, false)
-    }
-
-    fn undo_review_with_context(
-        &mut self,
-        before: &Card,
-        revlog_id: Id,
-        context: &UndoReviewContext<'_>,
-    ) -> Result<bool, StoreError> {
-        self.undo_review_impl(
-            before,
-            revlog_id,
-            Some(context.answer_day),
-            context.leech_tag_added,
-        )
     }
 
     fn stats(

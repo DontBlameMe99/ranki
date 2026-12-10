@@ -102,23 +102,6 @@ pub struct AppliedReview {
     pub leech_tag_added: bool,
 }
 
-impl From<Id> for AppliedReview {
-    fn from(log_id: Id) -> Self {
-        Self {
-            log_id,
-            leech_tag_added: false,
-        }
-    }
-}
-
-/// Values recorded when a review was applied, used to reverse it later.
-pub struct UndoReviewContextData {
-    pub answer_day: u32,
-    pub leech_tag_added: bool,
-}
-
-pub type UndoReviewContext<'a> = UndoReviewContextData;
-
 /// Counts the current review streak using the same due-day rules on every UI.
 ///
 /// A day with nothing due does not add to the streak or end it. An unanswered

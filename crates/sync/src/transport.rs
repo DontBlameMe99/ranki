@@ -136,58 +136,16 @@ impl Default for TransportConfig {
 
 /// Object-safe boundary between the sync state machine and HTTP.
 ///
-/// Every method accepts an already framed zstd body. Responses keep their raw
+/// Every call accepts an already framed zstd body. Responses keep their raw
 /// bytes and status headers so the client can decompress and validate them.
 pub trait SyncTransport: Send {
-    /// Call `sync/hostKey`.
+    /// Call one sync endpoint with an already framed body.
     ///
     /// # Errors
     ///
     /// Returns a transport error on a network or HTTP failure.
-    fn host_key(&mut self, body: &[u8]) -> Result<SyncResponse>;
-    /// Call `sync/meta`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a transport error on a network or HTTP failure.
-    fn meta(&mut self, body: &[u8]) -> Result<SyncResponse>;
-    /// Call `sync/upload`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a transport error on a network or HTTP failure.
-    fn upload(&mut self, body: &[u8]) -> Result<SyncResponse>;
-    /// Call `sync/download`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a transport error on a network or HTTP failure.
-    fn download(&mut self, body: &[u8]) -> Result<SyncResponse>;
-    /// Call `msync/begin`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a transport error on a network or HTTP failure.
-    fn media_begin(&mut self, body: &[u8]) -> Result<SyncResponse>;
-    /// Call `msync/mediaChanges`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a transport error on a network or HTTP failure.
-    fn media_changes(&mut self, body: &[u8]) -> Result<SyncResponse>;
-    /// Call `msync/uploadChanges`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a transport error on a network or HTTP failure.
-    fn media_upload(&mut self, body: &[u8]) -> Result<SyncResponse>;
-    /// Call `msync/downloadFiles`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a transport error on a network or HTTP failure.
-    fn media_download(&mut self, body: &[u8]) -> Result<SyncResponse>;
-
+    fn call(&mut self, method: SyncMethod, body: &[u8])
+    -> Result<SyncResponse>;
     /// Create an independent transport for a parallel media download worker.
     ///
     /// Returning `None` keeps media downloads sequential.
@@ -210,38 +168,13 @@ pub trait SyncTransport: Send {
 }
 
 impl<T: SyncTransport + ?Sized> SyncTransport for Box<T> {
-    fn host_key(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        (**self).host_key(body)
+    fn call(
+        &mut self,
+        method: SyncMethod,
+        body: &[u8],
+    ) -> Result<SyncResponse> {
+        (**self).call(method, body)
     }
-
-    fn meta(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        (**self).meta(body)
-    }
-
-    fn upload(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        (**self).upload(body)
-    }
-
-    fn download(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        (**self).download(body)
-    }
-
-    fn media_begin(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        (**self).media_begin(body)
-    }
-
-    fn media_changes(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        (**self).media_changes(body)
-    }
-
-    fn media_upload(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        (**self).media_upload(body)
-    }
-
-    fn media_download(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        (**self).media_download(body)
-    }
-
     fn media_download_worker(&self) -> Option<Box<dyn SyncTransport>> {
         (**self).media_download_worker()
     }
@@ -321,16 +254,6 @@ impl HttpTransport {
         }
     }
 
-    /// Use a different client identifier in the `anki-sync` header.
-    #[must_use]
-    pub fn with_client_version(
-        mut self,
-        client_version: impl Into<String>,
-    ) -> Self {
-        self.client_version = client_version.into();
-        self
-    }
-
     fn url(&self, method: SyncMethod) -> Result<Uri> {
         let endpoint = endpoint_uri(&self.endpoint)?;
         let path = format!("{}{method}", endpoint.path());
@@ -377,38 +300,13 @@ impl HttpTransport {
 }
 
 impl SyncTransport for HttpTransport {
-    fn host_key(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        self.request(SyncMethod::HostKey, body)
+    fn call(
+        &mut self,
+        method: SyncMethod,
+        body: &[u8],
+    ) -> Result<SyncResponse> {
+        self.request(method, body)
     }
-
-    fn meta(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        self.request(SyncMethod::Meta, body)
-    }
-
-    fn upload(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        self.request(SyncMethod::Upload, body)
-    }
-
-    fn download(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        self.request(SyncMethod::Download, body)
-    }
-
-    fn media_begin(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        self.request(SyncMethod::MediaBegin, body)
-    }
-
-    fn media_changes(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        self.request(SyncMethod::MediaChanges, body)
-    }
-
-    fn media_upload(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        self.request(SyncMethod::MediaUpload, body)
-    }
-
-    fn media_download(&mut self, body: &[u8]) -> Result<SyncResponse> {
-        self.request(SyncMethod::MediaDownload, body)
-    }
-
     fn media_download_worker(&self) -> Option<Box<dyn SyncTransport>> {
         Some(Box::new(self.clone()))
     }
@@ -556,8 +454,8 @@ mod tests {
 
     #[test]
     fn anki_sync_header_keeps_its_wire_bytes() {
-        let mut transport =
-            HttpTransport::new().with_client_version("ranki,0.1.0,1,linux");
+        let mut transport = HttpTransport::new();
+        transport.client_version = "ranki,0.1.0,1,linux".to_owned();
         transport.set_host_key("host-key");
         let expected = format!(
             "{{\"c\":\"ranki,0.1.0,1,linux\",\"k\":\"host-key\",\"s\":\"{}\",\"v\":11}}",

@@ -314,14 +314,6 @@ pub fn normalize_note_text(conn: &Connection) -> Result<bool, StoreError> {
 }
 
 impl Collection {
-    /// Returns the deck of the first card for a note, if it has one.
-    ///
-    /// # Errors
-    /// Returns an error when the database cannot be read.
-    pub fn note_deck_id(&self, note_id: Id) -> Result<Option<Id>, StoreError> {
-        first_card_deck(&self.conn, note_id)
-    }
-
     /// Removes a note, every card that belongs to it, and their review logs.
     ///
     /// One immediate transaction covers the selection, the cards, the note

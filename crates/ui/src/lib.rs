@@ -25,7 +25,6 @@ mod selection;
 mod settings;
 mod sound;
 mod statistics;
-mod stock_types;
 mod study_ahead;
 mod sync;
 mod tags;
