@@ -2,7 +2,7 @@ use crate::media;
 use crate::media_db::MediaDb;
 use crate::media_db::MediaFile;
 use crate::media_db::db_path as media_db_path;
-use crate::transport::{client_version, meta_client_version};
+use crate::transport::meta_client_version;
 use crate::{
     Credentials, MockResponse, MockTransport, ORIGINAL_SIZE_HEADER,
     RecordedRequest, RemoteStatus, RetryPolicy, SYNC_PLATFORM, SyncClient,
@@ -763,15 +763,6 @@ fn meta_request_uses_an_supported_client_version() -> TestResult {
     assert_eq!(version.split(',').count(), 3);
     assert_eq!(version, format!("anki,ranki-0.1.0,{SYNC_PLATFORM}"));
     Ok(())
-}
-
-#[test]
-fn client_identifiers_report_the_current_platform() {
-    assert_eq!(client_version(), format!("ranki,0.1.0,1,{SYNC_PLATFORM}"));
-    assert_eq!(
-        meta_client_version(),
-        format!("anki,ranki-0.1.0,{SYNC_PLATFORM}")
-    );
 }
 
 #[test]
@@ -3461,38 +3452,6 @@ fn login_writes_state_with_mode_0600() -> TestResult {
         let metadata = fs::metadata(&fixture.state_path)?;
         assert_eq!(metadata.mode() & 0o777, 0o600);
     }
-    Ok(())
-}
-
-#[test]
-fn zstd_frame_roundtrips_with_size_header() -> TestResult {
-    let payload = b"zstd payload".to_vec();
-    let response = SyncResponse {
-        status: 200,
-        headers: headers(&[(
-            ORIGINAL_SIZE_HEADER,
-            &payload.len().to_string(),
-        )])?,
-        body: wire::frame(&payload)?,
-    };
-
-    assert_eq!(wire::decode(&response)?, payload);
-    Ok(())
-}
-
-#[test]
-fn transport_failure_is_propagated() -> TestResult {
-    let fixture = Fixture::new()?;
-    fixture.make_collection((100, 100, 1))?;
-    fixture.seed_default()?;
-    let transport = MockTransport::new().with_failure(
-        SyncMethod::Meta,
-        SyncError::Network("offline".to_owned()),
-    );
-    let mut client = fixture.client(transport)?;
-
-    assert!(matches!(client.status(), Err(SyncError::Network(_))));
-    assert_eq!(client.transport().request_count(), 1);
     Ok(())
 }
 

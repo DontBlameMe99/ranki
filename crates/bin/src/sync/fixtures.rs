@@ -55,14 +55,6 @@ pub(super) fn login() -> MockResponse {
     MockResponse::ok_json(&serde_json::json!({"key": "cached-hkey"})).unwrap()
 }
 
-pub(super) fn media_begin() -> MockResponse {
-    MockResponse::ok_json(&serde_json::json!({
-        "data": { "usn": 0, "sk": "cached-hkey" },
-        "err": ""
-    }))
-    .unwrap()
-}
-
 pub(super) fn media_zip() -> MockResponse {
     const BYTES: &[u8] = &[
         80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 66, 148, 125, 93, 197, 93, 206, 104,

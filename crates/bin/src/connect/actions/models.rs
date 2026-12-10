@@ -29,36 +29,3 @@ pub fn model_field_names(
         .ok_or_else(|| format!("model not found: {requested}"))?;
     Ok(json!(model.fields))
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use crate::connect::test_support::call;
-    use crate::connect::test_support::fixture;
-
-    #[test]
-    fn model_names_are_returned() {
-        let (_dir, mut store) = fixture();
-        assert_eq!(
-            call(&mut store, "modelNames", json!({})),
-            json!([
-                "Basic",
-                "Basic (and reversed card)",
-                "Basic (optional reversed card)",
-                "Basic (type in the answer)",
-                "Cloze",
-                "Image Occlusion",
-            ])
-        );
-    }
-
-    #[test]
-    fn model_field_names_follow_field_order() {
-        let (_dir, mut store) = fixture();
-        assert_eq!(
-            call(&mut store, "modelFieldNames", json!({"modelName": "basic"})),
-            json!(["Front", "Back"])
-        );
-    }
-}

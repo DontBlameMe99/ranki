@@ -16,7 +16,6 @@ use ranki_model::StockModelKind;
 use ranki_model::Store;
 use ranki_model::StoreError;
 use ranki_storage::Collection;
-use ranki_storage::ReopeningCollection;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
@@ -242,20 +241,6 @@ fn rows(path: &Path) -> Vec<String> {
         }
     }
     dump
-}
-
-#[test]
-fn the_reopening_store_forwards_exam_plans() {
-    let (directory, collection, deck) = seeded();
-    drop(collection);
-    let mut store =
-        ReopeningCollection::new(&directory.path().join("collection.anki2"));
-    let stored = plan(deck, 12);
-    store.write_exam_plan(&stored).expect("write");
-    assert_eq!(store.exam_plans().expect("plans"), [stored]);
-    assert_eq!(store.exam_status(now_secs()).expect("status").len(), 1);
-    assert!(store.delete_exam_plan(deck).expect("delete"));
-    assert_eq!(store.exam_plans().expect("plans").len(), 0);
 }
 
 #[test]

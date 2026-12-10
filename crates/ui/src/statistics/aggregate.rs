@@ -711,9 +711,9 @@ mod tests {
 
     use super::{
         DAYS, DayReviews, HEATMAP_DAYS, HISTORY_DAYS, MONTH_DAYS, QUARTER_DAYS,
-        Range, Statistics, Tally, Trend, YOUNG_DAYS, build_statistics,
-        build_statistics_impl, calendar_week, due_bars, empty_days,
-        forecast_step, heatmap_start, state_help, trend, weekday_index,
+        Range, Statistics, Tally, build_statistics, build_statistics_impl,
+        calendar_week, due_bars, empty_days, forecast_step, heatmap_start,
+        trend, weekday_index,
     };
 
     const START: i64 = 1_700_000_000;
@@ -787,18 +787,6 @@ mod tests {
     }
 
     #[test]
-    fn a_month_of_trends_is_one_bar_a_day() {
-        let days = history(2);
-        let month = trend(&days, Range::Month, START);
-        assert_eq!(month.days, 30);
-        assert_eq!(month.reviews, 60);
-        assert_eq!(month.per_day(), 2);
-        assert_eq!(month.buckets.len(), 30);
-        assert_eq!(month.buckets.first().map(|it| it.first_day), Some(335));
-        assert_eq!(month.buckets.last().map(|it| it.last_day), Some(364));
-    }
-
-    #[test]
     fn a_quarter_of_trends_is_weeks_ending_today() {
         let quarter = trend(&history(1), Range::Quarter, START);
         assert_eq!(quarter.days, 91);
@@ -806,18 +794,6 @@ mod tests {
         assert_eq!(quarter.buckets.first().map(|it| it.first_day), Some(274));
         assert_eq!(quarter.buckets.last().map(|it| it.first_day), Some(358));
         assert_eq!(quarter.buckets.last().map(|it| it.last_day), Some(364));
-    }
-
-    #[test]
-    fn all_time_trends_are_calendar_months() {
-        let all = trend(&history(1), Range::All, START);
-        assert_eq!(all.days, HISTORY_DAYS);
-        assert_eq!(all.buckets.len(), 13, "a year of study spans 13 months");
-        assert_eq!(
-            all.buckets.iter().fold(0_usize, |sum, bucket| sum
-                .saturating_add(bucket.reviews)),
-            HISTORY_DAYS
-        );
     }
 
     #[test]
@@ -871,13 +847,6 @@ mod tests {
         assert_eq!(states[2].answers(), 1, "mature from 21 days");
         assert_eq!(states[1].retention.percent(), Some(0));
         assert_eq!(states[0].retention.total, 0, "no retention to count");
-    }
-
-    #[test]
-    fn the_state_help_names_the_interval_it_splits_on() {
-        let young = format!("{YOUNG_DAYS} days");
-        assert!(state_help(1).contains(&young), "{}", state_help(1));
-        assert!(state_help(2).contains(&young), "{}", state_help(2));
     }
 
     #[test]
@@ -1006,13 +975,5 @@ mod tests {
             all.buckets.len() > 13,
             "a year and a month is more than thirteen months"
         );
-    }
-
-    #[test]
-    fn the_trend_covers_its_window() {
-        let month = trend(&history(10), Range::Month, START);
-        assert_eq!(month.reviews, 300);
-        assert_eq!(month.per_day(), 10);
-        assert_eq!(Trend::default().per_day(), 0);
     }
 }

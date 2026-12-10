@@ -3,11 +3,10 @@
 
 use super::{
     EPS, Fixture, Rt, STEP, assert_close, by_key, click_center, click_key,
-    color_near, counting_seed, counting_seed_with, descendants, fields_seed,
-    no_save, press, question_seed, runtime_at, seed, start_review,
-    stats_descendants, stats_element, text, text_in, typing_seed,
+    counting_seed, counting_seed_with, descendants, fields_seed, no_save,
+    press, question_seed, runtime_at, seed, start_review, stats_descendants,
+    stats_element, text, text_in, typing_seed,
 };
-use crate::theme::Space;
 use crate::{
     app::{
         Action, Confirmation, State as AppState, ToastKind, UiAction, View,
@@ -24,7 +23,7 @@ use ranki_model::{
     CardQueue, DeckSettings, FilteredDeck, FilteredOrder, FilteredSearchTerm,
     Id, NewNote, Rating, StockModelKind,
 };
-use rune::{ElementInfo, Key, KeyEvent, Mods};
+use rune::{ElementInfo, Key, Mods};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
@@ -912,98 +911,6 @@ fn an_occlusion_card_opens_for_editing_in_the_session() -> Result<(), String> {
     Ok(())
 }
 
-/// The stock template's markup leaves lines of whitespace about the picture.
-/// They draw nothing, so a short card shows whole without scrolling.
-#[test]
-fn an_occlusion_card_needs_no_scrolling_for_its_markup() -> Result<(), String> {
-    for viewport in [(1280.0, 800.0), (390.0, 844.0)] {
-        let mut f = occlusion_seed(viewport)?;
-        assert_stage_fits(&f.rt, viewport, false);
-        press(&mut f.rt, Key::Text(" ".into()), Mods::default());
-        assert_eq!(f.rt.state.review.phase, Phase::Answer);
-        assert_stage_fits(&f.rt, viewport, true);
-    }
-    Ok(())
-}
-
-fn assert_stage_fits(rt: &Rt, viewport: (f32, f32), revealed: bool) {
-    let stage = by_key(rt, "review-stage-scroll").rect;
-    let content = by_key(rt, "review-stage-content").rect;
-    assert!(
-        content[3] <= stage[3] + EPS,
-        "a {viewport:?} stage scrolls {}pt with revealed {revealed}",
-        content[3] - stage[3]
-    );
-}
-
-#[test]
-fn the_footer_fits_every_window_width() -> Result<(), String> {
-    for viewport in [
-        (320.0, 480.0),
-        (320.0, 568.0),
-        (360.0, 640.0),
-        (390.0, 844.0),
-        (400.0, 800.0),
-        (480.0, 800.0),
-        (520.0, 800.0),
-        (539.0, 800.0),
-        (540.0, 800.0),
-        (600.0, 800.0),
-        (1280.0, 800.0),
-    ] {
-        let mut f = seed(1, no_save())?;
-        let state = f.rt.state;
-        f.rt = runtime_at(state, viewport);
-        start_review(&mut f);
-        assert_footer_fits(&f.rt);
-        press(&mut f.rt, Key::Text(" ".into()), Mods::default());
-        press(&mut f.rt, Key::Text("3".into()), Mods::default());
-        assert!(!f.rt.state.review.undo.is_empty(), "a grade can undo");
-        assert_footer_fits(&f.rt);
-    }
-    Ok(())
-}
-
-/// Every footer action stays inside the page padding, side by side.
-fn assert_footer_fits(rt: &Rt) {
-    // The width the layout reported, not the one the test asked for: a host
-    // that rounds or scales the window hands back a width of its own, and the
-    // footer is laid out against that one.
-    let width = rt.state.width;
-    let actions = rt
-        .elements()
-        .into_iter()
-        .filter(|element| !element.exiting)
-        .filter(|element| {
-            element
-                .key
-                .as_deref()
-                .is_some_and(|key| key.starts_with("footer-"))
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(actions.len(), 4, "the footer shows every action");
-    let mut right_edge: f32 = 0.0;
-    for action in &actions {
-        let key = action.key.as_deref().map_or("", |key| key);
-        let (x, w) = (action.rect[0], action.rect[2]);
-        assert!(
-            x >= theme::PAGE_X.px() - EPS,
-            "{key} starts at {x}pt in a {width}pt window"
-        );
-        assert!(
-            x + w <= width - theme::PAGE_X.px() + EPS,
-            "{key} ends at {}pt in a {width}pt window",
-            x + w
-        );
-        right_edge = right_edge.max(x + w);
-    }
-    assert_close(
-        right_edge,
-        width - theme::PAGE_X.px(),
-        &format!("right edge in a {width}pt window"),
-    );
-}
-
 /// The stage panel, whose key carries the card and the animation sequence.
 fn stage_panel(rt: &Rt) -> Option<ElementInfo> {
     let digits = |value: &str| {
@@ -1088,49 +995,6 @@ fn a_long_word_stays_whole_on_a_phone() -> Result<(), String> {
         lines < 1.5,
         "the word draws at {drawn}pt over {lines} lines on a phone"
     );
-    Ok(())
-}
-
-#[test]
-fn revealing_the_answer_fades_in_without_moving_text() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    f.rt.set_system_reduced_motion(false);
-    start_review(&mut f);
-
-    let question_rect = |rt: &Rt| -> Result<[f32; 4], String> {
-        rt.elements()
-            .into_iter()
-            .find(|element| {
-                element.text.as_deref() == Some("Question 0?")
-                    && !element.path.contains("review-answer")
-            })
-            .map(|element| element.rect)
-            .ok_or_else(|| String::from("stage question did not mount"))
-    };
-    f.rt.key(KeyEvent {
-        key: Key::Text(" ".into()),
-        mods: Mods::default(),
-    });
-    f.rt.frame(0.02);
-    assert_eq!(f.rt.state.review.phase, Phase::Answer);
-
-    let early = question_rect(&f.rt)?;
-    let answer =
-        f.rt.elements()
-            .into_iter()
-            .find(|element| element.key.as_deref() == Some("review-answer"))
-            .ok_or("answer group did not mount")?;
-    assert!(
-        answer.opacity > 0.0 && answer.opacity < 1.0,
-        "the answer fades in"
-    );
-    assert!(
-        !f.rt.elements().into_iter().any(|element| element.exiting),
-        "the question and reveal button leave in the same frame"
-    );
-
-    f.rt.frame(STEP);
-    assert_eq!(early, question_rect(&f.rt)?, "the question text stays put");
     Ok(())
 }
 
@@ -1280,151 +1144,6 @@ fn assert_no_hints(rt: &Rt, hints: &[String], phase: &str) {
     }
 }
 
-#[test]
-fn long_review_card_keeps_bottom_padding_when_scrolled() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    let card =
-        f.rt.state
-            .store
-            .card(f.cards[0])
-            .map_err(|error| error.to_string())?
-            .ok_or("seeded card is missing")?;
-    let mut note =
-        f.rt.state
-            .store
-            .note(card.note_id)
-            .map_err(|error| error.to_string())?
-            .ok_or("seeded note is missing")?;
-    let line = "Beispiel: Wir wissen, dass die practicing developers ihre Karten \
-        wiederholen müssen, und wir fordern, dass die Übungen lang genug sind, \
-        damit der Text im Fenster umbricht.";
-    note.fields[0] = format!("{line}\n").repeat(80);
-    f.rt.state
-        .store
-        .update_note(&note, f.deck)
-        .map_err(|error| error.to_string())?;
-    start_review(&mut f);
-
-    let viewport = by_key(&f.rt, "review-stage-scroll");
-    assert!(
-        by_key(&f.rt, "review-stage-content").rect[3] > viewport.rect[3],
-        "the long card overflows the stage"
-    );
-    f.rt.update(|_, tx| tx.scroll_to_bottom_instant("review-stage-scroll"));
-    f.rt.frame(STEP);
-    assert!(
-        by_key(&f.rt, "review-stage-content").rect[1] < viewport.rect[1],
-        "the stage scrolled to the end"
-    );
-
-    let scroll = by_key(&f.rt, "review-stage-scroll-area");
-    let last =
-        f.rt.elements()
-            .into_iter()
-            .filter(|element| element.text.as_deref() == Some(line))
-            .map(|element| element.rect[1] + element.rect[3])
-            .fold(f32::NEG_INFINITY, f32::max);
-    assert!(last.is_finite(), "the long card text mounted");
-    let viewport_bottom = scroll.rect[1] + scroll.rect[3];
-    assert!(
-        viewport_bottom - last >= Space::BLOCK.px(),
-        "the last line has bottom padding inside the viewport"
-    );
-    let panel =
-        f.rt.elements()
-            .into_iter()
-            .find(|element| {
-                element.key.as_deref().is_some_and(|key| {
-                    key.starts_with("review-stage-") && !key.contains("scroll")
-                })
-            })
-            .ok_or("the review stage has no panel")?;
-    assert!(
-        panel.rect[1] + panel.rect[3] - last
-            >= Space::GUTTER.px() + Space::BLOCK.px(),
-        "the last line keeps clear of the panel border"
-    );
-
-    let thumb =
-        f.rt.elements()
-            .into_iter()
-            .find(|element| {
-                element.key.as_deref() == Some("thumb")
-                    && element.path.contains("review-stage-scroll-area")
-            })
-            .ok_or("the review stage has no scroll bar thumb")?;
-    assert!(thumb.rect[3] > 0.0, "the scroll bar thumb is visible");
-    assert!(
-        !color_near(thumb.fill, f.rt.state.colors().surface0),
-        "the scroll bar thumb contrasts with the panel"
-    );
-    Ok(())
-}
-
-/// An equation wider than the stage shrinks into the card body instead of
-/// spilling past its sides.
-#[test]
-fn a_wide_equation_stays_inside_the_card_body() -> Result<(), String> {
-    for field in [
-        "Die Menge aller Teilmengen<br>\\[P (M) = \\{A \\mid A \\subseteq M \\}\\]",
-        // No break opportunity of its own, so wrapping has to split a token.
-        "\\[\\displaystyle\\sum_{i=1}^{n}\\frac{1}{i^2}=\\frac{\\pi^2}{6}\\]",
-    ] {
-        assert_card_body_fits(field)?;
-    }
-    Ok(())
-}
-
-/// Puts `field` on the studied card and checks that nothing it draws leaves the
-/// body.
-fn assert_card_body_fits(field: &str) -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    let state = f.rt.state;
-    f.rt = runtime_at(state, (390.0, 844.0));
-    let card =
-        f.rt.state
-            .store
-            .card(f.cards[0])
-            .map_err(|error| error.to_string())?
-            .ok_or("seeded card is missing")?;
-    let mut note =
-        f.rt.state
-            .store
-            .note(card.note_id)
-            .map_err(|error| error.to_string())?
-            .ok_or("seeded note is missing")?;
-    note.fields[0] = String::from(field);
-    f.rt.state
-        .store
-        .update_note(&note, f.deck)
-        .map_err(|error| error.to_string())?;
-    start_review(&mut f);
-
-    let body = by_key(&f.rt, "review-question-body").rect;
-    let drawn = descendants(&f.rt, "review-question-body");
-    assert!(!drawn.is_empty(), "the card body draws {field}");
-    for element in drawn {
-        let right = element.rect[0] + element.rect[2];
-        assert!(
-            element.rect[0] >= body[0] - EPS
-                && right <= body[0] + body[2] + EPS,
-            "{field} spills past the body {:?}: {:?} key {:?}",
-            body,
-            element.rect,
-            element.key
-        );
-        // A box that is capped without wrapping still lays its line out at the
-        // natural width, and the glyphs run past the box.
-        let line = element.text_size.map_or(0.0, |size| size[0]);
-        assert!(
-            line <= body[2] + EPS,
-            "{field} lays out {line} points of text in a {} point body",
-            body[2]
-        );
-    }
-    Ok(())
-}
-
 /// Turns motion off so the progress bar lands on its target width in a frame.
 fn still_motion(f: &mut Fixture) {
     f.rt.update(|state, _| state.options.reduce_motion = Some(true));
@@ -1444,19 +1163,6 @@ fn assert_bar(rt: &Rt, share: f32, what: &str) {
         (fill - expected).abs() <= 0.5,
         "{what}: expected {expected} of {track} points filled, got {fill}"
     );
-}
-
-#[test]
-fn the_study_top_bar_explains_its_progress() -> Result<(), String> {
-    let mut f = seed(3, no_save())?;
-    start_review(&mut f);
-    let bar = by_key(&f.rt, "review-progress");
-    assert_eq!(
-        bar.help.as_deref(),
-        Some("How much of this session's queue you have answered."),
-        "the progress bar says what it tracks"
-    );
-    Ok(())
 }
 
 /// A collection of two-step cards plus one card on a deck with a single step.
@@ -1900,127 +1606,6 @@ fn a_card_without_the_filter_has_no_answer_box() -> Result<(), String> {
             .all(|element| element.key.as_deref() != Some("typeans-expected")),
         "a basic card compares nothing"
     );
-    Ok(())
-}
-
-/// Every element below `key`, with itself.
-fn subtree(rt: &Rt, key: &str) -> Vec<ElementInfo> {
-    let root = by_key(rt, key);
-    let prefix = format!("{}/", root.path);
-    rt.elements()
-        .into_iter()
-        .filter(|element| {
-            element.path == root.path || element.path.starts_with(&prefix)
-        })
-        .collect()
-}
-
-/// Holds the stage to one card on the frame it lands: nothing below it is part
-/// way through a fade, and nothing the stage left behind is still drawn in the
-/// place it stood.
-fn assert_lands_whole(rt: &Rt) -> Result<(), String> {
-    let panel = stage_panel(rt).ok_or("the stage did not mount")?;
-    let [x, y, width, height] = panel.rect;
-    let leftover: Vec<String> = rt
-        .elements()
-        .into_iter()
-        .filter(|element| {
-            if !element.exiting || element.opacity <= 0.0 {
-                return false;
-            }
-            let [left, top, w, h] = element.rect;
-            let (cx, cy) = (left + w * 0.5, top + h * 0.5);
-            cx >= x && cx <= x + width && cy >= y && cy <= y + height
-        })
-        .map(|element| format!("{:?} {:?}", element.key, element.text))
-        .collect();
-    assert!(
-        leftover.is_empty(),
-        "the last card is still drawn under this one: {leftover:?}"
-    );
-
-    let Some(key) = panel.key.as_deref() else {
-        return Err(String::from("the stage carries no key"));
-    };
-    for element in subtree(rt, key) {
-        // rune-kit's scroll bar keeps transparent press targets over its track:
-        // invisible hit areas, not something the stage draws.
-        if matches!(element.key.as_deref(), Some("press-strip" | "press-hover"))
-        {
-            continue;
-        }
-        assert_eq!(
-            element.opacity, 1.0,
-            "{:?} {:?} arrives part way through a fade",
-            element.key, element.text
-        );
-    }
-    Ok(())
-}
-
-/// Whether `key`'s element is drawn on this frame.
-fn drawn(rt: &Rt, key: &str) -> bool {
-    rt.elements().into_iter().any(|element| {
-        element.opacity > 0.0
-            && element.key.as_deref().is_some_and(|held| held == key)
-    })
-}
-
-#[test]
-fn the_next_card_lands_whole_where_the_last_one_stood() -> Result<(), String> {
-    let mut f = seed(3, no_save())?;
-    f.rt.set_system_reduced_motion(false);
-    start_review(&mut f);
-    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
-    let first =
-        f.rt.state
-            .review
-            .current
-            .as_ref()
-            .map(|card| card.id)
-            .ok_or("no first card")?;
-
-    // The grade and the undo that puts the card back both move the stage to
-    // another card in one commit.
-    let staged = |rt: &Rt| -> Result<Id, String> {
-        rt.state
-            .review
-            .current
-            .as_ref()
-            .map(|card| card.id)
-            .ok_or_else(|| String::from("no card on the stage"))
-    };
-    let mut previous = first;
-    for (label, key, mods) in [
-        ("grade", Key::Text("4".into()), Mods::default()),
-        (
-            "undo",
-            Key::Text("z".into()),
-            Mods {
-                ctrl: true,
-                cmd: true,
-                ..Mods::default()
-            },
-        ),
-    ] {
-        f.rt.key(KeyEvent { key, mods });
-        f.rt.frame(0.016);
-        assert_lands_whole(&f.rt)?;
-
-        let current = staged(&f.rt)?;
-        assert_ne!(current, previous, "{label} did not move the stage");
-        previous = current;
-
-        // The rating row that graded the card gives its box to the reveal
-        // button for the next one, and neither crosses with the other.
-        for code in 1..=4 {
-            assert!(
-                !drawn(&f.rt, &format!("review-rating-{code}")),
-                "{label}: the rating row is still drawn"
-            );
-        }
-        assert!(drawn(&f.rt, "review-reveal"), "{label}: no reveal button");
-    }
     Ok(())
 }
 

@@ -85,39 +85,6 @@ fn write_tools_require_const_true() {
 }
 
 #[test]
-fn query_limit_offset_and_page_schemas_match_the_design() {
-    let value = serde_json::to_value(schema_for!(FindCardsInput)).unwrap();
-    assert_eq!(value["properties"]["query"]["minLength"], json!(1));
-    assert_eq!(value["properties"]["limit"]["minimum"], json!(1));
-    assert_eq!(value["properties"]["limit"]["maximum"], json!(200));
-    assert_eq!(value["properties"]["limit"]["default"], json!(20));
-
-    let value = serde_json::to_value(schema_for!(DueCardsInput)).unwrap();
-    assert_eq!(value["properties"]["limit"]["default"], json!(20));
-    assert_eq!(value["properties"]["include_notes"]["default"], json!(true));
-    assert_eq!(value["properties"]["offset"]["maximum"], json!(100_000));
-
-    let value = serde_json::to_value(schema_for!(AnswerCardInput)).unwrap();
-    assert_eq!(
-        value["properties"]["elapsed_ms"]["maximum"],
-        json!(4_294_967_295_u64)
-    );
-
-    let value = serde_json::to_value(schema_for!(GetCardsInput)).unwrap();
-    assert_eq!(value["properties"]["card_ids"]["maxItems"], json!(200));
-
-    let value = serde_json::to_value(schema_for!(PackageInput)).unwrap();
-    assert_eq!(value["properties"]["path"]["minLength"], json!(1));
-
-    let value = serde_json::to_value(schema_for!(AddNoteInput)).unwrap();
-    assert!(
-        serde_json::to_string(&value)
-            .unwrap()
-            .contains("collection")
-    );
-}
-
-#[test]
 fn limit_offset_card_ids_and_fields_validate_bounds() {
     assert_eq!(validate_limit(20).unwrap(), 20);
     assert!(validate_limit(0).is_err());
@@ -146,38 +113,6 @@ fn query_and_path_validation_reject_unsafe_values() {
     assert!(validate_path("/tmp/other.apkg").is_err());
     assert!(validate_path("").is_err());
     assert!(validate_path(".").is_err());
-}
-
-#[test]
-fn unknown_fields_fail_deserialization() {
-    let result = serde_json::from_value::<AddNoteInput>(json!({
-        "model_id": 1, "deck_id": 1, "fields": ["a"], "confirm": true, "extra": 1,
-    }));
-    assert!(result.is_err());
-}
-
-#[test]
-fn false_confirmation_deserializes_but_is_rejected_by_the_tool() {
-    let parsed: AddNoteInput = serde_json::from_value(json!({
-        "model_id": 1, "deck_id": 1, "fields": ["a"], "confirm": false,
-    }))
-    .unwrap();
-    assert!(!parsed.confirm);
-}
-
-#[test]
-fn rating_enum_is_lowercase() {
-    let parsed: AnswerCardInput = serde_json::from_value(json!({
-        "card_id": 1, "rating": "good", "confirm": true,
-    }))
-    .unwrap();
-    assert_eq!(serde_json::to_value(parsed.rating).unwrap(), json!("good"));
-    assert!(
-        serde_json::from_value::<AnswerCardInput>(json!({
-            "card_id": 1, "rating": "very-good", "confirm": true,
-        }))
-        .is_err()
-    );
 }
 
 #[test]

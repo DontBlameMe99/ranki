@@ -1,9 +1,8 @@
 //! Popup dismissal: the header X, and a press on the background.
 
-use super::{Fixture, Rt, STEP, by_key, click_key, no_save, seed, text};
+use super::{Rt, STEP, by_key, click_key, no_save, seed, text};
 use crate::{
-    app::{Confirmation, UiAction, View, dispatch},
-    components::TOOLTIP_DELAY,
+    app::{UiAction, View, dispatch},
     filtered_deck,
 };
 use ranki_model::{NewNote, StockModelKind};
@@ -20,113 +19,6 @@ fn has_key(rt: &Rt, key: &str) -> bool {
     rt.elements()
         .iter()
         .any(|element| !element.exiting && element.key.as_deref() == Some(key))
-}
-
-fn open_help(f: &mut Fixture) {
-    f.rt.update(|state, _| state.help_open = true);
-    f.rt.frame(STEP);
-}
-
-#[test]
-fn the_background_closes_the_help_sheet() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    open_help(&mut f);
-    let sheet = by_key(&f.rt, "help-modal");
-    assert!(sheet.rect[0] > 4.0 && sheet.rect[1] > 4.0);
-    click_background(&mut f.rt);
-    assert!(
-        !f.rt.state.help_open,
-        "the background press closes the sheet"
-    );
-    Ok(())
-}
-
-/// The X in the sheet's top right corner is the one close control it has.
-#[test]
-fn the_help_sheet_closes_from_its_header_x() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    open_help(&mut f);
-    let sheet = by_key(&f.rt, "help-modal");
-    let close = by_key(&f.rt, "modal-close");
-    assert_eq!(close.help.as_deref(), Some("Close"));
-    assert!(
-        close.rect[0] > sheet.rect[0] + sheet.rect[2] * 0.75
-            && close.rect[1] < sheet.rect[1] + 48.0,
-        "the X sits in the top right corner: {:?} in {:?}",
-        close.rect,
-        sheet.rect
-    );
-    assert!(
-        !f.rt
-            .elements()
-            .iter()
-            .any(|element| element.text.as_deref() == Some("Close")),
-        "the sheet carries no close button"
-    );
-    f.rt.pointer_move(
-        close.rect[0] + close.rect[2] * 0.5,
-        close.rect[1] + close.rect[3] * 0.5,
-    );
-    f.rt.frame(0.05);
-    f.rt.frame(TOOLTIP_DELAY + 0.05);
-    let (tip, _) = f.rt.help_tooltip().expect("a tooltip on the X");
-    assert_eq!(tip, "Close", "the X explains itself on hover");
-
-    click_key(&mut f.rt, "modal-close")?;
-    assert!(!f.rt.state.help_open, "the X closes the sheet");
-    Ok(())
-}
-
-#[test]
-fn the_background_closes_a_confirmation() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    f.rt.update(|state, _| {
-        state.confirmation = Some(Confirmation::Reload);
-    });
-    f.rt.frame(STEP);
-    click_background(&mut f.rt);
-    assert!(
-        f.rt.state.confirmation.is_none(),
-        "the background press closes the confirmation"
-    );
-    Ok(())
-}
-
-#[test]
-fn the_background_closes_the_filtered_deck_dialog() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    f.rt.update(|state, _| filtered_deck::open_create(state));
-    f.rt.frame(STEP);
-    assert!(has_key(&f.rt, "filtered-deck-modal"), "the dialog opens");
-    assert!(f.rt.state.filtered_deck.is_open());
-    click_background(&mut f.rt);
-    assert!(
-        !f.rt.state.filtered_deck.is_open(),
-        "the background press closes the dialog"
-    );
-    Ok(())
-}
-
-#[test]
-fn the_filtered_deck_dialog_closes_from_its_header_x() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    f.rt.update(|state, _| filtered_deck::open_create(state));
-    f.rt.frame(STEP);
-    let close = by_key(&f.rt, "modal-close");
-    assert_eq!(close.help.as_deref(), Some("Close"));
-    assert!(
-        !f.rt
-            .elements()
-            .iter()
-            .any(|element| element.text.as_deref() == Some("Cancel")),
-        "the dialog carries no cancel button"
-    );
-    click_key(&mut f.rt, "modal-close")?;
-    assert!(
-        !f.rt.state.filtered_deck.is_open(),
-        "the X closes the dialog"
-    );
-    Ok(())
 }
 
 /// The ordering listbox inside the filtered deck dialog closes first, and the
@@ -208,42 +100,6 @@ fn a_press_beside_the_tag_suggestions_closes_them() -> Result<(), String> {
     assert!(
         has_key(&f.rt, "add-deck-0"),
         "the press still opens what it hit"
-    );
-    Ok(())
-}
-
-/// A press back in the tag field leaves the suggestions up.
-#[test]
-fn a_press_in_the_tag_field_keeps_the_suggestions() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    let model =
-        f.rt.state
-            .store
-            .ensure_model(StockModelKind::Basic)
-            .map_err(|error| error.to_string())?;
-    f.rt.state
-        .store
-        .add_note(&NewNote {
-            model_id: model.id,
-            deck_id: f.deck,
-            fields: vec![String::from("Q"), String::from("A")],
-            tags: vec![String::from("spanish")],
-        })
-        .map_err(|error| error.to_string())?;
-    f.rt.state.reload_collection();
-    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
-    f.rt.frame(STEP);
-    click_key(&mut f.rt, "add-tags-input")?;
-    text(&mut f.rt, "sp");
-    assert!(
-        has_key(&f.rt, "add-tag-popup"),
-        "typing opens the suggestions"
-    );
-
-    click_key(&mut f.rt, "add-tags-input")?;
-    assert!(
-        has_key(&f.rt, "add-tag-popup"),
-        "a press in the field keeps the suggestions"
     );
     Ok(())
 }

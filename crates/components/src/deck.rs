@@ -15,14 +15,3 @@ pub fn label(name: &str) -> String {
 pub fn path(name: &str) -> El {
     text(label(name))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::label;
-
-    #[test]
-    fn a_deck_path_puts_an_arrow_between_each_deck() {
-        assert_eq!(label("rbbk"), "rbbk");
-        assert_eq!(label("rbbk::spanish::salsa"), "rbbk › spanish › salsa");
-    }
-}

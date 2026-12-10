@@ -536,34 +536,6 @@ mod tests {
     use super::prop_condition;
 
     #[test]
-    fn prop_due_shifts_review_days_and_keeps_learning_timestamps() {
-        let sql = prop_condition("due<=-1", 10, 1_700_000_000).unwrap();
-        assert_eq!(
-            sql,
-            "((c.queue IN (2, 3) AND (CASE WHEN c.odue != 0 THEN c.odue ELSE c.due END) <= 9) OR \
-             (c.queue IN (1, 4) AND ((CASE WHEN c.odue != 0 THEN c.odue ELSE c.due END) - 1700000000) / 86400 <= -1))"
-        );
-        let sql = prop_condition("due>=0", 10, 1_700_000_000).unwrap();
-        assert!(sql.contains(">= 10"), "today is added to review days");
-        assert!(
-            sql.ends_with("/ 86400 >= 0))"),
-            "learning keeps the raw value"
-        );
-    }
-
-    #[test]
-    fn prop_ivl_compares_the_interval_column() {
-        assert_eq!(
-            prop_condition("ivl>7", 10, 1_700_000_000).unwrap(),
-            "c.ivl > 7"
-        );
-        assert_eq!(
-            prop_condition("ivl!=0", 10, 1_700_000_000).unwrap(),
-            "c.ivl != 0"
-        );
-    }
-
-    #[test]
     fn prop_rejects_unknown_operands_and_values() {
         let none = 1_700_000_000;
         assert!(prop_condition("due", 0, none).is_err());

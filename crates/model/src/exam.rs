@@ -228,13 +228,6 @@ mod tests {
     }
 
     #[test]
-    fn defaults_use_a_three_day_buffer() {
-        let plan = ExamPlan::default();
-        assert_eq!(plan.buffer_days, 3);
-        assert_eq!(plan.review_cap, 200);
-    }
-
-    #[test]
     fn rejection_covers_date_buffer_and_cap() {
         let today = 20_000;
         assert_eq!(

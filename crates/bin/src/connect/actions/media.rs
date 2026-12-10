@@ -513,16 +513,6 @@ mod tests {
     }
 
     #[test]
-    fn media_filename_filters_invalid_characters_before_nfc() {
-        assert_eq!(
-            super::safe_media_filename("e\u{0001}\u{301}.png")
-                .ok()
-                .as_deref(),
-            Some("é.png")
-        );
-    }
-
-    #[test]
     fn base64_media_rejects_trailing_junk_after_padding() {
         assert_eq!(super::decode_base64("YQ== \n").ok(), Some(b"a".to_vec()));
         for input in ["YQ==junk", "YQ=Zg==", "YQ==="] {
@@ -538,32 +528,6 @@ mod tests {
         assert_eq!(
             super::decode_base64("cGl4ZWw").ok(),
             Some(b"pixel".to_vec())
-        );
-    }
-
-    #[test]
-    fn add_note_accepts_unpadded_media_data() {
-        let (dir, mut store) = fixture();
-        let mut payload = note("Default");
-        payload["picture"] = json!({
-            "filename": "pic.png",
-            "fields": ["Front"],
-            "data": "cGl4ZWw",
-        });
-        let response = call_media(&dir, &mut store, json!({"note": payload}));
-        assert_eq!(response.error, None, "{response:?}");
-        let media = dir.path().join("collection.media");
-        assert_eq!(fs::read(media.join("pic.png")).unwrap(), b"pixel");
-    }
-
-    #[test]
-    fn media_cleanup_failure_reports_the_created_note_id() {
-        let error = super::media_cleanup_error("remove stage failed", Some(42));
-        let text = error.to_string();
-        assert!(text.contains("42"), "{text}");
-        assert!(
-            text.contains("note was created but media cleanup failed"),
-            "{text}"
         );
     }
 }

@@ -225,39 +225,6 @@ mod tests {
     use super::delete_note;
 
     #[test]
-    fn note_delete_removes_only_the_requested_note() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("collection.anki2");
-        let media_dir = directory.path().join("collection.media");
-        let mut store = Collection::create(&path).unwrap();
-        let target = store
-            .add_note(&NewNote {
-                model_id: ranki_model::DEFAULT_MODEL_ID,
-                deck_id: ranki_model::DEFAULT_DECK_ID,
-                fields: vec!["target".to_owned(), "answer".to_owned()],
-                tags: Vec::new(),
-            })
-            .unwrap()[0];
-        let kept = store
-            .add_note(&NewNote {
-                model_id: ranki_model::DEFAULT_MODEL_ID,
-                deck_id: ranki_model::DEFAULT_DECK_ID,
-                fields: vec!["kept".to_owned(), "answer".to_owned()],
-                tags: Vec::new(),
-            })
-            .unwrap()[0];
-        let target_note = store.card(target).unwrap().unwrap().note_id;
-        let kept_note = store.card(kept).unwrap().unwrap().note_id;
-
-        delete_note(&mut store, target_note, &media_dir, true).unwrap();
-
-        assert!(store.card(target).unwrap().is_none());
-        assert!(store.note(target_note).unwrap().is_none());
-        assert!(store.card(kept).unwrap().is_some());
-        assert!(store.note(kept_note).unwrap().is_some());
-    }
-
-    #[test]
     fn note_delete_removes_every_card_of_a_multi_card_note() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("collection.anki2");

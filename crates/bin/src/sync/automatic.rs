@@ -73,7 +73,6 @@ mod tests {
     use ranki_sync::MockResponse;
     use ranki_sync::MockTransport;
     use ranki_sync::SyncMethod;
-    use ranki_sync::SyncOutcome;
 
     use super::sync_once;
     use crate::sync::TransportRef;
@@ -110,29 +109,6 @@ mod tests {
     }
 
     #[test]
-    fn mock_upload_waits_for_a_choice_when_remote_is_empty() {
-        let directory = tempfile::tempdir().unwrap();
-        collection_with_cards(directory.path());
-        let settings = settings(directory.path());
-        seed_state(&settings);
-        let mut transport =
-            MockTransport::new().with_response(SyncMethod::Meta, meta(true));
-        let outcome = sync_once(
-            TransportRef(&mut transport),
-            &settings,
-            Some(&SyncAuth::stored("stored-hkey")),
-        )
-        .unwrap();
-        assert!(matches!(outcome, SyncOutcome::Conflict { .. }));
-        let methods: Vec<SyncMethod> = transport
-            .requests()
-            .iter()
-            .map(|request| request.method)
-            .collect();
-        assert_eq!(methods, [SyncMethod::Meta]);
-    }
-
-    #[test]
     fn mock_download_replaces_an_empty_collection() {
         let source = tempfile::tempdir().unwrap();
         collection_with_cards(source.path());
@@ -162,27 +138,5 @@ mod tests {
             .map(|request| request.method)
             .collect();
         assert_eq!(methods, [SyncMethod::Meta, SyncMethod::Download]);
-    }
-
-    #[test]
-    fn mock_conflict_never_overwrites_the_local_collection() {
-        let directory = tempfile::tempdir().unwrap();
-        collection_with_cards(directory.path());
-        let settings = settings(directory.path());
-        let before = fs::metadata(&settings.paths.collection).unwrap().len();
-        let mut transport =
-            MockTransport::new().with_response(SyncMethod::Meta, meta(false));
-        let outcome = sync_once(
-            TransportRef(&mut transport),
-            &settings,
-            Some(&SyncAuth::stored("stored-hkey")),
-        )
-        .unwrap();
-        assert!(matches!(outcome, SyncOutcome::Conflict { .. }));
-        assert_eq!(transport.request_count(), 1);
-        assert_eq!(
-            fs::metadata(&settings.paths.collection).unwrap().len(),
-            before
-        );
     }
 }

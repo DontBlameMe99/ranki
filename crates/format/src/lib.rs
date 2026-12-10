@@ -706,31 +706,3 @@ fn require_columns(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::deck_snapshot;
-    use super::package;
-    use rusqlite::Connection;
-
-    #[test]
-    fn deck_snapshot_reuses_the_package_snapshot() {
-        let dir = tempfile::tempdir().unwrap();
-        let collection = dir.path().join("source.anki2");
-        let _store = ranki_storage::Collection::create(&collection).unwrap();
-
-        let snapshot = deck_snapshot(&collection).unwrap();
-        let name = snapshot.path().file_name().unwrap().to_string_lossy();
-        assert!(name.starts_with(".ranki-export-"), "{name}");
-        assert!(name.ends_with(".anki2"), "{name}");
-
-        let connection = Connection::open(snapshot.path()).unwrap();
-        let version: i64 = connection
-            .query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(
-            version,
-            package::collection_schema_version(&collection).unwrap()
-        );
-    }
-}

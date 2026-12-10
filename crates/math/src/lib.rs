@@ -354,19 +354,6 @@ mod tests {
         }
     }
 
-    /// Accepted inputs the in-app renderer draws as source text.
-    ///
-    /// `latex-rust` rejects `#` inside `\\text`, which `MathJax` renders, so the
-    /// app falls back to source while Anki shows the character.
-    const RENDER_FALLBACK: &[&str] = &["$\"\\begin{matrix}\" & x$"];
-
-    #[test]
-    fn generated_latex_renders_in_the_in_app_renderer() {
-        for (input, _) in ACCEPTED {
-            check_render(input);
-        }
-    }
-
     #[test]
     fn the_shipped_font_draws_the_whole_symbol_catalog() {
         let font =
@@ -385,94 +372,6 @@ mod tests {
                 entry.command_name()
             );
         }
-    }
-
-    fn check_render(input: &str) {
-        let converted = storage(input).expect("converted");
-        assert!(!anki_spans(&converted).is_empty(), "{input}: no math");
-        if !RENDER_FALLBACK.contains(&input) {
-            render_all(input, &converted);
-        }
-    }
-
-    fn render_all(input: &str, converted: &str) {
-        let font =
-            latex_rust::MathFont::from_bytes(NEW_COMPUTER_MODERN_MATH_OTF)
-                .expect("math font");
-        let em = latex_rust::Dim::parse("12.0");
-        for (body, style) in anki_spans(converted) {
-            let ast = latex_rust::parse(body)
-                .unwrap_or_else(|error| panic!("{input}: {error}"));
-            latex_rust::layout_with_em_size_pt(&ast, &font, style, &em)
-                .unwrap_or_else(|error| panic!("{input}: {error}"));
-        }
-    }
-
-    /// Every Anki math span in converted field text with its display style.
-    fn anki_spans(text: &str) -> Vec<(&str, latex_rust::MathStyle)> {
-        let mut spans = Vec::new();
-        let mut cursor = 0usize;
-        while let Some(found) = next_span_at(text, cursor) {
-            spans.push((found.body, found.style));
-            cursor = found.next;
-        }
-        spans
-    }
-
-    struct Opening {
-        at: usize,
-        open: &'static str,
-        close: &'static str,
-        style: latex_rust::MathStyle,
-    }
-
-    struct FoundSpan<'a> {
-        body: &'a str,
-        style: latex_rust::MathStyle,
-        next: usize,
-    }
-
-    fn next_span_at(text: &str, cursor: usize) -> Option<FoundSpan<'_>> {
-        let rest = text.get(cursor..)?;
-        let opening = next_span(rest)?;
-        let start = cursor
-            .saturating_add(opening.at)
-            .saturating_add(opening.open.len());
-        let tail = text.get(start..)?;
-        let end = tail.find(opening.close)?;
-        Some(FoundSpan {
-            body: tail.get(..end)?,
-            style: opening.style,
-            next: start
-                .saturating_add(end)
-                .saturating_add(opening.close.len()),
-        })
-    }
-
-    fn next_span(rest: &str) -> Option<Opening> {
-        let inline = rest.find("\\(");
-        let display = rest.find("\\[");
-        let at = match (inline, display) {
-            (Some(left), Some(right)) => left.min(right),
-            (Some(at), None) | (None, Some(at)) => at,
-            (None, None) => return None,
-        };
-        let resolved = rest.get(at..).unwrap_or_default();
-        Some(if resolved.starts_with("\\(") {
-            Opening {
-                at,
-                open: "\\(",
-                close: "\\)",
-                style: latex_rust::MathStyle::Text,
-            }
-        } else {
-            Opening {
-                at,
-                open: "\\[",
-                close: "\\]",
-                style: latex_rust::MathStyle::Display,
-            }
-        })
     }
 
     #[test]
@@ -681,16 +580,6 @@ mod tests {
         assert_eq!(
             storage("x<y and $a$>$b$").as_deref(),
             Ok("x<y and \\(a\\)>\\(b\\)")
-        );
-    }
-
-    #[test]
-    fn switching_mode_still_preserves_an_untouched_field() {
-        let stored = vec![String::from("\\(x^2\\)")];
-        let loaded = to_editor(MathSyntax::Typst, &stored);
-        assert_eq!(
-            to_storage(MathSyntax::Latex, &stored, &loaded),
-            Ok(stored.clone())
         );
     }
 

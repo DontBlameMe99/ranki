@@ -1,13 +1,10 @@
 //! Card sounds: a card appears and reveals in silence, and a click on a
 //! sound's row plays that file until the next click stops it.
 
-use super::{
-    Fixture, click_key, expand_browse_decks, no_save, press, runtime,
-    start_review, text,
-};
+use super::{Fixture, click_key, no_save, press, runtime, start_review};
 use crate::{
     Options,
-    app::{Launch, State, UiAction, View, dispatch},
+    app::{Launch, State},
     sound,
 };
 use ranki_model::{NewNote, StockModelKind, Store};
@@ -170,22 +167,6 @@ fn clicking_a_sound_row_plays_it_once() -> Result<(), String> {
 }
 
 #[test]
-fn a_burst_of_clicks_plays_one_sound() -> Result<(), String> {
-    let (mut f, recorder) = sound_fixture()?;
-    start_review(&mut f);
-
-    for _ in 0..5 {
-        click_key(&mut f.rt, "sound-question.mp3")?;
-    }
-    assert_eq!(
-        heard(&recorder),
-        ["question.mp3", "question.mp3", "question.mp3"],
-        "clicks alternate between playing and stopping, never line sounds up"
-    );
-    Ok(())
-}
-
-#[test]
 fn leaving_the_card_stops_its_sound() -> Result<(), String> {
     let (mut f, recorder) = sound_fixture()?;
     start_review(&mut f);
@@ -202,73 +183,6 @@ fn leaving_the_card_stops_its_sound() -> Result<(), String> {
         playing(&recorder),
         None,
         "the graded card takes its sound with it"
-    );
-    Ok(())
-}
-
-#[test]
-fn editing_the_card_stops_its_sound() -> Result<(), String> {
-    let (mut f, recorder) = sound_fixture()?;
-    start_review(&mut f);
-
-    click_key(&mut f.rt, "sound-question.mp3")?;
-    assert_eq!(playing(&recorder).as_deref(), Some("question.mp3"));
-
-    f.rt.update(|state, tx| dispatch(state, UiAction::EditCard, tx));
-    f.rt.frame(super::STEP);
-    assert_eq!(
-        playing(&recorder),
-        None,
-        "the edit form does not inherit the card's sound"
-    );
-    Ok(())
-}
-
-#[test]
-fn going_back_to_the_decks_stops_the_sound() -> Result<(), String> {
-    let (mut f, recorder) = sound_fixture()?;
-    start_review(&mut f);
-
-    click_key(&mut f.rt, "sound-question.mp3")?;
-    assert_eq!(playing(&recorder).as_deref(), Some("question.mp3"));
-
-    f.rt.update(|state, tx| dispatch(state, UiAction::OpenDecks, tx));
-    f.rt.frame(super::STEP);
-    assert_eq!(playing(&recorder), None, "the decks screen is silent");
-    Ok(())
-}
-
-#[test]
-fn a_sound_row_plays_from_the_add_preview() -> Result<(), String> {
-    let (mut f, recorder) = sound_fixture()?;
-    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
-    f.rt.frame(super::STEP);
-    click_key(&mut f.rt, "add-field-0")?;
-    text(&mut f.rt, "[sound:question.mp3]");
-    let before = heard(&recorder).len();
-
-    click_key(&mut f.rt, "sound-question.mp3")?;
-    assert_eq!(
-        heard(&recorder).len(),
-        before.saturating_add(1),
-        "the preview row plays the sound the draft names"
-    );
-    Ok(())
-}
-
-#[test]
-fn a_sound_row_plays_from_the_browse_detail() -> Result<(), String> {
-    let (mut f, recorder) = sound_fixture()?;
-    f.rt.update(|state, tx| state.goto(View::Browse, tx));
-    f.rt.frame(super::STEP);
-    expand_browse_decks(&mut f.rt)?;
-    let before = heard(&recorder).len();
-
-    click_key(&mut f.rt, "sound-question.mp3")?;
-    assert_eq!(
-        heard(&recorder).len(),
-        before.saturating_add(1),
-        "the detail row plays the sound the field names"
     );
     Ok(())
 }

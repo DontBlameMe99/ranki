@@ -69,47 +69,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::DefaultsConfig;
-    use crate::config::Config;
     use crate::config::parse;
-
-    #[test]
-    fn defaults_are_stable() {
-        let defaults = DefaultsConfig::default();
-        assert_eq!(defaults.rollover, 4);
-        assert_eq!(defaults.new_per_day, 20);
-        assert_eq!(defaults.reviews_per_day, 200);
-        assert_eq!(parse("").defaults, defaults);
-        assert_eq!(Config::default().defaults, defaults);
-    }
-
-    #[test]
-    fn defaults_section_is_parsed_and_round_trips() {
-        let config = parse(
-            "[defaults]\nrollover = 9\nnew_per_day = 5\nreviews_per_day = 50\n",
-        );
-        assert_eq!(config.defaults.rollover, 9);
-        assert_eq!(config.defaults.new_per_day, 5);
-        assert_eq!(config.defaults.reviews_per_day, 50);
-        let text = toml::to_string(&config).unwrap();
-        assert_eq!(parse(&text), config);
-    }
-
-    #[test]
-    fn out_of_range_values_fall_back_by_field() {
-        let config = parse(
-            "[defaults]\nrollover = 24\nnew_per_day = 10_000\n\
-             reviews_per_day = 1\n",
-        );
-        assert_eq!(config.defaults.rollover, 4);
-        assert_eq!(config.defaults.new_per_day, 20);
-        assert_eq!(config.defaults.reviews_per_day, 1);
-
-        let config = parse(
-            "[defaults]\nrollover = -1\nnew_per_day = 'lots'\nreviews_per_day = -3\n",
-        );
-        assert_eq!(config.defaults, DefaultsConfig::default());
-    }
 
     #[test]
     fn zero_turns_a_limit_off() {

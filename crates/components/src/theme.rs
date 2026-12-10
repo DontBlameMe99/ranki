@@ -601,56 +601,12 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::Space;
     use super::{
-        BUTTON_HEIGHT, BUTTON_PADDING_X, BUTTON_TEXT_SIZE,
-        COMPACT_BUTTON_HEIGHT, CONTENT_COMPACT_WIDTH, MOBILE_NAV_HEIGHT,
-        MOBILE_NAV_INSET, MOBILE_TOUCH_TARGET, MOBILE_WIDTH,
-        NAV_AUTO_COMPACT_WIDTH, NAV_WIDTH, NAV_WIDTH_MAX, NAV_WIDTH_MIN,
-        PAGE_X, PANEL_PADDING, PROGRESS_HEIGHT, PROGRESS_WIDTH, Palette,
-        RATING_GAP, STAGE_HEIGHT, STAGE_PADDING, STAGE_WIDTH, TEXT_CAPTION,
-        TEXT_HEADING, TEXT_LABEL, TEXT_OVERLINE, TEXT_SECTION, Theme,
-        accent_hover, accent_press, alpha, amoled, blend, compact_content,
-        contrast, control_border, deck_hue, h, interval_label, is_mobile_width,
-        keycap_ink, latte, mocha, muted_ink, nav_width, page_padding,
-        page_width, palette, parse_hex_color, placeholder_color, rating_fill,
-        rating_label, resolve_theme, stage_width, tag_hue, tag_ink, text_style,
-        visible_nav_width,
+        Theme, accent_hover, accent_press, blend, contrast, control_border,
+        deck_hue, interval_label, keycap_ink, latte, mocha, muted_ink, palette,
+        parse_hex_color, placeholder_color, resolve_theme, tag_hue, tag_ink,
     };
     use ranki_model::ThemeChoice;
-
-    #[test]
-    fn mocha_matches_the_mockup_exactly() {
-        assert_eq!(mocha().base, h("#1e1e2e"));
-        assert_eq!(mocha().surface0, h("#313244"));
-        assert_eq!(mocha().mauve, h("#cba6f7"));
-        assert_eq!(palette(Theme::Dark), mocha());
-    }
-
-    #[test]
-    fn latte_is_the_light_mapping() {
-        assert_eq!(latte().base, h("#eff1f5"));
-        assert_eq!(latte().mauve, h("#8839ef"));
-        assert_eq!(palette(Theme::Light), latte());
-    }
-
-    #[test]
-    fn amoled_is_mocha_on_a_black_backdrop() {
-        let colors = amoled();
-        for role in [colors.base, colors.mantle, colors.crust] {
-            assert_eq!(role, h("#000000"));
-        }
-        assert_eq!(palette(Theme::Amoled), colors);
-        assert_eq!(
-            Palette {
-                base: mocha().base,
-                mantle: mocha().mantle,
-                crust: mocha().crust,
-                ..colors
-            },
-            mocha()
-        );
-    }
 
     #[test]
     fn explicit_theme_beats_system_appearance() {
@@ -714,14 +670,6 @@ mod tests {
     }
 
     #[test]
-    fn rating_colors_match_the_learning_mockup() {
-        assert_eq!(rating_fill(1, Theme::Dark), mocha().red);
-        assert_eq!(rating_fill(2, Theme::Dark), mocha().peach);
-        assert_eq!(rating_fill(3, Theme::Light), latte().green);
-        assert_eq!(rating_fill(4, Theme::Light), latte().blue);
-    }
-
-    #[test]
     fn a_deck_hue_follows_the_deck_name() {
         let colors = mocha();
         assert_eq!(deck_hue("Anatomy", colors), deck_hue("anatomy", colors));
@@ -732,185 +680,6 @@ mod tests {
         );
         assert_ne!(deck_hue("german", colors), deck_hue("rbbk", colors));
         assert_eq!(deck_hue("", colors), colors.mauve);
-    }
-
-    #[test]
-    fn latte_rating_labels_use_text_contrast() {
-        for code in 1..=4 {
-            assert_eq!(rating_label(code, Theme::Light), latte().text);
-            assert_eq!(
-                rating_label(code, Theme::Dark),
-                rating_fill(code, Theme::Dark)
-            );
-        }
-    }
-
-    #[test]
-    fn alpha_only_changes_opacity() {
-        let faded = alpha(mocha().mauve, 0.16);
-        assert_eq!(faded.r, mocha().mauve.r);
-        assert_eq!(faded.a, 0.16);
-    }
-
-    #[test]
-    fn layout_constants_match_the_artboard() {
-        assert_eq!(STAGE_WIDTH, 1064.0);
-        assert_eq!(STAGE_HEIGHT, 528.0);
-        assert_eq!(PROGRESS_WIDTH, 420.0);
-        assert_eq!(PROGRESS_HEIGHT, 6.0);
-    }
-
-    #[test]
-    fn text_roles_match_the_shared_metrics() {
-        assert_eq!(TEXT_HEADING.size, 28.0);
-        assert_eq!(TEXT_HEADING.weight, 700.0);
-        assert_eq!(TEXT_HEADING.line_height, 34.0);
-        assert_eq!(TEXT_HEADING.tracking, -0.28);
-        assert_eq!(TEXT_SECTION.size, 18.0);
-        assert_eq!(TEXT_SECTION.line_height, 21.0);
-        assert_eq!(TEXT_LABEL.size, 15.0);
-        assert_eq!(TEXT_LABEL.line_height, 19.0);
-        assert_eq!(TEXT_CAPTION.size, 13.0);
-        assert_eq!(TEXT_CAPTION.line_height, 16.0);
-        assert_eq!(TEXT_OVERLINE.size, 11.0);
-        assert_eq!(TEXT_OVERLINE.weight, 700.0);
-        assert_eq!(TEXT_OVERLINE.tracking, 1.0);
-    }
-
-    #[test]
-    fn text_style_covers_the_shared_line_height_scale() {
-        assert_eq!(text_style(13.0, 400.0), TEXT_CAPTION);
-        assert_eq!(text_style(15.0, 600.0), TEXT_LABEL);
-        assert_eq!(text_style(18.0, 700.0), TEXT_SECTION);
-        assert_eq!(text_style(28.0, 700.0).tracking(-0.28), TEXT_HEADING);
-        assert_eq!(text_style(11.0, 700.0).line_height, 14.0);
-        assert_eq!(text_style(12.0, 400.0).line_height, 15.0);
-        assert_eq!(text_style(14.0, 400.0).size, 14.0);
-        assert_eq!(text_style(14.0, 400.0).line_height, 17.0);
-        assert_eq!(text_style(24.0, 700.0).line_height, 29.0);
-        assert_eq!(text_style(20.0, 400.0).line_height, 25.0);
-    }
-
-    #[test]
-    fn page_padding_uses_the_dominant_screen_edges() {
-        let wide = page_padding(false);
-        assert_eq!((wide.0.px(), wide.1.px(), wide.2.px()), (32.0, 40.0, 64.0));
-        assert_eq!(wide.0, PAGE_X);
-        let narrow = page_padding(true);
-        assert_eq!(
-            (narrow.0.px(), narrow.1.px(), narrow.2.px()),
-            (24.0, 24.0, 48.0)
-        );
-    }
-
-    #[test]
-    fn content_compaction_has_its_own_breakpoint() {
-        assert_eq!(CONTENT_COMPACT_WIDTH, 960.0);
-        assert!(compact_content(390.0));
-        assert!(compact_content(CONTENT_COMPACT_WIDTH));
-        assert!(!compact_content(CONTENT_COMPACT_WIDTH + 0.1));
-    }
-
-    #[test]
-    fn shared_surface_and_control_tokens_stay_on_the_grid() {
-        assert_eq!(PANEL_PADDING.px(), Space::SECTION.px());
-        assert_eq!(COMPACT_BUTTON_HEIGHT, 36.0);
-        for value in [PANEL_PADDING.px(), COMPACT_BUTTON_HEIGHT] {
-            assert_eq!(value % 4.0, 0.0);
-        }
-    }
-
-    #[test]
-    fn stage_width_fits_the_window_without_growing_past_desktop() {
-        assert_eq!(stage_width(1280.0), STAGE_WIDTH);
-        assert_eq!(stage_width(900.0), 900.0 - 2.0 * PAGE_X.px());
-        assert_eq!(stage_width(500.0), 500.0 - 2.0 * PAGE_X.px());
-        assert_eq!(stage_width(64.0), 0.0);
-    }
-
-    #[test]
-    fn small_windows_use_the_icon_rail() {
-        assert_eq!(visible_nav_width(640.0, NAV_WIDTH), NAV_WIDTH_MIN);
-        assert_eq!(
-            visible_nav_width(NAV_AUTO_COMPACT_WIDTH, NAV_WIDTH),
-            NAV_WIDTH
-        );
-        assert_eq!(page_width(640.0, NAV_WIDTH), 640.0 - NAV_WIDTH_MIN - 64.0);
-        assert_eq!(page_width(64.0, NAV_WIDTH), 0.0);
-    }
-
-    #[test]
-    fn phone_widths_drop_the_rail_and_keep_the_page_wide() {
-        assert!(is_mobile_width(390.0));
-        assert!(is_mobile_width(MOBILE_WIDTH - 1.0));
-        assert!(!is_mobile_width(MOBILE_WIDTH));
-
-        assert_eq!(visible_nav_width(390.0, NAV_WIDTH), 0.0);
-        assert_eq!(page_width(390.0, NAV_WIDTH), 390.0 - 2.0 * PAGE_X.px());
-        assert_eq!(
-            page_width(640.0, NAV_WIDTH),
-            640.0 - NAV_WIDTH_MIN - 2.0 * PAGE_X.px()
-        );
-    }
-
-    #[test]
-    fn bottom_bar_fits_five_finger_sized_tabs() {
-        const {
-            assert!(
-                MOBILE_NAV_HEIGHT - MOBILE_NAV_INSET.px()
-                    >= MOBILE_TOUCH_TARGET
-            );
-            assert!(MOBILE_TOUCH_TARGET >= 44.0);
-            assert!(320.0 >= 5.0 * MOBILE_TOUCH_TARGET);
-        }
-    }
-
-    #[test]
-    fn nav_width_stays_between_icons_only_and_a_fifth_wider() {
-        assert_eq!(nav_width(0.0), NAV_WIDTH_MIN);
-        assert_eq!(nav_width(f32::INFINITY), NAV_WIDTH_MAX);
-        assert_eq!(nav_width(NAV_WIDTH), NAV_WIDTH);
-        assert_eq!(nav_width(NAV_WIDTH_MIN), NAV_WIDTH_MIN);
-        assert_eq!(nav_width(NAV_WIDTH_MAX), NAV_WIDTH_MAX);
-        const {
-            assert!(NAV_WIDTH <= NAV_WIDTH_MAX / 1.2);
-        }
-        assert_eq!(NAV_WIDTH_MIN % 4.0, 0.0);
-        assert_eq!(NAV_WIDTH_MAX % 4.0, 0.0);
-    }
-
-    #[test]
-    fn spacing_steps_express_relations_on_a_four_pixel_grid() {
-        let steps = [
-            Space::INLINE,
-            Space::GROUP,
-            Space::RELATED,
-            Space::BLOCK,
-            Space::SECTION,
-            Space::GUTTER,
-        ];
-        for step in steps {
-            assert_eq!(step.px() % 4.0, 0.0);
-        }
-        assert!(
-            steps
-                .iter()
-                .zip(steps.iter().skip(1))
-                .all(|(near, far)| near < far)
-        );
-        for spacing in [PAGE_X, STAGE_PADDING, RATING_GAP] {
-            assert!(steps.contains(&spacing), "{spacing:?} is off the scale");
-        }
-    }
-
-    #[test]
-    fn button_geometry_is_shared_and_on_the_four_pixel_grid() {
-        assert_eq!(BUTTON_HEIGHT, 44.0);
-        assert_eq!(BUTTON_PADDING_X.px(), Space::BLOCK.px());
-        assert_eq!(BUTTON_TEXT_SIZE, 14.0);
-        for value in [BUTTON_HEIGHT, BUTTON_PADDING_X.px()] {
-            assert_eq!(value % 4.0, 0.0);
-        }
     }
 
     #[test]

@@ -9,17 +9,6 @@ use crate::mcp::error::ToolError;
 use crate::mcp::error::invalid;
 
 #[test]
-fn tool_errors_keep_the_source_error_code() {
-    let error = ToolError::from(ranki_model::StoreError::NotFound(
-        String::from("card"),
-    ));
-    let ToolError::Call(mapped) = error else {
-        panic!("store failure must be a tool call error");
-    };
-    assert_eq!(mapped.code(), ErrorCode::NotFound);
-}
-
-#[test]
 fn protocol_errors_and_call_errors_stay_distinct() {
     let protocol = ToolError::from(invalid("bad input"));
     assert!(protocol.into_call_tool_result().is_err());

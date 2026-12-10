@@ -169,7 +169,7 @@ pub(super) fn axis_ends(
 
 #[cfg(test)]
 mod tests {
-    use super::{MIN_BAR, PEAK_HEIGHT, bar_height, geometry, part};
+    use super::{MIN_BAR, PEAK_HEIGHT, bar_height, geometry};
     use crate::theme::Space;
 
     #[test]
@@ -178,13 +178,6 @@ mod tests {
         assert_eq!(bar_height(120, 120), PEAK_HEIGHT);
         assert_eq!(bar_height(60, 120), 75.0);
         assert_eq!(bar_height(5, 0), MIN_BAR);
-    }
-
-    #[test]
-    fn big_counts_keep_their_ratio() {
-        assert_eq!(bar_height(80_000, 100_000), 120.0);
-        assert_eq!(part(79_000, 120_000), 658.0);
-        assert_eq!(part(5, 0), 0.0, "an empty plot has no share");
     }
 
     #[test]

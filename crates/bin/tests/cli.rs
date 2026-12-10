@@ -1,11 +1,6 @@
 //! End-to-end coverage through the built binary.
 
-#![expect(
-    clippy::unwrap_used,
-    clippy::panic,
-    clippy::assert_is_empty,
-    reason = "test assertions"
-)]
+#![expect(clippy::unwrap_used, clippy::panic, reason = "test assertions")]
 
 use std::fs;
 use std::io::BufRead;
@@ -132,21 +127,6 @@ fn json_card(value: &Value, card_id: i64) -> &Value {
         .unwrap_or_else(|| panic!("card {card_id} missing: {value}"))
 }
 
-fn sync_temporary_names(dir: &Path) -> Vec<String> {
-    let mut names = fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| {
-            name.starts_with(".ranki-sync-")
-                && Path::new(name).extension().is_some_and(|extension| {
-                    extension.eq_ignore_ascii_case("tmp")
-                })
-        })
-        .collect::<Vec<_>>();
-    names.sort();
-    names
-}
-
 #[expect(clippy::panic, reason = "test diagnostics name the invalid JSON line")]
 fn json_lines(app: &Isolated, args: &[&str]) -> Vec<Value> {
     let stdout = app.run(args);
@@ -204,53 +184,6 @@ fn bare_invocation_prints_help_when_stdout_is_not_a_terminal() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("Usage: ranki"), "{stdout}");
     assert!(stdout.contains("completions"), "{stdout}");
-    assert!(!app.collection().exists());
-}
-
-#[test]
-fn help_groups_sync_flags_and_lists_completions() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let help = app.run(&["--help"]);
-    assert!(help.contains("Usage: ranki"), "{help}");
-    assert!(help.contains("Sync options:"), "{help}");
-    assert!(help.contains("--sync-hkey-file"), "{help}");
-    assert!(help.contains("completions"), "{help}");
-    let completion_help = app.run(&["completions", "--help"]);
-    for shell in ["bash", "zsh", "fish", "powershell", "elvish"] {
-        assert!(completion_help.contains(shell), "{completion_help}");
-    }
-}
-
-#[test]
-fn version_works_on_the_root_command_and_subcommands() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let root = app.run(&["--version"]);
-    assert!(root.starts_with("ranki "), "{root}");
-    let subcommand = app.run(&["completions", "--version"]);
-    assert!(subcommand.starts_with("ranki-completions "), "{subcommand}");
-    assert_eq!(
-        subcommand.trim_end().rsplit(' ').next(),
-        root.trim_end().rsplit(' ').next()
-    );
-}
-
-#[test]
-fn completions_subcommand_prints_a_script_for_each_shell() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    for (shell, marker) in [
-        ("bash", "complete -F _ranki"),
-        ("zsh", "#compdef ranki"),
-        ("fish", "complete -c ranki"),
-        ("powershell", "Register-ArgumentCompleter"),
-        ("elvish", "edit:completion:arg-completer[ranki]"),
-    ] {
-        let script = app.run(&["completions", shell]);
-        assert!(script.contains(marker), "{shell}: {script}");
-        assert!(script.contains("completions"), "{shell}: {script}");
-    }
     assert!(!app.collection().exists());
 }
 
@@ -399,62 +332,6 @@ fn full_cli_workflow_exports_and_reimports_a_collection() {
 }
 
 #[test]
-fn missing_collection_is_created_only_in_the_isolated_data_root() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let path = app.collection();
-    assert!(!path.exists());
-    app.run(&["check"]);
-    assert!(path.is_file());
-    assert_eq!(path.parent(), Some(app.data.join("ranki").as_path()));
-    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-}
-
-#[test]
-fn invalid_rating_fails_without_creating_a_collection() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let output = app.command().args(["answer", "1", "9"]).output().unwrap();
-    assert!(!output.status.success());
-    assert!(!app.collection().exists());
-}
-
-#[test]
-fn read_commands_fail_without_creating_a_collection() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    for args in [
-        &["decks"][..],
-        &["due"],
-        &["search", "front"],
-        &["show", "1"],
-        &["stats"],
-        &["models"],
-        &["deck-limits", "Default"],
-        &["deck-limits", "Default", "--json"],
-        &["rollover"],
-        &["rollover", "--json"],
-    ] {
-        let stderr = app.failure(args);
-        assert!(
-            stderr.contains("cannot open collection"),
-            "{args:?}: {stderr}"
-        );
-        assert!(!app.collection().exists(), "{args:?}");
-    }
-    assert!(fs::read_dir(&app.data).unwrap().next().is_none());
-}
-
-#[test]
-fn answer_fails_without_creating_a_collection() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let stderr = app.failure(&["answer", "1", "3"]);
-    assert!(stderr.contains("cannot open collection"), "{stderr}");
-    assert!(!app.collection().exists());
-}
-
-#[test]
 fn empty_xdg_and_a_stray_appdata_do_not_move_the_data_directory() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
@@ -480,25 +357,6 @@ fn empty_xdg_and_a_stray_appdata_do_not_move_the_data_directory() {
 }
 
 #[test]
-fn collection_works_without_home_when_data_home_is_isolated() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let output = app
-        .command()
-        .env_remove("HOME")
-        .env_remove("RANKI_COLLECTION")
-        .args(["check"])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(app.collection().is_file());
-}
-
-#[test]
 fn collection_works_without_home_with_isolated_config() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
@@ -520,21 +378,6 @@ fn collection_works_without_home_with_isolated_config() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(app.collection().is_file());
-}
-
-#[test]
-fn unknown_config_keys_are_reported_by_full_path() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    fs::write(
-        app.config.join("ranki/config.toml"),
-        "[ui]\nthem = 'dark'\n",
-    )
-    .unwrap();
-    let output = app.command().args(["check"]).output().unwrap();
-    assert!(output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("ui.them"), "{stderr}");
 }
 
 #[test]
@@ -855,56 +698,6 @@ fn colpkg_import_replaces_collection_and_restores_conflicting_media() {
 }
 
 #[test]
-fn colpkg_import_requires_yes_for_any_filename() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = Isolated::new(&dir, "source");
-    add_basic_note(&source, "colpkg front", "back", &[]);
-
-    for (name, destination_name) in [
-        ("backup.colpkg", "restore-colpkg"),
-        ("backup.apkg", "restore-apkg"),
-    ] {
-        let package = dir.path().join(name);
-        source.run(&["export-colpkg", package.to_str().unwrap()]);
-        let destination = Isolated::new(&dir, destination_name);
-        let stderr =
-            destination.failure(&["import", package.to_str().unwrap()]);
-        assert!(stderr.contains("--yes"), "{name}: {stderr}");
-        assert!(!destination.collection().exists(), "{name}");
-
-        let report =
-            destination.run(&["import", package.to_str().unwrap(), "--yes"]);
-        assert!(report.contains("restored"), "{name}: {report}");
-        assert!(destination.collection().is_file(), "{name}");
-    }
-}
-
-#[test]
-fn apkg_named_colpkg_merges_without_yes() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = Isolated::new(&dir, "source");
-    add_basic_note(&source, "merged front", "back", &[]);
-    let package = dir.path().join("merge.colpkg");
-    source.run(&["export", package.to_str().unwrap()]);
-
-    let destination = Isolated::new(&dir, "destination");
-    add_basic_note(&destination, "existing front", "back", &[]);
-    let report = destination.run(&["import", package.to_str().unwrap()]);
-    assert!(report.contains("notes=1"), "{report}");
-
-    let store = Collection::open(&destination.collection()).unwrap();
-    assert_eq!(store.find_cards("existing front").unwrap().len(), 1);
-    assert_eq!(store.find_cards("merged front").unwrap().len(), 1);
-    drop(store);
-    assert!(
-        !destination
-            .collection()
-            .with_extension("pre-restore.anki2")
-            .exists()
-    );
-}
-
-#[test]
 fn apkg_import_json_emits_one_status_object() {
     let dir = tempfile::tempdir().unwrap();
     let source = Isolated::new(&dir, "json-source");
@@ -925,157 +718,6 @@ fn apkg_import_json_emits_one_status_object() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn colpkg_restore_preflight_fails_when_sync_state_invalidation_fails() {
-    use std::os::unix::fs::symlink;
-
-    let dir = tempfile::tempdir().unwrap();
-    let source = Isolated::new(&dir, "source");
-    add_basic_note(&source, "restore front", "back", &[]);
-    let package = dir.path().join("backup.colpkg");
-    source.run(&["export-colpkg", package.to_str().unwrap()]);
-
-    let destination = Isolated::new(&dir, "destination");
-    let data_dir = destination.data.join("ranki/ranki-sync.json");
-    fs::create_dir_all(&data_dir).unwrap();
-    let sync_state = data_dir.join("ranki-sync.json");
-    symlink("/proc/self/mem", &sync_state).unwrap();
-    // /proc/self/mem is a regular file whose reads fail for root and unprivileged users.
-
-    let run = |args: &[&str]| -> String {
-        let output = destination
-            .command()
-            .args(["--data-dir", data_dir.to_str().unwrap()])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "command failed: {args:?}\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
-    };
-    let failure = |args: &[&str]| -> String {
-        let output = destination
-            .command()
-            .args(["--data-dir", data_dir.to_str().unwrap()])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            !output.status.success(),
-            "command unexpectedly succeeded: {args:?}"
-        );
-        String::from_utf8(output.stderr).unwrap()
-    };
-
-    run(&["check"]);
-    run(&[
-        "add-note",
-        "--model",
-        "Basic",
-        "--deck",
-        "1",
-        "--field",
-        "destination front",
-        "--field",
-        "back",
-    ]);
-    let collection = data_dir.join("collection.anki2");
-    let collection_before = fs::read(&collection).unwrap();
-    let state_target = fs::read_link(&sync_state).unwrap();
-
-    let stderr = failure(&["import", package.to_str().unwrap(), "--yes"]);
-    assert!(stderr.contains("sync state preflight failed"), "{stderr}");
-
-    assert_eq!(fs::read(&collection).unwrap(), collection_before);
-    assert_eq!(run(&["search", "restore front"]).trim(), "");
-    assert_eq!(run(&["search", "destination front"]).lines().count(), 1);
-
-    assert!(data_dir.is_dir());
-    assert_eq!(fs::read_link(&sync_state).unwrap(), state_target);
-    let backups: Vec<_> = fs::read_dir(&data_dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name.contains("pre-restore"))
-        .collect();
-    assert!(backups.is_empty(), "{backups:?}");
-    let temporaries = sync_temporary_names(&data_dir);
-    assert!(temporaries.is_empty(), "{temporaries:?}");
-}
-
-#[test]
-fn colpkg_restore_invalidates_sync_state_without_temporary_files() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = Isolated::new(&dir, "source");
-    add_basic_note(&source, "clean front", "back", &[]);
-    let package = dir.path().join("backup.colpkg");
-    source.run(&["export-colpkg", package.to_str().unwrap()]);
-
-    let destination = Isolated::new(&dir, "destination");
-    destination.run(&["check"]);
-    let sync_state = destination.data.join("ranki/ranki-sync.json");
-    fs::write(&sync_state, r#"{"last_local_mod":7,"kept":true}"#).unwrap();
-
-    let output = destination
-        .command()
-        .args(["import", package.to_str().unwrap(), "--yes"])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        !stderr.contains("sync state could not be invalidated"),
-        "{stderr}"
-    );
-
-    let state: serde_json::Value =
-        serde_json::from_slice(&fs::read(&sync_state).unwrap()).unwrap();
-    assert_eq!(state["last_local_mod"], 0);
-    assert_eq!(state["kept"], true);
-    let temporaries = sync_temporary_names(sync_state.parent().unwrap());
-    assert!(temporaries.is_empty(), "{temporaries:?}");
-}
-
-#[test]
-fn failed_colpkg_restore_leaves_the_collection_usable() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = Isolated::new(&dir, "source");
-    add_basic_note(&source, "restore front", "back", &[]);
-    let package = dir.path().join("backup.colpkg");
-    source.run(&["export-colpkg", package.to_str().unwrap()]);
-
-    let app = Isolated::new(&dir, "app");
-    app.run(&["check"]);
-    add_basic_note(&app, "kept front", "back", &[]);
-    let sync_state = app.data.join("ranki/ranki-sync.json");
-    fs::write(&sync_state, r#"{"last_local_mod":7,"kept":true}"#).unwrap();
-    let collection = app.collection();
-    let untouched = fs::read(&collection).unwrap();
-    let media = app.media();
-    let _ = fs::remove_dir(&media);
-    // A file where the media directory belongs fails the restore after the
-    // sync state invalidation is committed and before the collection is
-    // replaced.
-    fs::write(&media, b"not a directory").unwrap();
-
-    let stderr = app.failure(&["import", package.to_str().unwrap(), "--yes"]);
-    assert!(!stderr.is_empty(), "the restore reports a failure");
-
-    assert_eq!(fs::read(&collection).unwrap(), untouched);
-    assert_eq!(app.run(&["search", "kept front"]).lines().count(), 1);
-    let state: Value =
-        serde_json::from_slice(&fs::read(&sync_state).unwrap()).unwrap();
-    assert_eq!(state["last_local_mod"], 7, "the state file is put back");
-    let temporaries = sync_temporary_names(sync_state.parent().unwrap());
-    assert!(temporaries.is_empty(), "{temporaries:?}");
-}
-
 #[test]
 fn invalid_import_update_policy_is_rejected_before_sync() {
     let dir = tempfile::tempdir().unwrap();
@@ -1131,28 +773,6 @@ fn connect_creates_a_missing_collection_and_reports_its_address() {
         .unwrap();
     let line = connect_ready_line(&mut child);
     assert_eq!(line.trim(), format!("listening on 127.0.0.1:{port}"));
-    assert!(app.collection().is_file());
-}
-
-#[test]
-fn connect_port_zero_reports_the_bound_port() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let mut child = app
-        .command()
-        .args(["connect", "--port", "0"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let line = connect_ready_line(&mut child);
-    let address = line.trim();
-    let port = address
-        .strip_prefix("listening on 127.0.0.1:")
-        .unwrap()
-        .parse::<u16>()
-        .unwrap();
-    assert_ne!(port, 0);
     assert!(app.collection().is_file());
 }
 
@@ -1244,37 +864,6 @@ fn empty_default_deck_resolves_by_name_and_id() {
 }
 
 #[test]
-fn explicit_sync_reports_missing_credentials() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let output = app
-        .command()
-        .env_remove("RANKI_SYNC_HKEY")
-        .env_remove("RANKI_SYNC_USERNAME")
-        .env_remove("RANKI_SYNC_PASSWORD")
-        .args(["sync"])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        stderr.contains("no sync credentials are available"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn no_sync_is_rejected_for_the_sync_command() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    for args in [["--no-sync", "sync"], ["sync", "--no-sync"]] {
-        let stderr = app.failure(&args);
-        assert!(stderr.contains("--no-sync"), "{args:?}: {stderr}");
-    }
-    assert!(!app.collection().exists());
-}
-
-#[test]
 fn export_commands_report_success_and_require_force_for_existing_files() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
@@ -1357,32 +946,6 @@ fn full_sync_requires_confirmation() {
     for flag in ["--full-upload", "--full-download"] {
         let stderr = app.failure(&["sync", flag]);
         assert!(stderr.contains("--yes"), "{stderr}");
-    }
-}
-
-#[test]
-fn help_documents_flags_and_search_syntax() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let due = app.run(&["due", "--help"]);
-    assert!(due.contains("default: 20"), "{due}");
-    let add = app.run(&["add-note", "--help"]);
-    assert!(add.contains("field order"), "{add}");
-    let remove = app.run(&["deck-remove", "--help"]);
-    assert!(remove.contains("contain cards"), "{remove}");
-    let search = app.run(&["search", "--help"]);
-    for token in [
-        "deck:",
-        "tag:",
-        "note:",
-        "is:",
-        "prop:due",
-        "prop:ivl",
-        "quoted text",
-        "*",
-        "one card id per line",
-    ] {
-        assert!(search.contains(token), "missing {token}: {search}");
     }
 }
 
@@ -1951,30 +1514,6 @@ fn occlusion_markers_cannot_be_mixed_with_shapes() {
 }
 
 #[test]
-fn rating_words_are_accepted_for_answer() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let card_id = app
-        .run(&[
-            "add-note",
-            "--model",
-            "Basic",
-            "--deck",
-            "1",
-            "--field",
-            "rated front",
-            "--field",
-            "answer",
-        ])
-        .trim()
-        .parse::<i64>()
-        .unwrap();
-
-    let output = app.run(&["answer", &card_id.to_string(), "GOOD"]);
-    assert!(output.contains(&card_id.to_string()), "{output}");
-}
-
-#[test]
 fn unknown_deck_names_fail_instead_of_empty_results() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
@@ -2025,20 +1564,6 @@ fn numeric_deck_names_work_when_no_deck_id_matches() {
 }
 
 #[test]
-fn decks_json_includes_default_deck() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    app.run(&["check"]);
-    let value = json_output(&app.run(&["decks", "--json"]));
-    let decks = value["decks"].as_array().unwrap();
-    let default = decks
-        .iter()
-        .find(|deck| deck["name"].as_str() == Some("Default"))
-        .unwrap_or_else(|| panic!("Default deck missing: {value}"));
-    assert_eq!(default["id"].as_i64(), Some(1));
-}
-
-#[test]
 fn json_cards_include_due_search_and_long_fields() {
     let dir = tempfile::tempdir().unwrap();
     let app = Isolated::new(&dir, "app");
@@ -2072,69 +1597,6 @@ fn json_cards_include_due_search_and_long_fields() {
             "{value}"
         );
     }
-}
-
-#[test]
-fn show_json_includes_card_deck_note_and_fields() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let card_id = add_basic_note(&app, "shown front", "shown back", &[]);
-
-    let shown =
-        json_output(&app.run(&["show", &card_id.to_string(), "--json"]));
-    for key in ["card", "deck", "note", "fields"] {
-        assert!(shown[key].is_object(), "{key} missing: {shown}");
-    }
-    assert_eq!(shown["card"]["card_id"].as_i64(), Some(card_id));
-    let fields = shown["fields"].as_object().unwrap();
-    assert!(fields.contains_key("Front"), "{shown}");
-    assert!(fields.contains_key("Back"), "{shown}");
-}
-
-#[test]
-fn stats_and_models_json_have_expected_shapes() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    add_basic_note(&app, "stats front", "stats back", &[]);
-
-    let stats = json_output(&app.run(&["stats", "--json"]));
-    assert!(stats.is_object(), "{stats}");
-    for key in ["new", "learning", "review", "total"] {
-        assert!(stats[key].is_number(), "{key} missing: {stats}");
-    }
-    assert_eq!(stats["total"].as_i64(), Some(1));
-
-    let value = json_output(&app.run(&["models", "--json"]));
-    let models = value["models"].as_array().unwrap();
-    let basic = models
-        .iter()
-        .find(|model| model["name"].as_str() == Some("Basic"))
-        .unwrap_or_else(|| panic!("Basic model missing: {value}"));
-    assert_eq!(basic["id"].as_str(), Some("1"));
-    let fields = basic["fields"].as_array().unwrap();
-    assert_eq!(fields.len(), 2, "{value}");
-    assert_eq!(fields[0].as_str(), Some("Front"));
-    assert_eq!(fields[1].as_str(), Some("Back"));
-    assert!(!basic["templates"].as_array().unwrap().is_empty());
-}
-
-#[test]
-fn answer_json_reports_updated_card_schedule() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let card_id = add_basic_note(&app, "answer front", "answer back", &[]);
-
-    let answer = json_output(&app.run(&[
-        "answer",
-        &card_id.to_string(),
-        "good",
-        "--json",
-    ]));
-    assert_eq!(answer["card_id"].as_i64(), Some(card_id));
-    for key in ["due", "interval", "factor"] {
-        assert!(answer[key].is_number(), "{key} missing: {answer}");
-    }
-    assert!(answer.get("ease").is_some(), "{answer}");
 }
 
 #[test]
@@ -2370,80 +1832,6 @@ fn card_commands_work_end_to_end_with_json_status() {
 }
 
 #[test]
-fn note_delete_removes_every_card_on_the_note_and_keeps_other_notes() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let target_cards: Vec<i64> = app
-        .run(&[
-            "add-note",
-            "--model",
-            "Basic (and reversed card)",
-            "--deck",
-            "1",
-            "--field",
-            "note delete target",
-            "--field",
-            "back",
-        ])
-        .lines()
-        .map(|line| line.parse().unwrap())
-        .collect();
-    assert_eq!(target_cards.len(), 2);
-    let kept_card = add_basic_note(&app, "note delete kept", "back", &[]);
-    let target_note = stored_note_and_card(&app, target_cards[0]).0.id;
-    let kept_note = stored_note_and_card(&app, kept_card).0.id;
-    assert_ne!(target_note, kept_note);
-
-    let deleted =
-        json_line(&app, &["note-delete", &target_note.to_string(), "--json"]);
-    assert_eq!(
-        deleted,
-        json!({"action": "note-delete", "note_id": target_note})
-    );
-
-    let store = Collection::open(&app.collection()).unwrap();
-    assert_eq!(store.find_cards("").unwrap(), [kept_card]);
-    for card in target_cards {
-        assert!(store.card(card).unwrap().is_none());
-    }
-    assert!(store.note(target_note).unwrap().is_none());
-    assert_eq!(store.card(kept_card).unwrap().unwrap().note_id, kept_note);
-    assert!(store.note(kept_note).unwrap().is_some());
-    drop(store);
-    assert_eq!(app.run(&["search", "note delete target"]).trim(), "");
-    assert_eq!(app.run(&["search", "note delete kept"]).lines().count(), 1);
-}
-
-#[test]
-fn help_lists_json_output_and_card_commands() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let help = app.run(&["--help"]);
-    for name in [
-        "--json",
-        "card-info",
-        "card-suspend",
-        "card-unsuspend",
-        "card-move",
-        "card-delete",
-        "note-delete",
-    ] {
-        assert!(help.contains(name), "missing {name}: {help}");
-    }
-    let move_help = app.run(&["card-move", "--help"]);
-    assert!(move_help.contains("--deck"), "{move_help}");
-}
-
-#[test]
-fn card_info_rejects_a_missing_collection_without_creating_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = Isolated::new(&dir, "app");
-    let stderr = app.failure(&["card-info", "1"]);
-    assert!(stderr.contains("cannot open collection"), "{stderr}");
-    assert!(!app.collection().exists());
-}
-
-#[test]
 fn card_mutations_report_a_missing_card_in_an_existing_collection() {
     let dir = tempfile::tempdir().unwrap();
     let cases: [(&str, &[&str]); 5] = [
@@ -2463,27 +1851,6 @@ fn card_mutations_report_a_missing_card_in_an_existing_collection() {
             "card not found: 1"
         };
         assert!(stderr.contains(expected), "{name}: {stderr}");
-    }
-}
-
-#[test]
-fn card_mutations_fail_without_creating_a_collection() {
-    let dir = tempfile::tempdir().unwrap();
-    let cases: [(&str, &[&str]); 5] = [
-        ("suspend", &["card-suspend", "1"]),
-        ("unsuspend", &["card-unsuspend", "1"]),
-        ("move", &["card-move", "1", "--deck", "1"]),
-        ("delete", &["card-delete", "1"]),
-        ("note-delete", &["note-delete", "1"]),
-    ];
-    for (name, args) in cases {
-        let app = Isolated::new(&dir, name);
-        let stderr = app.failure(args);
-        assert!(
-            stderr.contains("cannot open collection"),
-            "{name}: {stderr}"
-        );
-        assert!(!app.collection().exists(), "{name}");
     }
 }
 

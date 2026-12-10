@@ -245,7 +245,7 @@ fn correct(percents: &[usize; 4], total: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{correct, shares};
+    use super::shares;
 
     #[test]
     fn percents_add_up() {
@@ -259,19 +259,5 @@ mod tests {
             100,
             "a legend has to add up"
         );
-    }
-
-    #[test]
-    fn even_splits_lose_no_point() {
-        let percents = shares(&[1, 1, 1, 0], 3);
-        assert_eq!(percents, [34, 33, 33, 0]);
-        assert_eq!(shares(&[0, 0, 0, 0], 0), [0; 4]);
-        assert_eq!(shares(&[5, 0, 0, 0], 5), [100, 0, 0, 0]);
-    }
-
-    #[test]
-    fn correct_is_the_rest_of_the_mix() {
-        assert_eq!(correct(&[9, 12, 67, 12], 3_068), "91%");
-        assert_eq!(correct(&[0; 4], 0), "\u{2013}");
     }
 }

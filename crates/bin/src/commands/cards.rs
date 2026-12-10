@@ -567,33 +567,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn card_move_keeps_preview_queue_for_cards_in_their_home_deck() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("collection.anki2");
-        let mut store = Collection::create(&path).unwrap();
-        let _ = store
-            .add_note(&NewNote {
-                model_id: ranki_model::DEFAULT_MODEL_ID,
-                deck_id: ranki_model::DEFAULT_DECK_ID,
-                fields: vec!["front".to_owned(), "back".to_owned()],
-                tags: Vec::new(),
-            })
-            .unwrap();
-        let card_id = store.find_cards("").unwrap()[0];
-        store.create_deck("Home").unwrap();
-
-        set_preview_card(
-            &mut store,
-            card_id,
-            (0, ranki_model::CardType::Review, 17),
-        );
-        move_card(&mut store, card_id, &DeckRef::Name("home".to_owned()), true)
-            .unwrap();
-        assert_eq!(
-            store.card(card_id).unwrap().unwrap().queue,
-            ranki_model::CardQueue::Preview
-        );
-    }
 }

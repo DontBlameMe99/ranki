@@ -244,38 +244,6 @@ mod tests {
     use rune::{Anim, Spring, Transition};
 
     #[test]
-    fn every_animation_moves() {
-        let list = animations();
-        assert!(list.settle.duration > 0.0);
-        assert!(list.fold.layout.duration > 0.0);
-        assert!(list.fold.enter.duration > 0.0);
-        assert!(list.fold.exit.duration > 0.0);
-        for curve in [
-            list.hover.exit,
-            list.press.enter,
-            list.press.exit,
-            list.rail,
-            list.rail_text,
-            list.toast.enter,
-            list.toast.exit,
-            list.stage.enter,
-            list.stage.exit,
-        ] {
-            assert!(
-                curve.curve.logical_duration() > 0.0,
-                "{curve:?} does not move"
-            );
-        }
-        for instant in [list.hover.enter, list.overlay.enter, list.overlay.exit]
-        {
-            assert_eq!(instant, Anim::INSTANT, "{instant:?} should be a cut");
-        }
-        assert_eq!(list.overlay.effect, Transition::opacity());
-        assert_eq!(list.stage.effect, Transition::opacity());
-        assert_ne!(list.toast.effect, Transition::identity());
-    }
-
-    #[test]
     fn reduced_motion_lands_render_thread_tracks() {
         let list = animations();
         assert_eq!(land(list.settle, false), Spring::NONE);

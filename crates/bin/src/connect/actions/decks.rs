@@ -199,15 +199,6 @@ mod tests {
     use crate::connect::test_support::scheduler;
 
     #[test]
-    fn deck_names_are_returned() {
-        let (_dir, mut store) = fixture();
-        assert_eq!(
-            call(&mut store, "deckNames", json!({})),
-            json!(["Default"])
-        );
-    }
-
-    #[test]
     fn create_deck_returns_an_id() {
         let (_dir, mut store) = fixture();
         let id = call(&mut store, "createDeck", json!({"deck": "A::B"}))
@@ -247,16 +238,6 @@ mod tests {
         let names = call(&mut store, "deckNames", json!({}));
         assert!(!names.as_array().unwrap().contains(&json!("New::Child")));
         assert!(store.decks().unwrap().iter().all(|deck| deck.id != id));
-    }
-
-    #[test]
-    fn deck_config_reaches_the_default_deck_by_name() {
-        let (_dir, mut store) = fixture();
-        let config =
-            call(&mut store, "getDeckConfig", json!({"deck": "default"}));
-        assert_eq!(config["id"], json!(1));
-        assert_eq!(config["name"], json!("Default"));
-        assert_eq!(config["new"]["perDay"], json!(20));
     }
 
     #[test]

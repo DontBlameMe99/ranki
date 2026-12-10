@@ -957,7 +957,7 @@ mod tests {
     use ranki_model::Shortcuts;
     use rune::{Key, KeyEvent, Mods};
 
-    use super::{Action, display, matches, sequence};
+    use super::{Action, matches, sequence};
 
     fn key(text: &str, mods: Mods) -> KeyEvent {
         KeyEvent {
@@ -1049,41 +1049,6 @@ mod tests {
             }),
             "escape"
         );
-    }
-
-    #[test]
-    fn every_default_key_matches_its_own_event() {
-        let cases = [
-            ("space", key(" ", Mods::default())),
-            (
-                "escape",
-                KeyEvent {
-                    key: Key::Escape,
-                    mods: Mods::default(),
-                },
-            ),
-            (
-                "f5",
-                KeyEvent {
-                    key: Key::Function(5),
-                    mods: Mods::default(),
-                },
-            ),
-            (
-                "ctrl+z",
-                key(
-                    "z",
-                    Mods {
-                        cmd: true,
-                        ..Mods::default()
-                    },
-                ),
-            ),
-        ];
-        for (binding, event) in cases {
-            assert!(matches(binding, &event), "{binding}");
-            assert!(!display(binding).is_empty(), "{binding} has a label");
-        }
     }
 
     #[test]

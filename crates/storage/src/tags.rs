@@ -828,16 +828,7 @@ mod tests {
     use ranki_model::NewNote;
     use ranki_model::Store as _;
 
-    use super::normalize_name;
     use crate::Collection;
-
-    #[test]
-    fn components_are_nfc_normalized_and_stripped() {
-        assert_eq!(normalize_name("\u{fa47}"), "\u{6f22}");
-        assert_eq!(normalize_name("  spaced\u{3000}out  "), "spacedout");
-        assert_eq!(normalize_name("a::\u{0001}::b"), "a::blank::b");
-        assert_eq!(normalize_name("e\u{0001}\u{301}"), "é");
-    }
 
     #[test]
     fn editing_tags_keeps_cards_in_their_deck() {

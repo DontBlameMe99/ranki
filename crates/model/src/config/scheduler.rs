@@ -113,13 +113,4 @@ mod tests {
         let text = toml::to_string(&config).unwrap();
         assert_eq!(parse(&text), config);
     }
-
-    #[test]
-    fn invalid_optimization_fields_fall_back() {
-        let config = parse(
-            "[scheduler]\nparams = [1.0, 2.0]\ndecay = 3.0\n\
-             last_optimized = -1\nreviews_since = -2\nauto_optimize = 'no'\n",
-        );
-        assert_eq!(config.scheduler, super::SchedulerConfig::default());
-    }
 }

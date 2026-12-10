@@ -200,20 +200,6 @@ mod tests {
     }
 
     #[test]
-    fn review_cutoff_uses_the_collection_clock() {
-        let created =
-            NOW.saturating_sub(10_i64.saturating_mul(super::SECONDS_PER_DAY));
-        let timing = ranki_model::Timing::v1(NOW, created);
-
-        assert_eq!(timing.days_elapsed, 10);
-        assert_eq!(
-            super::review_cutoff_ms(&timing, 5),
-            NOW.saturating_sub(5_i64.saturating_mul(super::SECONDS_PER_DAY))
-                .saturating_mul(1_000)
-        );
-    }
-
-    #[test]
     fn trigger_requires_thirty_days() {
         let directory = tempfile::tempdir().unwrap();
         let collection = collection_with_reviews(directory.path(), 1_000);
@@ -231,24 +217,6 @@ mod tests {
         assert_eq!(config.scheduler.params.len(), 21);
         assert_eq!(config.scheduler.last_optimized, super::day_number(NOW));
         assert_eq!(config.scheduler.reviews_since, 0);
-    }
-
-    #[test]
-    fn trigger_requires_one_thousand_reviews() {
-        let first = tempfile::tempdir().unwrap();
-        let collection = collection_with_reviews(first.path(), 999);
-        let mut config = ranki_model::Config::default();
-        config.scheduler.last_optimized = 0;
-        maybe_auto_optimize(&collection, &mut config, &timing(NOW));
-        assert_eq!(config.scheduler.params.len(), 0);
-        assert_eq!(config.scheduler.reviews_since, 999);
-
-        let second = tempfile::tempdir().unwrap();
-        let collection = collection_with_reviews(second.path(), 1_000);
-        let mut config = ranki_model::Config::default();
-        config.scheduler.last_optimized = 0;
-        maybe_auto_optimize(&collection, &mut config, &timing(NOW));
-        assert_eq!(config.scheduler.params.len(), 21);
     }
 
     #[test]

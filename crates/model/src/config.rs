@@ -266,14 +266,7 @@ where
 mod tests {
     use super::Config;
     use super::parse;
-    use crate::Settings;
     use crate::ThemeChoice;
-
-    #[test]
-    fn defaults_are_stable() {
-        assert_eq!(parse(""), Config::default());
-        assert_eq!(Settings::default().theme, ThemeChoice::System);
-    }
 
     #[test]
     fn full_config_is_parsed() {

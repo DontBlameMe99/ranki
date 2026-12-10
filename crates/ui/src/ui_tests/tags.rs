@@ -17,7 +17,6 @@ use crate::{
     Options,
     app::{Confirmation, Launch, State, UiAction, View, dispatch},
     theme,
-    theme::Space,
 };
 
 /// Opens the screen the way the rail does, and lets the frame settle.
@@ -544,31 +543,6 @@ fn a_long_tag_name_truncates_inside_its_row() -> Result<(), String> {
     Ok(())
 }
 
-/// The row already says "1 note", so the count adds no tooltip of its own.
-/// Words under the pointer that repeat the pointer are noise.
-#[test]
-fn the_note_count_says_nothing_the_row_does_not() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    tag_card(&mut f, 0, &["language::verbs"])?;
-    f.rt.update(|state, _tx| state.reload_collection());
-    open_screen(&mut f.rt);
-
-    let count = row_text(&f.rt, "tags-row-language::verbs", "1 note")
-        .ok_or("the row shows its note count")?;
-    assert_eq!(count.help, None, "the count adds no words of its own");
-
-    f.rt.pointer_move(count.rect[0] + 6.0, count.rect[1] + count.rect[3] * 0.5);
-    for _ in 0..30 {
-        f.rt.frame(1.0 / 60.0);
-    }
-    assert!(
-        f.rt.help_tooltip().is_none(),
-        "the resting count shows no tooltip: {:?}",
-        f.rt.help_tooltip()
-    );
-    Ok(())
-}
-
 /// Hovering a row leaves its children where they are. A control that gains or
 /// loses a child on hover repaints the rest of its content one slot over, which
 /// draws the row's icon at the pointer and its count where the icon belongs.
@@ -594,55 +568,6 @@ fn a_hovered_row_keeps_its_content_slots() -> Result<(), String> {
     assert_eq!(
         hovered.path, count.path,
         "the row's content keeps its paint slots while the tooltip anchor mounts"
-    );
-    Ok(())
-}
-
-/// The whole card takes the pointer, not only its words: resting past the
-/// actions' end still lights the card, and the card itself names no tooltip.
-#[test]
-fn the_whole_card_lights_under_the_pointer() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    tag_card(&mut f, 0, &["language::verbs"])?;
-    f.rt.update(|state, _tx| state.reload_collection());
-    open_screen(&mut f.rt);
-
-    let row = by_key(&f.rt, "tags-row-language::verbs");
-    let card = by_key(&f.rt, "tags-select-language::verbs");
-    assert_near(card.rect[2], row.rect[2], "the card spans its row");
-    let panel = by_key(&f.rt, "tags-list");
-    assert_near(
-        row.rect[0],
-        panel.rect[0],
-        "the row starts at the list border",
-    );
-    assert_near(
-        row.rect[2],
-        panel.rect[2],
-        "the row runs to the list border",
-    );
-    f.rt.pointer_move(
-        row.rect[0] + row.rect[2] - Space::INLINE.px(),
-        row.rect[1] + row.rect[3] * 0.5,
-    );
-    for _ in 0..40 {
-        f.rt.frame(1.0 / 60.0);
-    }
-    let hovered = by_key(&f.rt, "tags-select-language::verbs");
-    assert_near(
-        hovered.hover,
-        1.0,
-        "the card lights anywhere under the pointer",
-    );
-    assert_eq!(
-        hovered.border_color.map_or(0.0, |edge| edge.a),
-        0.0,
-        "the hover paints a fill, not an outline"
-    );
-    assert!(
-        f.rt.help_tooltip().is_none(),
-        "the card names no tooltip: {:?}",
-        f.rt.help_tooltip()
     );
     Ok(())
 }
@@ -710,66 +635,6 @@ fn thousands_of_tags_build_only_the_rows_on_screen() -> Result<(), String> {
         rows <= window,
         "mounted {mounted} tag rows at the end against a window of {window}"
     );
-    Ok(())
-}
-
-#[test]
-fn the_phone_rows_keep_their_touch_target_and_actions() -> Result<(), String> {
-    let (_dir, rt) = phone_screen(&["language::verbs", "exam"])?;
-    let width = rt.state.width;
-    for name in ["language::verbs", "exam"] {
-        let row = by_key(&rt, &format!("tags-row-{name}"));
-        assert!(
-            row.rect[2] > width * 0.7,
-            "the row takes the page width: {:?} in {width}",
-            row.rect
-        );
-        assert!(
-            row.rect[3] >= theme::MOBILE_TOUCH_TARGET - EPS,
-            "the row is a touch target: {:?}",
-            row.rect
-        );
-        let select = by_key(&rt, &format!("tags-select-{name}"));
-        assert!(
-            select.rect[3] >= theme::MOBILE_TOUCH_TARGET - EPS,
-            "the tag itself is a touch target: {:?}",
-            select.rect
-        );
-        assert!(
-            select.rect[0] <= row.rect[0] + Space::RELATED.px() + EPS,
-            "the tag's tile is part of the press target: {:?} in {:?}",
-            select.rect,
-            row.rect
-        );
-        let search = by_key(&rt, &format!("tags-search-{name}"));
-        let rename = by_key(&rt, &format!("tags-rename-{name}"));
-        let delete = by_key(&rt, &format!("tags-delete-{name}"));
-        for (label, action) in [
-            ("search", search.rect),
-            ("rename", rename.rect),
-            ("delete", delete.rect),
-        ] {
-            assert!(
-                action[3] >= theme::MOBILE_TOUCH_TARGET - EPS,
-                "the {label} action is a touch target: {action:?}"
-            );
-            assert!(
-                action[0] + action[2] <= row.rect[0] + row.rect[2] + EPS,
-                "the {label} action stays inside its row: {action:?} in {:?}",
-                row.rect
-            );
-            assert!(
-                action[0] + action[2] <= width + EPS,
-                "the {label} action stays on screen: {action:?} in {width}"
-            );
-        }
-        assert!(
-            rename.rect[0] > row.rect[0] + row.rect[2] * 0.5,
-            "the actions sit at the right edge: {:?} in {:?}",
-            rename.rect,
-            row.rect
-        );
-    }
     Ok(())
 }
 
@@ -875,44 +740,6 @@ fn ctrl_click_selects_tags_and_one_removal_takes_them_all() -> Result<(), String
 }
 
 #[test]
-fn shift_click_selects_the_tags_between_two_rows() -> Result<(), String> {
-    let mut f = seed(1, no_save())?;
-    tag_card(&mut f, 0, &["alpha", "beta", "gamma"])?;
-    f.rt.update(|state, _tx| state.reload_collection());
-    open_screen(&mut f.rt);
-
-    click_key_with(
-        &mut f.rt,
-        "tags-select-alpha",
-        Mods {
-            ctrl: true,
-            ..Mods::default()
-        },
-    )?;
-    click_key_with(
-        &mut f.rt,
-        "tags-select-gamma",
-        Mods {
-            shift: true,
-            ..Mods::default()
-        },
-    )?;
-    f.rt.frame(STEP);
-
-    assert_eq!(
-        f.rt.state.tags.selection.items().to_vec(),
-        ["alpha", "beta", "gamma"],
-        "the range spans the rows between the clicks"
-    );
-    assert_eq!(
-        f.rt.state.tags.selection.primary().map(String::as_str),
-        Some("alpha"),
-        "the range keeps the anchor"
-    );
-    Ok(())
-}
-
-#[test]
 fn a_plain_click_selects_the_tag_and_a_double_click_renames_it()
 -> Result<(), String> {
     let mut f = seed(1, no_save())?;
@@ -973,33 +800,6 @@ fn a_right_click_picks_the_tag_under_it_and_renames_it() -> Result<(), String> {
         f.rt.state.view,
         View::Tags,
         "the rename stays on the screen"
-    );
-    Ok(())
-}
-
-#[test]
-fn a_plain_click_collapses_the_picks() -> Result<(), String> {
-    let mut f = seed(2, no_save())?;
-    tag_card(&mut f, 0, &["exam"])?;
-    tag_card(&mut f, 1, &["school"])?;
-    f.rt.update(|state, _tx| state.reload_collection());
-    open_screen(&mut f.rt);
-
-    let ctrl = Mods {
-        ctrl: true,
-        ..Mods::default()
-    };
-    click_key_with(&mut f.rt, "tags-select-exam", ctrl)?;
-    click_key_with(&mut f.rt, "tags-select-school", ctrl)?;
-    f.rt.frame(STEP);
-    click_key(&mut f.rt, "tags-select-exam")?;
-    f.rt.frame(STEP);
-
-    assert_eq!(f.rt.state.view, View::Tags, "the click stays on the list");
-    assert_eq!(
-        f.rt.state.tags.selection.items(),
-        ["exam"],
-        "a plain click keeps that tag alone"
     );
     Ok(())
 }

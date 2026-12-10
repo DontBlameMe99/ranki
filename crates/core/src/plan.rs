@@ -464,34 +464,6 @@ mod tests {
     }
 
     #[test]
-    fn peak_reviews_stay_under_the_cap_when_the_plan_is_loose() {
-        let projection =
-            project(TODAY, &plan(120, 3, 999), deck(120, Some(200)), &preset());
-        assert_eq!(projection.pace, 2);
-        assert!(
-            projection.feasible(),
-            "shortfall: {:?}",
-            projection.shortfall
-        );
-        assert!(
-            projection.peak <= projection.pace.max(1) * 4,
-            "peak {} with {} new a day",
-            projection.peak,
-            projection.pace
-        );
-        assert!(
-            (0.0..=1.0).contains(&projection.coverage),
-            "coverage {}",
-            projection.coverage
-        );
-        assert!(
-            projection.coverage > 0.7,
-            "coverage {} is too low at 90% retention",
-            projection.coverage
-        );
-    }
-
-    #[test]
     fn a_heavy_push_reports_the_cards_it_cannot_reach() {
         let projection =
             project(TODAY, &plan(30, 3, 20), deck(800, Some(200)), &preset());

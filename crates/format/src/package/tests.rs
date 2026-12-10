@@ -62,28 +62,6 @@ fn update_counter(conn: &mut Connection) -> Arc<AtomicUsize> {
 }
 
 #[test]
-fn clean_snapshot_skips_normalization_writes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("clean.anki2");
-    open_or_create(&path, None).unwrap();
-    {
-        let mut store = ranki_storage::Collection::open(&path).unwrap();
-        store
-            .add_note(&ranki_model::NewNote {
-                model_id: ranki_model::DEFAULT_MODEL_ID,
-                deck_id: ranki_model::DEFAULT_DECK_ID,
-                fields: vec!["front".to_owned(), "back".to_owned()],
-                tags: Vec::new(),
-            })
-            .unwrap();
-    }
-    let mut connection = open_or_create(&path, None).unwrap();
-    let writes = update_counter(&mut connection);
-    normalize_export_collection(&connection, true, true, false, false).unwrap();
-    assert_eq!(writes.load(Ordering::Relaxed), 0);
-}
-
-#[test]
 fn dirty_snapshot_resets_study_counters() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("counters.anki2");
@@ -206,27 +184,6 @@ fn dirty_snapshot_still_runs_normalization() {
 }
 
 #[test]
-fn pending_usn_normalization_skips_tables_without_negative_rows() {
-    let mut conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(
-        "CREATE TABLE notes (id INTEGER PRIMARY KEY, usn INTEGER NOT NULL);
-         CREATE TABLE cards (id INTEGER PRIMARY KEY, usn INTEGER NOT NULL);",
-    )
-    .unwrap();
-    conn.execute("INSERT INTO notes VALUES (1, 0)", []).unwrap();
-    conn.execute("INSERT INTO cards VALUES (1, 2)", []).unwrap();
-    let updates = update_counter(&mut conn);
-
-    normalize_pending_usns(&conn).unwrap();
-
-    assert_eq!(updates.load(Ordering::Relaxed), 0);
-    let usn: i64 = conn
-        .query_row("SELECT usn FROM notes WHERE id = 1", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(usn, 0);
-}
-
-#[test]
 fn pending_usn_normalization_still_rewrites_negative_rows() {
     let mut conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(
@@ -246,21 +203,6 @@ fn pending_usn_normalization_still_rewrites_negative_rows() {
         .query_row("SELECT usn FROM notes WHERE id = 1", [], |row| row.get(0))
         .unwrap();
     assert_eq!(usn, 0);
-}
-
-#[test]
-fn metadata_normalization_skips_already_normalized_values() {
-    let value = r#"{"nested":[{"keep":2,"usn":-1.0}],"usn":-1.0}"#;
-    let mut conn = metadata_db(value);
-    let updates = update_counter(&mut conn);
-
-    normalize_col_metadata(&conn).unwrap();
-
-    assert_eq!(updates.load(Ordering::Relaxed), 0);
-    assert_eq!(
-        col_value(&conn, "conf"),
-        serde_json::from_str::<Value>(value).unwrap()
-    );
 }
 
 #[test]

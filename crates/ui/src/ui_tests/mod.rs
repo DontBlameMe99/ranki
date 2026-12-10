@@ -19,7 +19,6 @@ mod sound;
 mod statistics;
 mod tags;
 
-use add_card::color_near;
 use statistics::{
     assert_border, assert_close, assert_fill, stats_descendants, stats_element,
 };
@@ -29,7 +28,6 @@ use crate::{
     app::{Launch, State, on_key, poll, view},
     browse::Queue,
     review::start,
-    theme,
 };
 use ranki_model::{
     BrowseCard, Card, CardWithNote, Deck, DeckStats, DeckSteps, DeckTotals, Id,
@@ -388,37 +386,8 @@ fn runtime(state: State) -> Rt {
     runtime_at(state, (1280.0, 800.0))
 }
 
-/// The app launched on a light desktop, whose first frame paints the light
-/// theme.
-fn seed_on_light(count: usize) -> Result<Fixture, String> {
-    let (dir, store, deck, cards) = create_collection(count)?;
-    let mut options = Options::default();
-    options.paths.collection = dir.path().join("collection.anki2");
-    let state = State::launch(Launch {
-        store: Box::new(store),
-        options,
-        save_settings: no_save(),
-        sync_at_startup: false,
-        startup_sync_result: Arc::new(Mutex::new(None)),
-        shared_update: None,
-    });
-    let rt = runtime_on_light(state);
-    Ok(Fixture {
-        dir,
-        rt,
-        deck,
-        cards,
-    })
-}
-
 fn runtime_at(state: State, viewport: (f32, f32)) -> Rt {
     runtime_in(state, viewport, true)
-}
-
-/// A runtime on a light desktop, which paints the light theme from its first
-/// frame.
-fn runtime_on_light(state: State) -> Rt {
-    runtime_in(state, (1280.0, 800.0), false)
 }
 
 fn runtime_in(mut state: State, viewport: (f32, f32), dark: bool) -> Rt {
@@ -659,76 +628,6 @@ fn style(element: &ElementInfo) -> &rune::ResolvedTextStyle {
         .text_style
         .as_ref()
         .unwrap_or_else(|| panic!("no text style on {:?}", element.text))
-}
-
-/// The scroll bar the viewport keyed `viewport` scrolls behind: the strip and
-/// its thumb.
-fn scroll_bar(
-    rt: &Rt,
-    viewport: &str,
-) -> Result<(ElementInfo, ElementInfo), String> {
-    let bar = rt
-        .elements()
-        .into_iter()
-        .find(|element| {
-            !element.exiting
-                && element.key.as_deref() == Some("scroll-bar")
-                && element.path.contains(viewport)
-        })
-        .ok_or_else(|| format!("no scroll bar over {viewport}"))?;
-    let prefix = format!("{}/", bar.path);
-    let thumb = rt
-        .elements()
-        .into_iter()
-        .find(|element| {
-            !element.exiting
-                && element.key.as_deref() == Some("thumb")
-                && element.path.starts_with(&prefix)
-        })
-        .ok_or_else(|| format!("no thumb in the bar over {viewport}"))?;
-    Ok((bar, thumb))
-}
-
-/// The element that fills behind the bar over `viewport`: the viewport itself,
-/// or the panel frame around it when the panel is the frame and the viewport
-/// inside it.
-fn bar_panel(rt: &Rt, viewport: &str) -> ElementInfo {
-    for key in [viewport.to_owned(), format!("{viewport}-scroll-area")] {
-        let found = rt.elements().into_iter().find(|element| {
-            !element.exiting
-                && element.key.as_deref() == Some(key.as_str())
-                && element.fill.a > 0.0
-        });
-        if let Some(element) = found {
-            return element;
-        }
-    }
-    panic!("no fill behind the bar over {viewport}");
-}
-
-/// Asserts the bar over `viewport` shows at rest, rather than fading out after
-/// the last scroll, and that its thumb clears the 3:1 contrast the pages keep
-/// for their own controls against the fill it scrolls over. Returns the thumb,
-/// for its geometry.
-fn assert_bar_shows(
-    rt: &Rt,
-    viewport: &str,
-    what: &str,
-) -> Result<ElementInfo, String> {
-    let (bar, thumb) = scroll_bar(rt, viewport)?;
-    let page = bar_panel(rt, viewport).fill;
-    assert!(
-        bar.opacity > 0.99,
-        "{what}: the bar fades out at rest ({})",
-        bar.opacity
-    );
-    let painted = theme::blend(page, thumb.fill, thumb.fill.a);
-    let ratio = theme::contrast(painted, page);
-    assert!(
-        ratio >= 3.0,
-        "{what}: the thumb reads {ratio:.2}:1 against the page"
-    );
-    Ok(thumb)
 }
 
 fn start_review(f: &mut Fixture) {

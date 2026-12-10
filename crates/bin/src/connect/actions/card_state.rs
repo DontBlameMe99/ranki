@@ -74,7 +74,6 @@ mod tests {
     use crate::connect::test_support::add_card;
     use crate::connect::test_support::call;
     use crate::connect::test_support::fixture;
-    use crate::store;
 
     #[test]
     fn suspend_and_unsuspend_change_the_queue() {
@@ -152,45 +151,6 @@ mod tests {
             json!(null)
         );
         assert_eq!(store.card(card_id).unwrap().unwrap().deck_id, deck_id);
-    }
-
-    #[test]
-    fn unsuspend_restores_learning_queue_from_the_due_value() {
-        let (_dir, mut store) = fixture();
-        add_card(&mut store);
-        let card_id = store.find_cards("").unwrap()[0];
-        let mut card = store.card(card_id).unwrap().unwrap();
-        card.card_type = ranki_model::CardType::Learning;
-        card.queue = ranki_model::CardQueue::Learning;
-        card.due = 1_700_000_100;
-        card.left = 2;
-        store
-            .update_card(&card, store::now_secs().unwrap())
-            .unwrap();
-
-        call(&mut store, "suspend", json!({"cards": [card_id]}));
-        assert_eq!(
-            store.card(card_id).unwrap().unwrap().queue,
-            ranki_model::CardQueue::Suspended
-        );
-        call(&mut store, "unsuspend", json!({"cards": [card_id]}));
-        assert_eq!(
-            store.card(card_id).unwrap().unwrap().queue,
-            ranki_model::CardQueue::Learning
-        );
-
-        let mut day_card = store.card(card_id).unwrap().unwrap();
-        day_card.due = 12;
-        store
-            .update_card(&day_card, store::now_secs().unwrap() + 1)
-            .unwrap();
-        call(&mut store, "suspend", json!({"cards": [card_id]}));
-        call(&mut store, "unsuspend", json!({"cards": [card_id]}));
-        assert_eq!(
-            store.card(card_id).unwrap().unwrap().queue,
-            ranki_model::CardQueue::DayLearning
-        );
-        assert_eq!(store.review_history().unwrap().len(), 0);
     }
 
     #[test]

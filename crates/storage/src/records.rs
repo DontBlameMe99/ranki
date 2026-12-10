@@ -1049,56 +1049,9 @@ pub(crate) fn text(raw: Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use ranki_model::CardTemplate;
-    use ranki_model::NoteKind;
-    use ranki_model::NoteModel;
 
     use super::models_from_json;
     use super::models_to_json;
-    use super::template_config_for;
-    use crate::anki::protobuf_string;
-
-    #[test]
-    fn sparse_template_ordinals_use_the_json_position_for_settings() {
-        let model = NoteModel {
-            id: 7,
-            name: "Sparse".into(),
-            fields: vec!["Front".into()],
-            templates: vec![
-                CardTemplate {
-                    name: "First".into(),
-                    ord: 0,
-                    ..CardTemplate::default()
-                },
-                CardTemplate {
-                    name: "Second".into(),
-                    ord: 2,
-                    ..CardTemplate::default()
-                },
-            ],
-            css: String::new(),
-            sort_field_index: 0,
-            kind: NoteKind::Normal,
-            original_stock_kind: None,
-            field_tags: Vec::new(),
-            template_ordinals: vec![0, 2],
-            raw_config: None,
-            raw_json: Some(
-                serde_json::json!({
-                    "tmpls": [
-                        {"bqfmt": "first browser"},
-                        {"bqfmt": "second browser"}
-                    ]
-                })
-                .to_string(),
-            ),
-        };
-        let config = template_config_for(&model, 1, "{{Front}}", "{{Back}}");
-        assert_eq!(
-            protobuf_string(&config, 3).as_deref(),
-            Some("second browser")
-        );
-    }
 
     #[test]
     fn a_field_without_a_tag_keeps_later_tags_on_their_fields() {

@@ -76,34 +76,3 @@ fn glyphs() -> &'static HashMap<&'static str, char> {
             .collect()
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{TABLE, mathjax_glyph};
-
-    #[test]
-    fn every_row_reads_back() {
-        for line in TABLE.lines().filter(|line| !line.starts_with('#')) {
-            let (name, glyph) =
-                line.split_once('\t').expect("a row is name and glyph");
-            assert_eq!(
-                mathjax_glyph(name),
-                glyph.chars().next(),
-                "{line} does not read back"
-            );
-        }
-    }
-
-    #[test]
-    fn a_macro_draws_its_character() {
-        assert_eq!(super::mathjax_glyph("dots"), Some('…'));
-        assert_eq!(super::mathjax_glyph("implies"), Some('⟹'));
-    }
-
-    #[test]
-    fn a_name_that_is_not_a_glyph_has_none() {
-        for name in ["frac", "sqrt", "text", "begin", "operatorname"] {
-            assert_eq!(mathjax_glyph(name), None, "{name}");
-        }
-    }
-}

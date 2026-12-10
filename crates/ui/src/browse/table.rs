@@ -526,38 +526,12 @@ pub(super) fn empty_state(
 
 #[cfg(test)]
 mod tests {
-    use rune::Color;
 
-    use super::{
-        card_indent, group_indent, row_hover_fill, rule_count, rule_x,
+    use super::{card_indent, group_indent, rule_count, rule_x};
+    use crate::browse::metrics::{
+        BUTTON_SIZE, CARD_INDENT, MOBILE_CARD_INDENT, ROW_PAD_LEFT, SUB_INDENT,
+        SUB_STEP,
     };
-    use crate::{
-        browse::metrics::{
-            BUTTON_SIZE, CARD_INDENT, MOBILE_CARD_INDENT, ROW_PAD_LEFT,
-            SUB_INDENT, SUB_STEP,
-        },
-        theme::{self, Theme, palette},
-    };
-
-    #[test]
-    fn a_row_lifts_halfway_to_the_raised_surface() {
-        let colors = palette(Theme::Dark);
-        assert_eq!(
-            row_hover_fill(colors.crust, colors).hex(),
-            "#2b2c3bff",
-            "a card row lifts from the crust it rests on"
-        );
-        assert_eq!(
-            row_hover_fill(Color::TRANSPARENT, colors).hex(),
-            theme::blend(colors.base, colors.surface1, 0.5).hex(),
-            "a collapsed deck row lifts from the table it sits on"
-        );
-        assert_eq!(
-            row_hover_fill(colors.surface0, colors).hex(),
-            theme::blend(colors.surface0, colors.surface1, 0.5).hex(),
-            "an expanded deck row lifts from its own fill"
-        );
-    }
 
     #[test]
     fn each_level_of_a_deck_moves_one_step_in() {

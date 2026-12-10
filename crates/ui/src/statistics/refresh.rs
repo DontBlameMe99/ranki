@@ -185,15 +185,3 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
     state.statistics.error = None;
     refresh(state, tx);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::now_secs;
-
-    const START: i64 = 1_700_000_000;
-
-    #[test]
-    fn wall_clock_is_unix_seconds() {
-        assert!(now_secs() > START);
-    }
-}

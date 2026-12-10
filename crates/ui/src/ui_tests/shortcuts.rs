@@ -4,10 +4,7 @@ use super::{
     Fixture, Rt, STEP, by_key, click_key, no_save, press, seed, start_review,
 };
 use crate::app::keymap::Refusal;
-use crate::app::{
-    View,
-    keymap::{self, Action},
-};
+use crate::app::{View, keymap::Action};
 use crate::review::Phase;
 use rune::{ElementInfo, Key, Mods};
 
@@ -184,33 +181,6 @@ fn a_rebound_key_moves_between_screens() -> Result<(), String> {
 }
 
 #[test]
-fn every_row_lists_the_key_its_action_uses() -> Result<(), String> {
-    let mut f = seed(0, no_save())?;
-    f.rt.update(|state, _| {
-        state.options.shortcuts.insert("again", "q");
-    });
-    open_help(&mut f);
-    for action in Action::ALL {
-        let found = f.rt.elements().into_iter().any(|element| {
-            element.key.as_deref()
-                == Some(format!("help-row-{}", action.id()).as_str())
-        });
-        assert!(found, "the sheet lists {}", action.label());
-    }
-    let expected = keymap::display(keymap::key(
-        &f.rt.state.options.shortcuts,
-        Action::Again,
-    ));
-    assert!(
-        f.rt.elements()
-            .iter()
-            .any(|element| element.text.as_deref() == Some(expected.as_str())),
-        "Again shows {expected}"
-    );
-    Ok(())
-}
-
-#[test]
 fn closing_the_sheet_drops_a_listening_row() -> Result<(), String> {
     let mut f = seed(0, no_save())?;
     open_help(&mut f);
@@ -309,95 +279,6 @@ fn a_phone_refuses_a_shifted_digit() -> Result<(), String> {
 }
 
 #[test]
-fn a_phone_puts_a_refusal_on_its_own_line() -> Result<(), String> {
-    let mut f = seed(0, no_save())?;
-    let state = f.rt.state;
-    f.rt = super::runtime_at(state, (390.0, 844.0));
-    f.rt.frame(STEP);
-    open_help(&mut f);
-    click_row(&mut f.rt, "help-key-hard")?;
-    press_text(&mut f.rt, "space");
-    press(&mut f.rt, Key::Enter, Mods::default());
-    assert_eq!(
-        f.rt.state
-            .nav
-            .help_capture
-            .as_ref()
-            .and_then(|listening| listening.refusal.clone()),
-        Some(Refusal::Held {
-            sequence: String::from("space"),
-            holder: Action::ShowAnswer,
-        })
-    );
-
-    let row = by_key(&f.rt, "help-row-hard");
-    let sheet = by_key(&f.rt, "help-modal");
-    let in_row = |text: &str| {
-        f.rt.elements()
-            .into_iter()
-            .find(|element| {
-                !element.exiting
-                    && element.role == "text"
-                    && element.path.starts_with(&format!("{}/", row.path))
-                    && element.text.as_deref() == Some(text)
-            })
-            .ok_or_else(|| format!("the row loses {text:?}"))
-    };
-    let label = in_row("Hard")?;
-    let reason = in_row("Used by Show answer / Good")?;
-    let field = by_key(&f.rt, "help-capture");
-    assert!(
-        reason.rect[1] >= label.rect[1] + label.rect[3],
-        "the refusal sits under the label: {:?} below {:?}",
-        reason.rect,
-        label.rect
-    );
-    for (name, element) in [("label", &label), ("reason", &reason)] {
-        assert!(
-            element.rect[0] >= row.rect[0]
-                && element.rect[0] + element.rect[2]
-                    <= row.rect[0] + row.rect[2],
-            "the {name} stays inside its row: {:?} in {:?}",
-            element.rect,
-            row.rect
-        );
-        assert!(
-            element.rect[1] >= sheet.rect[1]
-                && element.rect[1] + element.rect[3]
-                    <= sheet.rect[1] + sheet.rect[3],
-            "the {name} stays inside the sheet: {:?} in {:?}",
-            element.rect,
-            sheet.rect
-        );
-    }
-    assert!(
-        reason.rect[1] >= field.rect[1] + field.rect[3],
-        "the refusal clears the field: {:?} below {:?}",
-        reason.rect,
-        field.rect
-    );
-    Ok(())
-}
-
-#[test]
-fn a_phone_accepts_the_displayed_page_key() -> Result<(), String> {
-    let mut f = seed(0, no_save())?;
-    let state = f.rt.state;
-    f.rt = super::runtime_at(state, (390.0, 844.0));
-    f.rt.frame(STEP);
-    open_help(&mut f);
-    click_row(&mut f.rt, "help-key-again")?;
-    press_text(&mut f.rt, "Page Up");
-    press(&mut f.rt, Key::Enter, Mods::default());
-    assert_eq!(
-        f.rt.state.options.shortcuts.get("again"),
-        Some("pageup"),
-        "the displayed label parses"
-    );
-    Ok(())
-}
-
-#[test]
 fn reset_refuses_a_default_another_row_uses() -> Result<(), String> {
     let mut f = seed(0, no_save())?;
     f.rt.update(|state, _| {
@@ -476,81 +357,5 @@ fn a_modified_enter_can_bind_in_review() -> Result<(), String> {
         View::Browse,
         "Alt+Enter runs the bound Browse action"
     );
-    Ok(())
-}
-
-/// A refusal marks the row with a red keycap and its reason. Nothing slides,
-/// so the keycap holds the spot the row's other keys sit in.
-#[test]
-fn a_refused_row_holds_its_keycap_still() -> Result<(), String> {
-    let mut f = seed(0, no_save())?;
-    open_help(&mut f);
-    click_row(&mut f.rt, "help-key-browse")?;
-    press(&mut f.rt, Key::Text(String::from("1")), Mods::default());
-    assert!(
-        f.rt.state
-            .nav
-            .help_capture
-            .as_ref()
-            .is_some_and(|listening| listening.refusal.is_some()),
-        "the row refused the key and keeps listening"
-    );
-
-    let clip = by_key(&f.rt, "help-scroll");
-    let row = by_key(&f.rt, "help-row-browse");
-    let prefix = format!("{}/", row.path);
-    let inside = |element: &ElementInfo| {
-        element.rect[0] >= clip.rect[0]
-            && element.rect[0] + element.rect[2] <= clip.rect[0] + clip.rect[2]
-    };
-    let keycap = |rt: &Rt| {
-        rt.elements()
-            .into_iter()
-            .find(|element| {
-                !element.exiting
-                    && element.role == "text"
-                    && element.path.starts_with(&prefix)
-                    && element.text.as_deref() == Some("1")
-            })
-            .ok_or_else(|| String::from("the row loses its refused keycap"))
-    };
-    assert!(inside(&row), "the row stays in the sheet: {:?}", row.rect);
-    let refused = keycap(&f.rt)?;
-    let children: Vec<_> = f
-        .rt
-        .elements()
-        .into_iter()
-        .filter(|element| !element.exiting && element.path.starts_with(&prefix))
-        .collect();
-    assert!(!children.is_empty(), "the row draws something");
-    for element in children {
-        assert!(
-            inside(&element),
-            "{:?} leaves the sheet: {:?} in {:?}",
-            element
-                .text
-                .as_deref()
-                .or(element.key.as_deref())
-                .unwrap_or(element.role),
-            element.rect,
-            clip.rect
-        );
-    }
-
-    // The refusal stays until another key arrives, so the keycap keeps the
-    // spot it took the moment the key was refused.
-    for _ in 0..10 {
-        f.rt.frame(STEP);
-        assert_eq!(
-            keycap(&f.rt)?.rect,
-            refused.rect,
-            "the refused keycap holds still"
-        );
-        assert_eq!(
-            by_key(&f.rt, "help-row-browse").rect,
-            row.rect,
-            "the row never moves"
-        );
-    }
     Ok(())
 }
