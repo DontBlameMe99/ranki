@@ -600,6 +600,10 @@ impl Collection {
     /// bumps only, so contents stamped at `pre_mod` stay valid. Entries
     /// stamped earlier may predate an external config change the review
     /// never saw, so they are cleared instead of restamped.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "both stamps and the threaded decks are the inputs"
+    )]
     fn rekey_review_caches(
         &self,
         new_mod: i64,
@@ -629,7 +633,7 @@ impl Collection {
             decks,
         });
         let mut slots = self.timing_now.get();
-        for slot in slots.iter_mut() {
+        for slot in &mut slots {
             match slot {
                 Some((key, _)) if key.1 == pre_mod => key.1 = new_mod,
                 _ => *slot = None,
