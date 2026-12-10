@@ -174,6 +174,14 @@ pub struct Cli {
         help_heading = "Sync options"
     )]
     pub sync_hkey_file: Option<PathBuf>,
+    /// Sync with this endpoint instead of the configured one.
+    #[arg(
+        long,
+        global = true,
+        value_name = "URL",
+        help_heading = "Sync options"
+    )]
+    pub sync_endpoint: Option<String>,
     #[command(subcommand)]
     pub command: Option<Command>,
 }

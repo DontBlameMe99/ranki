@@ -117,8 +117,11 @@ fn build_client(
     retries: u8,
     backoff_ms: u64,
 ) -> Result<SyncClient<HttpTransport>, String> {
+    let state = ranki_sync::SyncState::load(state_path)
+        .unwrap_or_else(|_| ranki_sync::SyncState::default());
+    let endpoint = state.endpoint;
     let transport = HttpTransport::with_config(
-        ranki_sync::DEFAULT_ENDPOINT,
+        endpoint,
         TransportConfig {
             retry_policy: ranki_sync::RetryPolicy {
                 retries,

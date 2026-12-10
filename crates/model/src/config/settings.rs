@@ -128,6 +128,7 @@ impl Settings {
                 hkey_file: config.sync.key_file.as_ref().map(PathBuf::from),
                 retries: config.sync.retries,
                 backoff_ms: config.sync.backoff_ms,
+                endpoint: config.sync.endpoint.clone(),
             },
             study: config.study.clone(),
             shortcuts: config.shortcuts.clone(),

@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use ranki_model::Config;
 use ranki_sync::HttpTransport;
 use ranki_sync::RetryPolicy;
 use ranki_sync::SyncResponse;
@@ -37,20 +36,23 @@ impl<T> LazyTransport<T> {
 /// HTTP transport with the configured retry settings, built lazily.
 #[must_use]
 pub(crate) fn lazy_http_transport(
-    config: &Config,
+    settings: &ranki_model::Settings,
 ) -> LazyTransport<HttpTransport> {
     let retry_policy = RetryPolicy {
-        retries: config.sync.retries,
-        backoff: Duration::from_millis(config.sync.backoff_ms),
+        retries: settings.sync.retries,
+        backoff: Duration::from_millis(settings.sync.backoff_ms),
     };
     let transport = TransportConfig {
         retry_policy,
         ..TransportConfig::default()
     };
+    let endpoint = settings
+        .sync
+        .endpoint
+        .clone()
+        .unwrap_or_else(|| ranki_sync::DEFAULT_ENDPOINT.to_owned());
     LazyTransport::new(
-        move || {
-            HttpTransport::with_config(ranki_sync::DEFAULT_ENDPOINT, transport)
-        },
+        move || HttpTransport::with_config(endpoint.clone(), transport),
         retry_policy,
     )
 }

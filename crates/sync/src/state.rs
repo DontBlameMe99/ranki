@@ -1,5 +1,6 @@
 use crate::error::{Result, SyncError};
 use crate::transport::DEFAULT_ENDPOINT;
+use crate::transport::normalize_endpoint_explicit;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
@@ -187,6 +188,22 @@ pub fn clear_host_key(path: &Path) -> Result<()> {
     state.save(path)
 }
 
+/// Stores an explicitly configured endpoint atomically while preserving
+/// the rest of the state.
+///
+/// # Errors
+///
+/// Returns an error when the endpoint is not a usable URL, the state file
+/// cannot be read, or it cannot be written.
+pub fn set_endpoint(path: &Path, endpoint: &str) -> Result<()> {
+    let normalized = normalize_endpoint_explicit(endpoint)?;
+    let mut state = SyncState::load(path)?;
+    if state.endpoint == normalized {
+        return Ok(());
+    }
+    state.endpoint = normalized;
+    state.save(path)
+}
 #[cfg(test)]
 mod tests {
 
