@@ -509,6 +509,11 @@ fn session_key() -> String {
 mod tests {
     use std::io;
 
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+    use proptest::string::string_regex;
+
     use super::*;
 
     /// URLs pinned against the wire bytes this transport sent before the
@@ -647,5 +652,68 @@ mod tests {
             assert!(normalize_endpoint(invalid).is_err(), "{invalid}");
         }
         Ok(())
+    }
+
+    // eedc23ee kept every wire byte when the endpoint became a URI type.
+    // Normalizing twice must not keep changing the stored string, because
+    // redirects feed the result straight back in.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn normalized_endpoints_are_fixed_points(
+            scheme in select(vec!["https", "HTTPS", "HtTpS"]),
+            host in string_regex("[a-zA-Z0-9]([a-zA-Z0-9.-]{0,28}[a-zA-Z0-9])?").unwrap(),
+            port in select(vec!["", ":443", ":8443"]),
+            segments in vec(string_regex("[a-zA-Z0-9_-]{1,8}").unwrap(), 0..3),
+            trailing_slash in any::<bool>(),
+            padded in any::<bool>(),
+        ) {
+            let path = if segments.is_empty() {
+                String::new()
+            } else {
+                format!("/{}", segments.join("/"))
+            };
+            let slash = if trailing_slash { "/" } else { "" };
+            let pad = if padded { "  " } else { "" };
+            let raw = format!("{pad}{scheme}://{host}{port}{path}{slash}{pad}");
+            let out = normalize_endpoint(&raw).expect("structured endpoint");
+            prop_assert!(out.starts_with("https://"), "{}", out);
+            prop_assert!(out.ends_with('/'), "{}", out);
+            prop_assert!(!out.contains('?'), "{}", out);
+            prop_assert!(!out.contains('#'), "{}", out);
+            prop_assert!(out.contains(&host), "{} in {}", host, out);
+            prop_assert_eq!(normalize_endpoint(&out).ok(), Some(out));
+        }
+
+        #[test]
+        fn any_accepted_endpoint_is_a_fixed_point(
+            raw in (0u32..3, string_regex("[A-Za-z0-9:/?#.@_-]{0,40}").unwrap())
+                .prop_map(|(kind, body)| match kind {
+                    0 => body,
+                    1 => format!("https://{body}"),
+                    _ => format!("https://{body}/sync"),
+                })
+        ) {
+            if let Ok(out) = normalize_endpoint(&raw) {
+                prop_assert!(out.starts_with("https://"), "{}", out);
+                prop_assert!(out.ends_with('/'), "{}", out);
+                prop_assert!(!out.contains('?'), "{}", out);
+                prop_assert!(!out.contains('#'), "{}", out);
+                prop_assert_eq!(normalize_endpoint(&out).ok(), Some(out));
+            }
+            if raw.contains('#') {
+                prop_assert!(normalize_endpoint(&raw).is_err(), "{}", raw);
+            }
+        }
+
+        #[test]
+        fn plain_http_endpoints_are_refused(
+            scheme in select(vec!["http", "HTTP"]),
+            host in string_regex("[a-zA-Z0-9]([a-zA-Z0-9.-]{0,28}[a-zA-Z0-9])?").unwrap(),
+        ) {
+            let raw = format!("{scheme}://{host}/");
+            prop_assert!(normalize_endpoint(&raw).is_err(), "{}", raw);
+        }
     }
 }

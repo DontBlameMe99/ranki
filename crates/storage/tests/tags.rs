@@ -1,6 +1,8 @@
 //! Tag management: usage counts, renames, removal and registration.
 #![expect(clippy::expect_used, reason = "test fixtures panic when setup fails")]
 
+use proptest::prelude::*;
+use proptest::string::string_regex;
 use ranki_model::NewNote;
 use ranki_model::Store;
 use ranki_storage::Collection;
@@ -275,4 +277,51 @@ fn a_parent_tag_stays_while_a_note_carries_a_tag_under_it() {
             .any(|(name, notes)| name == "a" && *notes == 0),
         "the parent stays with no notes of its own"
     );
+}
+
+// 0f0ddca9: a held name refuses every case-folded spelling, including a
+// non-ASCII one, and stores nothing beside it.
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    #[test]
+    fn held_tag_names_refuse_every_folded_spelling(
+        (base, mask) in (
+            string_regex("[a-mñ]{2,8}").unwrap(),
+            any::<u32>(),
+        )
+    ) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("tags.anki2");
+        let mut store = Collection::create(&path).expect("create");
+        store.register_tag(&base).expect("register base");
+
+        let mutant: String = base
+            .chars()
+            .enumerate()
+            .map(|(index, c)| {
+                if mask & (1_u32 << (index % 31)) != 0 {
+                    c.to_uppercase().collect::<String>()
+                } else {
+                    c.to_lowercase().collect::<String>()
+                }
+            })
+            .collect();
+        prop_assert!(
+            store.register_tag(&mutant).is_err(),
+            "{mutant} folded onto {base}"
+        );
+        prop_assert!(
+            store.register_tag(&format!("travel {mutant}")).is_err(),
+            "travel beside {mutant} was stored"
+        );
+        let names: Vec<String> = store
+            .tag_counts()
+            .expect("counts")
+            .into_iter()
+            .map(|usage| usage.name)
+            .collect();
+        prop_assert_eq!(names, vec![base.clone()]);
+        prop_assert!(store.register_tag("travel").is_ok());
+    }
 }

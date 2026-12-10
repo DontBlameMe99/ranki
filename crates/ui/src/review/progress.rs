@@ -49,9 +49,22 @@ fn session_progress(done: usize, total: usize) -> f32 {
     if total == 0 {
         return 0.0;
     }
-    let graded = f32::from(u16::try_from(done).unwrap_or(u16::MAX));
-    let whole = f32::from(u16::try_from(total).unwrap_or(u16::MAX));
-    (graded / whole).clamp(0.0, 1.0)
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a session weight ratio stays exact enough in f64"
+    )]
+    let graded = done.min(total) as f64;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a session weight ratio stays exact enough in f64"
+    )]
+    let whole = total as f64;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the clamped ratio fits f32"
+    )]
+    let ratio = (graded / whole) as f32;
+    ratio.clamp(0.0, 1.0)
 }
 
 /// The grades a card needs before it leaves today: one per learning step, so
@@ -153,7 +166,11 @@ pub(super) fn skipped_copy(load_errors: usize) -> String {
 mod tests {
     use ranki_model::{Card, CardQueue, CardType, DeckSteps};
 
+    use proptest::prelude::*;
+    use proptest::sample::select;
+
     use super::card_weight;
+    use super::session_progress;
 
     fn card(card_type: CardType, left: u32) -> Card {
         Card {
@@ -223,6 +240,77 @@ mod tests {
             card_weight(&card(CardType::Review, 0), &two),
             1,
             "one grade"
+        );
+    }
+
+    // 7468f5ce: progress weighs the grades a card still needs, so a new
+    // card moves the bar further than a review card that takes one grade.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        #[test]
+        fn card_weight_counts_the_grades_still_needed(
+            card_type in select(vec![
+                CardType::New,
+                CardType::Learning,
+                CardType::Relearning,
+                CardType::Review,
+            ]),
+            left in 0u32..10_000,
+            learning in 0usize..6,
+            relearning in 0usize..6,
+        ) {
+            let stored = usize::try_from(left.rem_euclid(1_000)).unwrap_or_default();
+            let want = match card_type {
+                CardType::New => learning.max(1),
+                CardType::Learning => stored.min(learning).max(1),
+                CardType::Relearning => stored.min(relearning).max(1),
+                CardType::Review => 1,
+            };
+            prop_assert_eq!(card_weight(&card(card_type, left), &steps(learning, relearning)), want);
+        }
+
+        #[test]
+        fn session_progress_stays_a_fraction_and_only_grows(
+            first in 0u32..200_000,
+            extra in 0u32..1_000,
+            total_in in 0u32..200_000,
+        ) {
+            let total = usize::try_from(total_in).unwrap_or_default();
+            let done = usize::try_from(first).unwrap_or_default();
+            let later = done.saturating_add(usize::try_from(extra).unwrap_or_default());
+            let early = session_progress(done, total);
+            let late = session_progress(later, total);
+            prop_assert!((0.0..=1.0).contains(&early), "{}", early);
+            prop_assert!((0.0..=1.0).contains(&late), "{}", late);
+            prop_assert!(late >= early - 0.000_1, "{} after {}", late, early);
+            if total > 0 {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_precision_loss,
+                    reason = "generated weights stay exact in f64"
+                )]
+                let want = (done.min(total) as f64 / total as f64) as f32;
+                prop_assert!((early - want).abs() <= 0.000_1, "{} vs {}", early, want);
+            }
+            if total == 0 {
+                prop_assert!((early - 0.0).abs() <= 0.000_1, "{}", early);
+            }
+            if total > 0 && done >= total {
+                prop_assert!((early - 1.0).abs() <= 0.000_1, "{}", early);
+            }
+        }
+    }
+
+    #[test]
+    fn stored_steps_read_the_low_digits_of_left() {
+        assert_eq!(
+            card_weight(&card(CardType::Learning, 2002), &steps(6, 6)),
+            2
+        );
+        assert_eq!(
+            card_weight(&card(CardType::Learning, u32::MAX), &steps(6, 6)),
+            6
         );
     }
 }

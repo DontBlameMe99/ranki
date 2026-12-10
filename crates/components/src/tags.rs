@@ -142,3 +142,86 @@ pub fn field<S: 'static>(
         .fill(colors.base)
         .child(tags.child(entry))
 }
+
+#[cfg(test)]
+mod tests {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+    use rune::TextEdit;
+
+    use super::{collected, pop, sync};
+
+    const POOL: [&str; 5] = ["a", "Tag", "tag", "x::y", "b"];
+
+    // 0e8282d8 moved this algorithm into components for the browse prompt
+    // to share with the add-card field. Sync only files completed words
+    // into chips, so the collected tags never change across it.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        #[test]
+        fn sync_keeps_every_tag_and_leaves_the_pending_word(
+            tokens in vec(select(POOL.to_vec()), 0..6),
+            sep in select(vec![" ", "  ", "\t"]),
+            trailing in select(vec!["", " ", "\t"]),
+            leading in select(vec!["", " "]),
+            chip_picks in vec(0usize..5, 0..3),
+        ) {
+            let mut chips: Vec<String> = Vec::new();
+            for pick in &chip_picks {
+                let tag = POOL[*pick].to_owned();
+                if !chips.contains(&tag) {
+                    chips.push(tag);
+                }
+            }
+            let text = format!("{leading}{}{trailing}", tokens.join(sep));
+            let ends_with_space = text.ends_with(char::is_whitespace);
+            let mut input = TextEdit::new(text);
+            let before = collected(&chips, &input);
+
+            sync(&mut input, &mut chips);
+
+            prop_assert_eq!(&collected(&chips, &input), &before);
+            if ends_with_space || tokens.is_empty() {
+                prop_assert_eq!(input.text.as_str(), "");
+            } else {
+                prop_assert_eq!(
+                    input.text.as_str(),
+                    tokens.last().copied().unwrap_or_default()
+                );
+            }
+            for (index, tag) in chips.iter().enumerate() {
+                prop_assert!(!chips[..index].contains(tag), "{}", tag);
+            }
+
+            let chips_after = chips.clone();
+            let text_after = input.text.clone();
+            sync(&mut input, &mut chips);
+            prop_assert_eq!(&chips, &chips_after);
+            prop_assert_eq!(input.text.as_str(), text_after.as_str());
+        }
+
+        // The preedit arm of `pop` stays uncovered here: TextEdit exposes no
+        // test setter for an IME composition.
+        #[test]
+        fn pop_takes_a_chip_only_from_an_empty_field(
+            text in select(vec!["", "a", " "]),
+            pool_tags in vec(select(POOL.to_vec()), 0..3),
+        ) {
+            let input = TextEdit::new(text);
+            let mut chips: Vec<String> = pool_tags.iter().map(|tag| (*tag).to_owned()).collect();
+            let want = text.is_empty() && !chips.is_empty();
+            let before_len = chips.len();
+            prop_assert_eq!(pop(&input, &mut chips), want);
+            prop_assert_eq!(
+                chips.len(),
+                if want {
+                    before_len.saturating_sub(1)
+                } else {
+                    before_len
+                }
+            );
+        }
+    }
+}

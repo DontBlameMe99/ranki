@@ -38,6 +38,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "cf420da3df44f490039f8
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "cf420da3df44f490039f8c0a01380ce256377b5d", default-features = false, features = ["syntax"] }
 latex-rust = { version = "3.0", features = ["png"] }
 percent-encoding = "2"
+proptest = "1"
 # `prost-reflect` decodes and re-encodes Anki's messages through the schema in
 # `proto/`, and keeps the unknown fields written by a newer Anki. `protox`
 # compiles that schema, so no `protoc` binary is needed to build.

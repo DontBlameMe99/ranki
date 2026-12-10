@@ -1515,3 +1515,248 @@ fn fsrs_answers_match_anki_memory_states() {
         assert_eq!(stored_difficulty(&decision.card.data), difficulty);
     }
 }
+
+// Property tests over the scheduling rules the fix history pinned by
+// example: button order and fuzz (88ab6bd8), relearning graduation
+// (d2bdd4e0), preview delay fuzz (d5349b4e), interval bounds (e21a5f94).
+
+use proptest::prelude::*;
+
+use crate::fsrs::retrievability;
+
+fn milli(n: u32) -> f32 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "generated test values stay small and exact"
+    )]
+    {
+        n as f32 / 100.0
+    }
+}
+
+fn retention_pick(index: u32) -> f32 {
+    [0.7, 0.8, 0.9, 0.95, 0.99]
+        .get(usize::try_from(index).unwrap_or_default())
+        .copied()
+        .unwrap_or(0.9)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    #[test]
+    fn clamped_retention_stays_in_the_preset_range(value in any::<f32>()) {
+        let clamped = clamp_desired_retention(value);
+        prop_assert!(clamped.is_finite(), "{value} -> {clamped}");
+        prop_assert!(
+            (MIN_DESIRED_RETENTION..=MAX_DESIRED_RETENTION).contains(&clamped),
+            "{value} -> {clamped}"
+        );
+    }
+
+    #[test]
+    fn interval_days_are_bounded_and_grow_with_stability(
+        base in 1u32..1_000_000,
+        extra in 0u32..1_000_000,
+        retention_index in 0u32..5,
+        decay_pick in 1u32..21,
+        maximum in 1i32..36_501,
+    ) {
+        let retention = retention_pick(retention_index);
+        let decay = milli(decay_pick.saturating_mul(10));
+        let low = interval_days_for_stability(milli(base), retention, decay, maximum);
+        let high =
+            interval_days_for_stability(milli(base.saturating_add(extra)), retention, decay, maximum);
+        prop_assert!((1..=maximum).contains(&low), "{low}");
+        prop_assert!((1..=maximum).contains(&high), "{high}");
+        prop_assert!(high >= low, "{high} < {low}");
+        // Anchor so a constant interval cannot pass: at the same stability,
+        // a lower desired retention earns a longer interval (pinned values
+        // in `desired_retention_changes_intervals_in_both_directions`).
+        let loose = interval_days_for_stability(30.0, 0.7, 0.1542, 36_500);
+        let strict = interval_days_for_stability(30.0, 0.99, 0.1542, 36_500);
+        prop_assert!(loose > strict, "{loose} <= {strict}");
+    }
+
+    #[test]
+    fn retrievability_stays_a_probability_and_only_fades(
+        raw_stability in 10u32..100_000,
+        first in 0u32..1_000,
+        span in 0u32..1_000,
+    ) {
+        let params = FsrsParams::default();
+        let stability = milli(raw_stability);
+        let early = retrievability(&params, stability, first);
+        let late = retrievability(
+            &params,
+            stability,
+            first.saturating_add(span),
+        );
+        prop_assert!((0.0..=1.0).contains(&early), "{early}");
+        prop_assert!((0.0..=1.0).contains(&late), "{late}");
+        prop_assert!(late <= early + 0.000_1, "{late} > {early}");
+        // Anchor so a constant probability cannot pass: a fresh memory is
+        // near certain and a year-old one is not.
+        let fresh = retrievability(&params, stability, 0);
+        let stale = retrievability(&params, stability, 365);
+        prop_assert!(fresh > stale + 0.001, "{fresh} vs {stale}");
+    }
+
+    #[test]
+    fn preview_all_agrees_with_single_previews_and_keeps_button_order(
+        card_id in 1i64..100_000,
+        reps in 0u32..1_000,
+        stability in 10u32..100_000,
+        difficulty in 100u32..1_000,
+        lapses in 0u32..20,
+        retention in 0u32..5,
+        fuzz in any::<bool>(),
+    ) {
+        let scheduler =
+            FsrsScheduler::new(fsrs_preset(fuzz, retention_pick(retention)));
+        let card = Card {
+            id: card_id,
+            reps,
+            lapses,
+            data: format!(
+                r#"{{"s":{},"d":{},"lrt":1698272000}}"#,
+                milli(stability),
+                milli(difficulty)
+            ),
+            ..fsrs_card()
+        };
+        let batched = scheduler.preview_all(&card, NOW, COLLECTION_START);
+        for (index, rating) in RATINGS.iter().enumerate() {
+            let single = scheduler.preview(&card, *rating, NOW, COLLECTION_START);
+            prop_assert_eq!(Some(batched[index]), Some(single), "{}", rating.code());
+        }
+        prop_assert!(
+            batched[1] <= batched[2] && batched[2] <= batched[3],
+            "order {:?}",
+            batched
+        );
+    }
+
+    /// d2bdd4e0: a relearning card graduates with the model interval, the
+    /// same one an identical learning card previews.
+    #[test]
+    fn relearning_graduates_like_its_learning_twin(
+        stability in 10u32..100_000,
+        difficulty in 100u32..1_000,
+        carried in 1i32..1_001,
+        left in 1u32..2,
+        retention in 0u32..5,
+    ) {
+        let scheduler =
+            FsrsScheduler::new(fsrs_preset(false, retention_pick(retention)));
+        let data = format!(
+            r#"{{"s":{},"d":{},"lrt":1698272000}}"#,
+            milli(stability),
+            milli(difficulty)
+        );
+        let relearning = Card {
+            card_type: CardType::Relearning,
+            queue: CardQueue::Learning,
+            interval: carried,
+            left,
+            data: data.clone(),
+            ..base_card()
+        };
+        let learning = Card {
+            card_type: CardType::Learning,
+            queue: CardQueue::Learning,
+            interval: -600,
+            left,
+            data,
+            ..base_card()
+        };
+        let batched = scheduler.preview_all(&relearning, NOW, COLLECTION_START);
+        for rating in [Rating::Good, Rating::Easy] {
+            let graduated = scheduler
+                .schedule(&relearning, rating, NOW, COLLECTION_START)
+                .card
+                .interval;
+            let index = RATINGS
+                .iter()
+                .position(|item| *item == rating)
+                .unwrap_or_default();
+            let expected = scheduler.preview(&learning, rating, NOW, COLLECTION_START);
+            prop_assert_eq!(graduated, expected, "{:?}", rating);
+            prop_assert_eq!(Some(graduated), batched.get(index).copied(), "{:?}", rating);
+        }
+    }
+
+
+    /// 88ab6bd8: fuzz picks inside the day window Anki announces.
+    #[test]
+    fn fuzzed_intervals_stay_inside_their_window(
+        raw in 0u32..10_000_000,
+        minimum in 1u32..100,
+        span in 0u32..36_500,
+        card_id in 1i64..100_000,
+        reps in 0u32..1_000,
+    ) {
+        let interval = milli(raw);
+        let maximum = minimum.saturating_add(span);
+        let (lower, upper) = oracle_fuzz_bounds(interval, minimum, maximum);
+        let picked = fuzz_interval(FuzzInput {
+            interval,
+            minimum,
+            maximum,
+            card_id,
+            reps,
+            enabled: true,
+        });
+        let picked_days = u32::try_from(picked).unwrap_or_default();
+        prop_assert!(
+            (lower..=upper).contains(&picked_days),
+            "{picked_days} outside {lower}..={upper}"
+        );
+    }
+
+    /// d5349b4e: intraday fuzz adds at most 25 percent, capped at five
+    /// minutes, and never subtracts.
+    #[test]
+    fn preview_delay_fuzz_stays_within_its_cap(
+        seed in any::<u64>(),
+        delay in 0u32..86_400,
+    ) {
+        let fuzzed = fuzzed_learning_delay(seed, delay);
+        let cap = delay.div_euclid(4).min(300);
+        prop_assert!(fuzzed >= delay, "{fuzzed} < {delay}");
+        if cap == 0 {
+            prop_assert_eq!(fuzzed, delay);
+        } else {
+            prop_assert!(
+                fuzzed < delay.saturating_add(cap),
+                "{fuzzed} reaches the cap bound for {delay}"
+            );
+        }
+    }
+}
+// The fuzz window Anki announces, recomputed here from its tier
+// boundaries so a wrong delta in shared code cannot move both sides.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "day counts are small non-negative values, rounded like Anki"
+)]
+fn oracle_fuzz_bounds(interval: f32, minimum: u32, maximum: u32) -> (u32, u32) {
+    let clamped = interval.clamp(minimum as f32, maximum as f32);
+    let delta = if clamped < 2.5 {
+        0.0
+    } else {
+        1.0 + 0.15 * (clamped.min(7.0) - 2.5).max(0.0)
+            + 0.10 * (clamped.min(20.0) - 7.0).max(0.0)
+            + 0.05 * (clamped - 20.0).max(0.0)
+    };
+    let lower =
+        ((clamped - delta).max(0.0).round() as u32).clamp(minimum, maximum);
+    let mut upper =
+        ((clamped + delta).max(0.0).round() as u32).clamp(minimum, maximum);
+    if upper == lower && upper > 2 && upper < maximum {
+        upper = upper.saturating_add(1);
+    }
+    (lower, upper)
+}

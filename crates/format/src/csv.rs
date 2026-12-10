@@ -296,7 +296,16 @@ pub fn row_fields(row: &[String], mapping: &[Option<usize>]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{initial_mapping, parse, row_fields, validate_mapping};
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+    use proptest::string::string_regex;
+    use std::iter::once;
+
+    use super::initial_mapping;
+    use super::parse;
+    use super::row_fields;
+    use super::validate_mapping;
 
     fn fields(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
@@ -451,5 +460,146 @@ mod tests {
     fn rows_fill_fields_by_column_and_pad_missing_ones() {
         let row = fields(&["one"]);
         assert_eq!(row_fields(&row, &[Some(0), Some(1)]), fields(&["one", ""]));
+    }
+
+    // CSV reading and column mapping, generalized from the quoted-field and
+    // short-row example cases above.
+
+    fn field_strategy() -> impl Strategy<Value = String> {
+        vec(
+            select(vec!['a', 'b', ',', ';', '"', '\n', ' ', '\t']),
+            0..12,
+        )
+        .prop_map(|chars| chars.iter().collect())
+    }
+
+    fn quoted_cell(field: &str) -> String {
+        if field.contains([',', ';', '\t', '\n', '"']) {
+            format!("\"{}\"", field.replace('"', "\"\""))
+        } else {
+            field.to_owned()
+        }
+    }
+
+    /// Blank records (every field empty or whitespace) are skipped by the
+    /// reader, so give each generated record one real field.
+    fn ensure_real_field(record: &mut [String]) {
+        if record.iter().all(|field| field.trim().is_empty())
+            && let Some(first) = record.first_mut()
+        {
+            *first = String::from("x");
+        }
+    }
+
+    fn table_text(header: &[String], rows: &[Vec<String>]) -> String {
+        let mut text = String::new();
+        for record in once(header).chain(rows.iter().map(Vec::as_slice)) {
+            let line: Vec<String> =
+                record.iter().map(|field| quoted_cell(field)).collect();
+            text.push_str(&line.join(","));
+            text.push('\n');
+        }
+        text
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn generated_tables_parse_back_to_the_same_records(
+            header in vec(field_strategy(), 2..5),
+            rows in vec(
+                vec(field_strategy(), 2..5),
+                0..4,
+            ),
+        ) {
+            let mut header = header;
+            let mut rows = rows;
+            // Blank records (every field empty or whitespace) are skipped by
+            // the reader, so give each generated record one real field.
+            for record in once(&mut header).chain(rows.iter_mut()) {
+                ensure_real_field(record);
+            }
+            let text = table_text(&header, &rows);
+            let parsed = parse(text.as_bytes()).unwrap();
+            prop_assert_eq!(parsed.delimiter, ',');
+            prop_assert_eq!(&parsed.header, &header);
+            prop_assert_eq!(&parsed.rows, &rows);
+        }
+
+        #[test]
+        fn a_quoted_field_left_open_is_rejected(
+            field in string_regex("[a-z\\n,; ]{0,20}").unwrap()
+        ) {
+            let text = format!("one,two\n\"{field}");
+            prop_assert!(parse(text.as_bytes()).is_err(), "{text:?}");
+        }
+
+        #[test]
+        fn mappings_follow_their_oracles(
+            header in vec(
+                string_regex("[A-Za-z ]{0,8}").unwrap(),
+                0..5,
+            ),
+            note_fields in vec(
+                string_regex("[A-Za-z ]{0,8}").unwrap(),
+                0..5,
+            ),
+            picks in vec(
+                (0u32..4, 0usize..5),
+                0..5,
+            ),
+        ) {
+            let want_initial: Vec<Option<usize>> = note_fields
+                .iter()
+                .enumerate()
+                .map(|(index, field)| {
+                    let named = header.iter().position(|name| {
+                        name.trim().eq_ignore_ascii_case(field.trim())
+                    });
+                    named.or_else(|| header.get(index).map(|_| index))
+                })
+                .collect();
+            prop_assert_eq!(initial_mapping(&header, &note_fields), want_initial);
+
+            let columns = header.len();
+            let mapping: Vec<Option<usize>> = picks
+                .iter()
+                .map(|(kind, pick)| match kind {
+                    0 => None,
+                    1 => Some(pick.rem_euclid(columns.max(1))),
+                    _ => Some(*pick),
+                })
+                .collect();
+            let missing = note_fields.iter().enumerate().any(|(index, _)| {
+                mapping.get(index).copied().flatten().is_none_or(|c| c >= columns)
+            });
+            let mut seen = Vec::new();
+            let mut duplicate = false;
+            for column in mapping.iter().take(note_fields.len()).flatten() {
+                let column = *column;
+                if column < columns && seen.contains(&column) {
+                    duplicate = true;
+                }
+                seen.push(column);
+            }
+            prop_assert_eq!(
+                validate_mapping(&note_fields, &mapping, columns).is_ok(),
+                !missing && !duplicate,
+                "mapping {:?}, columns {}, fields {:?}", mapping, columns, note_fields
+            );
+
+            let row: Vec<String> = header.iter().enumerate().map(|(i, _)| format!("c{i}")).collect();
+            let want_row: Vec<String> = mapping
+                .iter()
+                .map(|column| {
+                    column
+                        .and_then(|c| row.get(c))
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .collect();
+            prop_assert_eq!(row_fields(&row, &mapping), want_row);
+        }
     }
 }

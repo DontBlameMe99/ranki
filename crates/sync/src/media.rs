@@ -273,6 +273,8 @@ pub fn extract_files(
 mod tests {
     use super::*;
     use crate::{MockResponse, SyncResponse, wire};
+    use proptest::prelude::*;
+    use proptest::string::string_regex;
     use tempfile::TempDir;
     use zip::write::FileOptions;
 
@@ -331,6 +333,55 @@ mod tests {
         assert_eq!(safe_media_name("../flag.png"), None);
         assert_eq!(safe_media_name("flags/flag.png"), None);
         assert_eq!(safe_media_name("_meta"), None);
+    }
+
+    // 90d33f38: the server names every media file, so the guard must hold
+    // for any string it sends, not only the shapes in the test above.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn accepted_names_are_always_one_plain_filename(
+            name in string_regex("[A-Za-z0-9._/\\\\ \\-]{0,24}").unwrap()
+        ) {
+            if let Some(accepted) = safe_media_name(&name) {
+                prop_assert_eq!(accepted, name.as_str());
+                prop_assert!(!name.is_empty());
+                prop_assert_ne!(name.as_str(), "_meta");
+                let mut components = Path::new(&name).components();
+                prop_assert!(matches!(components.next(), Some(Component::Normal(_))));
+                prop_assert!(components.next().is_none());
+            }
+        }
+
+        #[test]
+        fn plain_filenames_and_dotfiles_are_accepted(
+            token in string_regex("[A-Za-z0-9][A-Za-z0-9._-]{0,15}").unwrap(),
+            tail in string_regex("[A-Za-z0-9]{1,8}").unwrap(),
+        ) {
+            prop_assume!(token != "_meta");
+            prop_assert_eq!(safe_media_name(&token), Some(token.as_str()));
+            let dotfile = format!(".{tail}");
+            prop_assert_eq!(safe_media_name(&dotfile), Some(dotfile.as_str()));
+        }
+
+        #[test]
+        fn path_shaped_names_are_refused(
+            token in string_regex("[A-Za-z0-9][A-Za-z0-9._-]{0,15}").unwrap(),
+            shape in 0u32..8,
+        ) {
+            let name = match shape {
+                0 => format!("../{token}"),
+                1 => format!("/{token}"),
+                2 => format!("{token}/{token}"),
+                3 => format!("./{token}"),
+                4 => String::new(),
+                5 => String::from("."),
+                6 => String::from(".."),
+                _ => String::from("_meta"),
+            };
+            prop_assert_eq!(safe_media_name(&name), None, "{}", name);
+        }
     }
 
     #[test]

@@ -2013,3 +2013,114 @@ fn now_ms() -> Result<i64> {
     i64::try_from(millis)
         .map_err(|_| SyncError::State("clock is out of range".to_owned()))
 }
+
+#[cfg(test)]
+mod download_plan_tests {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::string::string_regex;
+    use std::iter::repeat_n;
+    use zstd::stream::decode_all;
+
+    use super::{DownloadPlan, MediaChangesGroup, batch_group};
+    use crate::media::DOWNLOAD_BATCH;
+
+    fn group_strategy() -> impl Strategy<Value = (i32, Vec<String>)> {
+        let count = prop_oneof![
+            Just(0usize),
+            Just(1),
+            Just(24),
+            Just(25),
+            Just(26),
+            Just(50),
+            Just(51),
+            0..=70usize,
+        ];
+        (any::<i32>(), count).prop_flat_map(|(end_usn, size)| {
+            vec(string_regex("[a-z0-9]+[.]png").unwrap(), size)
+                .prop_map(move |names| (end_usn, names))
+        })
+    }
+
+    fn decoded_files(body: &[u8]) -> Vec<String> {
+        let json = decode_all(body).expect("decode body");
+        let value: serde_json::Value =
+            serde_json::from_slice(&json).expect("json body");
+        value["files"]
+            .as_array()
+            .expect("files array")
+            .iter()
+            .filter_map(|file| file.as_str().map(ToOwned::to_owned))
+            .collect()
+    }
+
+    // 01349849: a completed manifest group advances the persisted cursor,
+    // so the plan must batch inside each group and remember which group
+    // every request belongs to.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn download_plan_batches_stay_inside_their_group(
+            raw_groups in vec(group_strategy(), 0..6)
+        ) {
+            // 25 is the server limit, pinned here so retuning the constant
+            // cannot silently move the oracle with the implementation.
+            prop_assert_eq!(DOWNLOAD_BATCH, 25);
+            let missing: Vec<MediaChangesGroup> = raw_groups
+                .iter()
+                .map(|(end_usn, names)| MediaChangesGroup {
+                    end_usn: *end_usn,
+                    names: names.clone(),
+                })
+                .collect();
+            let plan = DownloadPlan::new(&missing).expect("build plan");
+
+            let total: usize = missing.iter().map(|group| group.names.len()).sum();
+            prop_assert_eq!(plan.total, total);
+
+            let batches: Vec<usize> = missing
+                .iter()
+                .map(|group| group.names.len().div_ceil(DOWNLOAD_BATCH))
+                .collect();
+            prop_assert_eq!(plan.bodies.len(), batches.iter().sum::<usize>());
+            prop_assert_eq!(plan.groups.len(), missing.len());
+            for (group, want) in plan.groups.iter().zip(&missing) {
+                prop_assert_eq!(group.end_usn, want.end_usn);
+                prop_assert_eq!(
+                    group.remaining,
+                    want.names.len().div_ceil(DOWNLOAD_BATCH)
+                );
+                prop_assert_eq!(group.done, want.names.is_empty());
+            }
+
+            let want_batch_groups: Vec<usize> = batches
+                .iter()
+                .enumerate()
+                .flat_map(|(index, count)| repeat_n(index, *count))
+                .collect();
+            prop_assert_eq!(&plan.batch_groups, &want_batch_groups);
+            prop_assert!(batch_group(&plan.batch_groups, plan.bodies.len()).is_err());
+
+            let mut cursor = 0usize;
+            for (index, group) in missing.iter().enumerate() {
+                for chunk in group.names.chunks(DOWNLOAD_BATCH) {
+                    prop_assert_eq!(
+                        batch_group(&plan.batch_groups, cursor),
+                        Ok(index),
+                        "body {}",
+                        cursor
+                    );
+                    prop_assert_eq!(
+                        decoded_files(&plan.bodies[cursor]),
+                        chunk.to_vec(),
+                        "body {}",
+                        cursor
+                    );
+                    cursor = cursor.saturating_add(1);
+                }
+            }
+            prop_assert_eq!(cursor, plan.bodies.len());
+        }
+    }
+}

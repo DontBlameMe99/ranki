@@ -690,8 +690,14 @@ pub(super) fn upload_image(tx: &mut Tx) {
 
 #[cfg(test)]
 mod tests {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+
     use super::{Occlusion, OcclusionMode};
-    use ranki_model::occlusion::{MaskShape, NormalizedRect, OcclusionMask};
+    use ranki_model::occlusion::{
+        MaskShape, NormalizedRect, OcclusionMask, occlusion_field,
+    };
 
     #[test]
     fn loading_a_note_starts_from_that_notes_own_mode() {
@@ -806,5 +812,174 @@ mod tests {
             "",
         );
         assert_eq!(occlusion.masks[0].ordinal, 3);
+    }
+
+    fn permille(value: u32) -> f32 {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "permille test values are exact in f32"
+        )]
+        let scaled = value as f32;
+        scaled / 1_000.0
+    }
+
+    fn close(left: f32, right: f32) -> bool {
+        (left - right).abs() <= 0.000_25
+    }
+
+    fn mask_strategy() -> impl Strategy<Value = OcclusionMask> {
+        let fields =
+            (0u32..1_000, 0u32..1_000, 0u32..1_000, 0u32..1_000, 0u32..6);
+        let points = (vec((0u32..1_000, 0u32..1_000), 3..7), 0u32..6);
+        let text = (
+            0u32..1_000,
+            0u32..1_000,
+            vec(
+                select(vec![
+                    "Hello",
+                    "A",
+                    "x::y",
+                    "a:b",
+                    "back\\slash",
+                    "two words",
+                ]),
+                1..4,
+            ),
+            10u32..500,
+            0u32..6,
+        );
+        prop_oneof![
+            fields
+                .clone()
+                .prop_map(|(left, top, width, height, ordinal)| {
+                    OcclusionMask {
+                        shape: MaskShape::Rect,
+                        rect: NormalizedRect {
+                            left: permille(left),
+                            top: permille(top),
+                            width: permille(width),
+                            height: permille(height),
+                        },
+                        ordinal,
+                        ..OcclusionMask::default()
+                    }
+                }),
+            fields.prop_map(|(left, top, width, height, ordinal)| {
+                OcclusionMask {
+                    shape: MaskShape::Ellipse,
+                    rect: NormalizedRect {
+                        left: permille(left),
+                        top: permille(top),
+                        width: permille(width),
+                        height: permille(height),
+                    },
+                    ordinal,
+                    ..OcclusionMask::default()
+                }
+            }),
+            points.prop_map(|(raw_points, ordinal)| OcclusionMask {
+                shape: MaskShape::Polygon,
+                rect: NormalizedRect {
+                    left: 0.0,
+                    top: 0.0,
+                    width: 0.2,
+                    height: 0.1,
+                },
+                points: raw_points
+                    .iter()
+                    .map(|(x, y)| (permille(*x), permille(*y)))
+                    .collect(),
+                ordinal,
+                ..OcclusionMask::default()
+            }),
+            text.prop_map(|(left, top, words, font, ordinal)| OcclusionMask {
+                shape: MaskShape::Text,
+                rect: NormalizedRect {
+                    left: permille(left),
+                    top: permille(top),
+                    width: 0.0,
+                    height: 0.0,
+                },
+                text: words.join(" "),
+                font_size: permille(font),
+                ordinal,
+                ..OcclusionMask::default()
+            }),
+        ]
+    }
+
+    // fab41c51 and 7f899b97: loading a stored note must seed the mode it
+    // was saved with and map every shape back onto its mask.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn stored_masks_load_back_onto_the_canvas(
+            masks in vec(mask_strategy(), 0..5),
+            hides_all in any::<bool>(),
+        ) {
+            let field = occlusion_field(&masks, hides_all);
+            let mut occlusion = Occlusion::default();
+            occlusion.load(&field, "");
+            prop_assert_eq!(occlusion.masks.len(), masks.len());
+            let want_mode = if hides_all && !masks.is_empty() {
+                OcclusionMode::HideAllGuessOne
+            } else {
+                OcclusionMode::HideOneGuessOne
+            };
+            prop_assert_eq!(occlusion.mode, want_mode);
+            for (got, want) in occlusion.masks.iter().zip(&masks) {
+                prop_assert_eq!(got.shape, want.shape);
+                prop_assert_eq!(got.ordinal, want.ordinal);
+                match want.shape {
+                    MaskShape::Rect | MaskShape::Ellipse => {
+                        prop_assert!(close(got.rect.left, want.rect.left), "{}", got.rect.left);
+                        prop_assert!(close(got.rect.top, want.rect.top), "{}", got.rect.top);
+                        prop_assert!(close(got.rect.width, want.rect.width), "{}", got.rect.width);
+                        prop_assert!(close(got.rect.height, want.rect.height), "{}", got.rect.height);
+                    }
+                    MaskShape::Polygon => {
+                        prop_assert_eq!(got.points.len(), want.points.len());
+                        for ((gx, gy), (wx, wy)) in got.points.iter().zip(&want.points) {
+                            prop_assert!(close(*gx, *wx), "{} vs {}", gx, wx);
+                            prop_assert!(close(*gy, *wy), "{} vs {}", gy, wy);
+                        }
+                        let min_x = want.points.iter().map(|point| point.0).fold(f32::INFINITY, f32::min);
+                        let max_x = want.points.iter().map(|point| point.0).fold(f32::NEG_INFINITY, f32::max);
+                        let min_y = want.points.iter().map(|point| point.1).fold(f32::INFINITY, f32::min);
+                        let max_y = want.points.iter().map(|point| point.1).fold(f32::NEG_INFINITY, f32::max);
+                        prop_assert!(close(got.rect.left, min_x), "{}", got.rect.left);
+                        prop_assert!(close(got.rect.top, min_y), "{}", got.rect.top);
+                        prop_assert!(close(got.rect.width, max_x - min_x), "{}", got.rect.width);
+                        prop_assert!(close(got.rect.height, max_y - min_y), "{}", got.rect.height);
+                    }
+                    MaskShape::Text => {
+                        prop_assert_eq!(got.text.clone(), want.text.clone());
+                        prop_assert!(close(got.font_size, want.font_size), "{}", got.font_size);
+                        // Expected box recomputed inline, so the glyph
+                        // factor in `label_rect` is pinned here too.
+                        #[expect(
+                            clippy::cast_precision_loss,
+                            reason = "generated labels are short"
+                        )]
+                        let glyphs = want.text.chars().count() as f32;
+                        let want_width =
+                            (got.font_size * 0.55 * glyphs.max(1.0))
+                                .min(1.0 - want.rect.left);
+                        let want_height = got.font_size.min(1.0 - want.rect.top);
+                        let want_rect = NormalizedRect {
+                            left: want.rect.left,
+                            top: want.rect.top,
+                            width: want_width,
+                            height: want_height,
+                        };
+                        prop_assert!(close(got.rect.left, want_rect.left), "{}", got.rect.left);
+                        prop_assert!(close(got.rect.top, want_rect.top), "{}", got.rect.top);
+                        prop_assert!(close(got.rect.width, want_rect.width), "{}", got.rect.width);
+                        prop_assert!(close(got.rect.height, want_rect.height), "{}", got.rect.height);
+                    }
+                }
+            }
+        }
     }
 }

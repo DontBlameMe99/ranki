@@ -29,6 +29,7 @@ protox.workspace = true
 [dev-dependencies]
 ranki-model.workspace = true
 ranki-storage.workspace = true
+proptest.workspace = true
 rusqlite = { workspace = true, features = ["hooks"] }
 
 [lints]
