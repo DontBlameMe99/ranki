@@ -56,11 +56,14 @@ impl State {
         } else {
             content_width
         };
-        let tabs = note_tabs(&state.models, add.edit.is_some());
+        let tabs = note_tabs(&state.models);
+        // An occlusion note leads with the markers and the picture, so its
+        // title comes from the fields the form shows.
+        let first_title_field = if occlusion_mode { 2 } else { 0 };
         let title = add
             .edit
             .and_then(|_| {
-                add.fields.iter().find_map(|field| {
+                add.fields.iter().skip(first_title_field).find_map(|field| {
                     let name = field.text.trim();
                     (!name.is_empty()).then(|| name.to_owned())
                 })

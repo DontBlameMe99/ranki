@@ -3,8 +3,8 @@
 use std::fs;
 
 use ranki_model::{
-    StockModelKind,
-    occlusion::{MaskShape, NormalizedRect, OcclusionMask},
+    Id, StockModelKind,
+    occlusion::{MaskShape, NormalizedRect, OcclusionMask, label_rect},
 };
 
 use crate::app::State as AppState;
@@ -98,6 +98,23 @@ pub fn seed_typst_error_scene(state: &mut AppState) {
     update_preview(state);
 }
 
+/// Opens a stored image-occlusion note and selects its label, so the scene
+/// shows the mask controls an edit offers.
+pub fn seed_edit_occlusion_scene(
+    state: &mut AppState,
+    card_id: Id,
+    note_id: Id,
+) {
+    super::open::load_note(state, card_id, note_id);
+    let occlusion = &mut state.add.occlusion;
+    occlusion.selected = occlusion
+        .masks
+        .iter()
+        .position(|mask| mask.shape.is_label())
+        .or_else(|| (!occlusion.masks.is_empty()).then_some(0));
+    occlusion.sync_label();
+}
+
 /// Seeds the image-occlusion example used by the reference artboard.
 pub fn seed_occlusion_scene(state: &mut AppState) {
     if let Some((index, _)) =
@@ -136,9 +153,18 @@ pub fn seed_occlusion_scene(state: &mut AppState) {
     }
     let occlusion = &mut state.add.occlusion;
     occlusion.image = Some(SCENE_IMAGE.to_owned());
-    occlusion.masks = [223.0, 393.0, 563.0]
+    occlusion.masks = scene_masks();
+    occlusion.selected = Some(1);
+    state.add.tag_chips = vec!["hardware".to_owned()];
+    update_preview(state);
+}
+
+/// Masks the occlusion scene draws: one per shape the editor supports.
+fn scene_masks() -> Vec<OcclusionMask> {
+    let mut masks: Vec<OcclusionMask> = [223.0, 393.0, 563.0]
         .into_iter()
-        .map(|x| OcclusionMask {
+        .enumerate()
+        .map(|(index, x)| OcclusionMask {
             shape: MaskShape::Rect,
             rect: NormalizedRect {
                 left: x / 720.0,
@@ -146,9 +172,36 @@ pub fn seed_occlusion_scene(state: &mut AppState) {
                 width: 104.0 / 720.0,
                 height: 36.0 / 340.0,
             },
+            ordinal: u32::try_from(index).unwrap_or(0).saturating_add(1),
+            ..OcclusionMask::default()
         })
         .collect();
-    occlusion.selected = Some(1);
-    state.add.tag_chips = vec!["hardware".to_owned()];
-    update_preview(state);
+    masks.push(OcclusionMask {
+        shape: MaskShape::Polygon,
+        rect: NormalizedRect {
+            left: 60.0 / 720.0,
+            top: 40.0 / 340.0,
+            width: 150.0 / 720.0,
+            height: 90.0 / 340.0,
+        },
+        points: vec![
+            (60.0 / 720.0, 90.0 / 340.0),
+            (120.0 / 720.0, 40.0 / 340.0),
+            (210.0 / 720.0, 130.0 / 340.0),
+        ],
+        ordinal: 4,
+        ..OcclusionMask::default()
+    });
+    masks.push(OcclusionMask {
+        shape: MaskShape::Text,
+        rect: label_rect(
+            (500.0 / 720.0, 300.0 / 340.0),
+            "Memory hierarchy",
+            22.0 / 340.0,
+        ),
+        text: "Memory hierarchy".to_owned(),
+        font_size: 22.0 / 340.0,
+        ..OcclusionMask::default()
+    });
+    masks
 }

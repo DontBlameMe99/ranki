@@ -23,17 +23,9 @@ use crate::theme::Space;
 /// A stock type the collection has not installed yet keeps its short name, so
 /// picking it installs the stock definition. Every stored type shows the name
 /// it is stored under.
-///
-/// The form cannot open an image-occlusion note for editing, so while editing
-/// it leaves that type out instead of turning a card into one it cannot open
-/// again.
-pub(super) fn note_tabs(
-    models: &[NoteModel],
-    editing: bool,
-) -> Vec<(String, usize)> {
+pub(super) fn note_tabs(models: &[NoteModel]) -> Vec<(String, usize)> {
     let mut tabs: Vec<(String, usize)> = StockModelKind::ALL
         .iter()
-        .filter(|kind| !(editing && **kind == StockModelKind::ImageOcclusion))
         .filter_map(|kind| {
             let (index, model) = models
                 .iter()
@@ -49,9 +41,6 @@ pub(super) fn note_tabs(
         })
         .collect();
     for (index, model) in models.iter().enumerate() {
-        if editing && model.is_image_occlusion() {
-            continue;
-        }
         if !tabs.iter().any(|(_, chosen)| *chosen == index) {
             tabs.push((model.name.clone(), index));
         }

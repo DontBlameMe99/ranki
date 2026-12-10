@@ -3,6 +3,7 @@
 //! Masks live in image-relative coordinates, so the same numbers are written to
 //! Anki's `Occlusion` field and drawn by the add-card editor.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -15,11 +16,13 @@ pub const MIN_MASK_SIZE: f32 = 0.01;
 /// Pattern offset so repeated masks do not stack on the same spot.
 const DEFAULT_STEP: f32 = 0.04;
 
-/// Shape kinds the editor can draw.
+/// Shape kinds Anki stores in an `Occlusion` field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaskShape {
     Rect,
     Ellipse,
+    Polygon,
+    Text,
 }
 
 impl MaskShape {
@@ -29,7 +32,17 @@ impl MaskShape {
         match self {
             Self::Rect => "rect",
             Self::Ellipse => "ellipse",
+            Self::Polygon => "polygon",
+            Self::Text => "text",
         }
+    }
+
+    /// True for a label, which is drawn on both card sides and hides nothing.
+    ///
+    /// Anki writes a label as `c0`, so it never makes a card.
+    #[must_use]
+    pub const fn is_label(self) -> bool {
+        matches!(self, Self::Text)
     }
 }
 
@@ -100,24 +113,102 @@ pub fn contain_rect(
 }
 
 /// One drawn occlusion shape.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct OcclusionMask {
     pub shape: MaskShape,
+    /// Bounding box in image-relative coordinates. For a label it holds the
+    /// corner it is drawn from and the box its text covers.
     pub rect: NormalizedRect,
+    /// Closed outline in image-relative coordinates; polygon masks only.
+    pub points: Vec<(f32, f32)>,
+    /// Text drawn on the image; text masks only.
+    pub text: String,
+    /// Height of a text mask's glyphs as a fraction of the image height.
+    pub font_size: f32,
+    /// One-based cloze ordinal. A label carries `0` and makes no card.
+    pub ordinal: u32,
+}
+
+impl Default for OcclusionMask {
+    fn default() -> Self {
+        Self {
+            shape: MaskShape::Rect,
+            rect: NormalizedRect {
+                left: 0.0,
+                top: 0.0,
+                width: 0.0,
+                height: 0.0,
+            },
+            points: Vec::new(),
+            text: String::new(),
+            font_size: 0.0,
+            ordinal: 0,
+        }
+    }
 }
 
 impl OcclusionMask {
-    /// Anki's marker for this shape on card `ordinal` (one-based).
+    /// A rectangle mask hiding `ordinal`.
     #[must_use]
-    pub fn marker(&self, ordinal: u32) -> String {
-        format!(
-            "{{{{c{ordinal}::image-occlusion:{}:left={}:top={}:width={}:height={}}}}}",
+    pub fn rect(rect: NormalizedRect, ordinal: u32) -> Self {
+        Self {
+            shape: MaskShape::Rect,
+            rect,
+            ordinal,
+            ..Self::default()
+        }
+    }
+
+    /// Anki's marker for this shape.
+    #[must_use]
+    pub fn marker(&self, hides_inactive: bool) -> String {
+        let mut marker = format!(
+            "{{{{c{}::image-occlusion:{}:left={}:top={}",
+            self.ordinal,
             self.shape.as_str(),
             ratio(self.rect.left),
             ratio(self.rect.top),
-            ratio(self.rect.width),
-            ratio(self.rect.height),
-        )
+        );
+        match self.shape {
+            MaskShape::Rect => {
+                let _ = write!(
+                    marker,
+                    ":width={}:height={}",
+                    ratio(self.rect.width),
+                    ratio(self.rect.height)
+                );
+            }
+            MaskShape::Ellipse => {
+                let _ = write!(
+                    marker,
+                    ":rx={}:ry={}",
+                    ratio(self.rect.width / 2.0),
+                    ratio(self.rect.height / 2.0)
+                );
+            }
+            MaskShape::Polygon => {
+                let points = self
+                    .points
+                    .iter()
+                    .map(|(x, y)| format!("{},{}", ratio(*x), ratio(*y)))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let _ = write!(marker, ":points={points}");
+            }
+            MaskShape::Text => {
+                let _ = write!(
+                    marker,
+                    ":text={}:scale=1:fs={}",
+                    escape_property(&self.text),
+                    ratio(self.font_size)
+                );
+            }
+        }
+        if hides_inactive {
+            marker.push_str(":oi=1");
+        }
+        marker.push_str("}}");
+        marker
     }
 
     /// Mask center, for placing the cloze label.
@@ -148,17 +239,19 @@ pub fn default_mask(count: usize) -> OcclusionMask {
     OcclusionMask {
         shape: MaskShape::Rect,
         rect,
+        ..OcclusionMask::default()
     }
 }
 
 /// Anki's `Occlusion` field: one marker per mask, joined by `<br>`.
 #[must_use]
-pub fn occlusion_field(masks: &[OcclusionMask]) -> String {
+pub fn occlusion_field(
+    masks: &[OcclusionMask],
+    hides_inactive: bool,
+) -> String {
     let mut markers = Vec::with_capacity(masks.len());
-    for (index, mask) in masks.iter().enumerate() {
-        let ordinal =
-            u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1);
-        markers.push(mask.marker(ordinal));
+    for mask in masks {
+        markers.push(mask.marker(hides_inactive));
     }
     markers.join("<br>")
 }
@@ -182,9 +275,10 @@ pub fn image_occlusion_fields(
     comments: &str,
     image: &str,
     masks: &[OcclusionMask],
+    hides_inactive: bool,
 ) -> Vec<String> {
     vec![
-        occlusion_field(masks),
+        occlusion_field(masks, hides_inactive),
         image_field(image),
         header.to_owned(),
         back_extra.to_owned(),
@@ -268,12 +362,92 @@ pub fn ratio(value: f32) -> String {
     }
 }
 
+/// Reads a normalized coordinate the way markers store it.
+///
+/// Old notes hold percentages instead of fractions, so a number above one is
+/// divided by a hundred, as Anki's own reader does.
+#[must_use]
+pub fn parse_ratio(text: &str) -> Option<f32> {
+    let trimmed = text.trim();
+    let (digits, percent) = trimmed
+        .strip_suffix('%')
+        .map_or((trimmed, false), |digits| (digits, true));
+    let value: f32 = digits.trim().parse().ok()?;
+    if !value.is_finite() {
+        return None;
+    }
+    let ratio = if percent || value > 1.0 {
+        value / 100.0
+    } else {
+        value
+    };
+    Some(ratio.clamp(0.0, 1.0))
+}
+
+/// Reads a text label's resize factor. It is a multiplier, not a coordinate.
+#[must_use]
+pub fn parse_scale(text: &str) -> Option<f32> {
+    let value: f32 = text.trim().parse().ok()?;
+    (value.is_finite() && value > 0.0).then_some(value)
+}
+
+/// Escapes a property value the way Anki writes it in a marker.
+fn escape_property(text: &str) -> String {
+    text.replace('\\', "\\\\").replace(':', "\\:")
+}
+
+/// Box a text label covers, from the corner it is drawn at.
+///
+/// Anki keeps only a label's corner and font size, so its box is estimated
+/// from the default font's average glyph width.
+#[must_use]
+pub fn label_rect(
+    corner: (f32, f32),
+    text: &str,
+    font_size: f32,
+) -> NormalizedRect {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "labels are short, so their character count stays exact"
+    )]
+    let glyphs = text.chars().count() as f32;
+    NormalizedRect {
+        left: corner.0,
+        top: corner.1,
+        width: (font_size * 0.55 * glyphs.max(1.0)).min(1.0 - corner.0),
+        height: font_size.min(1.0 - corner.1),
+    }
+}
+
+/// Box around an outline, or `None` when it has no points.
+#[must_use]
+pub fn outline_bounds(points: &[(f32, f32)]) -> Option<NormalizedRect> {
+    let first = points.first()?;
+    let mut left = first.0;
+    let mut right = first.0;
+    let mut top = first.1;
+    let mut bottom = first.1;
+    for (x, y) in points {
+        left = left.min(*x);
+        right = right.max(*x);
+        top = top.min(*y);
+        bottom = bottom.max(*y);
+    }
+    Some(NormalizedRect {
+        left,
+        top,
+        width: right - left,
+        height: bottom - top,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         MaskShape, NormalizedRect, OcclusionMask, contain_rect, default_mask,
         image_field, image_occlusion_fields, import_image, is_image_name,
-        occlusion_field, ratio, relative_position,
+        label_rect, occlusion_field, outline_bounds, parse_ratio, parse_scale,
+        ratio, relative_position,
     };
     use crate::image_occlusion::ShapeKind;
     use crate::parse_image_occlusion_field;
@@ -296,11 +470,8 @@ mod tests {
 
     #[test]
     fn rect_marker_round_trips_through_the_parser() {
-        let mask = OcclusionMask {
-            shape: MaskShape::Rect,
-            rect: rect(0.25, 0.125, 0.5, 0.25),
-        };
-        let marker = mask.marker(1);
+        let mask = OcclusionMask::rect(rect(0.25, 0.125, 0.5, 0.25), 1);
+        let marker = mask.marker(false);
         assert_eq!(
             marker,
             "{{c1::image-occlusion:rect:left=0.25:top=0.125:width=0.5:height=0.25}}"
@@ -323,24 +494,94 @@ mod tests {
     }
 
     #[test]
-    fn ellipse_markers_get_one_ordinal_each_in_order() {
+    fn ellipse_markers_carry_radii_the_way_anki_draws_them() {
+        let mask = OcclusionMask {
+            shape: MaskShape::Ellipse,
+            rect: rect(0.1, 0.2, 0.3, 0.4),
+            ordinal: 1,
+            ..OcclusionMask::default()
+        };
+        let marker = mask.marker(false);
+        assert_eq!(
+            marker,
+            "{{c1::image-occlusion:ellipse:left=0.1:top=0.2:rx=0.15:ry=0.2}}"
+        );
+        let parsed = parse_image_occlusion_field(&marker);
+        assert_eq!(
+            parsed.shapes[0].properties.get("rx").map(String::as_str),
+            Some("0.15")
+        );
+    }
+
+    #[test]
+    fn field_markers_keep_their_own_ordinals_and_hide_flag() {
         let masks = [
             OcclusionMask {
                 shape: MaskShape::Ellipse,
                 rect: rect(0.1, 0.2, 0.3, 0.4),
+                ordinal: 1,
+                ..OcclusionMask::default()
             },
-            OcclusionMask {
-                shape: MaskShape::Rect,
-                rect: rect(0.5, 0.5, 0.2, 0.1),
-            },
+            OcclusionMask::rect(rect(0.5, 0.5, 0.2, 0.1), 3),
         ];
-        let field = occlusion_field(&masks);
+        let field = occlusion_field(&masks, true);
         let parsed = parse_image_occlusion_field(&field);
         assert_eq!(parsed.shapes.len(), 2);
         assert_eq!(parsed.shapes[0].ordinals, [1]);
-        assert_eq!(parsed.shapes[1].ordinals, [2]);
+        assert_eq!(parsed.shapes[1].ordinals, [3], "ordinals are preserved");
         assert_eq!(parsed.shapes[0].shape, ShapeKind::Ellipse);
-        assert!(field.contains("<br>{{c2::image-occlusion:rect:"));
+        assert!(field.contains("<br>{{c3::image-occlusion:rect:"));
+        assert_eq!(
+            parsed.shapes[1].properties.get("oi").map(String::as_str),
+            Some("1")
+        );
+    }
+
+    #[test]
+    fn polygon_markers_round_trip_their_outline() {
+        let mask = OcclusionMask {
+            shape: MaskShape::Polygon,
+            points: vec![(0.1, 0.2), (0.5, 0.2), (0.3, 0.6)],
+            ordinal: 2,
+            ..OcclusionMask::default()
+        };
+        let marker = mask.marker(false);
+        assert_eq!(
+            marker,
+            "{{c2::image-occlusion:polygon:left=0:top=0:points=0.1,0.2 0.5,0.2 0.3,0.6}}"
+        );
+        let parsed = parse_image_occlusion_field(&marker);
+        assert_eq!(parsed.shapes[0].shape, ShapeKind::Polygon);
+        assert_eq!(
+            parsed.shapes[0]
+                .properties
+                .get("points")
+                .map(String::as_str),
+            Some("0.1,0.2 0.5,0.2 0.3,0.6")
+        );
+    }
+
+    #[test]
+    fn label_markers_hold_escaped_text_and_make_no_card() {
+        let mask = OcclusionMask {
+            shape: MaskShape::Text,
+            rect: rect(0.2, 0.3, 0.2, 0.05),
+            text: "a:b \\ c".to_owned(),
+            font_size: 0.05,
+            ordinal: 0,
+            ..OcclusionMask::default()
+        };
+        let marker = mask.marker(false);
+        assert_eq!(
+            marker,
+            r"{{c0::image-occlusion:text:left=0.2:top=0.3:text=a\:b \\ c:scale=1:fs=0.05}}"
+        );
+        let parsed = parse_image_occlusion_field(&marker);
+        assert_eq!(parsed.shapes[0].ordinals, [0]);
+        assert_eq!(
+            parsed.shapes[0].properties.get("text").map(String::as_str),
+            Some("a:b \\ c")
+        );
     }
 
     #[test]
@@ -372,14 +613,29 @@ mod tests {
     }
 
     #[test]
+    fn outlines_are_measured_from_their_points() {
+        let bounds =
+            outline_bounds(&[(0.3, 0.1), (0.5, 0.4), (0.2, 0.6)]).expect("box");
+        assert_eq!(bounds, rect(0.2, 0.1, 0.3, 0.5));
+        assert_eq!(outline_bounds(&[]), None);
+    }
+
+    #[test]
+    fn label_boxes_follow_their_text_and_font_size() {
+        let short = label_rect((0.1, 0.2), "A", 0.05);
+        let long = label_rect((0.1, 0.2), "A longer label", 0.05);
+        assert!(long.width > short.width);
+        assert_eq!(short.height, 0.05);
+    }
+
+    #[test]
     fn field_values_follow_the_stock_model_order() {
-        let masks = [OcclusionMask {
-            shape: MaskShape::Rect,
-            rect: rect(0.1, 0.1, 0.2, 0.2),
-        }];
-        let fields = image_occlusion_fields("H", "B", "C", "pic.png", &masks);
+        let masks = [OcclusionMask::rect(rect(0.1, 0.1, 0.2, 0.2), 1)];
+        let fields =
+            image_occlusion_fields("H", "B", "C", "pic.png", &masks, true);
         assert_eq!(fields.len(), 5);
         assert!(fields[0].starts_with("{{c1::image-occlusion:rect:"));
+        assert!(fields[0].ends_with(":oi=1}}"));
         assert_eq!(fields[1], "<img src=\"pic.png\">");
         assert_eq!(&fields[2..], ["H", "B", "C"]);
         assert_eq!(image_field("a.png"), "<img src=\"a.png\">");
@@ -434,6 +690,25 @@ mod tests {
         assert_eq!(ratio(0.5), "0.5");
         assert_eq!(ratio(0.0), "0");
         assert_eq!(ratio(1.0), "1");
+    }
+
+    #[test]
+    fn label_scales_read_as_plain_multipliers() {
+        assert_eq!(parse_scale("1.5"), Some(1.5));
+        assert_eq!(parse_scale(".5"), Some(0.5));
+        assert_eq!(parse_scale("0"), None);
+        assert_eq!(parse_scale("-1"), None);
+        assert_eq!(parse_scale(""), None);
+    }
+
+    #[test]
+    fn stored_ratios_read_fractions_and_percentages() {
+        assert_eq!(parse_ratio(".2325"), Some(0.2325));
+        assert_eq!(parse_ratio("0.5"), Some(0.5));
+        assert_eq!(parse_ratio("25%"), Some(0.25));
+        assert_eq!(parse_ratio("25"), Some(0.25), "old notes hold percentages");
+        assert_eq!(parse_ratio(""), None);
+        assert_eq!(parse_ratio("wide"), None);
     }
 
     fn scratch(name: &str) -> PathBuf {

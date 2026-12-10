@@ -22,6 +22,9 @@ mod tags;
 
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+use ranki_model::occlusion::OcclusionMask;
+
 use ranki_model::Id;
 use rune::TextEdit;
 
@@ -33,8 +36,8 @@ use self::occlusion::Occlusion;
 pub use self::actions::handle;
 pub use self::open::{edit_note, end_session, refresh};
 pub use self::scenes::{
-    seed_cloze_scene, seed_long_edit_scene, seed_occlusion_scene,
-    seed_typst_error_scene, seed_typst_scene,
+    seed_cloze_scene, seed_edit_occlusion_scene, seed_long_edit_scene,
+    seed_occlusion_scene, seed_typst_error_scene, seed_typst_scene,
 };
 
 /// State owned by the add/edit card form.
@@ -137,6 +140,20 @@ impl State {
             session_active: false,
             revision: 0,
         }
+    }
+
+    /// Picture the occlusion editor holds, when it holds one.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn occlusion_image(&self) -> Option<&str> {
+        self.occlusion.image.as_deref()
+    }
+
+    /// Masks the occlusion editor holds.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn occlusion_masks(&self) -> &[OcclusionMask] {
+        &self.occlusion.masks
     }
 }
 

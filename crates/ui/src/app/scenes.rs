@@ -29,6 +29,7 @@ pub const SCENES: &[Scene] = &[
     ("typing-answer", scene_typing_answer),
     ("add", scene_add),
     ("add-occlusion", scene_add_occlusion),
+    ("edit-occlusion", scene_edit_occlusion),
     ("add-long", scene_add_long),
     ("add-typst", scene_add_typst),
     ("add-typst-error", scene_add_typst_error),
@@ -224,6 +225,29 @@ fn scene_add_occlusion(state: &mut State) {
     add_card::refresh(state);
     add_card::seed_occlusion_scene(state);
 }
+/// Opens a stored image-occlusion note in the form, masks and all.
+fn scene_edit_occlusion(state: &mut State) {
+    let Some((card_id, note_id)) = state
+        .store
+        .browse_cards("")
+        .ok()
+        .into_iter()
+        .flatten()
+        .find_map(|entry| {
+            let card = state.store.card(entry.card_id).ok().flatten()?;
+            let note = state.store.note(card.note_id).ok().flatten()?;
+            let model = state
+                .models
+                .iter()
+                .find(|model| model.id == note.model_id)?;
+            model.is_image_occlusion().then_some((card.id, note.id))
+        })
+    else {
+        return;
+    };
+    add_card::seed_edit_occlusion_scene(state, card_id, note_id);
+}
+
 fn scene_statistics(state: &mut State) {
     state.view = View::Statistics;
     statistics::seed_scene(state);

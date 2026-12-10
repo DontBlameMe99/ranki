@@ -32,7 +32,8 @@ pub(super) fn add_shortcuts(
             .is_some_and(NoteModel::is_image_occlusion)
         {
             if event.mods.shift {
-                let index = state.add.occlusion.masks.len().saturating_sub(1);
+                let last = state.add.occlusion.masks.len().saturating_sub(1);
+                let index = state.add.occlusion.selected.unwrap_or(last);
                 state.add.occlusion.remove_mask(index);
                 state.add.errors.remove("masks");
             } else {

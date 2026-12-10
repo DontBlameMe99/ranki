@@ -488,8 +488,9 @@ fn deck_actions(state: &AppState, ids: Vec<Id>, choice: Option<Id>) -> El {
 }
 
 /// The installed note types a selection can turn into, leaving out the image
-/// occlusion type the editor cannot open. The add form lists uninstalled stock
-/// types with id 0 in the same cache, and those have no model to write.
+/// occlusion type, whose masks a plain field change cannot build. The add form
+/// lists uninstalled stock types with id 0 in the same cache, and those have no
+/// model to write.
 fn note_type_choices(state: &AppState) -> Vec<&NoteModel> {
     state
         .models
