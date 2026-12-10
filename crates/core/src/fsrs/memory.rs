@@ -765,7 +765,11 @@ impl<'a> Scanner<'a> {
         }
         let token_bytes = self.bytes.get(start..self.pos)?;
         let text = from_utf8(token_bytes).ok()?;
-        let number = text.parse::<f64>().ok()?;
+        // Validate acceptance with serde_json, the parser the old map
+        // path and the fallback wrap both use: the two parsers disagree
+        // on overflow boundaries, and the scan must not reject (or
+        // accept) objects the fallback treats the other way.
+        let number = serde_json::from_str::<f64>(text).ok()?;
         if !number.is_finite() {
             return None;
         }

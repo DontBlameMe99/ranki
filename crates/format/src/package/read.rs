@@ -319,7 +319,7 @@ pub(super) fn write_temp_collection(
             )));
         }
         file.write_all(buffer.get(..count).unwrap_or_default())
-            .map_err(stream_error)?;
+            .map_err(io_error("cannot write temporary collection"))?;
     }
     file.flush()
         .map_err(io_error("cannot flush temporary collection"))?;
