@@ -11,14 +11,14 @@ machine.
 With [Nix](https://nixos.org/download/) installed:
 
 ```bash
-nix profile add "git+https://github.com/DontBlameMe99/ranki?ref=latest"
+nix profile add github:DontBlameMe99/ranki/latest
 ranki
 ```
 
 Run it without installing:
 
 ```bash
-nix run "git+https://github.com/DontBlameMe99/ranki?ref=latest"
+nix run github:DontBlameMe99/ranki/latest
 ```
 
 Build from a checkout:
@@ -149,7 +149,7 @@ Add Ranki as a flake input tracking the `latest` tag:
 
 ```nix
 {
-  inputs.ranki.url = "git+https://github.com/DontBlameMe99/ranki?ref=latest";
+  inputs.ranki.url = "github:DontBlameMe99/ranki/latest";
 }
 ```
 
