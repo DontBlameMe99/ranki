@@ -293,28 +293,54 @@ jobs:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
           extra_nix_config: |
             experimental-features = nix-command flakes
+            extra-substituters = https://ranki.cachix.org
+            extra-trusted-public-keys = ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=
 
-      # Pulls from the cache and, outside pull requests, pushes paths
-      # built here, buildDepsOnly included. Daemon mode leaves substituted
-      # paths alone, so nothing cache.nixos.org already serves gets pushed
-      # again. The 815 MiB vendor tree is filtered out: consumers never
-      # need it and CI rebuilds it in minutes. Fork pull requests have no
-      # secrets: they pull read-only and skip the push.
-      - name: Require the cache token
+      # Pulls from the cache on every event. The push step below is the
+      # only step that uploads, and it does not run on pull requests, so a
+      # pull request runner never receives the cache token and cannot push
+      # no matter what its build produces. Pushes are explicit and final:
+      # one `cachix push` of ./result after the build, uploading its closure
+      # minus paths the cache already holds, then a pin for the kept root.
+      # The daemon mode this replaces pushed every path as it was built,
+      # intermediates included. The 857 MiB cargo vendor tree and the
+      # deps-only build rode along inside another path's closure even
+      # though pushFilter excluded them by name, so each lockfile change
+      # added well over a gigabyte to a cache capped at 5 GiB.
+      - run: nix build .#packages.x86_64-linux.default --print-build-logs -o result
+
+      - name: Push the package to the cache
         if: github.event_name != 'pull_request'
         env:
           CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          CACHE_REF: ${{ inputs.cache_ref }}
         run: |
+          set -euo pipefail
           if [ -z "$CACHIX_AUTH_TOKEN" ]; then
             echo "::error::CACHIX_AUTH_TOKEN is not set, so nothing would be pushed to the cache"
             exit 1
           fi
-
-      - uses: cachix/cachix-action@v18
-        with:
-          name: ranki
-          authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
-          skipPush: "${{ github.event_name == 'pull_request' }}"
-          pushFilter: "(-ranki-cargo-vendor(-sources)?$)"
-
-      - run: nix build .#packages.x86_64-linux.default --print-build-logs
+          pin=""
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+            pin="$REF_NAME"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            pin="main"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$CACHE_REF" ]; then
+            pin="$CACHE_REF"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REF_TYPE" = "tag" ]; then
+            pin="$REF_NAME"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REF_NAME" = "main" ]; then
+            pin="main"
+          fi
+          export PIN="$pin"
+          nix shell nixpkgs#cachix --command bash -c '
+            set -euo pipefail
+            cachix authtoken "$CACHIX_AUTH_TOKEN"
+            cachix push ranki ./result
+            if [ -n "$PIN" ]; then
+              cachix pin ranki "$PIN" ./result --keep-revisions 1
+            fi
+          '

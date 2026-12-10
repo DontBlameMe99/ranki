@@ -313,7 +313,8 @@ jobs:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
           extra_nix_config: |
             experimental-features = nix-command flakes
-
+            extra-substituters = https://ranki.cachix.org
+            extra-trusted-public-keys = ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=
       - name: Require the cache token
         env:
           CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
@@ -323,13 +324,24 @@ jobs:
             exit 1
           fi
 
-      - uses: cachix/cachix-action@v18
-        with:
-          name: ranki
-          authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
-          pushFilter: "(-ranki-cargo-vendor(-sources)?$)"
+      # Explicit push of the built package only, as in ci.yml. The daemon
+      # mode this replaces also pushed the build intermediates (the cargo
+      # vendor tree and the deps-only build) as they were built.
+      - run: nix build .#packages.x86_64-linux.default --print-build-logs -o result
 
-      - run: nix build .#packages.x86_64-linux.default --print-build-logs
+      - name: Push the package to the cache and pin it
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          nix shell nixpkgs#cachix --command bash -c '
+            set -euo pipefail
+            cachix authtoken "$CACHIX_AUTH_TOKEN"
+            cachix push ranki ./result
+            cachix pin ranki latest ./result --keep-revisions 1
+            cachix pin ranki "v$VERSION" ./result --keep-revisions 1
+          '
 
   publish:
     name: Publish the release
