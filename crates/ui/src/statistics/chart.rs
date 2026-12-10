@@ -169,7 +169,9 @@ pub(super) fn axis_ends(
 
 #[cfg(test)]
 mod tests {
-    use super::{MIN_BAR, PEAK_HEIGHT, bar_height, geometry};
+    use proptest::prelude::*;
+
+    use super::{MIN_BAR, PEAK_HEIGHT, bar_height, geometry, part};
     use crate::theme::Space;
 
     #[test]
@@ -188,5 +190,64 @@ mod tests {
         let (gap, bar) = geometry(926.0, 12);
         assert_eq!(gap, Space::RELATED);
         assert!((bar - 66.2).abs() < 0.2, "bar width {bar}");
+    }
+
+    // ad019c89: a u16 count clamp flattened every bar past 65,535 reviews,
+    // so shares are computed in tenths of a percent at any count.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        #[test]
+        fn part_is_the_u128_share_in_tenths(
+            pair in (0u64..1_000_000_000).prop_flat_map(|total| {
+                (Just(total), 0..=total)
+            })
+        ) {
+            let (total_raw, count_raw) = pair;
+            let total = usize::try_from(total_raw).unwrap_or_default();
+            let count = usize::try_from(count_raw).unwrap_or_default();
+            let want_tenths = if total_raw == 0 {
+                0
+            } else {
+                u64::try_from(
+                    u128::from(count_raw)
+                        .saturating_mul(1_000)
+                        .div_euclid(u128::from(total_raw)),
+                )
+                .unwrap_or_default()
+            };
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "a share of at most 1000 tenths is exact in f32"
+            )]
+            let want = want_tenths as f32;
+            prop_assert!(
+                (part(count, total) - want).abs() <= 0.001,
+                "{} of {}",
+                count,
+                total
+            );
+        }
+
+        #[test]
+        fn bar_height_stays_on_the_plot_and_grows_with_value(
+            peak in 1usize..1_000_000_000,
+            first in 0usize..1_000_000_000,
+            extra in 0usize..1_000_000_000,
+        ) {
+            prop_assume!(first <= peak);
+            let later_value = first.saturating_add(extra).min(peak);
+            let early = bar_height(first, peak);
+            let late = bar_height(later_value, peak);
+            prop_assert!((MIN_BAR..=PEAK_HEIGHT).contains(&early), "{}", early);
+            prop_assert!((MIN_BAR..=PEAK_HEIGHT).contains(&late), "{}", late);
+            prop_assert!(late >= early - 0.001, "{} after {}", late, early);
+            // Anchors so a flat or count-clamping bar cannot pass.
+            prop_assert!((bar_height(peak, peak) - PEAK_HEIGHT).abs() <= 0.001);
+            prop_assert!((bar_height(80_000, 100_000) - 120.0).abs() <= 0.001);
+            if first == 0 {
+                prop_assert!((early - MIN_BAR).abs() <= 0.001, "{}", early);
+            }
+        }
     }
 }

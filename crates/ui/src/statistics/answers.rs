@@ -245,7 +245,9 @@ fn correct(percents: &[usize; 4], total: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::shares;
+    use proptest::prelude::*;
+
+    use super::{correct, shares};
 
     #[test]
     fn percents_add_up() {
@@ -259,5 +261,60 @@ mod tests {
             100,
             "a legend has to add up"
         );
+    }
+
+    // 9313397a: rounding each share down left the legend at 98 or 99, so
+    // the leftover points go to the largest remainders and the whole
+    // always adds up to 100.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        #[test]
+        fn shares_add_up_and_stay_within_one_point(
+            counts in (0u32..1_000_000, 0u32..1_000_000, 0u32..1_000_000, 0u32..1_000_000)
+        ) {
+            let ratings = [
+                usize::try_from(counts.0).unwrap_or_default(),
+                usize::try_from(counts.1).unwrap_or_default(),
+                usize::try_from(counts.2).unwrap_or_default(),
+                usize::try_from(counts.3).unwrap_or_default(),
+            ];
+            let total = ratings.iter().copied().fold(0_usize, usize::saturating_add);
+            let percents = shares(&ratings, total);
+            if total == 0 {
+                prop_assert_eq!(percents, [0; 4]);
+                prop_assert_eq!(correct(&percents, total), "\u{2013}");
+            } else {
+                prop_assert_eq!(
+                    percents.iter().copied().fold(0_usize, usize::saturating_add),
+                    100
+                );
+                // The leftover points belong to the largest remainders,
+                // ties to the lower index, so the expected shares are exact.
+                let mut want = [0_usize; 4];
+                let mut remainders = [0_usize; 4];
+                let mut assigned = 0_usize;
+                for index in 0..4 {
+                    let scaled = ratings[index].saturating_mul(100);
+                    want[index] = scaled.div_euclid(total);
+                    remainders[index] = scaled.rem_euclid(total);
+                    assigned = assigned.saturating_add(want[index]);
+                }
+                let mut order = [0_usize, 1, 2, 3];
+                order.sort_unstable_by(|left, right| {
+                    remainders[*right]
+                        .cmp(&remainders[*left])
+                        .then_with(|| left.cmp(right))
+                });
+                for index in order.iter().take(100_usize.saturating_sub(assigned)) {
+                    want[*index] = want[*index].saturating_add(1);
+                }
+                prop_assert_eq!(percents, want);
+                prop_assert_eq!(
+                    correct(&percents, total),
+                    format!("{}%", 100_usize.saturating_sub(percents[0]))
+                );
+            }
+        }
     }
 }

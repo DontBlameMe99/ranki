@@ -391,6 +391,13 @@ fn percent_decode(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+    use proptest::string::string_regex;
+
+    use super::decode_entities;
+    use super::encode_entities;
     use super::latex_media_names;
     use super::media_reference_names;
     use super::percent_decode;
@@ -655,5 +662,116 @@ mod tests {
             media_reference_names(r#"@import "_theme.css";"#, true),
             ["_theme.css"]
         );
+    }
+
+    // Reference handling generalized from fb2b63a3 (keep a reference as the
+    // note wrote it), 84ce22c6 (keep filename case), and f4a9d671 (LaTeX
+    // media names), plus the entity round trip the sort-field work in
+    // 4e7906df stands on.
+
+    fn media_name(words: (&str, &str)) -> String {
+        format!("{} {}.PNG", words.0, words.1)
+    }
+
+    fn name_strategy() -> impl Strategy<Value = String> {
+        (
+            string_regex("[a-zA-Z0-9é]{1,8}").unwrap(),
+            string_regex("[a-zA-Z0-9é]{1,8}").unwrap(),
+        )
+            .prop_map(|words| media_name((&words.0, &words.1)))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn encoded_entities_decode_back_to_the_input(
+            chars in vec(
+                select(vec![
+                    'a', '&', '<', '>', '"', '\'', '#', '3', '9', ';', 'é', ' ',
+                ]),
+                0..40,
+            )
+        ) {
+            let text: String = chars.iter().collect();
+            let encoded = encode_entities(&text);
+            let decoded = decode_entities(&encoded);
+            prop_assert_eq!(decoded.as_ref(), text.as_str());
+        }
+
+        #[test]
+        fn references_are_found_exactly_as_written(
+            name in name_strategy(),
+            sound in name_strategy(),
+        ) {
+            prop_assume!(name != sound);
+            let text = format!(
+                "<img src=\"{name}\"> [sound:{sound}] url(\"{name}\") {name}"
+            );
+            let found = media_reference_names(&text, true);
+            prop_assert!(
+                found.iter().filter(|n| *n == &name).count() >= 2,
+                "{name} in {found:?}"
+            );
+            prop_assert!(found.contains(&sound), "{sound} in {found:?}");
+            let plain = media_reference_names(&name, true);
+            prop_assert!(plain.iter().all(|n| n != &name), "{found:?}");
+        }
+
+        #[test]
+        fn an_identity_lookup_leaves_every_reference_alone(
+            name in name_strategy(),
+            sound in name_strategy(),
+        ) {
+            let lookup = |found: &str| Some(found.to_owned());
+            let text = format!("<img src=\"{name}\"> [sound:{sound}] {name}");
+            let rewritten = rewrite_media_references(&text, &lookup, true);
+            prop_assert_eq!(rewritten.as_ref(), text.as_str());
+        }
+
+        #[test]
+        fn a_renamed_file_is_written_literally_never_percent_encoded(
+            plain in string_regex("[a-z]{1,6}").unwrap(),
+            stored in name_strategy(),
+        ) {
+            let shown = format!("{plain}%20pic.png");
+            let decoded = format!("{plain} pic.png");
+            let lookup = |found: &str| {
+                (found == decoded).then(|| stored.clone())
+            };
+            let text = format!("<img src=\"{shown}\">");
+            let rewritten = rewrite_media_references(&text, &lookup, false);
+            prop_assert!(
+                rewritten.contains(&stored),
+                "{stored} not in {rewritten:?} (from {text:?})"
+            );
+            prop_assert!(!rewritten.contains("%20"), "{rewritten:?}");
+        }
+
+        #[test]
+        fn latex_names_are_a_png_svg_pair_for_the_rendered_source(
+            left in string_regex("[a-z0-9+ ]{1,20}").unwrap(),
+            right in string_regex("[a-z0-9+ ]{1,20}").unwrap(),
+        ) {
+            let text = format!("[latex]{left}[/latex]");
+            let names = latex_media_names(&text);
+            prop_assert_eq!(names.len(), 2);
+            let png = &names[0];
+            let svg = &names[1];
+            prop_assert!(png.starts_with("latex-") && png.rsplit('.').next().is_some_and(|ext| ext.eq_ignore_ascii_case("png")), "{png}");
+            prop_assert!(svg.starts_with("latex-") && svg.rsplit('.').next().is_some_and(|ext| ext.eq_ignore_ascii_case("svg")), "{svg}");
+            prop_assert_eq!(&png[6..46], &svg[6..46]);
+            prop_assert!(
+                png[6..46].bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+                "{png}"
+            );
+            prop_assert_eq!(latex_media_names(&text), names.clone());
+            if left != right {
+                let other = latex_media_names(&format!("[latex]{right}[/latex]"));
+                prop_assert_ne!(other, names.clone());
+                let folded = format!("[latex]{}[/latex]", left.replace(' ', "\u{a0}"));
+                prop_assert_eq!(latex_media_names(&folded), names);
+            }
+        }
     }
 }

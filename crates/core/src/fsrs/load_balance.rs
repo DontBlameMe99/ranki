@@ -196,6 +196,11 @@ mod tests {
     use ranki_model::LoadBalance;
     use ranki_model::LoadBalanceDay;
 
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+
+    use crate::shared::fuzz_window;
+
     use super::balanced_interval;
     use super::easy_day_weights;
     use super::sibling_weights;
@@ -354,5 +359,70 @@ mod tests {
         assert_eq!(weights.get(6).copied(), Some(0.2));
         assert_eq!(weights.first().copied(), Some(1.0));
         assert_eq!(weights.get(10).copied(), Some(1.0));
+    }
+
+    // 5fa24574: the balanced pick always lands inside the fuzz window, and
+    // intervals past the reach (or with a minimum past it) are left to
+    // plain fuzz.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn balanced_pick_stays_in_the_fuzz_window(
+            counts in vec(0u32..50, 120),
+            weekdays in vec(0u8..7, 120),
+            siblings in vec(any::<bool>(), 120),
+            easy in vec(0u32..11, 0..=7),
+            seed in any::<u64>(),
+            interval_milli in 100u32..20_001,
+            minimum in 1u32..120,
+            span in 0u32..36_500,
+        ) {
+            let load = LoadBalance {
+                days: counts
+                    .iter()
+                    .zip(&weekdays)
+                    .zip(&siblings)
+                    .map(|((&cards, &weekday), &sibling)| LoadBalanceDay {
+                        cards,
+                        weekday,
+                        sibling,
+                    })
+                    .collect(),
+                easy_days: easy
+                    .iter()
+                    .map(|&tenths| {
+                        #[expect(
+                            clippy::cast_precision_loss,
+                            reason = "generated test values stay small and exact"
+                        )]
+                        {
+                            tenths as f32 / 10.0
+                        }
+                    })
+                    .collect(),
+            };
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "generated test values stay small and exact"
+            )]
+            let interval = interval_milli as f32 / 100.0;
+            let maximum = minimum.saturating_add(span);
+            let picked = balanced_interval(&load, seed, interval, minimum, maximum);
+            if interval >= 91.0 || minimum >= 91 {
+                prop_assert_eq!(picked, None);
+            } else {
+                let day = picked.expect("a reachable interval balances to a day");
+                let (lower, upper) = fuzz_window(interval, minimum, maximum);
+                prop_assert!(
+                    (lower..=upper).contains(&day),
+                    "{} outside {}..={} for interval {}",
+                    day,
+                    lower,
+                    upper,
+                    interval
+                );
+            }
+        }
     }
 }

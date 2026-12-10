@@ -90,6 +90,10 @@ impl Player {
 
 #[cfg(test)]
 mod tests {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+
     use super::{Player, Sink};
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
@@ -181,5 +185,45 @@ mod tests {
             ],
             "nothing is playing, so the click plays the file again"
         );
+    }
+
+    // 3a58348c: one sound at a time, and a second click on the playing
+    // sound stops it. The oracle is a plain Option of what should play.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn every_click_sequence_matches_the_toggle_oracle(
+            ops in vec((0u32..3, select(vec!["a.mp3", "b.mp3", "c.mp3"])), 0..32)
+        ) {
+            let (recorder, player) = recorder();
+            let mut oracle: Option<String> = None;
+            let mut expected: Vec<String> = Vec::new();
+            for (kind, name) in &ops {
+                let path = format!("/media/{name}");
+                match *kind {
+                    0 => {
+                        player.play(Path::new(&path));
+                        if oracle.as_deref() == Some(path.as_str()) {
+                            expected.push(String::from("stop"));
+                            oracle = None;
+                        } else {
+                            expected.push(format!("play {path}"));
+                            oracle = Some(path);
+                        }
+                    }
+                    1 => {
+                        *recorder.playing.lock().expect("playing") = None;
+                        oracle = None;
+                    }
+                    _ => {
+                        player.stop();
+                        expected.push(String::from("stop"));
+                        oracle = None;
+                    }
+                }
+                prop_assert_eq!(&calls(&recorder), &expected);
+            }
+        }
     }
 }

@@ -11,5 +11,7 @@ ranki-motion.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
 
+[dev-dependencies]
+proptest.workspace = true
 [lints]
 workspace = true

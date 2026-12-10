@@ -1060,6 +1060,10 @@ pub(crate) fn text(raw: Value) -> String {
 #[cfg(test)]
 mod tests {
 
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+
+    use super::field_tags_of;
     use super::models_from_json;
     use super::models_to_json;
 
@@ -1129,5 +1133,66 @@ mod tests {
         .to_string();
         let models = models_from_json(&entry).unwrap();
         assert_eq!(models[0].field_tags, [None, None]);
+    }
+
+    // bdf23642: a field with no stored tag keeps its slot, so later tags
+    // never shift onto the wrong field, in either reading direction.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn field_tags_stay_positional(
+            entries in vec(
+                (0u32..6, 0u32..7),
+                0..8,
+            ).prop_map(|raw| {
+                let mut items = Vec::new();
+                let mut expected = Vec::new();
+                for (index, (kind, tag)) in raw.iter().enumerate() {
+                    let key = format!("F{index}");
+                    let item = match kind {
+                        0 => {
+                            expected.push(None);
+                            serde_json::json!({"name": key, "ord": index})
+                        }
+                        1 => {
+                            expected.push(None);
+                            serde_json::json!({"name": key, "ord": index, "tag": null})
+                        }
+                        2 => {
+                            expected.push(Some(*tag));
+                            serde_json::json!({"name": key, "ord": index, "tag": tag})
+                        }
+                        3 => {
+                            expected.push(None);
+                            serde_json::json!({"name": key, "ord": index, "tag": "x"})
+                        }
+                        4 => {
+                            expected.push(None);
+                            serde_json::json!({"name": key, "ord": index, "tag": 4_294_967_296_u64})
+                        }
+                        _ => {
+                            expected.push(None);
+                            serde_json::json!({"name": key, "ord": index, "tag": -1})
+                        }
+                    };
+                    items.push(item);
+                }
+                (items, expected)
+            })
+        ) {
+            let (items, expected) = entries;
+            let array = serde_json::Value::Array(items.clone());
+            prop_assert_eq!(&field_tags_of(Some(&array)), &expected);
+            let entry = serde_json::json!({
+                "1": {"name": "Synthetic", "type": 0, "flds": items, "tmpls": []}
+            })
+            .to_string();
+            let models = models_from_json(&entry).unwrap();
+            prop_assert_eq!(&models[0].field_tags, &expected);
+            let saved = models_to_json(&models).to_string();
+            let again = models_from_json(&saved).unwrap();
+            prop_assert_eq!(&again[0].field_tags, &expected);
+        }
     }
 }

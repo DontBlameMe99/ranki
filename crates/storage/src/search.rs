@@ -544,4 +544,204 @@ mod tests {
         assert!(prop_condition("ivl<-1", 0, none).is_err());
         assert!(prop_condition("due>", 0, none).is_err());
     }
+
+    // Search classification and tokenizing, generalized from the examples
+    // pinned by d7d2e6c3 (Anki due queues and search) and 0fc8c30f (blank
+    // filtered-deck searches).
+    use proptest::collection::vec as prop_vec;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+    use proptest::string::string_regex;
+
+    use super::PlainMatch;
+    use super::build;
+    use super::needs_decks;
+    use super::needs_models;
+    use super::needs_timing;
+    use super::tokenize;
+
+    const TOKEN_POOL: [&str; 13] = [
+        "deck:Spanish",
+        "note:Basic",
+        "tag:verbs",
+        "is:due",
+        "IS:DUE",
+        "prop:due<3",
+        "prop:ivl>2",
+        "hello",
+        "Deck:x",
+        "a:b",
+        "prop:dud",
+        "is:new",
+        "",
+    ];
+
+    fn operand(token: &str) -> Option<(&str, &str)> {
+        token.split_once(':')
+    }
+
+    fn is_plain_token(token: &str) -> bool {
+        !matches!(
+            operand(token),
+            Some(("deck" | "tag" | "note" | "is" | "prop", _))
+        )
+    }
+
+    fn oracle_needs_decks(tokens: &[String], plain: PlainMatch) -> bool {
+        plain == PlainMatch::Everywhere
+            && tokens.iter().any(|t| is_plain_token(t))
+            || tokens
+                .iter()
+                .any(|t| matches!(operand(t), Some(("deck", _))))
+    }
+
+    fn oracle_needs_models(tokens: &[String], plain: PlainMatch) -> bool {
+        plain == PlainMatch::Everywhere
+            && tokens.iter().any(|t| is_plain_token(t))
+            || tokens
+                .iter()
+                .any(|t| matches!(operand(t), Some(("note", _))))
+    }
+
+    fn oracle_needs_timing(tokens: &[String]) -> bool {
+        tokens.iter().any(|token| {
+            operand(token).is_some_and(|(key, value)| {
+                (key.eq_ignore_ascii_case("is")
+                    && value.eq_ignore_ascii_case("due"))
+                    || (key.eq_ignore_ascii_case("prop")
+                        && value.get(..3).is_some_and(|name| name == "due"))
+            })
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn token_flags_match_their_oracles(
+            tokens in prop_vec(
+                (0usize..TOKEN_POOL.len()).prop_map(|i| TOKEN_POOL[i].to_owned()),
+                0..6,
+            ),
+            everywhere in any::<bool>(),
+        ) {
+            let plain = if everywhere {
+                PlainMatch::Everywhere
+            } else {
+                PlainMatch::Fields
+            };
+            prop_assert_eq!(needs_decks(&tokens, plain), oracle_needs_decks(&tokens, plain));
+            prop_assert_eq!(needs_models(&tokens, plain), oracle_needs_models(&tokens, plain));
+            prop_assert_eq!(needs_timing(&tokens), oracle_needs_timing(&tokens));
+        }
+
+        #[test]
+        fn tokenize_reads_back_quoted_and_escaped_tokens(
+            tokens in prop_vec(
+                (
+                    string_regex("[a-z]{1,6}").unwrap(),
+                    string_regex("[a-z]{1,6}").unwrap(),
+                    0u32..3,
+                ).prop_map(|(a, b, kind)| match kind {
+                    0 => a,
+                    1 => format!("{a} {b}"),
+                    _ => format!("{a}\\{b}"),
+                }),
+                0..5,
+            )
+        ) {
+            let query = tokens
+                .iter()
+                .map(|token| {
+                    if token.contains(' ') {
+                        format!("\"{token}\"")
+                    } else {
+                        token.replace('\\', "\\\\")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            prop_assert_eq!(tokenize(&query).ok(), Some(tokens));
+        }
+
+        #[test]
+        fn tokenize_errors_exactly_on_an_open_quote(
+            chars in prop_vec(
+                select(vec!['a', 'b', ' ', '"', '\\']),
+                0..60,
+            )
+        ) {
+            let text: String = chars.iter().collect();
+            let mut quoted = false;
+            let mut escaped = false;
+            for c in chars {
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == '"' {
+                    quoted = !quoted;
+                }
+            }
+            match tokenize(&text) {
+                Ok(tokens) => {
+                    prop_assert!(!quoted, "unterminated quote in {text:?}");
+                    prop_assert!(tokens.iter().all(|t| !t.is_empty()));
+                    let query = tokens
+                        .iter()
+                        .map(|t| format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\"")))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    prop_assert_eq!(tokenize(&query).ok(), Some(tokens));
+                }
+                Err(_) => prop_assert!(quoted, "rejected {text:?} with no open quote"),
+            }
+        }
+
+        #[test]
+        fn is_filters_build_their_anki_clauses(
+            word in select(vec![
+                "new", "learn", "learning", "relearn", "review",
+                "suspended", "buried", "due", "bogus", "",
+            ]),
+            upper in any::<bool>(),
+            today in -100i64..100_000,
+            cutoff in -100i64..100_000,
+        ) {
+            let value = if upper { word.to_uppercase() } else { word.to_owned() };
+            let token = format!("is:{value}");
+            let built = build(
+                &[token],
+                &[],
+                &[],
+                today,
+                0,
+                cutoff,
+                PlainMatch::Fields,
+            );
+            let expected = match word {
+                "new" => Ok(String::from("c.type = 0")),
+                "learn" | "learning" | "relearn" => {
+                    Ok(String::from("c.type IN (1, 3)"))
+                }
+                "review" => Ok(String::from("c.type IN (2, 3)")),
+                "suspended" => Ok(String::from("c.queue = -1")),
+                "buried" => Ok(String::from("c.queue IN (-2, -3)")),
+                "due" => Ok(format!(
+                    "((c.queue IN (2, 3) AND c.due <= {today}) OR (c.queue IN (1, 4) AND c.due <= {cutoff}))"
+                )),
+                _ => Err(()),
+            };
+            match (built, expected) {
+                (Ok(query), Ok(clause)) => prop_assert_eq!(query.clause, clause),
+                (Err(_), Err(())) => {}
+                (Ok(query), Err(())) => {
+                    prop_assert!(false, "is:{value} built {:?}", query.clause);
+                }
+                (Err(error), Ok(clause)) => {
+                    prop_assert!(false, "is:{value} failed {error:?}, want {clause}");
+                }
+            }
+        }
+    }
 }

@@ -1247,4 +1247,177 @@ mod tests {
             Ok(())
         }
     }
+
+    // Every row of the negation table, under every spelling of its
+    // relation, separator, and suffix (91678a00).
+    fn negation_spellings(relation: char) -> Vec<String> {
+        use crate::glyphs::commands;
+        use crate::glyphs::mathjax_glyph;
+
+        let mut spellings = vec![relation.to_string()];
+        spellings.extend(
+            commands()
+                .filter(|name| mathjax_glyph(name) == Some(relation))
+                .map(|name| format!("\\{name}")),
+        );
+        spellings
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one negation case needs its row, spelling, separator, and suffix"
+    )]
+    fn check_negation(
+        relation: char,
+        expected: &str,
+        spelling: &str,
+        sep: &str,
+        suffix: &str,
+    ) {
+        let source = format!("a\\not{sep}{spelling}{suffix}");
+        // A control word always gains its terminating space. An input space
+        // is consumed and then re-added, so only a non-space suffix changes.
+        // A trailing `\!` is spacing the rewrite drops.
+        let tail = suffix.strip_prefix("\\!").unwrap_or(suffix);
+        let gap = if expected.starts_with('\\') && !tail.starts_with(' ') {
+            " "
+        } else {
+            ""
+        };
+        let want = format!("a{expected}{gap}{tail}");
+        assert_eq!(
+            &for_renderer(&source),
+            &want,
+            "{source} (relation {relation:?})"
+        );
+    }
+
+    fn check_negation_spellings(
+        relation: char,
+        expected: &str,
+        spellings: &[String],
+    ) {
+        for spelling in spellings {
+            apply_negation_combos(relation, expected, spelling);
+        }
+    }
+
+    fn apply_negation_combos(relation: char, expected: &str, spelling: &str) {
+        const COMBOS: [(&str, &str); 6] = [
+            ("", " b"),
+            ("", "+b"),
+            ("", "\\!b"),
+            (" ", " b"),
+            (" ", "+b"),
+            (" ", "\\!b"),
+        ];
+        for (sep, suffix) in COMBOS {
+            check_negation(relation, expected, spelling, sep, suffix);
+        }
+    }
+
+    #[test]
+    fn every_negated_relation_draws_as_its_table_entry() {
+        for (relation, expected) in super::NEGATED {
+            check_negation_spellings(
+                *relation,
+                expected,
+                &negation_spellings(*relation),
+            );
+        }
+        // Hand-spelled aliases never emit a struck relation.
+        for alias in [
+            "nequiv",
+            "nleqq",
+            "ngeqq",
+            "nsubseteqq",
+            "nsupseteqq",
+            "npreceq",
+            "nsucceq",
+            "napprox",
+        ] {
+            let out = for_renderer(&format!("a\\{alias} b"));
+            assert!(!out.contains("\\not"), "{alias}: {out}");
+        }
+        // An unmapped relation keeps its source.
+        assert_eq!(for_renderer(r"a\not\epsilon b"), r"a\not\epsilon b");
+        // A few table entries pinned independently of the table itself.
+        assert_eq!(for_renderer(r"a\not\mid b"), r"a\nmid b");
+        assert_eq!(for_renderer(r"a\not\parallel b"), r"a\nparallel b");
+        assert_eq!(for_renderer(r"a\not\cong b"), r"a\ncong b");
+    }
+
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+
+    // Composed fragments still render, and rewriting settles in one pass
+    // (781b3243 draw the Anki math the card view showed as source).
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn composed_fragments_render_and_rewriting_settles(
+            start in select(vec![
+                "x", "1", r"\alpha", r"\frac{a}{b}", r"\sqrt{x}", "x^{2}",
+                r"\set{1, 2}", r"\pmod{m}",
+            ]),
+            steps in vec(
+                (
+                    0u32..3,
+                    select(vec![
+                        "y", "2", r"\beta", r"\frac{c}{d}", r"\sqrt{y}",
+                    ]),
+                    select(vec![" ", "", "+"]),
+                ),
+                0..3,
+            ),
+        ) {
+            let mut source = start.to_owned();
+            for (action, atom, sep) in &steps {
+                // A letter right after a control word joins its name, so
+                // `\alpha` followed by `y` needs the space TeX uses to end
+                // the command. That spelling is malformed input, not a
+                // fragment the rewrite must rescue.
+                let trailing_word = source
+                    .trim_end_matches(|character: char| character.is_ascii_alphabetic());
+                let ends_in_control_word = trailing_word.len() < source.len()
+                    && trailing_word.ends_with('\\');
+                let separator = if sep.is_empty() && ends_in_control_word && atom.starts_with(|character: char| character.is_ascii_alphabetic()) {
+                    " "
+                } else {
+                    *sep
+                };
+                source = match action {
+                    0 => format!("{source}{separator}{atom}"),
+                    1 => format!("\\frac{{{source}}}{{{atom}}}"),
+                    _ => format!("\\pmod{{{source}}}"),
+                };
+            }
+            let renderer = Renderer {
+                font: MathFont::stix_two_math().expect("math font"),
+                em: Dim::parse("12.0"),
+            };
+            let latex = for_renderer(&source);
+            let failure = renderer.try_render(&latex).err();
+            prop_assert!(failure.is_none(), "{source}: {latex}: {failure:?}");
+            prop_assert_eq!(for_renderer(&latex), latex, "{}", source);
+        }
+
+        /// Rewriting is total: no input string makes it panic (the fallback
+        /// keeps the source instead of failing the card).
+        #[test]
+        fn for_renderer_never_panics_on_arbitrary_text(
+            chars in vec(
+                select(vec![
+                    'a', '\\', '{', '}', '(', ')', '^', '_', '$', ' ', '1', '¢',
+                ]),
+                0..60,
+            )
+        ) {
+            let text: String = chars.iter().collect();
+            let _ = for_renderer(&text);
+            let _ = for_renderer(&for_renderer(&text));
+        }
+    }
 }

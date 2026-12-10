@@ -219,4 +219,162 @@ mod tests {
             r"\left(\begin{matrix} \begin{pmatrix} a \end{pmatrix} \end{matrix}\right)"
         );
     }
+
+    // Generated matrix trees: bare matrices gain parentheses exactly when
+    // the author did not bracket them, at any nesting (c81c3ecc, 2f7ddc80).
+    use proptest::prelude::*;
+
+    use super::OPENERS;
+
+    struct Built {
+        text: String,
+        pmatrix: usize,
+        unbracketed: usize,
+        root_bare: bool,
+    }
+
+    fn next(state: &mut u64) -> u64 {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *state >> 33
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match builds every tree shape"
+    )]
+    fn build_tree(depth: u32, state: &mut u64) -> Built {
+        let pick = next(state).rem_euclid(if depth == 0 { 2 } else { 6 });
+        match pick {
+            0 => {
+                let atom = ["x", "1", "a+b"][(next(state) % 3) as usize];
+                Built {
+                    text: atom.to_owned(),
+                    pmatrix: 0,
+                    unbracketed: 0,
+                    root_bare: false,
+                }
+            }
+            1 => {
+                let inner = build_tree(depth.saturating_sub(1), state);
+                let env = ["matrix", "smallmatrix"][(next(state) % 2) as usize];
+                Built {
+                    text: format!(
+                        "\\begin{{{env}}}{}\\end{{{env}}}",
+                        inner.text
+                    ),
+                    pmatrix: inner.pmatrix,
+                    unbracketed: inner.unbracketed.saturating_add(1),
+                    root_bare: true,
+                }
+            }
+            2 => {
+                let inner = build_tree(depth.saturating_sub(1), state);
+                Built {
+                    text: format!(
+                        "\\begin{{pmatrix}}{}\\end{{pmatrix}}",
+                        inner.text
+                    ),
+                    pmatrix: inner.pmatrix.saturating_add(1),
+                    unbracketed: inner.unbracketed,
+                    root_bare: false,
+                }
+            }
+            3 => {
+                let inner = build_tree(depth.saturating_sub(1), state);
+                let pairs = [
+                    ("(", ")"),
+                    ("[", "]"),
+                    ("\\{", "\\}"),
+                    ("|", "|"),
+                    ("\\lparen", "\\rparen"),
+                    ("\\lbrace", "\\rbrace"),
+                    ("\\langle", "\\rangle"),
+                    ("\\lfloor", "\\rfloor"),
+                ];
+                let (open, close) = pairs[(next(state) % 8) as usize];
+                Built {
+                    text: format!("{open}{}{close}", inner.text),
+                    pmatrix: inner.pmatrix,
+                    unbracketed: inner
+                        .unbracketed
+                        .saturating_sub(usize::from(inner.root_bare)),
+                    root_bare: false,
+                }
+            }
+            4 => {
+                let top = build_tree(depth.saturating_sub(1), state);
+                let bottom = build_tree(depth.saturating_sub(1), state);
+                Built {
+                    text: format!("\\frac{{{}}}{{{}}}", top.text, bottom.text),
+                    pmatrix: top.pmatrix.saturating_add(bottom.pmatrix),
+                    unbracketed: top
+                        .unbracketed
+                        .saturating_add(bottom.unbracketed),
+                    root_bare: false,
+                }
+            }
+            _ => {
+                let left = build_tree(depth.saturating_sub(1), state);
+                let right = build_tree(depth.saturating_sub(1), state);
+                Built {
+                    text: format!("{} + {}", left.text, right.text),
+                    pmatrix: left.pmatrix.saturating_add(right.pmatrix),
+                    unbracketed: left
+                        .unbracketed
+                        .saturating_add(right.unbracketed),
+                    root_bare: left.root_bare,
+                }
+            }
+        }
+    }
+
+    fn bracketed_before(out: &str, at: usize) -> bool {
+        let before = out.get(..at).unwrap_or_default().trim_end();
+        OPENERS.iter().any(|opener| before.ends_with(opener))
+    }
+
+    /// Every bare matrix left in `out` sits right behind an author bracket.
+    fn bare_matrices_bracketed(out: &str) -> bool {
+        ["\\begin{matrix}", "\\begin{smallmatrix}"]
+            .iter()
+            .all(|bare| {
+                out.match_indices(bare)
+                    .all(|(at, _)| bracketed_before(out, at))
+            })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn generated_trees_gain_exactly_the_missing_parentheses(seed in any::<u64>()) {
+            let mut state = seed.max(1);
+            let built = build_tree(3, &mut state);
+            let out = parenthesized(&built.text);
+            let want = built.pmatrix.saturating_add(built.unbracketed);
+            prop_assert_eq!(out.matches("\\begin{pmatrix}").count(), want, "{}", built.text);
+            prop_assert_eq!(out.matches("\\end{pmatrix}").count(), want, "{}", built.text);
+            prop_assert_eq!(
+                out.matches("\\begin{").count(),
+                out.matches("\\end{").count(),
+                "{}",
+                built.text
+            );
+            prop_assert!(
+                bare_matrices_bracketed(&out),
+                "bare matrix in {out} from {}",
+                built.text
+            );
+            prop_assert_eq!(parenthesized(&out), out, "{}", built.text);
+        }
+
+    }
+
+    #[test]
+    fn text_bodies_mentioning_matrices_are_untouched() {
+        let source = "\\text{\\begin{matrix} see matrix}";
+        assert_eq!(parenthesized(source), source);
+    }
 }
