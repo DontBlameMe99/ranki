@@ -11,14 +11,14 @@ machine.
 With [Nix](https://nixos.org/download/) installed:
 
 ```bash
-nix profile add git+https://github.com/DontBlameMe99/ranki
+nix profile add "git+https://github.com/DontBlameMe99/ranki?ref=latest"
 ranki
 ```
 
 Run it without installing:
 
 ```bash
-nix run git+https://github.com/DontBlameMe99/ranki
+nix run "git+https://github.com/DontBlameMe99/ranki?ref=latest"
 ```
 
 Build from a checkout:
@@ -33,6 +33,36 @@ Release archives for Linux, macOS, and Windows are on the
 with `ranki-<version>-android.apk` for Android.
 
 ![Decks on a phone-sized screen](assets/readme-phone.png)
+
+## Binary cache
+
+The flake package for `x86_64-linux` is prebuilt on Cachix at
+<https://ranki.cachix.org>. Add the cache once and installs download the
+built package instead of compiling it. Only Nix settings at the top level
+are honored, so this step is yours to make, in your own configuration.
+
+On NixOS:
+
+```nix
+nix.settings.extra-substituters = ["https://ranki.cachix.org"];
+nix.settings.extra-trusted-public-keys = [
+  "ranki.cachix.org-1:TODO-PUBLIC-KEY"
+];
+```
+
+Elsewhere, in `/etc/nix/nix.conf`:
+
+```ini
+extra-substituters = https://ranki.cachix.org
+extra-trusted-public-keys = ranki.cachix.org-1:TODO-PUBLIC-KEY
+```
+
+The flake input tracks the moving `latest` tag, and the release workflow
+builds and pushes that exact commit to the cache before it moves the tag.
+To update, run `nix flake update ranki` in your own flake and then rebuild
+however you normally do, for example with `nixos-rebuild switch` or
+`home-manager switch`. The cache holds `x86_64-linux` builds for now. Other
+systems build from source or use the release archives.
 
 ## Coming from Anki
 
@@ -115,15 +145,17 @@ Anything you leave out keeps its default.
 
 ## Home Manager
 
-Add Ranki as a flake input, with nixpkgs following your own:
+Add Ranki as a flake input tracking the `latest` tag:
 
 ```nix
 {
-  inputs.ranki.url = "git+https://github.com/DontBlameMe99/ranki";
-  inputs.ranki.inputs.nixpkgs.follows = "nixpkgs";
+  inputs.ranki.url = "git+https://github.com/DontBlameMe99/ranki?ref=latest";
 }
 ```
 
+Do not add `inputs.ranki.inputs.nixpkgs.follows`, and do not follow crane or
+rust-overlay either. A followed input builds a different derivation than CI
+built, so the cache misses and Ranki compiles locally.
 Then import the module and set what you want:
 
 ```nix
