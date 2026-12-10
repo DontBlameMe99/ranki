@@ -969,3 +969,44 @@ fn prop_due_and_ivl_match_anki() {
     );
     assert!(store.find_cards("prop:ease>2").is_err());
 }
+
+#[test]
+fn search_grammar_or_not_groups_and_unknown_operands() {
+    let (_directory, path) = fixture();
+    let mut store = Collection::open(&path).expect("open");
+    let mut labels = BTreeMap::new();
+    for (front, label) in [
+        ("alpha", "A"),
+        ("beta", "B"),
+        ("gamma", "C"),
+        ("alpha beta", "AB"),
+        ("this or that", "OR"),
+        ("meet at 12:30", "T"),
+    ] {
+        let ids = store.add_note(&note(&[front, "back"], &[])).expect("note");
+        labels.insert(ids[0], label);
+    }
+    let found = |query: &str| {
+        let mut names: Vec<&str> = store
+            .find_cards(query)
+            .unwrap_or_else(|error| panic!("{query}: {error}"))
+            .iter()
+            .map(|id| labels[id])
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(found("alpha OR beta"), ["A", "AB", "B"]);
+    assert_eq!(found("alpha beta OR gamma"), ["AB", "C"]);
+    assert_eq!(found("alpha -beta"), ["A"]);
+    assert_eq!(found("-beta"), ["A", "C", "OR", "T"]);
+    assert_eq!(found("-(alpha OR beta)"), ["C", "OR", "T"]);
+    assert_eq!(found("\"12:30\""), ["T"]);
+    assert_eq!(found("12\\:30"), ["T"]);
+    assert_eq!(found("alpha (beta OR gamma)"), ["AB"]);
+    assert_eq!(found("\"or\""), ["OR"]);
+    assert!(store.find_cards("bogus:1").is_err());
+    assert!(store.find_cards("alpha bogus:1").is_err());
+    assert!(store.browse_cards("bogus:1").is_err());
+    assert!(store.find_cards("alpha OR").is_err());
+}

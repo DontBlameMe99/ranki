@@ -16,6 +16,12 @@
 The browser's search box also matches plain text against tags, deck names, and
 note types. The other three match note fields only.
 
+Terms join with an implicit AND. `OR` is an infix operator and binds looser
+than AND, so `alpha beta OR gamma` means `(alpha beta) OR gamma`. A leading
+`-` negates a term or a group, as in `-beta` and `-(alpha OR beta)`, and
+parentheses group terms. Quotes keep words such as `or` literal. An unknown
+operand such as `bogus:1` is an error, not a plain text search. A quoted or
+escaped colon stays plain text, so `"12:30"` and `12\:30` search for a colon.
 `<OP>` is one of `=`, `!=`, `<`, `<=`, `>`, `>=`. `prop:due` counts days from
 today, so `0` is today and `-1` is yesterday, and it only reads cards in a
 queue, so new, suspended, and buried cards never match.
