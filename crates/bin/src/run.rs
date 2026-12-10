@@ -319,7 +319,8 @@ pub const fn automatic_sync_allowed(command: &Command) -> bool {
         command,
         Command::SyncAfterQuit
             | Command::Mcp
-            | Command::Check
+            | Command::Check { .. }
+            | Command::MediaPurge { .. }
             | Command::Shared { .. }
             | Command::Sync { status: true, .. }
             | Command::Decks

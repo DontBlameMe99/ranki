@@ -542,7 +542,20 @@ pub enum Command {
         force: bool,
     },
     /// Check that the collection can be read.
-    Check,
+    Check {
+        /// Delete orphan revlog rows and empty cards, then report what is left.
+        #[arg(long)]
+        fix: bool,
+        /// Include missing, unreferenced, and checksum mismatched media files.
+        #[arg(long)]
+        media: bool,
+    },
+    /// Move media files nothing refers to into the trash. Without `--yes` it only reports them.
+    MediaPurge {
+        /// Confirm the purge. Without it, files are only listed.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Serve the AnkiConnect-compatible JSON-RPC API.
     Connect {
         /// TCP port to listen on; use 0 to pick a free port.

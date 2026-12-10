@@ -80,7 +80,8 @@ pub fn run_deck_command(
         | Command::ExportColpkg { .. }
         | Command::DeckLimits { .. }
         | Command::Rollover { .. }
-        | Command::Check
+        | Command::Check { .. }
+        | Command::MediaPurge { .. }
         | Command::Connect { .. }
         | Command::Sync { .. }
         | Command::Shared { .. }
