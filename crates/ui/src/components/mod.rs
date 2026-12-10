@@ -5,6 +5,7 @@
 //! to [`AppState`], so screens name one path and no type argument.
 
 use crate::app::State as AppState;
+use ranki_components::theme::MOBILE_TOUCH_TARGET;
 use ranki_components::theme::Style;
 use rune::{Cursor, Cx, El, Icon, Tx};
 
@@ -87,6 +88,26 @@ pub fn icon_button(
     label: impl Into<String>,
 ) -> El {
     ranki_components::icon_button::<AppState>(style, tone, glyph, label)
+}
+
+/// A ghost icon button sized to the touch target, identified by `key` and
+/// running `handler` on press.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a component takes its style, tone, glyph, label, and handler"
+)]
+pub fn icon_action(
+    style: Style,
+    key: impl Into<String>,
+    glyph: &'static Icon,
+    label: &'static str,
+    handler: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    icon_button(style, Tone::Ghost, glyph, label)
+        .key(key)
+        .size(MOBILE_TOUCH_TARGET, MOBILE_TOUCH_TARGET)
+        .on_press_tx(handler)
 }
 
 /// Applies one interaction's rest, hover, pressed, and focus visuals.

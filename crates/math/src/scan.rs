@@ -4,12 +4,6 @@
 //! into the same input. Callers keep their own adapters where the shape they
 //! need differs, such as a slice instead of an end index.
 
-/// Index of the first non-whitespace byte at or after `cursor`.
-pub fn skip_spaces(text: &str, cursor: usize) -> usize {
-    let rest = text.get(cursor..).unwrap_or_default();
-    cursor.saturating_add(rest.len().saturating_sub(rest.trim_start().len()))
-}
-
 /// The control word at `at`, without its backslash, and what follows it.
 ///
 /// `at` is the backslash. A lone symbol is one character, so `\ ` and `\,`

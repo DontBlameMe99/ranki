@@ -6,6 +6,7 @@
 //! parentheses a matrix has, unless the author already bracketed it.
 
 use crate::brace_close;
+use crate::scan::control_word;
 use crate::skip_spaces;
 /// The matrix environments that draw a pair of parentheses.
 const BARE: [&str; 2] = ["matrix", "smallmatrix"];

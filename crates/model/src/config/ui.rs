@@ -109,9 +109,6 @@ checked_field!(
     "latex" => MathSyntax::Latex,
     "typst" => MathSyntax::Typst
 );
-checked_field!(font_size_field, f32, "ui.font_size", 16.0, |value| value
-    .is_finite()
-    && (8.0..=40.0).contains(value));
 checked_field!(
     batch_size_field,
     usize,
@@ -119,7 +116,6 @@ checked_field!(
     20,
     |value| (1..=500).contains(value)
 );
-checked_field!(hints_field, bool, "ui.show_keyboard_hints", true, |_| true);
 checked_field!(amoled_field, bool, "ui.amoled", false, |_| true);
 checked_field!(
     reduced_motion_field,

@@ -3,18 +3,6 @@
 //! One module per `config.toml` section. [`Config`] is the root table, and
 //! [`parse`] reads it while falling back field by field.
 
-/// A config field that accepts every value of its type, falling back to the
-/// default with a warning when the value cannot be read at all.
-macro_rules! unchecked_field {
-    ($name:ident, $kind:ty, $key:expr, $default:expr) => {
-        fn $name<'de, D>(deserializer: D) -> Result<$kind, D::Error>
-        where
-            D: Deserializer<'de>,
-        {
-            super::checked(deserializer, $key, $default, |_| true)
-        }
-    };
-}
 mod backup;
 mod defaults;
 mod scheduler;

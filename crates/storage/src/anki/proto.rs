@@ -1,5 +1,7 @@
 //! Reading and writing the protobuf blobs stored in a collection.
 
+use std::ops::Range;
+
 use ranki_model::StoreError;
 
 pub const fn signed_i32(unsigned: u32) -> i32 {

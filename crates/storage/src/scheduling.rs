@@ -303,6 +303,7 @@ pub(crate) fn timing_config(
             }
             _ => config_i64(conn, "collapseTime", 1200).clamp(0, 86_400),
         };
+        let value = |key: &str| config_table_value(conn, key);
         return Ok(TimingConfig {
             creation_offset: config_table_value(conn, "creationOffset")?
                 .and_then(|json| json.as_i64())
