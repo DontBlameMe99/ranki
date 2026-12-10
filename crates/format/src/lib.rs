@@ -45,8 +45,8 @@ pub use crate::media::restore_media;
 use crate::media_db::media_db_path;
 use crate::package::choose_version;
 use crate::package::collection_reference_index;
-use crate::package::sql::placeholders;
 use crate::package::rewrite_note_media;
+use crate::package::sql::placeholders;
 use crate::package::validate_collection_ids;
 
 /// When an incoming record should replace a matching target record.
@@ -505,7 +505,6 @@ fn export_package(
         PackageKind::Apkg,
     )
 }
-
 
 fn deck_subtree(path: &Path, deck_id: Id) -> Result<Vec<Id>, FormatError> {
     let store = Collection::open(path).map_err(|error| {
