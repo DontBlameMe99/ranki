@@ -30,6 +30,12 @@ pub fn collection_schema_version(
     collection: &Path,
 ) -> Result<i64, FormatError> {
     let connection = schema::open_collection_read_only(collection)?;
+    schema_version_of(&connection)
+}
+
+/// The schema version from an open connection, for callers that already
+/// hold one on the snapshot.
+pub fn schema_version_of(connection: &Connection) -> Result<i64, FormatError> {
     let version: Option<i64> = connection
         .query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))
         .optional()

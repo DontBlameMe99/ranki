@@ -117,10 +117,15 @@ pub struct Collection {
     read_only: bool,
     created: OnceCell<i64>,
     timing_config: RefCell<Option<(i64, TimingConfig)>>,
-    timing_now: Cell<Option<TimingNowCache>>,
+    timing_now: Cell<[Option<TimingNowCache>; 2]>,
     options_cache: RefCell<Option<OptionsCache>>,
     preset_cache: RefCell<Option<PresetCache>>,
     tags_cache: RefCell<Option<TagsCache>>,
+    /// `col.mod` at which no exam plans were stored, so due queries skip
+    /// the plans probe. Plan writes bump `col.mod`, which clears it.
+    exam_empty_at: Cell<Option<i64>>,
+    /// The schema-18 layout flag, computed once per connection.
+    layout_normalized: Cell<Option<(i64, bool)>>,
 }
 
 struct TagsCache {

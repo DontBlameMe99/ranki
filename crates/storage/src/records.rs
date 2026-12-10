@@ -95,7 +95,11 @@ pub(crate) const CARD_COLUMNS: &str = "id, nid, did, ord, mod, usn, type, queue,
 /// Reads only `ver` from `col`, for callers choosing between the decks
 /// table and the legacy decks JSON without reading either yet.
 pub fn read_col_ver(conn: &Connection) -> Result<i64, StoreError> {
-    conn.query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))
+    let mut statement = conn
+        .prepare_cached("SELECT ver FROM col WHERE id = 1")
+        .map_err(crate::backend)?;
+    statement
+        .query_row([], |row| row.get(0))
         .map_err(crate::backend)
 }
 pub fn card_from_row(row: &Row<'_>) -> SqlResult<Card> {
@@ -985,14 +989,16 @@ fn overlay_model(entry: &mut Json, model: &NoteModel) {
 }
 
 pub fn table_exists(conn: &Connection, name: &str) -> Result<bool, StoreError> {
-    conn.query_row(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-        [name],
-        |_| Ok(()),
-    )
-    .optional()
-    .map(|value| value.is_some())
-    .map_err(crate::backend)
+    let mut statement = conn
+        .prepare_cached(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        )
+        .map_err(crate::backend)?;
+    statement
+        .query_row([name], |_| Ok(()))
+        .optional()
+        .map(|value| value.is_some())
+        .map_err(crate::backend)
 }
 
 fn conversion(error: StoreError) -> rusqlite::Error {

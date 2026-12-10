@@ -27,16 +27,11 @@ use crate::decks::RawCounts;
 use crate::decks::add_deck_stats;
 use crate::fnv_hash;
 use crate::home_deck;
-use crate::records::CARD_COLUMNS;
 use crate::records::card_from_row;
 
-fn card_columns_c() -> String {
-    CARD_COLUMNS
-        .split(", ")
-        .map(|column| format!("c.{column}"))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
+const CARD_COLUMNS_C: &str = "c.id, c.nid, c.did, c.ord, c.mod, c.usn, c.type, \
+    c.queue, c.due, c.ivl, c.factor, c.reps, c.lapses, c.left, c.odue, c.odid, \
+    c.flags, c.data";
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LimitKind {
     New,
@@ -524,7 +519,7 @@ impl Gather<'_> {
         }
 
         let full_sql =
-            format!("SELECT {} {source} {order} LIMIT ?", card_columns_c());
+            format!("SELECT {CARD_COLUMNS_C} {source} {order} LIMIT ?");
         let mut parameters = vec![SqlValue::Integer(cutoff)];
         parameters.extend(self.params.iter().cloned());
         parameters
@@ -561,9 +556,7 @@ impl Gather<'_> {
         }
         let sql = format!(
             "SELECT {} FROM cards c WHERE c.queue = ? AND c.due <= ? AND {} ORDER BY {}",
-            card_columns_c(),
-            self.filter,
-            order
+            CARD_COLUMNS_C, self.filter, order
         );
         let mut parameters =
             vec![SqlValue::Integer(queue), SqlValue::Integer(today)];
@@ -684,8 +677,7 @@ impl Gather<'_> {
             format!("c.did = {deck_id}")
         };
         let sql = format!(
-            "SELECT {} FROM cards c WHERE c.queue = 0 AND {filter} ORDER BY {order}",
-            card_columns_c()
+            "SELECT {CARD_COLUMNS_C} FROM cards c WHERE c.queue = 0 AND {filter} ORDER BY {order}"
         );
         let mut parameters = Vec::new();
         if deck_id == 0 {
@@ -741,7 +733,7 @@ pub fn gather_due_cards(
     }
     let today = i64::from(timing.days_elapsed);
     let config = queue_config(conn);
-    unbury_if_day_rolled_over(conn, real_today)?;
+    unbury_if_day_rolled_over(conn, real_today, config.last_unburied)?;
     let learn_ahead = config.learn_ahead;
     let new_ignores_review = config.new_ignores_review;
     let all_parent_limits = config.all_parents;

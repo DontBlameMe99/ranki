@@ -394,12 +394,12 @@ pub fn rename_plan(
 }
 
 pub(crate) struct OptionsCache {
-    modified: i64,
-    decks: Vec<EffectiveDeck>,
+    pub(crate) modified: i64,
+    pub(crate) decks: Vec<EffectiveDeck>,
 }
 
 pub(crate) struct PresetCache {
-    modified: i64,
+    pub(crate) modified: i64,
     presets: Vec<DeckPreset>,
 }
 
@@ -493,7 +493,7 @@ impl Collection {
         Ok((decks, presets))
     }
 
-    fn cached_presets(
+    pub(crate) fn cached_presets(
         &self,
         modified: i64,
     ) -> Result<Vec<DeckPreset>, StoreError> {

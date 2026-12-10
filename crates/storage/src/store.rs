@@ -193,7 +193,15 @@ impl Store for Collection {
     }
 
     fn exam_plans(&self) -> Result<Vec<ExamPlan>, StoreError> {
-        exam::read_exam_plans(&self.conn)
+        let modified = col_mod(&self.conn)?;
+        if self.exam_empty_at.get() == Some(modified) {
+            return Ok(Vec::new());
+        }
+        let plans = exam::read_exam_plans(&self.conn)?;
+        if plans.is_empty() {
+            self.exam_empty_at.set(Some(modified));
+        }
+        Ok(plans)
     }
 
     fn write_exam_plan(&mut self, plan: &ExamPlan) -> Result<(), StoreError> {
@@ -569,7 +577,7 @@ impl Store for Collection {
         let timing = self.timing(now_secs)?;
         let real_today = self.timing(anki::now_secs()?)?.days_elapsed;
         let (mut decks, presets) = self.queue_options()?;
-        let plans = exam::read_exam_plans(&self.conn)?;
+        let plans = self.exam_plans()?;
         if !plans.is_empty() {
             let today = anki::local_day(now_secs)?;
             let stats = self.uncapped_deck_stats(now_secs)?;
@@ -1017,8 +1025,9 @@ impl Store for Collection {
         if filter.missing {
             return Ok(DeckStats::default());
         }
-        let today = i64::from(self.timing(now_secs)?.days_elapsed);
-        let learn_cutoff = now_secs.saturating_add(self.learn_ahead_secs()?);
+        let (timing, config) = self.timing_full(now_secs)?;
+        let today = i64::from(timing.days_elapsed);
+        let learn_cutoff = now_secs.saturating_add(config.learn_ahead);
         let (deck_and, deck_where) = if filter.params.is_empty() {
             (String::new(), String::new())
         } else {
@@ -1422,10 +1431,12 @@ impl Collection {
             read_only: false,
             created: OnceCell::new(),
             timing_config: RefCell::new(None),
-            timing_now: Cell::new(None),
+            timing_now: Cell::new([None, None]),
             options_cache: RefCell::new(None),
             preset_cache: RefCell::new(None),
             tags_cache: RefCell::new(None),
+            exam_empty_at: Cell::new(None),
+            layout_normalized: Cell::new(None),
         })
     }
 
@@ -1544,10 +1555,12 @@ impl Collection {
             read_only: true,
             created: OnceCell::new(),
             timing_config: RefCell::new(None),
-            timing_now: Cell::new(None),
+            timing_now: Cell::new([None, None]),
             options_cache: RefCell::new(None),
             preset_cache: RefCell::new(None),
             tags_cache: RefCell::new(None),
+            exam_empty_at: Cell::new(None),
+            layout_normalized: Cell::new(None),
         })
     }
 

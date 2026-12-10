@@ -11,14 +11,18 @@ use crate::answers::adjust_deck_counts;
 use crate::answers::card_revision;
 use crate::answers::write_card_row;
 use crate::answers::write_review;
+use crate::col::col_mod;
 use crate::col::conf_text;
 use crate::col::next_stamp;
 use crate::col::parse_conf;
 use crate::col::parse_position;
+use crate::col::read_stamps;
 use crate::col::update_col;
 use crate::conn::backend;
 use crate::conn::invalid;
+use crate::decks::OptionsCache;
 use crate::home_deck;
+use crate::options;
 use crate::options::effective_decks;
 use crate::queue;
 use crate::records;
@@ -278,7 +282,7 @@ pub(crate) struct TimingConfig {
     creation_offset: Option<i32>,
     pub(crate) rollover: Option<u8>,
     scheduler_v1: bool,
-    learn_ahead: i64,
+    pub(crate) learn_ahead: i64,
     load_balancer_enabled: bool,
     fsrs_enabled: bool,
 }
@@ -379,18 +383,28 @@ impl Collection {
     /// # Errors
     /// Returns an error when the collection metadata cannot be read.
     pub fn timing(&self, now_secs: i64) -> Result<Timing, StoreError> {
+        Ok(self.timing_full(now_secs)?.0)
+    }
+
+    /// The day boundary for `now_secs` with the config it came from, so
+    /// callers that also need `learn_ahead` share one `col.mod` read.
+    pub(crate) fn timing_full(
+        &self,
+        now_secs: i64,
+    ) -> Result<(Timing, TimingConfig), StoreError> {
         // Both caches key on col.mod, so another writer changing the
-        // rollover or offset invalidates them here instead of never.
-        let col_mod: i64 = self
-            .conn
-            .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
-            .map_err(backend)?;
-        if let Some((cached_now, cached)) = self.timing_now.get().as_ref()
-            && *cached_now == (now_secs, col_mod)
-        {
-            return Ok(*cached);
+        // rollover or offset invalidates them here instead of never. Two
+        // timing slots keep the caller's `now` and the real `now` from
+        // evicting each other on every due query.
+        let modified = col_mod(&self.conn)?;
+        let config = self.timing_config_at(modified)?;
+        for entry in self.timing_now.get() {
+            if let Some((cached_now, cached)) = entry
+                && cached_now == (now_secs, modified)
+            {
+                return Ok((cached, config));
+            }
         }
-        let config = self.timing_config_at(col_mod)?;
         let created = self.collection_created()?;
         let timing = if config.scheduler_v1 {
             Timing::v1(now_secs, created)
@@ -403,8 +417,16 @@ impl Collection {
                 config.rollover.or(Some(4)),
             )
         };
-        self.timing_now.set(Some(((now_secs, col_mod), timing)));
-        Ok(timing)
+        let mut slots = self.timing_now.get();
+        let target = slots
+            .iter()
+            .position(|entry| entry.is_none_or(|(key, _)| key.0 == now_secs))
+            .unwrap_or(0);
+        if let Some(slot) = slots.get_mut(target) {
+            *slot = Some(((now_secs, modified), timing));
+        }
+        self.timing_now.set(slots);
+        Ok((timing, config))
     }
 
     /// Returns the local offset from UTC at `now_secs`, in seconds west of UTC.
@@ -460,24 +482,21 @@ impl Collection {
     }
 
     fn timing_config_cached(&self) -> Result<TimingConfig, StoreError> {
-        let col_mod: i64 = self
-            .conn
-            .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
-            .map_err(backend)?;
-        self.timing_config_at(col_mod)
+        let modified = col_mod(&self.conn)?;
+        self.timing_config_at(modified)
     }
 
     fn timing_config_at(
         &self,
-        col_mod: i64,
+        modified: i64,
     ) -> Result<TimingConfig, StoreError> {
         if let Some((cached_mod, config)) = self.timing_config.borrow().as_ref()
-            && *cached_mod == col_mod
+            && *cached_mod == modified
         {
             return Ok(*config);
         }
         let config = timing_config(&self.conn)?;
-        *self.timing_config.borrow_mut() = Some((col_mod, config));
+        *self.timing_config.borrow_mut() = Some((modified, config));
         Ok(config)
     }
 
@@ -555,6 +574,74 @@ impl Collection {
             .map_err(backend)
     }
 
+    /// The schema-18 layout flag, cached on the schema version so a
+    /// conversion under this connection recomputes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the collection metadata cannot be read.
+    pub(crate) fn layout_normalized(&self) -> Result<bool, StoreError> {
+        let schema_version: i64 = self
+            .conn
+            .pragma_query_value(None, "schema_version", |row| row.get(0))
+            .map_err(backend)?;
+        if let Some((cached_version, value)) = self.layout_normalized.get()
+            && cached_version == schema_version
+        {
+            return Ok(value);
+        }
+        let value = options::normalized(&self.conn)?;
+        self.layout_normalized.set(Some((schema_version, value)));
+        Ok(value)
+    }
+
+    /// Points the mod-keyed caches at the stamp a review commit wrote.
+    /// The write changed deck counters (threaded through `decks`) and
+    /// bumps only, so contents stamped at `pre_mod` stay valid. Entries
+    /// stamped earlier may predate an external config change the review
+    /// never saw, so they are cleared instead of restamped.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "both stamps and the threaded decks are the inputs"
+    )]
+    fn rekey_review_caches(
+        &self,
+        new_mod: i64,
+        decks: Vec<ranki_model::EffectiveDeck>,
+        pre_mod: i64,
+    ) {
+        {
+            let mut cache = self.preset_cache.borrow_mut();
+            match cache.as_mut() {
+                Some(entry) if entry.modified == pre_mod => {
+                    entry.modified = new_mod;
+                }
+                _ => *cache = None,
+            }
+        }
+        {
+            let mut cache = self.timing_config.borrow_mut();
+            match cache.as_mut() {
+                Some((cached_mod, _)) if *cached_mod == pre_mod => {
+                    *cached_mod = new_mod;
+                }
+                _ => *cache = None,
+            }
+        }
+        let _ = self.options_cache.borrow_mut().replace(OptionsCache {
+            modified: new_mod,
+            decks,
+        });
+        let mut slots = self.timing_now.get();
+        for slot in &mut slots {
+            match slot {
+                Some((key, _)) if key.1 == pre_mod => key.1 = new_mod,
+                _ => *slot = None,
+            }
+        }
+        self.timing_now.set(slots);
+    }
+
     /// Persists several scheduled reviews and their log entries in one
     /// transaction.
     ///
@@ -567,12 +654,44 @@ impl Collection {
         decisions: &[ReviewDecision],
     ) -> Result<(), StoreError> {
         let today = self.timing(anki::now_secs()?)?.days_elapsed;
-        let transaction = self.conn.transaction().map_err(backend)?;
+        let pre_mod = col_mod(&self.conn)?;
+        let (cached_decks, _) = self.queue_options()?;
+        let cached_presets = self.cached_presets(pre_mod)?;
+        let cached_normalized = self.layout_normalized()?;
+        let transaction = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(backend)?;
+        let snapshot_mod = col_mod(&transaction)?;
+        let (mut decks, presets, normalized): (
+            Vec<ranki_model::EffectiveDeck>,
+            Vec<ranki_model::DeckPreset>,
+            bool,
+        ) = if snapshot_mod == pre_mod {
+            (cached_decks, cached_presets, cached_normalized)
+        } else {
+            (
+                options::effective_decks(&transaction)?,
+                options::presets(&transaction)?,
+                options::normalized(&transaction)?,
+            )
+        };
         let usn = update_col(&transaction, false)?;
         for decision in decisions {
-            write_review(&transaction, usn, decision, today, true)?;
+            write_review(
+                &transaction,
+                usn,
+                decision,
+                today,
+                true,
+                &mut decks,
+                &presets,
+                normalized,
+            )?;
         }
+        let new_mod = read_stamps(&transaction)?.modified;
         transaction.commit().map_err(backend)?;
+        self.rekey_review_caches(new_mod, decks, snapshot_mod);
         Ok(())
     }
 
@@ -582,16 +701,47 @@ impl Collection {
         leech_enabled: bool,
     ) -> Result<AppliedReview, StoreError> {
         let today = self.timing(anki::now_secs()?)?.days_elapsed;
-        let transaction = self.conn.transaction().map_err(backend)?;
+        let pre_mod = col_mod(&self.conn)?;
+        let (cached_decks, _) = self.queue_options()?;
+        let cached_presets = self.cached_presets(pre_mod)?;
+        let cached_normalized = self.layout_normalized()?;
+        let transaction = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(backend)?;
+        let snapshot_mod = col_mod(&transaction)?;
+        let (mut decks, presets, normalized): (
+            Vec<ranki_model::EffectiveDeck>,
+            Vec<ranki_model::DeckPreset>,
+            bool,
+        ) = if snapshot_mod == pre_mod {
+            (cached_decks, cached_presets, cached_normalized)
+        } else {
+            (
+                options::effective_decks(&transaction)?,
+                options::presets(&transaction)?,
+                options::normalized(&transaction)?,
+            )
+        };
         let current = card_revision(&transaction, decision.card.id)?;
         if current != Some((decision.expected_modified, decision.expected_usn))
         {
             return Err(invalid("card changed since it was loaded"));
         }
         let usn = update_col(&transaction, false)?;
-        let applied =
-            write_review(&transaction, usn, decision, today, leech_enabled)?;
+        let applied = write_review(
+            &transaction,
+            usn,
+            decision,
+            today,
+            leech_enabled,
+            &mut decks,
+            &presets,
+            normalized,
+        )?;
+        let new_mod = read_stamps(&transaction)?.modified;
         transaction.commit().map_err(backend)?;
+        self.rekey_review_caches(new_mod, decks, snapshot_mod);
         Ok(applied)
     }
 
@@ -679,14 +829,16 @@ impl Collection {
             | CardQueue::Preview => (0, 0),
         };
         if charged_day == today {
-            let decks = effective_decks(&transaction)?;
+            let mut decks = effective_decks(&transaction)?;
+            let normalized = options::normalized(&transaction)?;
             adjust_deck_counts(
                 &transaction,
-                &decks,
+                &mut decks,
                 home,
                 today,
                 new_delta,
                 review_delta,
+                normalized,
             )?;
         }
         if leech_tag_added {

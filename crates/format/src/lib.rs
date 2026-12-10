@@ -508,7 +508,7 @@ fn export_package(
     } else {
         Vec::new()
     };
-    let schema = package::collection_schema_version(snapshot.path())?;
+    let schema = package::schema_version_of(&connection)?;
     let version = choose_version(schema, options.legacy)?;
     drop(connection);
     package::write_apkg_with_version(
@@ -640,11 +640,11 @@ pub fn export_colpkg_with_options(
     options: ExportOptions,
 ) -> Result<(), FormatError> {
     let snapshot = package::snapshot_collection(collection)?;
+    let connection = schema::open_collection(snapshot.path())?;
     let version = choose_version(
-        package::collection_schema_version(snapshot.path())?,
+        package::schema_version_of(&connection)?,
         options.legacy,
     )?;
-    let connection = schema::open_collection(snapshot.path())?;
     validate_collection_ids(&connection)?;
     if !options.with_scheduling || !options.with_deck_configs {
         package::apply_normalization(

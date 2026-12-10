@@ -22,9 +22,7 @@ use serde_json::json;
 
 /// Schema 18 moved decks, presets, and note types into normalized tables.
 pub fn normalized(conn: &Connection) -> Result<bool, StoreError> {
-    let version: i64 = conn
-        .query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))
-        .map_err(crate::backend)?;
+    let version = records::read_col_ver(conn)?;
     Ok(version >= 18
         && records::table_exists(conn, "decks")?
         && records::table_exists(conn, "deck_config")?)
@@ -208,7 +206,17 @@ pub fn write_deck(
     conn: &Connection,
     deck: &EffectiveDeck,
 ) -> Result<(), StoreError> {
-    if normalized(conn)? {
+    write_deck_with_layout(conn, deck, normalized(conn)?)
+}
+
+/// Writes one deck back, taking the layout flag from the caller so a
+/// burst of writes in one transaction probes the schema once.
+pub fn write_deck_with_layout(
+    conn: &Connection,
+    deck: &EffectiveDeck,
+    normalized: bool,
+) -> Result<(), StoreError> {
+    if normalized {
         let (common, kind) = deck_to_proto(deck);
         atomic_write(conn, |conn| {
             let stamp =

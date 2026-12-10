@@ -23,6 +23,23 @@ pub fn setup(state: &mut State, waker: rune::Waker) {
     state.wake = Some(waker);
 }
 
+/// Records the reported root size. An unchanged report must not buy
+/// another commit: the layout action alone would re-render the shell.
+fn track_size(
+    s: &mut State,
+    [_x, _y, width, height]: [f32; 4],
+    tx: &mut rune::Tx,
+) {
+    if s.width.to_bits() == width.to_bits()
+        && s.height.to_bits() == height.to_bits()
+    {
+        tx.live_only();
+    } else {
+        s.width = width;
+        s.height = height;
+    }
+}
+
 /// The app's view: the shell around the visible screen.
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     // A finger presses but never hovers, so controls paint no hover look and
@@ -104,10 +121,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                 .w_full()
                 .h_full()
                 .fill(colors.base)
-                .on_layout_tx(|s: &mut State, [_x, _y, width, height], _tx| {
-                    s.width = width;
-                    s.height = height;
-                })
+                .on_layout_tx(track_size)
                 .pad_t(Space::nearest(system_top))
                 .child(
                     // The margin takes the covered height out of the free

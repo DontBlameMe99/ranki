@@ -47,7 +47,7 @@ pub fn card_elapsed_days(
     card: &ranki_model::Card,
     timing: &ranki_model::Timing,
 ) -> u32 {
-    memory::CardData::elapsed_days(card, None, *timing)
+    memory::CardData::parse(&card.data).elapsed_days(card, None, *timing)
 }
 
 /// Probability a card with `stability` is still remembered `days` later.

@@ -18,6 +18,7 @@ mod write;
 
 pub use self::collection::backup_collection;
 pub use self::collection::collection_schema_version;
+pub use self::collection::schema_version_of;
 pub use self::collection::snapshot_collection;
 pub use self::collection::validate_collection_ids;
 pub use self::colpkg::extract_colpkg;

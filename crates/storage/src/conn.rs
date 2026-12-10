@@ -86,7 +86,7 @@ pub fn column_exists(
     column: &str,
 ) -> Result<bool, StoreError> {
     let mut statement = conn
-        .prepare(&format!("PRAGMA table_info({table})"))
+        .prepare_cached(&format!("PRAGMA table_info({table})"))
         .map_err(backend)?;
     let rows = statement
         .query_map([], |row| row.get::<_, String>(1))

@@ -181,9 +181,14 @@ pub fn merge_collection(
     if incoming_notes > 1_000 {
         transaction
             .execute_batch(
-                "DROP INDEX IF EXISTS ix_notes_guid; \
+                "DROP INDEX IF EXISTS ix_notes_csum; \
+                 DROP INDEX IF EXISTS ix_notes_usn; \
+                 DROP INDEX IF EXISTS ix_cards_sched; \
+                 DROP INDEX IF EXISTS ix_notes_guid; \
                  DROP INDEX IF EXISTS ix_cards_nid; \
-                 DROP INDEX IF EXISTS ix_revlog_cid;",
+                 DROP INDEX IF EXISTS ix_revlog_cid; \
+                 DROP INDEX IF EXISTS ix_cards_usn; \
+                 DROP INDEX IF EXISTS ix_revlog_usn;",
             )
             .map_err(db_error("cannot drop import indexes"))?;
     }

@@ -36,9 +36,11 @@ impl State {
             - theme::visible_nav_width(state.width, nav_width)
             - px.times(2).px();
         components::Page::new(style, "decks-scroll", compact)
-            .on_layout(|s: &mut AppState, _, _| {
+            .on_layout(|s: &mut AppState, _, tx| {
                 if s.decks_ui.stale {
                     refresh(s);
+                } else {
+                    tx.live_only();
                 }
             })
             .child(self.header(style, state.width))

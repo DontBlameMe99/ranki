@@ -12,6 +12,7 @@ use ranki_sync::SyncTransport;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Once;
+use std::thread;
 
 use crate::CliError;
 use crate::CliResult;
@@ -71,7 +72,17 @@ pub fn run_with_sync(
         matches!(cli.command.as_ref(), None | Some(Command::Gui { .. }));
     #[cfg(not(feature = "desktop"))]
     let window = false;
-    if !window
+    let server = matches!(
+        cli.command.as_ref(),
+        Some(Command::Connect { .. } | Command::Mcp)
+    );
+    if !window && server {
+        // Servers bind without waiting for the backup copy. It runs on
+        // its own thread, as the window's does, and snapshots through
+        // the backup API, so writes racing it leave a consistent
+        // package and a stale stamp simply re-exports next launch.
+        spawn_launch_backup(config.clone(), paths.clone());
+    } else if !window
         && backup_needed(cli.command.as_ref())
         && let Err(error) = backup::at_launch(config, &paths)
     {
@@ -81,6 +92,15 @@ pub fn run_with_sync(
     let (command, mut run) = setup_sync_run(cli, config, transport, paths)?;
     let result = dispatch_command(command, &mut run, config, transport, json);
     finish_sync_run(run, transport, result)
+}
+/// Runs the launch backup on its own thread for the servers, which
+/// bind without waiting for the copy.
+fn spawn_launch_backup(config: config::Config, paths: ranki_model::DataPaths) {
+    thread::spawn(move || {
+        if let Err(error) = backup::at_launch(&config, &paths) {
+            eprintln!("ranki: backup: {error}");
+        }
+    });
 }
 
 /// Settings, credentials, and sync state for the command being run.
@@ -119,7 +139,11 @@ fn linked_update(
     command: &Command,
     settings: &config::Settings,
 ) -> Option<String> {
-    if automatic_sync_allowed(command)
+    // Linked packages are local files: applying them needs no sync
+    // eligibility, so the connect server takes them even though it
+    // skips automatic sync.
+    if (automatic_sync_allowed(command)
+        || matches!(command, Command::Connect { .. }))
         && !matches!(command, Command::Import { .. })
     {
         update_once(settings)
@@ -338,6 +362,7 @@ pub const fn automatic_sync_allowed(command: &Command) -> bool {
         command,
         Command::SyncAfterQuit
             | Command::Mcp
+            | Command::Connect { .. }
             | Command::Check { .. }
             | Command::MediaPurge { .. }
             | Command::Shared { .. }
@@ -359,6 +384,8 @@ pub const fn automatic_sync_allowed(command: &Command) -> bool {
 
 /// The launch backup copies the collection before a command can write to it.
 /// Read-only commands never write, so they skip the stamp check entirely.
+/// The servers take the same backup on a background thread instead
+/// (see `run_with_sync`), so binding never waits for the copy.
 pub const fn backup_needed(command: Option<&Command>) -> bool {
     #[cfg(feature = "desktop")]
     if matches!(command, Some(Command::Gui { .. })) {

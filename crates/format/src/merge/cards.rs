@@ -97,13 +97,7 @@ pub(super) fn merge_cards(
     }
     drop(statement);
     let rows = read_cards(transaction, "incoming")?;
-    let mut insert = transaction
-        .prepare_cached(
-            "INSERT INTO main.cards (id, nid, did, ord, mod, usn, type, queue, due, ivl,
-                 factor, reps, lapses, left, odue, odid, flags, data)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .map_err(db_error("cannot insert imported card"))?;
+    let mut pending: Vec<CardInsert> = Vec::new();
     for row in rows {
         if row.id <= 0 || row.note_id <= 0 || row.ordinal < 0 {
             return Err(FormatError::new("invalid card record in package"));
@@ -200,32 +194,81 @@ pub(super) fn merge_cards(
                 0,
             )
         };
-        insert
-            .execute(params![
-                id,
-                note_id,
-                card_deck_id,
-                ordinal,
-                row.modified,
-                state.usn,
-                kind,
-                queue,
-                due,
-                interval,
-                factor,
-                reps,
-                lapses,
-                left,
-                original_due,
-                stored_original_deck_id,
-                row.flags,
-                row.data,
-            ])
-            .map_err(db_error("cannot insert imported card"))?;
+        pending.push((
+            id,
+            note_id,
+            card_deck_id,
+            ordinal,
+            row.modified,
+            state.usn,
+            kind,
+            queue,
+            due,
+            interval,
+            factor,
+            reps,
+            lapses,
+            left,
+            original_due,
+            stored_original_deck_id,
+            row.flags,
+            row.data,
+        ));
+        if pending.len() >= 32 {
+            flush_card_inserts(transaction, &mut pending)?;
+        }
         let _ = state.card_map.insert(row.id, Some(id));
         let _ = existing_ords.insert((note_id, ordinal));
         MergeState::bump(&mut state.report.cards)?;
     }
+    flush_card_inserts(transaction, &mut pending)?;
+    Ok(())
+}
+
+type CardInsert = (
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+    i32,
+    i32,
+    i32,
+    i64,
+    i32,
+    i32,
+    i32,
+    i32,
+    i32,
+    i64,
+    i64,
+    i32,
+    String,
+);
+
+/// Inserts collected cards with one cached statement. Measured
+/// slower as multi-row VALUES on CI runners, so rows stay single.
+fn flush_card_inserts(
+    transaction: &Transaction<'_>,
+    pending: &mut Vec<CardInsert>,
+) -> Result<(), FormatError> {
+    let mut insert = transaction
+        .prepare_cached(
+            "INSERT INTO main.cards (id, nid, did, ord, mod, usn, type, queue, due, ivl,
+                 factor, reps, lapses, left, odue, odid, flags, data)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .map_err(db_error("cannot insert imported card"))?;
+    for row in pending.iter() {
+        insert
+            .execute(params![
+                row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, row.8,
+                row.9, row.10, row.11, row.12, row.13, row.14, row.15, row.16,
+                row.17,
+            ])
+            .map_err(db_error("cannot insert imported card"))?;
+    }
+    pending.clear();
     Ok(())
 }
 

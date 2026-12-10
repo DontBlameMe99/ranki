@@ -79,7 +79,7 @@ pub fn apply_normalization(
             .map_err(db_error("cannot reset exported scheduling"))?;
         remove_system_tags(&transaction)?;
     }
-    let filtered = normalize_decks(
+    let (filtered, decks_state) = normalize_decks(
         &transaction,
         with_scheduling,
         with_deck_configs,
@@ -100,7 +100,7 @@ pub fn apply_normalization(
             .map_err(db_error("cannot restore cards from filtered decks"))?;
     }
     if prune {
-        prune_metadata(&transaction, with_deck_configs)?;
+        prune_metadata(&transaction, with_deck_configs, decks_state)?;
     } else if !with_deck_configs {
         let mut configs = BTreeMap::new();
         configs.insert(
@@ -148,6 +148,10 @@ fn remove_system_tags(connection: &Connection) -> Result<(), FormatError> {
     Ok(())
 }
 
+/// The parsed decks document from normalization and the text now in
+/// `col`, threaded into pruning so the document parses once per export.
+type DecksState = Option<(Value, String)>;
+
 #[expect(
     clippy::excessive_nesting,
     reason = "deck metadata handling is clearer inline"
@@ -165,17 +169,17 @@ fn normalize_decks(
     with_scheduling: bool,
     with_deck_configs: bool,
     preserve_filtered: bool,
-) -> Result<Vec<i64>, FormatError> {
+) -> Result<(Vec<i64>, DecksState), FormatError> {
     let stored: Option<String> = connection
         .query_row("SELECT decks FROM col WHERE id = 1", [], |row| row.get(0))
         .optional()
         .map_err(db_error("cannot read exported decks"))?;
     let Some(decks_json) = stored.filter(|value| !value.trim().is_empty())
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     };
     let Ok(mut value) = serde_json::from_str::<Value>(&decks_json) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     };
     let mut filtered = Vec::new();
     if let Some(object) = value.as_object_mut() {
@@ -222,15 +226,20 @@ fn normalize_decks(
         .map_err(json_error("cannot write exported decks"))?;
     if encoded != decks_json {
         connection
-            .execute("UPDATE col SET decks = ?1 WHERE id = 1", params![encoded])
+            .execute(
+                "UPDATE col SET decks = ?1 WHERE id = 1",
+                params![encoded.as_str()],
+            )
             .map_err(db_error("cannot write exported decks"))?;
+        return Ok((filtered, Some((value, encoded))));
     }
-    Ok(filtered)
+    Ok((filtered, Some((value, decks_json))))
 }
 
 fn prune_metadata(
     connection: &Connection,
     with_deck_configs: bool,
+    decks_state: DecksState,
 ) -> Result<(), FormatError> {
     let used_models = ids_from(connection, "SELECT DISTINCT mid FROM notes")?;
     let used_decks = ids_from(connection, "SELECT DISTINCT did FROM cards")?;
@@ -240,19 +249,31 @@ fn prune_metadata(
     )?;
     let mut decks = used_decks.clone();
     decks.extend(used_original);
-    if let Some(models) = used_models.first() {
-        let _ = models;
-    }
-    let names = deck_name_index(connection)?;
+    let names: BTreeMap<i64, String> = decks_state
+        .as_ref()
+        .and_then(|(value, _)| value.as_object())
+        .map(|object| {
+            object
+                .iter()
+                .filter_map(|(id, deck)| {
+                    let deck_id = id.parse::<i64>().ok()?;
+                    let name = deck.get("name")?.as_str()?.to_owned();
+                    Some((deck_id, name))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let by_name: BTreeMap<String, i64> =
         names.iter().map(|(id, name)| (name.clone(), *id)).collect();
     for deck in used_decks.iter().copied().collect::<Vec<_>>() {
         add_parent_decks(&mut decks, &names, &by_name, deck);
     }
-    prune_json_ids(connection, "decks", &decks)?;
+    let mut decks_state = decks_state;
+    let retained_configs =
+        prune_decks_value(connection, &mut decks_state, &decks)?;
     prune_json_ids(connection, "models", &used_models)?;
     let configs = if with_deck_configs {
-        json_config_ids(connection, "decks", &decks)?
+        retained_configs
     } else {
         BTreeSet::from([1_i64])
     };
@@ -300,30 +321,6 @@ fn prune_metadata(
     Ok(())
 }
 
-fn deck_name_index(
-    connection: &Connection,
-) -> Result<BTreeMap<i64, String>, FormatError> {
-    let stored: Option<String> = connection
-        .query_row("SELECT decks FROM col WHERE id = 1", [], |row| row.get(0))
-        .optional()
-        .map_err(db_error("cannot read deck names"))?;
-    let Some(json_text) = stored else {
-        return Ok(BTreeMap::new());
-    };
-    let Ok(Value::Object(object)) = serde_json::from_str::<Value>(&json_text)
-    else {
-        return Ok(BTreeMap::new());
-    };
-    Ok(object
-        .into_iter()
-        .filter_map(|(id, deck)| {
-            let deck_id = id.parse::<i64>().ok()?;
-            let name = deck.get("name")?.as_str()?.to_owned();
-            Some((deck_id, name))
-        })
-        .collect())
-}
-
 #[expect(
     clippy::too_many_arguments,
     reason = "the deck sets, lookup maps, and starting deck are separate inputs"
@@ -347,31 +344,37 @@ fn add_parent_decks(
     }
 }
 
-fn json_config_ids(
+/// Prunes the threaded decks document to `decks`, writes it back when
+/// it changed, and returns the deck-config ids the retained decks use.
+fn prune_decks_value(
     connection: &Connection,
-    key: &str,
-    ids: &BTreeSet<i64>,
+    decks_state: &mut DecksState,
+    decks: &BTreeSet<i64>,
 ) -> Result<BTreeSet<i64>, FormatError> {
-    let stored: Option<String> = connection
-        .query_row(&format!("SELECT {key} FROM col WHERE id = 1"), [], |row| {
-            row.get(0)
-        })
-        .optional()
-        .map_err(db_error("cannot read exported metadata"))?;
-    let Some(json_text) = stored else {
+    let Some((value, text)) = decks_state else {
         return Ok(BTreeSet::new());
     };
-    let Ok(Value::Object(object)) = serde_json::from_str::<Value>(&json_text)
-    else {
-        return Ok(BTreeSet::new());
-    };
-    Ok(object
-        .into_iter()
-        .filter(|(id, _)| {
-            id.parse::<i64>().is_ok_and(|value| ids.contains(&value))
+    if let Some(object) = value.as_object_mut() {
+        object.retain(|id, _| {
+            id.parse::<i64>().is_ok_and(|value| decks.contains(&value))
+        });
+    }
+    let encoded = serde_json::to_string(value)
+        .map_err(json_error("cannot write exported metadata"))?;
+    if encoded != *text {
+        connection
+            .execute("UPDATE col SET decks = ?1 WHERE id = 1", params![encoded])
+            .map_err(db_error("cannot write exported metadata"))?;
+    }
+    Ok(value
+        .as_object()
+        .map(|object| {
+            object
+                .values()
+                .filter_map(|deck| deck.get("conf").and_then(conf_id))
+                .collect()
         })
-        .filter_map(|(_, deck)| deck.get("conf").and_then(conf_id))
-        .collect())
+        .unwrap_or_default())
 }
 
 fn prune_json_ids(

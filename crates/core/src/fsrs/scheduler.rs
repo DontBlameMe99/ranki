@@ -38,7 +38,6 @@ use crate::shared::review_kind;
 use crate::shared::step_delay_seconds;
 use crate::shared::step_outcome;
 use crate::shared::step_position;
-use crate::shared::stored_last_review_secs;
 use crate::shared::unchanged;
 
 use super::RATINGS;
@@ -46,10 +45,10 @@ use super::interval::clamp_desired_retention;
 use super::load_balance::balanced_interval;
 use super::memory::CardData;
 use super::memory::MemoryWrite;
-use super::memory::memory_matches_preset;
-use super::memory::next_states;
+use super::memory::next_state_one;
+use super::memory::next_states_upto;
 use super::memory::write_decay;
-use super::memory::write_memory;
+use super::memory::zero_state;
 use super::params::D_MIN;
 use super::params::FsrsParams;
 use super::params::S_MIN;
@@ -447,26 +446,63 @@ impl FsrsScheduler {
         })
     }
 
+    /// The rating states grading needs. A learning card's buttons do not
+    /// depend on each other, so only the answered slot is computed, plus
+    /// the Good slot the Easy minimum reads. A review card's buttons
+    /// chain, so the ratings up to the answered one are computed.
+    fn states_for(
+        &self,
+        ctx: &ReviewContext<'_>,
+        memory: Option<MemoryState>,
+        elapsed: u32,
+        needed: usize,
+    ) -> [ItemState; 4] {
+        if Self::rounds_before_fuzz(ctx) {
+            let retention = self.preset.desired_retention;
+            let mut states =
+                [zero_state(), zero_state(), zero_state(), zero_state()];
+            let answered_index = needed.saturating_sub(1);
+            if let Some(slot) = states.get_mut(answered_index) {
+                *slot = next_state_one(
+                    &self.params,
+                    memory,
+                    retention,
+                    elapsed,
+                    answered_index,
+                );
+            }
+            if answered_index == 3
+                && let Some(slot) = states.get_mut(2)
+            {
+                *slot =
+                    next_state_one(&self.params, memory, retention, elapsed, 2);
+            }
+            states
+        } else {
+            next_states_upto(
+                &self.params,
+                memory,
+                self.preset.desired_retention,
+                elapsed,
+                needed,
+            )
+        }
+    }
+
     fn prepare(
         &self,
         ctx: &ReviewContext<'_>,
-        card_data: CardData,
+        card_data: &CardData<'_>,
     ) -> Prepared {
         let needed = Self::rating_count(ctx.rating);
         let elapsed =
-            CardData::elapsed_days(ctx.card, ctx.last_review_secs, ctx.timing);
-        let CardData { object, memory } = card_data;
-        let states = next_states(
-            &self.params,
-            memory,
-            self.preset.desired_retention,
-            elapsed,
-        );
+            card_data.elapsed_days(ctx.card, ctx.last_review_secs, ctx.timing);
+        let memory = card_data.memory;
+        let states = self.states_for(ctx, memory, elapsed, needed);
         let intervals = self.button_intervals(ctx, &states, needed);
         let answered = Self::answered_memory(&states, ctx.rating);
         Prepared {
-            data: write_memory(
-                object,
+            data: card_data.render(
                 answered,
                 MemoryWrite {
                     desired_retention: clamp_desired_retention(
@@ -490,7 +526,7 @@ impl FsrsScheduler {
         // Unschedulable cards are rejected by the public API before planning.
         let card_data = CardData::parse(&ctx.card.data)
             .with_original_position(ctx.card, self.preview.is_some());
-        let prepared = self.prepare(ctx, card_data);
+        let prepared = self.prepare(ctx, &card_data);
         match ctx.card.card_type {
             CardType::New | CardType::Learning | CardType::Relearning => {
                 self.schedule_steps(ctx, prepared)
@@ -622,19 +658,17 @@ impl FsrsScheduler {
         if card.card_type != CardType::Review || self.preview.is_some() {
             return None;
         }
-        let CardData { object, memory } = CardData::parse(&card.data);
-        let state = memory?;
-        if memory_matches_preset(
-            &object,
-            self.preset.desired_retention,
-            self.params.decay(),
-        ) {
+        let card_data = CardData::parse(&card.data);
+        let state = card_data.memory?;
+        if card_data
+            .matches_preset(self.preset.desired_retention, self.params.decay())
+        {
             return None;
         }
         let last_secs = last_review_secs
-            .or_else(|| stored_last_review_secs(card))
+            .or_else(|| card_data.stored_last_review_secs())
             .unwrap_or(card.modified);
-        let elapsed = CardData::elapsed_days(card, Some(last_secs), *timing);
+        let elapsed = card_data.elapsed_days(card, Some(last_secs), *timing);
         let last_day =
             i64::from(timing.days_elapsed).saturating_sub(i64::from(elapsed));
         let maximum = u32::try_from(self.preset.maximum_interval.max(1))
@@ -657,8 +691,7 @@ impl FsrsScheduler {
         rescheduled.usn = -1;
         rescheduled.due = due;
         rescheduled.interval = interval;
-        rescheduled.data = write_memory(
-            object,
+        rescheduled.data = card_data.render(
             state,
             MemoryWrite {
                 desired_retention: self.preset.desired_retention,
@@ -731,14 +764,15 @@ impl FsrsScheduler {
             ];
         }
         let card_data = CardData::parse(&card.data);
-        let elapsed = CardData::elapsed_days(card, last_review_secs, *timing);
+        let elapsed = card_data.elapsed_days(card, last_review_secs, *timing);
         let ctx =
             self.context(card, Rating::Again, timing, last_review_secs, 0);
-        let states = next_states(
+        let states = next_states_upto(
             &self.params,
             card_data.memory,
             self.preset.desired_retention,
             elapsed,
+            RATINGS.len(),
         );
         let intervals = self.button_intervals(&ctx, &states, RATINGS.len());
         let mut previews = [0_i32; 4];
