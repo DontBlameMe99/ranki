@@ -493,7 +493,7 @@ impl Collection {
         Ok((decks, presets))
     }
 
-    fn cached_presets(
+    pub(crate) fn cached_presets(
         &self,
         modified: i64,
     ) -> Result<Vec<DeckPreset>, StoreError> {

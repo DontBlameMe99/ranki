@@ -351,6 +351,19 @@ fn raw_wrap_text(raw: &str) -> Option<String> {
 /// anything that is not a well-formed object: the caller then reads no
 /// memory state and rewrites from scratch, the same outcome a failed
 /// map parse gave.
+/// The `f64` a scanned number token stood for. Decimal tokens parse
+/// through `serde_json` so the result is bit-identical to the map
+/// parser this replaced; integer tokens convert exactly as before.
+fn scanned_number(value: &ParsedValue<'_>) -> Option<f64> {
+    match value {
+        ParsedValue::Number(token) => serde_json::from_str::<f64>(token)
+            .ok()
+            .filter(|number| number.is_finite()),
+        ParsedValue::Integer(text) => text.parse::<f64>().ok(),
+        ParsedValue::Other => None,
+    }
+}
+
 impl Scanned {
     /// Records one scanned entry. Unknown keys and keys that overflowed
     /// the decode buffer leave no trace beyond the entry count.
@@ -373,18 +386,10 @@ impl Scanned {
         self.spans.push((known, span));
         match known {
             KnownKey::Stability => {
-                self.stability = match value {
-                    ParsedValue::Number(number) => Some(*number),
-                    ParsedValue::Integer(text) => text.parse::<f64>().ok(),
-                    ParsedValue::Other => None,
-                };
+                self.stability = scanned_number(value);
             }
             KnownKey::Difficulty => {
-                self.difficulty = match value {
-                    ParsedValue::Number(number) => Some(*number),
-                    ParsedValue::Integer(text) => text.parse::<f64>().ok(),
-                    ParsedValue::Other => None,
-                };
+                self.difficulty = scanned_number(value);
             }
             KnownKey::LastReview => {
                 self.last_review = match value {
@@ -443,7 +448,7 @@ fn scan_object(raw: &str) -> Option<Scanned> {
         }
         scanner.skip_ws();
         let start = scanner.pos;
-        let value = scanner.parse_value(1)?;
+        let value = scanner.parse_value(2)?;
         let end = scanner.pos;
         found.entries = found.entries.saturating_add(1);
         found.record(&key, &value, start..end);
@@ -466,7 +471,7 @@ fn scan_object(raw: &str) -> Option<Scanned> {
 }
 
 enum ParsedValue<'a> {
-    Number(f64),
+    Number(&'a str),
     Integer(&'a str),
     Other,
 }
@@ -622,15 +627,19 @@ impl<'a> Scanner<'a> {
         reason = "recursive descent over nested JSON values"
     )]
     fn parse_value(&mut self, depth: usize) -> Option<ParsedValue<'a>> {
-        if depth > 128 {
-            return None;
-        }
+        // Only containers count against the limit (the root object is
+        // depth 1, member values start at 2), matching the acceptance
+        // boundary of the map parser this replaced. Scalars at the
+        // deepest legal container still parse.
         match self.peek()? {
             b'"' => {
                 self.parse_string()?;
                 Some(ParsedValue::Other)
             }
             b'{' => {
+                if depth > 127 {
+                    return None;
+                }
                 self.bump()?;
                 self.skip_ws();
                 if self.peek() == Some(b'}') {
@@ -656,6 +665,9 @@ impl<'a> Scanner<'a> {
                 Some(ParsedValue::Other)
             }
             b'[' => {
+                if depth > 127 {
+                    return None;
+                }
                 self.bump()?;
                 self.skip_ws();
                 if self.peek() == Some(b']') {
@@ -754,10 +766,13 @@ impl<'a> Scanner<'a> {
         let token_bytes = self.bytes.get(start..self.pos)?;
         let text = from_utf8(token_bytes).ok()?;
         let number = text.parse::<f64>().ok()?;
+        if !number.is_finite() {
+            return None;
+        }
         Some(if integer {
             ParsedValue::Integer(text)
         } else {
-            ParsedValue::Number(number)
+            ParsedValue::Number(text)
         })
     }
 }
@@ -958,7 +973,12 @@ fn crate_states(
 }
 
 fn forgetting_curve(params: &FsrsParams, days: u32, stability: f32) -> f32 {
-    (as_f32_u32(days) / stability * params.forgetting_factor() + 1.0)
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "the crate converts elapsed days with the same cast"
+    )]
+    let elapsed = days as f32;
+    (elapsed / stability * params.forgetting_factor() + 1.0)
         .powf(params.neg_decay())
 }
 
@@ -1108,15 +1128,16 @@ fn json_number(value: f32, decimals: usize) -> Value {
     // the integer count of decimal units in f64 is exact (an f32 times
     // its scale fits in 53 bits), and dividing back gives the nearest
     // f64 to that decimal, the same number formatting then parsing
-    // produces. Ties never occur: a value exactly halfway between two
-    // decimal units has a factor of 5 in its denominator, which no
-    // binary float equals.
+    // f64 to that decimal, the same number formatting then parsing
+    // produces. Exact halfway values do occur (a dyadic stability
+    // times the scale can land on .5), and formatting rounds those
+    // ties to even, so this does too.
     let scale = match decimals {
         2 => 100.0,
         3 => 1_000.0,
         _ => 10_000.0,
     };
-    let units = (f64::from(value) * scale).round();
+    let units = (f64::from(value) * scale).round_ties_even();
     serde_json::Number::from_f64(units / scale)
         .map_or(Value::Null, Value::Number)
 }

@@ -655,9 +655,27 @@ impl Collection {
     ) -> Result<(), StoreError> {
         let today = self.timing(anki::now_secs()?)?.days_elapsed;
         let pre_mod = col_mod(&self.conn)?;
-        let (mut decks, presets) = self.queue_options()?;
-        let normalized = self.layout_normalized()?;
-        let transaction = self.conn.transaction().map_err(backend)?;
+        let (cached_decks, _) = self.queue_options()?;
+        let cached_presets = self.cached_presets(pre_mod)?;
+        let cached_normalized = self.layout_normalized()?;
+        let transaction = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(backend)?;
+        let snapshot_mod = col_mod(&transaction)?;
+        let (mut decks, presets, normalized): (
+            Vec<ranki_model::EffectiveDeck>,
+            Vec<ranki_model::DeckPreset>,
+            bool,
+        ) = if snapshot_mod == pre_mod {
+            (cached_decks, cached_presets, cached_normalized)
+        } else {
+            (
+                options::effective_decks(&transaction)?,
+                options::presets(&transaction)?,
+                options::normalized(&transaction)?,
+            )
+        };
         let usn = update_col(&transaction, false)?;
         for decision in decisions {
             write_review(
@@ -673,7 +691,7 @@ impl Collection {
         }
         let new_mod = read_stamps(&transaction)?.modified;
         transaction.commit().map_err(backend)?;
-        self.rekey_review_caches(new_mod, decks, pre_mod);
+        self.rekey_review_caches(new_mod, decks, snapshot_mod);
         Ok(())
     }
 
@@ -684,9 +702,27 @@ impl Collection {
     ) -> Result<AppliedReview, StoreError> {
         let today = self.timing(anki::now_secs()?)?.days_elapsed;
         let pre_mod = col_mod(&self.conn)?;
-        let (mut decks, presets) = self.queue_options()?;
-        let normalized = self.layout_normalized()?;
-        let transaction = self.conn.transaction().map_err(backend)?;
+        let (cached_decks, _) = self.queue_options()?;
+        let cached_presets = self.cached_presets(pre_mod)?;
+        let cached_normalized = self.layout_normalized()?;
+        let transaction = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(backend)?;
+        let snapshot_mod = col_mod(&transaction)?;
+        let (mut decks, presets, normalized): (
+            Vec<ranki_model::EffectiveDeck>,
+            Vec<ranki_model::DeckPreset>,
+            bool,
+        ) = if snapshot_mod == pre_mod {
+            (cached_decks, cached_presets, cached_normalized)
+        } else {
+            (
+                options::effective_decks(&transaction)?,
+                options::presets(&transaction)?,
+                options::normalized(&transaction)?,
+            )
+        };
         let current = card_revision(&transaction, decision.card.id)?;
         if current != Some((decision.expected_modified, decision.expected_usn))
         {
@@ -705,7 +741,7 @@ impl Collection {
         )?;
         let new_mod = read_stamps(&transaction)?.modified;
         transaction.commit().map_err(backend)?;
-        self.rekey_review_caches(new_mod, decks, pre_mod);
+        self.rekey_review_caches(new_mod, decks, snapshot_mod);
         Ok(applied)
     }
 

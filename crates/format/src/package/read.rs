@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::fs::File;
 use std::io::BufReader;
+use std::io::Error as IoError;
 use std::io::Read;
 use std::io::Write;
-use std::io::copy;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
@@ -287,19 +287,39 @@ pub(super) fn write_temp_collection(
         )));
     }
     let mut buffered = BufReader::with_capacity(256 * 1024, entry);
-    let written = if compressed {
-        let decoder = zstd::stream::Decoder::new(&mut buffered)
-            .map_err(io_error("cannot decompress package collection"))?;
-        copy(&mut decoder.take(MAX_ENTRY_BYTES + 1), &mut file)
-            .map_err(io_error("cannot decompress package collection"))?
+    let mut reader: Box<dyn Read + '_> = if compressed {
+        Box::new(
+            zstd::stream::Decoder::new(&mut buffered)
+                .map_err(io_error("cannot decompress package collection"))?,
+        )
     } else {
-        copy(&mut buffered.take(MAX_ENTRY_BYTES + 1), &mut file)
-            .map_err(io_error(format!("cannot read package entry '{name}'")))?
+        Box::new(&mut buffered)
     };
-    if written > MAX_ENTRY_BYTES {
-        return Err(FormatError::new(format!(
-            "package entry '{name}' exceeds the maximum entry size"
-        )));
+    let stream_error = |error: IoError| {
+        if compressed {
+            io_error("cannot decompress package collection")(error)
+        } else {
+            io_error(format!("cannot read package entry '{name}'"))(error)
+        }
+    };
+    // A wide manual buffer: io::copy through the take adapter reads in
+    // small chunks, which taxes the zip inflater per call.
+    let mut buffer = vec![0_u8; 256 * 1024];
+    let mut written = 0_u64;
+    loop {
+        let count = reader.read(&mut buffer).map_err(stream_error)?;
+        if count == 0 {
+            break;
+        }
+        written =
+            written.saturating_add(u64::try_from(count).unwrap_or(u64::MAX));
+        if written > MAX_ENTRY_BYTES {
+            return Err(FormatError::new(format!(
+                "package entry '{name}' exceeds the maximum entry size"
+            )));
+        }
+        file.write_all(buffer.get(..count).unwrap_or_default())
+            .map_err(stream_error)?;
     }
     file.flush()
         .map_err(io_error("cannot flush temporary collection"))?;

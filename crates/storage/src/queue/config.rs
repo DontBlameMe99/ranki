@@ -130,9 +130,9 @@ pub(super) fn queue_config(conn: &Connection) -> QueueConfig {
                     config.all_parents = value.as_bool().unwrap_or(false);
                 }
                 ("lastUnburied", Some(value)) => {
-                    if let Some(number) = value.as_i64() {
-                        config.last_unburied = number;
-                    }
+                    // A present row is authoritative even when it does
+                    // not parse as an integer, matching config_number.
+                    config.last_unburied = value.as_i64().unwrap_or(0);
                 }
                 _ => {}
             }
