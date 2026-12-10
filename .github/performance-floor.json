@@ -69,14 +69,14 @@
     },
     "format/export-apkg": {
       "budget_ms": 500.0,
-      "median_ms": 17.920080000000002,
+      "median_ms": 17.562146000000002,
       "method": 1,
       "repeat": 1,
       "samples": 5,
-      "sha": "351fdf789e5fd9ec163725fcd0b638cea4f7d683",
-      "updated_at": "2026-12-03T23:41:14.419209+00:00",
+      "sha": "d3bffa1a220c8e55d540d31caa1a5c8c6d7d8df3",
+      "updated_at": "2026-12-10T09:51:47.732196+00:00",
       "warmup": 2,
-      "worst_median_ms": 18.166343
+      "worst_median_ms": 17.91866
     },
     "format/import-apkg": {
       "budget_ms": 1000.0,
@@ -102,14 +102,14 @@
     },
     "gui/frame/reveal": {
       "budget_ms": 100.0,
-      "median_ms": 1.3737549999999998,
+      "median_ms": 1.251128,
       "method": 1,
       "repeat": 1,
       "samples": 10,
-      "sha": "79e146cef481192107c2415d7e6c439a4bf913fc",
-      "updated_at": "2026-12-09T22:59:10.052289+00:00",
+      "sha": "d3bffa1a220c8e55d540d31caa1a5c8c6d7d8df3",
+      "updated_at": "2026-12-10T09:51:47.732196+00:00",
       "warmup": 2,
-      "worst_median_ms": 1.390932
+      "worst_median_ms": 1.255034
     },
     "mcp/roundtrip/list-decks": {
       "budget_ms": 100.0,
@@ -233,7 +233,7 @@
       "worst_median_ms": 0.037887
     }
   },
-  "sha": "1c26fca1c5e2f35c6f3d4d6ac5eacb921864ab7e",
+  "sha": "d3bffa1a220c8e55d540d31caa1a5c8c6d7d8df3",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
