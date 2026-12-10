@@ -1242,7 +1242,7 @@ fn tag_suggestions_open_and_confirm_while_editing_a_note() -> Result<(), String>
     by_key(&f.rt, "add-tag-popup");
     press(&mut f.rt, Key::Enter, Mods::default());
     assert_eq!(
-        f.rt.state.add.draft().tag_chips,
+        f.rt.state.add.tag_chips,
         ["spanish"],
         "enter confirms the suggested tag while editing"
     );
