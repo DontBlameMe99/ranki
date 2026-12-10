@@ -40,6 +40,7 @@ fn definition(terms: Vec<FilteredSearchTerm>) -> FilteredDeck {
         preview_again_secs: 60,
         preview_hard_secs: 600,
         preview_good_secs: 0,
+        unknown_fields: Vec::new(),
     }
 }
 

@@ -348,3 +348,131 @@ fn schema18_ignores_nonempty_json_and_decodes_proto_defaults() {
         "Dead"
     );
 }
+
+#[test]
+fn schema18_unknown_fields_and_unclamped_preset_values_survive_an_edit() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("collection.anki2");
+    let conn = schema18(&path);
+    let future_varint = varint(47, 12345);
+    let future_bytes = nested(48, b"future-preset");
+    let mut config = varint(9, 20_000);
+    config.extend(varint(16, 100_000));
+    config.extend(f32_field(37, 0.5));
+    config.extend(nested(255, b"other"));
+    config.extend(&future_varint);
+    config.extend(&future_bytes);
+    conn.execute(
+        "INSERT INTO deck_config VALUES (2, 'Strict', 5, 2, ?1)",
+        params![config],
+    )
+    .expect("config row");
+    let future_common = varint(8, 9);
+    let mut common = varint(3, 40);
+    common.extend(&future_common);
+    common.extend(nested(255, b"common-other"));
+    let future_normal = varint(11, 7);
+    let future_kind = varint(3, 5);
+    let mut normal = varint(1, 2);
+    normal.extend(&future_normal);
+    let mut kind = nested(1, &normal);
+    kind.extend(&future_kind);
+    conn.execute(
+        "INSERT INTO decks VALUES (2, 'Study', 5, 2, ?1, ?2)",
+        params![common, kind],
+    )
+    .expect("deck row");
+    let future_filtered = varint(8, 42);
+    let mut filtered_message = varint(1, 1);
+    filtered_message.extend(&future_filtered);
+    conn.execute(
+        "INSERT INTO decks VALUES (3, 'Filtered', 5, 2, x'', ?1)",
+        params![nested(2, &filtered_message)],
+    )
+    .expect("filtered deck row");
+    drop(conn);
+    let store = Collection::open(&path).expect("open");
+    let mut preset = store.preset(2).expect("preset").expect("found");
+    assert_eq!(preset.new_per_day, 20_000);
+    assert_eq!(preset.maximum_interval, 100_000);
+    assert!((preset.desired_retention - 0.5).abs() < 0.001);
+    preset.new_per_day = 77;
+    store.write_preset(&preset).expect("write preset");
+    let mut deck = store
+        .effective_decks()
+        .expect("decks")
+        .into_iter()
+        .find(|deck| deck.id == 2)
+        .expect("study");
+    deck.description = "Edited".into();
+    store.write_deck(&deck).expect("write deck");
+    let mut filtered_deck = store
+        .effective_decks()
+        .expect("decks")
+        .into_iter()
+        .find(|deck| deck.id == 3)
+        .expect("filtered deck");
+    filtered_deck
+        .filtered
+        .as_mut()
+        .expect("filtered config")
+        .preview_good_secs = 9;
+    store
+        .write_deck(&filtered_deck)
+        .expect("write filtered deck");
+    let preset = store.preset(2).expect("preset").expect("found");
+    assert_eq!(preset.new_per_day, 77);
+    assert_eq!(preset.maximum_interval, 100_000);
+    assert!((preset.desired_retention - 0.5).abs() < 0.001);
+    assert_eq!(preset.raw, b"other");
+    let conn = open(&path);
+    let rewritten: Vec<u8> = conn
+        .query_row("SELECT config FROM deck_config WHERE id = 2", [], |row| {
+            row.get(0)
+        })
+        .expect("config blob");
+    assert!(
+        rewritten
+            .windows(future_varint.len())
+            .any(|chunk| chunk == future_varint),
+        "future preset varint field must survive the edit"
+    );
+    assert!(
+        rewritten
+            .windows(future_bytes.len())
+            .any(|chunk| chunk == future_bytes),
+        "future preset bytes field must survive the edit"
+    );
+    let (rewritten_common, rewritten_kind): (Vec<u8>, Vec<u8>) = conn
+        .query_row("SELECT common, kind FROM decks WHERE id = 2", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("deck blobs");
+    assert!(
+        rewritten_common
+            .windows(future_common.len())
+            .any(|chunk| chunk == future_common),
+        "future common field must survive the edit"
+    );
+    assert!(
+        rewritten_kind
+            .windows(future_normal.len())
+            .any(|chunk| chunk == future_normal),
+        "future normal field must survive the edit"
+    );
+    assert!(
+        rewritten_kind
+            .windows(future_kind.len())
+            .any(|chunk| chunk == future_kind),
+        "future kind field must survive the edit"
+    );
+    let rewritten_filtered: Vec<u8> = conn
+        .query_row("SELECT kind FROM decks WHERE id = 3", [], |row| row.get(0))
+        .expect("filtered kind blob");
+    assert!(
+        rewritten_filtered
+            .windows(future_filtered.len())
+            .any(|chunk| chunk == future_filtered),
+        "future filtered field must survive the edit"
+    );
+}

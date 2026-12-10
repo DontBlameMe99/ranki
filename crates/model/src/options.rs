@@ -146,7 +146,16 @@ pub struct EffectiveDeck {
     pub markdown_description: bool,
     /// The exact schema-11 deck entry, kept so unknown keys survive writes.
     pub raw_json: Option<String>,
-    /// Unknown protobuf `common.other` bytes.
+    /// Unknown protobuf `common` fields other than field 255, kept verbatim
+    /// so a rewrite carries fields a newer Anki added.
+    #[serde(default)]
+    pub unknown_common_fields: Vec<u8>,
+    /// Unknown fields inside the normal kind message, kept verbatim.
+    #[serde(default)]
+    pub unknown_normal_fields: Vec<u8>,
+    /// Unknown fields of the kind container itself, kept verbatim.
+    #[serde(default)]
+    pub unknown_kind_fields: Vec<u8>,
     pub raw_common: Vec<u8>,
     /// Unknown fields in a filtered deck's `kind` message.
     pub raw_kind: Option<Vec<u8>>,
@@ -223,6 +232,9 @@ pub struct DeckPreset {
     pub raw_json: Option<String>,
     /// Unknown protobuf `config.other` bytes.
     pub raw: Vec<u8>,
+    /// Unknown protobuf fields other than field 255, kept verbatim so a
+    /// rewrite carries fields a newer Anki added.
+    pub unknown_fields: Vec<u8>,
 }
 
 impl DeckPreset {
@@ -291,6 +303,7 @@ impl Default for DeckPreset {
             skip_question_when_replaying_answer: false,
             raw_json: None,
             raw: Vec::new(),
+            unknown_fields: Vec::new(),
         }
     }
 }

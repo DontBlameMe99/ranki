@@ -10,8 +10,6 @@ use super::codec::put_u32;
 use super::codec::signed;
 use super::codec::text;
 use super::codec::unsigned;
-use super::codec::valid_f32;
-use super::codec::valid_u32;
 use crate::anki;
 use crate::schema;
 use ranki_model::DeckPreset;
@@ -145,12 +143,21 @@ pub fn preset_from_proto(
     bytes: &[u8],
 ) -> DeckPreset {
     let defaults = DeckPreset::default();
+    // Values are stored as Anki wrote them. A newer Anki may set a retention
+    // or an interval this build would not pick, and clamping here would
+    // write Ranki's defaults back over them. Range checks belong to the
+    // scheduler that consumes a value, and non-finite floats fall back to
+    // the default because no scheduler can use them.
     let mut preset = DeckPreset {
         id,
         name,
         mtime_secs,
         usn,
         raw: anki::protobuf_bytes(bytes, 255).unwrap_or_default(),
+        unknown_fields: anki::protobuf_unknown_fields(
+            bytes,
+            KNOWN_PRESET_FIELDS,
+        ),
         ..defaults.clone()
     };
     preset.learning_steps = protobuf_steps(bytes, 1, &defaults.learning_steps);
@@ -161,73 +168,38 @@ pub fn preset_from_proto(
         protobuf_steps(bytes, 4, &defaults.easy_days_percentages);
     preset.fsrs_params_5 = anki::protobuf_f32s(bytes, 5);
     preset.fsrs_params_6 = anki::protobuf_f32s(bytes, 6);
-    preset.new_per_day = valid_u32(
-        proto_u32(bytes, 9).unwrap_or(defaults.new_per_day),
-        defaults.new_per_day,
-        0,
-        9999,
-    );
-    preset.reviews_per_day = valid_u32(
-        proto_u32(bytes, 10).unwrap_or(defaults.reviews_per_day),
-        defaults.reviews_per_day,
-        0,
-        9999,
-    );
+    preset.new_per_day = proto_u32(bytes, 9).unwrap_or(defaults.new_per_day);
+    preset.reviews_per_day =
+        proto_u32(bytes, 10).unwrap_or(defaults.reviews_per_day);
     preset.new_per_day_minimum = proto_u32(bytes, 35).unwrap_or_default();
-    preset.initial_ease = valid_f32(
+    preset.initial_ease = finite_or(
         anki::protobuf_f32(bytes, 11).unwrap_or(defaults.initial_ease),
         defaults.initial_ease,
-        1.31,
-        5.0,
     );
-    preset.easy_multiplier = valid_f32(
+    preset.easy_multiplier = finite_or(
         anki::protobuf_f32(bytes, 12).unwrap_or(defaults.easy_multiplier),
         defaults.easy_multiplier,
-        1.0,
-        5.0,
     );
-    preset.hard_multiplier = valid_f32(
+    preset.hard_multiplier = finite_or(
         anki::protobuf_f32(bytes, 13).unwrap_or(defaults.hard_multiplier),
         defaults.hard_multiplier,
-        0.5,
-        1.3,
     );
-    preset.lapse_multiplier = valid_f32(
+    preset.lapse_multiplier = finite_or(
         anki::protobuf_f32(bytes, 14).unwrap_or(defaults.lapse_multiplier),
         defaults.lapse_multiplier,
-        0.0,
-        1.0,
     );
-    preset.interval_multiplier = valid_f32(
+    preset.interval_multiplier = finite_or(
         anki::protobuf_f32(bytes, 15).unwrap_or(defaults.interval_multiplier),
         defaults.interval_multiplier,
-        0.5,
-        2.0,
     );
-    preset.maximum_interval = valid_u32(
-        proto_u32(bytes, 16).unwrap_or(defaults.maximum_interval),
-        defaults.maximum_interval,
-        1,
-        36_500,
-    );
-    preset.minimum_lapse_interval = valid_u32(
-        proto_u32(bytes, 17).unwrap_or(defaults.minimum_lapse_interval),
-        defaults.minimum_lapse_interval,
-        1,
-        36_500,
-    );
-    preset.graduating_interval_good = valid_u32(
-        proto_u32(bytes, 18).unwrap_or(defaults.graduating_interval_good),
-        defaults.graduating_interval_good,
-        1,
-        36_500,
-    );
-    preset.graduating_interval_easy = valid_u32(
-        proto_u32(bytes, 19).unwrap_or(defaults.graduating_interval_easy),
-        defaults.graduating_interval_easy,
-        1,
-        36_500,
-    );
+    preset.maximum_interval =
+        proto_u32(bytes, 16).unwrap_or(defaults.maximum_interval);
+    preset.minimum_lapse_interval =
+        proto_u32(bytes, 17).unwrap_or(defaults.minimum_lapse_interval);
+    preset.graduating_interval_good =
+        proto_u32(bytes, 18).unwrap_or(defaults.graduating_interval_good);
+    preset.graduating_interval_easy =
+        proto_u32(bytes, 19).unwrap_or(defaults.graduating_interval_easy);
     preset.new_card_insert_order =
         proto_u32(bytes, 20).unwrap_or(defaults.new_card_insert_order);
     preset.new_card_gather_priority =
@@ -241,20 +213,12 @@ pub fn preset_from_proto(
     let leech_action =
         proto_u32(bytes, 21).unwrap_or(defaults.leech_action.code());
     preset.leech_action = LeechAction::from_code(leech_action);
-    preset.leech_threshold = valid_u32(
-        proto_u32(bytes, 22).unwrap_or(defaults.leech_threshold),
-        defaults.leech_threshold,
-        1,
-        9999,
-    );
+    preset.leech_threshold =
+        proto_u32(bytes, 22).unwrap_or(defaults.leech_threshold);
     preset.disable_autoplay =
         anki::protobuf_varint(bytes, 23).unwrap_or_default() != 0;
-    preset.max_taken_secs = valid_u32(
-        proto_u32(bytes, 24).unwrap_or(defaults.max_taken_secs),
-        defaults.max_taken_secs,
-        1,
-        9999,
-    );
+    preset.max_taken_secs =
+        proto_u32(bytes, 24).unwrap_or(defaults.max_taken_secs);
     preset.show_timer =
         anki::protobuf_varint(bytes, 25).unwrap_or_default() != 0;
     preset.stop_timer_on_answer =
@@ -276,22 +240,30 @@ pub fn preset_from_proto(
         anki::protobuf_varint(bytes, 28).unwrap_or_default() != 0;
     preset.bury_interday_learning =
         anki::protobuf_varint(bytes, 29).unwrap_or_default() != 0;
-    preset.desired_retention = valid_f32(
+    preset.desired_retention = finite_or(
         anki::protobuf_f32(bytes, 37).unwrap_or(defaults.desired_retention),
         defaults.desired_retention,
-        0.7,
-        0.99,
     );
-    preset.historical_retention = valid_f32(
+    preset.historical_retention = finite_or(
         anki::protobuf_f32(bytes, 40).unwrap_or(defaults.historical_retention),
         defaults.historical_retention,
-        0.7,
-        0.97,
     );
     preset.param_search = anki::protobuf_string(bytes, 45).unwrap_or_default();
     preset.ignore_revlogs_before_date =
         anki::protobuf_string(bytes, 46).unwrap_or_default();
     preset
+}
+
+/// The preset config fields this build reads and writes. Everything else is
+/// kept verbatim in `DeckPreset::unknown_fields`.
+const KNOWN_PRESET_FIELDS: &[u32] = &[
+    1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+    23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 42,
+    43, 44, 45, 46,
+];
+
+fn finite_or(value: f32, default: f32) -> f32 {
+    if value.is_finite() { value } else { default }
 }
 
 fn protobuf_steps(bytes: &[u8], field: u32, default: &[f32]) -> Vec<f32> {
@@ -484,6 +456,7 @@ pub fn preset_to_proto(preset: &DeckPreset) -> Vec<u8> {
         46,
         preset.ignore_revlogs_before_date.as_bytes(),
     );
+    bytes.extend_from_slice(&preset.unknown_fields);
     if !preset.raw.is_empty() {
         anki::put_bytes(&mut bytes, 255, &preset.raw);
     }

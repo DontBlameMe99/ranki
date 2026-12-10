@@ -347,22 +347,9 @@ fn write_preset_config(
     {
         return bytes.clone();
     }
-    let generated = ranki_storage::preset_to_proto(preset);
-    if let Some(bytes) = original {
-        let mut preserved =
-            filter_proto_fields(bytes, |field| field > 46 && field != 255)
-                .unwrap_or_default();
-        preserved.extend(generated);
-        return preserved;
-    }
-    generated
-}
-
-fn filter_proto_fields(
-    bytes: &[u8],
-    keep: impl Fn(u32) -> bool,
-) -> Option<Vec<u8>> {
-    retain_proto_fields(bytes, keep)
+    // `preset_to_proto` emits the unknown fields the preset captured at
+    // read, so the generated blob carries them without double counting.
+    ranki_storage::preset_to_proto(preset)
 }
 
 fn read_proto_bytes(bytes: &[u8], field: u32) -> Option<Vec<u8>> {

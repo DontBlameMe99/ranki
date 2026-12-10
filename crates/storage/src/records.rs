@@ -366,6 +366,10 @@ fn other_hex(bytes: &[u8]) -> String {
     encode_hex(&anki::protobuf_bytes(bytes, 255).unwrap_or_default())
 }
 
+fn unknown_hex(bytes: &[u8], known: &[u32]) -> String {
+    encode_hex(&anki::protobuf_unknown_fields(bytes, known))
+}
+
 fn field_json(ord: usize, name: &str, config: &[u8]) -> Json {
     json!({
         "name": name,
@@ -382,6 +386,7 @@ fn field_json(ord: usize, name: &str, config: &[u8]) -> Json {
         "tag": proto_u32(config, 10),
         "preventDeletion": proto_bool(config, 11),
         "_rankiOther": other_hex(config),
+        "_rankiUnknown": unknown_hex(config, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
     })
 }
 
@@ -406,6 +411,7 @@ fn template_json(
         "mod": mtime_secs,
         "usn": usn,
         "_rankiOther": other_hex(config),
+        "_rankiUnknown": unknown_hex(config, &[1, 2, 3, 4, 5, 6, 7, 8]),
     })
 }
 
@@ -430,7 +436,14 @@ fn reqs_json(config: &[u8]) -> Json {
         .collect::<Vec<_>>();
     Json::Array(reqs)
 }
-
+/// Schema 18 note type bytes Ranki has no model for (protobuf field 255
+/// and unknown fields) materialize here as `_rankiRawConfig`,
+/// `_rankiUnknown`, and `_rankiOther` keys so an export can carry them.
+/// Anki drops keys it does not know when it rewrites schema 11 JSON, so
+/// those bytes vanish on a Ranki to Anki to Ranki trip through schema 11.
+/// Nothing Ranki writes can stop that. Schema 18 keeps the bytes in the
+/// protobuf itself, and a Ranki to Ranki trip through schema 11 keeps the
+/// keys, which is what the shim tests cover.
 fn model_json(
     id: Id,
     name: &str,
@@ -456,6 +469,7 @@ fn model_json(
         "originalStockKind": proto_u32(config, 9),
         "originalId": proto_i64(config, 10),
         "_rankiRawConfig": other_hex(config),
+        "_rankiUnknown": unknown_hex(config, &[1, 2, 3, 5, 6, 7, 8, 9, 10]),
     })
 }
 
@@ -673,6 +687,15 @@ fn put_other(bytes: &mut Vec<u8>, entry: &Json, key: &str) {
     }
 }
 
+fn put_unknown(bytes: &mut Vec<u8>, entry: &Json, key: &str) {
+    let raw = entry
+        .get(key)
+        .and_then(Json::as_str)
+        .and_then(decode_hex)
+        .unwrap_or_default();
+    bytes.extend_from_slice(&raw);
+}
+
 fn put_reqs(bytes: &mut Vec<u8>, model: &NoteModel) {
     let Some(reqs) = parsed_raw_entry(model)
         .and_then(|entry| entry.get("req").and_then(Json::as_array).cloned())
@@ -723,6 +746,7 @@ pub(crate) fn notetype_config_for(model: &NoteModel) -> Vec<u8> {
         if let Some(stock) = model.original_stock_kind {
             put_varint_u64(&mut bytes, 9, u64::try_from(stock).unwrap_or(0));
         }
+        put_unknown(&mut bytes, &entry, "_rankiUnknown");
         if let Some(original) = json_u64(&entry, "originalId") {
             put_varint_u64(&mut bytes, 10, original);
         }
@@ -775,6 +799,7 @@ pub(crate) fn field_config_for(
             put_varint_u64(&mut bytes, 9, id);
         }
         put_other(&mut bytes, entry, "_rankiOther");
+        put_unknown(&mut bytes, entry, "_rankiUnknown");
     }
     if let Some(tag) = tag.or_else(|| {
         parsed_raw_entry(model)
@@ -819,6 +844,7 @@ pub(crate) fn template_config_for(
             put_varint_u64(&mut bytes, 8, id);
         }
         put_other(&mut bytes, entry, "_rankiOther");
+        put_unknown(&mut bytes, entry, "_rankiUnknown");
     }
     bytes
 }
@@ -1068,5 +1094,97 @@ pub(crate) fn text(raw: Value) -> String {
 mod tests {
 
     // bdf23642: a field with no stored tag keeps its slot, so later tags
+    use super::*;
+    use crate::anki;
+
+    fn chunk(field: u32, value: u64) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        anki::put_varint(&mut bytes, field, value);
+        bytes
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+    }
+
+    #[test]
+    fn notetype_field_and_template_unknown_fields_survive_rewrite() {
+        let notetype_unknown = chunk(99, 42);
+        let field_unknown = chunk(12, 7);
+        let template_unknown = chunk(9, 3);
+        let hex = |bytes: &[u8]| encode_hex(bytes);
+        let json = format!(
+            r#"{{"77": {{"id": 77, "name": "N", "type": 0, "sortf": 0, "css": "",
+                "_rankiRawConfig": "{}", "_rankiUnknown": "{}",
+                "flds": [{{"name": "Front", "ord": 0, "_rankiOther": "{}", "_rankiUnknown": "{}"}}],
+                "tmpls": [{{"name": "Card 1", "ord": 0, "qfmt": "q", "afmt": "a",
+                    "_rankiOther": "{}", "_rankiUnknown": "{}"}}]}}}}"#,
+            hex(b"other"),
+            hex(&notetype_unknown),
+            hex(b"field-other"),
+            hex(&field_unknown),
+            hex(b"template-other"),
+            hex(&template_unknown),
+        );
+        let models = models_from_json(&json).expect("models");
+        let model = &models[0];
+        assert!(contains(&notetype_config_for(model), &notetype_unknown));
+        assert!(contains(&notetype_config_for(model), b"other"));
+        assert!(contains(&field_config_for(model, 0, None), &field_unknown));
+        assert!(contains(&field_config_for(model, 0, None), b"field-other"));
+        assert!(contains(
+            &template_config_for(model, 0, "q", "a"),
+            &template_unknown
+        ));
+        assert!(contains(
+            &template_config_for(model, 0, "q", "a"),
+            b"template-other"
+        ));
+    }
+
+    #[test]
+    fn schema11_shim_other_bytes_survive_a_ranki_round_trip() {
+        // Anki drops _ranki* keys when it rewrites schema 11 JSON, so the
+        // other bytes cannot survive a trip through Anki in that layout.
+        // The Ranki side of the trip must keep them.
+        let model = NoteModel {
+            id: 77,
+            name: "N".into(),
+            fields: vec!["Front".into()],
+            templates: vec![CardTemplate {
+                name: "Card 1".into(),
+                question_format: "q".into(),
+                answer_format: "a".into(),
+                ord: 0,
+            }],
+            css: String::new(),
+            sort_field_index: 0,
+            kind: NoteKind::Normal,
+            original_stock_kind: None,
+            field_tags: vec![None],
+            template_ordinals: vec![0],
+            raw_config: Some(b"future-other".to_vec()),
+            raw_json: Some(
+                r#"{"id":77,"name":"N","type":0,"css":"","flds":[{"name":"Front","ord":0,"_rankiOther":"6669656c642d6f74686572"}],"tmpls":[{"name":"Card 1","ord":0,"qfmt":"q","afmt":"a","_rankiOther":"74656d706c6174652d6f74686572"}]}"#
+                    .into(),
+            ),
+        };
+        let json = models_to_json(&[model]).to_string();
+        let restored = models_from_json(&json).expect("models");
+        assert_eq!(
+            restored[0].raw_config.as_deref(),
+            Some(b"future-other".as_slice())
+        );
+        assert!(contains(
+            &field_config_for(&restored[0], 0, None),
+            b"field-other"
+        ));
+        assert!(contains(
+            &template_config_for(&restored[0], 0, "q", "a"),
+            b"template-other"
+        ));
+    }
     // never shift onto the wrong field, in either reading direction.
 }

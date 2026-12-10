@@ -75,22 +75,6 @@ pub(super) fn pair(value: Option<&Json>) -> (u32, u32) {
     )
 }
 
-pub(super) fn valid_u32(value: u32, default: u32, min: u32, max: u32) -> u32 {
-    if value < min || value > max {
-        default
-    } else {
-        value
-    }
-}
-
-pub(super) fn valid_f32(value: f32, default: f32, min: f32, max: f32) -> f32 {
-    if value.is_nan() || value < min || value > max {
-        default
-    } else {
-        value
-    }
-}
-
 pub(super) fn i32_from_u32(value: u32) -> i32 {
     i32::from_le_bytes(value.to_le_bytes())
 }

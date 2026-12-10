@@ -400,6 +400,7 @@ fn read_form(state: &AppState) -> Result<FilteredDeck, String> {
         preview_again_secs,
         preview_hard_secs,
         preview_good_secs,
+        unknown_fields: Vec::new(),
     })
 }
 
