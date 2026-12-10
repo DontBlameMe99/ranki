@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::FormatError;
 use crate::error::db_error;
 use crate::error::json_error;
+use crate::error::query_all;
 use crate::media::MediaRename;
 use crate::media::ReferenceMatcher;
 use crate::media::sha1_bytes;
@@ -27,21 +28,18 @@ pub fn rewrite_note_media(
     }
     let matcher = ReferenceMatcher::new(renames);
     let sort_fields = model_sort_indexes(connection)?;
-    let mut statement = connection
-        .prepare("SELECT id, mid, flds FROM notes")
-        .map_err(db_error("cannot read package notes"))?;
-    let rows = statement
-        .query_map([], |row| {
+    let rows = query_all(
+        connection,
+        "SELECT id, mid, flds FROM notes",
+        "cannot read package notes",
+        |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
                 row.get::<_, String>(2)?,
             ))
-        })
-        .map_err(db_error("cannot read package notes"))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(db_error("cannot read package notes"))?;
-    drop(statement);
+        },
+    )?;
     let mut update = connection
         .prepare(
             "UPDATE notes SET flds = ?1, sfld = ?2, csum = ?3 WHERE id = ?4",
@@ -224,30 +222,23 @@ fn query_blobs(
     connection: &Connection,
     sql: &str,
 ) -> Result<Vec<BlobRow>, FormatError> {
-    let mut statement = connection
+    let columns = connection
         .prepare(sql)
-        .map_err(db_error("cannot read note type config"))?;
-    let columns = statement.column_count();
-    statement
-        .query_map([], |row| {
-            let keys = (0..columns.saturating_sub(1))
-                .filter_map(|index| {
-                    row.get::<_, Option<i64>>(index).ok().flatten()
-                })
-                .collect();
-            let blob =
-                match row.get::<_, SqlValue>(columns.saturating_sub(1))? {
-                    SqlValue::Blob(bytes) => bytes,
-                    SqlValue::Null
-                    | SqlValue::Integer(_)
-                    | SqlValue::Real(_)
-                    | SqlValue::Text(_) => Vec::new(),
-                };
-            Ok((keys, blob))
-        })
         .map_err(db_error("cannot read note type config"))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(db_error("cannot read note type config"))
+        .column_count();
+    query_all(connection, sql, "cannot read note type config", |row| {
+        let keys = (0..columns.saturating_sub(1))
+            .filter_map(|index| row.get::<_, Option<i64>>(index).ok().flatten())
+            .collect();
+        let blob = match row.get::<_, SqlValue>(columns.saturating_sub(1))? {
+            SqlValue::Blob(bytes) => bytes,
+            SqlValue::Null
+            | SqlValue::Integer(_)
+            | SqlValue::Real(_)
+            | SqlValue::Text(_) => Vec::new(),
+        };
+        Ok((keys, blob))
+    })
 }
 
 #[expect(

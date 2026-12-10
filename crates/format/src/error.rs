@@ -45,6 +45,33 @@ pub fn db_error(
     move |error| FormatError::with_source(context, error)
 }
 
+/// Every row `sql` returns on `connection`, mapped by `mapper`.
+///
+/// Prepare, query, and row errors all carry `label`, matching the sites this
+/// replaces.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a query needs the connection, the sql, its error label and the row mapper"
+)]
+pub fn query_all<T, F>(
+    connection: &rusqlite::Connection,
+    sql: &str,
+    label: &str,
+    mut mapper: F,
+) -> Result<Vec<T>, FormatError>
+where
+    F: FnMut(&rusqlite::Row<'_>) -> Result<T, rusqlite::Error>,
+{
+    let mut statement = connection
+        .prepare(sql)
+        .map_err(db_error(label.to_owned()))?;
+    statement
+        .query_map([], &mut mapper)
+        .map_err(db_error(label.to_owned()))?
+        .collect::<rusqlite::Result<Vec<T>>>()
+        .map_err(db_error(label.to_owned()))
+}
+
 pub fn zip_error(
     context: impl Into<String>,
 ) -> impl FnOnce(ZipError) -> FormatError {

@@ -12,6 +12,7 @@ use rusqlite::types::Value as SqlValue;
 use crate::FormatError;
 use crate::ImportCounts;
 use crate::error::db_error;
+use crate::error::query_all;
 use crate::media::MediaRename;
 use crate::media::ReferenceMatcher;
 
@@ -29,21 +30,18 @@ pub(super) fn rewrite_incoming_notes(
         return Ok(());
     }
     let matcher = ReferenceMatcher::new(renames);
-    let mut statement = connection
-        .prepare_cached("SELECT id, flds, sfld FROM incoming.notes")
-        .map_err(db_error("cannot read package notes"))?;
-    let rows = statement
-        .query_map([], |row| {
+    let rows = query_all(
+        connection,
+        "SELECT id, flds, sfld FROM incoming.notes",
+        "cannot read package notes",
+        |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, String>(1)?,
                 text_value(row.get::<_, SqlValue>(2)?),
             ))
-        })
-        .map_err(db_error("cannot read package notes"))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(db_error("cannot read package notes"))?;
-    drop(statement);
+        },
+    )?;
 
     let mut update = connection
         .prepare_cached(
@@ -72,28 +70,20 @@ fn read_notes(
         "SELECT id, guid, mid, mod, tags, flds, sfld, csum, flags, data
          FROM {prefix}.notes ORDER BY id"
     );
-    let mut statement = connection
-        .prepare(&sql)
-        .map_err(db_error("cannot read package notes"))?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok(NoteRow {
-                id: row.get(0)?,
-                guid: row.get(1)?,
-                mid: row.get(2)?,
-                modified: row.get(3)?,
-                tags: row.get(4)?,
-                fields: text_value(row.get::<_, SqlValue>(5)?),
-                sort_field: text_value(row.get::<_, SqlValue>(6)?),
-                checksum: row.get(7)?,
-                flags: row.get(8)?,
-                data: text_value(row.get::<_, SqlValue>(9)?),
-            })
+    query_all(connection, &sql, "cannot read package notes", |row| {
+        Ok(NoteRow {
+            id: row.get(0)?,
+            guid: row.get(1)?,
+            mid: row.get(2)?,
+            modified: row.get(3)?,
+            tags: row.get(4)?,
+            fields: text_value(row.get::<_, SqlValue>(5)?),
+            sort_field: text_value(row.get::<_, SqlValue>(6)?),
+            checksum: row.get(7)?,
+            flags: row.get(8)?,
+            data: text_value(row.get::<_, SqlValue>(9)?),
         })
-        .map_err(db_error("cannot read package notes"))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(db_error("cannot read package notes"))?;
-    Ok(rows)
+    })
 }
 
 pub(super) fn merge_notes(
@@ -101,22 +91,19 @@ pub(super) fn merge_notes(
     state: &mut MergeState,
 ) -> Result<(), FormatError> {
     let mut existing: HashMap<String, (i64, i64, i64)> = HashMap::new();
-    let mut statement = transaction
-        .prepare("SELECT id, guid, mid, mod FROM main.notes")
-        .map_err(db_error("cannot read existing notes"))?;
-    let rows = statement
-        .query_map([], |row| {
+    let rows = query_all(
+        transaction,
+        "SELECT id, guid, mid, mod FROM main.notes",
+        "cannot read existing notes",
+        |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, i64>(2)?,
                 row.get::<_, i64>(3)?,
             ))
-        })
-        .map_err(db_error("cannot read existing notes"))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(db_error("cannot read existing notes"))?;
-    drop(statement);
+        },
+    )?;
     for (id, guid, mid, modified) in rows {
         let _ = existing.insert(guid, (id, mid, modified));
     }

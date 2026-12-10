@@ -28,26 +28,6 @@ pub(super) fn final_field_map(
     }
 }
 
-pub(super) fn final_template_map(
-    target: &NoteModel,
-    source: &NoteModel,
-) -> BTreeMap<i64, i64> {
-    let mut map = BTreeMap::new();
-    for (position, template) in source.templates.iter().enumerate() {
-        if let Some(target_template) = target
-            .templates
-            .iter()
-            .find(|existing| existing.name.eq_ignore_ascii_case(&template.name))
-        {
-            let old_ord =
-                source.template_ordinals.get(position).copied().unwrap_or(0);
-            let _ =
-                map.insert(i64::from(old_ord), i64::from(target_template.ord));
-        }
-    }
-    map
-}
-
 pub(super) fn record_template_blobs(
     state: &mut MergeState,
     old_id: i64,

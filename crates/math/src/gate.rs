@@ -7,6 +7,7 @@
 
 use std::iter::repeat_n;
 
+use crate::scan::control_word;
 use crate::{ALLOWED_ENVIRONMENTS, REJECTED_COMMANDS};
 
 /// Rejects LaTeX that Anki cannot render inside a note field.
@@ -138,15 +139,11 @@ fn commands(latex: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut rest = latex;
     while let Some(index) = rest.find('\\') {
-        let after = rest.get(index.saturating_add(1)..).unwrap_or("");
-        let name: String = after
-            .chars()
-            .take_while(char::is_ascii_alphabetic)
-            .collect();
-        if !name.is_empty() {
-            found.push(name);
+        let (name, _) = control_word(rest, index);
+        if name.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+            found.push(name.to_owned());
         }
-        rest = after;
+        rest = rest.get(index.saturating_add(1)..).unwrap_or("");
     }
     found
 }

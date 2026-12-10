@@ -12,6 +12,7 @@ mod gate;
 mod glyphs;
 mod latex;
 mod matrix;
+mod scan;
 mod tylax_idents;
 mod typst;
 

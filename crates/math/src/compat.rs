@@ -356,7 +356,6 @@ const GLYPH_COMMANDS: &[&str] = &[
     "uppi",
     "Uppi",
     "uppsi",
-    "Upsi",
     "Uppsi",
     "uprho",
     "upsigma",
@@ -765,21 +764,10 @@ fn argument(latex: &str, cursor: usize) -> Option<(String, usize)> {
 
 /// Byte length of the control word or single character at the start of `rest`.
 fn token_length(rest: &str) -> usize {
-    let Some(after) = rest.strip_prefix('\\') else {
-        return rest.chars().next().map_or(0, char::len_utf8);
-    };
-    let letters: usize = after
-        .chars()
-        .take_while(char::is_ascii_alphabetic)
-        .map(char::len_utf8)
-        .sum();
-    match after.chars().next() {
-        Some(symbol) if letters == 0 => {
-            1_usize.saturating_add(symbol.len_utf8())
-        }
-        Some(_) => letters.saturating_add(1),
-        None => 1,
+    if rest.starts_with('\\') {
+        return control_word(rest, 0).1;
     }
+    rest.chars().next().map_or(0, char::len_utf8)
 }
 
 /// Index after any optional `[...]` measures that follow a dropped group.
@@ -820,11 +808,6 @@ fn skip_bracket(latex: &str, cursor: usize) -> usize {
     start.saturating_add(end).saturating_add(2)
 }
 
-/// Index after one braced group, or `cursor` when no group starts there.
-#[expect(
-    clippy::excessive_nesting,
-    reason = "a brace scanner reads by nesting"
-)]
 fn skip_group(latex: &str, cursor: usize) -> usize {
     let start = skip_spaces(latex, cursor);
     let Some(source) = latex.get(start..) else {
@@ -833,30 +816,8 @@ fn skip_group(latex: &str, cursor: usize) -> usize {
     if !source.starts_with('{') {
         return start;
     }
-    let mut depth = 0usize;
-    let mut index = start;
-    while let Some(rest) = latex.get(index..) {
-        let Some(character) = rest.chars().next() else {
-            break;
-        };
-        if character == '\\' {
-            let escaped = rest.chars().nth(1).map_or(0, char::len_utf8);
-            index = index
-                .saturating_add(character.len_utf8())
-                .saturating_add(escaped);
-            continue;
-        }
-        if character == '{' {
-            depth = depth.saturating_add(1);
-        } else if character == '}' {
-            depth = depth.saturating_sub(1);
-            if depth == 0 {
-                return index.saturating_add(1);
-            }
-        }
-        index = index.saturating_add(character.len_utf8());
-    }
-    latex.len()
+    balanced_group_end(latex, start.saturating_add(1), true)
+        .unwrap_or(latex.len())
 }
 
 /// Index after one space, when the input has one at `cursor`.

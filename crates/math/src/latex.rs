@@ -404,8 +404,8 @@ fn group(latex: &str) -> (&str, &str) {
         return (inner, "");
     };
     (
-        inner.get(..end).unwrap_or_default(),
-        inner.get(end.saturating_add(1)..).unwrap_or_default(),
+        inner.get(..past.saturating_sub(1)).unwrap_or_default(),
+        inner.get(past..).unwrap_or_default(),
     )
 }
 

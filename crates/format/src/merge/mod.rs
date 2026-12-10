@@ -35,6 +35,7 @@ use crate::ImportOptions;
 use crate::ImportReport;
 use crate::UpdateCondition;
 use crate::error::db_error;
+use crate::error::query_all;
 use crate::media::MediaRename;
 use crate::schema::current_time;
 use crate::schema::ensure_standard_indexes;
@@ -381,19 +382,8 @@ fn all_ids(
         return Ok(Vec::new());
     }
     let sql = format!("SELECT id FROM {prefix}.{table}");
-    let mut statement = connection.prepare(&sql).map_err(db_error(format!(
-        "cannot read identifiers from {prefix}.{table}"
-    )))?;
-    let rows = statement
-        .query_map([], |row| row.get::<_, i64>(0))
-        .map_err(db_error(format!(
-            "cannot read identifiers from {prefix}.{table}"
-        )))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(db_error(format!(
-            "cannot read identifiers from {prefix}.{table}"
-        )))?;
-    Ok(rows)
+    let label = format!("cannot read identifiers from {prefix}.{table}");
+    query_all(connection, &sql, &label, |row| row.get::<_, i64>(0))
 }
 
 fn has_table(

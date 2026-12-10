@@ -11,6 +11,7 @@ use rusqlite::types::Value as SqlValue;
 use crate::FormatError;
 use crate::ImportCounts;
 use crate::error::db_error;
+use crate::error::query_all;
 
 use super::CardRow;
 use super::MergeState;
@@ -27,35 +28,27 @@ fn read_cards(
                 lapses, left, odue, odid, flags, data
          FROM {prefix}.cards ORDER BY id"
     );
-    let mut statement = connection
-        .prepare(&sql)
-        .map_err(db_error("cannot read package cards"))?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok(CardRow {
-                id: row.get(0)?,
-                note_id: row.get(1)?,
-                deck_id: row.get(2)?,
-                ordinal: row.get(3)?,
-                modified: row.get(4)?,
-                kind: row.get(5)?,
-                queue: row.get(6)?,
-                due: row.get(7)?,
-                interval: row.get(8)?,
-                factor: row.get(9)?,
-                reps: row.get(10)?,
-                lapses: row.get(11)?,
-                left: row.get(12)?,
-                original_due: row.get(13)?,
-                original_deck_id: row.get(14)?,
-                flags: row.get(15)?,
-                data: text_value(row.get::<_, SqlValue>(16)?),
-            })
+    query_all(connection, &sql, "cannot read package cards", |row| {
+        Ok(CardRow {
+            id: row.get(0)?,
+            note_id: row.get(1)?,
+            deck_id: row.get(2)?,
+            ordinal: row.get(3)?,
+            modified: row.get(4)?,
+            kind: row.get(5)?,
+            queue: row.get(6)?,
+            due: row.get(7)?,
+            interval: row.get(8)?,
+            factor: row.get(9)?,
+            reps: row.get(10)?,
+            lapses: row.get(11)?,
+            left: row.get(12)?,
+            original_due: row.get(13)?,
+            original_deck_id: row.get(14)?,
+            flags: row.get(15)?,
+            data: text_value(row.get::<_, SqlValue>(16)?),
         })
-        .map_err(db_error("cannot read package cards"))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(db_error("cannot read package cards"))?;
-    Ok(rows)
+    })
 }
 
 fn shifted_due(
@@ -77,25 +70,22 @@ pub(super) fn merge_cards(
 ) -> Result<(), FormatError> {
     let mut existing_ords = BTreeSet::new();
     let mut used: HashSet<i64> = HashSet::new();
-    let mut statement = transaction
-        .prepare("SELECT id, nid, ord FROM main.cards")
-        .map_err(db_error("cannot read existing cards"))?;
-    let rows = statement
-        .query_map([], |row| {
+    let rows = query_all(
+        transaction,
+        "SELECT id, nid, ord FROM main.cards",
+        "cannot read existing cards",
+        |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
                 row.get::<_, i64>(2)?,
             ))
-        })
-        .map_err(db_error("cannot read existing cards"))?;
-    for row in rows {
-        let (id, nid, ord) =
-            row.map_err(db_error("cannot read existing cards"))?;
+        },
+    )?;
+    for (id, nid, ord) in rows {
         let _ = existing_ords.insert((nid, ord));
         let _ = used.insert(id);
     }
-    drop(statement);
     let rows = read_cards(transaction, "incoming")?;
     let mut pending: Vec<CardInsert> = Vec::new();
     for row in rows {
@@ -279,14 +269,12 @@ pub(super) fn merge_revlog(
     if !state.options.with_scheduling {
         return Ok(());
     }
-    let mut message = transaction
-        .prepare(
-            "SELECT id, cid, usn, ease, ivl, lastIvl, factor, time, type
+    let rows = query_all(
+        transaction,
+        "SELECT id, cid, usn, ease, ivl, lastIvl, factor, time, type
                   FROM incoming.revlog ORDER BY id",
-        )
-        .map_err(db_error("cannot read package review log"))?;
-    let rows = message
-        .query_map([], |row| {
+        "cannot read package review log",
+        |row| {
             Ok(RevlogRow {
                 id: row.get(0)?,
                 card_id: row.get(1)?,
@@ -297,11 +285,8 @@ pub(super) fn merge_revlog(
                 time_ms: row.get(7)?,
                 kind: row.get(8)?,
             })
-        })
-        .map_err(db_error("cannot read package review log"))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(db_error("cannot read package review log"))?;
-    drop(message);
+        },
+    )?;
 
     let mut insert = transaction
         .prepare_cached(

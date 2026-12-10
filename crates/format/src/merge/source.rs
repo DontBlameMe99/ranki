@@ -14,6 +14,7 @@ use ranki_model::NoteModel;
 use crate::FormatError;
 use crate::error::db_error;
 use crate::error::json_error;
+use crate::error::query_all;
 
 use super::ColMeta;
 use super::Layout;
@@ -151,11 +152,11 @@ fn read_presets(
         let sql = format!(
             "SELECT id, name, mtime_secs, usn, config FROM {prefix}.deck_config ORDER BY id"
         );
-        let mut statement = connection
-            .prepare(&sql)
-            .map_err(db_error("cannot read package deck presets"))?;
-        let rows = statement
-            .query_map([], |row| {
+        let rows = query_all(
+            connection,
+            &sql,
+            "cannot read package deck presets",
+            |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,
@@ -163,10 +164,8 @@ fn read_presets(
                     row.get::<_, i64>(3)?,
                     row.get::<_, Vec<u8>>(4)?,
                 ))
-            })
-            .map_err(db_error("cannot read package deck presets"))?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(db_error("cannot read package deck presets"))?;
+            },
+        )?;
         for (id, name, mtime, usn, config) in rows {
             let _ = metadata.preset_blobs.insert(id, config.clone());
             let mut preset = ranki_storage::preset_from_proto(
@@ -214,21 +213,15 @@ fn read_decks(
         let sql = format!(
             "SELECT id, name, common, kind FROM {prefix}.decks ORDER BY id"
         );
-        let mut statement = connection
-            .prepare(&sql)
-            .map_err(db_error("cannot read package decks"))?;
-        let rows = statement
-            .query_map([], |row| {
+        let rows =
+            query_all(connection, &sql, "cannot read package decks", |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, Vec<u8>>(2)?,
                     row.get::<_, Vec<u8>>(3)?,
                 ))
-            })
-            .map_err(db_error("cannot read package decks"))?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(db_error("cannot read package decks"))?;
+            })?;
         for (id, name, common, kind) in rows {
             let _ = metadata.kind_blobs.insert(id, kind.clone());
             let _ = metadata.common_blobs.insert(id, common.clone());
@@ -283,22 +276,18 @@ pub(super) fn read_source_blobs(
     {
         return Ok(blobs);
     }
-    let mut statement = connection
-        .prepare(
-            "SELECT ntid, ord, config FROM incoming.templates ORDER BY ntid, ord",
-        )
-        .map_err(db_error("cannot read package templates"))?;
-    let rows = statement
-        .query_map([], |row| {
+    let rows = query_all(
+        connection,
+        "SELECT ntid, ord, config FROM incoming.templates ORDER BY ntid, ord",
+        "cannot read package templates",
+        |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
                 row.get::<_, Vec<u8>>(2)?,
             ))
-        })
-        .map_err(db_error("cannot read package templates"))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(db_error("cannot read package templates"))?;
+        },
+    )?;
     for (ntid, ord, config) in rows {
         let _ = blobs.template_blobs.insert((ntid, ord), config);
     }
