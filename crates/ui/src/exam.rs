@@ -6,8 +6,7 @@
 mod calendar;
 mod view;
 
-use std::time::SystemTime;
-use std::time::UNIX_EPOCH;
+pub use crate::app::now_secs;
 
 use chrono::Datelike as _;
 
@@ -64,18 +63,6 @@ pub struct Month {
     /// Days from Monday to the first day.
     pub lead: i64,
     pub label: String,
-}
-
-/// Seconds since the epoch.
-#[must_use]
-pub fn now_secs() -> i64 {
-    i64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs(),
-    )
-    .unwrap_or(i64::MAX)
 }
 
 /// The local calendar day number of `now_secs`.

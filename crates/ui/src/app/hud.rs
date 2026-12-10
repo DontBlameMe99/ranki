@@ -285,21 +285,12 @@ fn misses(gap: f64, period: f64) -> u32 {
 }
 
 /// The HUD: the tally the frame hooks fill, and the line the shell draws.
+#[derive(Default)]
 pub struct Hud {
     /// The tally the hooks share.
     shared: Rc<RefCell<Tally>>,
     line: String,
     taken: Option<f64>,
-}
-
-impl Default for Hud {
-    fn default() -> Self {
-        Self {
-            shared: Rc::new(RefCell::new(Tally::default())),
-            line: String::new(),
-            taken: None,
-        }
-    }
 }
 
 impl Hud {

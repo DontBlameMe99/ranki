@@ -34,22 +34,18 @@ pub enum NoteKind {
 }
 
 impl NoteKind {
+    const TABLE: &[(Self, i32)] = &[(Self::Normal, 0), (Self::Cloze, 1)];
+
     /// Anki's `type` value for the note kind.
     #[must_use]
-    pub const fn code(self) -> i32 {
-        match self {
-            Self::Normal => 0,
-            Self::Cloze => 1,
-        }
+    pub fn code(self) -> i32 {
+        crate::code_of(Self::TABLE, self, 0)
     }
 
     /// Unknown values are treated as normal, matching Anki's tolerant readers.
     #[must_use]
-    pub const fn from_code(code: i32) -> Self {
-        match code {
-            1 => Self::Cloze,
-            _ => Self::Normal,
-        }
+    pub fn from_code(code: i32) -> Self {
+        crate::enum_of(Self::TABLE, code, Self::Normal)
     }
 }
 

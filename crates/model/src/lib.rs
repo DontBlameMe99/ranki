@@ -88,3 +88,31 @@ pub type Id = i64;
 pub const FIELD_SEPARATOR: char = '\u{001f}';
 pub const DEFAULT_DECK_ID: Id = 1;
 pub const DEFAULT_MODEL_ID: Id = 1;
+
+/// The code `table` gives `value`, or `fallback` when it is not listed.
+pub(crate) fn code_of<T, C>(table: &[(T, C)], value: T, fallback: C) -> C
+where
+    T: PartialEq + Copy,
+    C: Copy,
+{
+    for &(listed, code) in table {
+        if listed == value {
+            return code;
+        }
+    }
+    fallback
+}
+
+/// The variant `table` gives `code`, or `fallback` when it is not listed.
+pub(crate) fn enum_of<T, C>(table: &[(T, C)], code: C, fallback: T) -> T
+where
+    T: Copy,
+    C: PartialEq + Copy,
+{
+    for &(listed, listed_code) in table {
+        if listed_code == code {
+            return listed;
+        }
+    }
+    fallback
+}

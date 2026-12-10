@@ -12,6 +12,7 @@ mod study;
 mod sync;
 mod ui;
 use serde::Deserialize;
+use serde::Deserializer;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -233,6 +234,32 @@ fn warn(message: &str) {
 
 fn invalid(key: &str) {
     warn(&format!("{key} has an invalid value; using its default"));
+}
+
+/// Deserializes one field, warning and falling back when the value cannot be
+/// read or `accepts` rejects it.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::unnecessary_wraps,
+    reason = "serde field validators must return Result"
+)]
+fn checked<'de, D, T>(
+    deserializer: D,
+    key: &str,
+    default: T,
+    accepts: impl FnOnce(&T) -> bool,
+) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    match T::deserialize(deserializer) {
+        Ok(value) if accepts(&value) => Ok(value),
+        _ => {
+            invalid(key);
+            Ok(default)
+        }
+    }
 }
 
 #[cfg(test)]

@@ -4,8 +4,7 @@ mod chart;
 mod save;
 mod view;
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
+use crate::app::now_secs;
 use crate::theme::Space;
 use ranki_core::{
     CardMemory, FsrsParams, FsrsPreset, card_memories, clamp_desired_retention,
@@ -65,11 +64,7 @@ impl State {
 
 /// Anki day boundaries for the wall clock, for the estimate's elapsed days.
 fn timing(state: &AppState) -> Timing {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
-        });
+    let now = now_secs();
     state.store.timing(now).unwrap_or_else(|_| {
         Timing::v1(now, state.store.collection_created().unwrap_or(now))
     })

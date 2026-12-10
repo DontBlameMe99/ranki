@@ -35,3 +35,17 @@ pub use toast::{
     EXTERNAL_CHANGE_MESSAGE, MAX_TOASTS, TOAST_LIFETIME, Toast, ToastHold,
     ToastKind,
 };
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Seconds since the Unix epoch. A clock before the epoch reads 0.
+#[must_use]
+pub fn now_secs() -> i64 {
+    i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+    )
+    .unwrap_or(i64::MAX)
+}

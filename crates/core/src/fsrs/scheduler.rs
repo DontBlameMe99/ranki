@@ -236,11 +236,6 @@ impl FsrsScheduler {
     }
 
     #[must_use]
-    pub fn default_preset() -> FsrsPreset {
-        FsrsPreset::default()
-    }
-
-    #[must_use]
     pub const fn preset(&self) -> &FsrsPreset {
         &self.preset
     }

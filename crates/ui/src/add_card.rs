@@ -45,6 +45,7 @@ pub use self::scenes::{
     clippy::struct_excessive_bools,
     reason = "form flags mirror the old add state"
 )]
+#[derive(Default)]
 pub struct State {
     pub deck_id: Option<Id>,
     pub model_index: usize,
@@ -107,39 +108,7 @@ impl State {
 
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            deck_id: None,
-            model_index: 0,
-            fields: Vec::new(),
-            loaded_syntax: None,
-            loaded_fields: Vec::new(),
-            fallback_field: TextEdit::default(),
-            tags: TextEdit::default(),
-            tag_chips: Vec::new(),
-            known_tags: Vec::new(),
-            tag_suggestion: 0,
-            tag_suggestions_dismissed: false,
-            tag_anchor: [0.0; 4],
-            errors: BTreeMap::new(),
-            deck_filter: TextEdit::default(),
-            deck_picker: false,
-            deck_anchor: [0.0; 4],
-            color_hex: TextEdit::default(),
-            color_picker: None,
-            color_anchors: Vec::new(),
-            color_popup_h: 0.0,
-            link_picker: None,
-            link_name: TextEdit::default(),
-            link_dest: TextEdit::default(),
-            link_anchors: Vec::new(),
-            link_popup_h: 0.0,
-            occlusion: Occlusion::default(),
-            preview: None,
-            edit: None,
-            edit_return: None,
-            session_active: false,
-            revision: 0,
-        }
+        Self::default()
     }
 
     /// Picture the occlusion editor holds, when it holds one.
@@ -154,11 +123,5 @@ impl State {
     #[must_use]
     pub(crate) fn occlusion_masks(&self) -> &[OcclusionMask] {
         &self.occlusion.masks
-    }
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self::new()
     }
 }

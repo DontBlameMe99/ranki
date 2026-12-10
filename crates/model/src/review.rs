@@ -16,24 +16,25 @@ pub enum Rating {
 }
 
 impl Rating {
+    const TABLE: &[(Self, u8)] = &[
+        (Self::Again, 1),
+        (Self::Hard, 2),
+        (Self::Good, 3),
+        (Self::Easy, 4),
+    ];
+
     #[must_use]
-    pub const fn code(self) -> u8 {
-        match self {
-            Self::Again => 1,
-            Self::Hard => 2,
-            Self::Good => 3,
-            Self::Easy => 4,
-        }
+    pub fn code(self) -> u8 {
+        crate::code_of(Self::TABLE, self, 1)
     }
 
     #[must_use]
-    pub const fn from_code(code: u8) -> Option<Self> {
-        match code {
-            1 => Some(Self::Again),
-            2 => Some(Self::Hard),
-            3 => Some(Self::Good),
-            4 => Some(Self::Easy),
-            _ => None,
+    pub fn from_code(code: u8) -> Option<Self> {
+        let value = crate::enum_of(Self::TABLE, code, Self::Again);
+        if crate::code_of(Self::TABLE, value, 0) == code {
+            Some(value)
+        } else {
+            None
         }
     }
 }
@@ -49,28 +50,23 @@ pub enum RevLogKind {
 }
 
 impl RevLogKind {
+    const TABLE: &[(Self, u8)] = &[
+        (Self::Learn, 0),
+        (Self::Review, 1),
+        (Self::Relearn, 2),
+        (Self::Filtered, 3),
+        (Self::Manual, 4),
+        (Self::Rescheduled, 5),
+    ];
+
     #[must_use]
-    pub const fn code(self) -> u8 {
-        match self {
-            Self::Learn => 0,
-            Self::Review => 1,
-            Self::Relearn => 2,
-            Self::Filtered => 3,
-            Self::Manual => 4,
-            Self::Rescheduled => 5,
-        }
+    pub fn code(self) -> u8 {
+        crate::code_of(Self::TABLE, self, 0)
     }
 
     #[must_use]
-    pub const fn from_code(code: u8) -> Self {
-        match code {
-            1 => Self::Review,
-            2 => Self::Relearn,
-            3 => Self::Filtered,
-            4 => Self::Manual,
-            5 => Self::Rescheduled,
-            _ => Self::Learn,
-        }
+    pub fn from_code(code: u8) -> Self {
+        crate::enum_of(Self::TABLE, code, Self::Learn)
     }
 }
 

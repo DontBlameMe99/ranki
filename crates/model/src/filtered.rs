@@ -55,39 +55,29 @@ impl FilteredOrder {
         Self::RelativeOverdueness,
     ];
 
+    const TABLE: &[(Self, i32)] = &[
+        (Self::OldestReviewedFirst, 0),
+        (Self::Random, 1),
+        (Self::IntervalsAscending, 2),
+        (Self::IntervalsDescending, 3),
+        (Self::Lapses, 4),
+        (Self::Added, 5),
+        (Self::Due, 6),
+        (Self::ReverseAdded, 7),
+        (Self::RetrievabilityAscending, 8),
+        (Self::RetrievabilityDescending, 9),
+        (Self::RelativeOverdueness, 10),
+    ];
+
     #[must_use]
-    pub const fn code(self) -> i32 {
-        match self {
-            Self::OldestReviewedFirst => 0,
-            Self::Random => 1,
-            Self::IntervalsAscending => 2,
-            Self::IntervalsDescending => 3,
-            Self::Lapses => 4,
-            Self::Added => 5,
-            Self::Due => 6,
-            Self::ReverseAdded => 7,
-            Self::RetrievabilityAscending => 8,
-            Self::RetrievabilityDescending => 9,
-            Self::RelativeOverdueness => 10,
-        }
+    pub fn code(self) -> i32 {
+        crate::code_of(Self::TABLE, self, 1)
     }
 
     /// Unknown codes fall back to Anki's default order.
     #[must_use]
-    pub const fn from_code(code: i32) -> Self {
-        match code {
-            0 => Self::OldestReviewedFirst,
-            2 => Self::IntervalsAscending,
-            3 => Self::IntervalsDescending,
-            4 => Self::Lapses,
-            5 => Self::Added,
-            6 => Self::Due,
-            7 => Self::ReverseAdded,
-            8 => Self::RetrievabilityAscending,
-            9 => Self::RetrievabilityDescending,
-            10 => Self::RelativeOverdueness,
-            _ => Self::Random,
-        }
+    pub fn from_code(code: i32) -> Self {
+        crate::enum_of(Self::TABLE, code, Self::Random)
     }
 
     /// The name Anki's filtered deck dialog shows.

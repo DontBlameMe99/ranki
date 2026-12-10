@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
-use super::invalid;
+use super::checked;
 
 /// Local study preferences stored in `[study]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,15 +26,8 @@ fn leech_enabled_field<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
     D: Deserializer<'de>,
 {
-    bool::deserialize(deserializer).map_or_else(
-        |_| {
-            invalid("study.leech_enabled");
-            Ok(true)
-        },
-        Ok,
-    )
+    checked(deserializer, "study.leech_enabled", true, |_| true)
 }
-
 #[cfg(test)]
 mod tests {
     use super::StudyConfig;

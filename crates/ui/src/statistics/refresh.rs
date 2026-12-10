@@ -3,13 +3,12 @@
 
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use ranki_model::{DeckStats, Store, Timing};
 use ranki_storage::ReopeningCollection;
 use rune::Tx;
 
-use crate::app::{State as AppState, UiAction};
+use crate::app::{State as AppState, UiAction, now_secs};
 
 use super::Statistics;
 use super::aggregate::{FORECAST_DAYS, build_statistics_timed};
@@ -30,16 +29,6 @@ pub(super) struct Snapshot {
 
 type BuildResult = Result<Snapshot, String>;
 pub(super) type PendingResult = Arc<Mutex<Option<(u64, BuildResult)>>>;
-
-fn wall_secs() -> i64 {
-    i64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs(),
-    )
-    .unwrap_or(i64::MAX)
-}
 
 fn timing_for(state: &AppState, now: i64) -> Timing {
     state.store.timing(now).unwrap_or_else(|_| {
@@ -104,7 +93,7 @@ fn commit(state: &mut AppState, snapshot: Snapshot) {
 /// review log, which can be large, is read on a separate connection.
 pub fn refresh(state: &mut AppState, tx: &mut Tx) {
     poll(state);
-    let now = wall_secs();
+    let now = now_secs();
     let timing = timing_for(state, now);
     if cache_fresh(state, &timing) {
         return;
@@ -139,7 +128,7 @@ pub fn refresh(state: &mut AppState, tx: &mut Tx) {
 
 /// Reads the statistics inline, for headless scenes and tests at t=0.
 pub fn refresh_now(state: &mut AppState) {
-    let now = wall_secs();
+    let now = now_secs();
     let timing = timing_for(state, now);
     state.statistics.generation = state.statistics.generation.wrapping_add(1);
     state.statistics.pending = false;
@@ -199,12 +188,12 @@ pub fn handle(state: &mut AppState, action: UiAction, tx: &mut Tx) {
 
 #[cfg(test)]
 mod tests {
-    use super::wall_secs;
+    use super::now_secs;
 
     const START: i64 = 1_700_000_000;
 
     #[test]
     fn wall_clock_is_unix_seconds() {
-        assert!(wall_secs() > START);
+        assert!(now_secs() > START);
     }
 }

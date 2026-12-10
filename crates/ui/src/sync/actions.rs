@@ -8,7 +8,7 @@ use crate::app::{State as AppState, ToastKind, UiAction};
 
 use super::job::{Job, spawn_job};
 use super::keyfile::initialize;
-use super::now_secs;
+use crate::app::now_secs;
 
 #[expect(
     clippy::needless_pass_by_value,
