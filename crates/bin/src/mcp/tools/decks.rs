@@ -23,7 +23,7 @@ use crate::mcp::views::deck_view;
 pub(super) fn list_decks(
     server: &RankiMcp,
 ) -> Result<Json<DeckList>, ToolError> {
-    let decks = server.store()?.decks()?;
+    let decks = server.store().decks()?;
     Ok(Json(DeckList {
         decks: decks.iter().map(deck_view).collect(),
     }))
@@ -35,7 +35,7 @@ pub(super) fn create_deck(
 ) -> Result<Json<DeckView>, ToolError> {
     require_confirm(input.confirm)?;
     let name = validate_deck_name(&input.name)?;
-    let deck = server.store()?.create_deck(name)?;
+    let deck = server.store().create_deck(name)?;
     Ok(Json(deck_view(&deck)))
 }
 
@@ -45,7 +45,7 @@ pub(super) fn rename_deck(
 ) -> Result<Json<DeckView>, ToolError> {
     require_confirm(input.confirm)?;
     let name = validate_deck_name(&input.name)?;
-    let deck = server.store()?.rename_deck(input.id, name)?;
+    let deck = server.store().rename_deck(input.id, name)?;
     Ok(Json(deck_view(&deck)))
 }
 
@@ -54,7 +54,7 @@ pub(super) fn remove_deck(
     input: &RemoveDeckInput,
 ) -> Result<Json<DeckView>, ToolError> {
     require_confirm(input.confirm)?;
-    let mut store = server.store()?;
+    let mut store = server.store();
     let deck = store
         .deck_list()?
         .into_iter()
@@ -89,7 +89,7 @@ pub(super) fn get_deck_config(
     server: &RankiMcp,
     input: &GetDeckConfigInput,
 ) -> Result<Json<DeckConfigView>, ToolError> {
-    let store = server.store()?;
+    let store = server.store();
     let deck_id =
         resolve_deck_id(&store, input.deck_id, input.deck_name.as_deref())?
             .ok_or_else(|| invalid("deck_id or deck_name is required"))?;
@@ -113,7 +113,7 @@ pub(super) fn set_deck_config(
             invalid("new_per_day or reviews_per_day is required").into()
         );
     }
-    let mut store = server.store()?;
+    let mut store = server.store();
     let deck_id =
         resolve_deck_id(&store, input.deck_id, input.deck_name.as_deref())?
             .ok_or_else(|| invalid("deck_id or deck_name is required"))?;

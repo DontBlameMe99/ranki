@@ -50,7 +50,7 @@ pub fn rewrite_note_media(
     for (id, model_id, fields) in rows {
         let rewritten = fields
             .split('\u{001f}')
-            .map(|field| matcher.rewrite(field).into_owned())
+            .map(|field| matcher.rewrite_css(field).into_owned())
             .collect::<Vec<_>>();
         if rewritten.join("\u{001f}") == fields {
             continue;

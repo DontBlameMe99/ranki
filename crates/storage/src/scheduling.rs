@@ -126,7 +126,11 @@ pub fn modern_deck_steps(
     conn: &Connection,
     deck_id: Id,
 ) -> Result<Option<DeckSteps>, StoreError> {
-    if !records::table_exists(conn, "decks")?
+    let version: i64 = conn
+        .query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))
+        .map_err(backend)?;
+    if version < 18
+        || !records::table_exists(conn, "decks")?
         || !records::table_exists(conn, "deck_config")?
     {
         return Ok(None);
@@ -193,6 +197,18 @@ pub fn minutes_to_seconds(minutes: f64) -> Option<u32> {
     Some(value)
 }
 
+/// The position a missing or corrupt `nextPos` falls back to: one past the
+/// highest new-card position already in use, so positions stay unique.
+fn fallback_position(conn: &Connection) -> Result<i64, StoreError> {
+    let highest: Option<Option<i64>> = conn
+        .query_row("SELECT MAX(due) FROM cards WHERE type = 0", [], |row| {
+            row.get::<_, Option<i64>>(0)
+        })
+        .optional()
+        .map_err(backend)?;
+    Ok(highest.flatten().map_or(1, |due| due.saturating_add(1)))
+}
+
 /// Reads the next new-card position.
 ///
 /// Schema-18 collections keep configuration in the `config` table and leave
@@ -213,11 +229,14 @@ pub fn next_position(conn: &Connection) -> Result<i64, StoreError> {
             Some(SqlValue::Integer(value)) => Some(value),
             _ => None,
         };
-        return Ok(position.unwrap_or(1));
+        return position.map_or_else(|| fallback_position(conn), Ok);
     }
     let col = records::read_col(conn)?;
     let config = parse_conf(&col.conf)?;
-    Ok(config.get("nextPos").and_then(Json::as_i64).unwrap_or(1))
+    config
+        .get("nextPos")
+        .and_then(Json::as_i64)
+        .map_or_else(|| fallback_position(conn), Ok)
 }
 
 pub fn set_next_position(
@@ -325,16 +344,28 @@ impl Collection {
     /// # Errors
     /// Returns an error when the collection metadata cannot be read.
     pub fn timing(&self, now_secs: i64) -> Result<Timing, StoreError> {
+        // Both caches key on col.mod, so another writer changing the
+        // rollover or offset invalidates them here instead of never.
+        let col_mod: i64 = self
+            .conn
+            .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+            .map_err(backend)?;
         if let Some((cached_now, cached)) = self.timing_now.get().as_ref()
-            && *cached_now == now_secs
+            && *cached_now == (now_secs, col_mod)
         {
             return Ok(*cached);
         }
-        let config = if let Some(config) = self.timing_config.get() {
-            *config
+        let cached_config =
+            self.timing_config
+                .borrow()
+                .and_then(|(cached_mod, config)| {
+                    (cached_mod == col_mod).then_some(config)
+                });
+        let config = if let Some(config) = cached_config {
+            config
         } else {
             let config = timing_config(&self.conn)?;
-            let _ = self.timing_config.set(config);
+            *self.timing_config.borrow_mut() = Some((col_mod, config));
             config
         };
         let created = self.collection_created()?;
@@ -349,7 +380,7 @@ impl Collection {
                 config.rollover.or(Some(4)),
             )
         };
-        self.timing_now.set(Some((now_secs, timing)));
+        self.timing_now.set(Some(((now_secs, col_mod), timing)));
         Ok(timing)
     }
 
@@ -400,7 +431,7 @@ impl Collection {
                 .map_err(backend)?;
         }
         transaction.commit().map_err(backend)?;
-        let _ = self.timing_config.take();
+        *self.timing_config.borrow_mut() = None;
         let _ = self.timing_now.take();
         Ok(())
     }
@@ -420,7 +451,7 @@ impl Collection {
     /// Returns an error when the collection cannot be written.
     pub fn upgrade_scheduler_v2(&mut self) -> Result<bool, StoreError> {
         let upgraded = upgrade_scheduler_v2(&mut self.conn)?;
-        let _ = self.timing_config.take();
+        *self.timing_config.borrow_mut() = None;
         let _ = self.timing_now.take();
         Ok(upgraded)
     }

@@ -10,6 +10,7 @@ use crate::home_deck;
 use crate::ids::fresh_revlog_id;
 use crate::options;
 use crate::queue::restore_queue;
+use crate::records::table_exists;
 use crate::tags;
 use ranki_model::AppliedReview;
 use ranki_model::Card;
@@ -39,6 +40,44 @@ pub fn card_revision(
     .map_err(backend)
 }
 
+/// Whether a deck id names a deck in the collection's active layout.
+///
+/// Reading the id sets here keeps a card whose deck was deleted since it
+/// was loaded from being written back into a deck that no longer exists.
+fn deck_exists(conn: &Connection, deck_id: Id) -> Result<bool, StoreError> {
+    let version: i64 = conn
+        .query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))
+        .map_err(backend)?;
+    if version >= 18 && table_exists(conn, "decks")? {
+        return conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM decks WHERE id = ?1)",
+                [deck_id],
+                |row| row.get(0),
+            )
+            .map_err(backend);
+    }
+    let decks: String = conn
+        .query_row("SELECT decks FROM col WHERE id = 1", [], |row| row.get(0))
+        .map_err(backend)?;
+    let value: serde_json::Value = serde_json::from_str(&decks)
+        .map_err(|error| invalid(error.to_string()))?;
+    Ok(value
+        .as_object()
+        .is_some_and(|object| object.contains_key(&deck_id.to_string())))
+}
+
+fn check_deck_ids(conn: &Connection, card: &Card) -> Result<(), StoreError> {
+    if !deck_exists(conn, card.deck_id)? {
+        return Err(invalid("unknown deck id"));
+    }
+    if card.original_deck_id != 0 && !deck_exists(conn, card.original_deck_id)?
+    {
+        return Err(invalid("unknown deck id"));
+    }
+    Ok(())
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "a card write needs its connection, card, stamp and sync revision"
@@ -49,6 +88,7 @@ pub fn write_card_row(
     modified: i64,
     usn: i32,
 ) -> Result<(), StoreError> {
+    check_deck_ids(conn, card)?;
     let updated = conn
         .execute(
             "UPDATE cards SET did = ?1, mod = ?2, usn = ?3, type = ?4, queue = ?5, due = ?6, \
@@ -90,7 +130,10 @@ pub fn write_card(
         return Err(invalid("card changed since it was loaded"));
     }
     let usn = update_col(conn, false)?;
-    write_card_row(conn, card, now_secs, usn)?;
+    // Stamp strictly past the loaded revision. Two writes in one second
+    // would otherwise share the (mod, usn) pair the check above compares.
+    let modified = now_secs.max(card.modified.saturating_add(1));
+    write_card_row(conn, card, modified, usn)?;
     Ok(())
 }
 

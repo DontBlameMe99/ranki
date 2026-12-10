@@ -5,8 +5,12 @@ use rusqlite::Connection;
 use rusqlite::functions::FunctionFlags;
 use std::fmt::Display;
 use std::str;
+use std::time::Duration;
 
 pub fn configure_connection(conn: &Connection) -> Result<(), StoreError> {
+    // Writers wait out a concurrent commit instead of failing at once with
+    // SQLITE_BUSY. The read-only poll probe sets its own zero timeout.
+    conn.busy_timeout(Duration::from_secs(5)).map_err(backend)?;
     // Anki expects WAL. NORMAL avoids an fsync on every grade.
     let journal: String = conn
         .pragma_query_value(None, "journal_mode", |row| row.get(0))

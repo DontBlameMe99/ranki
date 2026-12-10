@@ -603,6 +603,7 @@ mod tests {
                 SyncMethod::Meta,
                 SyncMethod::Upload,
                 SyncMethod::Meta,
+                SyncMethod::Meta,
             ]
         );
     }

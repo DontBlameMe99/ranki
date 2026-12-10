@@ -200,10 +200,12 @@ fn unique_ordinal(
     let fallback = u16::try_from(position)
         .unwrap_or(u16::MAX)
         .min(u16::MAX.saturating_sub(1));
-    let mut ordinal = fallback;
-    while used.contains(&ordinal) {
-        ordinal = ordinal.saturating_add(1);
-    }
+    // Scan forward from the fallback, then wrap to 0. A saturating increment
+    // alone spins forever once the scan reaches u16::MAX.
+    let ordinal = (fallback..=u16::MAX)
+        .chain(0..fallback)
+        .find(|candidate| !used.contains(candidate))
+        .unwrap_or(declared);
     let _ = used.insert(ordinal);
     ordinal
 }

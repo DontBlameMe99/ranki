@@ -213,7 +213,9 @@ fn call_text(name: &str, inner: &str) -> String {
         // reads a count as code when it is written with a leading `#`.
         "primes" => value(0)
             .map(|count| count.strip_prefix('#').unwrap_or(count))
-            .and_then(|count| count.parse::<usize>().ok())
+            .and_then(|count| {
+                count.parse::<usize>().ok().filter(|parsed| *parsed <= 100)
+            })
             .map_or_else(keep, |count| "'".repeat(count)),
         // The class only spaces the content, so the content is what draws. The
         // class comes first and the content second.

@@ -221,6 +221,24 @@ impl State {
         }
     }
 
+    /// Drops the card menu and any open prompt.
+    ///
+    /// Navigation clears these so a menu opened on this screen cannot
+    /// draw over the next one.
+    pub fn clear_transient(&mut self) {
+        self.menu = None;
+        self.prompt = None;
+    }
+
+    /// Drops the undo snapshot of the last browser write.
+    ///
+    /// A new study session replaces the queues the snapshot would
+    /// restore into, so restoring across sessions would stage cards
+    /// outside the new session's scope.
+    pub fn clear_undo(&mut self) {
+        self.undo = None;
+    }
+
     #[cfg(test)]
     pub fn menu_id(&self) -> Option<Id> {
         self.menu.as_ref().map(|menu| menu.id)

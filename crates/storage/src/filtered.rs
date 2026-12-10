@@ -25,6 +25,7 @@ use crate::Collection;
 use crate::anki;
 use crate::col::ColStamp;
 use crate::col::col_stamp;
+use crate::col::update_col;
 use crate::conn::backend;
 use crate::conn::fnv_hash;
 use crate::conn::invalid;
@@ -187,6 +188,7 @@ impl Collection {
                 moved = moved.saturating_add(1);
             }
         }
+        update_col(&transaction, false)?;
         transaction.commit().map_err(backend)?;
         Ok(moved)
     }
@@ -205,6 +207,8 @@ impl Collection {
         let stamp = col_stamp(&records::read_col(&self.conn)?)?;
         let transaction = self.conn.transaction().map_err(backend)?;
         let returned = return_cards(&transaction, deck_id, &stamp)?;
+        // Caches key on col.mod, so a committed card move must bump it.
+        update_col(&transaction, false)?;
         transaction.commit().map_err(backend)?;
         Ok(returned)
     }

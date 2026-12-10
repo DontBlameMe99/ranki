@@ -15,7 +15,7 @@ static HTML_MEDIA_TAGS: LazyLock<Regex> = LazyLock::new(|| {
     )]
     Regex::new(
         r#"(?xsi)
-            <\b(?:img|audio|video|object|source)\b
+            <\b(?:img|audio|video|object|source|script|link|embed|iframe)\b
             (?:
                 \s+[^\s>]+\s*=\s*"[^"]*"
               |
@@ -25,7 +25,7 @@ static HTML_MEDIA_TAGS: LazyLock<Regex> = LazyLock::new(|| {
               |
                 \s+[^\s>]+
             )*?
-            \s+(src|data)\s*=\s*
+            \s+(src|data|href)\s*=\s*
             (?:
                 "([^"]+?)"
               |
@@ -101,8 +101,10 @@ static LATEX_NEWLINES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?xi)<br( /)?>|<div>").expect("valid LaTeX newline pattern")
 });
 
-const HTML_TAG_MARKERS: [&str; 5] =
-    ["<img", "<audio", "<video", "<object", "<source"];
+const HTML_TAG_MARKERS: [&str; 9] = [
+    "<img", "<audio", "<video", "<object", "<source", "<script", "<link",
+    "<embed", "<iframe",
+];
 
 fn has_html_media_tag(lower: &str) -> bool {
     HTML_TAG_MARKERS.iter().any(|marker| lower.contains(marker))
@@ -643,7 +645,7 @@ mod tests {
 
     #[test]
     fn underscored_references_are_scanned_only_with_css() {
-        let template = r#"<script src="_kanji.js"></script>"#;
+        let template = r#"<div title="_kanji.js"></div>"#;
         assert_eq!(media_reference_names(template, true), ["_kanji.js"]);
         assert_eq!(
             media_reference_names(template, false),

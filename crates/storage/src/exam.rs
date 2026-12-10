@@ -34,6 +34,7 @@ use crate::col::parse_conf;
 use crate::col::update_col;
 use crate::conn::backend;
 use crate::conn::invalid;
+use crate::decks::deck_list_from;
 use crate::records;
 
 /// Returns every stored plan.
@@ -55,17 +56,19 @@ pub(crate) fn write_exam_plan(
     if let Some(rejection) = plan.rejection(today) {
         return Err(invalid(rejection.message()));
     }
-    if !collection
-        .deck_list()?
+    let transaction = collection
+        .conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(backend)?;
+    if !deck_list_from(&transaction)?
         .iter()
         .any(|deck| deck.id == plan.deck)
     {
         return Err(StoreError::NotFound(format!("deck {}", plan.deck)));
     }
-    let mut plans = read_exam_plans(&collection.conn)?;
+    let mut plans = read_exam_plans(&transaction)?;
     plans.retain(|stored| stored.deck != plan.deck && stored.is_live(today));
     plans.push(*plan);
-    let transaction = collection.conn.transaction().map_err(backend)?;
     let _ = update_col(&transaction, false)?;
     write_plans(&transaction, &plans)?;
     transaction.commit().map_err(backend)
@@ -76,13 +79,16 @@ pub(crate) fn delete_exam_plan(
     collection: &mut Collection,
     deck: Id,
 ) -> Result<bool, StoreError> {
-    let mut plans = read_exam_plans(&collection.conn)?;
+    let transaction = collection
+        .conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(backend)?;
+    let mut plans = read_exam_plans(&transaction)?;
     let before = plans.len();
     plans.retain(|plan| plan.deck != deck);
     if plans.len() == before {
         return Ok(false);
     }
-    let transaction = collection.conn.transaction().map_err(backend)?;
     let _ = update_col(&transaction, false)?;
     write_plans(&transaction, &plans)?;
     transaction.commit().map_err(backend)?;

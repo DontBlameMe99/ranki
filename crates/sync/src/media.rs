@@ -4,11 +4,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs;
 use std::io::Result as IoResult;
 use std::io::{Cursor, Read, Write};
 use std::path::{Component, Path};
 use tempfile::Builder;
+use tempfile::NamedTempFile;
 use zip::result::ZipError;
 use zip::write::FileOptions;
 
@@ -199,6 +201,21 @@ pub struct ExtractedFile {
     pub sha1: String,
 }
 
+fn meta_map(
+    archive: &mut zip::ZipArchive<Cursor<&[u8]>>,
+) -> Result<HashMap<String, String>> {
+    let meta = archive
+        .by_name("_meta")
+        .map_err(|error| SyncError::Decode(error.to_string()))?;
+    let mut bytes = Vec::new();
+    meta.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > 4 * 1024 * 1024 {
+        return Err(SyncError::Decode(
+            "media ZIP meta is too large".to_owned(),
+        ));
+    }
+    Ok(serde_json::from_slice(&bytes)?)
+}
 /// Writes the files from an `AnkiWeb` media ZIP into the media directory.
 ///
 /// # Errors
@@ -208,15 +225,11 @@ pub struct ExtractedFile {
 pub fn extract_files(
     media_dir: &Path,
     zip: &[u8],
+    expected: &[(String, String)],
 ) -> Result<Vec<ExtractedFile>> {
     let mut archive = zip::ZipArchive::new(Cursor::new(zip))
         .map_err(|error| SyncError::Decode(error.to_string()))?;
-    let map: HashMap<String, String> = {
-        let mut meta = archive
-            .by_name("_meta")
-            .map_err(|error| SyncError::Decode(error.to_string()))?;
-        serde_json::from_reader(&mut meta)?
-    };
+    let map = meta_map(&mut archive)?;
     if map.len() > DOWNLOAD_BATCH {
         return Err(SyncError::Decode(
             "media ZIP has too many files".to_owned(),
@@ -224,9 +237,12 @@ pub fn extract_files(
     }
     fs::create_dir_all(media_dir)?;
 
-    let mut written = Vec::new();
+    // Files stage in tempfiles and persist only once the whole ZIP matches
+    // the requested names and hashes. A short or wrong ZIP must leave
+    // nothing behind for the next scan to adopt.
+    let mut staged: Vec<(NamedTempFile, ExtractedFile)> = Vec::new();
     for index in 0..archive.len() {
-        let mut entry = archive
+        let entry = archive
             .by_index(index)
             .map_err(|error| SyncError::Decode(error.to_string()))?;
         let stored_name = entry
@@ -246,11 +262,21 @@ pub fn extract_files(
                 "media ZIP has an unsafe filename".to_owned(),
             ));
         };
-        let mut bytes = Vec::new();
-        entry.read_to_end(&mut bytes)?;
-        if bytes.is_empty() {
+        if entry.size() > MAX_UPLOAD_FILE_BYTES {
             return Err(SyncError::Decode(
-                "media ZIP has an empty file".to_owned(),
+                "media ZIP file is too large".to_owned(),
+            ));
+        }
+        let mut bytes = Vec::new();
+        entry
+            .take(MAX_UPLOAD_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.is_empty()
+            || u64::try_from(bytes.len()).unwrap_or(u64::MAX)
+                > MAX_UPLOAD_FILE_BYTES
+        {
+            return Err(SyncError::Decode(
+                "media ZIP has an empty or oversized file".to_owned(),
             ));
         }
         let sha1 = sha1_hex(&bytes);
@@ -259,14 +285,47 @@ pub fn extract_files(
             .tempfile_in(media_dir)?;
         file.as_file_mut().write_all(&bytes)?;
         file.as_file().sync_all()?;
-        file.persist(media_dir.join(name))
+        staged.push((
+            file,
+            ExtractedFile {
+                name: name.to_owned(),
+                sha1,
+            },
+        ));
+    }
+    verify_staged(&staged, expected)?;
+    let mut written = Vec::new();
+    for (file, extracted) in staged {
+        file.persist(media_dir.join(&extracted.name))
             .map_err(|error| SyncError::Io(error.to_string()))?;
-        written.push(ExtractedFile {
-            name: name.to_owned(),
-            sha1,
-        });
+        written.push(extracted);
     }
     Ok(written)
+}
+
+fn verify_staged(
+    staged: &[(NamedTempFile, ExtractedFile)],
+    expected: &[(String, String)],
+) -> Result<()> {
+    let expected_map: HashMap<&str, &str> = expected
+        .iter()
+        .map(|(name, sha1)| (name.as_str(), sha1.as_str()))
+        .collect();
+    let names: HashSet<&str> =
+        staged.iter().map(|(_, file)| file.name.as_str()).collect();
+    let matches = staged.len() == expected.len()
+        && names.len() == staged.len()
+        && staged.iter().all(|(_, file)| {
+            expected_map
+                .get(file.name.as_str())
+                .is_some_and(|want| want.eq_ignore_ascii_case(&file.sha1))
+        });
+    if !matches {
+        return Err(SyncError::Decode(
+            "media ZIP does not match the requested files".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -338,7 +397,12 @@ mod tests {
         let dir = TempDir::new().expect("tempdir");
         let zip = media_zip(&[("flag.png", b"image bytes")]);
         assert_eq!(
-            extract_files(dir.path(), &zip).expect("extract"),
+            extract_files(
+                dir.path(),
+                &zip,
+                &[("flag.png".to_owned(), sha1_hex(b"image bytes"),)],
+            )
+            .expect("extract"),
             [ExtractedFile {
                 name: "flag.png".to_owned(),
                 sha1: sha1_hex(b"image bytes"),
@@ -388,7 +452,7 @@ mod tests {
     fn rejects_unsafe_names_inside_a_media_zip() {
         let dir = TempDir::new().expect("tempdir");
         let zip = media_zip(&[("../flag.png", b"image bytes")]);
-        assert!(extract_files(dir.path(), &zip).is_err());
+        assert!(extract_files(dir.path(), &zip, &[]).is_err());
         assert!(!dir.path().join("flag.png").exists());
     }
 }

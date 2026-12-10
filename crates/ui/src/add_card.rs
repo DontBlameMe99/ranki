@@ -33,7 +33,7 @@ use self::color::ColorTarget;
 use self::occlusion::Occlusion;
 
 pub use self::actions::handle;
-pub use self::open::{edit_note, end_session, refresh};
+pub use self::open::{edit_note, end_session, refresh, sync_model_index};
 pub use self::scenes::{
     seed_cloze_scene, seed_edit_occlusion_scene, seed_long_edit_scene,
     seed_occlusion_scene, seed_typst_error_scene, seed_typst_scene,
@@ -48,6 +48,10 @@ pub use self::scenes::{
 pub struct State {
     pub deck_id: Option<Id>,
     pub model_index: usize,
+    /// The model `model_index` was resolved from. A reload replaces the
+    /// model list wholesale, so the index alone can come to name a
+    /// different note type after a deletion or reorder.
+    pub model_id: Option<Id>,
     pub(crate) fields: Vec<TextEdit>,
     /// The syntax this draft's text is written in, when it came from storage.
     loaded_syntax: Option<ranki_model::MathSyntax>,
@@ -93,6 +97,15 @@ pub struct Preview {
 }
 
 impl State {
+    /// Drops the deck, color, and link pickers.
+    ///
+    /// Navigation clears these so a picker cannot draw over the next
+    /// screen.
+    pub const fn clear_transient(&mut self) {
+        self.deck_picker = false;
+        self.color_picker = None;
+        self.link_picker = None;
+    }
     /// Math syntax this draft is written in.
     ///
     /// A draft loaded from storage keeps the syntax its text was converted to,

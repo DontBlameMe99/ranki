@@ -71,8 +71,9 @@ impl CardData {
         last_review_secs: Option<i64>,
         timing: Timing,
     ) -> u32 {
-        let last = stored_last_review_secs(card)
-            .or(last_review_secs)
+        // The caller's explicit last review time wins over the stored stamp.
+        let last = last_review_secs
+            .or_else(|| stored_last_review_secs(card))
             .unwrap_or(card.modified);
         timing.elapsed_days_since(last)
     }

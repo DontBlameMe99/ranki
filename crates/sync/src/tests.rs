@@ -546,13 +546,17 @@ fn full_upload_sends_checkpointed_collection() -> TestResult {
         .with_response(
             SyncMethod::Meta,
             meta_upload((400, 100, false, now_secs()?))?,
+        )
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((400, 100, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
     client.full_upload()?;
 
     let requests = client.transport().requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     let request = requests
         .get(1)
         .ok_or_else(|| SyncError::State("missing upload request".to_owned()))?;
@@ -807,6 +811,10 @@ fn local_changes_upload_when_remote_is_unchanged() -> TestResult {
         .with_response(
             SyncMethod::Meta,
             meta_upload((250, 500, false, now_secs()?))?,
+        )
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((250, 500, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -814,7 +822,7 @@ fn local_changes_upload_when_remote_is_unchanged() -> TestResult {
 
     assert_eq!(outcome, SyncOutcome::Uploaded);
     let requests = client.transport().requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     assert_eq!(requests[0].method, SyncMethod::Meta);
     assert_eq!(requests[1].method, SyncMethod::Upload);
     assert_eq!(requests[2].method, SyncMethod::Meta);
@@ -856,6 +864,10 @@ fn both_changed_merges_the_local_change_into_the_download() -> TestResult {
         .with_response(
             SyncMethod::Meta,
             meta_upload((600, 100, false, now_secs()?))?,
+        )
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((600, 100, false, now_secs()?))?,
         );
     let mut client = fixture.client(transport)?;
 
@@ -886,6 +898,7 @@ fn both_changed_merges_the_local_change_into_the_download() -> TestResult {
             SyncMethod::Meta,
             SyncMethod::Download,
             SyncMethod::Upload,
+            SyncMethod::Meta,
             SyncMethod::Meta
         ]
     );
@@ -1704,6 +1717,10 @@ fn a_replaced_upload_merges_instead_of_downloading() -> TestResult {
             SyncMethod::Meta,
             meta_upload((650, 100, false, now_secs()?))?,
         )
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((650, 100, false, now_secs()?))?,
+        )
         // The same USN with a stamp this copy's upload did not write.
         .with_response(
             SyncMethod::Meta,
@@ -2012,6 +2029,10 @@ fn server_restamp_after_upload_is_not_a_remote_change() -> TestResult {
             meta_response((100, 100, false, now_secs()?))?,
         )
         .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((900, 100, false, now_secs()?))?,
+        )
         .with_response(
             SyncMethod::Meta,
             meta_upload((900, 100, false, now_secs()?))?,
@@ -2350,7 +2371,7 @@ fn carried_media_usn_downloads_new_media() -> TestResult {
         .with_response(
             SyncMethod::MediaChanges,
             MockResponse::ok_json(&json!({
-                "data": [["new.png", 2, "b297e6188e634a5e3ec2d366d8ec7cf3564af58a"]],
+                "data": [["new.png", 2, "7caea6a9de4cd6aa537d67969910e0d7179ab7d7"]],
                 "err": ""
             }))?,
         )
@@ -2643,7 +2664,7 @@ fn an_unreadable_file_is_dropped_and_the_sync_continues() -> TestResult {
         MockTransport::new()
             .with_response(
                 SyncMethod::MediaChanges,
-                media_changes_response(&[])?,
+                media_changes_response(&[("gone.png", 2, "")])?,
             )
             .with_response(SyncMethod::MediaUpload, upload_reply(1, 3)?),
     )
@@ -2827,8 +2848,14 @@ fn a_folder_with_only_junk_files_refills_instead_of_deleting() -> TestResult {
 
     // The refill recorded where the folder stands, so the next batch of server
     // changes resumes from the checkpoint instead of walking everything again.
-    let transport = MockTransport::new()
-        .with_response(SyncMethod::MediaChanges, media_changes_response(&[])?);
+    let transport = MockTransport::new().with_response(
+        SyncMethod::MediaChanges,
+        media_changes_response(&[(
+            "pic.png",
+            2,
+            "09bc7b2dcc9a510f4ab3a40c47f7a4cb77954356",
+        )])?,
+    );
     let mut client = fixture.client(transport)?;
     client.sync_media_with_usn(2)?;
     let changes = client
@@ -3634,7 +3661,7 @@ impl SyncTransport for ParallelMedia {
                 json!([
                     format!("file-{index}.png"),
                     index,
-                    format!("sha-{index}")
+                    media::sha1_hex(format!("file-{index}.png").as_bytes())
                 ])
             })
             .collect::<Vec<_>>();
@@ -3835,7 +3862,7 @@ impl SyncTransport for ScriptedMedia {
         let usn = last_usn.saturating_add(1);
         let data = names
             .iter()
-            .map(|name| json!([name, usn, format!("sha-{name}")]))
+            .map(|name| json!([name, usn, media::sha1_hex(name.as_bytes())]))
             .collect::<Vec<_>>();
         MockResponse::ok_json(&json!({ "data": data, "err": "" }))
             .map(SyncResponse::from)

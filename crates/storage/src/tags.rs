@@ -164,12 +164,10 @@ pub fn edit_note_tags(
             };
             let mut tags = anki::decode_tags(&encoded);
             let before = tags.len();
-            tags.retain(|tag| {
-                !remove.iter().any(|name| name.eq_ignore_ascii_case(tag))
-            });
+            tags.retain(|tag| !remove.iter().any(|name| eq_tag(name, tag)));
             let mut edited = tags.len() != before;
             for name in add {
-                if !tags.iter().any(|tag| tag.eq_ignore_ascii_case(name)) {
+                if !tags.iter().any(|tag| eq_tag(tag, name)) {
                     tags.push(name.clone());
                     edited = true;
                 }
@@ -494,18 +492,15 @@ fn rewrite(
                 Some(name) => {
                     edited = true;
                     if !name.is_empty()
-                        && !replaced.iter().any(|kept: &String| {
-                            kept.eq_ignore_ascii_case(&name)
-                        })
+                        && !replaced
+                            .iter()
+                            .any(|kept: &String| eq_tag(kept, &name))
                     {
                         replaced.push(name);
                     }
                 }
                 None => {
-                    if !replaced
-                        .iter()
-                        .any(|kept| kept.eq_ignore_ascii_case(&tag))
-                    {
+                    if !replaced.iter().any(|kept| eq_tag(kept, &tag)) {
                         replaced.push(tag);
                     }
                 }
@@ -621,15 +616,24 @@ fn retag_registry(
 /// itself, or `None` when the tag is not the root and not under it.
 ///
 /// `ab` is not under `a`, only `a` and `a::…` are.
+fn eq_tag(left: &str, right: &str) -> bool {
+    UniCase::new(left) == UniCase::new(right)
+}
+
 fn under<'a>(tag: &'a str, root: &str) -> Option<&'a str> {
-    if tag.eq_ignore_ascii_case(root) {
+    if eq_tag(tag, root) {
         return Some("");
     }
-    let head = tag.get(..root.len())?;
-    if !head.eq_ignore_ascii_case(root) {
+    // Case folding can change byte length, so take the head by char count.
+    let head_end = tag
+        .char_indices()
+        .nth(root.chars().count())
+        .map_or(tag.len(), |(index, _)| index);
+    let head = &tag[..head_end];
+    if !eq_tag(head, root) {
         return None;
     }
-    tag[root.len()..].strip_prefix("::")
+    tag[head_end..].strip_prefix("::")
 }
 
 fn split_tags(tags: &str) -> impl Iterator<Item = &str> {

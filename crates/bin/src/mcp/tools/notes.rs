@@ -23,7 +23,7 @@ pub(super) fn get_note(
     server: &RankiMcp,
     input: &GetNoteInput,
 ) -> Result<Json<NoteView>, ToolError> {
-    let note = server.store()?.note(input.id)?.ok_or_else(|| {
+    let note = server.store().note(input.id)?.ok_or_else(|| {
         ToolError::from(ranki_model::StoreError::NotFound(format!(
             "note {}",
             input.id
@@ -38,7 +38,7 @@ pub(super) fn add_note(
 ) -> Result<Json<NoteCards>, ToolError> {
     require_confirm(input.confirm)?;
     validate_fields(&input.fields)?;
-    let mut store = server.store()?;
+    let mut store = server.store();
     let fields = ranki_math::to_storage(server.math_syntax, &input.fields, &[])
         .map_err(|errors| math_tool_error(&errors))?;
     let deck_id =
@@ -85,7 +85,7 @@ pub(super) fn update_note(
     if let Some(fields) = &input.fields {
         validate_fields(fields)?;
     }
-    let mut store = server.store()?;
+    let mut store = server.store();
     let mut note = store.note(input.id)?.ok_or_else(|| {
         ToolError::from(ranki_model::StoreError::NotFound(format!(
             "note {}",

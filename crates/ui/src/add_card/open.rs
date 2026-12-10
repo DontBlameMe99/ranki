@@ -77,19 +77,75 @@ pub fn refresh(state: &mut AppState) {
     begin_session(state);
     refresh_with(state, true);
 }
+fn stock_tab_index(
+    models: &[NoteModel],
+    tabs: &[(String, usize)],
+    kind: StockModelKind,
+) -> Option<usize> {
+    tabs.iter()
+        .find(|(_, index)| {
+            models.get(*index).is_some_and(|model| {
+                model.id > 0 && StockModelKind::of(model) == Some(kind)
+            })
+        })
+        .map(|(_, index)| *index)
+}
+
+/// Re-resolves `model_index` from the recorded model id.
+///
+/// A collection reload replaces `models` wholesale. Without this the
+/// stored index can name a different note type after a deletion, and
+/// typed text would save under that type. A deleted model falls back to
+/// the first tab with its carried text dropped. A stock placeholder
+/// whose real model was just installed is adopted by kind instead.
+pub fn sync_model_index(state: &mut AppState) {
+    if state.add.edit.is_some() {
+        return;
+    }
+    let tabs = note_tabs(&state.models);
+    if let Some(id) = state.add.model_id {
+        if let Some((_, index)) = tabs.iter().find(|(_, index)| {
+            state.models.get(*index).is_some_and(|model| model.id == id)
+        }) {
+            state.add.model_index = *index;
+            return;
+        }
+        let adopted = state
+            .models
+            .get(state.add.model_index)
+            .and_then(StockModelKind::of)
+            .and_then(|kind| stock_tab_index(&state.models, &tabs, kind));
+        if let Some(index) = adopted {
+            state.add.model_index = index;
+            state.add.model_id = state.models.get(index).map(|model| model.id);
+            return;
+        }
+        if let Some((_, index)) = tabs.first() {
+            state.add.model_index = *index;
+            state.add.model_id = state.models.get(*index).map(|model| model.id);
+            state.add.fields.clear();
+        }
+        return;
+    }
+    if tabs
+        .iter()
+        .any(|(_, index)| *index == state.add.model_index)
+    {
+        state.add.model_id = state
+            .models
+            .get(state.add.model_index)
+            .map(|model| model.id);
+    } else if let Some((_, index)) = tabs.first() {
+        state.add.model_index = *index;
+        state.add.model_id = state.models.get(*index).map(|model| model.id);
+    }
+}
 
 pub(super) fn refresh_with(state: &mut AppState, select_first: bool) {
     list_stock_models(state);
     // Keep a restored model tab; otherwise open on the first tab.
-    let tabs = note_tabs(&state.models);
-    if select_first
-        && state.add.edit.is_none()
-        && !tabs
-            .iter()
-            .any(|(_, index)| *index == state.add.model_index)
-        && let Some((_, index)) = tabs.first()
-    {
-        state.add.model_index = *index;
+    if select_first {
+        sync_model_index(state);
     }
     // The deck the last card went to wins, then the deck picked on the decks
     // screen, then the first one. A remembered deck that was deleted, or one
@@ -150,6 +206,7 @@ pub fn load_note(state: &mut AppState, card_id: Id, note_id: Id) -> bool {
     load_known_tags(state);
     state.add.edit = Some((card_id, note_id));
     state.add.model_index = index;
+    state.add.model_id = Some(note.model_id);
     state.add.deck_id = Some(card.deck_id);
     state.add.tag_chips.clone_from(&note.tags);
     state.add.tags.replace_text(String::new());

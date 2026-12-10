@@ -53,7 +53,8 @@ pub(super) fn read_col_meta(
     };
     Ok(ColMeta {
         crt: row.0,
-        usn: i32::try_from(row.1).unwrap_or_default(),
+        usn: i32::try_from(row.1)
+            .map_err(|_| FormatError::new("collection usn out of range"))?,
         layout,
     })
 }
@@ -172,7 +173,8 @@ fn read_presets(
                 id,
                 name,
                 mtime,
-                i32::try_from(usn).unwrap_or_default(),
+                i32::try_from(usn)
+                    .map_err(|_| FormatError::new("preset usn out of range"))?,
                 &config,
             );
             if !preset.raw.is_empty() {

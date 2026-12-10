@@ -190,8 +190,11 @@ fn apply_query(state: &mut AppState, generation: u64, payload: QueryResult) {
             state.browse.selection.clear();
             state.browse.error =
                 Some(format!("Could not search cards: {error}"));
-            state.browse.query = None;
-            state.browse.modified = None;
+            // Cache the failed pair the way the success path does. Clearing
+            // it would make needs_query true again next tick and redispatch
+            // the same failing query forever.
+            state.browse.query = Some(query);
+            state.browse.modified = Some(modified);
             state.browse.loading = false;
             return;
         }

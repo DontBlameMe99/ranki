@@ -25,7 +25,7 @@ pub(super) fn answer_card(
         invalid(format!("elapsed_ms must be at most {MAX_ELAPSED_MS}"))
     })?;
     let now = now_or_default(input.now_secs)?;
-    let mut store = server.store()?;
+    let mut store = server.store();
     if store.card(input.card_id)?.is_none() {
         return Err(ranki_model::StoreError::NotFound(format!(
             "card {}",

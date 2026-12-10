@@ -248,12 +248,7 @@ fn undo_answer(
         }
         Ok(true) => {
             record_write(state);
-            state.review.answered = state.review.answered.saturating_sub(1);
-            if rating == Rating::Again {
-                state.review.again_count =
-                    state.review.again_count.saturating_sub(1);
-            }
-            state.review.studied = (state.review.studied - spent).max(0.0);
+            super::unwind_grade(&mut state.review, rating, spent);
             restore_stage(state, card, spent, tx);
             true
         }

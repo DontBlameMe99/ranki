@@ -30,7 +30,7 @@ fn collection_text(
     drop(statement);
     let mut result = rows
         .into_iter()
-        .map(|text| (text, false))
+        .map(|text| (text, true))
         .collect::<Vec<_>>();
     result.extend(model_text(connection)?.into_iter().map(|text| (text, true)));
     Ok(result)
@@ -42,9 +42,7 @@ pub fn collection_reference_index(
     let mut names = Vec::new();
     for (text, css) in collection_text(connection)? {
         names.extend(media_reference_names(&text, css));
-        if !css {
-            names.extend(latex_media_names(&text));
-        }
+        names.extend(latex_media_names(&text));
     }
     Ok(ReferenceIndex::new(&names))
 }

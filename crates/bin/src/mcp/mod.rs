@@ -17,6 +17,9 @@ mod tools;
 mod views;
 
 use std::fs;
+use std::future::Future as _;
+use std::panic::AssertUnwindSafe;
+use std::panic::catch_unwind;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -24,6 +27,10 @@ use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
+use std::sync::PoisonError;
+use std::task::Context;
+use std::task::Poll;
+use std::task::Waker;
 
 use ranki_core::FsrsScheduler;
 use ranki_model::DataPaths;
@@ -133,10 +140,10 @@ impl RankiMcp {
         }
     }
 
-    fn store(&self) -> Result<MutexGuard<'_, Collection>, ToolError> {
+    fn store(&self) -> MutexGuard<'_, Collection> {
         self.collection
             .lock()
-            .map_err(|_| ToolError::call("collection lock poisoned"))
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn file(&self, raw: &str) -> Result<PathBuf, ToolError> {
@@ -172,10 +179,18 @@ impl RankiMcp {
     }
 }
 
+/// Runs one blocking tool job. A panicking tool answers with an error
+/// instead of taking the blocking worker (and the server) down with it.
+fn guarded_job<F, T>(server: &RankiMcp, job: F) -> Result<T, ToolError>
+where
+    F: FnOnce(&RankiMcp) -> Result<T, ToolError>,
+{
+    catch_unwind(AssertUnwindSafe(|| job(server)))
+        .unwrap_or_else(|_| Err(ToolError::call("tool failed")))
+}
 fn needs_blocking(name: &str) -> bool {
     matches!(name, "import_apkg" | "export_apkg")
 }
-
 impl RankiMcp {
     async fn run_blocking<F, T>(&self, job: F) -> Result<T, ToolError>
     where
@@ -189,7 +204,7 @@ impl RankiMcp {
         let server = self.clone();
         spawn_blocking(move || {
             let _permit = permit;
-            job(&server)
+            guarded_job(&server, job)
         })
         .await
         .map_err(|error| {
@@ -205,7 +220,7 @@ impl RankiMcp {
 impl rmcp::ServerHandler for RankiMcp {
     #[expect(
         clippy::excessive_nesting,
-        reason = "tool dispatch keeps blocking and inline routes in one place"
+        reason = "the blocking branch and the guarded first poll stay together"
     )]
     async fn call_tool(
         &self,
@@ -225,9 +240,32 @@ impl rmcp::ServerHandler for RankiMcp {
                 Err(error) => error.into_call_tool_result(),
             }
         } else {
+            // Lightweight tools run inline. Their bodies are synchronous,
+            // so the first poll normally completes the call: poll once
+            // inside catch_unwind so a panicking tool answers with an
+            // error instead of ending the server. A future that pends
+            // resumes on the normal await path.
             let call = ToolCallContext::new(self, request, context);
-            match router.call(call).await {
-                Ok(result) => Ok(result),
+            let mut future = Box::pin(router.call(call));
+            // The poll context drops at the end of this block, before
+            // any await below.
+            let first = {
+                let waker = Waker::noop();
+                let mut poll_context = Context::from_waker(waker);
+                catch_unwind(AssertUnwindSafe(|| {
+                    future.as_mut().poll(&mut poll_context)
+                }))
+            };
+            let result = match first {
+                Err(_) => {
+                    return ToolError::call("tool failed")
+                        .into_call_tool_result();
+                }
+                Ok(Poll::Ready(ready)) => ready,
+                Ok(Poll::Pending) => future.await,
+            };
+            match result {
+                Ok(answered) => Ok(answered),
                 Err(error) => {
                     ToolError::Protocol(error).into_call_tool_result()
                 }

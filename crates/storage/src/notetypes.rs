@@ -50,9 +50,18 @@ impl Collection {
         &mut self,
         model: &NoteModel,
     ) -> Result<NoteModel, StoreError> {
-        let existing = self.model_list()?;
+        let transaction = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(backend)?;
+        let col = records::read_col(&transaction)?;
+        let existing = if models_in_tables(&transaction, &col)? {
+            records::models_from_tables(&transaction)?
+        } else {
+            records::models_from_json(&col.models)?
+        };
         let mut stored = model.clone();
-        stored.id = fresh_model_id(&self.conn, &existing)?;
+        stored.id = fresh_model_id(&transaction, &existing)?;
         normalize_model(&mut stored)?;
         if let Some(kept) = existing.iter().find(|entry| {
             UniCase::new(entry.name.as_str())
@@ -64,11 +73,9 @@ impl Collection {
             )));
         }
         validate_model(&stored)?;
-        let col = records::read_col(&self.conn)?;
         let stamp = col_stamp(&col)?;
-        let tables = models_in_tables(&self.conn, &col)?;
+        let tables = models_in_tables(&transaction, &col)?;
         let json = if tables { None } else { Some(col.models) };
-        let transaction = self.conn.transaction().map_err(backend)?;
         let row = ModelRow {
             model: &stored,
             stamp: &stamp,
@@ -258,7 +265,7 @@ fn write_model_row(
     row: &ModelRow<'_>,
 ) -> Result<(), StoreError> {
     if let Some(models) = row.json {
-        let merged = models_json_installing(models, row.model)?;
+        let merged = models_json_installing(models, row.model, row.stamp)?;
         conn.execute(
             "UPDATE col SET mod = ?1, scm = ?2, models = ?3 WHERE id = 1",
             params![row.stamp.modified, row.scm, merged],

@@ -16,7 +16,7 @@ pub(super) fn stats(
     input: &StatsInput,
 ) -> Result<Json<StatsResult>, ToolError> {
     let now = now_or_default(input.now_secs)?;
-    let store = server.store()?;
+    let store = server.store();
     if let Some(id) = input.deck_id {
         validate_deck_id(&store, id)?;
     }

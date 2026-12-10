@@ -80,7 +80,7 @@ pub(super) fn maybe_auto_optimize(
         records: &records,
         current_params: &current,
     });
-    if report.items < MIN_TRAINING_ITEMS {
+    if report.items < MIN_TRAINING_ITEMS || !report.accepted {
         return;
     }
     config.scheduler.params = report.params.weights().to_vec();

@@ -98,7 +98,7 @@ fn interval_weight(
     sibling_weight: f32,
 ) -> f32 {
     if cards == 0 {
-        return 1.0;
+        return sibling_weight * easy_weight;
     }
     let count_weight = (1.0 / as_f32_u32(cards)).powf(2.15);
     let target_weight = (1.0 / as_f32_u32(target)).powi(3);

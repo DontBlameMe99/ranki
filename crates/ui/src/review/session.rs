@@ -31,6 +31,7 @@ pub fn start(state: &mut AppState, deck: Option<Id>, tx: &mut Tx) {
         session_open,
         ..State::default()
     };
+    state.browse.clear_undo();
     if let Some(id) = deck
         && state.decks.iter().any(|item| item.id == id)
     {

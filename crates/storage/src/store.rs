@@ -223,7 +223,13 @@ impl Store for Collection {
 
     fn create_deck(&mut self, name: &str) -> Result<Deck, StoreError> {
         let requested = validate_deck_name(name)?;
-        let decks = self.deck_list()?;
+        // Snapshot inside the write transaction. Reading first and writing
+        // the stale decks document later would erase a concurrent deck.
+        let transaction = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(backend)?;
+        let decks = deck_list_from(&transaction)?;
         if decks
             .iter()
             .any(|deck| deck.name.eq_ignore_ascii_case(requested))
@@ -231,10 +237,9 @@ impl Store for Collection {
             return Err(invalid(format!("deck already exists: {requested}")));
         }
         let plan = deck_creation_plan(&decks, requested);
-        let col = records::read_col(&self.conn)?;
+        let col = records::read_col(&transaction)?;
         let stamp = col_stamp(&col)?;
-        let modern = uses_deck_table(&self.conn, &col)?;
-        let transaction = self.conn.transaction().map_err(backend)?;
+        let modern = uses_deck_table(&transaction, &col)?;
         let mut next_id = fresh_id(&transaction, "notes")?;
         let mut json_decks = if modern {
             None
@@ -1346,7 +1351,7 @@ impl Collection {
             path: path.to_path_buf(),
             read_only: false,
             created: OnceCell::new(),
-            timing_config: OnceCell::new(),
+            timing_config: RefCell::new(None),
             timing_now: Cell::new(None),
             options_cache: RefCell::new(None),
             preset_cache: RefCell::new(None),
@@ -1455,7 +1460,7 @@ impl Collection {
             path: path.to_path_buf(),
             read_only: true,
             created: OnceCell::new(),
-            timing_config: OnceCell::new(),
+            timing_config: RefCell::new(None),
             timing_now: Cell::new(None),
             options_cache: RefCell::new(None),
             preset_cache: RefCell::new(None),
@@ -1482,7 +1487,16 @@ impl Collection {
         &mut self,
         kind: StockModelKind,
     ) -> Result<NoteModel, StoreError> {
-        let existing = self.model_list()?;
+        let transaction = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(backend)?;
+        let col = records::read_col(&transaction)?;
+        let existing = if models_in_tables(&transaction, &col)? {
+            records::models_from_tables(&transaction)?
+        } else {
+            records::models_from_json(&col.models)?
+        };
         if let Some(model) = existing
             .iter()
             .find(|model| StockModelKind::of(model) == Some(kind))
@@ -1490,16 +1504,14 @@ impl Collection {
             return Ok(model.clone());
         }
         let mut model = kind.definition();
-        model.id = fresh_model_id(&self.conn, &existing)?;
-        let col = records::read_col(&self.conn)?;
+        model.id = fresh_model_id(&transaction, &existing)?;
         let stamp = col_stamp(&col)?;
-        let tables = models_in_tables(&self.conn, &col)?;
+        let tables = models_in_tables(&transaction, &col)?;
         let models = if tables {
             None
         } else {
-            Some(models_json_installing(&col.models, &model)?)
+            Some(models_json_installing(&col.models, &model, &stamp)?)
         };
-        let transaction = self.conn.transaction().map_err(backend)?;
         if let Some(json) = models.as_deref() {
             transaction
                 .execute(

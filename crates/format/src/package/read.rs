@@ -21,6 +21,7 @@ use crate::error::zip_error;
 use crate::media::MediaEntry;
 use crate::proto::read_varint;
 
+use super::compression::MAX_ENTRY_BYTES;
 use super::compression::decode_versioned;
 use super::media::read_media_entries;
 use super::version::PackageVersion;
@@ -212,26 +213,46 @@ pub(super) fn invalid_meta() -> FormatError {
 pub(super) fn entry_names(
     archive: &ZipArchive<File>,
 ) -> Result<BTreeSet<String>, FormatError> {
-    archive
+    let names = archive
         .file_names()
         .map(|name| {
             name.map(Cow::into_owned)
                 .map_err(zip_error("cannot read package entry names"))
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    let unique: BTreeSet<String> = names.iter().cloned().collect();
+    // A repeated entry name would silently resolve last-wins in the zip
+    // index, so the package could show one collection and import another.
+    if unique.len() != names.len() {
+        return Err(FormatError::new(
+            "package contains a duplicate entry name",
+        ));
+    }
+    Ok(unique)
 }
 
 pub(super) fn read_bytes(
     archive: &mut ZipArchive<File>,
     name: &str,
 ) -> Result<Vec<u8>, FormatError> {
-    let mut entry = archive
+    let entry = archive
         .by_name(name)
         .map_err(zip_error(format!("cannot read package entry '{name}'")))?;
+    if entry.size() > MAX_ENTRY_BYTES {
+        return Err(FormatError::new(format!(
+            "package entry '{name}' exceeds the maximum entry size"
+        )));
+    }
     let mut bytes = Vec::new();
     entry
+        .take(MAX_ENTRY_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(io_error(format!("cannot read package entry '{name}'")))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_ENTRY_BYTES {
+        return Err(FormatError::new(format!(
+            "package entry '{name}' exceeds the maximum entry size"
+        )));
+    }
     Ok(bytes)
 }
 

@@ -15,6 +15,7 @@ use rayon::iter::{
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -709,11 +710,13 @@ impl<T: SyncTransport> SyncClient<T> {
     ) -> Result<()> {
         let mut done = 0_usize;
         let bodies = &plan.bodies;
+        let expected = &plan.expected;
         let batch_groups = &plan.batch_groups;
         let groups = &mut plan.groups;
         for (index, body) in bodies.iter().enumerate() {
             let response = self.send(SyncMethod::MediaDownload, body)?;
-            let written = self.extract(&response)?;
+            let batch_expected = batch_expected(expected, index)?;
+            let written = self.extract(&response, batch_expected)?;
             done = done.saturating_add(written);
             self.report_media(MediaProgress {
                 done,
@@ -754,6 +757,7 @@ impl<T: SyncTransport> SyncClient<T> {
             .build()
             .map_err(|error| SyncError::Io(error.to_string()))?;
         let bodies = &plan.bodies;
+        let expected = &plan.expected;
         let batch_groups = &plan.batch_groups;
         let groups = &mut plan.groups;
         let total = plan.total;
@@ -772,7 +776,15 @@ impl<T: SyncTransport> SyncClient<T> {
                     offset.saturating_mul(width).saturating_add(position);
                 match result {
                     Ok(response) => {
-                        let written = self.extract(&response)?;
+                        let batch_expected =
+                            expected.get(index).ok_or_else(|| {
+                                SyncError::Decode(
+                                    "media batch has no expected files"
+                                        .to_owned(),
+                                )
+                            })?;
+                        let written =
+                            self.extract(&response, batch_expected)?;
                         done = done.saturating_add(written);
                         self.report_media(MediaProgress { done, total });
                         finish_media_batch(
@@ -810,9 +822,13 @@ impl<T: SyncTransport> SyncClient<T> {
         self.state.save(&self.state_path)
     }
 
-    fn extract(&mut self, response: &SyncResponse) -> Result<usize> {
+    fn extract(
+        &mut self,
+        response: &SyncResponse,
+        expected: &[(String, String)],
+    ) -> Result<usize> {
         let zip = wire::decode(response)?;
-        let files = media::extract_files(&self.media_dir, &zip)?;
+        let files = media::extract_files(&self.media_dir, &zip, expected)?;
         let directory = self.media_dir.clone();
         self.media_db()?.record_downloaded(&directory, &files)?;
         Ok(files.len())
@@ -839,6 +855,10 @@ impl<T: SyncTransport> SyncClient<T> {
     ) -> Result<Vec<MediaChangesGroup>> {
         let mut groups = Vec::new();
         let mut last_usn = start_usn;
+        // The newest record per name across the whole walk. A download a
+        // later record supersedes (above all a deletion) must not run, or
+        // the file comes back after the server deleted it.
+        let mut final_sha1: BTreeMap<String, (i32, String)> = BTreeMap::new();
         while last_usn < server_usn {
             let batch = self.media_changes(last_usn)?;
             if batch.is_empty() {
@@ -855,10 +875,35 @@ impl<T: SyncTransport> SyncClient<T> {
                 ));
             }
             last_usn = highest;
-            let names = self.apply_media_changes(&batch)?;
+            for change in &batch {
+                if let Some(name) = media::safe_media_name(&change.fname) {
+                    let stale = final_sha1
+                        .get(name)
+                        .is_none_or(|(usn, _)| change.usn >= *usn);
+                    if stale {
+                        final_sha1.insert(
+                            name.to_owned(),
+                            (change.usn, change.sha1.clone()),
+                        );
+                    }
+                }
+            }
+            let downloads = self.apply_media_changes(&batch)?;
             groups.push(MediaChangesGroup {
                 end_usn: highest,
-                names,
+                downloads,
+            });
+        }
+        if last_usn != server_usn {
+            return Err(SyncError::Decode(
+                "media changes did not reach the server usn".to_owned(),
+            ));
+        }
+        for group in &mut groups {
+            group.downloads.retain(|download| {
+                final_sha1.get(&download.name).is_some_and(|(_, sha1)| {
+                    sha1.eq_ignore_ascii_case(&download.sha1)
+                })
             });
         }
         Ok(groups)
@@ -878,7 +923,7 @@ impl<T: SyncTransport> SyncClient<T> {
     fn apply_media_changes(
         &mut self,
         batch: &[media::MediaChange],
-    ) -> Result<Vec<String>> {
+    ) -> Result<Vec<MediaDownload>> {
         let mut actions = ChangesToApply::default();
         for change in batch {
             self.sort_change(change, &mut actions)?;
@@ -903,7 +948,10 @@ impl<T: SyncTransport> SyncClient<T> {
         let local = self.media_db()?.entry(name)?;
         match required_change(local.as_ref(), &change.sha1) {
             RequiredChange::Nothing => {}
-            RequiredChange::Download => actions.downloads.push(name.to_owned()),
+            RequiredChange::Download => actions.downloads.push(MediaDownload {
+                name: name.to_owned(),
+                sha1: change.sha1.clone(),
+            }),
             RequiredChange::Delete => actions.deletions.push(name.to_owned()),
             RequiredChange::Clean => actions.clean.push(name.to_owned()),
         }
@@ -1257,12 +1305,30 @@ impl<T: SyncTransport> SyncClient<T> {
     /// request wide window stays.
     fn adopt_server_stamps(&mut self, local_mod: i64, usn: i32) -> Result<()> {
         let status = self.read_status(false)?;
-        if status.usn == usn {
+        // Re-read once when the USN matches. A stamp that moves between
+        // the two reads belongs to another device's upload, so leave
+        // `last_mod` stale: the same-USN echo guard then routes the next
+        // sync into a merge instead of reading no change at all.
+        // A confirm read that fails keeps the first read's stamps.
+        let adopt =
+            status.usn == usn && self.stamp_stable(usn, status.mod_time);
+        if adopt {
             self.state.last_mod = Some(status.mod_time);
+        }
+        if status.usn == usn {
             self.state.last_usn = status.usn;
         }
         self.state.last_local_mod = Some(local_mod);
         Ok(())
+    }
+
+    /// Whether a second read still reports the upload's stamp. A failed
+    /// confirm read keeps the first read's stamps.
+    fn stamp_stable(&mut self, usn: i32, mod_time: i64) -> bool {
+        match self.read_status(false) {
+            Ok(confirm) => confirm.usn == usn && confirm.mod_time == mod_time,
+            Err(_) => true,
+        }
     }
     const fn adopt_download_stamps(&mut self, info: LocalInfo) {
         self.state.last_mod = Some(info.mod_time);
@@ -1634,7 +1700,7 @@ struct UploadBatch {
 /// What one manifest batch asks this copy to do.
 #[derive(Default)]
 struct ChangesToApply {
-    downloads: Vec<String>,
+    downloads: Vec<MediaDownload>,
     deletions: Vec<String>,
     clean: Vec<String>,
 }
@@ -1692,10 +1758,17 @@ fn trash_media(media_dir: &Path, name: &str) -> Result<()> {
     }
 }
 
+/// One file to download, with the hash the manifest says it must have.
+#[derive(Clone)]
+struct MediaDownload {
+    name: String,
+    sha1: String,
+}
+
 /// One manifest batch of files to download, tagged with its last USN.
 struct MediaChangesGroup {
     end_usn: i32,
-    names: Vec<String>,
+    downloads: Vec<MediaDownload>,
 }
 
 /// Download state for one manifest batch.
@@ -1708,6 +1781,7 @@ struct MediaGroup {
 /// Media batches and their framed requests for one refresh.
 struct DownloadPlan {
     bodies: Vec<Vec<u8>>,
+    expected: Vec<Vec<(String, String)>>,
     batch_groups: Vec<usize>,
     groups: Vec<MediaGroup>,
     total: usize,
@@ -1720,18 +1794,25 @@ impl DownloadPlan {
     )]
     fn new(missing: &[MediaChangesGroup]) -> Result<Self> {
         let mut bodies = Vec::new();
+        let mut expected = Vec::new();
         let mut batch_groups = Vec::new();
         let mut groups = Vec::new();
         let mut total = 0_usize;
         for (index, group) in missing.iter().enumerate() {
-            let count = group.names.len().div_ceil(media::DOWNLOAD_BATCH);
-            for files in group.names.chunks(media::DOWNLOAD_BATCH) {
+            let count = group.downloads.len().div_ceil(media::DOWNLOAD_BATCH);
+            for files in group.downloads.chunks(media::DOWNLOAD_BATCH) {
                 bodies.push(wire::frame_json(&media::DownloadRequest {
-                    files: files.to_vec(),
+                    files: files.iter().map(|file| file.name.clone()).collect(),
                 })?);
+                expected.push(
+                    files
+                        .iter()
+                        .map(|file| (file.name.clone(), file.sha1.clone()))
+                        .collect(),
+                );
                 batch_groups.push(index);
             }
-            total = total.saturating_add(group.names.len());
+            total = total.saturating_add(group.downloads.len());
             groups.push(MediaGroup {
                 end_usn: group.end_usn,
                 remaining: count,
@@ -1740,6 +1821,7 @@ impl DownloadPlan {
         }
         Ok(Self {
             bodies,
+            expected,
             batch_groups,
             groups,
             total,
@@ -1750,6 +1832,15 @@ impl DownloadPlan {
 fn batch_group(groups: &[usize], index: usize) -> Result<usize> {
     groups.get(index).copied().ok_or_else(|| {
         SyncError::Decode("media batch has no manifest group".to_owned())
+    })
+}
+
+fn batch_expected(
+    expected: &[Vec<(String, String)>],
+    index: usize,
+) -> Result<&[(String, String)]> {
+    expected.get(index).map(Vec::as_slice).ok_or_else(|| {
+        SyncError::Decode("media batch has no expected files".to_owned())
     })
 }
 

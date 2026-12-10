@@ -179,7 +179,42 @@ pub(super) fn visible_cards(state: &AppState) -> Vec<Id> {
         .collect()
 }
 
+fn nearest_visible(
+    before: &[Id],
+    now_visible: &[Id],
+    selected: Id,
+) -> Option<Id> {
+    let pos = before.iter().position(|id| *id == selected)?;
+    let earlier = before.get(..pos).and_then(|head| {
+        head.iter()
+            .rev()
+            .find(|id| now_visible.contains(id))
+            .copied()
+    });
+    let later = pos
+        .checked_add(1)
+        .and_then(|start| before.get(start..))
+        .and_then(|rest| rest.iter().find(|id| now_visible.contains(id)))
+        .copied();
+    earlier.or(later).or_else(|| now_visible.first().copied())
+}
+
+/// Moves the selection off a card a collapse just hid, onto the nearest
+/// still-visible card. The detail panel and the write shortcuts act on
+/// the selected card, and arrow keys would jump to the table ends.
+fn rescue_hidden_selection(state: &mut AppState, before: &[Id], selected: Id) {
+    let now_visible = visible_cards(state);
+    if now_visible.contains(&selected) {
+        return;
+    }
+    if let Some(id) = nearest_visible(before, &now_visible, selected) {
+        state.browse.selection.select(id);
+        let _ = ensure_card_loaded(state, id);
+    }
+}
 pub(super) fn toggle_group(state: &mut AppState, path: &str, tx: &mut Tx) {
+    let before = visible_cards(state);
+    let primary = state.browse.selection.primary().copied();
     let opening = !state.browse.expanded.remove(path);
     if opening {
         let _ = state.browse.expanded.insert(path.to_owned());
@@ -187,6 +222,9 @@ pub(super) fn toggle_group(state: &mut AppState, path: &str, tx: &mut Tx) {
     rebuild_browse_entries(state);
     let visible = state.browse.visible.clone();
     let _ = load_visible_rows(state, visible);
+    if !opening && let Some(selected) = primary {
+        rescue_hidden_selection(state, &before, selected);
+    }
     if opening {
         tx.instant();
     } else {
@@ -805,7 +843,7 @@ pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
         toast,
         error: failure,
     } = outcome;
-    let session = review::forget_cards(state, &cards);
+    let session = review::forget_cards(state, &cards, removed_set.is_some());
     review::restore_cards(state, &restored);
     review::reload_stage_for(state, &notes);
     if reshaped {

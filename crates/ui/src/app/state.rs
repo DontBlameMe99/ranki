@@ -360,6 +360,13 @@ impl State {
     pub fn goto(&mut self, view: View, tx: &mut Tx) {
         // A sound belongs to the screen whose row started it.
         self.sound.stop();
+        if view != self.view {
+            // Transient menus and pickers belong to the screen that
+            // opened them. Left set, they draw over the next screen.
+            self.browse.clear_transient();
+            self.decks_ui.menu = None;
+            self.add.clear_transient();
+        }
         if self.view == View::AddCard && view != View::AddCard {
             add_card::end_session(self);
         }

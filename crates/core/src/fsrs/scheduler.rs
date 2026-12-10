@@ -187,7 +187,9 @@ impl FsrsScheduler {
         answered.usn = -1;
         answered.data = write_decay(&card.data, self.params.decay());
         if finished {
-            answered.deck_id = card.original_deck_id;
+            if card.original_deck_id != 0 {
+                answered.deck_id = card.original_deck_id;
+            }
             answered.original_deck_id = 0;
             if card.original_due != 0 {
                 answered.due = card.original_due;

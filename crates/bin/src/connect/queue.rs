@@ -1,6 +1,8 @@
 //! Request queue and the worker threads that answer it.
 
 use std::collections::VecDeque;
+use std::panic::AssertUnwindSafe;
+use std::panic::catch_unwind;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Condvar;
@@ -15,6 +17,7 @@ use tiny_http::Request;
 
 use crate::connect::respond;
 
+const MAX_QUEUED_REQUESTS: usize = 64;
 #[derive(Default)]
 pub struct TaskQueue {
     state: Mutex<QueueState>,
@@ -39,6 +42,14 @@ pub struct Worker {
 impl Worker {
     pub fn run(self) {
         while let Some(request) = self.queue.pop() {
+            // A panic answering one request drops that request. The worker
+            // keeps serving the rest of the queue.
+            self.respond_one(request);
+        }
+    }
+
+    fn respond_one(&self, request: Request) {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
             respond(
                 &self.store,
                 &self.media_dir,
@@ -47,7 +58,7 @@ impl Worker {
                 &self.header,
                 self.math_syntax,
             );
-        }
+        }));
     }
 }
 
@@ -55,6 +66,12 @@ impl TaskQueue {
     pub fn push(&self, request: Request) {
         let mut state =
             self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        // Accepted requests must not pile up without bound while workers
+        // stall on slow bodies. Past the cap the request is dropped,
+        // which closes its connection.
+        if state.tasks.len() >= MAX_QUEUED_REQUESTS {
+            return;
+        }
         state.tasks.push_back(request);
         drop(state);
         self.ready.notify_one();
