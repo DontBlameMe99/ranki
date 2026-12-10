@@ -660,10 +660,9 @@ impl FsrsScheduler {
         }
         let card_data = CardData::parse(&card.data);
         let state = card_data.memory?;
-        if card_data.matches_preset(
-            self.preset.desired_retention,
-            self.params.decay(),
-        ) {
+        if card_data
+            .matches_preset(self.preset.desired_retention, self.params.decay())
+        {
             return None;
         }
         let last_secs = last_review_secs

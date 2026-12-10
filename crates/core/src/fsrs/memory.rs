@@ -145,10 +145,6 @@ impl<'a> CardData<'a> {
         self
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the card, the caller's stamp and the day boundary are the inputs"
-    )]
     pub(super) const fn stored_last_review_secs(&self) -> Option<i64> {
         self.last_review_secs
     }
@@ -174,7 +170,10 @@ impl<'a> CardData<'a> {
         (stored_retention - expected_retention).abs() < 1e-6
             && (stored_decay - expected_decay).abs() < 1e-6
     }
-
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the card, the caller's stamp and the day boundary are the inputs"
+    )]
     pub(super) fn elapsed_days(
         &self,
         card: &Card,
