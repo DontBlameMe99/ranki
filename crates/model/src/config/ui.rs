@@ -54,10 +54,6 @@ pub struct UiState {
     pub add_card_deck: Option<Id>,
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "the [ui] keys are independent switches, each defaulting on its own"
-)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {

@@ -2,4 +2,4 @@
 
 mod apply;
 
-pub(crate) use apply::apply_normalization;
+pub use apply::apply_normalization;

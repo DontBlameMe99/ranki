@@ -59,7 +59,6 @@ fn required_string<'a>(
             ErrorCode::InvalidData,
             format!("invalid parameter: {key}"),
         )
-        .into()
     })
 }
 
@@ -371,8 +370,7 @@ fn config_per_day(
                 Err(InterfaceError::new(
                     ErrorCode::InvalidData,
                     format!("invalid parameter: config.{group}.perDay"),
-                )
-                .into())
+                ))
             },
             |limit| Ok(Some(limit)),
         )

@@ -424,7 +424,7 @@ type Exporter = fn(
     clippy::too_many_arguments,
     reason = "the export helper takes collection, media, package, options, and exporter"
 )]
-pub(crate) fn export_with_checkpoint(
+pub fn export_with_checkpoint(
     path: &Path,
     media_dir: &Path,
     package: &Path,

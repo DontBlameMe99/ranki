@@ -19,6 +19,10 @@ fn note(deck_id: i64, front: &str, back: &str) -> NewNote {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the export scenario reads as one sequence"
+)]
 #[test]
 fn deck_export_keeps_the_subtree_and_only_its_media() {
     let dir = tempfile::tempdir().unwrap();

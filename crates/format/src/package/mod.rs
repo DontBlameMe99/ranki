@@ -12,7 +12,7 @@ mod normalize;
 mod read;
 mod references;
 mod rewrite;
-pub(crate) mod sql;
+pub mod sql;
 mod version;
 mod write;
 
@@ -21,7 +21,7 @@ pub use self::collection::collection_schema_version;
 pub use self::collection::snapshot_collection;
 pub use self::collection::validate_collection_ids;
 pub use self::colpkg::extract_colpkg;
-pub(crate) use self::normalize::apply_normalization;
+pub use self::normalize::apply_normalization;
 pub use self::read::PackageKind;
 pub use self::read::detect_package_kind;
 pub use self::read::read_apkg;

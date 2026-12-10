@@ -60,7 +60,6 @@ pub fn math_rpc_error(errors: &[FieldError]) -> RpcError {
         ErrorCode::InvalidData,
         format!("invalid math: {messages}"),
     )
-    .into()
 }
 
 pub fn parse_request(body: &[u8]) -> Result<RpcRequest, RpcResponse> {

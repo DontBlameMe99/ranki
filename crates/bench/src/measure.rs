@@ -601,7 +601,7 @@ fn measure_gui(fixture: &Fixture, recorder: &mut Recorder) -> BenchResult<()> {
         1,
         3,
         || {
-            app.borrow_mut().frame(None);
+            app.borrow_mut().frame();
             Ok(())
         },
     )?;

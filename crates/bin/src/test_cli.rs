@@ -1,5 +1,7 @@
 //! Shared test helper for the command line parser.
 
+use std::path::Path;
+
 use clap::Parser;
 
 use crate::cli::Cli;
@@ -10,7 +12,7 @@ pub fn parse(args: &[&str]) -> Cli {
 }
 
 /// Creates a one-note collection at `path` for package restore tests.
-pub fn seeded_package_source(path: &std::path::Path) {
+pub fn seeded_package_source(path: &Path) {
     use ranki_model::Store as _;
 
     let mut store = ranki_storage::Collection::create(path).unwrap();

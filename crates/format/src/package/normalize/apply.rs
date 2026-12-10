@@ -45,7 +45,7 @@ fn conf_id(value: &Value) -> Option<i64> {
     clippy::too_many_arguments,
     reason = "connection, three export choices, and filtering mode are separate inputs"
 )]
-pub(crate) fn apply_normalization(
+pub fn apply_normalization(
     connection: &Connection,
     with_scheduling: bool,
     with_deck_configs: bool,

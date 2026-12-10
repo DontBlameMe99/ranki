@@ -121,6 +121,10 @@ pub fn land(control: El) -> El {
 
 /// Dialog width, height, and mobile flag for the current window: the shared
 /// clamp every modal uses, reserving the phone nav bar on mobile widths.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the window, its context, and the two caps are separate inputs"
+)]
 #[must_use]
 pub fn dialog_size(
     state: &AppState,
@@ -128,12 +132,10 @@ pub fn dialog_size(
     max_width: f32,
     max_height: f32,
 ) -> (f32, f32, bool) {
-    let mobile = crate::theme::is_mobile_width(state.width);
-    let reserved = if mobile {
-        crate::theme::MOBILE_NAV_HEIGHT
-    } else {
-        0.0
-    };
+    use crate::theme::{MOBILE_NAV_HEIGHT, is_mobile_width};
+
+    let mobile = is_mobile_width(state.width);
+    let reserved = if mobile { MOBILE_NAV_HEIGHT } else { 0.0 };
     let width = (state.width - 32.0).clamp(0.0, max_width);
     let viewport = cx.layout("root").map_or(state.height, |rect| rect[3]);
     let height = (viewport - 32.0 - reserved).clamp(0.0, max_height);

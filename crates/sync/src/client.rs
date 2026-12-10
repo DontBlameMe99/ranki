@@ -1505,6 +1505,10 @@ struct MetaWire {
     media_usn: i32,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the two meta flags are independent server switches"
+)]
 #[derive(Clone, Copy, Deserialize)]
 struct MetaFlags {
     #[serde(default)]
