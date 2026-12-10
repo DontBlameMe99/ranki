@@ -382,7 +382,6 @@ impl ConnectServer {
         let port = free_port()?;
         let child = Command::new(binary)
             .env("RANKI_DATA_DIR", data_dir)
-            .env("RANKI_CONFIG_DIR", data_dir)
             .args(["--collection"])
             .arg(collection)
             .args(["connect", "--port", &port.to_string()])
@@ -437,7 +436,6 @@ impl McpSession {
     ) -> BenchResult<Self> {
         let spawned = Command::new(binary)
             .env("RANKI_DATA_DIR", data_dir)
-            .env("RANKI_CONFIG_DIR", data_dir)
             .args(["--collection"])
             .arg(collection)
             .arg("mcp")
@@ -825,7 +823,6 @@ pub fn run() -> BenchResult<Report> {
         || {
             let output = Command::new(&binary)
                 .env("RANKI_DATA_DIR", data_dir)
-                .env("RANKI_CONFIG_DIR", data_dir)
                 .args(["--collection", collection_arg, "decks"])
                 .output()?;
             if !output.status.success()
@@ -846,7 +843,6 @@ pub fn run() -> BenchResult<Report> {
         || {
             let output = Command::new(&binary)
                 .env("RANKI_DATA_DIR", data_dir)
-                .env("RANKI_CONFIG_DIR", data_dir)
                 .args(["--collection", collection_arg, "search", "unique42"])
                 .output()?;
             if !output.status.success() {
