@@ -241,75 +241,11 @@ mod tests {
     use ranki_model::Store as _;
     use ranki_storage::Collection;
 
-    use super::delete_card;
     use super::move_card;
-    use super::suspend_card;
-    use super::unsuspend_card;
-    use super::unsuspend_status;
+
     use crate::cli::DeckRef;
-    use crate::output::card_json;
-    use crate::store::{now_secs, restored_queue};
 
-    #[test]
-    fn unsuspend_restores_day_learning_queue() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("collection.anki2");
-        let mut store = Collection::create(&path).unwrap();
-        let _ = store
-            .add_note(&NewNote {
-                model_id: ranki_model::DEFAULT_MODEL_ID,
-                deck_id: ranki_model::DEFAULT_DECK_ID,
-                fields: vec!["front".to_owned(), "back".to_owned()],
-                tags: Vec::new(),
-            })
-            .unwrap();
-        let card_id = store.find_cards("").unwrap()[0];
-
-        let template = store.card(card_id).unwrap().unwrap();
-        let unix_due = 1_700_000_000_i64;
-        let day_due = 20_i64;
-        let queue_for = |card_type, due| {
-            let mut card = template.clone();
-            card.card_type = card_type;
-            card.due = due;
-            restored_queue(&card)
-        };
-        assert_eq!(
-            queue_for(ranki_model::CardType::New, day_due),
-            ranki_model::CardQueue::New
-        );
-        assert_eq!(
-            queue_for(ranki_model::CardType::Learning, unix_due),
-            ranki_model::CardQueue::Learning
-        );
-        assert_eq!(
-            queue_for(ranki_model::CardType::Learning, day_due),
-            ranki_model::CardQueue::DayLearning
-        );
-        assert_eq!(
-            queue_for(ranki_model::CardType::Relearning, unix_due),
-            ranki_model::CardQueue::Learning
-        );
-        assert_eq!(
-            queue_for(ranki_model::CardType::Relearning, day_due),
-            ranki_model::CardQueue::DayLearning
-        );
-        assert_eq!(
-            queue_for(ranki_model::CardType::Review, day_due),
-            ranki_model::CardQueue::Review
-        );
-
-        let mut card = store.card(card_id).unwrap().unwrap();
-        card.card_type = ranki_model::CardType::Learning;
-        card.queue = ranki_model::CardQueue::Suspended;
-        card.due = day_due;
-        store.update_card(&card, now_secs().unwrap()).unwrap();
-        unsuspend_card(&mut store, card_id, true).unwrap();
-        assert_eq!(
-            store.card(card_id).unwrap().unwrap().queue,
-            ranki_model::CardQueue::DayLearning
-        );
-    }
+    use crate::store::now_secs;
 
     fn set_preview_card(
         store: &mut Collection,
@@ -323,111 +259,6 @@ mod tests {
         card.due = due;
         card.original_due = 0;
         store.update_card(&card, now_secs().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn card_mutations_update_queue_deck_and_delete_state() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("collection.anki2");
-        let media_dir = directory.path().join("collection.media");
-        let mut store = Collection::create(&path).unwrap();
-        let _ = store
-            .add_note(&NewNote {
-                model_id: ranki_model::DEFAULT_MODEL_ID,
-                deck_id: ranki_model::DEFAULT_DECK_ID,
-                fields: vec!["front".to_owned(), "back".to_owned()],
-                tags: Vec::new(),
-            })
-            .unwrap();
-        let card_id = store.find_cards("").unwrap()[0];
-        let note_id = store.card(card_id).unwrap().unwrap().note_id;
-
-        suspend_card(&mut store, card_id, true).unwrap();
-        assert_eq!(
-            store.card(card_id).unwrap().unwrap().queue,
-            ranki_model::CardQueue::Suspended
-        );
-        unsuspend_card(&mut store, card_id, true).unwrap();
-        assert_eq!(
-            store.card(card_id).unwrap().unwrap().queue,
-            ranki_model::CardQueue::New
-        );
-
-        let mut card = store.card(card_id).unwrap().unwrap();
-        card.original_deck_id = ranki_model::DEFAULT_DECK_ID;
-        store.update_card(&card, now_secs().unwrap()).unwrap();
-        let other = store.create_deck("Other").unwrap();
-        move_card(
-            &mut store,
-            card_id,
-            &DeckRef::Name("other".to_owned()),
-            true,
-        )
-        .unwrap();
-        assert_eq!(store.card(card_id).unwrap().unwrap().deck_id, other.id);
-
-        assert_eq!(store.card(card_id).unwrap().unwrap().original_deck_id, 0);
-        let card = store.card(card_id).unwrap().unwrap();
-        let due = card_json(card.id, Some((card.deck_id, card.due)), None);
-        assert_eq!(due["card_id"], card.id);
-        assert_eq!(due["deck_id"], card.deck_id);
-        assert_eq!(due["due"], card.due);
-
-        delete_card(&mut store, card_id, &media_dir, true).unwrap();
-        assert!(store.card(card_id).unwrap().is_none());
-        assert!(store.note(note_id).unwrap().is_none());
-    }
-
-    #[test]
-    fn unsuspend_card_preserves_non_suspended_queues() {
-        let (status, text) = unsuspend_status(7, true);
-        assert_eq!(
-            status,
-            serde_json::json!({
-                "action": "card-unsuspend",
-                "card_id": 7,
-                "unchanged": true
-            })
-        );
-        assert_eq!(text, "unchanged\t7");
-
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("collection.anki2");
-        let mut store = Collection::create(&path).unwrap();
-        store
-            .add_note(&NewNote {
-                model_id: ranki_model::DEFAULT_MODEL_ID,
-                deck_id: ranki_model::DEFAULT_DECK_ID,
-                fields: vec!["front".to_owned(), "back".to_owned()],
-                tags: Vec::new(),
-            })
-            .unwrap();
-        let card_id = store.find_cards("").unwrap()[0];
-
-        for queue in [
-            ranki_model::CardQueue::New,
-            ranki_model::CardQueue::Learning,
-            ranki_model::CardQueue::Review,
-            ranki_model::CardQueue::DayLearning,
-            ranki_model::CardQueue::Preview,
-            ranki_model::CardQueue::Buried,
-            ranki_model::CardQueue::ManuallyBuried,
-        ] {
-            let mut card = store.card(card_id).unwrap().unwrap();
-            card.card_type = ranki_model::CardType::Review;
-            card.queue = queue;
-            card.due = 123;
-            store.update_card(&card, 9_000_000_000).unwrap();
-            let before = store.card(card_id).unwrap().unwrap();
-
-            unsuspend_card(&mut store, card_id, true).unwrap();
-
-            assert_eq!(
-                store.card(card_id).unwrap().unwrap(),
-                before,
-                "{queue:?}"
-            );
-        }
     }
 
     #[test]

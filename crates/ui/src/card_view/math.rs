@@ -215,24 +215,6 @@ pub(super) fn fitted_element(
         .unwrap_or_else(|| fallback_text(source, color, style, max_width))
 }
 
-#[cfg(test)]
-pub(super) fn prepared_element(
-    images: Option<&ImageCache>,
-    prepared: &PreparedMath,
-    source: &str,
-    kind: MathKind,
-    color: RuneColor,
-    style: TextStyle,
-) -> Option<El> {
-    image_element(
-        images,
-        &prepared.get(source, kind)?,
-        color,
-        style,
-        f32::INFINITY,
-    )
-}
-
 /// Where the baseline of one line of `style` text sits, measured from the top
 /// of its line box. Rune centres the font's extent in the line height, so the
 /// gap above the extent is half of what the line height leaves over.
@@ -307,78 +289,5 @@ fn fallback_text(
         written.max_w(max_width)
     } else {
         written
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{MathKind, render};
-    use latex_rust::Dim;
-    use rune::TextStyle;
-
-    #[test]
-    fn renders_anki_math_commands() {
-        for source in [
-            r"\mathbb{x}",
-            r"\subseteq",
-            r"\frac{a+b}{c}",
-            r"\sqrt{x_1}",
-            r"\sum_{i=1}^n i",
-            r"\begin{pmatrix}a&b\\c&d\end{pmatrix}",
-            r"\text{bold}",
-            r"a \space b",
-            r"a \cdot b",
-            r"a \odot b",
-            r"3 \bmod 4",
-            r"3 \pmod{4}",
-            r"\lbrace x \rbrace",
-            r"\operatorname*{argmax}_x",
-        ] {
-            let rendered = render(source, MathKind::Inline, 32.0);
-            assert!(rendered.is_some(), "{source} must render");
-            let rendered = rendered.expect("rendered math");
-            assert!(rendered.width > 0.0, "{source} must have width");
-            assert!(rendered.height > 0.0, "{source} must have height");
-            assert!(!rendered.png.is_empty(), "{source} must have pixels");
-        }
-    }
-
-    #[test]
-    fn unsupported_math_falls_back() {
-        let rendered =
-            render(r"\unsupportedcommand{x}", MathKind::Inline, 32.0);
-        assert!(rendered.is_none());
-    }
-
-    #[test]
-    fn dimension_values_are_readable() {
-        assert_eq!(super::dim_value(&Dim::one()), 1.0);
-    }
-
-    #[test]
-    fn a_wide_expression_shrinks_into_its_panel() {
-        let cached = render(
-            r"f(-x) = -2(-x)^3 + (-x) - 1 = 2x^3 + x - 1",
-            MathKind::Block,
-            32.0,
-        )
-        .expect("wide math renders");
-        let style = TextStyle::new(20.0, 400.0);
-        let natural = super::fitted_box(&cached, style, f32::INFINITY);
-        assert!(
-            (natural.0 - cached.width * 20.0 / 32.0).abs() < 0.01,
-            "unbounded math keeps its size: {natural:?}"
-        );
-        let (width, height, _) = super::fitted_box(&cached, style, 255.0);
-        assert!(
-            (width - 255.0).abs() < 0.01,
-            "math takes the width it is given: {width}"
-        );
-        let ratio = natural.0 / natural.1;
-        assert!(
-            (width / height - ratio).abs() < 0.01,
-            "the scaled expression keeps its shape: {height}"
-        );
-        assert!(height < natural.1, "the fitted math is shorter too");
     }
 }

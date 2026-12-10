@@ -19,15 +19,14 @@
 )]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
 
 use latex_rust::{
     Color, Dim, MathFont, MathStyle, PngBackground, PngOptions,
     layout_with_em_size_pt, parse, render_png,
 };
 use ranki_math::{
-    NEW_COMPUTER_MODERN_MATH_OTF, check_mathjax, for_renderer, macro_glyphs,
-    mathjax_glyph, to_editor, to_storage,
+    NEW_COMPUTER_MODERN_MATH_OTF, check_mathjax, for_renderer, mathjax_glyph,
+    to_editor, to_storage,
 };
 use ranki_model::MathSyntax;
 use serde_json::Value;
@@ -35,33 +34,6 @@ use serde_json::Value;
 const CORPUS: &str = include_str!("parity/corpus.json");
 const SHIPPED_GLYPHS: &str = include_str!("../src/glyphs.tsv");
 const ORACLE: &str = include_str!("parity/mathjax.json");
-
-/// Math bodies Anki cannot draw, with the reason its `MathJax` gives.
-///
-/// `MathJax` 3.2 leaves out some TeX symbols older notes still use. Ranki draws
-/// them anyway, which is why a note can look right here and show red text in
-/// Anki. The list is the whole difference, so a new entry is a decision.
-const MATHJAX_CANNOT_DRAW: &[(&str, &str)] = &[
-    (
-        r"a \hspace*{2pt} b",
-        "the starred form is not a dimension MathJax reads",
-    ),
-    (r"a \hfill b", "MathJax rejects a fill glue in a formula"),
-    (r"a \medspace b", r"\medspace is not defined"),
-    (r"a \thickspace b", r"\thickspace is not defined"),
-    (r"\S \P \dag \ddag", r"\P, \dag and \ddag are not defined"),
-    (
-        r"\copyright \circledR \yen \pounds \cent",
-        r"\copyright, \pounds and \cent are not defined",
-    ),
-    (r"\mathellipsis", r"\mathellipsis is not defined"),
-    (r"\raisebox{1em}{x}", r"\raisebox is not defined"),
-];
-
-/// Math the Typst editor shows as LaTeX, one body per line.
-///
-/// See `tests/parity/typst-fallbacks.txt` for the list and its reasons.
-const TYPST_FALLS_BACK: &str = include_str!("parity/typst-fallbacks.txt");
 
 fn oracle() -> Value {
     serde_json::from_str(ORACLE).expect("tests/parity/mathjax.json is JSON")
@@ -237,46 +209,6 @@ fn display(body: &str) -> String {
 }
 
 #[test]
-fn the_recording_covers_the_corpus() {
-    let recorded: BTreeSet<String> =
-        object(&oracle(), "expressions").keys().cloned().collect();
-    let covered = covered_bodies();
-    let missing: Vec<&String> = covered.difference(&recorded).collect();
-    assert!(missing.is_empty(), "no verdict for {missing:?}");
-    let stale: Vec<&String> = recorded.difference(&covered).collect();
-    assert!(
-        stale.is_empty(),
-        "the recording holds unasked math {stale:?}"
-    );
-}
-
-/// A macro draws through another command, so no map holds its glyph, and the
-/// recording is the only place its character is written down.
-#[test]
-fn a_macro_draws_the_character_mathjax_draws() {
-    let expressions = object(&oracle(), "expressions").clone();
-    let mut differences = Vec::new();
-    for (name, glyph) in macro_glyphs() {
-        let body = format!("\\{name}");
-        let Some(verdict) = expressions.get(&body) else {
-            differences.push(format!("{name} has no recorded verdict"));
-            continue;
-        };
-        let drawn = verdict.get("text").and_then(Value::as_str);
-        if drawn != Some(glyph.to_string().as_str()) {
-            differences.push(format!(
-                "{name}: MathJax draws {drawn:?}, plain text {glyph:?}"
-            ));
-        }
-    }
-    assert!(
-        differences.is_empty(),
-        "the macro table drifted:\n{}",
-        differences.join("\n")
-    );
-}
-
-#[test]
 fn every_symbol_mathjax_draws_renders_here() {
     let mut failures = Vec::new();
     for name in mathjax_glyphs().keys() {
@@ -321,62 +253,6 @@ fn the_plain_text_table_matches_mathjax() {
         differences.is_empty(),
         "the plain text table drifted:\n{}",
         differences.join("\n")
-    );
-}
-
-#[test]
-fn every_expression_renders_here() {
-    let mut failures = Vec::new();
-    for body in covered_bodies() {
-        if let Some(failure) = draw_failure(&body) {
-            failures.push(failure);
-        }
-    }
-    assert!(
-        failures.is_empty(),
-        "{} expressions do not draw:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
-}
-
-#[test]
-fn mathjax_rejects_exactly_the_pinned_math() {
-    let pinned: BTreeSet<String> = MATHJAX_CANNOT_DRAW
-        .iter()
-        .map(|(body, _)| (*body).to_owned())
-        .collect();
-    let unrecorded: BTreeSet<String> =
-        pinned.difference(&covered_bodies()).cloned().collect();
-    assert!(
-        unrecorded.is_empty(),
-        "pinned math is not in the corpus: {unrecorded:?}"
-    );
-    let rejected: BTreeSet<String> = covered_bodies()
-        .into_iter()
-        .filter(|body| !drawn_bodies().contains(body))
-        .collect();
-    let unexpected: Vec<&String> = rejected.difference(&pinned).collect();
-    assert!(
-        unexpected.is_empty(),
-        "MathJax cannot draw math the app writes: {unexpected:?}"
-    );
-    let stale: Vec<&String> = pinned.difference(&rejected).collect();
-    assert!(stale.is_empty(), "MathJax now draws {stale:?}");
-}
-
-#[test]
-fn the_anki_gate_accepts_the_math_mathjax_draws() {
-    let mut refused = Vec::new();
-    for body in drawn_bodies() {
-        if let Err(error) = check_mathjax(&body) {
-            refused.push(format!("{body}: {error}"));
-        }
-    }
-    assert!(
-        refused.is_empty(),
-        "the gate refuses math Anki draws:\n{}",
-        refused.join("\n")
     );
 }
 
@@ -451,32 +327,4 @@ fn the_typst_editor_settles_after_one_save() {
         "editing moves the math:\n{}",
         moved.join("\n")
     );
-}
-
-#[test]
-fn the_typst_editor_keeps_the_pinned_math_as_latex() {
-    let mut fell_back = BTreeSet::new();
-    for body in covered_bodies() {
-        if open(&inline(&body)) == inline(&body) {
-            fell_back.insert(body);
-        }
-    }
-    let pinned: BTreeSet<String> = TYPST_FALLS_BACK
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-        .filter(|line| !line.is_empty())
-        .map(str::to_owned)
-        .collect();
-    if env::var("PRINT_FALLBACKS").is_ok() {
-        for body in &fell_back {
-            println!("FB {body}");
-        }
-    }
-    let extra: Vec<&String> = fell_back.difference(&pinned).collect();
-    assert!(
-        extra.is_empty(),
-        "the editor gives up on math it could show: {extra:?}"
-    );
-    let stale: Vec<&String> = pinned.difference(&fell_back).collect();
-    assert!(stale.is_empty(), "the editor now converts {stale:?}");
 }

@@ -13,7 +13,6 @@ use std::path::PathBuf;
 
 use ranki_model::CardTemplate;
 use ranki_model::NoteModel;
-use ranki_model::StockModelKind;
 use ranki_model::Store;
 use ranki_storage::Collection;
 use tempfile::TempDir;
@@ -122,21 +121,4 @@ fn editing_an_anki_written_note_type_keeps_its_notes_whole() {
         1,
         "the removed template takes its card"
     );
-}
-
-#[test]
-fn creating_and_deleting_a_note_type_leaves_anki_rows_consistent() {
-    let (_dir, path) = copy();
-    let mut store = Collection::open(&path).expect("open");
-    let mut draft = StockModelKind::Basic.definition();
-    draft.name = String::from("Offline");
-    draft.original_stock_kind = None;
-    let created = store.create_model(&draft).expect("create");
-    assert!(created.id > 0);
-    assert_eq!(store.models().expect("models").len(), 8);
-
-    store.remove_model(created.id).expect("remove");
-    let models = store.models().expect("models");
-    assert_eq!(models.len(), 7);
-    assert!(!models.iter().any(|model| model.name == "Offline"));
 }

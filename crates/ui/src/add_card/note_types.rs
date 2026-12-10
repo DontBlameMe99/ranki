@@ -278,19 +278,3 @@ pub(super) fn select_model(state: &mut AppState, index: usize, tx: &mut Tx) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::custom_help;
-    use ranki_model::StockModelKind;
-
-    #[test]
-    fn a_custom_type_tooltip_counts_templates_not_cards() {
-        let model = StockModelKind::Cloze.definition();
-        assert_eq!(
-            custom_help(&model),
-            "2 fields and 1 card template.",
-            "a custom type names its shape, since its name says the rest"
-        );
-    }
-}

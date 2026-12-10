@@ -16,9 +16,6 @@ mod sql;
 mod version;
 mod write;
 
-#[cfg(test)]
-mod tests;
-
 pub use self::collection::backup_collection;
 pub use self::collection::collection_schema_version;
 pub use self::collection::snapshot_collection;

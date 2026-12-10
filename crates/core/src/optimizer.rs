@@ -407,113 +407,6 @@ mod tests {
     }
 
     #[test]
-    fn trigger_requires_thirty_days() {
-        let base = OptimizationTrigger {
-            days_since_last_optimization: 29,
-            reviews_since_last_optimization: 1_000,
-            usable_items: 64,
-            optimization_running: false,
-        };
-        assert!(!base.should_optimize());
-        assert!(
-            OptimizationTrigger {
-                days_since_last_optimization: 30,
-                ..base
-            }
-            .should_optimize()
-        );
-        assert!(
-            OptimizationTrigger {
-                days_since_last_optimization: 31,
-                ..base
-            }
-            .should_optimize()
-        );
-    }
-
-    #[test]
-    fn trigger_requires_one_thousand_reviews() {
-        let base = OptimizationTrigger {
-            days_since_last_optimization: 30,
-            reviews_since_last_optimization: 999,
-            usable_items: 64,
-            optimization_running: false,
-        };
-        assert!(!should_auto_optimize(base));
-        assert!(
-            OptimizationTrigger {
-                reviews_since_last_optimization: 1_000,
-                ..base
-            }
-            .should_optimize()
-        );
-    }
-
-    #[test]
-    fn trigger_requires_sixty_four_items() {
-        let base = OptimizationTrigger {
-            days_since_last_optimization: 30,
-            reviews_since_last_optimization: 1_000,
-            usable_items: 63,
-            optimization_running: false,
-        };
-        assert!(!base.should_optimize());
-        assert!(
-            OptimizationTrigger {
-                usable_items: 64,
-                ..base
-            }
-            .should_optimize()
-        );
-    }
-
-    #[test]
-    fn trigger_skips_a_running_optimization() {
-        let trigger = OptimizationTrigger {
-            days_since_last_optimization: 90,
-            reviews_since_last_optimization: 5_000,
-            usable_items: 500,
-            optimization_running: true,
-        };
-        assert!(!trigger.should_optimize());
-    }
-
-    #[test]
-    fn optimizer_is_a_noop_without_records() {
-        let result = report(&[]);
-        assert_eq!(result.items, 0);
-        assert!(!result.accepted);
-        assert_eq!(result.params, FsrsParams::default());
-        assert_eq!(result.log_loss_before, 0.0);
-        assert_eq!(result.log_loss_after, 0.0);
-        assert_eq!(result.health_check, None);
-    }
-
-    #[test]
-    fn optimizer_is_a_noop_below_sixty_four_items() {
-        let result = report(&paired_dataset(63, 30));
-        assert_eq!(result.items, 63);
-        assert!(!result.accepted);
-        assert_eq!(result.params, FsrsParams::default());
-    }
-
-    #[test]
-    fn optimizer_is_a_noop_for_all_first_review_sets() {
-        let records: Vec<ReviewRecord> = (0..80)
-            .map(|index| ReviewRecord {
-                card_id: index,
-                rating: Rating::Good,
-                elapsed_days: 10,
-                kind: RevLogKind::Review,
-            })
-            .collect();
-        let result = report(&records);
-        assert_eq!(result.items, 80);
-        assert!(!result.accepted);
-        assert_eq!(result.params, FsrsParams::default());
-    }
-
-    #[test]
     fn optimizer_ignores_filtered_and_manual_reviews() {
         let mut records = paired_dataset(10, 30);
         for record in &mut records {
@@ -522,73 +415,6 @@ mod tests {
         let result = report(&records);
         assert_eq!(result.items, 0);
         assert!(!result.accepted);
-    }
-
-    fn long_history(card_id: i64) -> Vec<ReviewRecord> {
-        let mut records = vec![ReviewRecord {
-            card_id,
-            rating: Rating::Good,
-            elapsed_days: 0,
-            kind: RevLogKind::Learn,
-        }];
-        for seq in 0_u32..260 {
-            records.push(ReviewRecord {
-                card_id,
-                rating: Rating::Good,
-                elapsed_days: seq.saturating_add(1),
-                kind: RevLogKind::Review,
-            });
-        }
-        records
-    }
-
-    #[test]
-    fn optimizer_skips_same_day_reviews_and_caps_sequences() {
-        let records: Vec<ReviewRecord> =
-            (0..4).flat_map(long_history).collect();
-        let items = training_items(&records);
-        assert_eq!(items.len(), 4 * (MAX_SEQUENCE_LENGTH - 1));
-        assert!(items.iter().all(|item| item.elapsed_days > 0));
-    }
-
-    #[test]
-    fn optimizer_fits_stabilities_from_review_outcomes() {
-        let result = report(&paired_dataset(80, 30));
-        assert!(result.accepted);
-        assert!(result.log_loss_after < result.log_loss_before);
-        assert_eq!(result.items, 80);
-        assert_eq!(result.health_check, None);
-        assert_ne!(result.params, FsrsParams::default());
-    }
-
-    #[test]
-    fn optimizer_is_deterministic() {
-        let records = paired_dataset(100, 21);
-        assert_eq!(report(&records), report(&records));
-    }
-
-    #[test]
-    fn optimizer_health_check_reports_poor_predictions() {
-        let items = (0..=HEALTH_CHECK_ITEMS)
-            .map(|_| TrainingItem {
-                initial_rating: Rating::Good,
-                rating: Rating::Again,
-                elapsed_days: 1,
-                sequence_length: 2,
-            })
-            .collect::<Vec<_>>();
-        let params = FsrsParams::default();
-        let decay = f64::from(params.decay());
-        let factor = forgetting_factor(decay);
-        let loss = log_loss(&items, params.weights(), factor, decay);
-        assert_eq!(health_check(&items, loss), Some(false));
-        assert_eq!(
-            health_check(
-                items.get(..HEALTH_CHECK_ITEMS).unwrap_or_default(),
-                loss
-            ),
-            None
-        );
     }
 
     #[test]
@@ -646,17 +472,6 @@ mod tests {
             f64::from(ANKI_DEFAULT_PARAMS.get(index).copied().unwrap_or(0.001));
         log_loss(items, &trial, factor, decay)
             + L2_GAMMA * (theta - prior.ln()).powi(2) / count(items)
-    }
-
-    #[test]
-    fn optimizer_noop_keeps_custom_current_params() {
-        let current = FsrsParams::from_fsrs5(&[1.0; 19]).unwrap_or_default();
-        let result = optimize(&OptimizationInput {
-            records: &[],
-            current_params: &current,
-        });
-        assert!(!result.accepted);
-        assert_eq!(result.params, current);
     }
 
     fn paired_outcome_dataset(

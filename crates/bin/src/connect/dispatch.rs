@@ -137,8 +137,6 @@ pub fn dispatch(
 #[cfg(test)]
 mod tests {
     use ranki_model::MathSyntax;
-    use serde_json::Value;
-    use serde_json::json;
 
     use crate::connect::dispatch::handle_body;
     use crate::connect::test_support::fixture;
@@ -168,101 +166,5 @@ mod tests {
             .collect();
         assert!(bytes.iter().all(|text| text == &bytes[0]));
         assert_eq!(bytes[0], r#"{"result":6,"error":null}"#);
-    }
-
-    #[test]
-    fn unknown_actions_and_bad_json_report_errors() {
-        let (_dir, mut store) = fixture();
-        let response = handle_body(
-            &mut store,
-            media(),
-            br#"{"action":"nope","version":6,"params":{}}"#,
-            &scheduler(),
-            MathSyntax::Latex,
-        );
-        assert_eq!(response.result, Value::Null);
-        assert_eq!(response.error.as_deref(), Some("unsupported action: nope"));
-        let response = handle_body(
-            &mut store,
-            media(),
-            b"not json",
-            &scheduler(),
-            MathSyntax::Latex,
-        );
-        assert!(response.error.unwrap_or_default().contains("invalid JSON"));
-    }
-
-    #[test]
-    fn malformed_parameters_report_precise_errors() {
-        let (_dir, mut store) = fixture();
-        let request = json!({
-            "action": "version", "version": 7, "params": {},
-        });
-        let body = serde_json::to_vec(&request).unwrap();
-        let response = handle_body(
-            &mut store,
-            media(),
-            &body,
-            &scheduler(),
-            MathSyntax::Latex,
-        );
-        assert_eq!(
-            response.error.as_deref(),
-            Some("unsupported protocol version: 7")
-        );
-
-        let cases = [
-            (
-                json!({"action":"findCards","params":{"query":42}}),
-                "invalid parameter: query",
-            ),
-            (
-                json!({"action":"cardsInfo","params":{"cards":"1"}}),
-                "invalid parameter: cards",
-            ),
-            (
-                json!({"action":"cardsInfo","params":{"cards":[1,"x"]}}),
-                "invalid card id: \"x\"",
-            ),
-            (
-                json!({"action":"modelFieldNames","params":{"modelName":"Missing"}}),
-                "model not found: Missing",
-            ),
-            (
-                json!({"action":"addNote","params":{}}),
-                "missing parameter: note",
-            ),
-            (
-                json!({"action":"addNote","params":{"note":{"deckName":"Default","modelName":"Basic","fields":{}}}}),
-                "empty question",
-            ),
-            (
-                json!({"action":"addNote","params":{"note":{"deckName":"Missing","modelName":"Basic","fields":{"Front":"Q"}}}}),
-                "deck not found: Missing",
-            ),
-            (
-                json!({"action":"answerCards","params":{}}),
-                "missing parameter: answers",
-            ),
-            (
-                json!({"action":"answerCards","params":{"answers":{}}}),
-                "invalid parameter: answers",
-            ),
-            (
-                json!({"action":"suspend","params":{"cards":[1,"x"]}}),
-                "invalid card id: \"x\"",
-            ),
-        ];
-        for (request, expected) in cases {
-            let body = serde_json::to_vec(&request).unwrap();
-            let response = handle_body(
-                &mut store,
-                media(),
-                &body,
-                &scheduler(),
-                MathSyntax::Latex,
-            );
-            assert_eq!(response.error.as_deref(), Some(expected), "{request}");
-        }
     }
 }

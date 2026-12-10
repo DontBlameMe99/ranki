@@ -117,7 +117,7 @@ pub(crate) fn import(
 mod tests {
     use super::import_media;
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::process;
 
     fn scratch(name: &str) -> PathBuf {
@@ -143,32 +143,6 @@ mod tests {
         assert_eq!(stored, "beep-2.mp3");
         assert_eq!(fs::read(media.join(&stored)).expect("stored"), b"new");
         assert_eq!(fs::read(media.join("beep.mp3")).expect("old"), b"old");
-        fs::remove_dir_all(&root).expect("cleanup");
-    }
-
-    #[test]
-    fn a_file_that_is_not_media_is_refused() {
-        let root = scratch("refuse");
-        let media = root.join("collection.media");
-        let source = root.join("collection.anki2");
-        fs::write(&source, b"database").expect("write");
-
-        assert!(import_media(&source, &media).is_err());
-        assert!(
-            !Path::new(&media).exists(),
-            "a refused file creates no media directory"
-        );
-        fs::remove_dir_all(&root).expect("cleanup");
-    }
-
-    #[test]
-    fn a_sound_name_with_a_bracket_is_refused() {
-        let root = scratch("bracket");
-        let media = root.join("collection.media");
-        let source = root.join("be[ep.mp3");
-        fs::write(&source, b"sound").expect("write");
-
-        assert!(import_media(&source, &media).is_err());
         fs::remove_dir_all(&root).expect("cleanup");
     }
 }

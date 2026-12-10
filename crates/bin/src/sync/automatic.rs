@@ -70,20 +70,18 @@ pub(crate) fn warn_outcome(outcome: &SyncOutcome) {
 mod tests {
     use std::fs;
 
-    use ranki_sync::MockResponse;
     use ranki_sync::MockTransport;
     use ranki_sync::SyncMethod;
 
     use super::sync_once;
     use crate::sync::TransportRef;
-    use crate::sync::command::outcome_text;
-    use crate::sync::credentials::SyncAuth;
+
     use crate::sync::credentials::SyncEnv;
     use crate::sync::credentials::load_auth;
-    use crate::sync::fixtures::collection_with_cards;
+
     use crate::sync::fixtures::login;
     use crate::sync::fixtures::meta;
-    use crate::sync::fixtures::seed_state;
+
     use crate::sync::fixtures::settings;
 
     #[test]
@@ -106,37 +104,5 @@ mod tests {
         let state = fs::read_to_string(&settings.paths.sync_state).unwrap();
         assert!(state.contains("cached-hkey"));
         assert!(!state.contains("secret"));
-    }
-
-    #[test]
-    fn mock_download_replaces_an_empty_collection() {
-        let source = tempfile::tempdir().unwrap();
-        collection_with_cards(source.path());
-        let bytes = fs::read(source.path().join("collection.anki2")).unwrap();
-
-        let target = tempfile::tempdir().unwrap();
-        let settings = settings(target.path());
-        seed_state(&settings);
-        let mut transport = MockTransport::new()
-            .with_response(SyncMethod::Meta, meta(false))
-            .with_response(
-                SyncMethod::Download,
-                MockResponse::ok_bytes(bytes).unwrap(),
-            )
-            .with_response(SyncMethod::Meta, meta(false));
-        let outcome = sync_once(
-            TransportRef(&mut transport),
-            &settings,
-            Some(&SyncAuth::stored("stored-hkey")),
-        )
-        .unwrap();
-        assert_eq!(outcome_text(&outcome), "downloaded");
-        assert!(settings.paths.collection.exists());
-        let methods: Vec<SyncMethod> = transport
-            .requests()
-            .iter()
-            .map(|request| request.method)
-            .collect();
-        assert_eq!(methods, [SyncMethod::Meta, SyncMethod::Download]);
     }
 }

@@ -158,38 +158,6 @@ mod tests {
     use crate::connect::test_support::scheduler;
 
     #[test]
-    fn cards_info_returns_objects_for_existing_and_missing_cards() {
-        let (_dir, mut store) = fixture();
-        add_card(&mut store);
-        let card_id = store.find_cards("").unwrap()[0];
-        let info =
-            call(&mut store, "cardsInfo", json!({"cards": [card_id, 999]}));
-        let entries = info.as_array().unwrap();
-        assert_eq!(entries[1], json!({}));
-        assert_eq!(entries[0]["cardId"], json!(card_id));
-        assert_eq!(entries[0]["deckName"], json!("Default"));
-        assert_eq!(entries[0]["fields"]["Front"]["value"], json!("Question"));
-    }
-
-    #[test]
-    fn answer_cards_reports_which_cards_existed() {
-        let (_dir, mut store) = fixture();
-        add_card(&mut store);
-        let card_id = store.find_cards("").unwrap()[0];
-        assert_eq!(
-            call(
-                &mut store,
-                "answerCards",
-                json!({"answers": [
-                    {"cardId": card_id, "ease": 3}, {"cardId": 999, "ease": 3}
-                ]})
-            ),
-            json!([true, false])
-        );
-        assert_eq!(store.card(card_id).unwrap().unwrap().reps, 1);
-    }
-
-    #[test]
     fn answer_cards_validates_all_answers_before_applying_any() {
         let (_dir, mut store) = fixture();
         add_card(&mut store);

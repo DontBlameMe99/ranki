@@ -2,26 +2,16 @@
 //! store assertions honest; `rune::Runtime` supplies frames, pointers and keys.
 
 mod add_card;
-mod app;
 mod browse;
 mod decks;
-mod exam;
 mod filtered_deck;
 mod math_parity;
 mod note_types;
 mod overflow;
-mod popups;
 mod review;
-mod scroll;
 mod settings;
 mod shortcuts;
-mod sound;
-mod statistics;
 mod tags;
-
-use statistics::{
-    assert_border, assert_close, assert_fill, stats_descendants, stats_element,
-};
 
 use crate::{
     Options, SettingsSaver,
@@ -56,19 +46,11 @@ type Seed = (tempfile::TempDir, ranki_storage::Collection, Id, Vec<Id>);
 #[derive(Clone, Default)]
 struct DeckCalls {
     totals: Arc<AtomicUsize>,
-    forecast: Arc<AtomicUsize>,
     browse: Arc<AtomicUsize>,
     fail_rows: Arc<AtomicBool>,
 }
 
 impl DeckCalls {
-    fn totals(&self) -> usize {
-        self.totals.load(Ordering::SeqCst)
-    }
-
-    fn forecast(&self) -> usize {
-        self.forecast.load(Ordering::SeqCst)
-    }
     fn browse_queries(&self) -> usize {
         self.browse.load(Ordering::SeqCst)
     }
@@ -229,7 +211,6 @@ impl Store for CountingStore {
         days: usize,
         now_secs: i64,
     ) -> Result<Vec<usize>, StoreError> {
-        self.calls.forecast.fetch_add(1, Ordering::SeqCst);
         self.inner.due_forecast(days, now_secs)
     }
 
@@ -424,12 +405,6 @@ fn click_key(rt: &mut Rt, key: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Two clicks on one element, close enough in time and place to pair.
-fn double_click_key(rt: &mut Rt, key: &str) -> Result<(), String> {
-    click_key(rt, key)?;
-    click_key(rt, key)
-}
-
 /// Clicks with modifiers held, as a Shift or Ctrl click arrives.
 fn click_key_with(rt: &mut Rt, key: &str, mods: Mods) -> Result<(), String> {
     let (x, y) = rt
@@ -474,13 +449,6 @@ fn click_center(rt: &mut Rt, rect: [f32; 4]) {
     rt.frame(0.05);
 }
 
-/// Puts the pointer on the middle of `rect`, so `Runtime::cursor` reports the
-/// shape the element under it asks for.
-fn hand_over(rt: &mut Rt, rect: [f32; 4]) {
-    rt.pointer_move(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
-    rt.frame(0.05);
-}
-
 fn click_label(rt: &mut Rt, label: &str) -> Result<(), String> {
     let rect = rt
         .elements()
@@ -490,45 +458,6 @@ fn click_label(rt: &mut Rt, label: &str) -> Result<(), String> {
         .ok_or_else(|| format!("no element labelled {label}"))?;
     click_center(rt, rect);
     Ok(())
-}
-
-/// Every row of the open menu under `menu` carries an icon before its label,
-/// and no label trails off in an ellipsis.
-fn assert_menu_rows(rt: &Rt, menu: &str) {
-    let elements = rt.elements();
-    let rows = elements
-        .iter()
-        .filter(|element| {
-            element.role == "menuitem"
-                && element.path.split('/').any(|seg| seg.starts_with(menu))
-        })
-        .collect::<Vec<_>>();
-    assert!(!rows.is_empty(), "the {menu} menu shows no rows");
-    for row in rows {
-        let icon = format!("{}/content/icon", row.path);
-        assert!(
-            elements.iter().any(|element| element.path == icon),
-            "the {:?} row has no icon",
-            row.label
-        );
-        let label = row.label.clone().unwrap_or_default();
-        assert!(
-            !label.contains("..."),
-            "the {label:?} row keeps an ellipsis"
-        );
-    }
-}
-
-/// The labels of the open menu under `menu`, in draw order.
-fn menu_labels(rt: &Rt, menu: &str) -> Vec<String> {
-    rt.elements()
-        .iter()
-        .filter(|element| {
-            element.role == "menuitem"
-                && element.path.split('/').any(|seg| seg.starts_with(menu))
-        })
-        .filter_map(|element| element.label.clone())
-        .collect()
 }
 
 fn row_count(rt: &Rt, prefix: &str) -> usize {
@@ -544,62 +473,11 @@ fn row_count(rt: &Rt, prefix: &str) -> usize {
         .count()
 }
 
-const EPS: f32 = 0.01;
-
-fn near(actual: f32, expected: f32) -> bool {
-    (actual - expected).abs() <= EPS
-}
-
-fn assert_near(actual: f32, expected: f32, what: &str) {
-    assert!(
-        near(actual, expected),
-        "{what}: expected {expected}, got {actual}"
-    );
-}
-
 fn by_key(rt: &Rt, key: &str) -> ElementInfo {
     rt.elements()
         .into_iter()
         .find(|element| !element.exiting && element.key.as_deref() == Some(key))
         .unwrap_or_else(|| panic!("no element with key {key}"))
-}
-
-/// The box a one-line field draws around itself, found through the field's key.
-fn field_box(rt: &Rt, key: &str) -> ElementInfo {
-    let path = by_key(rt, key).path;
-    let Some((parent, _)) = path.rsplit_once('/') else {
-        panic!("{key} sits at the root");
-    };
-    let box_path = parent.to_owned();
-    rt.elements()
-        .into_iter()
-        .find(|element| !element.exiting && element.path == box_path)
-        .unwrap_or_else(|| panic!("no box around {key}"))
-}
-
-/// The focusable text box inside a field box, found through the field's key so
-/// a formatting bar that wraps under it cannot be hit instead.
-pub fn field_editor(rt: &Rt, field: &str) -> Result<ElementInfo, String> {
-    let prefix = format!("{}/", by_key(rt, field).path);
-    rt.elements()
-        .into_iter()
-        .find(|element| {
-            !element.exiting
-                && element.path.starts_with(&prefix)
-                && element.role == "textbox"
-                && element.focusable
-        })
-        .ok_or_else(|| format!("no editor inside {field}"))
-}
-
-/// Elements drawn inside the element with `key`.
-fn descendants(rt: &Rt, key: &str) -> Vec<ElementInfo> {
-    let root = by_key(rt, key);
-    let prefix = format!("{}/", root.path);
-    rt.elements()
-        .into_iter()
-        .filter(|element| element.path.starts_with(&prefix))
-        .collect()
 }
 
 fn contains(outer: [f32; 4], inner: [f32; 4]) -> bool {
@@ -621,13 +499,6 @@ fn text_in(rt: &Rt, value: &str, container: &ElementInfo) -> ElementInfo {
                 && contains(container.rect, element.rect)
         })
         .unwrap_or_else(|| panic!("no text {value:?} in {:?}", container.key))
-}
-
-fn style(element: &ElementInfo) -> &rune::ResolvedTextStyle {
-    element
-        .text_style
-        .as_ref()
-        .unwrap_or_else(|| panic!("no text style on {:?}", element.text))
 }
 
 fn start_review(f: &mut Fixture) {

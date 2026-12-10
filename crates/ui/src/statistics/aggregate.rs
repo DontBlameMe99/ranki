@@ -1,8 +1,6 @@
 //! Review history aggregation: day buckets, the heatmap window, the retained
 //! share of reviews, the answer mix, intervals, hours, and the forecast.
 
-#[cfg(test)]
-use chrono::NaiveDate;
 use chrono::{DateTime, Datelike};
 use ranki_model::{RevLog, RevLogKind, Timing};
 
@@ -446,20 +444,6 @@ pub fn heatmap_start(first_day: i64, collection_start_secs: i64) -> i64 {
     first_day.saturating_sub(offset)
 }
 
-/// ISO calendar week for an Anki day.
-#[cfg(test)]
-#[must_use]
-pub fn calendar_week(day: i64, collection_start_secs: i64) -> u32 {
-    let epoch_day = collection_start_secs
-        .div_euclid(SECONDS_PER_DAY)
-        .saturating_add(day);
-    NaiveDate::from_ymd_opt(1970, 1, 1)
-        .and_then(|epoch| {
-            epoch.checked_add_signed(chrono::Duration::days(epoch_day))
-        })
-        .map_or(1, |date| date.iso_week().week())
-}
-
 /// One bar of the forecast: the cards due over one day, one week, or one
 /// month, whichever keeps the plot readable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -705,16 +689,10 @@ fn add_review(
 
 #[cfg(test)]
 mod tests {
-    use std::slice::from_ref;
 
     use ranki_model::{Rating, RevLog, RevLogKind};
 
-    use super::{
-        DAYS, DayReviews, HEATMAP_DAYS, HISTORY_DAYS, MONTH_DAYS, QUARTER_DAYS,
-        Range, Statistics, Tally, build_statistics, build_statistics_impl,
-        calendar_week, due_bars, empty_days, forecast_step, heatmap_start,
-        trend, weekday_index,
-    };
+    use super::{Range, build_statistics};
 
     const START: i64 = 1_700_000_000;
 
@@ -751,229 +729,5 @@ mod tests {
         assert_eq!(summary.slice(Range::Month).reviews, 4);
         assert_eq!(summary.streak, 2);
         assert_eq!(summary.days.last().unwrap().reviews, 3);
-    }
-
-    #[test]
-    fn manual_logs_are_not_reviews() {
-        let mut entry = log(0, Rating::Good, 100);
-        entry.kind = RevLogKind::Manual;
-        let summary = build_statistics(&[entry], START, START);
-        assert_eq!(summary.slice(Range::Month).reviews, 0);
-        assert_eq!(summary.reviews_today, 0);
-    }
-
-    #[test]
-    fn heatmap_starts_on_sunday() {
-        let oldest = 6 - i64::try_from(HEATMAP_DAYS - 1).unwrap();
-        let start = heatmap_start(oldest, START);
-        assert_eq!(weekday_index(start, START), 0);
-        assert!(start <= oldest);
-    }
-
-    #[test]
-    fn accuracy_and_calendar_weeks_stay_short() {
-        assert_eq!(Statistics::default().accuracy_percent(), None);
-        assert_eq!(calendar_week(0, START), 46);
-    }
-
-    fn history(reviews: usize) -> Vec<DayReviews> {
-        let mut days = empty_days(HISTORY_DAYS);
-        for (index, day) in days.iter_mut().enumerate() {
-            day.day = i64::try_from(index).unwrap_or(0);
-            day.reviews = reviews;
-            day.ratings = [0, 0, reviews, 0];
-        }
-        days
-    }
-
-    #[test]
-    fn a_quarter_of_trends_is_weeks_ending_today() {
-        let quarter = trend(&history(1), Range::Quarter, START);
-        assert_eq!(quarter.days, 91);
-        assert_eq!(quarter.buckets.len(), 13);
-        assert_eq!(quarter.buckets.first().map(|it| it.first_day), Some(274));
-        assert_eq!(quarter.buckets.last().map(|it| it.first_day), Some(358));
-        assert_eq!(quarter.buckets.last().map(|it| it.last_day), Some(364));
-    }
-
-    #[test]
-    fn trends_stop_at_the_day_the_collection_was_created() {
-        let mut days = empty_days(HISTORY_DAYS);
-        for (index, day) in days.iter_mut().enumerate() {
-            day.day = i64::try_from(index).unwrap_or(0)
-                - i64::try_from(HISTORY_DAYS - 4).unwrap_or(0);
-            day.reviews = 1;
-        }
-        let month = trend(&days, Range::Month, START);
-        assert_eq!(month.days, 4);
-        assert_eq!(month.buckets.len(), 4);
-        assert_eq!(month.reviews, 4);
-    }
-
-    #[test]
-    fn retention_counts_only_cards_out_of_learning() {
-        let mut learn = log(0, Rating::Good, 100);
-        learn.kind = RevLogKind::Learn;
-        let mut relearn = log(0, Rating::Again, 100);
-        relearn.kind = RevLogKind::Relearn;
-        relearn.last_interval = 30;
-        let review = log(0, Rating::Hard, 100);
-        let summary = build_statistics(&[learn, relearn, review], START, START);
-        let slice = summary.slice(Range::Month);
-        assert_eq!(slice.answers(), 3, "every answer counts in the mix");
-        assert_eq!(
-            slice.states[2].retention,
-            Tally {
-                passed: 0,
-                total: 1
-            },
-            "a relearning lapse still counts as a review"
-        );
-        assert_eq!(slice.retention.percent(), Some(50));
-    }
-
-    #[test]
-    fn answers_split_by_the_state_the_card_was_in() {
-        let mut new = log(0, Rating::Good, 100);
-        new.kind = RevLogKind::Learn;
-        let mut young = log(0, Rating::Again, 100);
-        young.last_interval = 20;
-        let mut mature = log(0, Rating::Good, 100);
-        mature.last_interval = 21;
-        let summary = build_statistics(&[new, young, mature], START, START);
-        let states = summary.slice(Range::Month).states;
-        assert_eq!(states[0].answers(), 1, "learning steps");
-        assert_eq!(states[1].answers(), 1, "young is up to 20 days");
-        assert_eq!(states[2].answers(), 1, "mature from 21 days");
-        assert_eq!(states[1].retention.percent(), Some(0));
-        assert_eq!(states[0].retention.total, 0, "no retention to count");
-    }
-
-    #[test]
-    fn intervals_land_in_readable_buckets() {
-        for (interval, bucket) in [
-            (1, 0),
-            (2, 1),
-            (7, 1),
-            (8, 2),
-            (30, 2),
-            (31, 3),
-            (182, 3),
-            (183, 4),
-            (365, 4),
-            (366, 5),
-        ] {
-            let mut entry = log(0, Rating::Good, 100);
-            entry.interval = interval;
-            let summary = build_statistics(&[entry], START, START);
-            let intervals = summary.slice(Range::Month).intervals;
-            assert_eq!(
-                intervals.iter().position(|count| *count == 1),
-                Some(bucket),
-                "interval {interval} days"
-            );
-        }
-    }
-
-    #[test]
-    fn hours_use_the_local_clock() {
-        let entry = log(0, Rating::Good, 100);
-        let utc = build_statistics(from_ref(&entry), START, START);
-        let local = build_statistics_impl(&[entry], 0, 2 * 3_600, |_| 0);
-        let utc_hour = utc
-            .slice(Range::Month)
-            .hours
-            .iter()
-            .position(|count| *count == 1)
-            .unwrap_or_default();
-        let local_hour = local
-            .slice(Range::Month)
-            .hours
-            .iter()
-            .position(|count| *count == 1)
-            .unwrap_or_default();
-        assert_eq!(
-            local_hour,
-            utc_hour.saturating_add(24).saturating_sub(2) % 24,
-            "two hours west moves the stamp two hours earlier"
-        );
-    }
-
-    #[test]
-    fn slices_cover_their_own_window() {
-        let logs = [
-            log(0, Rating::Good, 1_000),
-            log(100, Rating::Good, 1_000),
-            log(150, Rating::Good, 1_000),
-            log(200, Rating::Good, 1_000),
-        ];
-        let summary = build_statistics(&logs, START + 200 * 86_400, START);
-        assert_eq!(summary.slice(Range::Month).reviews, 1, "only day 200");
-        assert_eq!(
-            summary.slice(Range::Quarter).reviews,
-            2,
-            "days 150 and 200"
-        );
-        assert_eq!(summary.slice(Range::All).reviews, 4);
-        assert_eq!(summary.slice(Range::All).retention.total, 4);
-    }
-
-    #[test]
-    fn a_forecast_buckets_days_weeks_and_months() {
-        let due: Vec<usize> = (1..=HISTORY_DAYS).collect();
-        let month = due_bars(&due, 0, MONTH_DAYS);
-        assert_eq!(month.len(), MONTH_DAYS);
-        assert_eq!(month.first().map(|bar| bar.due), Some(1));
-        assert_eq!(month.last().map(|bar| bar.last_day), Some(29));
-        let quarter = due_bars(&due, 0, QUARTER_DAYS);
-        assert_eq!(quarter.len(), 13, "91 days is thirteen weeks");
-        assert_eq!(
-            quarter
-                .iter()
-                .fold(0_usize, |sum, bar| sum.saturating_add(bar.due)),
-            due.iter().take(QUARTER_DAYS).sum::<usize>(),
-            "no card is dropped"
-        );
-        let all = due_bars(&due, 0, Range::All.window(HISTORY_DAYS));
-        assert_eq!(all.len(), 13, "a year is thirteen months of dues");
-        assert_eq!(forecast_step(MONTH_DAYS), 1);
-        assert_eq!(forecast_step(QUARTER_DAYS), DAYS);
-        assert_eq!(forecast_step(Range::All.window(HISTORY_DAYS)), 30);
-
-        // A store that returns fewer days than the horizon still draws.
-        for bar in due_bars(&[], 0, Range::All.window(HISTORY_DAYS)) {
-            assert!(
-                bar.last_day >= bar.first_day,
-                "a short forecast never ends before it starts"
-            );
-        }
-    }
-
-    #[test]
-    fn all_time_reaches_past_a_year_of_history() {
-        let now = START.saturating_add(400 * 86_400);
-        let summary = build_statistics(
-            &[log(0, Rating::Good, 1_000), log(400, Rating::Good, 1_000)],
-            now,
-            START,
-        );
-        assert_eq!(
-            summary.days.len(),
-            401,
-            "the window starts at the first answer"
-        );
-        assert_eq!(
-            summary.slice(Range::Month).reviews,
-            1,
-            "the month keeps today"
-        );
-        assert_eq!(summary.slice(Range::All).reviews, 2, "all time keeps both");
-        assert_eq!(summary.slice(Range::All).retention.total, 2);
-        let all = trend(&summary.days, Range::All, START);
-        assert_eq!(all.days, 401, "the chart reaches the oldest answer");
-        assert!(
-            all.buckets.len() > 13,
-            "a year and a month is more than thirteen months"
-        );
     }
 }

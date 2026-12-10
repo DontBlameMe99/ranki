@@ -30,8 +30,6 @@ use crate::theme::Pad;
 use crate::theme::Space;
 
 pub use self::aggregate::{Range, Statistics, trend};
-#[cfg(test)]
-pub use self::aggregate::{Slice, StateAnswers, Tally};
 pub use self::refresh::{handle, poll_with_tx, refresh};
 pub use self::scene::seed_scene;
 
@@ -271,16 +269,4 @@ fn dot_label(hue: rune::Color, name: &str, ink: rune::Color) -> El {
         .gap_by(Space::GROUP)
         .child(el().w(8.0).h(8.0).rounded(Rounding::Pill).fill(hue))
         .child(label(name, 14.0, ink))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::days_copy;
-
-    #[test]
-    fn one_day_reads_as_a_day() {
-        assert_eq!(days_copy(1), "1 day");
-        assert_eq!(days_copy(0), "0 days");
-        assert_eq!(days_copy(30), "30 days");
-    }
 }

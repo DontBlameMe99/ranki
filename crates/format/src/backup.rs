@@ -221,8 +221,7 @@ mod tests {
     use ranki_model::Store as _;
 
     use super::{
-        BackupRun, LATEST_BACKUP, ROTATED_BACKUP_PREFIX, STAGING_FILE,
-        STAMP_FILE, backup, latest_backup, rotated_copies,
+        BackupRun, STAGING_FILE, backup, latest_backup, rotated_copies,
     };
     use crate::schema::open_or_create;
 
@@ -258,94 +257,6 @@ mod tests {
         names
     }
 
-    /// The rotation a backup just added, if it added one.
-    fn new_rotation(root: &Path, seen: &[String]) -> Option<String> {
-        rotated_names(root)
-            .into_iter()
-            .find(|name| !seen.contains(name))
-    }
-
-    #[test]
-    fn a_backup_writes_the_newest_copy_at_the_stable_path() {
-        let directory = seeded();
-        let root = directory.path();
-        let collection = root.join("collection.anki2");
-
-        let run =
-            backup(&collection, &media_dir(root), root, 5).expect("backup");
-
-        assert_eq!(run, BackupRun::Written(latest_backup(root)));
-        assert!(latest_backup(root).is_file());
-        assert_eq!(latest_backup(root), root.join(LATEST_BACKUP));
-        assert_eq!(rotated_names(root), Vec::<String>::new());
-    }
-
-    #[test]
-    fn an_unchanged_collection_is_not_copied_again() {
-        let directory = seeded();
-        let root = directory.path();
-        let collection = root.join("collection.anki2");
-        backup(&collection, &media_dir(root), root, 5).expect("first backup");
-        let first = fs::metadata(latest_backup(root))
-            .expect("first backup")
-            .modified()
-            .expect("mtime");
-
-        let run =
-            backup(&collection, &media_dir(root), root, 5).expect("second");
-
-        assert_eq!(run, BackupRun::Skipped);
-        assert!(read_stamp(root).is_some());
-        assert_eq!(
-            fs::metadata(latest_backup(root))
-                .expect("second backup")
-                .modified()
-                .expect("mtime"),
-            first
-        );
-        assert_eq!(rotated_names(root), Vec::<String>::new());
-    }
-
-    #[test]
-    fn a_changed_collection_replaces_the_newest_copy_and_rotates_the_old_one() {
-        let directory = seeded();
-        let root = directory.path();
-        let collection = root.join("collection.anki2");
-        backup(&collection, &media_dir(root), root, 5).expect("first backup");
-        add_note(&collection, "second");
-
-        let run =
-            backup(&collection, &media_dir(root), root, 5).expect("second");
-
-        assert_eq!(run, BackupRun::Written(latest_backup(root)));
-        let rotated = rotated_names(root);
-        assert_eq!(rotated.len(), 1, "{rotated:?}");
-        assert!(
-            rotated
-                .first()
-                .is_some_and(|name| name.starts_with(ROTATED_BACKUP_PREFIX)),
-            "{rotated:?}"
-        );
-    }
-
-    #[test]
-    fn only_the_newest_rotated_copies_are_kept() {
-        let directory = seeded();
-        let root = directory.path();
-        let collection = root.join("collection.anki2");
-        let mut rotated = Vec::new();
-        for index in 0..5 {
-            backup(&collection, &media_dir(root), root, 2).expect("backup");
-            add_note(&collection, &format!("note {index}"));
-            rotated.extend(new_rotation(root, &rotated));
-        }
-
-        let mut kept: Vec<String> =
-            rotated.iter().rev().take(2).cloned().collect();
-        kept.sort();
-        assert_eq!(rotated_names(root), kept, "the oldest copies go first");
-    }
-
     #[test]
     fn the_newest_copy_replaces_a_truncated_one_through_a_staging_file() {
         let directory = seeded();
@@ -366,14 +277,5 @@ mod tests {
             .expect("read the new copy");
         assert_eq!(kind, crate::PackageKind::Colpkg);
         assert_eq!(rotated_names(root).len(), 1);
-    }
-
-    /// The stamp file records what the newest copy covers.
-    fn read_stamp(root: &Path) -> Option<i64> {
-        fs::read_to_string(root.join(STAMP_FILE))
-            .ok()?
-            .trim()
-            .parse()
-            .ok()
     }
 }

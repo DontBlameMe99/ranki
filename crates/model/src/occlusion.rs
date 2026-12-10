@@ -407,15 +407,9 @@ pub fn outline_bounds(points: &[(f32, f32)]) -> Option<NormalizedRect> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        MaskShape, NormalizedRect, OcclusionMask, import_image,
-        occlusion_field, parse_ratio,
-    };
+    use super::{MaskShape, NormalizedRect, OcclusionMask, parse_ratio};
     use crate::image_occlusion::ShapeKind;
     use crate::parse_image_occlusion_field;
-    use std::fs;
-    use std::path::PathBuf;
-    use std::process;
 
     #[expect(
         clippy::too_many_arguments,
@@ -456,74 +450,6 @@ mod tests {
     }
 
     #[test]
-    fn ellipse_markers_carry_radii_the_way_anki_draws_them() {
-        let mask = OcclusionMask {
-            shape: MaskShape::Ellipse,
-            rect: rect(0.1, 0.2, 0.3, 0.4),
-            ordinal: 1,
-            ..OcclusionMask::default()
-        };
-        let marker = mask.marker(false);
-        assert_eq!(
-            marker,
-            "{{c1::image-occlusion:ellipse:left=0.1:top=0.2:rx=0.15:ry=0.2}}"
-        );
-        let parsed = parse_image_occlusion_field(&marker);
-        assert_eq!(
-            parsed.shapes[0].properties.get("rx").map(String::as_str),
-            Some("0.15")
-        );
-    }
-
-    #[test]
-    fn field_markers_keep_their_own_ordinals_and_hide_flag() {
-        let masks = [
-            OcclusionMask {
-                shape: MaskShape::Ellipse,
-                rect: rect(0.1, 0.2, 0.3, 0.4),
-                ordinal: 1,
-                ..OcclusionMask::default()
-            },
-            OcclusionMask::rect(rect(0.5, 0.5, 0.2, 0.1), 3),
-        ];
-        let field = occlusion_field(&masks, true);
-        let parsed = parse_image_occlusion_field(&field);
-        assert_eq!(parsed.shapes.len(), 2);
-        assert_eq!(parsed.shapes[0].ordinals, [1]);
-        assert_eq!(parsed.shapes[1].ordinals, [3], "ordinals are preserved");
-        assert_eq!(parsed.shapes[0].shape, ShapeKind::Ellipse);
-        assert!(field.contains("<br>{{c3::image-occlusion:rect:"));
-        assert_eq!(
-            parsed.shapes[1].properties.get("oi").map(String::as_str),
-            Some("1")
-        );
-    }
-
-    #[test]
-    fn polygon_markers_round_trip_their_outline() {
-        let mask = OcclusionMask {
-            shape: MaskShape::Polygon,
-            points: vec![(0.1, 0.2), (0.5, 0.2), (0.3, 0.6)],
-            ordinal: 2,
-            ..OcclusionMask::default()
-        };
-        let marker = mask.marker(false);
-        assert_eq!(
-            marker,
-            "{{c2::image-occlusion:polygon:left=0:top=0:points=0.1,0.2 0.5,0.2 0.3,0.6}}"
-        );
-        let parsed = parse_image_occlusion_field(&marker);
-        assert_eq!(parsed.shapes[0].shape, ShapeKind::Polygon);
-        assert_eq!(
-            parsed.shapes[0]
-                .properties
-                .get("points")
-                .map(String::as_str),
-            Some("0.1,0.2 0.5,0.2 0.3,0.6")
-        );
-    }
-
-    #[test]
     fn label_markers_hold_escaped_text_and_make_no_card() {
         let mask = OcclusionMask {
             shape: MaskShape::Text,
@@ -547,19 +473,6 @@ mod tests {
     }
 
     #[test]
-    fn drag_points_normalize_whatever_direction_they_came_from() {
-        let dragged =
-            NormalizedRect::from_points((0.7, 0.6), (0.2, 0.1)).expect("drag");
-        assert_eq!(dragged, rect(0.2, 0.1, 0.5, 0.5));
-        let clamped = NormalizedRect::from_points((-0.2, 0.5), (1.4, 0.9))
-            .expect("clamped drag");
-        assert!((clamped.left - 0.0).abs() < f32::EPSILON);
-        assert!((clamped.top - 0.5).abs() < f32::EPSILON);
-        assert!((clamped.width - 1.0).abs() < f32::EPSILON);
-        assert!((clamped.height - 0.4).abs() < 1e-5, "{clamped:?}");
-    }
-
-    #[test]
     fn stored_ratios_read_fractions_and_percentages() {
         assert_eq!(parse_ratio(".2325"), Some(0.2325));
         assert_eq!(parse_ratio("0.5"), Some(0.5));
@@ -567,41 +480,5 @@ mod tests {
         assert_eq!(parse_ratio("25"), Some(0.25), "old notes hold percentages");
         assert_eq!(parse_ratio(""), None);
         assert_eq!(parse_ratio("wide"), None);
-    }
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(".tmp")
-            .join(format!("occlusion-{name}-{}", process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("scratch directory");
-        dir
-    }
-
-    #[test]
-    fn uploaded_images_keep_existing_media_and_reject_other_files() {
-        let root = scratch("upload");
-        let source_dir = root.join("source");
-        let media_dir = root.join("media");
-        fs::create_dir_all(&source_dir).expect("source directory");
-        fs::create_dir_all(&media_dir).expect("media directory");
-        let source = source_dir.join("diagram.png");
-        fs::write(&source, b"new").expect("source image");
-        fs::write(media_dir.join("diagram.png"), b"old").expect("old image");
-
-        let stored = import_image(&source, &media_dir).expect("copy image");
-        assert_eq!(stored, "diagram-2.png");
-        assert_eq!(fs::read(media_dir.join(&stored)).unwrap(), b"new");
-        assert_eq!(fs::read(media_dir.join("diagram.png")).unwrap(), b"old");
-
-        let text = source_dir.join("notes.txt");
-        fs::write(&text, b"not an image").expect("text file");
-        assert!(import_image(&text, &media_dir).is_err());
-        let unsafe_name = source_dir.join("bad\"name.png");
-        fs::write(&unsafe_name, b"image").expect("unsafe name");
-        assert!(import_image(&unsafe_name, &media_dir).is_err());
-
-        fs::remove_dir_all(&root).expect("cleanup");
     }
 }

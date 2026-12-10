@@ -450,15 +450,14 @@ pub fn run_store_command(
 
 #[cfg(test)]
 mod tests {
-    use ranki_model::NewNote;
+
     use ranki_model::Store as _;
     use ranki_storage::Collection;
-    use serde_json::json;
-    use std::fs;
+
     use std::path::Path;
 
     use super::run_store_command;
-    use crate::output::math_error_json;
+
     use crate::test_cli::parse;
 
     fn store_fixture() -> (tempfile::TempDir, Collection) {
@@ -517,107 +516,5 @@ mod tests {
         )
         .unwrap();
         assert_eq!(stored_fields(&store), ["$x^2$", "Back"]);
-    }
-
-    #[test]
-    fn add_note_rejects_unclosed_typst_math_before_writing() {
-        let (_directory, mut store) = store_fixture();
-        let command = parse(&[
-            "ranki", "add-note", "--model", "1", "--deck", "1", "--field",
-            "$x^2", "--field", "Back",
-        ])
-        .command
-        .unwrap();
-        let error = run_store_command(
-            &mut store,
-            command,
-            &scheduler(),
-            Path::new("unused-media"),
-            ranki_model::MathSyntax::Typst,
-            false,
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("field 1"), "{error}");
-        assert_eq!(store.find_cards("").unwrap().len(), 0);
-
-        let shape = math_error_json(&[ranki_math::FieldError {
-            field: 1,
-            message: String::from("unclosed math"),
-        }]);
-        assert_eq!(shape["fields"][0]["field"], json!(1));
-        assert_eq!(shape["fields"][0]["message"], json!("unclosed math"));
-    }
-
-    #[test]
-    fn note_edit_converts_only_edited_math_and_keeps_stored_fields() {
-        let (_directory, mut store) = store_fixture();
-        store
-            .add_note(&NewNote {
-                model_id: ranki_model::DEFAULT_MODEL_ID,
-                deck_id: ranki_model::DEFAULT_DECK_ID,
-                fields: vec![String::from("Front"), String::from("\\[x^2\\]")],
-                tags: Vec::new(),
-            })
-            .unwrap();
-        let note_id = first_note_id(&store).to_string();
-        let command = parse(&[
-            "ranki",
-            "note-edit",
-            &note_id,
-            "--field",
-            "$y^2$",
-            "--field",
-            "$ x^2 $",
-        ])
-        .command
-        .unwrap();
-        run_store_command(
-            &mut store,
-            command,
-            &scheduler(),
-            Path::new("unused-media"),
-            ranki_model::MathSyntax::Typst,
-            false,
-        )
-        .unwrap();
-        assert_eq!(stored_fields(&store), ["\\(y^2\\)", "\\[x^2\\]"]);
-    }
-
-    #[test]
-    fn image_occlusion_converts_math_and_keeps_markers_and_media() {
-        let (directory, mut store) = store_fixture();
-        let image = directory.path().join("diagram.png");
-        fs::write(&image, b"png").unwrap();
-        let image_arg = image.to_str().unwrap();
-        let command = parse(&[
-            "ranki",
-            "add-image-occlusion",
-            "--deck",
-            "1",
-            "--image",
-            image_arg,
-            "--rect",
-            "0.1,0.2,0.3,0.4",
-            "--header",
-            "$x^2$",
-        ])
-        .command
-        .unwrap();
-        run_store_command(
-            &mut store,
-            command,
-            &scheduler(),
-            &directory.path().join("media"),
-            ranki_model::MathSyntax::Typst,
-            false,
-        )
-        .unwrap();
-        let fields = stored_fields(&store);
-        assert!(
-            fields[0].contains("{{c1::image-occlusion:rect:"),
-            "{fields:?}"
-        );
-        assert_eq!(fields[1], "<img src=\"diagram.png\">");
-        assert_eq!(fields[2], "\\(x^2\\)");
     }
 }

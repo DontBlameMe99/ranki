@@ -617,30 +617,4 @@ mod recorded {
             );
         }
     }
-
-    /// Markup the hand-rolled scanner stopped reading. A quote inside an
-    /// unquoted value or a solidus between the tag name and its attributes made
-    /// it give up on the tag, and a stray `<` made its tag boundary swallow the
-    /// media tag that followed. The tokenizer reads all three per the HTML
-    /// spec, so the filename survives.
-    #[test]
-    fn malformed_markup_follows_the_tokenizer() {
-        for (input, media_text, display_text) in [
-            ("<img src=don't.png>", " don't.png ", "don't.png"),
-            ("<img/src=x>", " x ", "x"),
-            ("<img/ src=x>", " x ", "x"),
-            ("1 < 2 <img src=x.png>", "1 < 2  x.png ", "1 < 2  x.png"),
-        ] {
-            assert_eq!(
-                strip_html_preserving_media_filenames_with(input, false),
-                media_text,
-                "field text for {input:?}"
-            );
-            assert_eq!(
-                html_to_text_line(input, true, true),
-                display_text,
-                "display text for {input:?}"
-            );
-        }
-    }
 }

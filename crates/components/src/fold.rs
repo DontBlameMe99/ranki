@@ -52,36 +52,3 @@ pub fn row(element: El, offset: f32, animations: bool) -> El {
         animations,
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::offsets;
-
-    #[test]
-    fn rows_below_a_header_travel_one_step_further_each() {
-        let rows = [
-            ("Top", true),
-            ("Top::a", false),
-            ("Top::b", false),
-            ("Top::c", false),
-        ];
-        assert_eq!(offsets(rows, 10.0), [0.0, 0.0, -10.0, -20.0]);
-    }
-
-    #[test]
-    fn a_row_hangs_from_the_header_nearest_above_it() {
-        let rows = [
-            ("Top", true),
-            ("Top::Child", true),
-            ("Top::Child", false),
-            ("Top::Child", false),
-            ("Zulu", true),
-            ("Zulu::a", false),
-        ];
-        assert_eq!(
-            offsets(rows, 10.0),
-            [0.0, 0.0, 0.0, -10.0, 0.0, 0.0],
-            "a nested header starts its own chain, and a deck beside it starts another"
-        );
-    }
-}

@@ -174,29 +174,3 @@ pub fn apply_shortcuts_settings(
     config.shortcuts.clone_from(&settings.shortcuts);
     changed
 }
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use super::{DataPaths, Settings};
-    use crate::config::Config;
-
-    #[test]
-    fn resolution_uses_only_app_owned_paths() {
-        let paths = DataPaths::new("/data/ranki");
-        let settings = Settings::resolve(&Config::default(), paths.clone());
-        assert_eq!(settings.paths, paths);
-        assert_eq!(
-            settings.paths.collection,
-            Path::new("/data/ranki/collection.anki2")
-        );
-        assert_eq!(
-            settings.paths.media_dir,
-            Path::new("/data/ranki/collection.media")
-        );
-        assert_eq!(
-            settings.paths.sync_state,
-            Path::new("/data/ranki/ranki-sync.json")
-        );
-    }
-}

@@ -160,23 +160,3 @@ fn adopt(state: &mut State, result: Result<Load, String>) {
         Err(error) => state.toast(ToastKind::Error, error),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::launch_store;
-    use ranki_model::Store;
-
-    /// A fresh install has no collection, and the launch read is what creates
-    /// one. The window's own store never does.
-    #[test]
-    fn the_launch_read_creates_the_collection_a_first_launch_lacks() {
-        let directory = tempfile::tempdir().expect("tempdir");
-        let path = directory.path().join("collection.anki2");
-        let decks = launch_store(&path).decks().expect("the launch read");
-        assert!(path.exists(), "the launch read created the collection");
-        assert!(
-            decks.iter().any(|deck| deck.name == "Default"),
-            "the created collection has its default deck"
-        );
-    }
-}

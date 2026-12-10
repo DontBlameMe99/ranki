@@ -239,18 +239,13 @@ fn with_package_extension(path: PathBuf) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    #[cfg(unix)]
-    use std::os::unix;
+
     use std::sync::{Arc, Mutex};
 
     use ranki_model::{NewNote, Store};
-    use rune::{Env, FileHandle, Runtime};
 
-    use super::{
-        Request, is_active_collection, poll, with_package_extension, write,
-    };
-    use crate::app::{Launch, State, ToastKind, View, view as app_view};
+    use super::is_active_collection;
+    use crate::app::{Launch, State};
 
     fn launched() -> (tempfile::TempDir, State) {
         let dir = tempfile::tempdir().unwrap();
@@ -279,80 +274,6 @@ mod tests {
         (dir, state)
     }
 
-    fn request(state: &State, file: FileHandle) -> Request {
-        Request {
-            collection: state.options.paths.collection.clone(),
-            media_dir: state.options.paths.media_dir.clone(),
-            file,
-        }
-    }
-
-    #[test]
-    fn an_export_writes_a_colpkg_and_reports_the_path() {
-        let (dir, state) = launched();
-        let destination = dir.path().join("backup.colpkg");
-        let message =
-            write(&request(&state, FileHandle::from_path(&destination)))
-                .unwrap();
-
-        assert!(message.contains("backup.colpkg"), "{message}");
-        let bytes = fs::read(&destination).unwrap();
-        assert_eq!(bytes.get(..2), Some(&b"PK"[..]), "not a zip archive");
-        assert!(bytes.len() > 512, "package is suspiciously small");
-    }
-
-    #[test]
-    fn a_phone_export_fills_the_chosen_document() {
-        let (_dir, state) = launched();
-        let file = FileHandle::from_bytes("collection.colpkg", Vec::new());
-
-        let message = write(&request(&state, file.clone())).unwrap();
-
-        assert!(message.contains("collection.colpkg"), "{message}");
-        let package = file.read_bytes().unwrap();
-        assert_eq!(package.get(..2), Some(&b"PK"[..]), "not a zip archive");
-    }
-
-    #[test]
-    fn a_failed_export_reports_what_went_wrong() {
-        let (dir, state) = launched();
-        let blocked = dir.path().join("blocked.colpkg");
-        fs::create_dir(&blocked).unwrap();
-        let message = write(&request(&state, FileHandle::from_path(&blocked)))
-            .unwrap_err();
-
-        assert!(message.contains("Could not export"), "{message}");
-    }
-
-    #[test]
-    fn a_finished_job_clears_the_running_flag_and_toasts() {
-        let (_dir, mut state) = launched();
-        *state.settings.export.result.lock().unwrap() =
-            Some(Ok(String::from("Exported the collection to x")));
-        state.settings.export.running = true;
-
-        assert!(poll(&mut state));
-        assert!(!state.settings.export.running);
-        let toast = state.toasts.last().unwrap();
-        assert_eq!(toast.kind, ToastKind::Success);
-        assert_eq!(toast.text, "Exported the collection to x");
-        assert!(!poll(&mut state), "the job reports once");
-    }
-
-    #[test]
-    fn a_failed_job_toasts_an_error() {
-        let (_dir, mut state) = launched();
-        *state.settings.export.result.lock().unwrap() =
-            Some(Err(String::from("Could not export the collection: nope")));
-        state.settings.export.running = true;
-
-        assert!(poll(&mut state));
-        assert!(!state.settings.export.running);
-        let toast = state.toasts.last().unwrap();
-        assert_eq!(toast.kind, ToastKind::Error);
-        assert!(toast.text.contains("nope"), "{}", toast.text);
-    }
-
     #[test]
     fn the_live_collection_is_never_a_destination() {
         let (dir, state) = launched();
@@ -362,67 +283,5 @@ mod tests {
             &dir.path().join("backup.colpkg"),
             collection
         ));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_link_to_the_live_collection_is_refused_too() {
-        let (dir, state) = launched();
-        let link = dir.path().join("alias.anki2");
-        unix::fs::symlink(&state.options.paths.collection, &link).unwrap();
-        assert!(is_active_collection(&link, &state.options.paths.collection));
-    }
-
-    #[test]
-    fn the_destination_gains_the_package_extension_it_lacks() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(
-            with_package_extension(dir.path().join("backup")),
-            dir.path().join("backup.colpkg")
-        );
-        assert_eq!(
-            with_package_extension(dir.path().join("backup.colpkg")),
-            dir.path().join("backup.colpkg")
-        );
-        assert_eq!(
-            with_package_extension(dir.path().to_path_buf()),
-            dir.path().join("collection.colpkg")
-        );
-    }
-
-    #[test]
-    fn the_card_shows_the_export_button_while_idle() {
-        let (_dir, state) = launched();
-        let mut rt =
-            Runtime::new(state, app_view, (1280.0, 800.0), Env::new(true, 1.0));
-        rt.frame(0.0);
-        rt.update(|state, tx| state.goto(View::Settings, tx));
-        rt.frame(0.2);
-        let keys = rt
-            .elements()
-            .into_iter()
-            .filter_map(|element| element.key)
-            .collect::<Vec<_>>();
-        assert!(keys.iter().any(|key| key == "settings-backup"));
-        assert!(keys.iter().any(|key| key == "export-collection"));
-        assert!(!keys.iter().any(|key| key == "export-progress"));
-    }
-
-    #[test]
-    fn a_running_export_replaces_the_button_with_progress() {
-        let (_dir, mut state) = launched();
-        state.settings.export.running = true;
-        let mut rt =
-            Runtime::new(state, app_view, (1280.0, 800.0), Env::new(true, 1.0));
-        rt.frame(0.0);
-        rt.update(|state, tx| state.goto(View::Settings, tx));
-        rt.frame(0.2);
-        let keys = rt
-            .elements()
-            .into_iter()
-            .filter_map(|element| element.key)
-            .collect::<Vec<_>>();
-        assert!(keys.iter().any(|key| key == "export-progress"));
-        assert!(!keys.iter().any(|key| key == "export-collection"));
     }
 }

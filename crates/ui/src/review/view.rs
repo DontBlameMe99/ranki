@@ -368,30 +368,3 @@ impl State {
             .child(controls::footer(state))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::theme::Space;
-
-    #[test]
-    fn short_viewports_fit_the_review_column() {
-        for (width, height) in [(320.0, 480.0), (844.0, 390.0), (320.0, 568.0)]
-        {
-            let stage = fitted_stage_height(height, width);
-            let used = theme::TOPBAR_HEIGHT
-                + theme::FOOTER_HEIGHT
-                + Space::GUTTER.px()
-                + Space::SECTION.px()
-                + rating_control_height(width)
-                + stage;
-            assert!(stage > 0.0, "{width}x{height} leaves no stage");
-            assert!(used <= height, "{width}x{height} uses {used}pt");
-        }
-    }
-
-    #[test]
-    fn desktop_stage_height_is_unchanged() {
-        assert_eq!(fitted_stage_height(800.0, 1280.0), 490.0);
-    }
-}

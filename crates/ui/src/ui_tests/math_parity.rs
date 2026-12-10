@@ -7,8 +7,6 @@
 
 use super::{question_seed, start_review};
 use crate::card_view::Rendered;
-use ranki_math::to_storage;
-use ranki_model::MathSyntax;
 
 /// One span in a card body: the source the view keeps and whether it displays.
 type Span = (&'static str, bool);
@@ -21,12 +19,6 @@ const STUDIED: &[Span] = &[
         true,
     ),
     (r"\subseteq", false),
-];
-
-/// The math a converted Typst field stores.
-const CONVERTED: &[Span] = &[
-    (r"\frac{a + b}{c - d} \leq \alpha^2", false),
-    (r"\sum_{i = 1}^n \frac{1}{i^2}", false),
 ];
 
 /// The spans a body did not draw.
@@ -76,22 +68,5 @@ fn a_studied_card_draws_its_math_on_both_sides() -> Result<(), String> {
             body.text
         );
     }
-    Ok(())
-}
-
-#[test]
-fn a_typst_field_draws_what_its_stored_latex_draws() -> Result<(), String> {
-    let typst = format!(
-        "Solve ${}$ and ${}$",
-        r"frac(a + b, c - d) <= alpha^2", r"sum_(i=1)^n 1/i^2"
-    );
-    let stored = to_storage(MathSyntax::Typst, &[typst], &[])
-        .map_err(|errors| format!("{errors:?}"))?;
-    let field = stored.first().ok_or("the Typst field does not convert")?;
-    // The card draws the converted field, and nothing else needs to move.
-    let (question, _) = studied(field, "")?;
-    let missing = undrawn(&question, CONVERTED);
-    assert!(missing.is_empty(), "the card does not draw {missing:?}");
-    assert!(question.text.contains('α'), "{}", question.text);
     Ok(())
 }

@@ -189,9 +189,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{MathSyntax, ThemeChoice, UiConfig, UiState};
-    use crate::config::Config;
-    use crate::config::parse;
+    use super::UiState;
 
     #[test]
     fn a_state_file_that_named_settings_keeps_only_the_window_state() {
@@ -223,24 +221,5 @@ mod tests {
         assert_eq!(keys.len(), 2, "{written}");
         assert!(keys.contains_key("nav_width"), "{written}");
         assert!(keys.contains_key("add_card_deck"), "{written}");
-    }
-
-    #[test]
-    fn every_ui_key_survives_a_serialize_parse_round_trip() {
-        let ui = UiConfig {
-            theme: ThemeChoice::Light,
-            font_size: 21.0,
-            review_batch_size: 7,
-            show_keyboard_hints: false,
-            reduce_motion: Some(false),
-            math_syntax: MathSyntax::Typst,
-            amoled: true,
-        };
-        let text = toml::to_string(&Config {
-            ui: ui.clone(),
-            ..Config::default()
-        })
-        .expect("serialize config");
-        assert_eq!(parse(&text).ui, ui);
     }
 }

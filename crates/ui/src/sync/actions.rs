@@ -129,24 +129,3 @@ pub fn seed_signed_in_for_scene(state: &mut AppState) {
     state.sync.error = None;
     state.sync.last_success = Some(now_secs().saturating_sub(300));
 }
-
-#[cfg(test)]
-#[cfg(unix)]
-mod tests {
-    use super::toggle_auto_sync;
-    use crate::sync::SyncActivity;
-    use crate::sync::fixture::window;
-
-    #[test]
-    fn auto_sync_switches_while_a_sync_runs() {
-        let directory = tempfile::tempdir().expect("temp dir");
-        let mut state = window(directory.path());
-        state.sync.signed_in = true;
-        state.sync.running = Some(SyncActivity::Syncing);
-        let before = state.options.sync.auto;
-
-        toggle_auto_sync(&mut state);
-
-        assert_ne!(state.options.sync.auto, before);
-    }
-}

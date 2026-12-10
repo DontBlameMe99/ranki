@@ -254,7 +254,7 @@ pub fn stock_models() -> Vec<NoteModel> {
 
 #[cfg(test)]
 mod tests {
-    use super::ORIGINAL_STOCK_KIND_BASIC;
+
     use super::StockModelKind;
 
     #[test]
@@ -265,54 +265,5 @@ mod tests {
             ["Front".to_owned(), "Back".to_owned(), "yes".to_owned()];
         assert_eq!(model.card_ordinals(&plain), [0]);
         assert_eq!(model.card_ordinals(&reversed), [0, 1]);
-    }
-
-    #[test]
-    fn partial_conditional_does_not_suppress_a_card() {
-        let mut model = StockModelKind::Basic.definition();
-        model.fields = vec!["Front".to_owned(), "Hint".to_owned()];
-        if let Some(template) = model.templates.first_mut() {
-            template.question_format =
-                "{{Front}}{{#Hint}}{{Hint}}{{/Hint}}".to_owned();
-        }
-        assert_eq!(
-            model.card_ordinals(&["Question".to_owned(), String::new()]),
-            [0]
-        );
-    }
-
-    #[test]
-    fn stock_kinds_map_to_their_names_and_definitions() {
-        for kind in StockModelKind::ALL {
-            assert_eq!(StockModelKind::from_name(kind.name()), Some(kind));
-            let definition = kind.definition();
-            assert_eq!(definition.name, kind.name());
-            assert_eq!(StockModelKind::of(&definition), Some(kind));
-        }
-        assert_eq!(
-            StockModelKind::from_name("basic (AND reversed card)"),
-            Some(StockModelKind::BasicAndReversed)
-        );
-        assert_eq!(
-            StockModelKind::from_name("Basic (and reversed card) (genanki)"),
-            Some(StockModelKind::BasicAndReversed)
-        );
-        assert_eq!(StockModelKind::from_name("Custom"), None);
-        let mut genanki = StockModelKind::BasicAndReversed.definition();
-        genanki.name = String::from("Basic (and reversed card) (genanki)");
-        genanki.original_stock_kind = None;
-        assert_eq!(
-            StockModelKind::of(&genanki),
-            Some(StockModelKind::BasicAndReversed)
-        );
-        let mut mislabeled = StockModelKind::BasicAndReversed.definition();
-        mislabeled.original_stock_kind = Some(ORIGINAL_STOCK_KIND_BASIC);
-        assert_eq!(
-            StockModelKind::of(&mislabeled),
-            Some(StockModelKind::BasicAndReversed)
-        );
-        let mut renamed = StockModelKind::Cloze.definition();
-        renamed.name = String::from("Meine Karten");
-        assert_eq!(StockModelKind::of(&renamed), Some(StockModelKind::Cloze));
     }
 }

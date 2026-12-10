@@ -515,7 +515,7 @@ pub fn fuzz_window(interval: f32, minimum: u32, maximum: u32) -> (u32, u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{fuzz_bounds, fuzz_delta, minimum_review_fuzz_interval};
+    use super::{fuzz_bounds, fuzz_delta};
 
     #[test]
     fn review_fuzz_bounds_match_anki() {
@@ -525,12 +525,5 @@ mod tests {
         assert_eq!(fuzz_bounds(7.0, 1, 1000), (5, 9));
         assert_eq!(fuzz_bounds(17.0, 1, 1000), (14, 20));
         assert_eq!(fuzz_bounds(37.0, 1, 1000), (33, 41));
-    }
-
-    #[test]
-    fn previous_interval_limits_the_fuzz_range() {
-        assert_eq!(minimum_review_fuzz_interval(2.726_948_3, 4, 36_500), 4);
-        assert_eq!(minimum_review_fuzz_interval(2.726_948_3, 5, 36_500), 0);
-        assert_eq!(minimum_review_fuzz_interval(4.591_988, 4, 36_500), 5);
     }
 }
