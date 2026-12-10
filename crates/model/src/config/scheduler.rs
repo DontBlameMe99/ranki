@@ -45,13 +45,7 @@ where
     })
 }
 
-fn auto_optimize_field<'de, D>(deserializer: D) -> Result<bool, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "scheduler.auto_optimize", true, |_| true)
-}
-
+unchecked_field!(auto_optimize_field, bool, "scheduler.auto_optimize", true);
 fn params_field<'de, D>(deserializer: D) -> Result<Vec<f32>, D::Error>
 where
     D: Deserializer<'de>,
@@ -71,16 +65,5 @@ where
     })
 }
 
-fn day_field<'de, D>(deserializer: D) -> Result<u32, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "scheduler.last_optimized", 0, |_| true)
-}
-
-fn reviews_field<'de, D>(deserializer: D) -> Result<u32, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "scheduler.reviews_since", 0, |_| true)
-}
+unchecked_field!(day_field, u32, "scheduler.last_optimized", 0);
+unchecked_field!(reviews_field, u32, "scheduler.reviews_since", 0);

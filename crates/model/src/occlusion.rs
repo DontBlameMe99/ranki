@@ -311,25 +311,6 @@ pub fn import_image(source: &Path, media_dir: &Path) -> io::Result<String> {
     import(source, media_dir, &IMAGE_EXTENSIONS, "choose an image file")
 }
 
-/// Converts a window position into image-relative coordinates.
-#[must_use]
-pub fn relative_position(
-    position: (f32, f32),
-    origin: (f32, f32),
-    size: (f32, f32),
-) -> (f32, f32) {
-    let ratio = |value: f32, start: f32, length: f32| {
-        if length <= 0.0 {
-            0.0
-        } else {
-            (value - start) / length
-        }
-    };
-    (
-        ratio(position.0, origin.0, size.0).clamp(0.0, 1.0),
-        ratio(position.1, origin.1, size.1).clamp(0.0, 1.0),
-    )
-}
 
 /// Formats a normalized coordinate the way Anki writes it in markers.
 #[must_use]

@@ -196,15 +196,4 @@ impl FilteredDeck {
         }
         deck
     }
-
-    /// The delays a preview deck shows for again, hard and good.
-    #[must_use]
-    pub const fn preview_delay_secs(&self, rating: u32) -> u32 {
-        match rating {
-            1 => self.preview_again_secs,
-            2 => self.preview_hard_secs,
-            3 => self.preview_good_secs,
-            _ => 0,
-        }
-    }
 }

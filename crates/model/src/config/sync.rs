@@ -154,20 +154,8 @@ where
     })
 }
 
-fn sync_enabled_field<'de, D>(deserializer: D) -> Result<bool, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "sync.enabled", false, |_| true)
-}
-
-fn sync_auto_field<'de, D>(deserializer: D) -> Result<bool, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    checked(deserializer, "sync.auto_sync", true, |_| true)
-}
-
+unchecked_field!(sync_enabled_field, bool, "sync.enabled", false);
+unchecked_field!(sync_auto_field, bool, "sync.auto_sync", true);
 fn sync_username_field<'de, D>(
     deserializer: D,
 ) -> Result<Option<String>, D::Error>
