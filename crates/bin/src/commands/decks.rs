@@ -78,6 +78,7 @@ pub fn run_deck_command(
         | Command::Import { .. }
         | Command::Export { .. }
         | Command::ExportColpkg { .. }
+        | Command::ExportCsv { .. }
         | Command::DeckLimits { .. }
         | Command::Rollover { .. }
         | Command::Check { .. }

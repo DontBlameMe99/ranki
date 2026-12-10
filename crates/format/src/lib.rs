@@ -322,6 +322,113 @@ pub fn export_apkg_with_options(
     export_package(collection, media_dir, destination, options, None)
 }
 
+/// Export the collection as delimited text Anki can import back: one row per
+/// note, a header row of field names, and a trailing `tags` column. Notes of
+/// more than one note type shares the file, so the header is the union of
+/// the fields of the note types that have notes in note type order, and a
+/// note leaves fields it does not have empty.
+///
+/// The destination is refused when it already exists unless `overwrite` is
+/// set, the same rule package export follows.
+///
+/// # Errors
+///
+/// Returns an error when the collection cannot be read or the destination
+/// cannot be written.
+#[expect(
+    clippy::excessive_nesting,
+    clippy::too_many_arguments,
+    reason = "collection, destination, delimiter, and overwrite are separate inputs"
+)]
+pub fn export_csv(
+    collection: &Path,
+    destination: &Path,
+    delimiter: char,
+    overwrite: bool,
+) -> Result<(), FormatError> {
+    use ranki_model::Store as _;
+
+    if !overwrite && destination.exists() {
+        return Err(FormatError::new(format!(
+            "export destination already exists: {}",
+            destination.display()
+        )));
+    }
+    let store = Collection::open(collection).map_err(|error| {
+        FormatError::with_source("cannot read collection", error)
+    })?;
+    let models = store.models().map_err(|error| {
+        FormatError::with_source("cannot read collection", error)
+    })?;
+    let mut note_ids: Vec<Id> = Vec::new();
+    let all_cards = store.find_cards("").map_err(|error| {
+        FormatError::with_source("cannot read collection", error)
+    })?;
+    for card_id in all_cards {
+        let loaded = store.card(card_id).map_err(|error| {
+            FormatError::with_source("cannot read collection", error)
+        })?;
+        if let Some(card) = loaded {
+            note_ids.push(card.note_id);
+        }
+    }
+    note_ids.sort_unstable();
+    note_ids.dedup();
+    let mut notes = Vec::new();
+    for note_id in &note_ids {
+        let loaded = store.note(*note_id).map_err(|error| {
+            FormatError::with_source("cannot read collection", error)
+        })?;
+        if let Some(note) = loaded {
+            notes.push(note);
+        }
+    }
+    let mut field_names: Vec<String> = Vec::new();
+    for model in &models {
+        if notes.iter().any(|note| note.model_id == model.id) {
+            for field in &model.fields {
+                if !field_names.contains(field) {
+                    field_names.push(field.clone());
+                }
+            }
+        }
+    }
+    let mut text = String::new();
+    let mut header = field_names.clone();
+    header.push(String::from("tags"));
+    push_csv_row(&mut text, &header, delimiter);
+    for note in &notes {
+        let found = models.iter().find(|model| model.id == note.model_id);
+        let mut row: Vec<String> =
+            field_names.iter().map(|_| String::new()).collect();
+        if let Some(model) = found {
+            for (name, value) in model.fields.iter().zip(note.fields.iter()) {
+                if let Some(slot) =
+                    field_names.iter().position(|field| field == name)
+                    && let Some(cell) = row.get_mut(slot)
+                {
+                    cell.clone_from(value);
+                }
+            }
+        }
+        row.push(note.tags.join(" "));
+        push_csv_row(&mut text, &row, delimiter);
+    }
+    fs::write(destination, text)
+        .map_err(error::io_error("cannot write csv export"))?;
+    Ok(())
+}
+
+fn push_csv_row(text: &mut String, row: &[String], delimiter: char) {
+    for (index, field) in row.iter().enumerate() {
+        if index > 0 {
+            text.push(delimiter);
+        }
+        text.push_str(&csv::escape_field(field, delimiter));
+    }
+    text.push('\n');
+}
+
 /// Export one deck and its subdecks into an `.apkg` file Anki can import.
 ///
 /// # Errors

@@ -332,7 +332,10 @@ pub(super) fn import_deck(state: &mut AppState, tx: &mut Tx) {
         title: String::from("Import deck"),
         ..FileDialogOptions::default()
     }
-    .filter("Deck or spreadsheet", &["apkg", "colpkg", "csv"]);
+    .filter(
+        "Deck or spreadsheet",
+        &["apkg", "colpkg", "csv", "tsv", "txt"],
+    );
     tx.pick_file(options, move |state: &mut AppState, result, _tx| {
         let handle = match result {
             Ok(Some(handle)) => handle,
@@ -359,7 +362,7 @@ pub(super) fn import_deck(state: &mut AppState, tx: &mut Tx) {
         if !is_anki_package(&path) {
             state.toast(
                 ToastKind::Error,
-                format!("Not an Anki package or CSV file: {}", path.display()),
+                format!("Not an Anki package or text file: {}", path.display()),
             );
             return;
         }
@@ -506,7 +509,11 @@ fn merges(kind: Option<ranki_format::PackageKind>, path: &Path) -> bool {
 fn is_csv(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"))
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("csv")
+                || extension.eq_ignore_ascii_case("tsv")
+                || extension.eq_ignore_ascii_case("txt")
+        })
 }
 
 fn is_anki_package(path: &Path) -> bool {

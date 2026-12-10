@@ -32,6 +32,7 @@ use crate::commands::notes::delete_note;
 use crate::commands::notes::print_note_edit;
 use crate::commands::occlusion::add_image_occlusion;
 use crate::commands::package::export_colpkg_package;
+use crate::commands::package::export_csv_package;
 use crate::commands::package::export_package;
 use crate::commands::package::import_package;
 use crate::commands::package::restore_package;
@@ -209,6 +210,9 @@ pub fn dispatch_command(
                 overwrite: force,
             },
         ),
+        Command::ExportCsv { package, force } => {
+            export_csv_package(collection_path, media_dir, &package, force)
+        }
         Command::Check { fix, media } => {
             check(collection_path, media_dir, json, fix, media)
         }
@@ -445,6 +449,7 @@ pub fn run_store_command(
         | Command::Import { .. }
         | Command::Export { .. }
         | Command::ExportColpkg { .. }
+        | Command::ExportCsv { .. }
         | Command::Check { .. }
         | Command::MediaPurge { .. }
         | Command::Connect { .. }
