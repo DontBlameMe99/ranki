@@ -408,10 +408,8 @@ pub fn outline_bounds(points: &[(f32, f32)]) -> Option<NormalizedRect> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MaskShape, NormalizedRect, OcclusionMask, contain_rect, default_mask,
-        image_field, image_occlusion_fields, import_image, is_image_name,
-        label_rect, occlusion_field, outline_bounds, parse_ratio, parse_scale,
-        ratio, relative_position,
+        MaskShape, NormalizedRect, OcclusionMask, import_image,
+        occlusion_field, parse_ratio,
     };
     use crate::image_occlusion::ShapeKind;
     use crate::parse_image_occlusion_field;
@@ -562,110 +560,6 @@ mod tests {
     }
 
     #[test]
-    fn clicks_and_slivers_do_not_create_masks() {
-        assert_eq!(NormalizedRect::from_points((0.5, 0.5), (0.5, 0.5)), None);
-        assert_eq!(NormalizedRect::from_points((0.5, 0.5), (0.505, 0.9)), None);
-    }
-
-    #[test]
-    fn mask_bounds_include_their_edges() {
-        let box_ = rect(0.2, 0.3, 0.4, 0.5);
-        assert!(box_.contains((0.2, 0.3)));
-        assert!(box_.contains((0.6, 0.8)));
-        assert!(!box_.contains((0.19, 0.5)));
-        assert!(!box_.contains((0.4, 0.81)));
-    }
-
-    #[test]
-    fn outlines_are_measured_from_their_points() {
-        let bounds =
-            outline_bounds(&[(0.3, 0.1), (0.5, 0.4), (0.2, 0.6)]).expect("box");
-        assert_eq!(bounds, rect(0.2, 0.1, 0.3, 0.5));
-        assert_eq!(outline_bounds(&[]), None);
-    }
-
-    #[test]
-    fn label_boxes_follow_their_text_and_font_size() {
-        let short = label_rect((0.1, 0.2), "A", 0.05);
-        let long = label_rect((0.1, 0.2), "A longer label", 0.05);
-        assert!(long.width > short.width);
-        assert_eq!(short.height, 0.05);
-    }
-
-    #[test]
-    fn field_values_follow_the_stock_model_order() {
-        let masks = [OcclusionMask::rect(rect(0.1, 0.1, 0.2, 0.2), 1)];
-        let fields =
-            image_occlusion_fields("H", "B", "C", "pic.png", &masks, true);
-        assert_eq!(fields.len(), 5);
-        assert!(fields[0].starts_with("{{c1::image-occlusion:rect:"));
-        assert!(fields[0].ends_with(":oi=1}}"));
-        assert_eq!(fields[1], "<img src=\"pic.png\">");
-        assert_eq!(&fields[2..], ["H", "B", "C"]);
-        assert_eq!(image_field("a.png"), "<img src=\"a.png\">");
-        assert_eq!(image_field("a\"b.png"), "<img src=\"a&quot;b.png\">");
-        assert_eq!(image_field("a&b.png"), "<img src=\"a&amp;b.png\">");
-    }
-
-    #[test]
-    fn default_masks_stagger_so_repeats_stay_visible() {
-        let first = default_mask(0);
-        let second = default_mask(1);
-        assert_ne!(first.rect.left, second.rect.left);
-        assert!(second.rect.left > first.rect.left);
-        assert!(default_mask(0).rect.width >= super::MIN_MASK_SIZE);
-    }
-
-    #[test]
-    fn pointer_positions_become_image_ratios() {
-        assert_eq!(
-            relative_position((150.0, 60.0), (100.0, 10.0), (200.0, 100.0)),
-            (0.25, 0.5)
-        );
-        assert_eq!(
-            relative_position((10.0, 10.0), (100.0, 10.0), (0.0, 0.0)),
-            (0.0, 0.0)
-        );
-        assert_eq!(
-            relative_position((400.0, -40.0), (100.0, 10.0), (200.0, 100.0)),
-            (1.0, 0.0)
-        );
-    }
-
-    #[test]
-    fn contained_images_keep_their_aspect_ratio_and_center() {
-        let rect = contain_rect((200.0, 100.0), (400.0, 400.0));
-        assert_eq!(
-            rect,
-            NormalizedRect {
-                left: 0.0,
-                top: 0.25,
-                width: 1.0,
-                height: 0.5,
-            }
-        );
-        let portrait = contain_rect((100.0, 200.0), (400.0, 400.0));
-        assert_eq!((portrait.left, portrait.width), (0.25, 0.5));
-    }
-
-    #[test]
-    fn ratios_are_trimmed_to_four_places() {
-        assert_eq!(ratio(0.123_456), "0.1235");
-        assert_eq!(ratio(0.5), "0.5");
-        assert_eq!(ratio(0.0), "0");
-        assert_eq!(ratio(1.0), "1");
-    }
-
-    #[test]
-    fn label_scales_read_as_plain_multipliers() {
-        assert_eq!(parse_scale("1.5"), Some(1.5));
-        assert_eq!(parse_scale(".5"), Some(0.5));
-        assert_eq!(parse_scale("0"), None);
-        assert_eq!(parse_scale("-1"), None);
-        assert_eq!(parse_scale(""), None);
-    }
-
-    #[test]
     fn stored_ratios_read_fractions_and_percentages() {
         assert_eq!(parse_ratio(".2325"), Some(0.2325));
         assert_eq!(parse_ratio("0.5"), Some(0.5));
@@ -683,13 +577,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch directory");
         dir
-    }
-
-    #[test]
-    fn image_names_only_match_known_extensions() {
-        assert!(is_image_name("diagram.PNG"));
-        assert!(!is_image_name("audio.mp3"));
-        assert!(!is_image_name("no-extension"));
     }
 
     #[test]

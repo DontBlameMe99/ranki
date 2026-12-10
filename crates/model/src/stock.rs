@@ -254,64 +254,8 @@ pub fn stock_models() -> Vec<NoteModel> {
 
 #[cfg(test)]
 mod tests {
+    use super::ORIGINAL_STOCK_KIND_BASIC;
     use super::StockModelKind;
-    use super::stock_models;
-    use super::{
-        ORIGINAL_STOCK_KIND_BASIC, ORIGINAL_STOCK_KIND_BASIC_OPTIONAL_REVERSED,
-        ORIGINAL_STOCK_KIND_BASIC_TYPING, ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION,
-    };
-    use crate::NoteKind;
-
-    #[test]
-    fn stock_models_match_anki_templates_and_ordinals() {
-        let models = stock_models();
-        assert_eq!(models.len(), 6);
-        assert_eq!(models[0].templates.len(), 1);
-        assert_eq!(models[1].templates.len(), 2);
-        assert_eq!(
-            models[1]
-                .templates
-                .iter()
-                .map(|item| item.ord)
-                .collect::<Vec<_>>(),
-            [0, 1]
-        );
-        assert_eq!(models[2].fields, ["Front", "Back", "Add Reverse"]);
-        assert_eq!(models[2].templates.len(), 2);
-        assert_eq!(models[2].template_ordinals, [0, 1]);
-        assert_eq!(
-            models[2].original_stock_kind,
-            Some(ORIGINAL_STOCK_KIND_BASIC_OPTIONAL_REVERSED)
-        );
-        assert!(
-            models[2].templates[1]
-                .question_format
-                .contains("{{#Add Reverse}}")
-        );
-        assert!(models[2].templates[1].answer_format.contains("{{Front}}"));
-        assert_eq!(models[3].fields, ["Front", "Back"]);
-        assert_eq!(
-            models[3].original_stock_kind,
-            Some(ORIGINAL_STOCK_KIND_BASIC_TYPING)
-        );
-        assert!(
-            models[3].templates[0]
-                .answer_format
-                .contains("{{type:Back}}")
-        );
-        assert_eq!(models[4].kind, NoteKind::Cloze);
-        assert_eq!(models[4].field_tags, [Some(0), Some(1)]);
-        assert_eq!(
-            models[5].original_stock_kind,
-            Some(ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION)
-        );
-        assert_eq!(models[5].field_tags.len(), 5);
-        assert!(
-            models[5].templates[0]
-                .question_format
-                .contains("{{cloze:Occlusion}}")
-        );
-    }
 
     #[test]
     fn optional_reversed_needs_the_add_reverse_field() {

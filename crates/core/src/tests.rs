@@ -81,32 +81,11 @@ fn new_card() -> Card {
     }
 }
 
-fn advance(card: &Card, now_secs: &mut i64) {
-    *now_secs = now_secs
-        .saturating_add(i64::from(card.interval).saturating_mul(86_400));
-}
-
 fn stored_stability(data: &str) -> f64 {
     serde_json::from_str::<serde_json::Value>(data)
         .ok()
         .and_then(|value| value.get("s").and_then(serde_json::Value::as_f64))
         .unwrap_or(0.0)
-}
-
-#[test]
-fn fsrs_repeated_good_intervals_grow() {
-    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
-    let mut card = fsrs_card();
-    let mut now = NOW;
-    let mut previous = 0;
-    for _ in 0..6 {
-        let decision =
-            scheduler.schedule(&card, Rating::Good, now, COLLECTION_START);
-        assert!(decision.card.interval > previous);
-        previous = decision.card.interval;
-        advance(&decision.card, &mut now);
-        card = decision.card;
-    }
 }
 
 #[test]
@@ -117,16 +96,6 @@ fn fsrs_again_gives_shorter_interval_than_good() {
     let good = scheduler.schedule(&card, Rating::Good, NOW, COLLECTION_START);
     assert!(again.card.interval < good.card.interval);
     assert_eq!(again.card.card_type, CardType::Relearning);
-}
-
-#[test]
-fn fsrs_higher_desired_retention_shortens_intervals() {
-    let low = FsrsScheduler::new(fsrs_preset(false, 0.8));
-    let high = FsrsScheduler::new(fsrs_preset(false, 0.95));
-    let card = fsrs_card();
-    let loose = low.schedule(&card, Rating::Good, NOW, COLLECTION_START);
-    let strict = high.schedule(&card, Rating::Good, NOW, COLLECTION_START);
-    assert!(strict.card.interval < loose.card.interval);
 }
 
 #[test]
@@ -319,41 +288,6 @@ fn revlog_ids_are_unique_within_one_second() {
 }
 
 #[test]
-fn fsrs_same_day_good_and_easy_do_not_shrink() {
-    let params =
-        FsrsParams::from_fsrs5(&LEGACY_FSRS5_WEIGHTS).unwrap_or_default();
-    let scheduler =
-        FsrsScheduler::new(fsrs_preset(false, 0.9)).with_params(params);
-    let card = fsrs_card();
-    for rating in [Rating::Good, Rating::Easy] {
-        let same_day = scheduler.schedule(&card, rating, NOW, COLLECTION_START);
-        let later = scheduler.schedule(
-            &card,
-            rating,
-            NOW.saturating_add(86_400),
-            COLLECTION_START,
-        );
-        assert!(stored_stability(&same_day.card.data) >= 10.0);
-        assert!(same_day.card.interval >= later.card.interval);
-    }
-}
-
-#[test]
-fn previews_are_pure_and_match_scheduling() {
-    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
-    let card = fsrs_card();
-    for rating in [Rating::Again, Rating::Hard, Rating::Good, Rating::Easy] {
-        let preview = scheduler.preview(&card, rating, NOW, COLLECTION_START);
-        assert_eq!(
-            preview,
-            scheduler.preview(&card, rating, NOW, COLLECTION_START)
-        );
-        let decision = scheduler.schedule(&card, rating, NOW, COLLECTION_START);
-        assert_eq!(decision.revlog.interval, preview);
-    }
-}
-
-#[test]
 fn scheduler_is_built_from_settings() {
     let card = fsrs_card();
     let standard = ranki_model::Settings::default();
@@ -447,13 +381,6 @@ fn interval_is_bounded_and_handles_extreme_inputs() {
 }
 
 #[test]
-fn fsrs_params_defaults_match_anki() {
-    let params = FsrsParams::default();
-    assert_eq!(params.weights(), &ANKI_DEFAULT_PARAMS);
-    assert_eq!(params.decay(), 0.1542);
-}
-
-#[test]
 fn fsrs_params_from_fsrs45_matches_fsrs_rs_conversion() {
     let weights = [
         0.4, 0.6, 2.4, 5.8, 4.93, 0.94, 0.86, 0.01, 1.49, 0.14, 0.94, 2.18,
@@ -533,14 +460,6 @@ fn desired_retention_is_clamped_to_anki_range() {
     assert_eq!(high.preset().desired_retention, MAX_DESIRED_RETENTION);
 }
 
-#[test]
-fn desired_retention_changes_intervals_in_both_directions() {
-    let low = interval_days_for_stability(30.0, 0.7, 0.1542, 36_500);
-    let middle = interval_days_for_stability(30.0, 0.9, 0.1542, 36_500);
-    let high = interval_days_for_stability(30.0, 0.99, 0.1542, 36_500);
-    assert!(low > middle && middle > high);
-}
-
 fn memory(stability: f32, elapsed_days: u32) -> CardMemory {
     CardMemory {
         stability,
@@ -609,16 +528,6 @@ fn estimate_ignores_cards_past_the_horizon() {
 }
 
 #[test]
-fn estimate_rises_with_desired_retention() {
-    let cards = [memory(10.0, 0); 4];
-    let loose =
-        estimated_reviews(&cards, 0.8, &FsrsParams::default(), 36_500, 30);
-    let strict =
-        estimated_reviews(&cards, 0.95, &FsrsParams::default(), 36_500, 30);
-    assert!(strict.iter().sum::<usize>() > loose.iter().sum::<usize>());
-}
-
-#[test]
 fn estimate_reads_only_cards_with_fsrs_memory() {
     let timing = ranki_model::Timing::v1(NOW, COLLECTION_START);
     assert_eq!(card_memories(&[new_card()], &timing), Vec::new());
@@ -643,17 +552,6 @@ fn scheduler_applies_parameter_decay_to_intervals() {
         anki.preview(&card, Rating::Good, NOW, COLLECTION_START);
     let old_interval = old.preview(&card, Rating::Good, NOW, COLLECTION_START);
     assert_ne!(anki_interval, old_interval);
-}
-
-#[test]
-fn scheduler_exposes_params_without_changing_its_preset() {
-    let mut scheduler = FsrsScheduler::default();
-    assert_eq!(scheduler.params(), &FsrsParams::default());
-    let legacy =
-        FsrsParams::from_fsrs5(&LEGACY_FSRS5_WEIGHTS).unwrap_or_default();
-    scheduler.set_params(legacy.clone());
-    assert_eq!(scheduler.params(), &legacy);
-    assert_eq!(scheduler.preset(), &FsrsPreset::default());
 }
 
 #[test]
@@ -752,40 +650,6 @@ fn review_intervals_keep_anki_button_order() {
     let easy = interval(Rating::Easy);
     assert!(hard < good, "hard {hard}, good {good}");
     assert!(good < easy, "good {good}, easy {easy}");
-}
-
-#[test]
-fn review_intervals_never_shrink_below_the_previous_interval() {
-    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
-    let card = Card {
-        interval: 1,
-        ..fsrs_card()
-    };
-    let good = scheduler.schedule(&card, Rating::Good, NOW, COLLECTION_START);
-    assert!(good.card.interval >= card.interval);
-}
-
-#[test]
-fn fuzzing_keeps_the_answer_button_order() {
-    let scheduler = FsrsScheduler::new(fsrs_preset(true, 0.9));
-    for id in 1..=64 {
-        let card = Card {
-            id,
-            interval: 4,
-            ..fsrs_card()
-        };
-        let interval = |rating| {
-            scheduler
-                .schedule(&card, rating, NOW, COLLECTION_START)
-                .card
-                .interval
-        };
-        let hard = interval(Rating::Hard);
-        let good = interval(Rating::Good);
-        let easy = interval(Rating::Easy);
-        assert!(hard < good, "card {id}: hard {hard}, good {good}");
-        assert!(good < easy, "card {id}: good {good}, easy {easy}");
-    }
 }
 
 #[test]

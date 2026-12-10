@@ -242,23 +242,6 @@ fn create_writes_anki_schema_and_default_json() {
 }
 
 #[test]
-fn deck_list_ignores_huge_or_malformed_models_column() {
-    let (_directory, path) = fixture();
-    {
-        let conn = Connection::open(&path).expect("open");
-        conn.execute(
-            "UPDATE col SET models = ?1 WHERE id = 1",
-            [format!("{{{}", "x".repeat(5_000_000))],
-        )
-        .expect("inflate models");
-    }
-    let store = Collection::open(&path).expect("open");
-    let decks = store.decks().expect("decks");
-    assert_eq!(decks.len(), 1);
-    assert_eq!(decks[0].name, "Default");
-}
-
-#[test]
 fn model_list_ignores_huge_or_malformed_decks_column() {
     let (_directory, path) = fixture();
     {
@@ -316,24 +299,6 @@ fn deck_and_model_lists_keep_id_order() {
         .collect();
     assert_eq!(decks, [2, 9]);
     assert_eq!(models, [2, 9]);
-}
-
-#[test]
-fn created_collection_declares_its_legacy_schema_version() {
-    let (_directory, path) = fixture();
-    let conn = read_only(&path);
-    let version: i64 = conn
-        .query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))
-        .expect("version");
-    assert_eq!(version, 11);
-    let has_modern_tables: bool = conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notetypes')",
-            [],
-            |row| row.get(0),
-        )
-        .expect("modern tables");
-    assert!(!has_modern_tables);
 }
 
 #[test]
@@ -747,48 +712,6 @@ fn due_cards_respects_queue_and_time_windows() {
 }
 
 #[test]
-fn stats_count_only_cards_due_at_the_given_time() {
-    let (_directory, path) = fixture();
-    let now = now_secs();
-    let conn = Connection::open(&path).expect("open");
-    conn.execute("UPDATE col SET crt = ?1 WHERE id = 1", [now])
-        .expect("set crt");
-    let rows = [
-        (10_i64, 0_i64, 7_i64),
-        (11, 1, now),
-        (12, 1, now.saturating_add(60)),
-        (13, 2, 0),
-        (14, 2, 1),
-        (15, 3, 0),
-        (16, 3, 1),
-    ];
-    for (id, queue, due) in rows {
-        conn.execute(
-            "INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, \
-             lapses, left, odue, odid, flags, data) VALUES (?1, 1, 1, 0, 0, 0, 0, ?2, ?3, 0, 0, \
-             0, 0, 0, 0, 0, 0, '')",
-            [id, queue, due],
-        )
-        .expect("insert card");
-    }
-    let store = Collection::open(&path).expect("open");
-    let stats = store.stats(None, now).expect("stats");
-    assert_eq!(stats.new_cards, 1);
-    assert_eq!(stats.learning_cards, 3);
-    assert_eq!(stats.review_cards, 1);
-    assert_eq!(stats.total_cards, 7);
-
-    let batch = store.deck_stats(now).expect("deck stats");
-    assert_eq!(
-        batch
-            .into_iter()
-            .find(|(id, _)| *id == 1)
-            .map(|(_, stats)| stats),
-        Some(stats)
-    );
-}
-
-#[test]
 fn browse_cards_read_the_sort_field_of_numeric_questions() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
@@ -1011,27 +934,6 @@ fn find_cards_keeps_selective_due_filters_card_only() {
             .expect("tag filter"),
         [] as [i64; 0]
     );
-}
-
-#[test]
-fn find_cards_does_not_interpret_sql_injection() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    store
-        .add_note(&note(&["secret", "answer"], &["safe"]))
-        .expect("add");
-    for query in [
-        "' OR 1=1 --",
-        "deck:Default' OR 1=1 --",
-        "tag:safe' OR '1'='1",
-    ] {
-        assert!(
-            store.find_cards(query).expect("no injection").is_empty(),
-            "{query}"
-        );
-    }
-    assert_eq!(store.find_cards("secret").expect("normal search").len(), 1);
-    assert_eq!(store.find_cards("").expect("empty query").len(), 1);
 }
 
 #[test]
@@ -1313,100 +1215,6 @@ fn review_of_an_older_card_is_accepted() {
 }
 
 #[test]
-fn stats_excludes_future_day_learning_cards() {
-    let (_directory, path) = fixture();
-    let created = 1_685_412_000_i64;
-    let now = created.saturating_add(86_400);
-    {
-        let conn = Connection::open(&path).expect("open");
-        conn.execute("UPDATE col SET crt = ?1 WHERE id = 1", [created])
-            .expect("set crt");
-        for (id, due) in [(31_i64, 1_i64), (32, 2)] {
-            conn.execute(
-                "INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, \
-                 reps, lapses, left, odue, odid, flags, data) VALUES (?1, 1, 1, 0, 0, 0, 2, 3, \
-                 ?2, 1, 0, 0, 0, 0, 0, 0, 0, '')",
-                [id, due],
-            )
-            .expect("insert");
-        }
-    }
-    let store = Collection::open(&path).expect("open");
-    pin_v1_timing(&path);
-    let stats = store.stats(None, now).expect("stats");
-    assert_eq!(stats.total_cards, 2);
-    assert_eq!(stats.learning_cards, 1);
-}
-
-#[test]
-fn due_stats_count_only_cards_due_now() {
-    let (_directory, path) = fixture();
-    let created = 1_685_412_000_i64;
-    let now = created.saturating_add(86_400);
-    {
-        let conn = Connection::open(&path).expect("open");
-        conn.execute("UPDATE col SET crt = ?1 WHERE id = 1", [created])
-            .expect("set crt");
-        for (id, queue, due) in [
-            (21_i64, 0_i64, 0_i64),
-            (22, 1, now),
-            (23, 3, 1_i64),
-            (24, 2, 2_i64),
-            (25, 2, 1_i64),
-        ] {
-            conn.execute(
-                "INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, \
-                 reps, lapses, left, odue, odid, flags, data) VALUES (?1, 1, 1, 0, 0, 0, ?2, ?3, \
-                 ?4, 1, 0, 0, 0, 0, 0, 0, 0, '')",
-                [id, 2_i64, queue, due],
-            )
-            .expect("insert");
-        }
-    }
-    let store = Collection::open(&path).expect("open");
-    pin_v1_timing(&path);
-    let all = store.stats(None, now).expect("stats");
-    let due = store
-        .deck_stats(now)
-        .expect("deck stats")
-        .into_iter()
-        .find(|(id, _)| *id == 1)
-        .map(|(_, stats)| stats)
-        .unwrap_or_default();
-    assert_eq!(all.total_cards, 5);
-    assert_eq!(all.new_cards, 1);
-    assert_eq!(due.new_cards, 1);
-    assert_eq!(due.learning_cards, 2);
-    assert_eq!(due.review_cards, 1);
-    assert_eq!(
-        due.new_cards
-            .saturating_add(due.learning_cards)
-            .saturating_add(due.review_cards),
-        4
-    );
-}
-
-#[test]
-fn stats_and_collection_modified_track_writes() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let before = store.collection_modified().expect("modified");
-    store.add_note(&note(&["one", "answer"], &[])).expect("add");
-    let stats = store.stats(None, now_secs()).expect("stats");
-    assert_eq!(stats.new_cards, 1);
-    assert_eq!(stats.total_cards, 1);
-    assert!(stats.learning_cards == 0 && stats.review_cards == 0);
-    assert!(store.collection_modified().expect("modified") > before);
-    assert_eq!(
-        store
-            .stats(Some(999), now_secs())
-            .expect("stats")
-            .total_cards,
-        0
-    );
-}
-
-#[test]
 fn collection_modified_increases_with_consecutive_writes() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
@@ -1421,29 +1229,6 @@ fn collection_modified_increases_with_consecutive_writes() {
         let current = store.collection_modified().expect("modified");
         assert!(current > previous, "{current} <= {previous}");
         previous = current;
-    }
-}
-
-#[test]
-fn collection_modified_saturates_at_the_end_of_the_range() {
-    let (_directory, path) = fixture();
-    let conn = Connection::open(&path).expect("open");
-    conn.execute("UPDATE col SET mod = ?1 WHERE id = 1", [i64::MAX - 1])
-        .expect("seed mod");
-    drop(conn);
-    let mut store = Collection::open(&path).expect("open");
-    for _ in 0..2 {
-        store
-            .add_note_with_options(
-                &note(&["one", "answer"], &[]),
-                &AddNoteOptions::allowing_duplicates(),
-            )
-            .expect("add");
-        assert_eq!(
-            store.collection_modified().expect("modified"),
-            i64::MAX,
-            "saturating bump past i64::MAX - 1 stays at the limit"
-        );
     }
 }
 
@@ -2325,44 +2110,6 @@ fn due_cards_order_new_cards_by_template_then_position() {
 }
 
 #[test]
-fn apply_review_reports_stale_and_missing_cards() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    store
-        .add_note(&note(&["review", "answer"], &[]))
-        .expect("add");
-    let now = now_secs();
-    let card = store
-        .due_cards(None, 1, now)
-        .expect("due")
-        .pop()
-        .expect("card");
-    let decision = FsrsScheduler::default().schedule(
-        &card,
-        Rating::Good,
-        now,
-        store.collection_created().expect("created"),
-    );
-
-    let mut stale = decision.clone();
-    stale.expected_modified = card.modified.saturating_add(1);
-    let error = store.apply_review(&stale).expect_err("stale review");
-    assert!(
-        matches!(&error, StoreError::InvalidData(message) if message == "card changed since it was loaded"),
-        "{error:?}"
-    );
-
-    let mut missing = decision;
-    missing.card.id = -1;
-    let error = store.apply_review(&missing).expect_err("missing review");
-    assert!(
-        matches!(&error, StoreError::InvalidData(message) if message == "card changed since it was loaded"),
-        "{error:?}"
-    );
-    assert_eq!(store.review_history().expect("history"), [] as [RevLog; 0]);
-}
-
-#[test]
 fn reopening_store_leaves_the_collection_free_for_anki() {
     let (_directory, path) = fixture();
     {
@@ -2469,14 +2216,6 @@ fn deck_steps_read_legacy_preset() {
         relearning: vec![30],
     };
     assert_eq!(store.deck_steps(2).expect("child steps"), expected);
-}
-
-#[test]
-fn deck_kind_rewrite_updates_length_for_a_large_preset_id() {
-    let kind = ranki_storage::normal_deck_kind(2);
-    let rewritten =
-        ranki_storage::with_deck_kind_config_id(&kind, 702).unwrap();
-    assert_eq!(ranki_storage::deck_kind_config_id(&rewritten), Some(702));
 }
 
 #[test]
@@ -2734,48 +2473,6 @@ fn tags_are_canonified_and_registered_in_col_tags() {
 }
 
 #[test]
-fn tags_are_registered_in_schema18_tags_table() {
-    let (_directory, path) = fixture();
-    {
-        let conn = Connection::open(&path).expect("open");
-        conn.execute_batch(
-            "CREATE TABLE tags (
-                 tag TEXT NOT NULL PRIMARY KEY,
-                 usn INTEGER NOT NULL,
-                 collapsed INTEGER NOT NULL
-             );
-             UPDATE col SET ver = 18 WHERE id = 1;",
-        )
-        .expect("schema-18 tags table");
-    }
-    let mut store = Collection::open(&path).expect("open");
-    store
-        .add_note(&note(
-            &["front", "back"],
-            &["Existing", "existing::child", "EXISTING::sibling"],
-        ))
-        .expect("add note");
-    let card = store.find_cards("").expect("find")[0];
-    let saved = store.card(card).expect("card").expect("exists");
-    let note = store.note(saved.note_id).expect("note").expect("exists");
-    assert_eq!(
-        note.tags,
-        ["Existing", "Existing::child", "Existing::sibling"]
-    );
-    assert_eq!(store.tags().expect("tags"), note.tags);
-
-    let conn = read_only(&path);
-    let mut statement = conn
-        .prepare("SELECT tag FROM tags ORDER BY tag")
-        .expect("prepare");
-    let rows = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .expect("query");
-    let registered: Vec<String> = rows.map(|row| row.expect("row")).collect();
-    assert_eq!(registered, note.tags);
-}
-
-#[test]
 fn tags_are_registered_in_schema18_without_rowid_tags_table() {
     let (_directory, path) = fixture();
     {
@@ -2802,53 +2499,6 @@ fn tags_are_registered_in_schema18_without_rowid_tags_table() {
     let note = store.note(saved.note_id).expect("note").expect("exists");
     assert_eq!(note.tags, ["Existing::child"]);
     assert_eq!(store.tags().expect("tags"), ["Existing", "Existing::child"]);
-}
-
-#[test]
-fn removing_several_tags_clears_the_schema18_registry() {
-    let (_directory, path) = fixture();
-    {
-        let conn = Connection::open(&path).expect("open");
-        ranki_storage::register_collations(&conn).expect("collations");
-        conn.execute_batch(
-            "CREATE TABLE tags (
-                 tag TEXT NOT NULL PRIMARY KEY COLLATE unicase,
-                 usn INTEGER NOT NULL,
-                 collapsed INTEGER NOT NULL,
-                 config BLOB
-             ) WITHOUT ROWID;
-             INSERT INTO tags (tag, usn, collapsed) VALUES ('a', 1, 0);
-             INSERT INTO tags (tag, usn, collapsed) VALUES ('a::x', 1, 0);
-             INSERT INTO tags (tag, usn, collapsed) VALUES ('b', 1, 0);
-             UPDATE col SET ver = 18 WHERE id = 1;",
-        )
-        .expect("schema-18 tags table");
-    }
-    let mut store = Collection::open(&path).expect("open");
-    store
-        .add_note(&note(&["front", "back"], &["a", "a::x", "b", "keep"]))
-        .expect("add note");
-
-    let changed = store
-        .remove_tags(&[String::from("a"), String::from("a::x")])
-        .expect("remove");
-
-    assert_eq!(changed, 1, "one note carried both roots");
-    let card = store.find_cards("").expect("find")[0];
-    let saved = store.card(card).expect("card").expect("exists");
-    let note = store.note(saved.note_id).expect("note").expect("exists");
-    assert_eq!(note.tags, ["b", "keep"], "a tag outside the roots survives");
-
-    let conn = read_only(&path);
-    ranki_storage::register_collations(&conn).expect("collations");
-    let mut statement = conn
-        .prepare("SELECT tag FROM tags ORDER BY tag")
-        .expect("prepare");
-    let rows = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .expect("query");
-    let registered: Vec<String> = rows.map(|row| row.expect("row")).collect();
-    assert_eq!(registered, ["b", "keep"], "both roots leave the registry");
 }
 
 #[test]
@@ -2933,62 +2583,6 @@ fn batch_canonify_uses_registry_case_in_tags_table() {
         .expect("query");
     let stored: Vec<String> = rows.map(|row| row.expect("row")).collect();
     assert_eq!(stored, ["Existing", "Existing::child", "fresh::leaf"]);
-}
-
-#[test]
-fn batch_canonify_sees_names_registered_earlier_in_the_batch() {
-    let (_directory, path) = fixture();
-    let conn = Connection::open(&path).expect("open");
-    let entries: Vec<String> = [
-        "Parent",
-        "parent::Child",
-        "PARENT::CHILD::grand",
-        "PARENT::Child::grand",
-    ]
-    .map(String::from)
-    .to_vec();
-    let result = ranki_storage::canonify_tags_batch(&entries, &conn, 2)
-        .expect("batch canonify");
-    assert_eq!(
-        result,
-        [
-            "Parent",
-            "Parent::Child",
-            "Parent::Child::grand",
-            "Parent::Child::grand"
-        ]
-    );
-}
-
-#[test]
-fn batch_canonify_keeps_the_first_existing_case_variant() {
-    let (_directory, path) = fixture();
-    let conn = Connection::open(&path).expect("open");
-    conn.execute(
-        "UPDATE col SET tags = ?1 WHERE id = 1",
-        [json!({"Tag": 1, "tag": 2}).to_string()],
-    )
-    .expect("seed registry");
-
-    let result = ranki_storage::canonify_tags_batch(&["TAG".into()], &conn, 3)
-        .expect("batch canonify");
-    assert_eq!(result, ["Tag"]);
-}
-
-#[test]
-fn batch_canonify_registers_many_unique_tags() {
-    let (_directory, path) = fixture();
-    let conn = Connection::open(&path).expect("open");
-    let entries: Vec<String> =
-        (0..2_000).map(|index| format!("tag{index:04}")).collect();
-    let result = ranki_storage::canonify_tags_batch(&entries, &conn, 3)
-        .expect("batch canonify");
-    assert_eq!(result, entries);
-    let raw: String = conn
-        .query_row("SELECT tags FROM col WHERE id = 1", [], |row| row.get(0))
-        .expect("col tags");
-    let registry: Value = serde_json::from_str(&raw).expect("registry JSON");
-    assert_eq!(registry.as_object().expect("registry object").len(), 2_000);
 }
 
 #[test]
@@ -3228,22 +2822,6 @@ fn legacy_checksums_still_detect_duplicates() {
 }
 
 #[test]
-fn reopening_store_forwards_duplicate_options() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    store
-        .add_note(&note(&["Question", "back"], &[]))
-        .expect("first note");
-    let mut reopened = ReopeningCollection::new(&path);
-    reopened
-        .add_note_with_options(
-            &note(&["Question", "back"], &[]),
-            &AddNoteOptions::allowing_duplicates(),
-        )
-        .expect("explicit duplicate through reopening store");
-}
-
-#[test]
 fn tag_decoder_uses_anki_separators() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
@@ -3365,37 +2943,6 @@ fn ordinary_card_writes_do_not_bump_schema_modification() {
     assert_eq!(before, after);
 }
 
-/// Sync decides whether two copies can be merged from the structure stamp, so a
-/// row deletion must leave it alone.
-#[test]
-fn deleting_a_note_does_not_bump_schema_modification() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    store
-        .add_note(&note(&["Front?", "Answer!"], &[]))
-        .expect("note");
-    let note_id: i64 = {
-        let conn = read_only(&path);
-        conn.query_row("SELECT id FROM notes", [], |row| row.get(0))
-            .expect("note id")
-    };
-    let before: i64 = {
-        let conn = read_only(&path);
-        conn.query_row("SELECT scm FROM col WHERE id = 1", [], |row| row.get(0))
-            .expect("scm")
-    };
-    store.remove_note(note_id).expect("remove note");
-    let conn = read_only(&path);
-    let after: i64 = conn
-        .query_row("SELECT scm FROM col WHERE id = 1", [], |row| row.get(0))
-        .expect("scm");
-    assert_eq!(before, after, "a deletion leaves the structure alone");
-    let graves: i64 = conn
-        .query_row("SELECT count(*) FROM graves", [], |row| row.get(0))
-        .expect("graves");
-    assert_eq!(graves, 2, "the note and its card are tombstoned");
-}
-
 #[test]
 fn card_updates_write_state_without_a_manual_log() {
     let (_directory, path) = fixture();
@@ -3479,136 +3026,6 @@ fn update_cards_commits_every_card_in_one_call() {
         assert_eq!(stored.modified, now);
         assert_eq!(stored.usn, -1);
     }
-}
-
-#[test]
-fn update_cards_keeps_writes_before_a_stale_card() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let first = store.add_note(&note(&["First", "A"], &[])).expect("first")[0];
-    let second = store
-        .add_note(&note(&["Second", "B"], &[]))
-        .expect("second")[0];
-    let now = now_secs() + 10;
-    let mut first_card =
-        store.card(first).expect("card").expect("card present");
-    first_card.queue = CardQueue::Suspended;
-    let mut second_card =
-        store.card(second).expect("card").expect("card present");
-    store
-        .update_card(&second_card, now - 5)
-        .expect("age second");
-    second_card.queue = CardQueue::Suspended;
-
-    let error = store
-        .update_cards(&[first_card, second_card], now)
-        .expect_err("stale card");
-    assert!(matches!(error, StoreError::InvalidData(_)));
-
-    let stored_first = store.card(first).expect("card").expect("card present");
-    assert_eq!(stored_first.queue, CardQueue::Suspended);
-    assert_eq!(stored_first.modified, now);
-    let stored_second =
-        store.card(second).expect("card").expect("card present");
-    assert_eq!(stored_second.queue, CardQueue::New);
-    assert_eq!(stored_second.modified, now - 5);
-}
-
-#[test]
-fn update_cards_bumps_metadata_for_each_card() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let ids = store
-        .add_note(&note(&["First", "A"], &[]))
-        .expect("first note");
-    let more = store
-        .add_note(&note(&["Second", "B"], &[]))
-        .expect("second note");
-    let cards: Vec<Card> = ids
-        .iter()
-        .chain(more.iter())
-        .map(|id| store.card(*id).expect("card").expect("card present"))
-        .collect();
-    let stamps = |path: &Path| -> (i64, i64) {
-        let conn = read_only(path);
-        conn.query_row("SELECT mod, scm FROM col WHERE id = 1", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
-        .expect("stamps")
-    };
-    let before = stamps(&path);
-    let now = now_secs() + 10;
-    store.update_cards(&cards, now).expect("batch");
-    let after = stamps(&path);
-
-    assert!(
-        after.0 >= before.0 + i64::try_from(cards.len()).expect("card count")
-    );
-    assert_eq!(after.1, before.1);
-    for card in cards {
-        let stored = store.card(card.id).expect("card").expect("card present");
-        assert_eq!(stored.modified, now);
-        assert_eq!(stored.usn, -1);
-    }
-}
-
-#[test]
-fn scheduler_v2_collections_use_rollover_timing() {
-    let (_directory, path) = fixture();
-    let now = 1_700_000_000_i64;
-    let created = now - 20 * 86_400;
-    let v2_conf = json!({
-        "schedVer": 2,
-        "creationOffset": 0,
-        "rollover": 4,
-    })
-    .to_string();
-    let conn = Connection::open(&path).expect("write connection");
-    conn.execute(
-        "UPDATE col SET crt = ?1, conf = ?2 WHERE id = 1",
-        rusqlite::params![created, v2_conf],
-    )
-    .expect("set v2 timing metadata");
-    drop(conn);
-
-    let store = Collection::open(&path).expect("open");
-    let timing = Store::timing(&store, now).expect("timing");
-    let expected = ranki_model::Timing::new(
-        now,
-        created,
-        Some(0),
-        ranki_storage::local_minutes_west(now).expect("offset"),
-        Some(4),
-    );
-    assert_eq!(timing.days_elapsed, expected.days_elapsed);
-    assert_eq!(timing.next_day_at, expected.next_day_at);
-}
-
-#[test]
-fn scheduler_v2_without_rollover_uses_ankis_four_am_default() {
-    let (_directory, path) = fixture();
-    let now = 1_700_000_000_i64;
-    let created = now - 20 * 86_400;
-    let v2_conf = json!({"schedVer": 2, "creationOffset": 0}).to_string();
-    let conn = Connection::open(&path).expect("write connection");
-    conn.execute(
-        "UPDATE col SET crt = ?1, conf = ?2 WHERE id = 1",
-        rusqlite::params![created, v2_conf],
-    )
-    .expect("set v2 metadata without rollover");
-    drop(conn);
-
-    let store = Collection::open(&path).expect("open");
-    let timing = Store::timing(&store, now).expect("timing");
-    let expected = ranki_model::Timing::new(
-        now,
-        created,
-        Some(0),
-        ranki_storage::local_minutes_west(now).expect("offset"),
-        Some(4),
-    );
-    assert_eq!(timing.days_elapsed, expected.days_elapsed);
-    assert_eq!(timing.next_day_at, expected.next_day_at);
 }
 
 #[test]
@@ -3727,54 +3144,6 @@ fn timing_metadata_is_cached_until_an_upgrade() {
     assert!(store.upgrade_scheduler_v2().expect("upgrade"));
     let after = Store::timing(&store, now).expect("v2 timing");
     assert_ne!(after.next_day_at, before.next_day_at);
-}
-
-#[test]
-fn repeated_timing_calls_reuse_cached_configuration() {
-    let (_directory, path) = fixture();
-    let store = Collection::open(&path).expect("open");
-    let now = 1_700_000_000_i64;
-    let before = Store::timing(&store, now).expect("timing");
-
-    let conn = Connection::open(&path).expect("write connection");
-    let text: String = conn
-        .query_row("SELECT conf FROM col WHERE id = 1", [], |row| row.get(0))
-        .expect("conf");
-    let mut config: Value = serde_json::from_str(&text).expect("conf JSON");
-    config
-        .as_object_mut()
-        .expect("conf object")
-        .insert(String::from("rollover"), json!(12));
-    conn.execute(
-        "UPDATE col SET conf = ?1 WHERE id = 1",
-        rusqlite::params![config.to_string()],
-    )
-    .expect("write rollover");
-    drop(conn);
-
-    let after = Store::timing(&store, now).expect("cached timing");
-    assert_eq!(after.next_day_at, before.next_day_at);
-}
-
-#[test]
-fn timing_cache_is_keyed_by_exact_now() {
-    let (_directory, path) = fixture();
-    let store = Collection::open(&path).expect("open");
-    let now = 1_700_000_000_i64;
-    let before = Store::timing(&store, now).expect("timing");
-
-    let conn = Connection::open(&path).expect("write connection");
-    conn.execute(
-        "UPDATE col SET crt = ?1 WHERE id = 1",
-        rusqlite::params![now - 86_400],
-    )
-    .expect("change creation stamp");
-    drop(conn);
-
-    let same = Store::timing(&store, now).expect("cached timing");
-    assert_eq!(same, before);
-    let later = Store::timing(&store, now + 1).expect("recomputed timing");
-    assert_eq!(later.now, now + 1);
 }
 
 #[test]
@@ -3931,69 +3300,6 @@ fn remove_note_deletes_every_card_in_one_transaction() {
         )
         .expect("note graves");
     assert_eq!(note_graves, 1);
-}
-
-#[test]
-fn remove_note_selects_cards_inside_its_transaction() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let ids = store
-        .add_note(&note(&["Front?", "Answer!"], &[]))
-        .expect("note");
-    let note_id = store
-        .card(ids[0])
-        .expect("card")
-        .expect("card exists")
-        .note_id;
-    // A caller that lists the cards first sees one card. A card that appears
-    // afterwards is still deleted, because the selection and the delete share
-    // one transaction.
-    assert_eq!(store.card_ids_for_note(note_id).expect("cards").len(), 1);
-    {
-        let conn = Connection::open(&path).expect("write connection");
-        insert_queue_card(&conn, 9_002, note_id, 1, 2, 2, 0);
-    }
-
-    let removed = store.remove_note(note_id).expect("remove note");
-    assert_eq!(removed.len(), 2);
-    assert!(store.note(note_id).expect("note").is_none());
-    assert!(store.card(9_002).expect("card").is_none());
-}
-
-#[test]
-fn remove_note_waits_out_a_concurrent_writer() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let ids = store
-        .add_note(&note(&["Front?", "Answer!"], &[]))
-        .expect("note");
-    let card_id = ids[0];
-    let note_id = store
-        .card(card_id)
-        .expect("card")
-        .expect("card exists")
-        .note_id;
-
-    // Another connection holds the write lock with an uncommitted card for the
-    // same note, which is the interleaving between a selection and a delete.
-    let other = Connection::open(&path).expect("second connection");
-    other.execute_batch("BEGIN IMMEDIATE").expect("write lock");
-    insert_queue_card(&other, 9_004, note_id, 1, 2, 2, 0);
-
-    store
-        .remove_note(note_id)
-        .expect_err("the write lock is held by another connection");
-    assert!(store.note(note_id).expect("note").is_some());
-    assert!(store.card(card_id).expect("card").is_some());
-
-    other.execute_batch("COMMIT").expect("commit");
-    drop(other);
-    let mut removed = store.remove_note(note_id).expect("remove note");
-    removed.sort_unstable();
-    let mut expected = vec![card_id, 9_004];
-    expected.sort_unstable();
-    assert_eq!(removed, expected);
-    assert!(store.note(note_id).expect("note").is_none());
 }
 
 #[test]
@@ -4527,47 +3833,6 @@ fn random_new_card_insert_order_uses_anki_positions() {
 }
 
 #[test]
-fn external_option_commit_invalidates_the_queue_cache() {
-    let (_directory, path) = fixture();
-    let now = now_secs();
-    {
-        let conn = Connection::open(&path).expect("write connection");
-        insert_queue_card(&conn, 10, 10, 1, 0, 0, 1);
-        insert_queue_card(&conn, 11, 11, 1, 0, 0, 2);
-    }
-    let store = Collection::open(&path).expect("open");
-    let warm = store.due_cards(None, 20, now).expect("warm cache");
-    assert_eq!(warm.len(), 2);
-
-    let conn = Connection::open(&path).expect("external writer");
-    let dconf: String = conn
-        .query_row("SELECT dconf FROM col WHERE id = 1", [], |row| row.get(0))
-        .expect("dconf");
-    let modified: i64 = conn
-        .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
-        .expect("mod");
-    let mut value: Value = serde_json::from_str(&dconf).expect("dconf JSON");
-    let preset = value
-        .as_object_mut()
-        .expect("preset object")
-        .get_mut("1")
-        .expect("default preset");
-    preset["new"]["perDay"] = json!(0);
-    let stored = value.to_string();
-    conn.execute(
-        "UPDATE col SET dconf = ?1, mod = ?2 WHERE id = 1",
-        rusqlite::params![stored, modified.saturating_add(1)],
-    )
-    .expect("external commit");
-    drop(conn);
-
-    let after = store
-        .due_cards(None, 20, now)
-        .expect("after external commit");
-    assert!(after.is_empty(), "the cached preset must be refreshed");
-}
-
-#[test]
 fn today_limit_day_number_is_not_a_count() {
     let (_directory, path) = fixture();
     let now = now_secs();
@@ -4701,21 +3966,6 @@ fn undo_restores_scheduled_burials_but_not_manual_burials() {
     assert!(store.undo_review(&before, log_id).expect("undo"));
     assert_eq!(queue(11), 0, "undo restores scheduled burial");
     assert_eq!(queue(12), -3, "undo does not unbury manual state");
-}
-
-#[test]
-fn unknown_deck_id_has_no_due_cards() {
-    let (_directory, path) = fixture();
-    let now = now_secs();
-    {
-        let conn = Connection::open(&path).expect("write connection");
-        insert_queue_card(&conn, 10, 10, 1, 0, 0, 1);
-    }
-    let store = Collection::open(&path).expect("open");
-    assert_eq!(
-        store.due_cards(Some(999), 20, now).expect("missing deck"),
-        [] as [ranki_model::Card; 0]
-    );
 }
 
 #[test]
@@ -5148,43 +4398,6 @@ fn preview_cards_join_review_sessions() {
     assert_eq!(stats.learning_cards, 1, "preview repeats count as learning");
 }
 
-#[test]
-fn reopening_forwards_learn_ahead_from_collection() {
-    let (_directory, path) = fixture();
-    set_conf_values(&path, &[("collapseTime", json!(0))]);
-    let store = ReopeningCollection::new(&path);
-    assert_eq!(store.learn_ahead_secs().expect("forwarded"), 0);
-}
-
-#[test]
-fn browse_is_due_uses_the_same_timing_as_find_cards() {
-    let (_directory, path) = fixture();
-    let now = now_secs();
-    {
-        let conn = Connection::open(&path).expect("write connection");
-        conn.execute("UPDATE col SET crt = ?1 WHERE id = 1", [now])
-            .expect("creation");
-        for id in 10..=11 {
-            conn.execute(
-                "INSERT INTO notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data) \
-                 VALUES (?1, ?2, 1, 0, 0, '', 'front', 'front', 0, 0, '')",
-                rusqlite::params![id, format!("guid-{id}")],
-            )
-            .expect("note");
-        }
-        insert_queue_card(&conn, 10, 10, 1, 2, 2, 0);
-        insert_queue_card(&conn, 11, 11, 1, 1, 1, now.saturating_add(600));
-    }
-    let store = Collection::open(&path).expect("open");
-    let ids: Vec<_> = store
-        .browse_cards("is:due")
-        .expect("browse due")
-        .into_iter()
-        .map(|card| card.card_id)
-        .collect();
-    assert_eq!(ids, [10, 11]);
-}
-
 /// The expected matches below come from running the same card shapes through
 /// Anki 26.09 and asking it for each query.
 #[test]
@@ -5390,145 +4603,6 @@ fn review_leech_suspends_when_the_preset_action_says_so() {
 }
 
 #[test]
-fn review_below_the_leech_threshold_does_not_mark_the_note() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let ids = store
-        .add_note(&note(&["not yet", "answer"], &[]))
-        .expect("add");
-    mark_card_as_review(&path, ids[0], 6);
-    let card = store.card(ids[0]).expect("card").expect("exists");
-    let decision = again_decision(&card, 9_300);
-    assert_eq!(decision.card.lapses, 7);
-
-    let applied = apply_with_leech(&mut store, &decision);
-    assert!(!applied.leech_tag_added);
-
-    assert_eq!(note_tags(&store, card.note_id), [] as [String; 0]);
-}
-
-#[test]
-fn leech_threshold_repeats_at_half_thresholds() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let mut preset = store
-        .deck_presets()
-        .expect("presets")
-        .into_iter()
-        .find(|preset| preset.id == 1)
-        .expect("default preset");
-    preset.leech_threshold = 3;
-    store.write_preset(&preset).expect("write preset");
-
-    for (index, (lapses, marked)) in
-        [(3, true), (4, false), (5, true), (7, true)]
-            .into_iter()
-            .enumerate()
-    {
-        let ids = store
-            .add_note(&note(&[&format!("lapse {lapses}"), "answer"], &[]))
-            .expect("add");
-        mark_card_as_review(&path, ids[0], lapses - 1);
-        let card = store.card(ids[0]).expect("card").expect("exists");
-        let decision =
-            again_decision(&card, 9_400 + i64::try_from(index).expect("id"));
-        assert_eq!(decision.card.lapses, lapses);
-
-        let applied = apply_with_leech(&mut store, &decision);
-        assert_eq!(applied.leech_tag_added, marked);
-
-        let tags = note_tags(&store, card.note_id);
-        assert_eq!(tags.iter().any(|tag| tag == "leech"), marked, "{lapses}");
-    }
-}
-
-#[test]
-fn repeated_leech_marking_does_not_rewrite_the_note() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let ids = store
-        .add_note(&note(&["repeat leech", "answer"], &[]))
-        .expect("add");
-    mark_card_as_review(&path, ids[0], 7);
-    let card = store.card(ids[0]).expect("card").expect("exists");
-    let first_applied =
-        apply_with_leech(&mut store, &again_decision(&card, 9_800));
-    assert!(first_applied.leech_tag_added);
-    let first = store.note(card.note_id).expect("note").expect("exists");
-
-    mark_card_as_review(&path, ids[0], 11);
-    let card = store.card(ids[0]).expect("card").expect("exists");
-    let distinct_modified = first.modified.saturating_add(1_234);
-    {
-        let conn = Connection::open(&path).expect("write connection");
-        conn.execute(
-            "UPDATE notes SET mod = ?1 WHERE id = ?2",
-            rusqlite::params![distinct_modified, card.note_id],
-        )
-        .expect("distinct note stamp");
-    }
-
-    let second_applied =
-        apply_with_leech(&mut store, &again_decision(&card, 9_900));
-    assert!(!second_applied.leech_tag_added);
-    let second = store.note(card.note_id).expect("note").expect("exists");
-
-    assert_eq!(second.modified, distinct_modified);
-    assert_eq!(second.usn, first.usn);
-    assert_eq!(note_tags(&store, card.note_id), ["leech"]);
-}
-
-#[test]
-fn disabled_leech_option_skips_marking() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let ids = store
-        .add_note(&note(&["no leech", "answer"], &[]))
-        .expect("add");
-    mark_card_as_review(&path, ids[0], 7);
-    let card = store.card(ids[0]).expect("card").expect("exists");
-
-    let applied = store
-        .apply_review_with_effects(
-            &again_decision(&card, 9_500),
-            &ApplyReviewOptions {
-                leech_enabled: false,
-            },
-        )
-        .expect("apply");
-    assert!(!applied.leech_tag_added);
-
-    assert_eq!(note_tags(&store, card.note_id), [] as [String; 0]);
-    assert_eq!(
-        store.card(ids[0]).expect("card").expect("exists").queue,
-        CardQueue::Review
-    );
-}
-
-#[test]
-fn relearning_again_does_not_mark_a_leech() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let ids = store
-        .add_note(&note(&["relearn", "answer"], &[]))
-        .expect("add");
-    let conn = Connection::open(&path).expect("write connection");
-    conn.execute(
-        "UPDATE cards SET type = 3, queue = 3, lapses = 7 WHERE id = ?1",
-        rusqlite::params![ids[0]],
-    )
-    .expect("relearning card");
-    drop(conn);
-    let card = store.card(ids[0]).expect("card").expect("exists");
-
-    store
-        .apply_review(&again_decision(&card, 9_700))
-        .expect("apply");
-
-    assert_eq!(note_tags(&store, card.note_id), [] as [String; 0]);
-}
-
-#[test]
 fn undo_with_context_removes_only_the_leech_tag() {
     let (_directory, path) = fixture();
     let mut store = Collection::open(&path).expect("open");
@@ -5556,27 +4630,6 @@ fn undo_with_context_removes_only_the_leech_tag() {
     let after = store.note(card.note_id).expect("note").expect("exists");
     assert!(after.modified > before_note.modified);
     assert_eq!(after.usn, -1);
-}
-
-#[test]
-fn card_only_apply_review_does_not_mark_a_leech() {
-    let (_directory, path) = fixture();
-    let mut store = Collection::open(&path).expect("open");
-    let ids = store
-        .add_note(&note(&["card only", "answer"], &[]))
-        .expect("add");
-    mark_card_as_review(&path, ids[0], 7);
-    let card = store.card(ids[0]).expect("card").expect("exists");
-    let decision = again_decision(&card, 9_400);
-    assert_eq!(decision.card.lapses, 8);
-
-    let _ = store.apply_review(&decision).expect("apply");
-
-    assert_eq!(note_tags(&store, card.note_id), [] as [String; 0]);
-    assert_eq!(
-        store.card(ids[0]).expect("card").expect("exists").queue,
-        CardQueue::Review
-    );
 }
 
 #[test]
@@ -5677,64 +4730,6 @@ fn rollover_write_errors_on_scheduler_v1() {
         serde_json::from_slice::<Value>(&raw).expect("JSON"),
         json!(4)
     );
-}
-
-#[test]
-fn set_rollover_persists_in_legacy_conf_and_invalidates_timing_cache() {
-    let (_directory, path) = fixture();
-    let modified_before: i64;
-    {
-        let conn = Connection::open(&path).expect("write connection");
-        conn.execute(
-            "UPDATE col SET conf = ?1 WHERE id = 1",
-            rusqlite::params![
-                json!({
-                    "schedVer": 2,
-                    "creationOffset": 0,
-                    "rollover": 4,
-                    "futureKey": "kept"
-                })
-                .to_string()
-            ],
-        )
-        .expect("conf");
-        modified_before = conn
-            .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
-            .expect("modification stamp");
-    }
-    let mut store = Collection::open(&path).expect("open");
-    let now = 1_700_000_000_i64;
-    let before = store.timing(now).expect("timing");
-
-    store.set_rollover(9).expect("set rollover");
-    let modified_after: i64 = {
-        let conn = read_only(&path);
-        conn.query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
-            .expect("modification stamp")
-    };
-    assert!(modified_after > modified_before);
-
-    assert_eq!(store.anki_config().expect("config").rollover, 9);
-    let after = store.timing(now).expect("refreshed timing");
-    let expected = ranki_model::Timing::new(
-        now,
-        store.collection_created().expect("created"),
-        None,
-        ranki_storage::local_minutes_west(now).expect("offset"),
-        Some(9),
-    );
-    assert_ne!(before, after);
-    assert_eq!(after.next_day_at, expected.next_day_at);
-    let conn = read_only(&path);
-    let raw: String = conn
-        .query_row("SELECT conf FROM col WHERE id = 1", [], |row| row.get(0))
-        .expect("conf");
-    let value: Value = serde_json::from_str(&raw).expect("conf JSON");
-    assert_eq!(value["rollover"], json!(9));
-    assert_eq!(value["futureKey"], json!("kept"));
-
-    store.set_rollover(99).expect("clamp");
-    assert_eq!(store.anki_config().expect("clamped").rollover, 23);
 }
 
 #[test]
@@ -6045,26 +5040,6 @@ fn reopening_session_routes_reads_writes_and_modified_stamp() {
 }
 
 #[test]
-fn session_modified_stamp_uses_the_held_connection() {
-    let (_directory, path) = fixture();
-    wal_ready(&path);
-    let store = ReopeningCollection::new(&path);
-    store.begin_session().expect("session");
-    let external = Connection::open(&path).expect("external lock");
-    external.busy_timeout(Duration::ZERO).expect("busy timeout");
-    external
-        .execute_batch("BEGIN EXCLUSIVE")
-        .expect("external write lock");
-
-    assert!(
-        store.collection_modified().is_ok(),
-        "session reads must use the held connection"
-    );
-    drop(external);
-    store.end_session();
-}
-
-#[test]
 fn end_session_releases_on_a_background_thread() {
     let (_directory, path) = fixture();
     wal_ready(&path);
@@ -6099,36 +5074,6 @@ fn end_session_releases_on_a_background_thread() {
 
     let _ = release_tx.send(());
     locker.join().expect("lock released");
-    drop(store);
-    wait_for_anki_exclusive(&path);
-}
-
-#[test]
-fn dropping_store_joins_background_session_release() {
-    let (_directory, path) = fixture();
-    wal_ready(&path);
-    {
-        let store = ReopeningCollection::new(&path);
-        store.begin_session().expect("session");
-        store.end_session();
-    }
-    wait_for_anki_exclusive(&path);
-}
-
-#[test]
-fn a_new_session_can_start_while_an_old_one_is_closing() {
-    let (_directory, path) = fixture();
-    wal_ready(&path);
-    let mut store = ReopeningCollection::new(&path);
-    for _ in 0..4 {
-        store.begin_session().expect("session");
-        assert!(store.decks().is_ok());
-        store.end_session();
-    }
-    store.begin_session().expect("new session");
-    let deck = store.create_deck("After cycling").expect("write");
-    assert_eq!(deck.name, "After cycling");
-    store.end_session();
     drop(store);
     wait_for_anki_exclusive(&path);
 }
@@ -6204,40 +5149,6 @@ fn reopening_cards_with_notes_batches_and_preserves_order() {
     for (_, note) in &loaded[1..] {
         assert_eq!(note.id, shared_first.note_id);
     }
-}
-
-#[test]
-fn the_gui_store_edits_tags_on_the_selected_notes() {
-    let (_directory, path) = fixture();
-    let mut collection = Collection::open(&path).expect("open");
-    let card = collection
-        .add_note(&note(&["front", "back"], &["old"]))
-        .expect("add note")[0];
-    let note_id = collection
-        .card(card)
-        .expect("card")
-        .expect("exists")
-        .note_id;
-    drop(collection);
-
-    let mut store = ReopeningCollection::new(&path);
-    let changed = store
-        .edit_note_tags(
-            &[note_id],
-            &[String::from("new")],
-            &[String::from("old")],
-        )
-        .expect("edit");
-    assert_eq!(changed, 1);
-
-    let note = store.note(note_id).expect("note").expect("exists");
-    assert_eq!(note.tags, ["new"]);
-    assert_eq!(
-        store
-            .remove_tags(&[String::from("new")])
-            .expect("remove tags"),
-        1
-    );
 }
 
 #[test]

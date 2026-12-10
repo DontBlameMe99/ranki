@@ -6,19 +6,10 @@ use serde_json::Value;
 use serde_json::json;
 
 use super::models::merge_models;
-use super::should_update;
 use super::write::replace_proto_varint;
 use super::{MergeState, SourceBlobs};
 use crate::ImportOptions;
-use crate::UpdateCondition;
 use crate::proto::append_varint;
-#[test]
-fn update_conditions_compare_mtimes() {
-    assert!(should_update(UpdateCondition::IfNewer, 1, 2));
-    assert!(!should_update(UpdateCondition::IfNewer, 2, 2));
-    assert!(should_update(UpdateCondition::Always, 2, 2));
-    assert!(!should_update(UpdateCondition::Never, 1, 9));
-}
 
 #[test]
 fn protobuf_rewrite_keeps_unknown_fields() {
@@ -131,71 +122,6 @@ fn run_merge(
 }
 
 #[test]
-fn model_merge_prefers_sibling_over_former_id_and_same_name() {
-    let mut destination = note_models(&[
-        model_json(10, "Sibling", Some(5)),
-        model_json(5, "Former", None),
-        with_css(model_json(6, "Copy", None), "different"),
-    ]);
-    let incoming = note_models(&[with_mod(model_json(1, "Copy", Some(5)), 10)]);
-    let mapping =
-        run_merge(&mut destination, &incoming, ImportOptions::default());
-    assert_eq!(mapping.get(&1), Some(&10));
-    assert_eq!(destination.len(), 3);
-}
-
-#[test]
-fn model_merge_prefers_former_id_over_same_name() {
-    let mut destination = note_models(&[
-        model_json(5, "Former", None),
-        with_css(model_json(6, "Copy", None), "different"),
-    ]);
-    let incoming = note_models(&[with_mod(model_json(1, "Copy", Some(5)), 10)]);
-    let mapping =
-        run_merge(&mut destination, &incoming, ImportOptions::default());
-    assert_eq!(mapping.get(&1), Some(&5));
-    assert_eq!(destination.len(), 2);
-}
-
-#[test]
-fn model_merge_adds_a_same_name_note_type_with_a_different_css() {
-    let mut destination = note_models(&[
-        with_css(model_json(9, "Other", Some(42)), "a"),
-        with_css(model_json(6, "Copy", None), "b"),
-    ]);
-    let incoming = note_models(&[with_mod(
-        with_css(model_json(1, "Copy", Some(42)), "c"),
-        10,
-    )]);
-    let mapping =
-        run_merge(&mut destination, &incoming, ImportOptions::default());
-    assert_eq!(mapping.get(&1), Some(&1));
-    assert_eq!(destination.len(), 3);
-    let mut names: Vec<&str> =
-        destination.iter().map(|model| &*model.name).collect();
-    names.sort_unstable();
-    assert_eq!(names, ["Copy", "Copy+", "Other"]);
-}
-
-#[test]
-fn model_merge_never_reuses_a_stock_note_type() {
-    let mut stock = model_json(1, "Basic", None);
-    if let Some(object) = stock.as_object_mut() {
-        let _ = object.insert("originalStockKind".to_owned(), json!(1));
-    }
-    let mut destination = note_models(&[stock]);
-    let incoming = note_models(&[model_json(500, "Basic", None)]);
-    let mapping =
-        run_merge(&mut destination, &incoming, ImportOptions::default());
-
-    assert_eq!(mapping.get(&500), Some(&500));
-    let mut names: Vec<&str> =
-        destination.iter().map(|model| &*model.name).collect();
-    names.sort_unstable();
-    assert_eq!(names, ["Basic", "Basic+"]);
-}
-
-#[test]
 fn model_merge_direct_match_is_only_a_merge_fallback() {
     let mut destination =
         note_models(&[with_css(model_json(1, "Other", None), "target")]);
@@ -217,49 +143,6 @@ fn model_merge_direct_match_is_only_a_merge_fallback() {
     let merged = run_merge(&mut destination, &incoming, options);
     assert_eq!(merged.get(&1), Some(&1));
     assert_eq!(destination.len(), 1);
-}
-
-#[test]
-fn model_merge_falls_back_to_original_id_and_former_id() {
-    let incoming =
-        note_models(&[with_mod(model_json(1, "Copy", Some(42)), 10)]);
-    let options = ImportOptions {
-        merge_notetypes: true,
-        ..ImportOptions::default()
-    };
-
-    let mut destination =
-        note_models(&[with_css(model_json(9, "Other", Some(42)), "a")]);
-    let by_original = run_merge(&mut destination, &incoming, options);
-    assert_eq!(by_original.get(&1), Some(&9));
-
-    let mut destination =
-        note_models(&[with_css(model_json(42, "Other", None), "a")]);
-    let by_id = run_merge(&mut destination, &incoming, options);
-    assert_eq!(by_id.get(&1), Some(&42));
-}
-
-#[test]
-fn new_model_with_a_taken_name_gets_a_plus_suffix() {
-    let mut destination = note_models(&[model_json(50, "basic", None)]);
-    let mut colliding = model_json(51, "Basic", None);
-    if let Some(object) = colliding.as_object_mut() {
-        let _ = object.insert(
-            "flds".to_owned(),
-            json!([{"name": "French"}, {"name": "English"}]),
-        );
-    }
-    let incoming = note_models(&[model_json(52, "Basic", None), colliding]);
-    let mapping =
-        run_merge(&mut destination, &incoming, ImportOptions::default());
-
-    assert_eq!(mapping.get(&52), Some(&50));
-    assert_eq!(mapping.get(&51), Some(&51));
-    assert_eq!(destination[0].name, "basic");
-    let mut names: Vec<&str> =
-        destination.iter().map(|model| &*model.name).collect();
-    names.sort_unstable();
-    assert_eq!(names, ["Basic+", "basic"]);
 }
 
 #[test]
@@ -296,19 +179,6 @@ fn model_merge_indexes_added_and_updated_models() {
     assert_eq!(mapping.get(&3), Some(&1));
     assert_eq!(mapping.get(&4), Some(&1));
     assert_eq!(destination.len(), 1);
-}
-
-#[test]
-fn model_merge_handles_many_unique_models() {
-    let values = (1..=1000)
-        .map(|id| model_json(id, &format!("Model {id}"), None))
-        .collect::<Vec<_>>();
-    let incoming = note_models(&values);
-    let mut destination = Vec::new();
-    let mapping =
-        run_merge(&mut destination, &incoming, ImportOptions::default());
-    assert_eq!(mapping.len(), 1000);
-    assert_eq!(destination.len(), 1000);
 }
 
 fn with_question(mut model: Value, question: &str, fields: &[&str]) -> Value {

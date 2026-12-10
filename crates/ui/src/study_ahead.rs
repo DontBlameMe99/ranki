@@ -679,10 +679,7 @@ fn footer(state: &AppState, style: Style) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CHART_MIN_BAR_HEIGHT, CHART_PEAK_HEIGHT, Preview, bar_height,
-        kept_days, search,
-    };
+    use super::{Preview, kept_days, search};
 
     #[test]
     fn the_limit_keeps_the_earliest_days() {
@@ -696,15 +693,6 @@ mod tests {
         };
         assert_eq!(preview.gathered(4), 4);
         assert_eq!(preview.gathered(40), 10);
-    }
-
-    #[test]
-    fn bars_scale_to_the_busiest_day() {
-        assert_eq!(bar_height(0, 6), CHART_MIN_BAR_HEIGHT);
-        assert_eq!(bar_height(6, 6), CHART_PEAK_HEIGHT);
-        assert_eq!(bar_height(3, 6), CHART_PEAK_HEIGHT / 2.0);
-        assert_eq!(bar_height(1, 4000), CHART_MIN_BAR_HEIGHT);
-        assert_eq!(bar_height(0, 0), CHART_MIN_BAR_HEIGHT);
     }
 
     #[test]

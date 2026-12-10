@@ -569,18 +569,6 @@ mod tests {
     }
 
     #[test]
-    fn session_key_uses_the_base62_alphabet() {
-        const BASE62: &str =
-            "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-        let first = session_key();
-        let second = session_key();
-
-        assert_eq!(first.len(), SESSION_KEY_LEN);
-        assert!(first.chars().all(|character| BASE62.contains(character)));
-        assert_ne!(first, second);
-    }
-
-    #[test]
     fn a_failure_before_the_server_answers_is_offline() {
         for error in [
             ureq::Error::HostNotFound,

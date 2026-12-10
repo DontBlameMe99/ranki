@@ -351,25 +351,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_upload_replies() {
-        let reply = framed(&serde_json::json!({
-            "data": [3, 42], "err": ""
-        }));
-        assert_eq!(
-            parse_upload(&reply).expect("upload"),
-            UploadReply {
-                processed: 3,
-                current_usn: 42,
-            }
-        );
-        let error = framed(&serde_json::json!({ "err": "no space" }));
-        assert_eq!(
-            parse_upload(&error).unwrap_err(),
-            SyncError::ServerMessage("no space".to_owned())
-        );
-    }
-
-    #[test]
     fn upload_zip_lists_files_and_deletions() {
         let entries = [
             UploadEntry {

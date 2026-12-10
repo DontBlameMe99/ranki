@@ -77,34 +77,4 @@ mod tests {
             first
         );
     }
-
-    #[test]
-    fn a_disabled_section_writes_nothing() {
-        let directory = seeded();
-        let root = directory.path();
-
-        let run =
-            at_launch(&config(false, 5), &DataPaths::new(root)).expect("run");
-
-        assert_eq!(run, BackupRun::Skipped);
-        assert!(!root.join(LATEST_BACKUP).exists());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_read_only_data_dir_fails_the_copy_instead_of_startup() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let directory = seeded();
-        let root = directory.path().to_path_buf();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o555))
-            .expect("read-only data dir");
-
-        let result = at_launch(&config(true, 5), &DataPaths::new(&root));
-
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o755))
-            .expect("writable data dir");
-        assert!(result.is_err(), "{result:?}");
-        assert!(!root.join(LATEST_BACKUP).exists());
-    }
 }

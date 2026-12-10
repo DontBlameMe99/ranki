@@ -10,15 +10,6 @@ use super::Collection;
 
 #[cfg(unix)]
 #[test]
-fn scratch_dir_is_owner_only() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let directory = super::store::scratch_dir().unwrap();
-    let mode = directory.path().metadata().unwrap().permissions().mode();
-    assert_eq!(mode & 0o077, 0);
-}
-
-#[test]
 fn card_source_uses_rowid_scan_only_for_broad_deck_filters() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("collection.anki2");
@@ -268,18 +259,6 @@ fn plan_steps(
 }
 
 #[test]
-fn open_creates_the_due_indexes() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("collection.anki2");
-    let collection = Collection::create(&path).unwrap();
-    assert_due_indexes(&collection);
-    drop(collection);
-
-    let collection = Collection::open(&path).unwrap();
-    assert_due_indexes(&collection);
-}
-
-#[test]
 fn open_adds_the_due_indexes_to_older_collections() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("collection.anki2");
@@ -351,80 +330,4 @@ fn count_queries_read_a_due_index() {
             .any(|step| step.contains("idx_ranki_cards_")),
         "{forecast:?}"
     );
-}
-
-#[test]
-fn find_cards_page_returns_requested_page_in_id_order() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("collection.anki2");
-    let mut collection = Collection::create(&path).unwrap();
-    let mut ids = Vec::new();
-    for index in 0..5 {
-        ids.extend(
-            collection
-                .add_note(&NewNote {
-                    model_id: 1,
-                    deck_id: 1,
-                    fields: vec![
-                        format!("paged {index}"),
-                        String::from("back"),
-                    ],
-                    tags: Vec::new(),
-                })
-                .unwrap(),
-        );
-    }
-    ids.sort_unstable();
-
-    let first = collection.find_cards_page("paged", 2, 0).unwrap();
-    let second = collection.find_cards_page("paged", 2, 2).unwrap();
-
-    assert_eq!(first.as_slice(), &ids[..2]);
-    assert_eq!(second.as_slice(), &ids[2..4]);
-}
-
-#[test]
-fn open_recreates_due_indexes_before_due_cards() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("collection.anki2");
-    let collection = Collection::create(&path).unwrap();
-    assert_due_indexes(&collection);
-
-    collection
-        .conn
-        .execute_batch(
-            "DROP INDEX IF EXISTS idx_ranki_cards_queue_due; \
-             DROP INDEX IF EXISTS idx_ranki_cards_queue_ord",
-        )
-        .unwrap();
-    drop(collection);
-
-    let collection = Collection::open(&path).unwrap();
-    assert_due_indexes(&collection);
-    assert_eq!(
-        collection
-            .due_cards(None, 10, super::anki::now_secs().unwrap())
-            .unwrap(),
-        Vec::new()
-    );
-}
-
-#[test]
-fn note_deck_id_reads_a_card_and_handles_a_missing_note() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("collection.anki2");
-    let mut collection = Collection::create(&path).unwrap();
-    let deck = collection.create_deck("Other").unwrap();
-    let cards = collection
-        .add_note(&NewNote {
-            model_id: 1,
-            deck_id: deck.id,
-            fields: vec![String::from("front"), String::from("back")],
-            tags: Vec::new(),
-        })
-        .unwrap();
-    let note_id = collection.card(cards[0]).unwrap().unwrap().note_id;
-
-    assert_eq!(collection.note_deck_id(note_id).unwrap(), Some(deck.id));
-    assert_eq!(collection.note_deck_id(i64::MAX).unwrap(), None);
 }

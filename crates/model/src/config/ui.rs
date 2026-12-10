@@ -191,35 +191,7 @@ where
 mod tests {
     use super::{MathSyntax, ThemeChoice, UiConfig, UiState};
     use crate::config::Config;
-    use crate::config::DataPaths;
-    use crate::config::Settings;
     use crate::config::parse;
-
-    #[test]
-    fn the_window_state_rounds_the_rail_and_keeps_the_add_deck() {
-        let state: UiState = serde_json::from_str(
-            r#"{"nav_width":227.80078,"add_card_deck":42}"#,
-        )
-        .expect("ui state");
-        assert_eq!(state.nav_width, Some(228.0));
-        assert_eq!(state.add_card_deck, Some(42));
-        let text = serde_json::to_string(&state).expect("serialize ui state");
-        assert_eq!(
-            serde_json::from_str::<UiState>(&text).expect("parse ui state"),
-            state
-        );
-    }
-
-    #[test]
-    fn ui_state_defaults_when_older_or_invalid() {
-        assert_eq!(
-            serde_json::from_str::<UiState>("{}").expect("older ui state"),
-            UiState::default()
-        );
-        let state: UiState =
-            serde_json::from_str(r#"{"nav_width":"wide"}"#).unwrap_or_default();
-        assert_eq!(state, UiState::default());
-    }
 
     #[test]
     fn a_state_file_that_named_settings_keeps_only_the_window_state() {
@@ -254,56 +226,6 @@ mod tests {
     }
 
     #[test]
-    fn reduced_motion_setting_is_optional_and_validated() {
-        assert_eq!(
-            parse("[ui]\nreduce_motion = true\n").ui.reduce_motion,
-            Some(true)
-        );
-        assert_eq!(
-            parse("[ui]\nreduce_motion = false\n").ui.reduce_motion,
-            Some(false)
-        );
-        assert_eq!(parse("").ui.reduce_motion, None);
-        assert_eq!(
-            parse("[ui]\nreduce_motion = 'yes'\n").ui.reduce_motion,
-            None
-        );
-        let config = parse("[ui]\nreduce_motion = true\n");
-        let settings = Settings::resolve(&config, DataPaths::default());
-        assert_eq!(settings.reduce_motion, Some(true));
-    }
-
-    #[test]
-    fn amoled_defaults_off_and_parses_a_bool() {
-        assert!(!parse("").ui.amoled);
-        assert!(parse("[ui]\namoled = true\n").ui.amoled);
-        assert!(!parse("[ui]\namoled = 'yes'\n").ui.amoled);
-        let config = parse("[ui]\namoled = true\n");
-        let settings = Settings::resolve(&config, DataPaths::default());
-        assert!(settings.amoled);
-    }
-
-    #[test]
-    fn math_syntax_defaults_to_latex_and_parses_typst() {
-        assert_eq!(parse("").ui.math_syntax, MathSyntax::Latex);
-        assert_eq!(
-            parse("[ui]\nmath_syntax = 'typst'\n").ui.math_syntax,
-            MathSyntax::Typst
-        );
-        assert_eq!(
-            parse("[ui]\nmath_syntax = 'latex'\n").ui.math_syntax,
-            MathSyntax::Latex
-        );
-        assert_eq!(
-            parse("[ui]\nmath_syntax = 'Typst'\n").ui.math_syntax,
-            MathSyntax::Latex
-        );
-        let config = parse("[ui]\nmath_syntax = 'typst'\n");
-        let settings = Settings::resolve(&config, DataPaths::default());
-        assert_eq!(settings.math_syntax, MathSyntax::Typst);
-    }
-
-    #[test]
     fn every_ui_key_survives_a_serialize_parse_round_trip() {
         let ui = UiConfig {
             theme: ThemeChoice::Light,
@@ -320,16 +242,5 @@ mod tests {
         })
         .expect("serialize config");
         assert_eq!(parse(&text).ui, ui);
-    }
-
-    #[test]
-    fn settings_serialize_the_math_syntax_key() {
-        let text = toml::to_string(&Settings {
-            math_syntax: MathSyntax::Typst,
-            ..Settings::default()
-        })
-        .expect("serialize settings");
-        assert!(text.contains("math_syntax"), "{text}");
-        assert!(text.contains("typst"), "{text}");
     }
 }

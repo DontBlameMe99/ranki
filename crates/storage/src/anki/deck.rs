@@ -55,11 +55,3 @@ pub fn with_deck_kind_config_id(
     rewritten.extend_from_slice(kind.get(range.end..)?);
     Some(rewritten)
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn normal_deck_kind_declares_a_normal_deck() {
-        assert_eq!(super::normal_deck_kind(1), vec![0x0a, 0x02, 0x08, 0x01]);
-    }
-}

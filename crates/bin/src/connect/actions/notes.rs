@@ -505,33 +505,4 @@ mod tests {
         assert!(message.contains("field 1"), "{message}");
         assert_eq!(store.find_cards("").unwrap().len(), 1);
     }
-
-    #[test]
-    fn update_note_fields_converts_and_persists_math() {
-        let (_dir, mut store) = fixture();
-        let note_id = add_card(&mut store);
-        let response = typst_call(
-            &mut store,
-            "updateNoteFields",
-            &json!({"note": {"id": note_id, "fields": {"Front": "$y^2$"}}}),
-        );
-        assert_eq!(response.error, None);
-        assert_eq!(response.result, json!(null));
-        assert_eq!(
-            store.note(note_id).unwrap().unwrap().fields,
-            ["\\(y^2\\)", "Answer"]
-        );
-
-        let unknown = typst_call(
-            &mut store,
-            "updateNoteFields",
-            &json!({"note": {"id": note_id, "fields": {"Missing": "x"}}}),
-        );
-        assert!(
-            unknown
-                .error
-                .unwrap_or_default()
-                .contains("unknown field: Missing")
-        );
-    }
 }

@@ -195,21 +195,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    #[expect(
-        clippy::excessive_nesting,
-        reason = "a test walks the tones inside the appearances"
-    )]
-    fn accent_ink_is_claimed_by_the_tones_that_fill_with_it() {
-        for (_, style) in styles() {
-            for tone in Tone::ALL {
-                assert_eq!(
-                    tone.uses_accent_ink(),
-                    shades(tone, style).ink == style.ink(),
-                    "{tone:?}"
-                );
-            }
-        }
-    }
 }

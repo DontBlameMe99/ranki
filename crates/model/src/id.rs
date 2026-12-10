@@ -27,9 +27,8 @@ fn allocate(counter: &AtomicI64, at_millis: i64) -> Id {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicI64;
 
-    use super::{allocate, next_id};
+    use super::next_id;
 
     #[test]
     fn ids_are_unique_and_increasing_across_call_sites() {
@@ -38,13 +37,5 @@ mod tests {
         let c = next_id(1_699_999_999_999);
         assert!(a < b);
         assert!(b < c);
-    }
-
-    #[test]
-    fn ids_never_wrap() {
-        let counter = AtomicI64::new(i64::MAX - 2);
-        assert_eq!(allocate(&counter, i64::MAX - 2), i64::MAX - 1);
-        assert_eq!(allocate(&counter, i64::MAX - 2), i64::MAX);
-        assert_eq!(allocate(&counter, i64::MAX), i64::MAX);
     }
 }

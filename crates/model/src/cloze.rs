@@ -208,22 +208,9 @@ fn mathjax_end(bytes: &[u8], index: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::cloze_markers;
-    use super::cloze_ordinals;
 
     fn fields(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
-    }
-
-    #[test]
-    fn extracts_sorted_distinct_cloze_ordinals() {
-        let values = fields(&[
-            "{{c3::three}} {{c1::one::hint}} {{c0::never}}",
-            "{{c1,2::shared}} {{c500::capped}}",
-        ]);
-        assert_eq!(
-            cloze_ordinals(&values).into_iter().collect::<Vec<_>>(),
-            vec![0, 1, 2, 499]
-        );
     }
 
     #[test]

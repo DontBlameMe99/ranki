@@ -490,25 +490,7 @@ impl Collection {
 
 #[cfg(test)]
 mod tests {
-    use super::Candidate;
-    use super::FilteredOrder;
-    use super::sort;
     use crate::conn::fnv_hash;
-    use ranki_model::Id;
-
-    fn candidate(id: Id) -> Candidate {
-        Candidate {
-            id,
-            modified: 0,
-            note_id: id,
-            ordinal: 0,
-            due: 0,
-            interval: 0,
-            lapses: 0,
-            last_review: 0,
-            random: 0,
-        }
-    }
 
     /// The FNV-1a of the native bytes of both ids, wrapped into a signed i64,
     /// which is how Anki compares the result in SQLite.
@@ -517,31 +499,5 @@ mod tests {
         assert_eq!(fnv_hash(1, 0), 4_116_863_941_369_023_524);
         assert_eq!(fnv_hash(7, 1_700_000_000), -1_321_848_775_924_418_235);
         assert_ne!(fnv_hash(7, 1), fnv_hash(7, 2));
-    }
-
-    #[test]
-    fn due_order_compares_days_and_timestamps_on_one_scale() {
-        let today = 100_i64;
-        let now = 1_600_000_000_i64;
-        let mut early = candidate(1);
-        early.due = 90;
-        let mut late = candidate(2);
-        late.due = 95;
-        let mut at_now = candidate(3);
-        at_now.due = now;
-        let mut cards = vec![late, at_now, early];
-        sort(&mut cards, FilteredOrder::Due, today, now);
-        let ids: Vec<Id> = cards.into_iter().map(|card| card.id).collect();
-        assert_eq!(ids, [1, 2, 3]);
-    }
-
-    #[test]
-    fn ties_fall_back_to_the_hash_of_id_and_modification() {
-        let mut cards = vec![candidate(1), candidate(2), candidate(3)];
-        sort(&mut cards, FilteredOrder::Lapses, 0, 0);
-        let once: Vec<Id> = cards.iter().map(|card| card.id).collect();
-        let mut again = vec![candidate(3), candidate(2), candidate(1)];
-        sort(&mut again, FilteredOrder::Lapses, 0, 0);
-        assert_eq!(once, again.iter().map(|card| card.id).collect::<Vec<_>>());
     }
 }

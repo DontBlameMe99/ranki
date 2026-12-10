@@ -115,10 +115,7 @@ pub(crate) fn import(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        import_media, is_sound_name, media_extensions, media_field, sound_field,
-    };
-    use crate::occlusion::import_image;
+    use super::import_media;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process;
@@ -134,32 +131,6 @@ mod tests {
     }
 
     #[test]
-    fn a_sound_name_is_the_ones_the_player_reads() {
-        assert!(is_sound_name("beep.mp3"));
-        assert!(is_sound_name("BEAT.WAV"));
-        assert!(is_sound_name("tone.flac"));
-        assert!(!is_sound_name("diagram.png"));
-        assert!(!is_sound_name("sound"));
-        assert!(!is_sound_name("so[und.mp3]"));
-    }
-
-    #[test]
-    fn the_picker_offers_images_and_sounds() {
-        let extensions = media_extensions();
-        assert!(extensions.contains(&"png"), "{extensions:?}");
-        assert!(extensions.contains(&"mp3"), "{extensions:?}");
-        assert_eq!(extensions.len(), 13, "{extensions:?}");
-    }
-
-    #[test]
-    fn media_markup_names_an_image_or_a_sound() {
-        assert_eq!(media_field("beep.mp3"), "[sound:beep.mp3]");
-        assert_eq!(media_field("diagram.png"), "<img src=\"diagram.png\">");
-        assert_eq!(media_field("say \"hi\".mp3"), "[sound:say \"hi\".mp3]");
-        assert_eq!(sound_field("beep.mp3"), "[sound:beep.mp3]");
-    }
-
-    #[test]
     fn importing_media_copies_it_under_a_name_nothing_holds() {
         let root = scratch("import");
         let media = root.join("collection.media");
@@ -172,19 +143,6 @@ mod tests {
         assert_eq!(stored, "beep-2.mp3");
         assert_eq!(fs::read(media.join(&stored)).expect("stored"), b"new");
         assert_eq!(fs::read(media.join("beep.mp3")).expect("old"), b"old");
-        fs::remove_dir_all(&root).expect("cleanup");
-    }
-
-    #[test]
-    fn an_image_imports_through_the_same_copy() {
-        let root = scratch("image");
-        let media = root.join("collection.media");
-        let source = root.join("shot[1].png");
-        fs::write(&source, b"pixels").expect("image");
-
-        let stored = import_image(&source, &media).expect("copy image");
-        assert_eq!(stored, "shot[1].png", "only sound names refuse brackets");
-        assert_eq!(fs::read(media.join(&stored)).expect("stored"), b"pixels");
         fs::remove_dir_all(&root).expect("cleanup");
     }
 

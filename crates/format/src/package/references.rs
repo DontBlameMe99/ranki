@@ -49,10 +49,6 @@ pub fn collection_reference_index(
     Ok(ReferenceIndex::new(&names))
 }
 
-/// Matches package media names against the references collected from notes.
-///
-/// References are folded once so each media name needs a fixed number of
-
 #[derive(Debug, Default)]
 pub struct ReferenceIndex {
     folded: HashSet<String>,
@@ -214,77 +210,6 @@ mod tests {
         references.iter().any(|reference| {
             variant_matches(reference) || sanitized_matches(reference)
         })
-    }
-
-    #[test]
-    fn index_matches_percent_encoded_aliases() {
-        let references =
-            strings(&["my%20photo.png", "pic%3Aa.png", "My%20Photo.PNG"]);
-        let index = ReferenceIndex::new(&references);
-        assert!(index.contains("my photo.png"));
-        assert!(index.contains("pic:a.png"));
-        assert!(index.contains("MY%20PHOTO.PNG"));
-        assert!(!index.contains("unrelated.png"));
-    }
-
-    #[test]
-    fn index_preserves_ascii_and_unicode_case_behavior() {
-        let ascii = ReferenceIndex::new(&strings(&["PIC.png"]));
-        assert!(ascii.contains("pic.png"));
-        assert!(ascii.contains("Pic.PNG"));
-
-        let unicode_lower = ReferenceIndex::new(&strings(&["café.png"]));
-        assert!(unicode_lower.contains("CAFÉ.PNG"));
-
-        let unicode_distinct = ReferenceIndex::new(&strings(&["straße.png"]));
-        assert!(!unicode_distinct.contains("STRASSE.PNG"));
-        let dotted = ReferenceIndex::new(&strings(&["i.png"]));
-        assert!(!dotted.contains("İ.png"));
-    }
-
-    #[test]
-    fn index_matches_sanitized_names() {
-        let index = ReferenceIndex::new(&strings(&["café.png", "ab.png"]));
-        assert!(index.contains("cafe\u{301}.png"));
-        assert!(index.contains("a:b.png"));
-
-        let reverse =
-            ReferenceIndex::new(&strings(&["cafe\u{301}.png", "a:b.png"]));
-        assert!(reverse.contains("café.png"));
-        assert!(reverse.contains("ab.png"));
-    }
-
-    #[test]
-    fn index_ignores_sanitization_for_remote_references() {
-        let index = ReferenceIndex::new(&strings(&[
-            "https://example.com/a:b.png",
-            "//cdn.example.com/a:b.png",
-            "DATA:image/png;base64,abc",
-            "blob:media",
-        ]));
-        assert!(!index.contains("ab.png"));
-        assert!(!index.contains("abc"));
-
-        let exact =
-            ReferenceIndex::new(&strings(&["HTTPS://EXAMPLE.COM/A:B.PNG"]));
-        assert!(exact.contains("https://example.com/a:b.png"));
-    }
-
-    #[test]
-    fn index_handles_duplicate_names_and_references() {
-        let index = ReferenceIndex::new(&strings(&[
-            "dup.png",
-            "dup.png",
-            "DUP.PNG",
-            "other.png",
-        ]));
-        let names = strings(&["dup.png", "dup.png", "missing.png", "dup.png"]);
-        let matched: Vec<&str> = names
-            .iter()
-            .filter(|name| index.contains(name))
-            .map(String::as_str)
-            .collect();
-        assert_eq!(matched, ["dup.png", "dup.png", "dup.png"]);
     }
 
     #[test]

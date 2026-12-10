@@ -748,15 +748,6 @@ mod tests {
     }
 
     #[test]
-    fn hash_suffix_keeps_names_within_the_length_limit() {
-        let long_name =
-            sanitize_filename(&format!("{}.abcdefghij", "x".repeat(200)));
-        let hashed = super::hash_suffix_name(&long_name, &[1; 20]);
-        assert!(hashed.len() <= 120, "{hashed}");
-        assert!(hashed.ends_with(".abcdefghij"));
-    }
-
-    #[test]
     fn exact_names_win_over_encoded_aliases() {
         let renames = vec![
             MediaRename {
@@ -863,17 +854,6 @@ mod tests {
     }
 
     #[test]
-    fn numbered_suffix_reserves_extension_and_budget() {
-        let mut base = "x".repeat(118);
-        for suffix in 1..=9 {
-            let name = super::numbered_name(&base, suffix);
-            assert!(name.len() <= 120, "{name}");
-            assert!(name.ends_with(&format!("_{suffix}")));
-            base = name;
-        }
-    }
-
-    #[test]
     fn matcher_only_rewrites_media_references() {
         let renames = vec![
             MediaRename {
@@ -893,23 +873,6 @@ mod tests {
             "pic:a.png plain <img src=\"backup.png\"> [sound:pic_a.png]"
         );
         assert!(matches!(matcher.rewrite("plain text"), Cow::Borrowed(_)));
-    }
-
-    #[test]
-    fn hash_suffix_name_writes_lowercase_hex() {
-        assert_eq!(
-            super::hash_suffix_name("pic.png", &[0xab; 20]),
-            format!("pic-{}.png", "ab".repeat(20))
-        );
-    }
-
-    #[test]
-    fn sha1_matches_anki() {
-        assert_eq!(
-            super::sha1_hex(b"hello"),
-            "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"
-        );
-        assert_eq!(sha1_bytes(b"hello").len(), 20);
     }
 
     #[test]

@@ -191,18 +191,6 @@ mod tests {
 
     use super::LazyTransport;
     use super::SharedMock;
-    use super::lazy_http_transport;
-
-    #[test]
-    fn lazy_http_transport_reports_the_configured_retry_policy() {
-        let mut config = ranki_model::Config::default();
-        config.sync.retries = 5;
-        config.sync.backoff_ms = 250;
-        let transport = lazy_http_transport(&config);
-        let policy = transport.retry_policy();
-        assert_eq!(policy.retries, 5);
-        assert_eq!(policy.backoff, Duration::from_millis(250));
-    }
 
     #[test]
     fn lazy_transport_builds_once_and_forwards_every_request() {

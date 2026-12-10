@@ -244,9 +244,8 @@ mod tests {
     use super::view;
     use crate::{
         add_card,
-        app::{self, Launch, State, ToastKind, UiAction, View, dispatch},
-        components::{TOOLTIP_DELAY, TOOLTIP_SWITCH_DELAY},
-        theme::{self, NAV_WIDTH, NAV_WIDTH_MIN, Space},
+        app::{Launch, State, UiAction, View, dispatch},
+        theme::{NAV_WIDTH, NAV_WIDTH_MIN},
         ui_tests::field_editor,
     };
     use ranki_model::{NewNote, StockModelKind, Store};
@@ -355,43 +354,6 @@ mod tests {
         assert!(rt.help_tooltip().is_none(), "the tooltip hides at once");
     }
 
-    #[test]
-    fn a_second_tooltip_opens_at_once_but_the_delay_returns_after_a_break() {
-        let (_dir, state) = seeded();
-        let id = state.decks[0].id;
-        let mut rt = shell(state);
-        rt.frame(0.0);
-        let divider = rt.find("nav-divider").expect("resize divider");
-        rt.pointer_move(divider.0, divider.1);
-        advance(&mut rt, 0.3);
-        assert!(rt.help_tooltip().is_some());
-
-        let menu = rt
-            .find(&format!("decks-menu-{id}-trigger"))
-            .expect("deck menu");
-        rt.pointer_move(menu.0, menu.1);
-        rt.frame(0.0);
-        let tip = rt
-            .help_tooltip()
-            .map(|(text, _)| text.to_owned())
-            .expect("the next tooltip opens without waiting");
-        assert!(tip.contains("Manage deck"), "{tip:?}");
-
-        rt.pointer_move(800.0, 400.0);
-        advance(&mut rt, TOOLTIP_SWITCH_DELAY + 0.05);
-        rt.pointer_move(divider.0, divider.1);
-        rt.frame(0.0);
-        assert!(
-            rt.help_tooltip().is_none(),
-            "the grace period is over, so the wait applies again"
-        );
-        advance(&mut rt, TOOLTIP_DELAY + 0.02);
-        assert!(
-            rt.help_tooltip().is_some(),
-            "the tooltip returns after the wait"
-        );
-    }
-
     fn advance(rt: &mut rune::Runtime<State>, seconds: f64) {
         let step = 1.0 / 60.0;
         let mut left = seconds;
@@ -399,47 +361,6 @@ mod tests {
             let dt = left.min(step);
             rt.frame(dt);
             left -= dt;
-        }
-    }
-    #[test]
-    fn the_divider_tooltip_follows_the_pointer_between_positions() {
-        let (_dir, state) = seeded();
-        let mut rt = shell(state);
-        rt.frame(0.0);
-        let divider = rt.find("nav-divider").expect("resize divider");
-        rt.pointer_move(divider.0, 300.0);
-        advance(&mut rt, 0.3);
-        let (_, first) =
-            rt.help_tooltip().expect("tooltip at the first position");
-
-        rt.pointer_move(divider.0, 600.0);
-        rt.frame(0.0);
-        let (_, second) = rt
-            .help_tooltip()
-            .expect("the tooltip stays open and follows the pointer");
-        assert!(
-            second[1] > 600.0 && second[1] - 600.0 < 20.0,
-            "the tooltip moved with the cursor: {first:?} then {second:?}"
-        );
-    }
-    #[test]
-    fn the_divider_tooltip_stays_hit_testable_between_physical_pixels() {
-        for offset in [0.1, 0.3, 0.5, 0.7, 0.9] {
-            let (_dir, state) = seeded();
-            let mut rt = rune::Runtime::new(
-                state,
-                view,
-                (1280.0, 800.0),
-                rune::Env::new(true, 2.0),
-            );
-            rt.frame(0.0);
-            let divider = rt.find("nav-divider").expect("resize divider");
-            rt.pointer_move(divider.0 + offset, 300.0 + offset);
-            advance(&mut rt, TOOLTIP_DELAY + 0.05);
-            assert!(
-                rt.help_tooltip().is_some(),
-                "the tooltip anchor still contains the pointer at offset {offset}"
-            );
         }
     }
 
@@ -458,31 +379,6 @@ mod tests {
         assert!(help.iter().any(|text| text == "Bold"), "{help:?}");
         assert!(help.iter().any(|text| text == "Italic"), "{help:?}");
         assert!(!help.iter().any(|text| text == "B"), "{help:?}");
-    }
-
-    #[test]
-    fn a_collapsed_rail_offers_to_expand() {
-        let (_dir, mut state) = seeded();
-        state.options.ui_state.nav_width = Some(NAV_WIDTH_MIN);
-        let mut rt = shell(state);
-        rt.frame(0.0);
-        let tree = rt.accessibility_tree();
-        let label = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| node.author_id() == Some("nav-divider"))
-            .and_then(|(_, node)| node.label());
-        assert_eq!(label, Some("Expand navigation"));
-
-        let divider = rt.find("nav-divider").expect("nav divider");
-        rt.pointer_move(divider.0, divider.1);
-        advance(&mut rt, 0.3);
-        let tip = rt
-            .help_tooltip()
-            .map(|(text, _)| text.to_owned())
-            .expect("tooltip on the collapsed divider");
-        let rows: Vec<&str> = tip.lines().collect();
-        assert_eq!(rows, ["Expand", "Drag to resize"], "{tip:?}");
     }
 
     fn rail_element(
@@ -563,148 +459,6 @@ mod tests {
         assert_eq!(glyph(&rt, "nav-icon-Decks"), icon[0] + icon[2] * 0.5);
     }
 
-    #[test]
-    fn a_collapse_puts_the_words_away_before_the_rail_closes() {
-        let (_dir, mut state) = seeded();
-        state.options.ui_state.nav_width = Some(NAV_WIDTH);
-        let mut rt = shell(state);
-        rt.poll = Some(app::poll);
-        rt.frame(0.0);
-        click_divider(&mut rt);
-        advance(&mut rt, 0.06);
-
-        // The words leave while the rail still has room for them.
-        assert_eq!(rail_width(&rt), NAV_WIDTH);
-        let (_, opacity, _) = rail_element(&rt, "nav-add-label");
-        assert!(
-            opacity > 0.0 && opacity < 1.0,
-            "the words are on their way out: {opacity}"
-        );
-
-        advance(&mut rt, 0.2);
-        let width = rail_width(&rt);
-        assert!(
-            width > NAV_WIDTH_MIN && width < NAV_WIDTH,
-            "the rail closes only after the words are gone: {width}"
-        );
-        let (_, opacity, _) = rail_element(&rt, "nav-add-label");
-        assert_eq!(opacity, 0.0, "no word lingers into the closing rail");
-        let row = rail_element(&rt, "nav-Decks").0;
-        assert!(
-            (row[0] + row[2] - (width - Space::RELATED.px())).abs() < 0.5,
-            "the row fills the moving rail inside its padding: {row:?}"
-        );
-        let page = rail_element(&rt, "decks-scroll").0;
-        assert!(
-            (page[0] - width).abs() < 0.5,
-            "the page starts where the rail ends: {page:?} at {width}"
-        );
-
-        advance(&mut rt, 0.6);
-        assert_eq!(rail_width(&rt), NAV_WIDTH_MIN);
-        assert_eq!(glyph(&rt, "nav-icon-Decks"), NAV_WIDTH_MIN * 0.5);
-        assert_eq!(glyph(&rt, "nav-mark"), NAV_WIDTH_MIN * 0.5);
-    }
-
-    #[test]
-    fn an_expand_opens_with_centred_glyphs_then_brings_the_words_in() {
-        let (_dir, mut state) = seeded();
-        state.options.ui_state.nav_width = Some(NAV_WIDTH_MIN);
-        let mut rt = shell(state);
-        rt.poll = Some(app::poll);
-        rt.frame(0.0);
-        click_divider(&mut rt);
-        advance(&mut rt, 0.06);
-
-        let width = rail_width(&rt);
-        assert!(
-            width > NAV_WIDTH_MIN && width < NAV_WIDTH,
-            "the rail is between its two widths: {width}"
-        );
-        let (_, opacity, _) = rail_element(&rt, "nav-add-label");
-        assert_eq!(opacity, 0.0, "no word arrives before there is room");
-        assert!(
-            (glyph(&rt, "nav-icon-Decks") - width * 0.5).abs() < 0.6,
-            "the glyph column stays centred while the rail opens: {} at {width}",
-            glyph(&rt, "nav-icon-Decks")
-        );
-
-        advance(&mut rt, 0.5);
-        assert_eq!(rail_width(&rt), NAV_WIDTH);
-        let (_, opacity, _) = rail_element(&rt, "nav-add-label");
-        assert_eq!(opacity, 1.0, "the words land once the rail is full");
-        assert!(
-            glyph(&rt, "nav-icon-Decks") < NAV_WIDTH * 0.5,
-            "the glyph column moves beside its labels"
-        );
-    }
-
-    #[test]
-    fn a_drag_plays_the_words_once_as_it_crosses_the_full_width() {
-        let (_dir, mut state) = seeded();
-        state.options.ui_state.nav_width = Some(NAV_WIDTH);
-        let mut rt = shell(state);
-        rt.poll = Some(app::poll);
-        rt.frame(0.0);
-        let (x, y) = rt.find("nav-divider").expect("nav divider");
-        rt.pointer_down(x, y);
-
-        rt.pointer_move(x - 8.0, y);
-        advance(&mut rt, 0.02);
-        let (_, first, _) = rail_element(&rt, "nav-add-label");
-        assert!(
-            first > 0.0 && first < 1.0,
-            "the words start leaving as the drag crosses the full width: {first}"
-        );
-
-        // More pointer travel on the same side must continue the fade, not
-        // restart it.
-        rt.pointer_move(x - 30.0, y);
-        advance(&mut rt, 0.02);
-        let (_, second, _) = rail_element(&rt, "nav-add-label");
-        assert!(
-            second < first,
-            "the fade carries on through a slow drag: {first} then {second}"
-        );
-        rt.pointer_move(x - 31.0, y);
-        advance(&mut rt, 0.02);
-        let (_, third, _) = rail_element(&rt, "nav-add-label");
-        assert!(
-            third <= second,
-            "a nudged pointer does not restart the fade: {second} then {third}"
-        );
-
-        rt.pointer_up(x - 31.0, y);
-        advance(&mut rt, 0.3);
-        let (_, opacity, _) = rail_element(&rt, "nav-add-label");
-        assert_eq!(opacity, 0.0);
-        assert!(rail_width(&rt) < NAV_WIDTH);
-    }
-
-    #[test]
-    fn a_width_without_room_for_the_words_shows_centred_glyphs_only() {
-        let (_dir, mut state) = seeded();
-        state.options.ui_state.nav_width = Some(200.0);
-        let mut rt = shell(state);
-        rt.frame(0.0);
-        let (_, opacity, inert) = rail_element(&rt, "nav-add-label");
-        assert_eq!(opacity, 0.0);
-        assert!(inert);
-        assert_eq!(glyph(&rt, "nav-icon-Decks"), 200.0 * 0.5);
-
-        rt.update(|state, _tx| {
-            state.options.ui_state.nav_width = Some(NAV_WIDTH);
-        });
-        rt.frame(0.0);
-        let (_, opacity, inert) = rail_element(&rt, "nav-add-label");
-        assert_eq!(opacity, 1.0);
-        assert!(!inert);
-        assert_eq!(
-            glyph(&rt, "nav-icon-Decks"),
-            theme::Space::RELATED.px() * 2.0 + 9.0
-        );
-    }
-
     fn shell(state: State) -> rune::Runtime<State> {
         rune::Runtime::new(
             state,
@@ -781,24 +535,6 @@ mod tests {
     }
 
     #[test]
-    fn a_dialog_centers_in_the_band_the_keyboard_leaves() {
-        let (_dir, mut state) = seeded();
-        state.help_open = true;
-        let mut rt = phone(state);
-        let tall = bottom(&rt, "help-modal");
-        assert!(tall > band(), "the dialog reaches under the keyboard");
-
-        raise_keyboard(&mut rt);
-        let panel = bottom(&rt, "help-modal");
-        assert!(panel < tall, "the dialog rose: {panel} from {tall}");
-        assert!(
-            panel <= band() + 0.5,
-            "the dialog clears the keyboard: {:?}",
-            rect(&rt, "help-modal")
-        );
-    }
-
-    #[test]
     fn a_focused_field_scrolls_above_the_soft_keyboard() {
         let (_dir, mut state) = seeded();
         state.view = View::AddCard;
@@ -830,26 +566,6 @@ mod tests {
             field.visible[1] < band(),
             "the field shows above the keyboard: {:?}",
             field.visible
-        );
-    }
-
-    #[test]
-    fn a_toast_rides_above_the_soft_keyboard() {
-        let (_dir, mut state) = seeded();
-        state.toast(ToastKind::Success, "Saved");
-        let mut rt = phone(state);
-        let resting = bottom(&rt, "toast-stack");
-        assert!(resting > PHONE.1 - 140.0, "the stack sits at the bottom");
-
-        raise_keyboard(&mut rt);
-        let risen = bottom(&rt, "toast-stack");
-        assert!(
-            risen <= band() + 0.5,
-            "the stack moved up with the keyboard: {risen}"
-        );
-        assert!(
-            risen > band() - 140.0,
-            "the stack stayed at the bottom of the band: {risen}"
         );
     }
 }

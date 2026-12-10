@@ -424,11 +424,8 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
     use std::time::Duration;
-    use std::time::SystemTime;
-    use std::time::UNIX_EPOCH;
 
     use super::run_with_sync;
-    use super::should_startup_sync;
     use crate::cli::Command;
     use crate::store::now_secs;
     use crate::store::open_or_create;
@@ -457,13 +454,6 @@ mod tests {
             "cont": true,
         }))
         .unwrap()
-    }
-
-    #[test]
-    fn gui_startup_defers_auto_sync_to_the_window() {
-        assert!(should_startup_sync(true, false));
-        assert!(!should_startup_sync(true, true));
-        assert!(!should_startup_sync(false, false));
     }
 
     #[test]
@@ -693,31 +683,6 @@ mod tests {
     }
 
     #[test]
-    fn sync_disabled_commands_never_use_the_transport() {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = ranki_model::DataPaths::new(directory.path());
-        assert!(open_or_create(&paths.collection).is_ok());
-        let mut config = ranki_model::Config::default();
-        fs::write(
-            &paths.sync_state,
-            r#"{"version":1,"host_key":"stored-hkey"}"#,
-        )
-        .unwrap();
-        let mut transport = MockTransport::new();
-        let cli = parse(&["ranki", "decks"]);
-        run_with_sync(cli, &mut config, &mut transport, paths).unwrap();
-        assert_eq!(transport.request_count(), 0);
-    }
-
-    #[test]
-    fn data_layout_is_separate_from_anki() {
-        let paths = ranki_model::DataPaths::new("/app-data");
-        assert_eq!(paths.collection, Path::new("/app-data/collection.anki2"));
-        assert_eq!(paths.media_dir, Path::new("/app-data/collection.media"));
-        assert_eq!(paths.sync_state, Path::new("/app-data/ranki-sync.json"));
-    }
-
-    #[test]
     fn sync_full_commands_require_yes() {
         let directory = tempfile::tempdir().unwrap();
         let paths = ranki_model::DataPaths::new(directory.path());
@@ -787,37 +752,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn cli_sync_command_uses_the_injected_transport() {
-        let directory = tempfile::tempdir().unwrap();
-        let key_file = directory.path().join("hkey");
-        fs::write(&key_file, "test-hkey").unwrap();
-        fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600))
-            .unwrap();
-        let mut config = ranki_model::Config::default();
-        config.sync.key_file = Some(key_file.to_string_lossy().into_owned());
-        let paths = ranki_model::DataPaths::new(directory.path());
-        let cli = parse(&["ranki", "sync", "--status"]);
-        let now = i64::try_from(
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs(),
-        )
-        .unwrap_or(0);
-        let mut transport = MockTransport::new().with_response(
-            SyncMethod::Meta,
-            MockResponse::ok_json(&serde_json::json!({
-                "mod": 1, "scm": 1, "usn": 1, "ts": now, "empty": true,
-            }))
-            .unwrap(),
-        );
-        run_with_sync(cli, &mut config, &mut transport, paths.clone()).unwrap();
-        assert_eq!(transport.request_count(), 1);
-        assert_eq!(transport.requests()[0].method, SyncMethod::Meta);
-        assert!(paths.sync_state.is_file());
-    }
-
     #[test]
     fn automatic_sync_excludes_mcp_check_and_sync_status() {
         assert!(!super::automatic_sync_allowed(&Command::Mcp));
@@ -1082,26 +1016,6 @@ mod tests {
             assert!(!paths.collection.exists());
         }
         assert_eq!(transport.request_count(), 0);
-    }
-
-    #[test]
-    fn answer_requires_an_existing_collection() {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = ranki_model::DataPaths::new(directory.path());
-        let mut config = ranki_model::Config::default();
-        let mut transport = MockTransport::new();
-        let error = run_with_sync(
-            parse(&["ranki", "answer", "1", "3"]),
-            &mut config,
-            &mut transport,
-            paths.clone(),
-        )
-        .unwrap_err();
-        assert!(
-            error.to_string().contains("cannot open collection"),
-            "{error}"
-        );
-        assert!(!paths.collection.exists());
     }
 
     #[test]

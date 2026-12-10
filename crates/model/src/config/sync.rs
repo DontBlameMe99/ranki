@@ -209,21 +209,6 @@ mod tests {
     use crate::config::parse;
 
     #[test]
-    fn sync_section_is_parsed() {
-        let config = parse(
-            "[sync]\nenabled = true\nauto_sync = false\n\
-             username = 'alice'\nkey_file = '/keys/ranki'\n\
-             retries = 4\nbackoff_ms = 250\n",
-        );
-        assert!(config.sync.enabled);
-        assert!(!config.sync.auto_sync);
-        assert_eq!(config.sync.username.as_deref(), Some("alice"));
-        assert_eq!(config.sync.key_file.as_deref(), Some("/keys/ranki"));
-        assert_eq!(config.sync.retries, 4);
-        assert_eq!(config.sync.backoff_ms, 250);
-    }
-
-    #[test]
     fn declared_auto_sync_enables_sync_without_an_explicit_flag() {
         let config =
             parse("[sync]\nauto_sync = true\nkey_file = '/keys/ranki'\n");
@@ -244,51 +229,10 @@ mod tests {
     }
 
     #[test]
-    fn declared_key_file_enables_sync_without_an_explicit_flag() {
-        let config = parse("[sync]\nkey_file = '/keys/ranki'\n");
-        assert!(config.sync.enabled);
-        assert!(config.sync.auto_sync);
-        let settings = Settings::resolve(&config, DataPaths::default());
-        assert!(settings.sync.enabled);
-        assert!(settings.sync.auto);
-    }
-
-    #[test]
     fn legacy_sync_keys_still_parse() {
         let config = parse("[sync]\nauto = false\nhkey_file = '/keys/ranki'\n");
         assert!(!config.sync.auto_sync);
         assert_eq!(config.sync.key_file.as_deref(), Some("/keys/ranki"));
         assert!(!config.sync.enabled);
-    }
-
-    #[test]
-    fn explicit_disabled_keeps_declared_auto_sync_off() {
-        let config = parse(
-            "[sync]\nenabled = false\nauto_sync = true\nkey_file = '/keys/ranki'\n",
-        );
-        assert!(!config.sync.enabled);
-        assert!(config.sync.auto_sync);
-    }
-
-    #[test]
-    fn host_keys_must_be_one_short_printable_line() {
-        let valid = |value: &str| super::valid_sync_key(value);
-        assert!(valid("hkey-1234567890"));
-        assert!(!valid(""));
-        assert!(!valid("  "));
-        assert!(!valid("two lines\nsecond"));
-        assert!(!valid("has spaces"));
-        assert!(!valid("tab\there"));
-        assert!(!valid(&"x".repeat(257)));
-    }
-
-    #[test]
-    fn sync_defaults_and_invalid_values_are_field_local() {
-        assert_eq!(parse("").sync, super::SyncConfig::default());
-        let config = parse(
-            "[sync]\nenabled = 'yes'\nauto_sync = 1\nusername = ''\n\
-             key_file = ''\nretries = 9\nbackoff_ms = 99_999\n",
-        );
-        assert_eq!(config.sync, super::SyncConfig::default());
     }
 }

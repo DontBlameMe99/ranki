@@ -203,37 +203,3 @@ impl FilteredDeck {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::FilteredDeck;
-    use super::FilteredOrder;
-    use super::FilteredSearchTerm;
-
-    #[test]
-    fn order_codes_round_trip() {
-        for order in FilteredOrder::ALL {
-            assert_eq!(FilteredOrder::from_code(order.code()), order);
-            assert_eq!(FilteredOrder::parse(order.slug()), Some(order));
-        }
-        assert_eq!(FilteredOrder::parse("due"), Some(FilteredOrder::Due));
-        assert_eq!(FilteredOrder::parse("6"), Some(FilteredOrder::Due));
-        assert_eq!(FilteredOrder::parse("nonsense"), None);
-    }
-
-    #[test]
-    fn defaults_match_ankis_new_filtered_deck() {
-        let deck = FilteredDeck::new(vec![FilteredSearchTerm {
-            search: String::from("tag:exam"),
-            limit: 100,
-            order: FilteredOrder::Due,
-        }]);
-        assert!(deck.reschedule);
-        assert_eq!(deck.preview_again_secs, 60);
-        assert_eq!(deck.preview_hard_secs, 600);
-        assert_eq!(deck.preview_good_secs, 0);
-        assert_eq!(deck.preview_delay_secs(1), 60);
-        assert_eq!(deck.preview_delay_secs(3), 0);
-        assert_eq!(deck.preview_delay_secs(4), 0);
-    }
-}

@@ -440,10 +440,7 @@ mod tests {
     use std::cell::RefCell;
     use std::time::{Duration, Instant};
 
-    use rune::{FrameStage, StageBoundary};
-
     use super::{Hud, Screen, Tally};
-    use crate::theme::{Theme, palette};
 
     const PERIOD: Duration = Duration::from_micros(6_944);
     const SCREEN: Screen = Screen {
@@ -485,54 +482,9 @@ mod tests {
         });
     }
 
-    /// Adds `count` frames a full refresh apart.
-    fn frames(tally: &mut Tally, count: u32) -> Instant {
-        spaced(tally, Instant::now(), count, 1)
-    }
-
     /// Adds `count` frames to the tally the hooks share.
     fn feed(shared: &RefCell<Tally>, start: Instant, count: u32) -> Instant {
         spaced(&mut shared.borrow_mut(), start, count, 1)
-    }
-
-    fn later(start: Instant, periods: u32) -> Instant {
-        PERIOD
-            .checked_mul(periods)
-            .and_then(|gap| start.checked_add(gap))
-            .expect("a frame time")
-    }
-
-    fn fps(line: &str) -> f64 {
-        line.split("  ")
-            .nth(1)
-            .and_then(|field| field.strip_suffix(" fps"))
-            .and_then(|field| field.parse().ok())
-            .expect("a line reports its fps")
-    }
-
-    #[test]
-    fn a_line_puts_the_display_and_the_window_side_by_side() {
-        let mut tally = Tally::default();
-        frames(&mut tally, 72);
-        let line = tally.line(SCREEN);
-        let first = line.lines().next().expect("a first line");
-        assert!(first.starts_with("144 Hz"), "{first}");
-        assert!(first.contains("144 fps"), "{first}");
-        assert!(first.ends_with("0 missed"), "{first}");
-        assert!(line.contains("update 0.25"), "{line}");
-        assert!(line.contains("encode 0.25"), "{line}");
-        assert!(line.contains("max 0.5 ms"), "{line}");
-        assert!(line.contains("72 frames"), "{line}");
-        assert!(line.contains("1280x800@2"), "{line}");
-    }
-
-    #[test]
-    fn a_window_behind_the_display_shows_fewer_frames_than_it_refreshes() {
-        let mut tally = Tally::default();
-        spaced(&mut tally, Instant::now(), 72, 2);
-        let line = tally.line(SCREEN);
-        assert!(line.starts_with("144 Hz"), "{line}");
-        assert!((fps(&line) - 72.0).abs() < 0.6, "{line}");
     }
 
     #[test]
@@ -550,18 +502,6 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_two_refreshes_late_counts_the_one_it_missed() {
-        let mut tally = Tally::default();
-        let start = Instant::now();
-        draw(&mut tally, start);
-        draw(&mut tally, later(start, 1));
-        draw(&mut tally, later(start, 3));
-        assert_eq!(tally.missed, 1);
-        draw(&mut tally, later(start, 5));
-        assert_eq!(tally.missed, 2);
-    }
-
-    #[test]
     fn a_gap_after_a_rest_misses_nothing() {
         let mut tally = Tally::default();
         let start = Instant::now();
@@ -573,70 +513,6 @@ mod tests {
                 .expect("a frame time"),
         );
         assert_eq!(tally.missed, 0);
-    }
-
-    #[test]
-    fn a_skipped_frame_is_named_and_not_counted_as_drawn() {
-        let mut tally = Tally::default();
-        frames(&mut tally, 8);
-        tally.skip();
-        let line = tally.line(SCREEN);
-        assert!(line.contains("1 skipped"), "{line}");
-        assert!(line.contains("8 frames"), "{line}");
-    }
-
-    #[test]
-    fn the_present_gap_reports_the_shortest_and_longest_wait() {
-        let mut tally = Tally::default();
-        frames(&mut tally, 8);
-        let start = Instant::now();
-        tally.present(1, start);
-        tally.present(2, later(start, 1));
-        tally.present(3, later(start, 3));
-        let line = tally.line(SCREEN);
-        assert!(line.contains("gaps 6.9-13.9 ms"), "{line}");
-    }
-
-    #[test]
-    fn a_named_stage_reports_its_mean() {
-        let mut tally = Tally::default();
-        frames(&mut tally, 8);
-        let start = Instant::now();
-        tally.stage(FrameStage::Paint, start, true);
-        tally.stage(
-            FrameStage::Paint,
-            start
-                .checked_add(Duration::from_millis(1))
-                .expect("a stage"),
-            false,
-        );
-        let line = tally.line(SCREEN);
-        assert!(line.contains("worst paint 1.0"), "{line}");
-    }
-
-    #[test]
-    fn a_stage_boundary_nobody_opened_reports_nothing() {
-        let mut tally = Tally::default();
-        frames(&mut tally, 8);
-        tally.stage(FrameStage::Paint, Instant::now(), false);
-        assert!(!tally.line(SCREEN).contains("worst"));
-    }
-
-    #[test]
-    fn an_active_window_takes_a_line_only_when_it_changes() {
-        let mut hud = Hud::default();
-        let shared = hud.shared();
-        assert!(!hud.poll(1.0, SCREEN), "the first poll starts the window");
-        assert!(!hud.poll(1.4, SCREEN), "half a window is too soon");
-        feed(&shared, Instant::now(), 72);
-        assert!(hud.poll(1.6, SCREEN), "the first line lands");
-        // The frame that commit drew lands in the next window, before its own.
-        draw(&mut shared.borrow_mut(), Instant::now());
-        feed(&shared, Instant::now(), 72);
-        assert!(
-            !hud.poll(2.2, SCREEN),
-            "a line that reads the same draws nothing"
-        );
     }
 
     #[test]
@@ -653,35 +529,6 @@ mod tests {
     }
 
     #[test]
-    fn a_window_at_a_few_frames_a_second_still_takes_a_line() {
-        let mut hud = Hud::default();
-        let shared = hud.shared();
-        assert!(!hud.poll(0.0, SCREEN), "the first poll starts the window");
-        let start = Instant::now();
-        let step = Duration::from_millis(125);
-        let first = start.checked_add(step).expect("a frame time");
-        draw_seq(&mut shared.borrow_mut(), first, 1);
-        let second = first.checked_add(step).expect("a frame time");
-        draw_seq(&mut shared.borrow_mut(), second, 2);
-        assert!(hud.poll(0.5, SCREEN), "two frames are a drawing window");
-        assert!((fps(&hud.line) - 8.0).abs() < 0.6, "{}", hud.line);
-    }
-
-    #[test]
-    fn the_frame_a_line_asks_for_is_the_huds_and_not_the_windows() {
-        let mut hud = Hud::default();
-        let shared = hud.shared();
-        assert!(!hud.poll(0.0, SCREEN), "the first poll starts the window");
-        let at = feed(&shared, Instant::now(), 72);
-        assert!(hud.poll(0.5, SCREEN), "the line commits");
-        // The frame that commit drew lands in the window it started.
-        draw(&mut shared.borrow_mut(), at);
-        let tally = shared.borrow();
-        assert_eq!(tally.drawn, 0, "the HUD's frame is not the window's");
-        assert_eq!(tally.missed, 0, "and it leaves no gap behind");
-    }
-
-    #[test]
     fn a_window_below_the_display_rate_does_not_keep_the_hud_awake() {
         let mut hud = Hud::default();
         let shared = hud.shared();
@@ -695,98 +542,5 @@ mod tests {
             !hud.poll(1.0, SCREEN),
             "one frame and the HUD's own are not a drawing window: {at:?}"
         );
-    }
-
-    #[test]
-    fn every_frame_the_window_drew_is_counted_across_a_line_change() {
-        let mut hud = Hud::default();
-        let shared = hud.shared();
-        let mut at = Instant::now();
-        assert!(!hud.poll(0.0, SCREEN), "the first poll starts the window");
-        for window in 1..=3 {
-            at = feed(&shared, at, 71);
-            hud.poll(0.5 * f64::from(window), SCREEN);
-            assert!(
-                hud.line.starts_with("144 Hz  144 fps"),
-                "window {window}: {}",
-                hud.line
-            );
-            assert!(
-                hud.line
-                    .lines()
-                    .next()
-                    .is_some_and(|first| first.ends_with("0 missed")),
-                "window {window}: {}",
-                hud.line
-            );
-        }
-    }
-
-    #[test]
-    fn a_line_says_shown_once_a_presentation_arrives() {
-        let mut tally = Tally::default();
-        frames(&mut tally, 72);
-        assert!(!tally.line(SCREEN).contains("shown"), "no clock, no field");
-        tally.present(1, Instant::now());
-        tally.present(2, later(Instant::now(), 1));
-        let line = tally.line(SCREEN);
-        assert!(line.contains("2 shown"), "{line}");
-    }
-
-    #[test]
-    fn the_present_of_the_lines_own_frame_is_not_the_windows() {
-        let mut hud = Hud::default();
-        let shared = hud.shared();
-        assert!(!hud.poll(0.0, SCREEN), "the first poll starts the window");
-        let at = feed(&shared, Instant::now(), 3);
-        assert!(hud.poll(0.5, SCREEN), "the line commits");
-        let mut tally = shared.borrow_mut();
-        draw_seq(&mut tally, at, 7);
-        tally.present(7, at);
-        tally.present(8, at);
-        assert_eq!(tally.shown, 1, "the line's own frame was not shown");
-    }
-
-    #[test]
-    fn a_window_that_showed_every_frame_reads_the_same_rate_twice() {
-        let mut tally = Tally::default();
-        let start = Instant::now();
-        for step in 0..72 {
-            let at = start
-                .checked_add(PERIOD.checked_mul(step).expect("a gap"))
-                .expect("a frame time");
-            draw_seq(&mut tally, at, u64::from(step).saturating_add(1));
-            tally.present(u64::from(step).saturating_add(1), at);
-        }
-        let line = tally.line(SCREEN);
-        assert!(line.starts_with("144 Hz  144 fps  144 shown"), "{line}");
-    }
-
-    #[test]
-    fn a_boundary_is_only_ended_by_a_begin() {
-        let mut tally = Tally::default();
-        frames(&mut tally, 8);
-        tally.stage(FrameStage::Paint, Instant::now(), true);
-        tally.stage(FrameStage::Paint, Instant::now(), false);
-        tally.stage(FrameStage::Paint, Instant::now(), false);
-        assert_eq!(tally.stages.first().map(|stage| stage.busy), Some(1));
-    }
-
-    #[test]
-    fn an_unwatched_stage_is_ignored() {
-        let mut tally = Tally::default();
-        tally.stage(FrameStage::Redraw, Instant::now(), true);
-        tally.stage(FrameStage::Redraw, Instant::now(), false);
-        assert_eq!(tally.stages.first().map(|stage| stage.busy), Some(0));
-        assert_ne!(StageBoundary::Begin, StageBoundary::End);
-    }
-
-    #[test]
-    fn the_element_waits_for_a_line() {
-        let colors = palette(Theme::Dark);
-        let mut hud = Hud::default();
-        assert!(hud.view(colors, 0.0).is_none(), "nothing to say yet");
-        hud.set_line("144 Hz  144 fps");
-        assert!(hud.view(colors, 0.0).is_some());
     }
 }

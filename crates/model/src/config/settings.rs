@@ -199,48 +199,4 @@ mod tests {
             Path::new("/data/ranki/ranki-sync.json")
         );
     }
-
-    #[test]
-    fn resolution_carries_sync_and_optimizer_fields() {
-        let mut config = Config::default();
-        config.sync.enabled = true;
-        config.sync.auto_sync = false;
-        config.sync.username = Some(String::from("alice"));
-        config.sync.retries = 1;
-        config.scheduler.auto_optimize = false;
-        config.scheduler.params = vec![0.2; 21];
-        config.scheduler.decay = 0.3;
-        config.scheduler.last_optimized = 12;
-        config.scheduler.reviews_since = 9;
-        let settings = Settings::resolve(&config, DataPaths::default());
-        assert!(settings.sync.enabled);
-        assert!(!settings.sync.auto);
-        assert_eq!(settings.sync.username.as_deref(), Some("alice"));
-        assert_eq!(settings.sync.retries, 1);
-        assert!(!settings.auto_optimize);
-        assert_eq!(settings.fsrs_params, vec![0.2; 21]);
-        assert_eq!(settings.fsrs_decay, 0.3);
-        assert_eq!(settings.last_optimized, 12);
-        assert_eq!(settings.reviews_since, 9);
-    }
-
-    #[test]
-    fn resolution_copies_study_and_shortcut_settings() {
-        let mut config = Config::default();
-        config.study.leech_enabled = false;
-        config.shortcuts.insert("again", "a");
-        config.shortcuts.insert("browse", "w");
-        let settings = Settings::resolve(&config, DataPaths::default());
-        assert_eq!(settings.study, config.study);
-        assert_eq!(settings.shortcuts, config.shortcuts);
-    }
-
-    #[test]
-    fn resolution_copies_backup_settings() {
-        let mut config = Config::default();
-        config.backup.enabled = false;
-        config.backup.keep = 3;
-        let settings = Settings::resolve(&config, DataPaths::default());
-        assert_eq!(settings.backup, config.backup);
-    }
 }

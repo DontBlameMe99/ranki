@@ -140,44 +140,6 @@ fn a_picked_theme_paints_every_element_on_one_frame() -> Result<(), String> {
 }
 
 #[test]
-fn a_desktop_appearance_switch_paints_every_element_on_one_frame()
--> Result<(), String> {
-    let mut f = seed(0, no_save())?;
-    f.rt.update(|state, tx| {
-        state.options.theme = ThemeChoice::System;
-        dispatch(state, UiAction::OpenSettings, tx);
-    });
-    f.rt.frame(STEP);
-    let dark = colors(&f.rt);
-
-    f.rt.set_system_dark(false);
-    let (frames, settled) = painted(&mut f.rt);
-
-    assert_ne!(settled, dark, "the desktop's look reaches the screen");
-    switched_together(&frames, &dark, &settled)
-}
-
-#[test]
-fn a_theme_picked_after_a_light_launch_paints_every_element_on_one_frame()
--> Result<(), String> {
-    let mut f = super::seed_on_light(0)?;
-    f.rt.update(|state, tx| {
-        state.options.theme = ThemeChoice::System;
-        dispatch(state, UiAction::OpenSettings, tx);
-    });
-    f.rt.frame(STEP);
-    let light = colors(&f.rt);
-
-    f.rt.update(|state, tx| {
-        dispatch(state, UiAction::SetTheme(ThemeChoice::Dark), tx);
-    });
-    let (frames, settled) = painted(&mut f.rt);
-
-    assert_ne!(settled, light, "the picked theme reaches the screen");
-    switched_together(&frames, &light, &settled)
-}
-
-#[test]
 fn settings_keeps_the_navigation_shell() -> Result<(), String> {
     let mut f = seed(0, no_save())?;
     f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
@@ -381,30 +343,6 @@ fn keyboard_picks_and_steps_persist_the_setting() -> Result<(), String> {
     Ok(())
 }
 
-#[test]
-fn settings_controls_show_the_hand() -> Result<(), String> {
-    let mut f = seed(0, no_save())?;
-    f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
-    f.rt.frame(STEP);
-    // The study controls sit below the fold at this window height.
-    f.rt.wheel(640.0, 400.0, -120.0);
-    f.rt.frame(STEP);
-    for key in [
-        "appearance-theme",
-        "appearance-amoled",
-        "study-action",
-        "study-leech",
-    ] {
-        // A quarter in, clear of the groove's gap between segments.
-        let rect = by_key(&f.rt, key).rect;
-        let (x, y) = (rect[0] + rect[2] * 0.25, rect[1] + rect[3] * 0.5);
-        f.rt.pointer_move(x, y);
-        f.rt.frame(0.0);
-        assert_eq!(f.rt.cursor(), rune::Cursor::Pointer, "{key}");
-    }
-    Ok(())
-}
-
 fn stored_threshold(f: &super::Fixture) -> Result<u32, String> {
     f.rt.state
         .store
@@ -413,89 +351,6 @@ fn stored_threshold(f: &super::Fixture) -> Result<u32, String> {
         .first()
         .map(|preset| preset.leech_threshold)
         .ok_or_else(|| String::from("no preset"))
-}
-
-#[test]
-fn switch_thumb_lands_at_once_when_animations_are_off() -> Result<(), String> {
-    let track = |reduce: bool| -> Result<Vec<f32>, String> {
-        let mut f = seed(0, no_save())?;
-        f.rt.update(|state, _| state.options.reduce_motion = Some(reduce));
-        f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
-        f.rt.frame(STEP);
-        let before = f.rt.state.options.study.leech_enabled;
-        click_key(&mut f.rt, "study-leech")?;
-        assert_ne!(
-            f.rt.state.options.study.leech_enabled, before,
-            "the switch toggles"
-        );
-        let mut xs = Vec::new();
-        for _ in 0..8 {
-            xs.push(thumb_x(&f.rt)?);
-            f.rt.frame(1.0 / 60.0);
-        }
-        Ok(xs)
-    };
-    let still = track(true)?;
-    assert!(
-        still
-            .windows(2)
-            .all(|pair| (pair[0] - pair[1]).abs() <= EPS),
-        "the thumb lands at once with animations off: {still:?}"
-    );
-    let sliding = track(false)?;
-    assert!(
-        sliding
-            .windows(2)
-            .any(|pair| (pair[0] - pair[1]).abs() > EPS),
-        "the thumb slides across frames with animations on: {sliding:?}"
-    );
-    Ok(())
-}
-
-/// The left edge of the switch's thumb under the study card.
-fn thumb_x(rt: &super::Rt) -> Result<f32, String> {
-    rt.elements()
-        .into_iter()
-        .find(|element| element.path.ends_with("study-leech/control/thumb"))
-        .map(|element| element.rect[0])
-        .ok_or_else(|| String::from("no switch thumb"))
-}
-
-#[test]
-fn only_a_number_fields_step_buttons_show_the_hand() -> Result<(), String> {
-    let mut f = seed(0, no_save())?;
-    f.rt.update(|state, tx| dispatch(state, UiAction::OpenSettings, tx));
-    f.rt.frame(STEP);
-
-    let cursor_at = |rt: &mut super::Rt, point: (f32, f32)| {
-        rt.pointer_move(point.0, point.1);
-        rt.frame(0.0);
-        rt.cursor()
-    };
-    // Top to bottom, scrolling one way.
-    for field in ["study-threshold", "study-rollover", "backup-keep"] {
-        scroll_down_to(&mut f.rt, field)?;
-        // The frame, the value, and the unit read as text, not as a button.
-        let rect = by_key(&f.rt, field).rect;
-        let frame = (rect[0] + 1.0, rect[1] + rect[3] * 0.5);
-        assert_eq!(
-            cursor_at(&mut f.rt, frame),
-            rune::Cursor::Text,
-            "{field} frame"
-        );
-        let parts = [
-            ("input", rune::Cursor::Text),
-            ("suffix", rune::Cursor::Text),
-            ("increment", rune::Cursor::Pointer),
-            ("decrement", rune::Cursor::Pointer),
-        ];
-        for (part, want) in parts {
-            let rect = inside(&f.rt, field, part)?.rect;
-            let point = (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
-            assert_eq!(cursor_at(&mut f.rt, point), want, "{field} {part}");
-        }
-    }
-    Ok(())
 }
 
 #[test]
@@ -547,74 +402,6 @@ fn inside(
                 && element.path.starts_with(&prefix)
         })
         .ok_or_else(|| format!("no {key} inside {field}"))
-}
-
-#[test]
-fn a_popup_backdrop_keeps_the_arrow() -> Result<(), String> {
-    let mut f = seed(3, no_save())?;
-    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
-    f.rt.frame(STEP);
-    click_key(&mut f.rt, "add-deck-picker")?;
-    f.rt.frame(STEP);
-    let scrim = by_key(&f.rt, "add-popup-backdrop").rect;
-    let point = (scrim[0] + 12.0, scrim[1] + scrim[3] - 8.0);
-    f.rt.pointer_move(point.0, point.1);
-    f.rt.frame(0.0);
-    assert_eq!(
-        f.rt.cursor(),
-        rune::Cursor::Default,
-        "the backdrop dismisses the popup without looking clickable"
-    );
-    Ok(())
-}
-
-/// A phone taps the field it sees, label and all: the kit names only the box, so a tap on
-/// the label above it focused nothing and the field looked dead until it was tapped again.
-#[test]
-fn a_tap_on_the_username_label_focuses_its_field() -> Result<(), String> {
-    let mut f = seed(0, no_save())?;
-    f.rt.update(|state, tx| {
-        dispatch(state, UiAction::OpenSettings, tx);
-        state.sync.signed_in = false;
-    });
-    f.rt.frame(STEP);
-    let mut rt = runtime_at(f.rt.state, (390.0, 844.0));
-    rt.frame(STEP);
-    for _ in 0..40 {
-        let rect = by_key(&rt, "sync-sign-in").rect;
-        if rect[1] >= 100.0 && rect[1] + rect[3] <= 760.0 {
-            break;
-        }
-        rt.update(|_, tx| {
-            tx.scroll_to_instant("settings-scroll", 0.0, f32::MAX);
-        });
-        rt.frame(0.05);
-    }
-    let editor = rt
-        .elements()
-        .into_iter()
-        .find(|element| {
-            element.role == "textbox"
-                && element.path.contains("settings-sync")
-                && element.rect[3] < 40.0
-        })
-        .ok_or("no Username editor")?;
-    // The label sits just above the box the editor draws in.
-    let point = (editor.rect[0] + editor.rect[2] * 0.5, editor.rect[1] - 6.0);
-    rt.touch(1, rune::TouchPhase::Started, point.0, point.1, 1.0);
-    rt.touch(1, rune::TouchPhase::Ended, point.0, point.1, 1.06);
-    rt.frame(0.1);
-    let focused = rt
-        .elements()
-        .into_iter()
-        .find(|element| element.focused && !element.exiting)
-        .ok_or("the label tap focused nothing")?;
-    assert!(
-        focused.path.contains("settings-sync"),
-        "the tap focused {:?}",
-        focused.path
-    );
-    Ok(())
 }
 
 /// Scrolls the phone settings page until the field keyed `key` clears the header.

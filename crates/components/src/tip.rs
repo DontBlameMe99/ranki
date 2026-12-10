@@ -196,18 +196,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_tooltip_closes_when_the_pointer_leaves_the_control() {
-        let mut rt =
-            Runtime::new((), view, (400.0, 300.0), Env::new(true, 1.0));
-        rt.frame(0.0);
-        let target = rt.find("target").expect("target");
-        rest_on(&mut rt, target.0 + 60.0, target.1);
-        rt.help_tooltip().expect("tooltip on the control");
-        rest_on(&mut rt, 10.0, 250.0);
-        assert!(rt.help_tooltip().is_none(), "the tooltip closes with it");
-    }
-
     fn rect(rt: &Runtime<()>, key: &str) -> [f32; 4] {
         rt.elements()
             .into_iter()

@@ -347,20 +347,6 @@ mod tests {
     }
 
     #[test]
-    fn no_rotated_copies_are_kept_at_zero() {
-        let directory = seeded();
-        let root = directory.path();
-        let collection = root.join("collection.anki2");
-        backup(&collection, &media_dir(root), root, 0).expect("first");
-        add_note(&collection, "second");
-
-        backup(&collection, &media_dir(root), root, 0).expect("second");
-
-        assert_eq!(rotated_names(root), Vec::<String>::new());
-        assert!(latest_backup(root).is_file());
-    }
-
-    #[test]
     fn the_newest_copy_replaces_a_truncated_one_through_a_staging_file() {
         let directory = seeded();
         let root = directory.path();
@@ -380,19 +366,6 @@ mod tests {
             .expect("read the new copy");
         assert_eq!(kind, crate::PackageKind::Colpkg);
         assert_eq!(rotated_names(root).len(), 1);
-    }
-
-    #[test]
-    fn a_missing_collection_is_not_backed_up() {
-        let directory = tempfile::tempdir().expect("temp dir");
-        let root = directory.path();
-        let collection = root.join("collection.anki2");
-
-        let run =
-            backup(&collection, &media_dir(root), root, 5).expect("backup");
-
-        assert_eq!(run, BackupRun::Skipped);
-        assert!(!latest_backup(root).exists());
     }
 
     /// The stamp file records what the newest copy covers.

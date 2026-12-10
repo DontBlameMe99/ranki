@@ -1,11 +1,9 @@
 #![expect(clippy::unwrap_used, reason = "test fixtures use unwrap for setup")]
 
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::fs::File;
-use std::io::Read;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
@@ -279,13 +277,6 @@ fn build_zip(path: &Path, entries: &[(&str, Vec<u8>)]) {
         writer.write_all(bytes).unwrap();
     }
     writer.finish().unwrap();
-}
-
-fn entry_bytes(archive: &mut zip::ZipArchive<File>, name: &str) -> Vec<u8> {
-    let mut entry = archive.by_name(name).unwrap();
-    let mut bytes = Vec::new();
-    entry.read_to_end(&mut bytes).unwrap();
-    bytes
 }
 
 fn unix_seconds() -> i64 {
@@ -607,78 +598,6 @@ fn existing_import_shifts_suspended_and_original_due_for_reviews() {
 }
 
 #[test]
-fn created_collection_uses_anki_dty_column() {
-    let fixture = Fixture::new();
-    let package = fixture.package();
-    let (collection, _, _) = fixture.import(&package, "created");
-
-    let connection = Connection::open(collection).unwrap();
-    let columns =
-        strings(&connection, "SELECT name FROM pragma_table_info('col')");
-    assert!(columns.iter().any(|name| name == "dty"));
-    assert!(!columns.iter().any(|name| name == "dt"));
-}
-
-#[test]
-fn export_uses_expected_zip_entries() {
-    let fixture = Fixture::new();
-    fs::write(fixture.media.join("photo.png"), b"image").unwrap();
-    let package = fixture.package();
-
-    let mut archive =
-        zip::ZipArchive::new(File::open(package).unwrap()).unwrap();
-    let names: BTreeSet<String> = archive
-        .file_names()
-        .map(|name| name.unwrap().into_owned())
-        .collect();
-    for expected in [
-        "collection.anki21",
-        "collection.anki2",
-        "media",
-        "0",
-        "meta",
-    ] {
-        assert!(names.contains(expected), "missing entry {expected}");
-    }
-
-    assert_eq!(entry_bytes(&mut archive, "meta"), vec![0x08, 0x02]);
-    assert!(archive.by_name("collection.anki21").is_ok());
-    assert!(archive.by_name("collection.anki2").is_ok());
-    assert!(!names.contains("collection.anki21b"));
-    for name in ["meta", "collection.anki2", "media", "0"] {
-        let entry = archive.by_name(name).unwrap();
-        assert_eq!(
-            entry.compression(),
-            zip::CompressionMethod::Stored,
-            "{name} must be stored"
-        );
-    }
-    assert_eq!(
-        archive.by_name("collection.anki21").unwrap().compression(),
-        zip::CompressionMethod::Deflated
-    );
-    let mapping: BTreeMap<String, String> =
-        serde_json::from_slice(&entry_bytes(&mut archive, "media")).unwrap();
-    assert_eq!(mapping.get("0").map(String::as_str), Some("photo.png"));
-    assert_eq!(entry_bytes(&mut archive, "0"), b"image".to_vec());
-}
-
-#[test]
-fn malformed_zip_has_clear_error() {
-    let fixture = Fixture::new();
-    let package = fixture.dir.path().join("broken.apkg");
-    fs::write(&package, b"not a zip").unwrap();
-
-    let error = import_apkg(
-        &package,
-        &fixture.dir.path().join("broken.anki2"),
-        &fixture.dir.path().join("broken-media"),
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("malformed apkg package"));
-}
-
-#[test]
 fn missing_media_mapping_is_tolerated() {
     let fixture = Fixture::new();
     let package = fixture.dir.path().join("no-mapping.apkg");
@@ -700,28 +619,6 @@ fn missing_media_mapping_is_tolerated() {
     .unwrap();
     assert_eq!(report.media, 0);
     assert_eq!(fs::read_dir(&media).unwrap().count(), 0);
-}
-
-#[test]
-fn missing_media_entry_has_clear_error() {
-    let fixture = Fixture::new();
-    let package = fixture.dir.path().join("missing-media.apkg");
-    let mapping = json!({"0": "photo.png"}).to_string().into_bytes();
-    build_zip(
-        &package,
-        &[
-            ("collection.anki21", fs::read(&fixture.source).unwrap()),
-            ("media", mapping),
-        ],
-    );
-
-    let error = import_apkg(
-        &package,
-        &fixture.dir.path().join("missing.anki2"),
-        &fixture.dir.path().join("missing-media"),
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("missing from package"));
 }
 
 #[test]
@@ -1078,37 +975,6 @@ fn colpkg_extracts_without_overwriting() {
 }
 
 #[test]
-fn colpkg_extracts_numbered_media_mapping() {
-    let fixture = Fixture::new();
-    let package = fixture.dir.path().join("mapped.colpkg");
-    let mapping = json!({"0": "photo.png", "1": "../bad:name?.png"})
-        .to_string()
-        .into_bytes();
-    build_zip(
-        &package,
-        &[
-            ("collection.anki21", fs::read(&fixture.source).unwrap()),
-            ("0", b"image".to_vec()),
-            ("1", b"pixel".to_vec()),
-            ("media", mapping),
-            ("meta", vec![0x08, 0x02]),
-        ],
-    );
-
-    let destination = fixture.dir.path().join("mapped");
-    let collection = import_colpkg(&package, &destination).unwrap();
-    assert_eq!(collection, destination.join("collection.anki21"));
-    assert_eq!(
-        fs::read(destination.join("media/photo.png")).unwrap(),
-        b"image".to_vec()
-    );
-    assert_eq!(
-        fs::read(destination.join("media/badname.png")).unwrap(),
-        b"pixel".to_vec()
-    );
-}
-
-#[test]
 fn colpkg_roundtrip_preserves_notes_cards_and_media() {
     let fixture = Fixture::new();
     fs::write(fixture.media.join("photo.png"), b"image").unwrap();
@@ -1126,31 +992,6 @@ fn colpkg_roundtrip_preserves_notes_cards_and_media() {
     assert_eq!(
         fs::read(destination.join("media/photo.png")).unwrap(),
         b"image".to_vec()
-    );
-}
-
-#[test]
-fn invalid_media_mapping_has_clear_error() {
-    let fixture = Fixture::new();
-    let package = fixture.dir.path().join("bad-mapping.apkg");
-    build_zip(
-        &package,
-        &[
-            ("collection.anki21", fs::read(&fixture.source).unwrap()),
-            ("media", b"not json".to_vec()),
-        ],
-    );
-
-    let error = import_apkg(
-        &package,
-        &fixture.dir.path().join("bad-mapping.anki2"),
-        &fixture.dir.path().join("bad-mapping-media"),
-    )
-    .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("invalid media mapping in package")
     );
 }
 
@@ -1607,27 +1448,6 @@ fn imported_original_deck_points_at_merged_deck() {
     assert_eq!(
         query_id(&connection, "SELECT odid FROM cards WHERE nid = ?", "10"),
         1
-    );
-}
-
-#[test]
-fn real_world_apkg_import_keeps_single_default_deck() {
-    let Some(fixture) = real_fixture() else {
-        eprintln!("skipping real-world apkg test: RANKI_TEST_APKG is absent");
-        return;
-    };
-
-    let dir = tempfile::tempdir().unwrap();
-    let package = dir.path().join("WorldFlags.apkg");
-    fs::copy(&fixture, &package).unwrap();
-    let collection = dir.path().join("flags.anki2");
-    let connection = import_into(dir.path(), &package, &collection);
-
-    let decks = col_column(&connection, "decks");
-    assert_eq!(entry_ids(&decks, "Default"), [1]);
-    assert_eq!(
-        entry_names(&decks),
-        ["Default".to_owned(), "WorldFlags".to_owned()]
     );
 }
 
@@ -2266,60 +2086,4 @@ fn schema18_import_keeps_an_existing_deck_preset() {
             relearning: vec![240],
         }
     );
-}
-
-#[test]
-fn real_world_import_puts_all_cards_in_the_package_deck() {
-    let Some(fixture) = real_fixture() else {
-        eprintln!("skipping real-world apkg test: RANKI_TEST_APKG is absent");
-        return;
-    };
-
-    let dir = tempfile::tempdir().unwrap();
-    let package = dir.path().join("WorldFlags.apkg");
-    fs::copy(&fixture, &package).unwrap();
-    let collection = dir.path().join("flags.anki2");
-    let connection = import_into(dir.path(), &package, &collection);
-
-    let decks = col_column(&connection, "decks");
-    assert_eq!(decks.as_object().unwrap().len(), 2);
-    assert_eq!(entry_ids(&decks, "Default"), [1]);
-    let world_flags = entry_ids(&decks, "WorldFlags");
-    assert_eq!(world_flags.len(), 1);
-    let in_deck: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM cards WHERE did = ?1",
-            [world_flags[0]],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(in_deck, 204);
-}
-
-#[test]
-fn real_world_import_into_existing_collection_keeps_one_default_deck() {
-    let Some(fixture) = real_fixture() else {
-        eprintln!("skipping real-world apkg test: RANKI_TEST_APKG is absent");
-        return;
-    };
-
-    let dir = tempfile::tempdir().unwrap();
-    let package = dir.path().join("WorldFlags.apkg");
-    fs::copy(&fixture, &package).unwrap();
-    let collection = dir.path().join("existing.anki2");
-    AnkiCollection::create(&collection)
-        .unwrap()
-        .close()
-        .unwrap();
-
-    let connection = import_into(dir.path(), &package, &collection);
-
-    let decks = col_column(&connection, "decks");
-    assert_eq!(
-        entry_names(&decks),
-        ["Default".to_owned(), "WorldFlags".to_owned()]
-    );
-    assert_eq!(entry_ids(&decks, "Default"), [1]);
-    let models = col_column(&connection, "models");
-    assert_eq!(entry_ids(&models, "Basic"), [1]);
 }

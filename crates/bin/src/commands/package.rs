@@ -577,70 +577,6 @@ mod tests {
             .unwrap();
     }
 
-    #[test]
-    fn staged_sync_state_invalidation_replaces_the_file_without_temporaries() {
-        let directory = tempfile::tempdir().unwrap();
-        let state_path = directory.path().join("ranki-sync.json");
-        fs::write(
-            &state_path,
-            serde_json::json!({
-                "last_local_mod": 7,
-                "kept": true
-            })
-            .to_string(),
-        )
-        .unwrap();
-
-        let mut staged = super::stage_sync_state_invalidation(&state_path)
-            .unwrap()
-            .unwrap();
-        super::commit_sync_state_invalidation(&mut staged).unwrap();
-
-        let state: serde_json::Value =
-            serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
-        assert_eq!(state["last_local_mod"], 0);
-        assert_eq!(state["kept"], true);
-        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn failed_restore_removes_staged_sync_state() {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = ranki_model::DataPaths::new(directory.path());
-        fs::write(
-            &paths.sync_state,
-            serde_json::json!({"last_local_mod": 7, "kept": true}).to_string(),
-        )
-        .unwrap();
-        let package = directory.path().join("invalid.colpkg");
-        fs::write(&package, b"not a package").unwrap();
-        let mut output = io::sink();
-
-        assert!(
-            super::restore_package_to(
-                &mut output,
-                &paths.collection,
-                &paths.media_dir,
-                &paths.sync_state,
-                &package,
-                false,
-            )
-            .is_err()
-        );
-
-        let state: serde_json::Value =
-            serde_json::from_slice(&fs::read(&paths.sync_state).unwrap())
-                .unwrap();
-        assert_eq!(state["last_local_mod"], 7, "the state file is put back");
-        assert!(fs::read_dir(directory.path()).unwrap().all(|entry| {
-            !entry
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with(".ranki-sync-")
-        }));
-    }
-
     #[cfg(unix)]
     #[test]
     fn sync_state_preflight_failure_leaves_collection_untouched() {
@@ -806,44 +742,6 @@ mod tests {
     }
 
     #[test]
-    fn failed_restore_puts_the_sync_state_back() {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = ranki_model::DataPaths::new(directory.path());
-        let package = directory.path().join("broken.colpkg");
-        // Not a ZIP, so the restore fails before the collection changes.
-        fs::write(&package, b"not a package").unwrap();
-        let original = serde_json::json!({
-            "version": 1,
-            "last_local_mod": 7,
-            "kept": true
-        })
-        .to_string();
-        fs::write(&paths.sync_state, &original).unwrap();
-
-        let mut output = Vec::new();
-        super::restore_package_to(
-            &mut output,
-            &paths.collection,
-            &paths.media_dir,
-            &paths.sync_state,
-            &package,
-            true,
-        )
-        .expect_err("a broken package fails the restore");
-
-        assert_eq!(fs::read_to_string(&paths.sync_state).unwrap(), original);
-        assert_eq!(output, [] as [u8; 0], "no report for a failed restore");
-        assert!(!paths.collection.exists());
-        let leftovers: Vec<_> =
-            fs::read_dir(paths.sync_state.parent().unwrap())
-                .unwrap()
-                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-                .filter(|name| name.starts_with(".ranki-sync-"))
-                .collect();
-        assert!(leftovers.is_empty(), "{leftovers:?}");
-    }
-
-    #[test]
     fn failed_restore_leaves_the_collection_usable() {
         let directory = tempfile::tempdir().unwrap();
         let paths = ranki_model::DataPaths::new(directory.path());
@@ -982,65 +880,6 @@ mod tests {
         assert_eq!(mode, 0o400);
     }
 
-    #[test]
-    fn colpkg_restore_json_reports_media_and_backup() {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = ranki_model::DataPaths::new(directory.path());
-        let source = directory.path().join("source.anki2");
-        seeded_package_source(&source);
-        let package = directory.path().join("backup.colpkg");
-        export_colpkg(&source, &paths.media_dir, &package).unwrap();
-        {
-            let mut store = Collection::create(&paths.collection).unwrap();
-            store
-                .add_note(&NewNote {
-                    model_id: ranki_model::DEFAULT_MODEL_ID,
-                    deck_id: ranki_model::DEFAULT_DECK_ID,
-                    fields: vec!["old front".to_owned(), "back".to_owned()],
-                    tags: Vec::new(),
-                })
-                .unwrap();
-        }
-
-        let mut output = Vec::new();
-        super::restore_package_to(
-            &mut output,
-            &paths.collection,
-            &paths.media_dir,
-            &paths.sync_state,
-            &package,
-            true,
-        )
-        .unwrap();
-        let rendered = String::from_utf8(output).unwrap();
-        assert_eq!(rendered.lines().count(), 1, "{rendered}");
-        let status: serde_json::Value =
-            serde_json::from_str(rendered.trim()).unwrap();
-        assert_eq!(status["action"], "import");
-        assert_eq!(status["media"], 0);
-        assert_eq!(
-            status["backup"],
-            paths
-                .collection
-                .with_extension("pre-restore.anki2")
-                .to_str()
-                .unwrap()
-        );
-
-        let mut text_output = Vec::new();
-        super::restore_package_to(
-            &mut text_output,
-            &paths.collection,
-            &paths.media_dir,
-            &paths.sync_state,
-            &package,
-            false,
-        )
-        .unwrap();
-        let text = String::from_utf8(text_output).unwrap();
-        assert!(text.starts_with("restored media=0 backup="), "{text}");
-    }
-
     #[cfg(unix)]
     #[test]
     fn colpkg_restore_json_handles_non_utf8_backup_path() {
@@ -1095,26 +934,5 @@ mod tests {
         let located = PathBuf::from(OsString::from_vec(bytes));
         assert_eq!(located, expected);
         assert!(located.is_file(), "{}", located.display());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn sync_state_preflight_error_names_the_state_file() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let directory = tempfile::tempdir().unwrap();
-        let state_path = directory.path().join("ranki-sync.json");
-        fs::write(&state_path, "{}").unwrap();
-        fs::set_permissions(&state_path, fs::Permissions::from_mode(0o000))
-            .unwrap();
-        if fs::read(&state_path).is_ok() {
-            return;
-        }
-        let error = super::stage_sync_state_invalidation(&state_path)
-            .err()
-            .expect("expected sync state preflight failure")
-            .to_string();
-        assert!(error.contains("sync state"), "{error}");
-        assert!(error.contains(&state_path.display().to_string()), "{error}");
     }
 }

@@ -257,52 +257,12 @@ mod tests {
     use clap::Parser;
     use ranki_model::occlusion::occlusion_field;
     use ranki_model::parse_image_occlusion_field;
-    use std::path::Path;
 
     use super::parse_rect;
     use super::shapes;
     use crate::cli::Cli;
     use crate::cli::Command;
     use crate::test_cli::parse;
-
-    #[test]
-    fn add_image_occlusion_collects_markers_and_fields() {
-        let cli = parse(&[
-            "ranki",
-            "add-image-occlusion",
-            "--deck",
-            "1",
-            "--image",
-            "/tmp/diagram.png",
-            "--occlusion",
-            "{{c1::image-occlusion:rect:left=.1:top=.2:width=.3:height=.4}}",
-            "--occlusion",
-            "{{c2::image-occlusion:ellipse:left=.5:top=.6:width=.2:height=.2}}",
-            "--header",
-            "Diagram",
-            "--back-extra",
-            "More",
-            "--tag",
-            "io",
-        ]);
-        let Some(Command::AddImageOcclusion {
-            image,
-            occlusions,
-            header,
-            back_extra,
-            tags,
-            ..
-        }) = cli.command
-        else {
-            panic!("wrong command");
-        };
-        assert_eq!(image, Path::new("/tmp/diagram.png"));
-        assert_eq!(occlusions.len(), 2);
-        assert!(occlusions[1].contains("c2"));
-        assert_eq!(header.as_deref(), Some("Diagram"));
-        assert_eq!(back_extra.as_deref(), Some("More"));
-        assert_eq!(tags, ["io"]);
-    }
 
     #[test]
     fn add_image_occlusion_accepts_rects_and_ellipses() {

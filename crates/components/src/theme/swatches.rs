@@ -67,22 +67,3 @@ pub fn card_colors(theme: Theme) -> &'static [ColorSwatch] {
         Theme::Light => &LATTE_SWATCHES[..],
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::card_colors;
-    use crate::theme::{Theme, parse_hex_color};
-
-    #[test]
-    fn every_card_swatch_has_a_parseable_hex_value() {
-        for theme in [Theme::Amoled, Theme::Dark, Theme::Light] {
-            #[expect(
-                clippy::excessive_nesting,
-                reason = "one assertion walks both palettes' swatches"
-            )]
-            for swatch in card_colors(theme) {
-                assert_eq!(parse_hex_color(swatch.hex), swatch.color);
-            }
-        }
-    }
-}

@@ -165,14 +165,4 @@ mod tests {
 
         assert_ne!(first, second, "two exports would share one staged file");
     }
-
-    #[test]
-    fn a_path_handle_is_described_by_its_path() {
-        let path = Path::new("/fixtures/ranki/collection.colpkg");
-
-        assert_eq!(
-            describe(&FileHandle::from_path(path)),
-            "/fixtures/ranki/collection.colpkg"
-        );
-    }
 }

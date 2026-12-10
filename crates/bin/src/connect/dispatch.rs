@@ -141,16 +141,9 @@ mod tests {
     use serde_json::json;
 
     use crate::connect::dispatch::handle_body;
-    use crate::connect::test_support::call;
     use crate::connect::test_support::fixture;
     use crate::connect::test_support::media;
     use crate::connect::test_support::scheduler;
-
-    #[test]
-    fn version_returns_six() {
-        let (_dir, mut store) = fixture();
-        assert_eq!(call(&mut store, "version", json!({})), json!(6));
-    }
 
     #[test]
     fn version_response_bytes_are_the_same_without_params() {

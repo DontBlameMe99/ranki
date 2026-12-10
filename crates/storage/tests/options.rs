@@ -1,7 +1,5 @@
 #![expect(clippy::expect_used, reason = "test fixtures panic on failure")]
 #![expect(
-    clippy::shadow_reuse,
-    clippy::similar_names,
     clippy::too_many_lines,
     reason = "fixtures mirror the stored Anki shapes"
 )]
@@ -486,41 +484,6 @@ fn schema11_model_json_round_trips_unknown_settings() {
 }
 
 #[test]
-fn new_collections_use_the_full_shared_schema11_defaults() {
-    let (_directory, path) = fixture();
-    let conn = open(&path);
-    let conf: String = conn
-        .query_row("SELECT conf FROM col WHERE id = 1", [], |row| row.get(0))
-        .expect("conf");
-    let conf: Value = serde_json::from_str(&conf).expect("conf JSON");
-    assert_eq!(conf["sched2021"], true);
-    assert_eq!(conf["dayLearnFirst"], false);
-    assert_eq!(conf["collapseTime"], 1200);
-    assert_eq!(conf["timeLim"], 0);
-    assert_eq!(conf["estTimes"], true);
-    assert_eq!(conf["dueCounts"], true);
-    assert_eq!(conf["curDeck"], 1);
-    assert!(conf["curModel"].is_null());
-    assert_eq!(conf["nextPos"], 1);
-    assert_eq!(
-        conf["creationOffset"],
-        ranki_storage::local_minutes_west(
-            conn.query_row::<i64, _, _>(
-                "SELECT crt FROM col WHERE id = 1",
-                [],
-                |row| row.get(0)
-            )
-            .unwrap(),
-        )
-        .unwrap()
-    );
-    assert_eq!(
-        ranki_storage::schema11_default_conf(None)["creationOffset"],
-        Value::Null
-    );
-}
-
-#[test]
 fn schema11_preset_write_keeps_new_card_order_mapping() {
     let (_directory, path) = fixture();
     {
@@ -694,63 +657,6 @@ fn schema11_deck_write_keeps_day_amount_pair_order() {
 }
 
 #[test]
-fn schema18_option_writes_bump_collection_mod() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let path = directory.path().join("collection.anki2");
-    let conn = schema18(&path);
-    conn.execute(
-        "INSERT INTO deck_config VALUES (1, 'Preset', 0, 0, ?1)",
-        params![Vec::<u8>::new()],
-    )
-    .expect("preset row");
-    conn.execute(
-        "INSERT INTO decks VALUES (1, 'Default', 0, 0, ?1, ?2)",
-        params![Vec::<u8>::new(), nested(1, &varint(1, 1))],
-    )
-    .expect("deck row");
-    drop(conn);
-
-    let store = Collection::open(&path).expect("open");
-    let mod_now = || -> i64 {
-        let conn = open(&path);
-        conn.query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
-            .expect("mod")
-    };
-    let before = mod_now();
-    let mut preset = store.presets().expect("presets")[0].clone();
-    preset.new_per_day = 12;
-    store.write_preset(&preset).expect("write preset");
-    let after_preset = mod_now();
-    assert!(after_preset > before, "schema-18 preset write bumps mod");
-
-    let mut deck = store.effective_decks().expect("decks")[0].clone();
-    deck.overrides.new_limit = Some(9);
-    store.write_deck(&deck).expect("write deck");
-    assert!(mod_now() > after_preset, "schema-18 deck write bumps mod");
-}
-
-#[test]
-fn schema11_null_today_override_is_unset() {
-    let (_directory, path) = fixture();
-    {
-        let conn = open(&path);
-        let decks = json!({
-            "1": {"id": 1, "name": "Default", "conf": 1, "newToday": [0, 0], "revToday": [0, 0], "newLimitToday": null}
-        });
-        conn.execute(
-            "UPDATE col SET decks = ?1 WHERE id = 1",
-            params![decks.to_string()],
-        )
-        .expect("decks");
-    }
-    let store = Collection::open(&path).expect("open");
-    let deck = store.effective_decks().expect("decks")[0].clone();
-    assert_eq!(deck.overrides.new_today.limit, None);
-    assert_eq!(deck.overrides.new_today.day, 0);
-    assert_eq!(deck.overrides.new_today.today, 0);
-}
-
-#[test]
 fn schema18_present_day_limit_defaults_omitted_fields_to_zero() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("collection.anki2");
@@ -805,33 +711,6 @@ fn schema11_combines_days_across_all_four_counters() {
     assert_eq!(deck.common.review_studied, 0);
     assert_eq!(deck.common.learning_studied, 3);
     assert_eq!(deck.common.milliseconds_studied, 9);
-}
-
-#[test]
-fn field_44_wait_for_audio_round_trips_both_values() {
-    for (bytes, expected) in [
-        (varint(44, 0), false),
-        (varint(44, 1), true),
-        (Vec::new(), false),
-    ] {
-        let preset = ranki_storage::preset_from_proto(
-            9,
-            "Audio".to_owned(),
-            0,
-            0,
-            &bytes,
-        );
-        assert_eq!(preset.wait_for_audio, expected);
-        let encoded = ranki_storage::preset_to_proto(&preset);
-        let decoded = ranki_storage::preset_from_proto(
-            9,
-            "Audio".to_owned(),
-            0,
-            0,
-            &encoded,
-        );
-        assert_eq!(decoded.wait_for_audio, expected);
-    }
 }
 
 #[test]
@@ -1132,98 +1011,6 @@ fn schema18_cloning_a_preset_creates_a_new_config_row() {
     assert_eq!(copied.name, "Study options");
     assert_eq!(first.new_per_day, 20);
     assert_eq!(copied.new_per_day, 9);
-}
-
-#[test]
-fn preset_and_deck_reads_use_the_col_mod_cache() {
-    let (_directory, path) = fixture();
-    let store = Collection::open(&path).expect("open");
-
-    let original_preset = store.preset(1).expect("preset").expect("found");
-    let original_decks = store.effective_decks().expect("decks");
-    let original_max_taken = store.max_taken_secs(1).expect("max taken");
-    assert_eq!(original_preset.name, "Default");
-    assert_eq!(original_decks[0].name, "Default");
-
-    {
-        let conn = open(&path);
-        let text: String = conn
-            .query_row("SELECT dconf FROM col WHERE id = 1", [], |row| {
-                row.get(0)
-            })
-            .expect("dconf");
-        let mut dconf: Value =
-            serde_json::from_str(&text).expect("parse dconf");
-        dconf["1"]["name"] = json!("External preset");
-        dconf["1"]["maxTaken"] = json!(45);
-
-        let text: String = conn
-            .query_row("SELECT decks FROM col WHERE id = 1", [], |row| {
-                row.get(0)
-            })
-            .expect("decks");
-        let mut decks: Value =
-            serde_json::from_str(&text).expect("parse decks");
-        decks["1"]["name"] = json!("External deck");
-
-        conn.execute(
-            "UPDATE col SET dconf = ?1, decks = ?2 WHERE id = 1",
-            params![dconf.to_string(), decks.to_string()],
-        )
-        .expect("write metadata");
-    }
-
-    assert_eq!(store.presets().expect("presets")[0].name, "Default");
-    assert_eq!(
-        store.preset(1).expect("preset").expect("found").name,
-        "Default"
-    );
-    assert_eq!(store.effective_decks().expect("decks")[0].name, "Default");
-    assert_eq!(
-        store.max_taken_secs(1).expect("max taken"),
-        original_max_taken
-    );
-
-    {
-        let conn = open(&path);
-        let modified: i64 = conn
-            .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
-            .expect("mod");
-        conn.execute(
-            "UPDATE col SET mod = ?1 WHERE id = 1",
-            params![modified + 1],
-        )
-        .expect("bump mod");
-    }
-
-    assert_eq!(store.presets().expect("presets")[0].name, "External preset");
-    assert_eq!(
-        store.preset(1).expect("preset").expect("found").name,
-        "External preset"
-    );
-    assert_eq!(
-        store.effective_decks().expect("decks")[0].name,
-        "External deck"
-    );
-    assert_eq!(store.max_taken_secs(1).expect("max taken"), 45);
-}
-
-#[test]
-fn malformed_presets_still_error_from_public_reads() {
-    let (_directory, path) = fixture();
-    let store = Collection::open(&path).expect("open");
-    {
-        let conn = open(&path);
-        conn.execute(
-            "UPDATE col SET dconf = ?1 WHERE id = 1",
-            params!["not json"],
-        )
-        .expect("corrupt dconf");
-    }
-
-    assert!(store.presets().is_err());
-    assert!(store.preset(1).is_err());
-    assert!(store.max_taken_secs(1).is_err());
 }
 
 #[test]

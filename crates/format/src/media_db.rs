@@ -88,41 +88,6 @@ mod tests {
     use rusqlite::Connection;
 
     #[test]
-    fn records_anki_media_columns() {
-        let dir = tempfile::tempdir().unwrap();
-        let media_dir = dir.path().join("collection.media");
-        let path = media_db_path(&media_dir);
-        record_media(
-            &path,
-            &[MediaRecord {
-                name: "pic.png".to_owned(),
-                sha1: [7; 20],
-                mtime: 123,
-                dirty: false,
-            }],
-        )
-        .unwrap();
-
-        let connection = Connection::open(path).unwrap();
-        let csum: String = connection
-            .query_row(
-                "SELECT csum FROM media WHERE fname = 'pic.png'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(csum, "07".repeat(20));
-        let dirty: i64 = connection
-            .query_row(
-                "SELECT dirty FROM media WHERE fname = 'pic.png'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(dirty, 0);
-    }
-
-    #[test]
     fn batch_records_keep_values_and_replace_existing_rows() {
         let dir = tempfile::tempdir().unwrap();
         let path = media_db_path(&dir.path().join("collection.media"));

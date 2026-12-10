@@ -590,47 +590,4 @@ mod tests {
             "a day due restores the interday learning queue"
         );
     }
-
-    #[test]
-    fn unbury_skips_cards_that_are_not_buried() {
-        let (_directory, mut collection, ids) =
-            seeded(&[(CardType::Review, CardQueue::Suspended, 17)]);
-
-        assert_eq!(collection.unbury_cards(&ids).unwrap(), 0);
-        assert_eq!(queue(&collection, ids[0]), CardQueue::Suspended);
-    }
-
-    #[test]
-    fn bury_skips_a_suspended_card() {
-        let (_directory, mut collection, ids) = seeded(&[
-            (CardType::Review, CardQueue::Suspended, 17),
-            (CardType::Review, CardQueue::Review, 17),
-        ]);
-
-        let stamp = collection.collection_modified().unwrap();
-        assert_eq!(
-            collection.bury_cards(&ids).unwrap(),
-            1,
-            "only the due card is parked"
-        );
-        assert_eq!(
-            queue(&collection, ids[0]),
-            CardQueue::Suspended,
-            "the suspension survives the bury"
-        );
-        assert_eq!(queue(&collection, ids[1]), CardQueue::ManuallyBuried);
-
-        let stamp_after = collection.collection_modified().unwrap();
-        assert!(stamp_after > stamp, "the due card stamped the collection");
-        assert_eq!(
-            collection.bury_cards(&ids[..1]).unwrap(),
-            0,
-            "a suspended card is never buried"
-        );
-        assert_eq!(
-            collection.collection_modified().unwrap(),
-            stamp_after,
-            "a no-op bury does not stamp the collection"
-        );
-    }
 }

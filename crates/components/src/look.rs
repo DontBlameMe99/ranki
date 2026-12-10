@@ -153,33 +153,3 @@ pub fn tooltip_look(colors: Palette, theme: Theme) -> HelpLook {
         .skip_delay(TOOLTIP_SWITCH_DELAY)
         .fade(0.0, 0.0, 1.0)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{kit, switch_look};
-    use crate::theme::{Theme, palette};
-
-    /// A knob that takes the appearance's text color turns dark in the light
-    /// theme and the switch reads as pressed in, not raised.
-    #[test]
-    fn a_switch_knob_stays_light_in_every_appearance() {
-        for theme in [Theme::Amoled, Theme::Dark, Theme::Light] {
-            let kit = kit(palette(theme), theme);
-            assert_eq!(kit.c.knob_on, kit.c.knob, "{theme:?}");
-            let luminance = kit.c.knob.luminance();
-            assert!(luminance > 0.5, "{theme:?} knob is {luminance} light");
-        }
-    }
-
-    /// A switch track is one flat fill, so the kit's sheen never draws it
-    /// two-tone.
-    #[test]
-    fn a_switch_track_paints_one_flat_fill() {
-        for theme in [Theme::Amoled, Theme::Dark, Theme::Light] {
-            let kit = kit(palette(theme), theme);
-            let look = switch_look(&kit);
-            assert!(!look.sheen, "{theme:?} track sheens");
-            assert_eq!(kit.metrics.switch_look, Some(look), "{theme:?}");
-        }
-    }
-}

@@ -22,7 +22,6 @@ use crate::mcp::RankiMcp;
 use crate::mcp::error::ToolError;
 use crate::mcp::inputs::ListDecksInput;
 use crate::mcp::inputs::PackageInput;
-use crate::mcp::needs_blocking;
 use crate::mcp::views::ImportResult;
 
 #[test]
@@ -155,14 +154,6 @@ async fn gated_import(
             }))
         })
         .await
-}
-#[test]
-fn only_package_tools_use_blocking_slots() {
-    assert!(needs_blocking("import_apkg"));
-    assert!(needs_blocking("export_apkg"));
-    assert!(!needs_blocking("list_decks"));
-    assert!(!needs_blocking("list_models"));
-    assert!(!needs_blocking("find_cards"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

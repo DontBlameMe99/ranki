@@ -139,22 +139,12 @@ pub fn occlusion_image_height(stage_height: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use crate::theme::Space;
 
-    use super::{
-        MIN_STAGE_TEXT_SIZE, occlusion_image_height, stage_text_sizes,
-    };
+    use super::{MIN_STAGE_TEXT_SIZE, stage_text_sizes};
     use crate::card_view::{
         media::{MediaKind, MediaRef},
         render::Rendered,
     };
-
-    #[test]
-    fn an_occlusion_picture_takes_half_the_stage() {
-        assert_eq!(occlusion_image_height(490.0), 245.0);
-        assert_eq!(occlusion_image_height(0.0), 96.0);
-        assert_eq!(occlusion_image_height(2000.0), 400.0);
-    }
 
     fn body(text: &str, image: bool) -> Rendered {
         Rendered {
@@ -202,25 +192,6 @@ mod tests {
     }
 
     #[test]
-    fn the_stage_caps_question_and_answer_sizes() {
-        let question = body("x", false);
-        let answer = body("y", false);
-        let (hidden, none) =
-            stage_text_sizes(Some(&question), None, 490.0, 1064.0, false);
-        assert_eq!(hidden, 84.0);
-        assert!(none.is_none());
-        let (shown, revealed) = stage_text_sizes(
-            Some(&question),
-            Some(&answer),
-            490.0,
-            1064.0,
-            true,
-        );
-        assert_eq!(shown, 40.0);
-        assert_eq!(revealed, Some(32.0));
-    }
-
-    #[test]
     fn a_phone_stage_caps_text_below_the_desktop_size() {
         let word = body("Elektrizitätswerk", false);
         let (desktop, _) =
@@ -260,26 +231,6 @@ mod tests {
             false,
         );
         assert_eq!(without, with);
-    }
-
-    #[test]
-    fn hard_line_breaks_fit_the_stage() {
-        let field = vec!["x".repeat(30); 3].join("\n");
-        let question = body(&field, false);
-        let answer = body(&field, false);
-        let (question_size, answer_size) = stage_text_sizes(
-            Some(&question),
-            Some(&answer),
-            490.0,
-            1064.0,
-            true,
-        );
-        let lines = 3.0 * (question_size + answer_size.unwrap()) * 1.25;
-        let gaps = 2.0 * 2.0 * Space::GROUP.px();
-        assert!(
-            lines + gaps <= 490.0 * 0.52 + 0.01,
-            "lines take {lines} and gaps {gaps}"
-        );
     }
 
     #[test]

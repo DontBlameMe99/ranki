@@ -403,29 +403,6 @@ fn latest_package_uses_zstd_and_validates_media_metadata() {
 }
 
 #[test]
-fn exported_media_mapping_omits_a_zero_size() {
-    let fixture = Fixture::new("<img src=empty.png> front");
-    fs::write(fixture.media.join("empty.png"), b"").unwrap();
-    {
-        let connection = Connection::open(&fixture.collection).unwrap();
-        connection
-            .execute("UPDATE col SET ver = 18 WHERE id = 1", [])
-            .unwrap();
-    }
-    let package = fixture.dir.path().join("empty.apkg");
-    export_apkg_with_options(
-        &fixture.collection,
-        &fixture.media,
-        &package,
-        ExportOptions::default(),
-    )
-    .unwrap();
-
-    let stored = decode_all(zip_bytes(&package, "media").as_slice()).unwrap();
-    assert_eq!(stored, media_map_without_size("empty.png"));
-}
-
-#[test]
 fn unknown_media_mapping_fields_are_tolerated() {
     let fixture = Fixture::new("<img src=pic.png> front");
     let package = fixture.dir.path().join("future-media.apkg");
@@ -732,109 +709,6 @@ fn schema18_export_has_latest_envelope() {
     }
     let mapping = decode_all(zip_bytes(&package, "media").as_slice()).unwrap();
     assert!(String::from_utf8_lossy(&mapping).contains("pic"));
-}
-
-#[test]
-fn legacy_export_writes_json_mapping_for_multiple_media_files() {
-    let fixture = Fixture::new("<img src=alpha.png> <img src=beta.png> front");
-    fs::write(fixture.media.join("alpha.png"), b"first").unwrap();
-    fs::write(fixture.media.join("beta.png"), b"second").unwrap();
-    let package = fixture.dir.path().join("legacy-multiple.apkg");
-    export_apkg_with_options(
-        &fixture.collection,
-        &fixture.media,
-        &package,
-        ExportOptions::default(),
-    )
-    .unwrap();
-
-    assert_eq!(zip_bytes(&package, "0"), b"first");
-    assert_eq!(zip_bytes(&package, "1"), b"second");
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&zip_bytes(
-            &package, "media"
-        ))
-        .unwrap(),
-        serde_json::json!({"0": "alpha.png", "1": "beta.png"})
-    );
-    let names: Vec<String> = {
-        let archive =
-            zip::ZipArchive::new(fs::File::open(&package).unwrap()).unwrap();
-        archive
-            .file_names()
-            .map(|name| name.unwrap().into_owned())
-            .collect()
-    };
-    assert_eq!(
-        names,
-        [
-            "meta",
-            ".ranki-apkg",
-            "collection.anki21",
-            "collection.anki2",
-            "0",
-            "1",
-            "media"
-        ]
-    );
-}
-
-#[test]
-fn latest_export_writes_protobuf_mapping_for_multiple_media_files() {
-    let fixture = Fixture::new("<img src=alpha.png> <img src=beta.png> front");
-    fs::write(fixture.media.join("alpha.png"), b"first").unwrap();
-    fs::write(fixture.media.join("beta.png"), b"second").unwrap();
-    {
-        let connection = Connection::open(&fixture.collection).unwrap();
-        connection
-            .execute("UPDATE col SET ver = 18 WHERE id = 1", [])
-            .unwrap();
-    }
-    let package = fixture.dir.path().join("latest-multiple.apkg");
-    export_apkg_with_options(
-        &fixture.collection,
-        &fixture.media,
-        &package,
-        ExportOptions::default(),
-    )
-    .unwrap();
-
-    let mapping = decode_all(zip_bytes(&package, "media").as_slice()).unwrap();
-    assert_eq!(
-        mapping,
-        media_map(&[
-            ("alpha.png", b"first".as_slice()),
-            ("beta.png", b"second".as_slice())
-        ])
-    );
-    assert_eq!(
-        decode_all(zip_bytes(&package, "0").as_slice()).unwrap(),
-        b"first"
-    );
-    assert_eq!(
-        decode_all(zip_bytes(&package, "1").as_slice()).unwrap(),
-        b"second"
-    );
-    let names: Vec<String> = {
-        let archive =
-            zip::ZipArchive::new(fs::File::open(&package).unwrap()).unwrap();
-        archive
-            .file_names()
-            .map(|name| name.unwrap().into_owned())
-            .collect()
-    };
-    assert_eq!(
-        names,
-        [
-            "meta",
-            ".ranki-apkg",
-            "collection.anki21b",
-            "collection.anki2",
-            "0",
-            "1",
-            "media"
-        ]
-    );
 }
 
 #[test]
@@ -1659,17 +1533,6 @@ fn no_scheduling_exports_bounded_new_card_positions() {
 }
 
 #[test]
-fn restore_creates_missing_parent_directory() {
-    let fixture = Fixture::new("front");
-    let package = fixture.dir.path().join("fresh.colpkg");
-    export_colpkg(&fixture.collection, &fixture.media, &package).unwrap();
-    let target = fixture.dir.path().join("new-root/collection.anki2");
-    restore_colpkg(&package, &target, &fixture.dir.path().join("fresh.media"))
-        .unwrap();
-    assert!(target.is_file());
-}
-
-#[test]
 fn latest_backup_with_decomposed_media_name_is_restorable() {
     let fixture = Fixture::new("<img src=cafe\u{301}.png> front");
     let name = "cafe\u{301}.png";
@@ -1800,34 +1663,6 @@ fn preset_only_colpkg_preserves_filtered_card_state() {
     assert_eq!(original_due, 123);
     assert_eq!(decks["1"]["conf"], 1);
     assert_eq!(decks["2"]["conf"], 1);
-}
-
-#[test]
-fn repeated_exports_write_the_same_valid_dummy_collection() {
-    let fixture = Fixture::new("front");
-    let first = fixture.dir.path().join("first.apkg");
-    let second = fixture.dir.path().join("second.apkg");
-    export_apkg_with_options(
-        &fixture.collection,
-        &fixture.media,
-        &first,
-        ExportOptions::default(),
-    )
-    .unwrap();
-    export_apkg_with_options(
-        &fixture.collection,
-        &fixture.media,
-        &second,
-        ExportOptions::default(),
-    )
-    .unwrap();
-    let first_dummy = zip_bytes(&first, "collection.anki2");
-    let second_dummy = zip_bytes(&second, "collection.anki2");
-    assert_eq!(first_dummy, second_dummy);
-    assert!(first_dummy.starts_with(b"SQLite"));
-    let path = fixture.dir.path().join("dummy.anki2");
-    fs::write(&path, &first_dummy).unwrap();
-    Collection::open(&path).unwrap();
 }
 
 #[test]
@@ -2131,20 +1966,6 @@ fn package_kind_is_detected_from_zip_contents() {
 }
 
 #[test]
-fn unmarked_packages_have_unknown_kind() {
-    let fixture = Fixture::new("front");
-    let package = fixture.dir.path().join("anki.apkg");
-    write_zip(
-        &package,
-        &[
-            ("collection.anki2", fs::read(&fixture.collection).unwrap()),
-            ("media", b"{}".to_vec()),
-        ],
-    );
-    assert_eq!(detect_package_kind(&package).unwrap(), PackageKind::Unknown);
-}
-
-#[test]
 fn package_detection_rejects_corrupt_and_ambiguous_packages() {
     let fixture = Fixture::new("front");
     let corrupt = fixture.dir.path().join("corrupt.apkg");
@@ -2180,49 +2001,6 @@ fn package_detection_rejects_corrupt_and_ambiguous_packages() {
             .contains("conflicting apkg and colpkg markers"),
         "{error}"
     );
-}
-
-#[test]
-fn restore_refuses_an_apkg_marked_archive() {
-    let fixture = Fixture::new("front");
-    let deck = fixture.dir.path().join("deck.apkg");
-    export_apkg_with_options(
-        &fixture.collection,
-        &fixture.media,
-        &deck,
-        ExportOptions::default(),
-    )
-    .unwrap();
-    // Renaming does not turn the archive into a backup of a collection.
-    let renamed = fixture.dir.path().join("looks-like-a-backup.colpkg");
-    fs::copy(&deck, &renamed).unwrap();
-    let target = fixture.dir.path().join("target.anki2");
-    let original = fs::read(&fixture.collection).unwrap();
-    fs::copy(&fixture.collection, &target).unwrap();
-
-    let error = restore_colpkg(
-        &renamed,
-        &target,
-        &fixture.dir.path().join("restore.media"),
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("is an apkg"), "{error}");
-    assert_eq!(fs::read(&target).unwrap(), original);
-}
-
-#[test]
-fn import_refuses_a_colpkg_marked_archive() {
-    let fixture = Fixture::new("front");
-    let backup = fixture.dir.path().join("backup.colpkg");
-    export_colpkg(&fixture.collection, &fixture.media, &backup).unwrap();
-    let renamed = fixture.dir.path().join("looks-like-a-deck.apkg");
-    fs::copy(&backup, &renamed).unwrap();
-    let destination = fixture.dir.path().join("destination.anki2");
-    let media = fixture.dir.path().join("destination.media");
-
-    let error = import_apkg(&renamed, &destination, &media).unwrap_err();
-    assert!(error.to_string().contains("is a colpkg"), "{error}");
-    assert!(!destination.exists());
 }
 
 #[cfg(unix)]

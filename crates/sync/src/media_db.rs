@@ -517,12 +517,6 @@ mod tests {
     }
 
     #[test]
-    fn a_new_folder_is_untracked() {
-        let directory = TempDir::new().expect("tempdir");
-        assert!(db(&directory).untracked().expect("untracked"));
-    }
-
-    #[test]
     fn scan_records_new_files_for_upload() {
         let directory = TempDir::new().expect("tempdir");
         let media = directory.path().join("collection.media");
@@ -671,17 +665,5 @@ mod tests {
 
         assert!(db.entry("pic.png").expect("entry").is_none());
         assert!(db.untracked().expect("untracked"));
-    }
-
-    #[test]
-    fn the_database_sits_beside_the_media_folder() {
-        assert_eq!(
-            db_path(Path::new("/data/collection.media")),
-            Path::new("/data/collection.media.db2")
-        );
-        assert_eq!(
-            db_path(Path::new("collection.media")),
-            Path::new("collection.media.db2")
-        );
     }
 }

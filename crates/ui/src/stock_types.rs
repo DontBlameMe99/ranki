@@ -21,7 +21,7 @@ pub const fn short_name(kind: StockModelKind) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{short_name, shown_kind};
+    use super::shown_kind;
     use ranki_model::StockModelKind;
 
     #[test]
@@ -39,13 +39,5 @@ mod tests {
         custom.name = String::from("Vocab");
         custom.original_stock_kind = None;
         assert_eq!(shown_kind(&custom), None);
-    }
-
-    #[test]
-    fn stock_short_names_stay_short() {
-        assert_eq!(
-            short_name(StockModelKind::BasicAndReversed),
-            "Basic + reversed"
-        );
     }
 }

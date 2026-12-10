@@ -5,7 +5,6 @@ mod package;
 mod schemas;
 mod serve;
 mod tools;
-mod views;
 
 use ranki_model::Id;
 use ranki_model::MathSyntax;

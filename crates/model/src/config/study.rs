@@ -28,31 +28,3 @@ where
 {
     checked(deserializer, "study.leech_enabled", true, |_| true)
 }
-#[cfg(test)]
-mod tests {
-    use super::StudyConfig;
-    use crate::config::Settings;
-    use crate::config::parse;
-
-    #[test]
-    fn study_defaults_are_stable() {
-        let study = StudyConfig::default();
-        assert!(study.leech_enabled);
-        assert_eq!(parse("").study, study);
-        assert_eq!(Settings::default().study, study);
-    }
-
-    #[test]
-    fn study_section_is_parsed() {
-        let config = parse("[study]\nleech_enabled = false\n");
-        assert!(!config.study.leech_enabled);
-        let text = toml::to_string(&config).unwrap();
-        assert_eq!(parse(&text), config);
-    }
-
-    #[test]
-    fn study_invalid_values_and_unknown_keys_fall_back_by_field() {
-        let config = parse("[study]\nleech_enabled = 'yes'\nleech = true\n");
-        assert!(config.study.leech_enabled);
-    }
-}

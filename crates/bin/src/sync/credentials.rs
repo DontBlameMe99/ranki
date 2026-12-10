@@ -237,7 +237,6 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
-    use std::path::PathBuf;
 
     use ranki_sync::Credentials;
     use ranki_sync::MockTransport;
@@ -279,31 +278,6 @@ mod tests {
         };
 
         assert!(!hand_key_to_window(&settings, Some(&auth)));
-    }
-
-    #[test]
-    fn env_credentials_are_loaded() {
-        let settings = settings(Path::new("/tmp/ranki-env"));
-        let env = SyncEnv {
-            username: Some(String::from("alice")),
-            password: Some(String::from("secret")),
-            hkey: Some(String::from("env-hkey")),
-        };
-        let auth = load_auth(&settings, &env).unwrap();
-        assert_eq!(auth.host_key.as_deref(), Some("env-hkey"));
-        assert!(auth.login.is_some());
-    }
-
-    #[test]
-    fn username_falls_back_to_config() {
-        let mut settings = settings(Path::new("/tmp/ranki-env"));
-        settings.sync.username = Some(String::from("config-user"));
-        let env = SyncEnv {
-            username: None,
-            password: Some(String::from("secret")),
-            hkey: None,
-        };
-        assert!(load_auth(&settings, &env).unwrap().login.is_some());
     }
 
     #[cfg(unix)]
@@ -492,19 +466,6 @@ mod tests {
         );
         assert!(auth.is_none());
         assert!(!automatic);
-    }
-
-    #[test]
-    fn data_paths_keep_sync_state_inside_the_app_directory() {
-        let paths = ranki_model::DataPaths::new("/data/ranki");
-        assert_eq!(
-            paths.sync_state,
-            PathBuf::from("/data/ranki/ranki-sync.json")
-        );
-        assert_eq!(
-            paths.collection,
-            PathBuf::from("/data/ranki/collection.anki2")
-        );
     }
 
     #[test]

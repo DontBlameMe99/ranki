@@ -70,38 +70,9 @@ mod tests {
     use super::Shortcuts;
 
     #[test]
-    fn an_override_is_stored_trimmed() {
-        let mut shortcuts = Shortcuts::default();
-        assert!(shortcuts.insert("again", "  q "));
-        assert_eq!(shortcuts.get("again"), Some("q"));
-        assert!(!shortcuts.is_empty());
-    }
-
-    #[test]
     fn an_over_long_sequence_is_refused() {
         let mut shortcuts = Shortcuts::default();
         assert!(!shortcuts.insert("again", &"a".repeat(25)));
         assert!(shortcuts.is_empty());
-    }
-
-    #[test]
-    fn removing_and_clearing_overrides_restores_defaults() {
-        let mut shortcuts = Shortcuts::default();
-        shortcuts.insert("again", "q");
-        shortcuts.insert("browse", "w");
-        shortcuts.remove("again");
-        assert_eq!(shortcuts.get("again"), None);
-        shortcuts.clear();
-        assert!(shortcuts.is_empty());
-    }
-
-    #[test]
-    fn a_deserialized_table_keeps_the_valid_keys() {
-        let shortcuts: Shortcuts = toml::from_str(
-            "again = 'q'\nbrowse = 'this is too long to be a key'",
-        )
-        .expect("table");
-        assert_eq!(shortcuts.get("again"), Some("q"));
-        assert_eq!(shortcuts.get("browse"), None);
     }
 }

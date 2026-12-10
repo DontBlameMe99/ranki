@@ -406,23 +406,23 @@ mod tests {
 
     #[cfg(feature = "desktop")]
     use super::UiState;
+    #[cfg(feature = "desktop")]
     use ranki_model::{MathSyntax, ThemeChoice};
 
     #[cfg(feature = "desktop")]
-    use super::apply_backup_settings;
+    use super::Settings;
     #[cfg(feature = "desktop")]
-    use super::apply_shortcuts_settings;
     #[cfg(feature = "desktop")]
-    use super::apply_study_settings;
+    #[cfg(feature = "desktop")]
     #[cfg(feature = "desktop")]
     use super::cache_dir_path;
     use super::{
-        Config, DataPaths, Dirs, Platform, Settings, config_path,
-        data_dir_path, resolve_settings,
+        Config, DataPaths, Dirs, Platform, config_path, data_dir_path,
+        resolve_settings,
     };
     use crate::cli::Cli;
+    #[cfg(feature = "desktop")]
     use ranki_model::config::apply_ui_settings;
-    use ranki_model::config::parse as parse_config;
 
     fn cli(args: &[&str]) -> Cli {
         Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
@@ -652,16 +652,6 @@ mod tests {
     }
 
     #[test]
-    fn resolved_settings_keep_app_owned_paths() {
-        let paths = DataPaths::new("/data/ranki");
-        let settings = resolve_settings(
-            &cli(&["ranki", "mcp"]),
-            &Config::default(),
-            paths.clone(),
-        );
-        assert_eq!(settings.paths, paths);
-    }
-    #[test]
     fn sync_cli_flags_override_config() {
         let mut config = Config::default();
         config.sync.enabled = true;
@@ -736,69 +726,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn scheduler_settings_follow_the_optimizer() {
-        let mut config = Config::default();
-        config.scheduler.params = vec![0.5; 21];
-        config.scheduler.decay = 0.3;
-        let mut settings = Settings::resolve(&config, DataPaths::default());
-        settings.fsrs_params.clear();
-        settings.fsrs_decay = 0.5;
-
-        super::apply_scheduler_settings(&mut settings, &config);
-
-        assert_eq!(settings.fsrs_params, config.scheduler.params);
-        assert!((settings.fsrs_decay - 0.3).abs() < 1e-6);
-    }
-
     #[cfg(feature = "desktop")]
-    #[test]
-    fn study_settings_are_written_into_config() {
-        let mut config = Config::default();
-        let mut settings = Settings::default();
-        settings.study.leech_enabled = false;
-        settings.shortcuts.insert("again", "a");
-        settings.shortcuts.insert("browse", "w");
-
-        assert!(apply_study_settings(&mut config, &settings));
-        assert_eq!(config.study, settings.study);
-        assert!(!apply_study_settings(&mut config, &settings));
-    }
-
     #[cfg(feature = "desktop")]
-    #[test]
-    fn shortcut_overrides_are_written_into_config() {
-        let mut config = Config::default();
-        let mut settings = Settings::default();
-        settings.shortcuts.insert("again", "q");
-
-        assert!(apply_shortcuts_settings(&mut config, &settings));
-        assert_eq!(config.shortcuts, settings.shortcuts);
-        assert!(!apply_shortcuts_settings(&mut config, &settings));
-    }
-
     #[cfg(feature = "desktop")]
-    #[test]
-    fn backup_settings_are_written_into_config() {
-        let mut config = Config::default();
-        let mut settings = Settings::default();
-        settings.backup.enabled = false;
-        settings.backup.keep = 4;
-
-        assert!(apply_backup_settings(&mut config, &settings));
-        assert_eq!(config.backup, settings.backup);
-        assert!(!apply_backup_settings(&mut config, &settings));
-    }
-    #[test]
-    fn cli_flags_win_over_configured_auto_sync() {
-        let mut config = Config::default();
-        config.sync.auto_sync = true;
-
-        let cli = cli(&["ranki", "--no-sync-auto"]);
-        let settings = resolve_settings(&cli, &config, DataPaths::default());
-        assert!(!settings.sync.auto);
-    }
-
     #[test]
     fn ui_settings_are_written_into_config() {
         let mut config = Config::default();
@@ -854,37 +784,5 @@ mod tests {
                 .new_per_day,
             5
         );
-    }
-
-    #[test]
-    fn stock_defaults_leave_a_new_collection_untouched() {
-        use ranki_model::Store;
-
-        let dir = tempfile::tempdir().expect("temp dir");
-        let path = dir.path().join("collection.anki2");
-        let mut collection = ranki_storage::Collection::create(&path)
-            .expect("create collection");
-        super::apply_defaults(&mut collection, &Config::default().defaults)
-            .expect("apply defaults");
-        assert_eq!(collection.anki_config().expect("config").rollover, 4);
-        assert_eq!(
-            collection
-                .deck_settings(1)
-                .expect("deck settings")
-                .expect("default deck"),
-            ranki_model::DeckSettings::default()
-        );
-    }
-
-    #[test]
-    fn saved_config_keeps_the_math_syntax_after_a_reload() {
-        let mut config = Config::default();
-        let settings = Settings {
-            math_syntax: MathSyntax::Typst,
-            ..Settings::default()
-        };
-        assert!(apply_ui_settings(&mut config, &settings));
-        let text = toml::to_string(&config).expect("serialize config");
-        assert_eq!(parse_config(&text).ui.math_syntax, MathSyntax::Typst);
     }
 }

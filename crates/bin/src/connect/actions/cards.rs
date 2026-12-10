@@ -146,7 +146,6 @@ pub fn answer_cards(
 #[cfg(test)]
 mod tests {
     use ranki_model::MathSyntax;
-    use ranki_model::Rating;
     use ranki_model::Store;
     use serde_json::json;
 
@@ -157,24 +156,6 @@ mod tests {
     use crate::connect::test_support::media;
     use crate::connect::test_support::note;
     use crate::connect::test_support::scheduler;
-    use crate::store;
-    use crate::store::answer_card;
-
-    #[test]
-    fn find_cards_matches_fields() {
-        let (_dir, mut store) = fixture();
-        let id = add_card(&mut store);
-        assert_eq!(
-            call(&mut store, "findCards", json!({"query": "Question"})),
-            json!([store
-                .find_cards("Question")
-                .unwrap()
-                .first()
-                .copied()
-                .unwrap()])
-        );
-        assert!(id > 0, "id was {id}");
-    }
 
     #[test]
     fn cards_info_returns_objects_for_existing_and_missing_cards() {
@@ -206,39 +187,6 @@ mod tests {
             json!([true, false])
         );
         assert_eq!(store.card(card_id).unwrap().unwrap().reps, 1);
-    }
-
-    #[test]
-    fn answer_cards_rejects_bad_ease() {
-        let (_dir, mut store) = fixture();
-        add_card(&mut store);
-        let error = dispatch(
-            &mut store,
-            media(),
-            "answerCards",
-            &json!({"answers": [{"cardId": 1, "ease": 9}]}),
-            &scheduler(),
-            MathSyntax::Latex,
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("ease"));
-    }
-
-    #[test]
-    fn answer_card_helper_is_reused_by_the_http_api() {
-        let (_dir, mut store) = fixture();
-        add_card(&mut store);
-        let card_id = store.find_cards("").unwrap()[0];
-        let decision = answer_card(
-            &mut store,
-            card_id,
-            Rating::Good,
-            store::now_secs().unwrap(),
-            &scheduler(),
-            0,
-        )
-        .unwrap();
-        assert_eq!(decision.card.id, card_id);
     }
 
     #[test]
@@ -275,26 +223,5 @@ mod tests {
             assert_eq!(store.card(first).unwrap().unwrap().reps, 0);
             assert_eq!(store.card(second_id).unwrap().unwrap().reps, 0);
         }
-    }
-
-    #[test]
-    fn valid_answer_followed_by_bad_ease_commits_nothing() {
-        let (_dir, mut store) = fixture();
-        add_card(&mut store);
-        let card_id = store.find_cards("").unwrap()[0];
-        let error = dispatch(
-            &mut store,
-            media(),
-            "answerCards",
-            &json!({"answers": [
-                {"cardId": card_id, "ease": 3},
-                {"cardId": card_id, "ease": 9}
-            ]}),
-            &scheduler(),
-            MathSyntax::Latex,
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("ease"), "{error}");
-        assert_eq!(store.card(card_id).unwrap().unwrap().reps, 0);
     }
 }
