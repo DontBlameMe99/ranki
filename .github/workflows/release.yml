@@ -293,11 +293,49 @@ jobs:
           path: ranki-*-android.apk
           if-no-files-found: error
 
+  # Build the flake package at the release commit and push it to Cachix.
+  # Publish needs this job, so the latest tag only moves after the exact
+  # commit it points to is in the cache. The push to main in prepare does
+  # trigger ci.yml, but nothing orders that build before publish, and the
+  # tag moves publish makes carry GITHUB_TOKEN, so they trigger no run.
+  nix:
+    name: Flake package cache
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Require the cache token
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          if [ -z "$CACHIX_AUTH_TOKEN" ]; then
+            echo "::error::CACHIX_AUTH_TOKEN is not set, so nothing would be pushed to the cache"
+            exit 1
+          fi
+
+      - uses: cachix/cachix-action@v18
+        with:
+          name: ranki
+          authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+          pushFilter: "(-ranki-cargo-vendor(-sources)?$)"
+
+      - run: nix build .#packages.x86_64-linux.default --print-build-logs
+
   publish:
     name: Publish the release
     permissions:
       contents: write
-    needs: [prepare, desktop, android]
+    needs: [prepare, desktop, android, nix]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

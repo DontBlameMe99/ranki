@@ -4,7 +4,13 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ["v*", "latest"]
   workflow_dispatch:
+    inputs:
+      cache_ref:
+        description: "Ref for the flake job to build and push instead of the dispatched ref"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -273,11 +279,14 @@ jobs:
 
   flake:
     name: Flake package
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
+      # A manual run can name another ref here, for example the latest
+      # tag, so that exact commit gets built and pushed to the cache.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.cache_ref }}
 
       - uses: cachix/install-nix-action@v32
         with:
@@ -285,4 +294,27 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - run: nix build .#checks.x86_64-linux.build --print-build-logs
+      # Pulls from the cache and, outside pull requests, pushes paths
+      # built here, buildDepsOnly included. Daemon mode leaves substituted
+      # paths alone, so nothing cache.nixos.org already serves gets pushed
+      # again. The 815 MiB vendor tree is filtered out: consumers never
+      # need it and CI rebuilds it in minutes. Fork pull requests have no
+      # secrets: they pull read-only and skip the push.
+      - name: Require the cache token
+        if: github.event_name != 'pull_request'
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          if [ -z "$CACHIX_AUTH_TOKEN" ]; then
+            echo "::error::CACHIX_AUTH_TOKEN is not set, so nothing would be pushed to the cache"
+            exit 1
+          fi
+
+      - uses: cachix/cachix-action@v18
+        with:
+          name: ranki
+          authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+          skipPush: "${{ github.event_name == 'pull_request' }}"
+          pushFilter: "(-ranki-cargo-vendor(-sources)?$)"
+
+      - run: nix build .#packages.x86_64-linux.default --print-build-logs
