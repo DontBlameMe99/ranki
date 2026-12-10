@@ -140,26 +140,21 @@ pub(super) fn merge_notes(
     let tag_cache: HashMap<String, String> =
         distinct_tags.into_iter().zip(canonified_tags).collect();
     let mut card_counts: BTreeMap<i64, usize> = BTreeMap::new();
-    let mut cards = transaction
-        .prepare("SELECT nid FROM incoming.cards")
+    let mut counts_statement = transaction
+        .prepare("SELECT nid, COUNT(*) FROM incoming.cards GROUP BY nid")
         .map_err(db_error("cannot read package cards"))?;
-    let note_ids = cards
-        .query_map([], |row| row.get::<_, i64>(0))
-        .map_err(db_error("cannot read package cards"))?
-        .collect::<rusqlite::Result<Vec<_>>>()
+    let count_rows = counts_statement
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
         .map_err(db_error("cannot read package cards"))?;
-    drop(cards);
-    for id in note_ids {
-        let count = card_counts.entry(id).or_default();
-        *count = count.saturating_add(1);
+    for row in count_rows {
+        let (nid, count) =
+            row.map_err(db_error("cannot read package cards"))?;
+        let _ = card_counts
+            .insert(nid, usize::try_from(count).unwrap_or(usize::MAX));
     }
+    drop(counts_statement);
 
-    let mut insert = transaction
-        .prepare_cached(
-            "INSERT INTO main.notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .map_err(db_error("cannot insert imported note"))?;
+    let mut pending: Vec<NoteInsert> = Vec::new();
     let mut update = transaction
         .prepare_cached(
             "UPDATE main.notes SET mid = ?, mod = ?, usn = ?, tags = ?, flds = ?, sfld = ?, csum = ?, flags = ?, data = ?
@@ -245,6 +240,9 @@ pub(super) fn merge_notes(
                 );
                 continue;
             }
+            // A duplicate-guid note may still sit in `pending`; the
+            // update must see its row.
+            flush_note_inserts(transaction, &mut pending)?;
             update
                 .execute(params![
                     model_id,
@@ -272,21 +270,22 @@ pub(super) fn merge_notes(
             continue;
         }
         let id = claim_id(state, &mut used, note.id)?;
-        insert
-            .execute(params![
-                id,
-                note.guid.clone(),
-                model_id,
-                note.modified,
-                state.usn,
-                note.tags,
-                note.fields,
-                note.sort_field,
-                note.checksum,
-                note.flags,
-                note.data,
-            ])
-            .map_err(db_error("cannot insert imported note"))?;
+        pending.push((
+            id,
+            note.guid.clone(),
+            model_id,
+            note.modified,
+            state.usn,
+            note.tags,
+            note.fields,
+            note.sort_field,
+            note.checksum,
+            note.flags,
+            note.data,
+        ));
+        if pending.len() >= 64 {
+            flush_note_inserts(transaction, &mut pending)?;
+        }
         let _ = state.note_map.insert(note.id, Some(id));
         let _ = existing.insert(note.guid, (id, model_id, note.modified));
         let _ = ImportCounts::increment(&mut state.report.note_outcomes.new);
@@ -296,6 +295,59 @@ pub(super) fn merge_notes(
             .checked_add(1)
             .ok_or_else(|| FormatError::new("too many imported notes"))?;
     }
+    flush_note_inserts(transaction, &mut pending)?;
+    Ok(())
+}
+
+type NoteInsert = (
+    i64,
+    String,
+    i64,
+    i64,
+    i32,
+    String,
+    String,
+    String,
+    i64,
+    i32,
+    String,
+);
+
+/// Inserts collected notes in multi-row statements: one execute per
+/// chunk instead of one per note. Chunks stay under the oldest SQLite
+/// parameter limit.
+fn flush_note_inserts(
+    transaction: &Transaction<'_>,
+    pending: &mut Vec<NoteInsert>,
+) -> Result<(), FormatError> {
+    for chunk in pending.chunks(64) {
+        let mut sql = String::from(
+            "INSERT INTO main.notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data) VALUES ",
+        );
+        let mut parameters: Vec<SqlValue> =
+            Vec::with_capacity(chunk.len().saturating_mul(11));
+        for (index, row) in chunk.iter().enumerate() {
+            if index > 0 {
+                sql.push(',');
+            }
+            sql.push_str("(?,?,?,?,?,?,?,?,?,?,?)");
+            parameters.push(SqlValue::Integer(row.0));
+            parameters.push(SqlValue::Text(row.1.clone()));
+            parameters.push(SqlValue::Integer(row.2));
+            parameters.push(SqlValue::Integer(row.3));
+            parameters.push(SqlValue::Integer(i64::from(row.4)));
+            parameters.push(SqlValue::Text(row.5.clone()));
+            parameters.push(SqlValue::Text(row.6.clone()));
+            parameters.push(SqlValue::Text(row.7.clone()));
+            parameters.push(SqlValue::Integer(row.8));
+            parameters.push(SqlValue::Integer(i64::from(row.9)));
+            parameters.push(SqlValue::Text(row.10.clone()));
+        }
+        transaction
+            .execute(&sql, rusqlite::params_from_iter(parameters))
+            .map_err(db_error("cannot insert imported note"))?;
+    }
+    pending.clear();
     Ok(())
 }
 

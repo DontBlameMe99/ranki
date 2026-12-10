@@ -153,9 +153,13 @@ fn write_collection_entry<W: Write + Seek>(
     version: PackageVersion,
 ) -> Result<(), FormatError> {
     let name = version.collection_name();
-    let mut input = fs::File::open(database_path).map_err(io_error(
-        format!("cannot read export snapshot {}", database_path.display()),
-    ))?;
+    let mut input = io::BufReader::with_capacity(
+        256 * 1024,
+        fs::File::open(database_path).map_err(io_error(format!(
+            "cannot read export snapshot {}",
+            database_path.display()
+        )))?,
+    );
     if version.zstd() {
         let options = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Stored);

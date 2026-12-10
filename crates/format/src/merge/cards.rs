@@ -97,13 +97,7 @@ pub(super) fn merge_cards(
     }
     drop(statement);
     let rows = read_cards(transaction, "incoming")?;
-    let mut insert = transaction
-        .prepare_cached(
-            "INSERT INTO main.cards (id, nid, did, ord, mod, usn, type, queue, due, ivl,
-                 factor, reps, lapses, left, odue, odid, flags, data)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .map_err(db_error("cannot insert imported card"))?;
+    let mut pending: Vec<CardInsert> = Vec::new();
     for row in rows {
         if row.id <= 0 || row.note_id <= 0 || row.ordinal < 0 {
             return Err(FormatError::new("invalid card record in package"));
@@ -200,32 +194,101 @@ pub(super) fn merge_cards(
                 0,
             )
         };
-        insert
-            .execute(params![
-                id,
-                note_id,
-                card_deck_id,
-                ordinal,
-                row.modified,
-                state.usn,
-                kind,
-                queue,
-                due,
-                interval,
-                factor,
-                reps,
-                lapses,
-                left,
-                original_due,
-                stored_original_deck_id,
-                row.flags,
-                row.data,
-            ])
-            .map_err(db_error("cannot insert imported card"))?;
+        pending.push((
+            id,
+            note_id,
+            card_deck_id,
+            ordinal,
+            row.modified,
+            state.usn,
+            kind,
+            queue,
+            due,
+            interval,
+            factor,
+            reps,
+            lapses,
+            left,
+            original_due,
+            stored_original_deck_id,
+            row.flags,
+            row.data,
+        ));
+        if pending.len() >= 32 {
+            flush_card_inserts(transaction, &mut pending)?;
+        }
         let _ = state.card_map.insert(row.id, Some(id));
         let _ = existing_ords.insert((note_id, ordinal));
         MergeState::bump(&mut state.report.cards)?;
     }
+    flush_card_inserts(transaction, &mut pending)?;
+    Ok(())
+}
+
+type CardInsert = (
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+    i32,
+    i32,
+    i32,
+    i64,
+    i32,
+    i32,
+    i32,
+    i32,
+    i32,
+    i64,
+    i64,
+    i32,
+    String,
+);
+
+/// Inserts collected cards in multi-row statements: one execute per
+/// chunk instead of one per card. Chunks stay under the oldest SQLite
+/// parameter limit.
+fn flush_card_inserts(
+    transaction: &Transaction<'_>,
+    pending: &mut Vec<CardInsert>,
+) -> Result<(), FormatError> {
+    for chunk in pending.chunks(32) {
+        let mut sql = String::from(
+            "INSERT INTO main.cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, \
+             factor, reps, lapses, left, odue, odid, flags, data) VALUES ",
+        );
+        let mut parameters: Vec<SqlValue> =
+            Vec::with_capacity(chunk.len().saturating_mul(18));
+        for (index, row) in chunk.iter().enumerate() {
+            if index > 0 {
+                sql.push(',');
+            }
+            sql.push_str("(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+            parameters.push(SqlValue::Integer(row.0));
+            parameters.push(SqlValue::Integer(row.1));
+            parameters.push(SqlValue::Integer(row.2));
+            parameters.push(SqlValue::Integer(row.3));
+            parameters.push(SqlValue::Integer(row.4));
+            parameters.push(SqlValue::Integer(i64::from(row.5)));
+            parameters.push(SqlValue::Integer(i64::from(row.6)));
+            parameters.push(SqlValue::Integer(i64::from(row.7)));
+            parameters.push(SqlValue::Integer(row.8));
+            parameters.push(SqlValue::Integer(i64::from(row.9)));
+            parameters.push(SqlValue::Integer(i64::from(row.10)));
+            parameters.push(SqlValue::Integer(i64::from(row.11)));
+            parameters.push(SqlValue::Integer(i64::from(row.12)));
+            parameters.push(SqlValue::Integer(i64::from(row.13)));
+            parameters.push(SqlValue::Integer(row.14));
+            parameters.push(SqlValue::Integer(row.15));
+            parameters.push(SqlValue::Integer(i64::from(row.16)));
+            parameters.push(SqlValue::Text(row.17.clone()));
+        }
+        transaction
+            .execute(&sql, rusqlite::params_from_iter(parameters))
+            .map_err(db_error("cannot insert imported card"))?;
+    }
+    pending.clear();
     Ok(())
 }
 

@@ -4,8 +4,10 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fs;
 use std::fs::File;
+use std::io::BufReader;
 use std::io::Read;
 use std::io::Write;
+use std::io::copy;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
@@ -22,7 +24,6 @@ use crate::media::MediaEntry;
 use crate::proto::read_varint;
 
 use super::compression::MAX_ENTRY_BYTES;
-use super::compression::decode_versioned;
 use super::media::read_media_entries;
 use super::version::PackageVersion;
 
@@ -126,19 +127,18 @@ pub fn read_apkg(
             "package is missing {collection_name}"
         )));
     }
-    let collection_bytes = decode_versioned(
-        read_bytes(&mut archive, collection_name)?,
-        version.zstd(),
-        "collection",
-    )?;
     let media = if with_media {
         read_media_entries(&mut archive, &names, version)?
     } else {
         Vec::new()
     };
     let kind = kind_from_names(&names)?;
-    let (scratch, collection) =
-        write_temp_collection(&collection_bytes, scratch_dir)?;
+    let (scratch, collection) = write_temp_collection(
+        &mut archive,
+        collection_name,
+        version.zstd(),
+        scratch_dir,
+    )?;
 
     Ok(ApkgPackage {
         _scratch: scratch,
@@ -256,8 +256,14 @@ pub(super) fn read_bytes(
     Ok(bytes)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "archive, entry, compression and scratch directory are the inputs"
+)]
 pub(super) fn write_temp_collection(
-    bytes: &[u8],
+    archive: &mut ZipArchive<File>,
+    name: &str,
+    compressed: bool,
     scratch_dir: &Path,
 ) -> Result<(TempDir, PathBuf), FormatError> {
     let directory = Builder::new()
@@ -272,8 +278,29 @@ pub(super) fn write_temp_collection(
     let mut file = options
         .open(&path)
         .map_err(io_error("cannot create temporary collection"))?;
-    file.write_all(bytes)
-        .map_err(io_error("cannot write temporary collection"))?;
+    let entry = archive
+        .by_name(name)
+        .map_err(zip_error(format!("cannot read package entry '{name}'")))?;
+    if entry.size() > MAX_ENTRY_BYTES {
+        return Err(FormatError::new(format!(
+            "package entry '{name}' exceeds the maximum entry size"
+        )));
+    }
+    let mut buffered = BufReader::with_capacity(256 * 1024, entry);
+    let written = if compressed {
+        let decoder = zstd::stream::Decoder::new(&mut buffered)
+            .map_err(io_error("cannot decompress package collection"))?;
+        copy(&mut decoder.take(MAX_ENTRY_BYTES + 1), &mut file)
+            .map_err(io_error("cannot decompress package collection"))?
+    } else {
+        copy(&mut buffered.take(MAX_ENTRY_BYTES + 1), &mut file)
+            .map_err(io_error(format!("cannot read package entry '{name}'")))?
+    };
+    if written > MAX_ENTRY_BYTES {
+        return Err(FormatError::new(format!(
+            "package entry '{name}' exceeds the maximum entry size"
+        )));
+    }
     file.flush()
         .map_err(io_error("cannot flush temporary collection"))?;
     drop(file);
