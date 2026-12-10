@@ -48,6 +48,8 @@ pub struct ReviewRecord {
     /// Whole days since the previous review of this card.
     pub elapsed_days: u32,
     pub kind: RevLogKind,
+    /// Review time in Unix milliseconds, from the log entry id.
+    pub review_ms: i64,
 }
 
 /// Input to [`optimize`]. Records need not be sorted by card.
@@ -379,12 +381,14 @@ mod tests {
                 rating: initial,
                 elapsed_days: 0,
                 kind: RevLogKind::Learn,
+                review_ms: 0,
             },
             ReviewRecord {
                 card_id,
                 rating: outcome,
                 elapsed_days: days,
                 kind: RevLogKind::Review,
+                review_ms: 0,
             },
         ]
     }

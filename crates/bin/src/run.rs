@@ -432,7 +432,8 @@ pub fn optimize_pass(
     if !settings.paths.collection.exists() {
         return false;
     }
-    let Ok(collection) = Collection::open(&settings.paths.collection) else {
+    let Ok(mut collection) = Collection::open(&settings.paths.collection)
+    else {
         eprintln!("ranki: auto-optimize: cannot open the collection");
         return false;
     };
@@ -441,7 +442,7 @@ pub fn optimize_pass(
         eprintln!("ranki: auto-optimize: cannot read collection timing");
         return false;
     };
-    optimize::maybe_auto_optimize(&collection, config, &timing);
+    optimize::maybe_auto_optimize(&mut collection, config, &timing);
     config.scheduler != before
 }
 
