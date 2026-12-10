@@ -139,7 +139,6 @@ fn bracketed(latex: &str, at: usize) -> bool {
     OPENERS.iter().any(|opener| before.ends_with(opener))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::parenthesized;

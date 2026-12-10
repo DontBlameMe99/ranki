@@ -353,7 +353,6 @@ pub fn unchanged(ctx: &ReviewContext<'_>) -> ReviewDecision {
     }
 }
 
-
 pub fn finish(
     ctx: &ReviewContext<'_>,
     outcome: ReviewOutcome,

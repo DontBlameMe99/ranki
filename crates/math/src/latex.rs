@@ -409,7 +409,6 @@ fn group(latex: &str) -> (&str, &str) {
     )
 }
 
-
 /// Rewrites `#text[word]` as the Typst string `"word"`.
 ///
 /// `\text{...}` becomes a Typst code call, which math may not hold, and the
@@ -644,7 +643,6 @@ fn delimited(latex: &str, at: usize) -> bool {
     };
     !head.chars().next_back().is_some_and(is_name_char)
 }
-
 
 /// The text after the `,` at `cursor`, or `cursor` when no comma starts there.
 fn after_comma(latex: &str, cursor: usize) -> usize {

@@ -81,7 +81,6 @@ pub struct OptimizationTrigger {
     pub optimization_running: bool,
 }
 
-
 /// Cheap day-gate precheck that needs no review log.
 ///
 /// Callers use it to skip loading review history while the policy cannot fire

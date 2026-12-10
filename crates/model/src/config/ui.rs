@@ -130,7 +130,6 @@ where
     }
 }
 
-
 fn batch_size_field<'de, D>(deserializer: D) -> Result<usize, D::Error>
 where
     D: Deserializer<'de>,
@@ -139,7 +138,6 @@ where
         (1..=500).contains(value)
     })
 }
-
 
 unchecked_field!(amoled_field, bool, "ui.amoled", false);
 fn reduced_motion_field<'de, D>(

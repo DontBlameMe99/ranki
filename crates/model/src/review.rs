@@ -102,7 +102,6 @@ pub struct AppliedReview {
     pub leech_tag_added: bool,
 }
 
-
 /// Counts the current review streak using the same due-day rules on every UI.
 ///
 /// A day with nothing due does not add to the streak or end it. An unanswered

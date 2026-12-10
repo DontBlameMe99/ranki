@@ -311,7 +311,6 @@ pub fn import_image(source: &Path, media_dir: &Path) -> io::Result<String> {
     import(source, media_dir, &IMAGE_EXTENSIONS, "choose an image file")
 }
 
-
 /// Formats a normalized coordinate the way Anki writes it in markers.
 #[must_use]
 pub fn ratio(value: f32) -> String {

@@ -4,7 +4,6 @@ use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
-
 /// Local study preferences stored in `[study]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

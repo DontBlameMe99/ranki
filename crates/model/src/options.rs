@@ -25,7 +25,6 @@ impl Default for AnkiConfig {
     }
 }
 
-
 /// Anki's deck kind, stored as `dyn` in schema 11 and as a oneof in schema 18.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,

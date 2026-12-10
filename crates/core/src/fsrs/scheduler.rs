@@ -236,7 +236,6 @@ impl FsrsScheduler {
         }
     }
 
-
     #[must_use]
     pub const fn with_params(mut self, params: FsrsParams) -> Self {
         self.params = params;
@@ -247,7 +246,9 @@ impl FsrsScheduler {
     /// Applies a deck's imported learning and relearning steps.
     #[must_use]
     pub fn with_steps(mut self, steps: &DeckSteps) -> Self {
-        self.preset.learning_steps_seconds.clone_from(&steps.learning);
+        self.preset
+            .learning_steps_seconds
+            .clone_from(&steps.learning);
         self.preset
             .relearning_steps_seconds
             .clone_from(&steps.relearning);
@@ -602,7 +603,6 @@ impl FsrsScheduler {
             .unwrap_or_else(|| unchanged(&ctx))
     }
 
-
     /// Schedules `card` after `rating`, or returns `None` for a card that
     /// cannot be answered. Answer time is capped by the effective preset.
     #[must_use]
@@ -628,7 +628,6 @@ impl FsrsScheduler {
         }
         Some(decision)
     }
-
 
     /// Returns the four rating intervals from one shared memory pass.
     #[must_use]

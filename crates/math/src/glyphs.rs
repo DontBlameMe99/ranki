@@ -47,7 +47,6 @@ pub fn mathjax_glyph(command: &str) -> Option<char> {
         .map(|(_, glyph)| *glyph)
 }
 
-
 /// Every command in the table, in file order.
 #[cfg(test)]
 pub fn commands() -> impl Iterator<Item = &'static str> {

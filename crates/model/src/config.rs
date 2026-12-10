@@ -3,7 +3,6 @@
 //! One module per `config.toml` section. [`Config`] is the root table, and
 //! [`parse`] reads it while falling back field by field.
 
-
 /// A config field that accepts every value of its type, falling back to the
 /// default with a warning when the value cannot be read at all.
 macro_rules! unchecked_field {

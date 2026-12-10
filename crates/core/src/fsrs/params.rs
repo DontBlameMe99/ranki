@@ -54,7 +54,6 @@ impl FsrsParams {
         Self::from_filled(check_and_fill_parameters(values).ok()?)
     }
 
-
     #[must_use]
     pub const fn weights(&self) -> &[f32; PARAMS_LEN] {
         &self.weights

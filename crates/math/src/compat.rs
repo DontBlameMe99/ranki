@@ -867,7 +867,6 @@ fn skip_one_space(latex: &str, cursor: usize) -> usize {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
 

@@ -46,7 +46,6 @@ pub struct DuplicateScope {
     pub check_all_models: bool,
 }
 
-
 impl DuplicateScope {
     /// Creates the default collection-wide scope for the note's model.
     #[must_use]
@@ -913,7 +912,6 @@ pub trait Store {
         decision: &ReviewDecision,
     ) -> Result<Id, StoreError>;
 
-
     /// Writes card state without creating a review log.
     ///
     /// The card's stored modification time and sync revision must still match
@@ -980,7 +978,6 @@ pub trait Store {
             before.id
         )))
     }
-
 
     /// Returns every review log, ordered by card and then by log id.
     ///
