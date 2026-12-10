@@ -57,19 +57,12 @@ pub use ranki_model::EffectiveDeck;
 pub use ranki_model::StoreError;
 pub use ranki_model::stock_models;
 
-pub use anki::deck_kind_config_id;
-pub use anki::decode_deck_name;
 pub use anki::encode_deck_name;
 pub use anki::local_minutes_west;
-pub use anki::normal_deck_kind;
-pub use anki::protobuf_floats;
-pub use anki::with_deck_kind_config_id;
 pub use anki::{
     checksum, checksum_and_sort_field, csum_value, html_to_text_line,
-    legacy_checksum, legacy_field_text, sort_field, sort_field_with,
-    strip_html, strip_html_preserving_media_filenames, stripped_field,
+    sort_field, strip_html_preserving_media_filenames, stripped_field,
 };
-pub use col::upgrade_scheduler_v2;
 pub use conn::register_collations;
 pub use ids::insert_model_tables_for_import;
 pub use options::{
@@ -84,7 +77,6 @@ pub use reopening::ReopeningCollection;
 pub use schema::ANKI_DEFAULT_FSRS6_PARAMS_F64;
 pub use schema::schema11_default_conf;
 pub use schema::schema11_default_deck_config;
-pub use tags::canonify as canonify_tags;
 pub use tags::canonify_batch as canonify_tags_batch;
 
 pub(crate) use col::col_stamp;
@@ -105,7 +97,6 @@ use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-pub const SEARCH_SYNTAX: &str = "deck:, tag:, note:, is:new/learn/review/due/suspended/buried, plain field text, * wildcard";
 pub(crate) const fn home_deck(deck_id: Id, original_deck_id: Id) -> Id {
     if original_deck_id == 0 {
         deck_id

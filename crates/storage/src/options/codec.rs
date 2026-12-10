@@ -95,18 +95,8 @@ pub(super) fn put_i32(bytes: &mut Vec<u8>, field: u32, value: i32) {
     anki::put_varint(bytes, field, u64::from(u32_from_i32(value)));
 }
 
-pub(super) fn proto_u32(bytes: &[u8], field: u32) -> Option<u32> {
-    anki::protobuf_varint(bytes, field)
-        .and_then(|value| u32::try_from(value).ok())
-}
-
 pub(super) fn proto_i32(bytes: &[u8], field: u32) -> Option<i32> {
     anki::protobuf_varint(bytes, field)
         .and_then(|value| u32::try_from(value).ok())
         .map(i32_from_u32)
-}
-
-pub(super) fn proto_i64(bytes: &[u8], field: u32) -> Option<i64> {
-    anki::protobuf_varint(bytes, field)
-        .and_then(|value| i64::try_from(value).ok())
 }

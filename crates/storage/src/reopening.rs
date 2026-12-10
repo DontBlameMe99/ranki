@@ -9,13 +9,8 @@
 //! background afterwards.
 
 use crate::Collection;
-use crate::records::CARD_COLUMNS;
-use crate::records::card_from_row;
-use crate::records::note_from_row;
 use ranki_model::AddNoteOptions;
 use ranki_model::AnkiConfig;
-use ranki_model::AppliedReview;
-use ranki_model::ApplyReviewOptions;
 use ranki_model::BrowseCard;
 use ranki_model::Card;
 use ranki_model::CardWithNote;
@@ -41,13 +36,10 @@ use ranki_model::StockModelKind;
 use ranki_model::Store;
 use ranki_model::StoreError;
 use ranki_model::Timing;
-use ranki_model::UndoReviewContext;
 use rusqlite::Connection;
 use rusqlite::OpenFlags;
-use rusqlite::params_from_iter;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::fmt;
 use std::path::Path;
 use std::path::PathBuf;
@@ -219,6 +211,7 @@ impl Store for ReopeningCollection {
         deck_fsrs_config(deck_id: Id)
             -> Result<Option<DeckFsrsConfig>, StoreError>;
         note(id: Id) -> Result<Option<Note>, StoreError>;
+        cards_with_notes(ids: &[Id]) -> Result<Vec<CardWithNote>, StoreError>;
         browse_cards(query: &str) -> Result<Vec<BrowseCard>, StoreError>;
         review_history() -> Result<Vec<RevLog>, StoreError>;
         due_forecast(days: usize, now_secs: i64) -> Result<Vec<usize>, StoreError>;
@@ -243,80 +236,6 @@ impl Store for ReopeningCollection {
         exam_status(now_secs: i64) -> Result<Vec<ExamStatus>, StoreError>;
         exam_preview(plan: &ExamPlan, now_secs: i64)
             -> Result<ExamStatus, StoreError>;
-    }
-    fn cards_with_notes(
-        &self,
-        ids: &[Id],
-    ) -> Result<Vec<CardWithNote>, StoreError> {
-        self.read(|store| {
-            let unique_ids: HashSet<Id> = ids.iter().copied().collect();
-            if unique_ids.is_empty() {
-                return Ok(Vec::new());
-            }
-            let placeholders = (1..=unique_ids.len())
-                .map(|_| "?")
-                .collect::<Vec<_>>()
-                .join(", ");
-            let card_sql = format!(
-                "SELECT {CARD_COLUMNS} FROM cards WHERE id IN ({placeholders})"
-            );
-            let mut cards = HashMap::with_capacity(unique_ids.len());
-            {
-                let mut statement =
-                    store.conn.prepare(&card_sql).map_err(crate::backend)?;
-                let rows = statement
-                    .query_map(
-                        params_from_iter(unique_ids.iter().copied()),
-                        card_from_row,
-                    )
-                    .map_err(crate::backend)?;
-                for row in rows {
-                    let card = row.map_err(crate::backend)?;
-                    let _ = cards.insert(card.id, card);
-                }
-            }
-            if cards.is_empty() {
-                return Ok(Vec::new());
-            }
-
-            let note_ids: HashSet<Id> =
-                cards.values().map(|card| card.note_id).collect();
-            let placeholders = (1..=note_ids.len())
-                .map(|_| "?")
-                .collect::<Vec<_>>()
-                .join(", ");
-            let note_sql = format!(
-                "SELECT id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data \
-                 FROM notes WHERE id IN ({placeholders})"
-            );
-            let mut notes = HashMap::with_capacity(note_ids.len());
-            {
-                let mut statement =
-                    store.conn.prepare(&note_sql).map_err(crate::backend)?;
-                let rows = statement
-                    .query_map(
-                        params_from_iter(note_ids.iter().copied()),
-                        note_from_row,
-                    )
-                    .map_err(crate::backend)?;
-                for row in rows {
-                    let note = row.map_err(crate::backend)?;
-                    let _ = notes.insert(note.id, note);
-                }
-            }
-
-            let mut loaded = Vec::with_capacity(ids.len());
-            for id in ids {
-                let Some(card) = cards.get(id) else {
-                    continue;
-                };
-                let Some(note) = notes.get(&card.note_id) else {
-                    continue;
-                };
-                loaded.push((card.clone(), note.clone()));
-            }
-            Ok(loaded)
-        })
     }
 
     write_methods! {
@@ -349,10 +268,6 @@ impl Store for ReopeningCollection {
         remove_cards(ids: &[Id]) -> Result<RemovedCards, StoreError>;
         restore_removed(removed: &RemovedCards) -> Result<(), StoreError>;
         apply_review(decision: &ReviewDecision) -> Result<Id, StoreError>;
-        apply_review_with_options(decision: &ReviewDecision, options: &ApplyReviewOptions)
-            -> Result<Id, StoreError>;
-        apply_review_with_effects(decision: &ReviewDecision, options: &ApplyReviewOptions)
-            -> Result<AppliedReview, StoreError>;
         update_card(card: &Card, now_secs: i64) -> Result<(), StoreError>;
         bury_cards(ids: &[Id]) -> Result<usize, StoreError>;
         unbury_cards(ids: &[Id]) -> Result<usize, StoreError>;
@@ -365,10 +280,6 @@ impl Store for ReopeningCollection {
         rebuild_filtered_deck(deck_id: Id) -> Result<usize, StoreError>;
         empty_filtered_deck(deck_id: Id) -> Result<usize, StoreError>;
         undo_review(before: &Card, revlog_id: Id) -> Result<bool, StoreError>;
-        undo_review_with_note(before: &Card, before_note: Option<&Note>, revlog_id: Id)
-            -> Result<bool, StoreError>;
-        undo_review_with_context(before: &Card, revlog_id: Id, context: &UndoReviewContext<'_>)
-            -> Result<bool, StoreError>;
     }
 
     fn begin_session(&self) -> Result<(), StoreError> {
