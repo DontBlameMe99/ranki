@@ -338,6 +338,7 @@ pub const fn automatic_sync_allowed(command: &Command) -> bool {
         command,
         Command::SyncAfterQuit
             | Command::Mcp
+            | Command::Connect { .. }
             | Command::Check { .. }
             | Command::MediaPurge { .. }
             | Command::Shared { .. }
@@ -359,6 +360,8 @@ pub const fn automatic_sync_allowed(command: &Command) -> bool {
 
 /// The launch backup copies the collection before a command can write to it.
 /// Read-only commands never write, so they skip the stamp check entirely.
+/// The servers skip it too: a stale stamp would export a full backup
+/// before the port opens, and the next writable launch still backs up.
 pub const fn backup_needed(command: Option<&Command>) -> bool {
     #[cfg(feature = "desktop")]
     if matches!(command, Some(Command::Gui { .. })) {
@@ -380,6 +383,8 @@ pub const fn backup_needed(command: Option<&Command>) -> bool {
                 }
                 | Command::Rollover { set: None }
                 | Command::Sync { status: true, .. }
+                | Command::Connect { .. }
+                | Command::Mcp
         )
     )
 }

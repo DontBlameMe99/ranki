@@ -37,8 +37,14 @@ use rmcp::ServiceExt;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::handler::server::tool::ToolCallContext;
+use rmcp::model::CacheScope;
 use rmcp::model::CallToolRequestParams;
 use rmcp::model::CallToolResponse;
+use rmcp::model::ListToolsResult;
+use rmcp::model::PaginatedRequestParams;
+use rmcp::model::ProtocolVersion;
+use rmcp::model::ResultType;
+use rmcp::model::Tool;
 use rmcp::service::RequestContext;
 use rmcp::tool_handler;
 use rmcp::transport::stdio;
@@ -194,6 +200,13 @@ impl RankiMcp {
         })?
     }
 }
+/// The one tool router. The macro-generated `list_tools` rebuilds a
+/// router per request, schemas included; every handler goes through
+/// this cache instead.
+fn shared_router() -> &'static ToolRouter<RankiMcp> {
+    static ROUTER: OnceLock<ToolRouter<RankiMcp>> = OnceLock::new();
+    ROUTER.get_or_init(RankiMcp::tool_router)
+}
 
 #[tool_handler(
     name = "Ranki",
@@ -209,8 +222,7 @@ impl rmcp::ServerHandler for RankiMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        static ROUTER: OnceLock<ToolRouter<RankiMcp>> = OnceLock::new();
-        let router = ROUTER.get_or_init(Self::tool_router);
+        let router = shared_router();
         if needs_blocking(request.name.as_ref()) {
             let job = move |server: &Self| {
                 let call = ToolCallContext::new(server, request, context);
@@ -254,6 +266,28 @@ impl rmcp::ServerHandler for RankiMcp {
                 }
             }
         }
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let supports_cache_hints = context
+            .protocol_version()
+            .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28);
+        Ok(ListToolsResult {
+            result_type: Some(ResultType::COMPLETE),
+            tools: shared_router().list_all(),
+            meta: None,
+            next_cursor: None,
+            ttl_ms: supports_cache_hints.then_some(0),
+            cache_scope: supports_cache_hints.then_some(CacheScope::Public),
+        })
+    }
+
+    fn get_tool(&self, name: &str) -> Option<Tool> {
+        shared_router().get(name).cloned()
     }
 }
 
