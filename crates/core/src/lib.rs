@@ -12,15 +12,11 @@ mod tests;
 pub use fsrs::{
     ANKI_DEFAULT_PARAMS, CardMemory, DEFAULT_DECAY, FsrsParams, FsrsPreset,
     FsrsScheduler, MAX_DESIRED_RETENTION, MIN_DESIRED_RETENTION, card_memories,
-    clamp_desired_retention, estimated_reviews, initial_memory,
-    interval_days_for_stability, raw_interval_days_for_stability,
-    retrievability, review_memory,
+    clamp_desired_retention, estimated_reviews,
 };
 pub use optimizer::{
-    AUTO_OPTIMIZE_MIN_DAYS, AUTO_OPTIMIZE_MIN_REVIEWS, BATCH_SIZE, EPOCHS,
-    HEALTH_CHECK_ITEMS, L2_GAMMA, LEARNING_RATE, MAX_SEQUENCE_LENGTH,
-    MIN_TRAINING_ITEMS, OptimizationInput, OptimizationReport,
-    OptimizationTrigger, RANDOM_SEED, ReviewRecord, day_gate, optimize,
+    AUTO_OPTIMIZE_MIN_REVIEWS, MIN_TRAINING_ITEMS, OptimizationInput,
+    OptimizationReport, OptimizationTrigger, ReviewRecord, day_gate, optimize,
     should_auto_optimize,
 };
 

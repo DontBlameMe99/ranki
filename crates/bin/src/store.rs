@@ -64,6 +64,22 @@ pub fn now_secs() -> CliResult<i64> {
     unix_i64(duration.as_secs().into())
 }
 
+/// The queue a card returns to when it is unsuspended.
+pub const fn restored_queue(
+    card: &ranki_model::Card,
+) -> ranki_model::CardQueue {
+    match card.card_type {
+        ranki_model::CardType::New => ranki_model::CardQueue::New,
+        ranki_model::CardType::Learning | ranki_model::CardType::Relearning => {
+            if ranki_model::Timing::is_unix_due(card.due) {
+                ranki_model::CardQueue::Learning
+            } else {
+                ranki_model::CardQueue::DayLearning
+            }
+        }
+        ranki_model::CardType::Review => ranki_model::CardQueue::Review,
+    }
+}
 #[expect(
     clippy::too_many_arguments,
     reason = "the shared answer helper needs store, card, rating, time, and scheduler"

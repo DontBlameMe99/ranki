@@ -27,13 +27,16 @@ use crate::decks::RawCounts;
 use crate::decks::add_deck_stats;
 use crate::fnv_hash;
 use crate::home_deck;
+use crate::records::CARD_COLUMNS;
 use crate::records::card_from_row;
 
-const CARD_COLUMNS: &str = concat!(
-    "SELECT c.id, c.nid, c.did, c.ord, c.mod, c.usn, c.type, c.queue, c.due, c.ivl, ",
-    "c.factor, c.reps, c.lapses, c.left, c.odue, c.odid, c.flags, c.data FROM cards c ",
-);
-
+fn card_columns_c() -> String {
+    CARD_COLUMNS
+        .split(", ")
+        .map(|column| format!("c.{column}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LimitKind {
     New,
@@ -409,11 +412,8 @@ impl Gather<'_> {
         }
         drop(statement);
 
-        let full_sql = format!(
-            "SELECT c.id, c.nid, c.did, c.ord, c.mod, c.usn, c.type, c.queue, c.due, c.ivl, \
-             c.factor, c.reps, c.lapses, c.left, c.odue, c.odid, c.flags, c.data \
-             {source} {order} LIMIT ?"
-        );
+        let full_sql =
+            format!("SELECT {} {source} {order} LIMIT ?", card_columns_c());
         let mut parameters = vec![SqlValue::Integer(cutoff)];
         parameters.extend(self.params.iter().cloned());
         parameters
@@ -448,8 +448,10 @@ impl Gather<'_> {
             return Ok(());
         }
         let sql = format!(
-            "{CARD_COLUMNS}WHERE c.queue = ? AND c.due <= ? AND {} ORDER BY {}",
-            self.filter, order
+            "SELECT {} FROM cards c WHERE c.queue = ? AND c.due <= ? AND {} ORDER BY {}",
+            card_columns_c(),
+            self.filter,
+            order
         );
         let mut parameters =
             vec![SqlValue::Integer(queue), SqlValue::Integer(today)];
@@ -570,7 +572,8 @@ impl Gather<'_> {
             format!("c.did = {deck_id}")
         };
         let sql = format!(
-            "{CARD_COLUMNS}WHERE c.queue = 0 AND {filter} ORDER BY {order}"
+            "SELECT {} FROM cards c WHERE c.queue = 0 AND {filter} ORDER BY {order}",
+            card_columns_c()
         );
         let mut parameters = Vec::new();
         if deck_id == 0 {

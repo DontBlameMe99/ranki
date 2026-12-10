@@ -2,11 +2,12 @@ use crate::media;
 use crate::media_db::MediaDb;
 use crate::media_db::MediaFile;
 use crate::media_db::db_path as media_db_path;
+use crate::transport::{client_version, meta_client_version};
 use crate::{
     Credentials, MockResponse, MockTransport, ORIGINAL_SIZE_HEADER,
     RecordedRequest, RemoteStatus, RetryPolicy, SYNC_PLATFORM, SyncClient,
     SyncError, SyncMethod, SyncOutcome, SyncResponse, SyncState, SyncTransport,
-    client_version, meta_client_version, set_host_key, wire,
+    set_host_key, wire,
 };
 use http::HeaderMap;
 use http::HeaderName;

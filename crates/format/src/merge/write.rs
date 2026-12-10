@@ -10,6 +10,7 @@ use ranki_model::DeckPreset;
 
 use crate::FormatError;
 use crate::error::db_error;
+use crate::proto::{append_varint, read_varint};
 use crate::schema::encode_json;
 
 use super::Layout;
@@ -437,27 +438,4 @@ pub(super) fn replace_proto_varint(
         let _ = skip_proto_field(bytes, &mut position, tag)?;
     }
     None
-}
-
-fn read_varint(bytes: &[u8], position: &mut usize) -> Option<u64> {
-    let mut value = 0_u64;
-    for shift in (0..64).step_by(7) {
-        let byte = *bytes.get(*position)?;
-        *position = position.checked_add(1)?;
-        value |=
-            u64::from(byte & 0x7f).checked_shl(u32::try_from(shift).ok()?)?;
-        if byte & 0x80 == 0 {
-            return Some(value);
-        }
-    }
-    None
-}
-
-pub(super) fn append_varint(bytes: &mut Vec<u8>, mut value: u64) {
-    while value >= 0x80 {
-        let byte = u8::try_from(value & 0x7f).unwrap_or(0) | 0x80;
-        bytes.push(byte);
-        value >>= 7;
-    }
-    bytes.push(u8::try_from(value).unwrap_or(0));
 }

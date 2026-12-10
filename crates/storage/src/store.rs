@@ -587,8 +587,8 @@ impl Store for Collection {
         }
         let list = placeholders(1, decks.len());
         let sql = format!(
-            "SELECT id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, \
-             left, odue, odid, flags, data FROM cards WHERE did IN ({list})"
+            "SELECT {} FROM cards WHERE did IN ({list})",
+            records::CARD_COLUMNS
         );
         let mut statement = self.conn.prepare(&sql).map_err(backend)?;
         let rows = statement
@@ -603,8 +603,10 @@ impl Store for Collection {
     fn card(&self, id: Id) -> Result<Option<Card>, StoreError> {
         self.conn
             .query_row(
-                "SELECT id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, \
-                 left, odue, odid, flags, data FROM cards WHERE id = ?1",
+                &format!(
+                    "SELECT {} FROM cards WHERE id = ?1",
+                    records::CARD_COLUMNS
+                ),
                 [id],
                 records::card_from_row,
             )
@@ -832,8 +834,8 @@ impl Store for Collection {
         }
         let list = placeholders(1, unique.len());
         let sql = format!(
-            "SELECT id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, \
-             left, odue, odid, flags, data FROM cards WHERE id IN ({list})"
+            "SELECT {} FROM cards WHERE id IN ({list})",
+            records::CARD_COLUMNS
         );
         let mut statement = self.conn.prepare(&sql).map_err(backend)?;
         let rows = statement

@@ -15,7 +15,6 @@ mod overlay;
 mod page;
 mod preview;
 mod save;
-mod scene_image;
 mod scenes;
 mod style;
 mod tags;

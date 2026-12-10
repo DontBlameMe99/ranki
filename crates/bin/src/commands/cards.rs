@@ -21,7 +21,7 @@ use crate::output::field_details;
 use crate::output::print_fields;
 use crate::output::write_json;
 use crate::output::write_line;
-use crate::store::now_secs;
+use crate::store::{now_secs, restored_queue};
 
 #[expect(
     clippy::too_many_arguments,
@@ -135,20 +135,6 @@ fn load_card(
         .ok_or_else(|| CliError::Message(format!("card not found: {card_id}")))
 }
 
-const fn unsuspend_queue(card: &ranki_model::Card) -> CardQueue {
-    match card.card_type {
-        ranki_model::CardType::New => CardQueue::New,
-        ranki_model::CardType::Learning | ranki_model::CardType::Relearning => {
-            if ranki_model::Timing::is_unix_due(card.due) {
-                CardQueue::Learning
-            } else {
-                CardQueue::DayLearning
-            }
-        }
-        ranki_model::CardType::Review => CardQueue::Review,
-    }
-}
-
 pub fn suspend_card(
     collection: &mut Collection,
     card_id: Id,
@@ -187,7 +173,7 @@ pub fn unsuspend_card(
     let unchanged = card.queue != CardQueue::Suspended;
     if !unchanged {
         let mut card = card;
-        card.queue = unsuspend_queue(&card);
+        card.queue = restored_queue(&card);
         collection.update_card(&card, now_secs()?)?;
     }
     let (status, text) = unsuspend_status(card_id, unchanged);
@@ -212,7 +198,7 @@ pub fn move_card(
         }
         card.original_due = 0;
         if card.queue == CardQueue::Preview {
-            card.queue = unsuspend_queue(&card);
+            card.queue = restored_queue(&card);
         }
     }
     card.deck_id = deck_id;
@@ -259,11 +245,10 @@ mod tests {
     use super::move_card;
     use super::suspend_card;
     use super::unsuspend_card;
-    use super::unsuspend_queue;
     use super::unsuspend_status;
     use crate::cli::DeckRef;
     use crate::output::card_json;
-    use crate::store::now_secs;
+    use crate::store::{now_secs, restored_queue};
 
     #[test]
     fn unsuspend_restores_day_learning_queue() {
@@ -287,7 +272,7 @@ mod tests {
             let mut card = template.clone();
             card.card_type = card_type;
             card.due = due;
-            unsuspend_queue(&card)
+            restored_queue(&card)
         };
         assert_eq!(
             queue_for(ranki_model::CardType::New, day_due),

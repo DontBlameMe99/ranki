@@ -7,11 +7,11 @@ use serde_json::json;
 
 use super::models::merge_models;
 use super::should_update;
-use super::write::append_varint;
 use super::write::replace_proto_varint;
 use super::{MergeState, SourceBlobs};
 use crate::ImportOptions;
 use crate::UpdateCondition;
+use crate::proto::append_varint;
 #[test]
 fn update_conditions_compare_mtimes() {
     assert!(should_update(UpdateCondition::IfNewer, 1, 2));

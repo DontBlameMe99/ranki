@@ -12,7 +12,8 @@ use crate::app::State as AppState;
 use super::fields::reset_fields;
 use super::open::reset_draft;
 use super::preview::update_preview;
-use super::scene_image;
+const SCENE_IMAGE_BYTES: &[u8] =
+    include_bytes!("../../assets/scene-occlusion.png");
 
 const SCENE_IMAGE: &str = "memory-hierarchy.png";
 
@@ -146,7 +147,7 @@ pub fn seed_occlusion_scene(state: &mut AppState) {
     } else {
         let path = media_dir.join(SCENE_IMAGE);
         if !path.exists()
-            && let Err(error) = fs::write(&path, scene_image::BYTES)
+            && let Err(error) = fs::write(&path, SCENE_IMAGE_BYTES)
         {
             eprintln!("ranki: cannot seed scene image: {error}");
         }
