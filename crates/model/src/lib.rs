@@ -19,6 +19,7 @@ pub mod raw;
 mod review;
 pub mod stock;
 mod store;
+pub mod template;
 mod timing;
 
 pub use card::Card;

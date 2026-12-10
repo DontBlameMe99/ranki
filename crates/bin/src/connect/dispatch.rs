@@ -11,18 +11,35 @@ use serde_json::json;
 use crate::connect::actions::card_state::change_deck;
 use crate::connect::actions::card_state::set_suspended;
 use crate::connect::actions::cards::answer_cards;
+use crate::connect::actions::cards::bury_cards;
 use crate::connect::actions::cards::cards_info;
 use crate::connect::actions::cards::find_cards;
+use crate::connect::actions::cards::get_num_cards_reviewed_today;
+use crate::connect::actions::decks::clone_deck_config;
 use crate::connect::actions::decks::create_deck;
+use crate::connect::actions::decks::create_deck_config;
+use crate::connect::actions::decks::deck_config_names;
 use crate::connect::actions::decks::deck_names;
+use crate::connect::actions::decks::deck_names_and_ids;
 use crate::connect::actions::decks::delete_deck;
 use crate::connect::actions::decks::get_deck_config;
 use crate::connect::actions::decks::rename_deck;
 use crate::connect::actions::decks::save_deck_config;
+use crate::connect::actions::decks::set_deck_config_id;
+use crate::connect::actions::media::get_media_files_directory;
+use crate::connect::actions::media::retrieve_media_file;
+use crate::connect::actions::media::store_media_file;
 use crate::connect::actions::models::model_field_names;
 use crate::connect::actions::models::model_names;
 use crate::connect::actions::notes::add_note;
+use crate::connect::actions::notes::add_tags;
+use crate::connect::actions::notes::can_add_notes;
+use crate::connect::actions::notes::delete_notes;
+use crate::connect::actions::notes::find_notes;
+use crate::connect::actions::notes::notes_info;
+use crate::connect::actions::notes::remove_tags;
 use crate::connect::actions::notes::update_note_fields;
+use crate::connect::actions::notes::update_note_tags;
 use crate::connect::rpc::API_VERSION;
 use crate::connect::rpc::RpcError;
 use crate::connect::rpc::RpcRequest;
@@ -102,18 +119,35 @@ pub fn dispatch(
     }
     match action {
         "deckNames" => deck_names(store),
+        "deckNamesAndIds" => deck_names_and_ids(store),
         "modelNames" => model_names(store),
         "modelFieldNames" => model_field_names(store, params),
         "addNote" => add_note(store, media_dir, params, math_syntax),
         "updateNoteFields" => update_note_fields(store, math_syntax, params),
+        "findNotes" => find_notes(store, params),
+        "notesInfo" => notes_info(store, params),
+        "deleteNotes" => delete_notes(store, params),
+        "canAddNotes" => can_add_notes(store, params, math_syntax),
+        "addTags" => add_tags(store, params),
+        "removeTags" => remove_tags(store, params),
+        "updateNoteTags" => update_note_tags(store, params),
         "findCards" => find_cards(store, params),
         "cardsInfo" => cards_info(store, params),
         "answerCards" => answer_cards(store, params, scheduler),
+        "buryCards" => bury_cards(store, params),
+        "getNumCardsReviewedToday" => get_num_cards_reviewed_today(store),
         "createDeck" => create_deck(store, params),
         "renameDeck" => rename_deck(store, params),
         "deleteDeck" => delete_deck(store, params),
         "getDeckConfig" => get_deck_config(store, params),
         "saveDeckConfig" => save_deck_config(store, params),
+        "deckConfigNames" => deck_config_names(store),
+        "createDeckConfig" => create_deck_config(store, params),
+        "setDeckConfigId" => set_deck_config_id(store, params),
+        "cloneDeckConfig" => clone_deck_config(store, params),
+        "storeMediaFile" => store_media_file(media_dir, params),
+        "retrieveMediaFile" => retrieve_media_file(media_dir, params),
+        "getMediaFilesDirectory" => Ok(get_media_files_directory(media_dir)),
         "suspend" => {
             let suspend = params
                 .get("suspend")

@@ -164,6 +164,7 @@ fn zip_error(error: &ZipError) -> SyncError {
 }
 
 /// Accepts a single plain filename, never a path or the media ZIP metadata.
+#[must_use]
 pub fn safe_media_name(name: &str) -> Option<&str> {
     if name == "_meta" || name.is_empty() {
         return None;
