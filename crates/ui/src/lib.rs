@@ -25,7 +25,6 @@ mod selection;
 mod settings;
 mod sound;
 mod statistics;
-mod stock_types;
 mod study_ahead;
 mod sync;
 mod tags;
@@ -42,7 +41,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub use app::SchedulerUpdate;
-pub use bench::{BenchApp, BenchKey};
+pub use bench::BenchApp;
 pub use ranki_model::ThemeChoice;
 pub use sync::foreground;
 

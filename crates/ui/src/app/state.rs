@@ -132,8 +132,9 @@ pub struct State {
     pub cards: card_view::Cache,
     pub expanded: HashSet<String>,
     pub selected: Option<Id>,
-    /// Work a headless scene needs on the first frame, which has a `Tx`.
-    pub pending_scene: Option<PendingScene>,
+    /// Whether a headless review scene is queued for the first frame, and
+    /// whether it reveals the answer. The frame's `Tx` does the work.
+    pub pending_scene: Option<bool>,
     /// Last settings written by the saver, so automatic saves dedupe.
     pub last_saved: ranki_model::Settings,
     /// A write of window state alone: its frame clock deadline, and the
@@ -169,11 +170,6 @@ const FIRST_HEIGHT: f32 = if cfg!(target_os = "android") {
     crate::WINDOW_SIZE.1
 };
 
-/// Scene work that needs the frame's `Tx`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PendingScene {
-    Review { reveal: bool },
-}
 impl State {
     /// The state `AppSpec` names. [`crate::run`] replaces it with
     /// [`State::launch`] before the window opens, so this never runs.

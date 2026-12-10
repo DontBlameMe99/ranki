@@ -28,8 +28,6 @@ pub struct Rendered {
     pub masks: Vec<MaskOverlay>,
     /// Image behind image-occlusion masks, if the note has one.
     pub occlusion: Option<MediaRef>,
-    /// Natural pixel size, when the caller already knows it.
-    pub occlusion_size: Option<(f32, f32)>,
     /// The `{{type:Field}}` prompt this side asks for, if it has one.
     pub typing: Option<Typing>,
     pub side: Side,
@@ -166,7 +164,6 @@ pub fn build(
         media,
         masks,
         occlusion,
-        occlusion_size: None,
         typing,
         side,
         text_size: 0.0,

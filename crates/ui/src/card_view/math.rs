@@ -27,7 +27,6 @@ const RASTER_SIZE: f32 = 32.0;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct MathKey {
     source: String,
-    size_px: u32,
     display: bool,
 }
 
@@ -51,7 +50,7 @@ pub(super) struct MathPreparer {
 
 impl MathPreparer {
     pub(super) fn prepare(&mut self, source: &str, kind: MathKind) {
-        let cache_key = key(source, kind, rounded_size(RASTER_SIZE));
+        let cache_key = key(source, kind);
         if let Entry::Vacant(entry) = self.entries.entry(cache_key) {
             let _ = entry.insert(prepare(source, kind));
         }
@@ -67,7 +66,7 @@ impl MathPreparer {
 impl PreparedMath {
     fn get(&self, source: &str, kind: MathKind) -> Option<CachedMath> {
         self.entries
-            .get(&key(source, kind, rounded_size(RASTER_SIZE)))
+            .get(&key(source, kind))
             .and_then(Option::as_ref)
             .cloned()
     }
@@ -111,10 +110,9 @@ fn rounded_size(size_px: f32) -> u32 {
     rounded
 }
 
-fn key(source: &str, kind: MathKind, size: u32) -> MathKey {
+fn key(source: &str, kind: MathKind) -> MathKey {
     MathKey {
         source: source.to_owned(),
-        size_px: size,
         display: kind == MathKind::Block,
     }
 }
@@ -122,15 +120,11 @@ fn key(source: &str, kind: MathKind, size: u32) -> MathKey {
 /// Rasterizes one expression at the canonical size and keeps the 96 newest
 /// results. The glyphs are white so the view can tint them per text run.
 pub(super) fn prepare(source: &str, kind: MathKind) -> Option<CachedMath> {
-    render(source, kind, RASTER_SIZE)
-}
-
-fn render(source: &str, kind: MathKind, size_px: f32) -> Option<CachedMath> {
-    let size = rounded_size(size_px);
+    let size = rounded_size(RASTER_SIZE);
     if size == 0 || source.trim().is_empty() {
         return None;
     }
-    let cache_key = key(source, kind, size);
+    let cache_key = key(source, kind);
     let hit = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         let hit = cache.items.get(&cache_key).cloned();
@@ -200,13 +194,8 @@ pub(super) fn fitted_element(
     max_width: f32,
 ) -> El {
     let cached = prepared.get(source, kind).or_else(|| {
-        CACHE.with(|cache| {
-            cache
-                .borrow()
-                .items
-                .get(&key(source, kind, rounded_size(RASTER_SIZE)))
-                .cloned()
-        })
+        CACHE
+            .with(|cache| cache.borrow().items.get(&key(source, kind)).cloned())
     });
     cached
         .and_then(|cached| {

@@ -1,10 +1,9 @@
 //! Note type actions: the draft's edits, the store writes, and the dialogs.
 
-use ranki_model::{Id, StoreError};
+use ranki_model::{Id, StockModelKind, StoreError};
 use rune::{Mods, PointerPress, TextEdit, Tx};
 
 use crate::app::{Confirmation, State as AppState, ToastKind, View};
-use crate::stock_types::shown_kind;
 
 use super::state::{Create, Draft, Menu, Template};
 
@@ -120,7 +119,7 @@ pub fn ask_remove_unused(state: &mut AppState) {
     let mut unused: Vec<Id> = state
         .models
         .iter()
-        .filter(|model| shown_kind(model).is_none())
+        .filter(|model| StockModelKind::of(model).is_none())
         .map(|model| model.id)
         .filter(|id| !used.contains(id))
         .collect();
@@ -158,10 +157,9 @@ pub fn remove_unused(state: &mut AppState, ids: &[Id], tx: &mut Tx) {
         .copied()
         .filter(|id| !used.contains(id))
         .filter(|id| {
-            !state
-                .models
-                .iter()
-                .any(|model| model.id == *id && shown_kind(model).is_some())
+            !state.models.iter().any(|model| {
+                model.id == *id && StockModelKind::of(model).is_some()
+            })
         })
         .collect();
     if unused.is_empty() {

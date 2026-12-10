@@ -6,9 +6,7 @@ use ranki_model::{
 };
 use rune::TextEdit;
 
-use super::{
-    Confirmation, PendingScene, State, ToastKind, View, note_collection_change,
-};
+use super::{Confirmation, State, ToastKind, View, note_collection_change};
 use crate::{
     ThemeChoice, add_card, browse,
     card_view::{self, Side},
@@ -112,13 +110,13 @@ fn scene_browse(state: &mut State) {
 const fn scene_question(state: &mut State) {
     state.view = View::Review;
     state.review.scope_all = true;
-    state.pending_scene = Some(PendingScene::Review { reveal: false });
+    state.pending_scene = Some(false);
 }
 
 const fn scene_answer(state: &mut State) {
     state.view = View::Review;
     state.review.scope_all = true;
-    state.pending_scene = Some(PendingScene::Review { reveal: true });
+    state.pending_scene = Some(true);
 }
 
 /// A type-in-the-answer card on the stage, half answered.

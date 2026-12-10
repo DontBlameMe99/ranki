@@ -142,17 +142,12 @@ pub fn occlusion_media(
                 )
             });
     // The masks are fractions of the picture, so its shape has to be known
-    // before they draw. A card that carries its own size wins; otherwise the
-    // decoder applies EXIF orientation, and the header answers the first frames,
-    // when the decoder has nothing yet.
-    let natural = rendered
-        .occlusion_size
-        .or_else(|| {
-            loaded
-                .as_ref()
-                .and_then(|(image, _)| image.size())
-                .map(|[w, h]| pixels_of((w, h)))
-        })
+    // before they draw. The decoder applies EXIF orientation, and the header
+    // answers the first frames, when the decoder has nothing yet.
+    let natural = loaded
+        .as_ref()
+        .and_then(|(image, _)| image.size())
+        .map(|[w, h]| pixels_of((w, h)))
         .or_else(|| path.as_deref().and_then(picture_size).map(pixels_of));
     // Without a size the box is the widest the stage allows, and the picture is
     // letterboxed inside it.

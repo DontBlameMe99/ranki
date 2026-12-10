@@ -119,16 +119,6 @@ pub fn subsection(colors: Palette, label: &'static str) -> El {
         )
 }
 
-/// A setting row whose label is already built by the caller.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a row is its label, control, wrapping mode, and palette"
-)]
-#[must_use]
-pub fn plain_row(compact: bool, label: El, control: El, colors: Palette) -> El {
-    row_shell(compact, label, control, colors)
-}
-
 /// Explanatory copy below a control group.
 #[must_use]
 pub fn note(text: &'static str, colors: Palette, top: f32) -> El {
@@ -169,38 +159,11 @@ pub fn button<S: 'static>(
     button
 }
 
-/// A quiet action for a card header: the ghost tone, no box until hovered.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a ghost button is its key, icon, label, style, art, and handler"
-)]
-#[must_use]
-pub fn ghost_button<S: 'static>(
-    key: &'static str,
-    glyph: &'static rune::Icon,
-    label: impl Into<String>,
-    style: Style,
-    trailing: Option<El>,
-    min_w: Option<f32>,
-    on_press_tx: impl Fn(&mut S, &mut Tx) + Clone + 'static,
-) -> El {
-    button(
-        key,
-        glyph,
-        label,
-        Tone::Ghost,
-        style,
-        trailing,
-        min_w,
-        on_press_tx,
-    )
-}
-
 #[expect(
     clippy::too_many_arguments,
     reason = "a row is its wrapping mode, label, control, and palette"
 )]
-fn row_shell(compact: bool, label: El, control: El, colors: Palette) -> El {
+pub fn row_shell(compact: bool, label: El, control: El, colors: Palette) -> El {
     let shell = row()
         .items_center()
         .justify_between()

@@ -27,10 +27,11 @@ pub fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
     let compact = state.width <= 860.0;
 
     let header = if sync.signed_in && !sync.busy() {
-        let sign_out_button = widgets::ghost_button(
+        let sign_out_button = widgets::button(
             "sync-sign-out",
             &icons::LOG_OUT,
             "Sign out",
+            Tone::Ghost,
             style,
             None,
             None,
@@ -156,7 +157,7 @@ fn sync_body(
             .key("sync-auto");
 
     col()
-        .child(widgets::plain_row(compact, last_label, sync_now, colors))
+        .child(widgets::row_shell(compact, last_label, sync_now, colors))
         .child(widgets::setting_row(
             compact,
             "Auto sync",

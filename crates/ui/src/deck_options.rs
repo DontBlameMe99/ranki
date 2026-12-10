@@ -122,15 +122,8 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     let colors = state.colors();
     let style = Style::new(colors, state.theme());
     let kit = state.kit();
-    let width = (state.width - 32.0).clamp(0.0, 480.0);
-    let viewport = cx.layout("root").map_or(state.height, |rect| rect[3]);
-    let mobile = theme::is_mobile_width(state.width);
-    let reserved = if mobile {
-        theme::MOBILE_NAV_HEIGHT
-    } else {
-        0.0
-    };
-    let height = (viewport - 32.0 - reserved).clamp(0.0, 752.0);
+    let (width, height, mobile) =
+        components::dialog_size(state, cx, 480.0, 752.0);
     let title = format!("Options: {}", state.deck_options.name);
 
     let body = view::body(&state.deck_options, &kit, colors, width);

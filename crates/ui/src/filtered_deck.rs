@@ -17,6 +17,13 @@ use crate::theme::Pad;
 use crate::theme::Space;
 use crate::theme::{self, Style};
 
+/// Whether the dialog is closed, creating a deck, or editing one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Create,
+    Edit(Id),
+}
+
 /// The dialog's editable form.
 #[derive(Debug)]
 #[expect(
@@ -24,10 +31,8 @@ use crate::theme::{self, Style};
     reason = "each flag is an independent Anki filtered deck option"
 )]
 pub struct State {
-    /// Whether the dialog is on screen, creating or editing.
-    pub creating: bool,
-    /// The deck being edited, or `None` while creating one.
-    pub deck: Option<Id>,
+    /// The dialog's mode, or `None` while it is closed.
+    pub open: Option<Mode>,
     pub name: TextEdit,
     pub search: TextEdit,
     pub limit: TextEdit,
@@ -46,8 +51,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            creating: false,
-            deck: None,
+            open: None,
             name: TextEdit::new(""),
             search: TextEdit::new(""),
             limit: TextEdit::new("100"),
@@ -68,7 +72,7 @@ impl State {
     /// Whether the dialog is on screen.
     #[must_use]
     pub const fn is_open(&self) -> bool {
-        self.creating || self.deck.is_some()
+        self.open.is_some()
     }
 }
 
@@ -79,7 +83,7 @@ pub fn open_create(state: &mut AppState) {
         .and_then(|id| state.decks.iter().find(|deck| deck.id == id))
         .map_or_else(String::new, |deck| deck.name.clone());
     state.filtered_deck = State {
-        creating: true,
+        open: Some(Mode::Create),
         name: TextEdit::new(format!("Filtered: {hint}")),
         search: TextEdit::new(format!("deck:\"{hint}\"")),
         ..State::default()
@@ -99,7 +103,7 @@ pub fn open_edit(state: &mut AppState, deck_id: Id) {
     let first = definition.terms.first();
     let second = definition.terms.get(1);
     state.filtered_deck = State {
-        deck: Some(deck_id),
+        open: Some(Mode::Edit(deck_id)),
         name: TextEdit::new(name),
         search: TextEdit::new(first.map_or("", |term| term.search.as_str())),
         limit: TextEdit::new(first.map_or(100, |term| term.limit).to_string()),
@@ -138,12 +142,12 @@ pub fn save(state: &mut AppState, _tx: &mut Tx) {
             Some(String::from("Deck name cannot be empty"));
         return;
     }
-    let result = match state.filtered_deck.deck {
-        Some(deck_id) => state
+    let result = match state.filtered_deck.open {
+        Some(Mode::Edit(deck_id)) => state
             .store
             .update_filtered_deck(deck_id, &definition, false)
             .map(|cards| (deck_id, cards)),
-        None => state.store.create_filtered_deck(&name, &definition, false),
+        _ => state.store.create_filtered_deck(&name, &definition, false),
     };
     match result {
         Ok((deck_id, cards)) => {
@@ -220,19 +224,12 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
     let colors = state.colors();
     let style = Style::new(colors, state.theme());
     let kit = state.kit();
-    let width = (state.width - 32.0).clamp(0.0, 460.0);
-    let viewport = cx.layout("root").map_or(state.height, |rect| rect[3]);
+    let (width, height, mobile) =
+        components::dialog_size(state, cx, 460.0, 720.0);
     let order_width = cx
         .layout_size("filtered-deck-order-trigger")
         .map_or(0.0, |size| size[0]);
-    let mobile = theme::is_mobile_width(state.width);
-    let reserved = if mobile {
-        theme::MOBILE_NAV_HEIGHT
-    } else {
-        0.0
-    };
-    let height = (viewport - 32.0 - reserved).clamp(0.0, 720.0);
-    let title = if form.creating {
+    let title = if form.open == Some(Mode::Create) {
         "Filtered deck"
     } else {
         "Edit filter"

@@ -30,7 +30,7 @@ pub use shell::{setup, view};
 pub use startup::{
     StartupLoad, poll as poll_startup_load, start as start_startup_load,
 };
-pub use state::{Launch, PendingScene, SchedulerUpdate, State, View};
+pub use state::{Launch, SchedulerUpdate, State, View};
 pub use toast::{
     EXTERNAL_CHANGE_MESSAGE, MAX_TOASTS, TOAST_LIFETIME, Toast, ToastHold,
     ToastKind,
