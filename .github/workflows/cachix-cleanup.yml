@@ -102,15 +102,19 @@ jobs:
 
           # The version pin for the same commit, so installing the flake at
           # that exact tag keeps working after older `main` revisions expire.
+          # Verify identity first: the `latest` pin and the git tag move in
+          # separate steps, so the pin can briefly point at another commit.
+          # Only a path built here from the tag's own ref may take the
+          # version name.
           commit="$(git rev-parse "$latest_ref^{commit}")"
           version="$(git tag --list 'v*' --points-at "$commit" --sort=-v:refname | head -n1 || true)"
           if [ -n "$version" ]; then
-            store_path="$(pin_path latest)"
-            # `cachix pin` rejects a path that is not realised in the local
-            # store, and the live-pin return above skips the build, so pull
-            # the pinned root down before pinning it under the version name.
-            nix-store --realise "$store_path" >/dev/null
-            cachix pin ranki "$version" "$store_path" --keep-revisions 1
+            built="$(nix build "github:${GITHUB_REPOSITORY}?ref=${latest_ref}#packages.x86_64-linux.default" --print-out-paths)"
+            if [ "$(pin_path latest)" != "$built" ]; then
+              cachix push ranki "$built"
+              cachix pin ranki latest "$built" --keep-revisions 1
+            fi
+            cachix pin ranki "$version" "$built" --keep-revisions 1
           fi
 
       - name: Clear unpinned paths
