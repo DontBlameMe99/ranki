@@ -207,8 +207,8 @@ fn schedule_keeps_persisted_card_data_bytes() {
             },
             Rating::Again,
             expected_persisted_data(
-                r#"{"d":6.413,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":0.212}"#,
-                r#"{"s":0.212,"d":6.413,"dr":0.9,"decay":0.154,"lrt":1700000000}"#,
+                r#"{"_rankiRaw":"not json","d":6.413,"decay":0.154,"dr":0.9,"lrt":1700000000,"s":0.212}"#,
+                r#"{"_rankiRaw":"not json","s":0.212,"d":6.413,"dr":0.9,"decay":0.154,"lrt":1700000000}"#,
             ),
         ),
         (
@@ -248,6 +248,42 @@ fn schedule_keeps_persisted_card_data_bytes() {
     for (scheduler, card, rating, expected) in cases {
         let decision = scheduler.schedule(&card, rating, NOW, COLLECTION_START);
         assert_eq!(decision.card.data, expected);
+    }
+}
+
+#[test]
+fn non_object_card_data_survives_a_grade() {
+    let scheduler = FsrsScheduler::new(fsrs_preset(false, 0.9));
+    for (raw, kept) in [
+        ("not json", serde_json::json!("not json")),
+        (r#"["future",1]"#, serde_json::json!(["future", 1])),
+        (r#""future""#, serde_json::json!("future")),
+    ] {
+        let card = Card {
+            data: raw.to_owned(),
+            ..base_card()
+        };
+        let decision =
+            scheduler.schedule(&card, Rating::Good, NOW, COLLECTION_START);
+        let stored: serde_json::Value =
+            serde_json::from_str(&decision.card.data)
+                .expect("stored data is JSON");
+        assert_eq!(stored["_rankiRaw"], kept, "raw payload for {raw}");
+        assert!(stored.get("s").is_some_and(serde_json::Value::is_number));
+        // A second grade keeps the wrapped payload rather than wrapping again.
+        let again = scheduler.schedule(
+            &decision.card,
+            Rating::Good,
+            NOW,
+            COLLECTION_START,
+        );
+        let restored: serde_json::Value =
+            serde_json::from_str(&again.card.data)
+                .expect("stored data is JSON");
+        assert_eq!(
+            restored["_rankiRaw"], kept,
+            "payload after second grade for {raw}"
+        );
     }
 }
 
