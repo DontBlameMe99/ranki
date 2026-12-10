@@ -32,13 +32,36 @@ pub(super) struct CardData {
     pub(super) memory: Option<MemoryState>,
 }
 
+/// The `cards.data` object for a stored payload. Objects keep every key,
+/// including ones this build does not read. A payload that is not a JSON
+/// object (invalid JSON, an array, a scalar) is kept whole under
+/// `_rankiRaw` so the next write merges the known keys beside it instead
+/// of replacing the payload with them. The wrapped form parses back as an
+/// ordinary object, so it is not wrapped twice.
+fn object_from_data(data: &str) -> Map<String, Value> {
+    if data.is_empty() {
+        return Map::new();
+    }
+    match serde_json::from_str::<Value>(data) {
+        Ok(Value::Object(object)) => object,
+        Ok(value) => {
+            let mut object = Map::new();
+            let _ = object.insert(String::from("_rankiRaw"), value);
+            object
+        }
+        Err(_) => {
+            let mut object = Map::new();
+            let _ = object.insert(
+                String::from("_rankiRaw"),
+                Value::String(data.to_owned()),
+            );
+            object
+        }
+    }
+}
 impl CardData {
     pub(super) fn parse(data: &str) -> Self {
-        let object: Map<String, Value> = if data.is_empty() {
-            Map::new()
-        } else {
-            serde_json::from_str(data).ok().unwrap_or_default()
-        };
+        let object = object_from_data(data);
         let memory = read_memory(&object);
         Self { object, memory }
     }
@@ -243,8 +266,7 @@ pub(super) fn write_memory(
 /// Card data after a preview answer: the memory state stays untouched, and
 /// Anki still records the decay it would schedule with.
 pub(super) fn write_decay(data: &str, decay: f32) -> String {
-    let mut object: Map<String, Value> =
-        serde_json::from_str(data).ok().unwrap_or_default();
+    let mut object = object_from_data(data);
     let rounded_decay = rounded(positive_factor(decay, DEFAULT_DECAY), 1_000.0);
     let _ = object.insert(String::from("decay"), json_number(rounded_decay, 3));
     serde_json::to_string(&object).unwrap_or_default()
