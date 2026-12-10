@@ -586,6 +586,30 @@ pub trait Store {
         Ok(None)
     }
 
+    /// Returns whether the collection allows load balancing.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection cannot be read.
+    fn load_balancer_enabled(&self) -> Result<bool, StoreError> {
+        Ok(true)
+    }
+
+    /// Returns whether the collection config enables FSRS.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection cannot be read.
+    fn fsrs_enabled(&self) -> Result<bool, StoreError> {
+        Ok(true)
+    }
+
+    /// Scheduling decisions a user should see at startup.
+    ///
+    /// # Errors
+    /// Returns [`StoreError`] if the collection cannot be read.
+    fn collection_warnings(&self) -> Result<Vec<String>, StoreError> {
+        Ok(Vec::new())
+    }
+
     /// Reads the options shown for a deck's settings editor.
     ///
     /// # Errors

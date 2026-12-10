@@ -270,11 +270,17 @@ pub fn set_next_position(
 }
 
 #[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Anki stores these toggles independently in collection config"
+)]
 pub(crate) struct TimingConfig {
     creation_offset: Option<i32>,
     pub(crate) rollover: Option<u8>,
     scheduler_v1: bool,
     learn_ahead: i64,
+    load_balancer_enabled: bool,
+    fsrs_enabled: bool,
 }
 
 fn timing_config_from_conf(conf: &str) -> TimingConfig {
@@ -300,11 +306,19 @@ fn timing_config_from_json(object: &Json) -> TimingConfig {
         .and_then(Json::as_i64)
         .unwrap_or(1200)
         .clamp(0, 86_400);
+    let load_balancer_enabled = object
+        .get("loadBalancerEnabled")
+        .and_then(Json::as_bool)
+        .unwrap_or(true);
+    let fsrs_enabled =
+        object.get("fsrs").and_then(Json::as_bool).unwrap_or(true);
     TimingConfig {
         creation_offset,
         rollover,
         scheduler_v1,
         learn_ahead,
+        load_balancer_enabled,
+        fsrs_enabled,
     }
 }
 
@@ -348,6 +362,12 @@ pub(crate) fn timing_config(
                 .and_then(|json| json.as_i64())
                 .is_none_or(|version| version < 2),
             learn_ahead,
+            load_balancer_enabled: value("loadBalancerEnabled")?
+                .and_then(|json| json.as_bool())
+                .unwrap_or(true),
+            fsrs_enabled: value("fsrs")?
+                .and_then(|json| json.as_bool())
+                .unwrap_or(true),
         });
     }
     Ok(timing_config_from_conf(&conf_text(conn)?))
@@ -470,6 +490,54 @@ impl Collection {
         self.timing_config_cached().map(|config| config.learn_ahead)
     }
 
+    /// Returns whether `loadBalancerEnabled` allows load balancing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the collection config cannot be read.
+    pub fn load_balancer_enabled(&self) -> Result<bool, StoreError> {
+        self.timing_config_cached()
+            .map(|config| config.load_balancer_enabled)
+    }
+
+    /// Returns whether the collection config enables FSRS.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the collection config cannot be read.
+    pub fn fsrs_enabled(&self) -> Result<bool, StoreError> {
+        self.timing_config_cached()
+            .map(|config| config.fsrs_enabled)
+    }
+
+    /// Scheduling decisions a user should see at startup.
+    ///
+    /// Ranki has no SM-2 scheduler. A scheduler v1 or FSRS off collection
+    /// therefore keeps FSRS scheduling and says so instead of silently
+    /// building a scheduler the collection did not ask for.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the collection config cannot be read.
+    pub fn collection_warnings(&self) -> Result<Vec<String>, StoreError> {
+        let config = self.timing_config_cached()?;
+        let mut warnings = Vec::new();
+        if config.scheduler_v1 {
+            warnings.push(
+                "collection uses scheduler v1 and Ranki has no SM-2 scheduler. \
+                 Cards are scheduled with FSRS."
+                    .to_owned(),
+            );
+        }
+        if !config.fsrs_enabled {
+            warnings.push(
+                "collection has FSRS disabled and Ranki has no SM-2 scheduler. \
+                 Cards are scheduled with FSRS and auto optimization is skipped."
+                    .to_owned(),
+            );
+        }
+        Ok(warnings)
+    }
     /// Returns a single review log entry by id.
     ///
     /// # Errors
@@ -655,5 +723,29 @@ impl Collection {
         }
         transaction.commit().map_err(backend)?;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::timing_config;
+    use crate::conn::backend;
+    use rusqlite::Connection;
+
+    #[test]
+    fn timing_config_reads_toggles_from_the_config_table() {
+        let conn = Connection::open_in_memory().expect("connection");
+        conn.execute_batch(
+            "CREATE TABLE config (key TEXT PRIMARY KEY, val BLOB); \
+             INSERT INTO config (key, val) VALUES \
+             ('loadBalancerEnabled', x'66616c7365'), \
+             ('fsrs', x'66616c7365'), \
+             ('schedVer', x'32');",
+        )
+        .expect("seed config");
+        let config = timing_config(&conn).map_err(backend).expect("config");
+        assert!(!config.load_balancer_enabled);
+        assert!(!config.fsrs_enabled);
+        assert!(!config.scheduler_v1);
     }
 }

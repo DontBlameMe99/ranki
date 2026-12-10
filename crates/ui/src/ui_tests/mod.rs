@@ -136,6 +136,17 @@ impl Store for CountingStore {
         self.inner.deck_steps(deck_id)
     }
 
+    fn load_balancer_enabled(&self) -> Result<bool, StoreError> {
+        self.inner.load_balancer_enabled()
+    }
+
+    fn fsrs_enabled(&self) -> Result<bool, StoreError> {
+        self.inner.fsrs_enabled()
+    }
+
+    fn collection_warnings(&self) -> Result<Vec<String>, StoreError> {
+        self.inner.collection_warnings()
+    }
     fn max_taken_secs(&self, deck_id: Id) -> Result<u32, StoreError> {
         self.inner.max_taken_secs(deck_id)
     }

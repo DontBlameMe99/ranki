@@ -11,6 +11,7 @@ use ranki_sync::SyncOutcome;
 use ranki_sync::SyncTransport;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::Once;
 
 use crate::CliError;
 use crate::CliResult;
@@ -431,6 +432,22 @@ pub fn maybe_optimize(
     }
 }
 
+/// Prints collection scheduling warnings once per process.
+///
+/// Startup sync and the window background fit both reach the optimize pass,
+/// and neither should repeat the same lines.
+fn warn_collection_once(collection: &Collection) {
+    static WARNED: Once = Once::new();
+    WARNED.call_once(|| {
+        let Ok(warnings) = collection.collection_warnings() else {
+            return;
+        };
+        for warning in warnings {
+            eprintln!("ranki: collection: {warning}");
+        }
+    });
+}
+
 /// Runs the auto-optimize pass, reporting whether it fitted new weights.
 ///
 /// The caller decides when the fitted config reaches the disk, so a window can
@@ -439,9 +456,6 @@ pub fn optimize_pass(
     config: &mut config::Config,
     settings: &config::Settings,
 ) -> bool {
-    if !config.scheduler.auto_optimize {
-        return false;
-    }
     let Ok(now) = now_secs() else {
         return false;
     };
@@ -453,6 +467,10 @@ pub fn optimize_pass(
         eprintln!("ranki: auto-optimize: cannot open the collection");
         return false;
     };
+    warn_collection_once(&collection);
+    if !config.scheduler.auto_optimize {
+        return false;
+    }
     let before = config.scheduler.clone();
     let Ok(timing) = collection.timing(now) else {
         eprintln!("ranki: auto-optimize: cannot read collection timing");
