@@ -18,6 +18,7 @@ use crate::commands::cards::print_due;
 use crate::commands::cards::suspend_card;
 use crate::commands::cards::unsuspend_card;
 use crate::commands::check::check;
+use crate::commands::check::media_purge;
 use crate::commands::decks::list_decks;
 use crate::commands::decks::run_deck_command;
 use crate::commands::decks::run_filter_command;
@@ -208,7 +209,12 @@ pub fn dispatch_command(
                 overwrite: force,
             },
         ),
-        Command::Check => check(collection_path, json),
+        Command::Check { fix, media } => {
+            check(collection_path, media_dir, json, fix, media)
+        }
+        Command::MediaPurge { yes } => {
+            media_purge(collection_path, media_dir, yes, json)
+        }
         Command::Connect { port } => {
             let collection = open_or_create(collection_path)?;
             let server = connect::bind(port)?;
@@ -439,7 +445,8 @@ pub fn run_store_command(
         | Command::Import { .. }
         | Command::Export { .. }
         | Command::ExportColpkg { .. }
-        | Command::Check
+        | Command::Check { .. }
+        | Command::MediaPurge { .. }
         | Command::Connect { .. }
         | Command::Sync { .. }
         | Command::Shared { .. }

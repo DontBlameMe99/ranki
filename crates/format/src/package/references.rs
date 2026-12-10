@@ -53,11 +53,27 @@ pub struct ReferenceIndex {
     sanitized: HashSet<String>,
 }
 
+/// The name a percent-encoded, unnormalized reference matches on disk:
+/// decoded, then sanitized the way file names are.
+fn decoded_name(reference: &str) -> String {
+    sanitize_filename(
+        &percent_encoding::percent_decode_str(reference).decode_utf8_lossy(),
+    )
+}
+
 impl ReferenceIndex {
     fn new(references: &[String]) -> Self {
+        // Folded holds both spellings a reference can take on disk, the raw
+        // one lowercased and the decoded sanitized one, so a probe in either
+        // form matches.
         let folded = references
             .iter()
-            .map(|reference| reference.to_ascii_lowercase())
+            .flat_map(|reference| {
+                [
+                    reference.to_lowercase(),
+                    decoded_name(reference).to_lowercase(),
+                ]
+            })
             .collect();
         let sanitized = references
             .iter()
@@ -73,17 +89,34 @@ impl ReferenceIndex {
             return true;
         }
         let lowercase = normalized.to_lowercase();
+        let decoded = decoded_name(name);
         let encoded = percent_encode(name);
         let encoded_normalized = percent_encode(&normalized);
         [
             name,
             normalized.as_str(),
             lowercase.as_str(),
+            decoded.as_str(),
             encoded.as_str(),
             encoded_normalized.as_str(),
         ]
         .iter()
-        .any(|variant| self.folded.contains(&variant.to_ascii_lowercase()))
+        .any(|variant| self.folded.contains(&variant.to_lowercase()))
+    }
+
+    /// The referenced file names, sanitized the way files on disk are named.
+    #[must_use]
+    pub fn names(&self) -> Vec<String> {
+        // A reference can appear raw and percent-encoded. Both name the same
+        // file on disk, so the encoded form decodes back to the raw name.
+        let mut names: HashSet<String> = self
+            .sanitized
+            .iter()
+            .map(|name| decoded_name(name))
+            .collect();
+        let mut sorted: Vec<String> = names.drain().collect();
+        sorted.sort();
+        sorted
     }
 }
 

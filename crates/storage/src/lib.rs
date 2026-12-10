@@ -23,6 +23,7 @@
 
 mod anki;
 mod answers;
+mod check;
 mod col;
 mod conn;
 mod decks;
@@ -44,6 +45,7 @@ mod search;
 mod store;
 mod tags;
 
+pub use check::{CheckFix, CheckReport};
 pub use ranki_model::DeckPreset;
 pub use ranki_model::EffectiveDeck;
 pub use ranki_model::StoreError;

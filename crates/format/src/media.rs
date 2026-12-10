@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
 use std::io;
+use std::io::Read as _;
 use std::io::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
@@ -24,6 +25,8 @@ use crate::package::collection_reference_index;
 use crate::package::is_remote_reference;
 use crate::schema;
 
+use crate::media_db::media_checksums;
+use crate::media_db::media_db_path;
 use crate::media_db::record_media;
 use crate::text::latex_media_names;
 use crate::text::media_reference_names;
@@ -361,6 +364,136 @@ pub fn remove_unused_media(
     Ok(removed)
 }
 
+/// What a media check found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MediaCheck {
+    /// Names the collection refers to with no file on disk.
+    pub missing: Vec<String>,
+    /// Files on disk nothing refers to. Static names are left out.
+    pub unreferenced: Vec<String>,
+    /// Files whose bytes do not match the checksum the media database holds.
+    pub checksum_mismatches: Vec<String>,
+}
+
+impl MediaCheck {
+    #[must_use]
+    pub const fn is_ok(&self) -> bool {
+        self.missing.is_empty()
+            && self.unreferenced.is_empty()
+            && self.checksum_mismatches.is_empty()
+    }
+}
+
+/// Reports missing files, unreferenced files, and checksum mismatches
+/// without changing anything.
+///
+/// # Errors
+///
+/// Returns an error when the collection or a media file cannot be read.
+pub fn check_media(
+    collection: &Path,
+    media_dir: &Path,
+) -> Result<MediaCheck, FormatError> {
+    let referenced = {
+        let connection = schema::open_collection_read_only(collection)?;
+        collection_reference_index(&connection)?
+    };
+    let files = collect_media_files(media_dir)?;
+    let on_disk: HashSet<String> = files
+        .iter()
+        .map(|file| sanitize_filename(&file.name).to_lowercase())
+        .collect();
+    let referenced_names = referenced.names();
+    let missing = referenced_names
+        .iter()
+        .filter(|name| {
+            !name.is_empty()
+                && !on_disk.contains(&sanitize_filename(name).to_lowercase())
+        })
+        .cloned()
+        .collect();
+    let unreferenced = files
+        .iter()
+        .map(|file| file.name.clone())
+        .filter(|name| {
+            !is_static_media_name(name) && !referenced.contains(name)
+        })
+        .collect();
+    let checksum_mismatches = checksum_mismatches(
+        &files,
+        &media_checksums(&media_db_path(media_dir))?,
+    )?;
+    Ok(MediaCheck {
+        missing,
+        unreferenced,
+        checksum_mismatches,
+    })
+}
+
+/// Moves every unreferenced file into the trash, as [`remove_unused_media`]
+/// does for one deleted note. The media database row stays, so the next
+/// media sync turns the missing file into a pending deletion. Files are
+/// trashed rather than deleted, so a caller can put them back.
+///
+/// # Errors
+///
+/// Returns an error when the collection cannot be read or a file cannot move.
+pub fn purge_unused_media(
+    collection: &Path,
+    media_dir: &Path,
+) -> Result<Vec<PrunedMedia>, FormatError> {
+    let check = check_media(collection, media_dir)?;
+    let mut removed = Vec::new();
+    for name in &check.unreferenced {
+        if let Some(file) = trash_file(media_dir, name)? {
+            removed.push(file);
+        }
+    }
+    Ok(removed)
+}
+
+/// The SHA1 of a file, read in chunks so a large file stays out of memory.
+fn sha1_file_hex(path: &Path) -> Result<String, FormatError> {
+    let mut file = fs::File::open(path).map_err(io_error(format!(
+        "cannot read media file {}",
+        path.display()
+    )))?;
+    let mut hasher = Sha1::new();
+    let mut buffer = [0_u8; 8192];
+    loop {
+        let read = file.read(&mut buffer).map_err(io_error(format!(
+            "cannot read media file {}",
+            path.display()
+        )))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(buffer.get(..read).unwrap_or_default());
+    }
+    let digest = hasher.finalize();
+    let mut bytes = [0_u8; 20];
+    bytes.copy_from_slice(digest.as_slice());
+    Ok(encode_hex(&bytes))
+}
+
+/// Files whose bytes do not match the checksum the media database holds.
+fn checksum_mismatches(
+    files: &[MediaFile],
+    recorded: &HashMap<String, String>,
+) -> Result<Vec<String>, FormatError> {
+    let mut mismatches = Vec::new();
+    for file in files {
+        let Some(expected) = recorded.get(&file.name) else {
+            continue;
+        };
+        let actual = sha1_file_hex(&file.path)?;
+        if !actual.eq_ignore_ascii_case(expected) {
+            mismatches.push(file.name.clone());
+        }
+    }
+    Ok(mismatches)
+}
+
 /// Moves pruned files back where they were, for an undone removal.
 ///
 /// # Errors
@@ -651,4 +784,157 @@ const MEDIA_NAME_SET: &AsciiSet = &NON_ALPHANUMERIC
 
 pub fn percent_encode(value: &str) -> String {
     utf8_percent_encode(value, MEDIA_NAME_SET).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_media, purge_unused_media, sha1_bytes};
+    use crate::media_db::{
+        MediaRecord, media_checksums, media_db_path, record_media,
+    };
+    use crate::schema::open_or_create_for_import;
+    use std::fs;
+
+    #[test]
+    fn purge_trashes_unreferenced_files_and_keeps_their_media_rows() {
+        let directory = tempfile::tempdir().unwrap();
+        let collection = directory.path().join("collection.anki2");
+        let media_dir = directory.path().join("collection.media");
+        fs::create_dir_all(&media_dir).unwrap();
+        drop(
+            open_or_create_for_import(&collection, Some(1_700_000_000))
+                .unwrap(),
+        );
+        fs::write(media_dir.join("stray.png"), b"stray").unwrap();
+        record_media(
+            &media_db_path(&media_dir),
+            &[MediaRecord {
+                name: "stray.png".to_owned(),
+                sha1: sha1_bytes(b"stray"),
+                mtime: 1_700_000_000_000,
+                dirty: false,
+            }],
+        )
+        .unwrap();
+
+        let check = check_media(&collection, &media_dir).unwrap();
+        assert_eq!(check.unreferenced, ["stray.png"]);
+
+        let removed = purge_unused_media(&collection, &media_dir).unwrap();
+        assert_eq!(removed.len(), 1);
+        assert!(!media_dir.join("stray.png").exists());
+        assert!(removed[0].trashed.exists());
+        // The row stays so the next media sync turns the absent file into a
+        // pending deletion instead of the file coming back from AnkiWeb.
+        let recorded = media_checksums(&media_db_path(&media_dir)).unwrap();
+        assert!(recorded.contains_key("stray.png"));
+    }
+
+    #[test]
+    fn a_case_variant_of_a_referenced_file_is_not_missing() {
+        let directory = tempfile::tempdir().unwrap();
+        let collection = directory.path().join("collection.anki2");
+        let media_dir = directory.path().join("collection.media");
+        fs::create_dir_all(&media_dir).unwrap();
+        let connection =
+            open_or_create_for_import(&collection, Some(1_700_000_000))
+                .unwrap();
+        connection
+            .execute(
+                "INSERT INTO notes VALUES (1, 'guid', 1, 0, 0, '', '<img src=\"Photo.PNG\">', '', 0, 0, '')",
+                [],
+            )
+            .unwrap();
+        drop(connection);
+        fs::write(media_dir.join("photo.png"), b"photo").unwrap();
+
+        let check = check_media(&collection, &media_dir).unwrap();
+        assert!(check.missing.is_empty(), "missing: {:?}", check.missing);
+        assert!(
+            check.unreferenced.is_empty(),
+            "unreferenced: {:?}",
+            check.unreferenced
+        );
+    }
+
+    #[test]
+    fn a_percent_encoded_reference_names_the_decoded_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let collection = directory.path().join("collection.anki2");
+        let media_dir = directory.path().join("collection.media");
+        fs::create_dir_all(&media_dir).unwrap();
+        let connection =
+            open_or_create_for_import(&collection, Some(1_700_000_000))
+                .unwrap();
+        connection
+            .execute(
+                "INSERT INTO notes VALUES (1, 'guid', 1, 0, 0, '', '<img src=\"a%20b.png\">', '', 0, 0, '')",
+                [],
+            )
+            .unwrap();
+        drop(connection);
+        fs::write(media_dir.join("a b.png"), b"photo").unwrap();
+
+        let check = check_media(&collection, &media_dir).unwrap();
+        assert!(check.missing.is_empty(), "missing: {:?}", check.missing);
+        assert!(
+            check.unreferenced.is_empty(),
+            "unreferenced: {:?}",
+            check.unreferenced
+        );
+    }
+
+    #[test]
+    fn a_non_ascii_case_variant_of_a_reference_is_not_unreferenced() {
+        let directory = tempfile::tempdir().unwrap();
+        let collection = directory.path().join("collection.anki2");
+        let media_dir = directory.path().join("collection.media");
+        fs::create_dir_all(&media_dir).unwrap();
+        let connection =
+            open_or_create_for_import(&collection, Some(1_700_000_000))
+                .unwrap();
+        connection
+            .execute(
+                "INSERT INTO notes VALUES (1, 'guid', 1, 0, 0, '', '<img src=\"Änderung.png\">', '', 0, 0, '')",
+                [],
+            )
+            .unwrap();
+        drop(connection);
+        fs::write(media_dir.join("änderung.png"), b"photo").unwrap();
+
+        let check = check_media(&collection, &media_dir).unwrap();
+        assert!(check.missing.is_empty(), "missing: {:?}", check.missing);
+        assert!(
+            check.unreferenced.is_empty(),
+            "unreferenced: {:?}",
+            check.unreferenced
+        );
+    }
+
+    #[test]
+    fn a_reference_that_only_matches_after_decoding_is_not_unreferenced() {
+        let directory = tempfile::tempdir().unwrap();
+        let collection = directory.path().join("collection.anki2");
+        let media_dir = directory.path().join("collection.media");
+        fs::create_dir_all(&media_dir).unwrap();
+        let connection =
+            open_or_create_for_import(&collection, Some(1_700_000_000))
+                .unwrap();
+        connection
+            .execute(
+                "INSERT INTO notes VALUES (1, 'guid', 1, 0, 0, '', '<img src=\"a%3Ab.png\">', '', 0, 0, '')",
+                [],
+            )
+            .unwrap();
+        drop(connection);
+        fs::write(media_dir.join("ab.png"), b"photo").unwrap();
+
+        let check = check_media(&collection, &media_dir).unwrap();
+        assert!(check.missing.is_empty(), "missing: {:?}", check.missing);
+        assert!(
+            check.unreferenced.is_empty(),
+            "unreferenced: {:?}",
+            check.unreferenced
+        );
+    }
 }
