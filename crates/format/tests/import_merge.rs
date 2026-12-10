@@ -661,3 +661,59 @@ fn merge_notetypes_keeps_cloze_and_normal_separate() {
         1
     );
 }
+
+#[test]
+fn normalized_tag_rows_import_with_collapsed_and_usn() {
+    let fixture = Fixture::new();
+    let preset =
+        ranki_storage::preset_from_json(700, &preset(700, "Fast", &[5.0]));
+    let deck = ranki_storage::deck_from_json(
+        700,
+        &json!({"id": 700, "name": "Fast", "conf": 700, "dyn": 0}),
+    );
+    let model = ranki_storage::models_from_json(
+        &entries(&[model(500, "Extra", &["Front", "Back"])][..]).to_string(),
+    )
+    .unwrap()
+    .remove(0);
+    let mut tagged = note(1, "tagged", 500, 200, "front\u{001f}back");
+    tagged.tags = " verbs ";
+    let source = fixture.collection18(
+        "tags-source",
+        &preset,
+        &deck,
+        &model,
+        &[tagged],
+        &[],
+    );
+    {
+        let connection = Connection::open(&source).unwrap();
+        ranki_storage::register_collations(&connection).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO tags VALUES ('verbs', 2, 1), ('unused-tag', 6, 1);",
+            )
+            .unwrap();
+    }
+    let package = fixture.package(&source, "tags");
+    let _ = fixture.empty_schema18("tags-dest");
+    let (collection, _) =
+        fixture.import_with(&package, "tags-dest", ImportOptions::default());
+    let connection = Connection::open(collection).unwrap();
+    ranki_storage::register_collations(&connection).unwrap();
+    let row = |tag: &str| -> (i64, i64) {
+        connection
+            .query_row(
+                "SELECT usn, collapsed FROM tags WHERE tag = ?1",
+                [tag],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        row("verbs"),
+        (4, 1),
+        "the destination usn is 3, the import stamps 4, and the source collapsed flag still wins"
+    );
+    assert_eq!(row("unused-tag"), (6, 1));
+}

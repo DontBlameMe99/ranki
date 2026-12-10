@@ -353,6 +353,27 @@ pub fn rename(
     }
     let transaction = conn.unchecked_transaction().map_err(backend)?;
     let usn = update_col(&transaction, false)?;
+    // Canonify registers a fresh target with collapsed 0 before the registry
+    // rows move. Remember whether the target already existed and what the
+    // source flag was, so a fresh target inherits the source flag instead
+    // of the placeholder (see below).
+    let has_tags = records::table_exists(&transaction, "tags")?;
+    let collapsed_of = |name: &str| -> Result<Option<i64>, StoreError> {
+        if !has_tags {
+            return Ok(None);
+        }
+        let wanted = normalize_name(split_tags(name).next().unwrap_or(name));
+        transaction
+            .query_row(
+                "SELECT collapsed FROM tags WHERE tag = ?1",
+                [&wanted],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(backend)
+    };
+    let target_before = collapsed_of(to)?;
+    let source_before = collapsed_of(from)?;
     let target = canonify(&[to.to_owned()], &transaction, usn)?
         .into_iter()
         .next()
@@ -367,6 +388,17 @@ pub fn rename(
         })
     })?;
     retag_registry(&transaction, usn, &[from], Some(&target))?;
+    if has_tags
+        && target_before.is_none()
+        && let Some(collapsed) = source_before
+    {
+        transaction
+            .execute(
+                "UPDATE tags SET collapsed = ?2 WHERE tag = ?1",
+                params![target, collapsed],
+            )
+            .map_err(backend)?;
+    }
     transaction.commit().map_err(backend)?;
     Ok(changed)
 }
@@ -535,25 +567,36 @@ fn retag_registry(
         })
     };
     if records::table_exists(conn, "tags")? {
-        let mut statement =
-            conn.prepare("SELECT tag FROM tags").map_err(backend)?;
+        let mut statement = conn
+            .prepare("SELECT tag, collapsed FROM tags")
+            .map_err(backend)?;
         let rows = statement
-            .query_map([], |row| row.get::<_, String>(0))
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
             .map_err(backend)?;
         let mut edits = Vec::new();
         for row in rows {
-            let name = row.map_err(backend)?;
+            let (name, collapsed) = row.map_err(backend)?;
             if let Some(new) = moved(&name) {
-                edits.push((name, new));
+                edits.push((name, collapsed, new));
             }
         }
         drop(statement);
-        for (old, new) in edits {
+        for (old, collapsed, new) in edits {
             conn.execute("DELETE FROM tags WHERE tag = ?1", [&old])
                 .map_err(backend)?;
             if let Some(name) = new {
+                // A rename carries the old row's collapsed flag. Merging
+                // into an existing tag keeps that row's flag and stamps
+                // the new usn either way.
                 conn.execute(
-                    "INSERT OR IGNORE INTO tags (tag, usn, collapsed) VALUES (?1, ?2, 0)",
+                    "INSERT OR IGNORE INTO tags (tag, usn, collapsed) VALUES (?1, ?2, ?3)",
+                    params![name, usn, collapsed],
+                )
+                .map_err(backend)?;
+                conn.execute(
+                    "UPDATE tags SET usn = ?2 WHERE tag = ?1",
                     params![name, usn],
                 )
                 .map_err(backend)?;
@@ -805,5 +848,62 @@ impl<'a> Registry<'a> {
 
     fn names(&self) -> Vec<String> {
         self.names.values().cloned().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retag_registry;
+    use rusqlite::Connection;
+
+    fn row(conn: &Connection, tag: &str) -> (i64, i64) {
+        conn.query_row(
+            "SELECT usn, collapsed FROM tags WHERE tag = ?1",
+            [tag],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("tag row")
+    }
+
+    #[test]
+    fn renaming_a_tag_preserves_collapsed_and_stamps_usn() {
+        let conn = Connection::open_in_memory().expect("database");
+        conn.execute_batch(
+            "CREATE TABLE tags (tag TEXT PRIMARY KEY, usn INTEGER NOT NULL, collapsed INTEGER NOT NULL);
+             INSERT INTO tags VALUES ('verbs', 7, 1), ('spanish', 3, 0), ('food', 2, 0);",
+        )
+        .expect("seed");
+        retag_registry(&conn, 42, &["verbs"], Some("grammar")).expect("rename");
+        assert_eq!(row(&conn, "grammar"), (42, 1));
+        retag_registry(&conn, 43, &["grammar"], Some("spanish"))
+            .expect("merge");
+        assert_eq!(
+            row(&conn, "spanish"),
+            (43, 0),
+            "merging keeps the target row and stamps the new usn"
+        );
+        assert_eq!(row(&conn, "food"), (2, 0), "other rows are untouched");
+    }
+
+    #[test]
+    fn rename_to_a_fresh_tag_keeps_the_source_collapsed_flag() {
+        let conn = Connection::open_in_memory().expect("database");
+        conn.execute_batch(
+            "CREATE TABLE col (id INTEGER PRIMARY KEY, mod INTEGER NOT NULL, scm INTEGER NOT NULL, usn INTEGER NOT NULL);
+             INSERT INTO col VALUES (1, 0, 0, 3);
+             CREATE TABLE tags (tag TEXT PRIMARY KEY, usn INTEGER NOT NULL, collapsed INTEGER NOT NULL);
+             INSERT INTO tags VALUES ('verbs', 2, 1);
+             CREATE TABLE notes (id INTEGER PRIMARY KEY, tags TEXT NOT NULL, mod INTEGER NOT NULL, usn INTEGER NOT NULL);",
+        )
+        .expect("seed");
+        conn.execute("INSERT INTO notes VALUES (1, ' verbs ', 5, 0)", [])
+            .expect("note");
+        let changed = super::rename(&conn, "verbs", "grammar").expect("rename");
+        assert_eq!(changed, 1);
+        assert_eq!(
+            row(&conn, "grammar").1,
+            1,
+            "a fresh target inherits the source collapsed flag, not the placeholder"
+        );
     }
 }

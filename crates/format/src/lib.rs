@@ -21,6 +21,7 @@ pub use error::FormatError;
 pub use package::PackageKind;
 pub use package::detect_package_kind;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -42,6 +43,7 @@ use crate::media::is_static_media_name;
 pub use crate::media::purge_unused_media;
 pub use crate::media::remove_unused_media;
 pub use crate::media::restore_media;
+pub use crate::media_db::MediaRowBackup;
 use crate::media_db::media_db_path;
 use crate::package::choose_version;
 use crate::package::collection_reference_index;
@@ -447,6 +449,29 @@ pub fn export_deck_apkg_with_options(
     export_package(collection, media_dir, destination, options, Some(deck_id))
 }
 
+/// The media an export carries: every file the collection refers to, plus
+/// static names (underscore and `latex-` prefixed) whether or not anything
+/// refers to them, matching what import keeps.
+fn kept_export_media(
+    media_dir: &Path,
+    connection: &Connection,
+) -> Result<Vec<media::MediaFile>, FormatError> {
+    let files = media::collect_media_files(media_dir)?;
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let reference_index = collection_reference_index(connection)?;
+    let mut kept = Vec::new();
+    for file in files {
+        if reference_index.contains(&file.name)
+            || is_static_media_name(&file.name)
+        {
+            kept.push(file);
+        }
+    }
+    Ok(kept)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "collection, media, destination, options, and deck id are separate inputs"
@@ -479,16 +504,7 @@ fn export_package(
         false,
     )?;
     let media = if options.with_media {
-        let files = media::collect_media_files(media_dir)?;
-        if files.is_empty() {
-            Vec::new()
-        } else {
-            let reference_index = collection_reference_index(&connection)?;
-            files
-                .into_iter()
-                .filter(|file| reference_index.contains(&file.name))
-                .collect()
-        }
+        kept_export_media(media_dir, &connection)?
     } else {
         Vec::new()
     };
@@ -712,6 +728,7 @@ pub fn restore_colpkg(
     } else {
         None
     };
+    remove_stale_sidecars(collection)?;
     fs::rename(contents.path(), collection).map_err(error::io_error(
         format!("cannot replace collection {}", collection.display()),
     ))?;
@@ -722,6 +739,27 @@ pub fn restore_colpkg(
     })
 }
 
+/// Drops the target collection's SQLite WAL and shm sidecars. They belong
+/// to the database being replaced, and a stale WAL would replay old pages
+/// over the restored collection.
+fn remove_stale_sidecars(collection: &Path) -> Result<(), FormatError> {
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar_name = collection.as_os_str().to_owned();
+        sidecar_name.push(suffix);
+        let sidecar = PathBuf::from(sidecar_name);
+        match fs::remove_file(&sidecar) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error::io_error(format!(
+                    "cannot remove stale sidecar {}",
+                    sidecar.display()
+                ))(error));
+            }
+        }
+    }
+    Ok(())
+}
 fn backup_path(collection: &Path) -> PathBuf {
     let first = collection.with_extension("pre-restore.anki2");
     if !first.exists() {

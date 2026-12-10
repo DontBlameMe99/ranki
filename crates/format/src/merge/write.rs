@@ -1,5 +1,6 @@
 //! Writing the merged collection metadata back into the target database.
 
+use rusqlite::OptionalExtension;
 use rusqlite::Transaction;
 use rusqlite::params;
 use serde_json::Map;
@@ -129,6 +130,86 @@ fn write_normalized_metadata(
     write_presets(transaction, metadata, state)?;
     write_decks(transaction, metadata, state)?;
     write_models(transaction, metadata, state)?;
+    import_tag_rows(transaction, state)?;
+    Ok(())
+}
+
+/// Copies the incoming tag registry into the target tags table. Rows from
+/// a normalized source keep their usn and collapsed flag when no target
+/// row stands in the way. A source row replaces an older target row. A
+/// row this import just registered from a note (stamped with the import
+/// usn) takes the source collapsed flag and keeps the import usn. Legacy
+/// sources
+/// carry only a usn per name in JSON, with no collapsed flag.
+fn import_tag_rows(
+    transaction: &Transaction<'_>,
+    state: &MergeState,
+) -> Result<(), FormatError> {
+    if !super::has_table(transaction, "main", "tags")? {
+        return Ok(());
+    }
+    let mut rows: Vec<(String, i64, i64)> = Vec::new();
+    if super::has_table(transaction, "incoming", "tags")? {
+        let mut statement = transaction
+            .prepare_cached("SELECT tag, usn, collapsed FROM incoming.tags")
+            .map_err(db_error("cannot read imported tag rows"))?;
+        let read = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })
+            .map_err(db_error("cannot read imported tag rows"))?;
+        for row in read {
+            rows.push(row.map_err(db_error("cannot read imported tag rows"))?);
+        }
+    } else {
+        let tags = read_json_column(transaction, "incoming", "tags")?;
+        if let Some(object) = tags.as_object() {
+            for (name, value) in object {
+                rows.push((
+                    name.clone(),
+                    value.as_i64().unwrap_or_else(|| i64::from(state.usn)),
+                    0,
+                ));
+            }
+        }
+    }
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut insert = transaction
+        .prepare_cached(
+            "INSERT OR REPLACE INTO tags (tag, usn, collapsed) VALUES (?1, ?2, ?3)",
+        )
+        .map_err(db_error("cannot write imported tag rows"))?;
+    for (tag, usn, collapsed) in rows {
+        let current: Option<i64> = transaction
+            .query_row(
+                "SELECT usn FROM main.tags WHERE tag = ?1",
+                [&tag],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(db_error("cannot read target tag rows"))?;
+        if current == Some(i64::from(state.usn)) {
+            // Canonify stamped this row during the import, after the
+            // source row was written. Take the source collapsed flag and
+            // keep the import usn.
+            insert
+                .execute(params![tag, state.usn, collapsed])
+                .map_err(db_error("cannot write imported tag rows"))?;
+            continue;
+        }
+        if current.is_some_and(|held| usn <= held) {
+            continue;
+        }
+        insert
+            .execute(params![tag, usn, collapsed])
+            .map_err(db_error("cannot write imported tag rows"))?;
+    }
     Ok(())
 }
 

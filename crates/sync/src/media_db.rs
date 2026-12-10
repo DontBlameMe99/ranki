@@ -10,11 +10,9 @@
 //! A row whose checksum is `NULL` is a file `AnkiWeb` still has and this copy
 //! no longer does, so the deletion is uploaded with the next batch.
 //!
-//! `mtime` is recorded in milliseconds, while the rows Anki's change tracker
-//! writes are in seconds, so a folder that moves between the two clients is
-//! hashed once more than it has to be. The checksums and the pending marks
-//! survive, so nothing is uploaded again.
-
+//! `mtime` is recorded in seconds since the epoch, the unit Anki's change
+//! tracker writes, so a folder that moves between the two clients keeps
+//! its history without rehashing.
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -36,7 +34,7 @@ pub struct MediaFile {
     pub name: String,
     /// Checksum of the bytes `AnkiWeb` has, or `None` for a pending deletion.
     pub sha1: Option<String>,
-    /// Modification time in milliseconds since the epoch, zero when deleted.
+    /// Modification time in seconds since the epoch, zero when deleted.
     pub mtime: i64,
     /// Whether the row still has to reach `AnkiWeb`.
     pub pending: bool,
@@ -397,7 +395,7 @@ fn describe(entry: &fs::DirEntry, name: String) -> Option<MediaFile> {
     Some(MediaFile {
         name,
         sha1: None,
-        mtime: i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX),
+        mtime: i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX),
         pending: true,
     })
 }
@@ -436,7 +434,7 @@ fn insert_rows(connection: &Connection, files: &[MediaFile]) -> Result<()> {
     Ok(())
 }
 
-/// Modification time in milliseconds, or zero when the file has none.
+/// Modification time in seconds, or zero when the file has none.
 fn file_mtime(path: &Path) -> i64 {
     let Ok(metadata) = fs::metadata(path) else {
         return 0;
@@ -447,7 +445,7 @@ fn file_mtime(path: &Path) -> i64 {
     let Ok(elapsed) = modified.duration_since(UNIX_EPOCH) else {
         return 0;
     };
-    i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+    i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
 }
 
 /// True for names `AnkiWeb` carries.
@@ -466,5 +464,5 @@ fn folder_mtime(media_dir: &Path) -> IoResult<i64> {
     let elapsed = modified
         .duration_since(UNIX_EPOCH)
         .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
-    Ok(i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+    Ok(i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
 }
