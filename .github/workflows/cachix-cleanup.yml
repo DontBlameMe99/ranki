@@ -1,0 +1,155 @@
+name: Cachix cleanup
+
+# The ranki cache has a 5 GiB hard cap. Pushes only ever add the final
+# package closure, and every kept root is pinned: `main`, `latest`, and one
+# pin per release version, each keeping a single revision. Clearing a cache
+# preserves pinned content and deletes everything else, so this workflow
+# first makes sure those pins exist and point at live paths (rebuilding and
+# pushing a root when one is missing), and only then clears. If a root
+# cannot be pinned, the run fails before any clear, so a broken pin can
+# never turn cleanup into data loss.
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Ensure the pins, then stop before clearing"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# One repository-wide group serializes every cache mutation: this
+# workflow, the CI flake job, and the release nix and publish jobs.
+# queue: max keeps pending runs waiting instead of letting a newer
+# arrival cancel one that is already queued.
+concurrency:
+  group: cachix-mutation
+  queue: max
+
+jobs:
+  cleanup:
+    name: Clear unpinned cache paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            extra-substituters = https://ranki.cachix.org
+            extra-trusted-public-keys = ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=
+
+      - name: Ensure the kept roots are pinned
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CACHIX_AUTH_TOKEN" ]; then
+            echo "::error::CACHIX_AUTH_TOKEN is not set, so no root could be pinned and nothing may be cleared"
+            exit 1
+          fi
+
+          cachix() { nix shell nixpkgs#cachix --command cachix "$@"; }
+          cachix authtoken "$CACHIX_AUTH_TOKEN"
+
+          pin_path() {
+            cachix pins get ranki "$1" --json 2>/dev/null \
+              | jq -r '.lastRevision.storePath // empty' || true
+          }
+
+          live() {
+            local hash
+            hash="$(basename "$1" | cut -d- -f1)"
+            [ "$(curl -sS -o /dev/null -w '%{http_code}' "https://ranki.cachix.org/$hash.narinfo")" = "200" ]
+          }
+
+          ensure_pin() {
+            local pin="$1" ref="$2" store_path result
+            store_path="$(pin_path "$pin")"
+            if [ -n "$store_path" ] && live "$store_path"; then
+              echo "pin $pin already covers $store_path"
+              return
+            fi
+            if [ -n "$store_path" ]; then
+              echo "pin $pin covers $store_path, which is no longer in the cache. Rebuilding $ref."
+            else
+              echo "pin $pin is missing. Building $ref."
+            fi
+            result="$RUNNER_TEMP/result-$pin"
+            nix build "github:${GITHUB_REPOSITORY}?ref=${ref}#packages.x86_64-linux.default" \
+              --print-build-logs -o "$result"
+            cachix push ranki "$result"
+            cachix pin ranki "$pin" "$result" --keep-revisions 1
+          }
+
+          ensure_pin main main
+
+          latest_ref="latest"
+          if ! git rev-parse --quiet --verify refs/tags/latest >/dev/null; then
+            latest_ref="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
+          fi
+          if [ -z "$latest_ref" ]; then
+            echo "::error::no latest or version tag exists, so no release root could be pinned"
+            exit 1
+          fi
+          ensure_pin latest "$latest_ref"
+
+          # The version pin for the same commit, so installing the flake at
+          # that exact tag keeps working after older `main` revisions expire.
+          # Verify identity first: the `latest` pin and the git tag move in
+          # separate steps, so the pin can briefly point at another commit.
+          # Only a path built here from the captured commit may take the
+          # version name. Building by commit, not by the mutable tag ref,
+          # keeps a publish that lands mid-run from overwriting this pin.
+          commit="$(git rev-parse "$latest_ref^{commit}")"
+          version="$(git tag --list 'v*' --points-at "$commit" --sort=-v:refname | head -n1 || true)"
+          if [ -n "$version" ]; then
+            built="$(nix build "github:${GITHUB_REPOSITORY}?rev=${commit}#packages.x86_64-linux.default" --print-out-paths)"
+            if [ "$(pin_path latest)" != "$built" ]; then
+              cachix push ranki "$built"
+              cachix pin ranki latest "$built" --keep-revisions 1
+            fi
+            cachix pin ranki "$version" "$built" --keep-revisions 1
+          fi
+
+      - name: Clear unpinned paths
+        if: github.event_name == 'schedule' || !inputs.dry_run
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $CACHIX_AUTH_TOKEN" \
+            https://app.cachix.org/api/v1/cache/ranki/clear
+          echo "cleared every unpinned path from the ranki cache"
+
+      - name: Report a dry run
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+        run: "echo 'dry run: pins ensured, nothing cleared'"
+
+      - name: Verify the kept roots survived
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          cachix() { nix shell nixpkgs#cachix --command cachix "$@"; }
+          for pin in main latest; do
+            store_path="$(cachix pins get ranki "$pin" --json | jq -r '.lastRevision.storePath')"
+            hash="$(basename "$store_path" | cut -d- -f1)"
+            code="$(curl -sS -o /dev/null -w '%{http_code}' "https://ranki.cachix.org/$hash.narinfo")"
+            echo "pin $pin: $store_path narinfo HTTP $code"
+            if [ "$code" != "200" ]; then
+              echo "::error::pin $pin no longer resolves in the cache"
+              exit 1
+            fi
+          done
