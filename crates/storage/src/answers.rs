@@ -16,6 +16,8 @@ use ranki_model::AppliedReview;
 use ranki_model::Card;
 use ranki_model::CardQueue;
 use ranki_model::CardType;
+use ranki_model::DeckPreset;
+use ranki_model::EffectiveDeck;
 use ranki_model::Id;
 use ranki_model::LeechAction;
 use ranki_model::ReviewDecision;
@@ -31,13 +33,13 @@ pub fn card_revision(
     conn: &Connection,
     card_id: Id,
 ) -> Result<Option<CardRevision>, StoreError> {
-    conn.query_row(
-        "SELECT mod, usn FROM cards WHERE id = ?1",
-        [card_id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )
-    .optional()
-    .map_err(backend)
+    let mut statement = conn
+        .prepare_cached("SELECT mod, usn FROM cards WHERE id = ?1")
+        .map_err(backend)?;
+    statement
+        .query_row([card_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()
+        .map_err(backend)
 }
 
 /// Whether a deck id names a deck in the collection's active layout.
@@ -167,12 +169,13 @@ pub fn bury_card(
 /// Adds a signed delta to a deck's today counters, and to each parent deck.
 pub fn adjust_deck_counts(
     conn: &Connection,
+    decks_in: &[EffectiveDeck],
     deck_id: Id,
     today: u32,
     new_delta: i64,
     review_delta: i64,
 ) -> Result<(), StoreError> {
-    let mut decks = options::effective_decks(conn)?;
+    let mut decks = decks_in.to_vec();
     let schema_modified = read_stamps(conn)?.scm;
     let Some(root) = decks.iter().find(|deck| deck.id == deck_id).cloned()
     else {
@@ -233,21 +236,21 @@ pub fn adjust_deck_counts(
 )]
 pub fn bury_siblings_after_answer(
     conn: &Connection,
+    decks: &[EffectiveDeck],
+    presets: &[DeckPreset],
     decision: &ReviewDecision,
     from_queue: CardQueue,
     usn: i32,
 ) -> Result<(), StoreError> {
     let home = home_deck(decision.card.deck_id, decision.card.original_deck_id);
-    let home_preset = options::effective_decks(conn)?
-        .into_iter()
+    let home_preset = decks
+        .iter()
         .find(|deck| deck.id == home)
         .map(|deck| deck.preset_id);
     let Some(preset_id) = home_preset else {
         return Ok(());
     };
-    let Some(preset) = options::presets(conn)?
-        .into_iter()
-        .find(|preset| preset.id == preset_id)
+    let Some(preset) = presets.iter().find(|preset| preset.id == preset_id)
     else {
         return Ok(());
     };
@@ -404,14 +407,17 @@ pub fn write_review(
     leech_enabled: bool,
 ) -> Result<AppliedReview, StoreError> {
     let card = &decision.card;
-    let previous: Option<(i64, i64, i64)> = transaction
-        .query_row(
-            "SELECT queue, did, odid FROM cards WHERE id = ?1",
-            [card.id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()
-        .map_err(backend)?;
+    let previous: Option<(i64, i64, i64)> = {
+        let mut statement = transaction
+            .prepare_cached("SELECT queue, did, odid FROM cards WHERE id = ?1")
+            .map_err(backend)?;
+        statement
+            .query_row([card.id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .optional()
+            .map_err(backend)?
+    };
     let (from_queue, home) = previous.map_or(
         (CardQueue::New, card.deck_id),
         |(queue, did, odid)| {
@@ -447,10 +453,28 @@ pub fn write_review(
         | CardQueue::ManuallyBuried
         | CardQueue::Preview => (0, 0),
     };
-    adjust_deck_counts(transaction, home, today, new_delta, review_delta)?;
-    bury_siblings_after_answer(transaction, decision, from_queue, usn)?;
+    let decks = options::effective_decks(transaction)?;
+    let presets = options::presets(transaction)?;
+    adjust_deck_counts(
+        transaction,
+        &decks,
+        home,
+        today,
+        new_delta,
+        review_delta,
+    )?;
+    bury_siblings_after_answer(
+        transaction,
+        &decks,
+        &presets,
+        decision,
+        from_queue,
+        usn,
+    )?;
     let leech_tag_added = mark_leech(
         transaction,
+        &decks,
+        &presets,
         decision,
         from_queue,
         home,
@@ -469,6 +493,8 @@ pub fn write_review(
 )]
 pub fn mark_leech(
     conn: &Connection,
+    decks: &[EffectiveDeck],
+    presets: &[DeckPreset],
     decision: &ReviewDecision,
     from_queue: CardQueue,
     home: Id,
@@ -481,16 +507,14 @@ pub fn mark_leech(
     {
         return Ok(false);
     }
-    let home_preset_id = options::effective_decks(conn)?
-        .into_iter()
+    let home_preset_id = decks
+        .iter()
         .find(|deck| deck.id == home)
         .map(|deck| deck.preset_id);
     let Some(preset_id) = home_preset_id else {
         return Ok(false);
     };
-    let Some(preset) = options::presets(conn)?
-        .into_iter()
-        .find(|preset| preset.id == preset_id)
+    let Some(preset) = presets.iter().find(|preset| preset.id == preset_id)
     else {
         return Ok(false);
     };

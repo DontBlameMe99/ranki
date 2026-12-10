@@ -1,6 +1,7 @@
 //! Writing a package archive: entries, media mapping, and the legacy filler.
 
 use std::fs;
+use std::io;
 use std::io::BufWriter;
 use std::io::Seek;
 use std::io::Write;
@@ -36,8 +37,8 @@ use super::version::PackageVersion;
     clippy::too_many_lines,
     reason = "writing the package entries is linear and clearer inline"
 )]
-pub fn write_apkg_bytes_with_version(
-    database: &[u8],
+pub fn write_apkg_with_version(
+    database_path: &Path,
     media_files: &[MediaFile],
     destination: &Path,
     version: PackageVersion,
@@ -58,7 +59,10 @@ pub fn write_apkg_bytes_with_version(
             parent.display()
         )))?;
     let dummy = dummy_collection()?;
-    let mut writer = ZipWriter::new(BufWriter::new(temp.as_file_mut()));
+    let mut writer = ZipWriter::new(BufWriter::with_capacity(
+        256 * 1024,
+        temp.as_file_mut(),
+    ));
     write_entry(
         &mut writer,
         "meta",
@@ -75,29 +79,14 @@ pub fn write_apkg_bytes_with_version(
         }
     };
     write_entry(&mut writer, kind_marker, &[], CompressionMethod::Stored)?;
-    let collection_bytes = if version.zstd() {
-        encode_zstd(database)?
-    } else {
-        database.to_vec()
-    };
-    let collection_method = if version.zstd() {
-        CompressionMethod::Stored
-    } else {
-        CompressionMethod::Deflated
-    };
-    write_entry(
-        &mut writer,
-        version.collection_name(),
-        &collection_bytes,
-        collection_method,
-    )?;
+    write_collection_entry(&mut writer, database_path, version)?;
     // The dummy only fills the Legacy1 name for older readers. When both
     // names are the same entry it would shadow the real collection.
     if PackageVersion::Legacy1.collection_name() != version.collection_name() {
         write_entry(
             &mut writer,
             PackageVersion::Legacy1.collection_name(),
-            &dummy,
+            dummy,
             CompressionMethod::Stored,
         )?;
     }
@@ -156,13 +145,52 @@ pub fn write_apkg_bytes_with_version(
     Ok(())
 }
 
+/// Streams the collection database into its zip entry, compressed on the
+/// fly so peak memory stays at chunk size instead of the whole database.
+fn write_collection_entry<W: Write + Seek>(
+    writer: &mut ZipWriter<W>,
+    database_path: &Path,
+    version: PackageVersion,
+) -> Result<(), FormatError> {
+    let name = version.collection_name();
+    let mut input = fs::File::open(database_path).map_err(io_error(
+        format!("cannot read export snapshot {}", database_path.display()),
+    ))?;
+    if version.zstd() {
+        let options = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Stored);
+        writer
+            .start_file(name, options)
+            .map_err(zip_error(format!("cannot add package entry '{name}'")))?;
+        let mut encoder = zstd::stream::Encoder::new(&mut *writer, 1)
+            .map_err(io_error("cannot compress package data"))?;
+        io::copy(&mut input, &mut encoder).map_err(io_error(format!(
+            "cannot write package entry '{name}'"
+        )))?;
+        encoder
+            .finish()
+            .map_err(io_error("cannot compress package data"))?;
+    } else {
+        let options = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .compression_level(Some(1));
+        writer
+            .start_file(name, options)
+            .map_err(zip_error(format!("cannot add package entry '{name}'")))?;
+        io::copy(&mut input, writer).map_err(io_error(format!(
+            "cannot write package entry '{name}'"
+        )))?;
+    }
+    Ok(())
+}
+
 static DUMMY_COLLECTION: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
 
-fn dummy_collection() -> Result<Vec<u8>, FormatError> {
+fn dummy_collection() -> Result<&'static [u8], FormatError> {
     match DUMMY_COLLECTION.get_or_init(|| {
         build_dummy_collection().map_err(|error| error.to_string())
     }) {
-        Ok(bytes) => Ok(bytes.clone()),
+        Ok(bytes) => Ok(bytes.as_slice()),
         Err(error) => Err(FormatError::new(error.clone())),
     }
 }

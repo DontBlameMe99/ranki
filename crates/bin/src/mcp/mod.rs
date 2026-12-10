@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
+use std::sync::OnceLock;
 use std::sync::PoisonError;
 use std::task::Context;
 use std::task::Poll;
@@ -38,6 +39,7 @@ use ranki_storage::Collection;
 use rmcp::ErrorData;
 use rmcp::RoleServer;
 use rmcp::ServiceExt;
+use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::model::CallToolRequestParams;
@@ -125,7 +127,7 @@ impl RankiMcp {
         math_syntax: ranki_model::MathSyntax,
     ) -> Self {
         let parent =
-            collection.path().parent().unwrap_or_else(|| Path::new("."));
+            paths.collection.parent().unwrap_or_else(|| Path::new("."));
         let root =
             fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
         Self {
@@ -227,7 +229,8 @@ impl rmcp::ServerHandler for RankiMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let router = Self::tool_router();
+        static ROUTER: OnceLock<ToolRouter<RankiMcp>> = OnceLock::new();
+        let router = ROUTER.get_or_init(Self::tool_router);
         if needs_blocking(request.name.as_ref()) {
             let job = move |server: &Self| {
                 let call = ToolCallContext::new(server, request, context);
@@ -284,20 +287,15 @@ pub fn collection_path(paths: &DataPaths) -> CliResult<PathBuf> {
     })
 }
 
-fn ensure_collection(paths: &DataPaths) -> CliResult<()> {
-    drop(store::open_or_create(&paths.collection)?);
-    Ok(())
-}
-
 pub fn serve(
     paths: &DataPaths,
     scheduler: FsrsScheduler,
     math_syntax: ranki_model::MathSyntax,
 ) -> CliResult<()> {
-    ensure_collection(paths)?;
+    let collection = store::open_or_create(&paths.collection)?;
     let path = collection_path(paths)?;
     let resolved_paths = DataPaths {
-        collection: path.clone(),
+        collection: path,
         ..paths.clone()
     };
     let runtime = Builder::new_multi_thread()
@@ -307,7 +305,6 @@ pub fn serve(
         .build()
         .map_err(|error| CliError::Message(error.to_string()))?;
     let result = runtime.block_on(async move {
-        let collection = Collection::open(&path)?;
         let server =
             RankiMcp::new(collection, resolved_paths, scheduler, math_syntax);
         let service = server.serve(stdio()).await.map_err(|error| {

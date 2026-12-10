@@ -61,6 +61,20 @@ pub fn checksum_with(field: &str, normalize_text: bool) -> i32 {
     checksum_text(&text)
 }
 
+/// Computes the stored checksum and the sort field of the first field from
+/// one strip, for callers that need both.
+#[must_use]
+pub fn checksum_and_sort_field(field: &str) -> (i64, String) {
+    let text = strip_html_preserving_media_filenames_with(field, true);
+    (i64::from(checksum_text(&text)) & i64::from(u32::MAX), text)
+}
+
+/// The sort-field text of one field, normalized like [`sort_field_with`].
+#[must_use]
+pub fn stripped_field(field: &str, normalize_text: bool) -> String {
+    strip_html_preserving_media_filenames_with(field, normalize_text)
+}
+
 #[must_use]
 pub fn csum_value(checksum: i32) -> i64 {
     i64::from(checksum) & i64::from(u32::MAX)

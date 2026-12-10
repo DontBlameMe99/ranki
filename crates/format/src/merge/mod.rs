@@ -174,6 +174,22 @@ pub fn merge_collection(
     let transaction = connection
         .transaction()
         .map_err(db_error("cannot start import transaction"))?;
+    // The merge resolves notes, cards, and revlog in memory, so these
+    // indexes only tax its inserts. They return before the commit below.
+    // A small import keeps them: rebuilding indexes over the whole
+    // destination costs more than the inserts they slow down.
+    let incoming_notes: i64 = transaction
+        .query_row("SELECT COUNT(*) FROM incoming.notes", [], |row| row.get(0))
+        .map_err(db_error("cannot count package notes"))?;
+    if incoming_notes > 1_000 {
+        transaction
+            .execute_batch(
+                "DROP INDEX IF EXISTS ix_notes_guid; \
+                 DROP INDEX IF EXISTS ix_cards_nid; \
+                 DROP INDEX IF EXISTS ix_revlog_cid;",
+            )
+            .map_err(db_error("cannot drop import indexes"))?;
+    }
     rewrite_incoming_notes(&transaction, renames)?;
 
     let destination = read_col_meta(&transaction, "main")?;

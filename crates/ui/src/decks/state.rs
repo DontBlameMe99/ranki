@@ -134,6 +134,7 @@ pub struct State {
     pub import: Option<Import>,
     // `view` rebuilds this cache with only `&self`.
     pub(super) rows: RefCell<Vec<DeckRow>>,
+    pub(super) offsets: RefCell<Arc<[f32]>>,
     pub(super) revision: Cell<u64>,
     pub(super) dirty: Cell<bool>,
     /// The rows on screen were replaced rather than folded, so the table keeps
@@ -163,6 +164,9 @@ impl Default for State {
             export: None,
             import: None,
             rows: RefCell::new(Vec::new()),
+            offsets: RefCell::new(Arc::from(
+                Vec::<f32>::new().into_boxed_slice(),
+            )),
             revision: Cell::new(0),
             dirty: Cell::new(true),
             replaced: Cell::new(false),

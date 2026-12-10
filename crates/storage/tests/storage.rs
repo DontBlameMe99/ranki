@@ -1306,6 +1306,10 @@ fn open_read_only_missing_collection_names_path_and_creates_nothing() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one WAL fixture covers the legacy and modern read paths"
+)]
 fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
     let (directory, path) = fixture();
     let writer = Connection::open(&path).expect("write connection");
@@ -1390,6 +1394,29 @@ fn open_read_only_reads_uncheckpointed_legacy_wal_without_writing() {
     assert_eq!(writable_card.card_type, CardType::Relearning);
     let writable_log = writable.revlog(log_id).expect("revlog").expect("log");
     assert_eq!(writable_log.ease, 3);
+
+    // A modern collection needs no upgrade, so only the live-WAL check can
+    // route this read to the copy. The uncheckpointed card must be visible.
+    let modern_id = 42_i64;
+    writer
+        .execute_batch(
+            "UPDATE col SET conf = '{\"schedVer\":2,\"rollover\":4}' WHERE id = 1; \
+             INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, \
+             lapses, left, odue, odid, flags, data) VALUES (42, 1, 1, 0, 0, 0, 2, 2, 60, 1, 2600, \
+             1, 0, 1, 0, 0, 0, '');",
+        )
+        .expect("seed modern wal rows");
+    assert!(
+        fs::metadata(&wal).expect("wal metadata").len() > 0,
+        "modern rows must be in the WAL"
+    );
+    let modern =
+        Collection::open_read_only(&path).expect("open modern read only");
+    let modern_card =
+        modern.card(modern_id).expect("card").expect("card exists");
+    assert_eq!(modern_card.card_type, CardType::Review);
+    assert_eq!(modern_card.factor, 2_600);
+    modern.close().expect("close modern");
 }
 
 #[test]

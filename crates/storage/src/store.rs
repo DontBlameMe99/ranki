@@ -511,7 +511,7 @@ impl Store for Collection {
             "SELECT c.id FROM {source} WHERE {} ORDER BY c.id",
             search.clause
         );
-        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
         let rows = statement
             .query_map(params_from_iter(search.params), |row| {
                 row.get::<_, Id>(0)
@@ -535,7 +535,7 @@ impl Store for Collection {
              WHERE {} ORDER BY c.id",
             search.clause
         );
-        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
         let rows = statement
             .query_map(params_from_iter(search.params), |row| {
                 Ok(ranki_model::BrowseCard {
@@ -606,15 +606,13 @@ impl Store for Collection {
     }
 
     fn card(&self, id: Id) -> Result<Option<Card>, StoreError> {
-        self.conn
-            .query_row(
-                &format!(
-                    "SELECT {} FROM cards WHERE id = ?1",
-                    records::CARD_COLUMNS
-                ),
-                [id],
-                records::card_from_row,
-            )
+        let sql = format!(
+            "SELECT {} FROM cards WHERE id = ?1",
+            records::CARD_COLUMNS
+        );
+        let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
+        statement
+            .query_row([id], records::card_from_row)
             .optional()
             .map_err(backend)
     }
@@ -979,8 +977,7 @@ impl Store for Collection {
             return Ok(DeckStats::default());
         }
         let today = i64::from(self.timing(now_secs)?.days_elapsed);
-        let learn_cutoff =
-            now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
+        let learn_cutoff = now_secs.saturating_add(self.learn_ahead_secs()?);
         let (deck_and, deck_where) = if filter.params.is_empty() {
             (String::new(), String::new())
         } else {
@@ -1025,10 +1022,9 @@ impl Store for Collection {
         let horizon = today
             .checked_add(last)
             .ok_or_else(|| invalid("forecast overflow"))?;
-        let learn_cutoff =
-            now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
+        let learn_cutoff = now_secs.saturating_add(self.learn_ahead_secs()?);
         let sql = due_forecast_sql();
-        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
         let rows = statement
             .query_map(params![today, learn_cutoff, horizon], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
@@ -1046,8 +1042,7 @@ impl Store for Collection {
     fn deck_stats(&self, now_secs: i64) -> Result<DeckTotals, StoreError> {
         let timing = self.timing(now_secs)?;
         let today = i64::from(timing.days_elapsed);
-        let learn_cutoff =
-            now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
+        let learn_cutoff = now_secs.saturating_add(self.learn_ahead_secs()?);
         let own = deck_card_counts(&self.conn, today, learn_cutoff)?;
         let (decks, presets) = self.queue_options()?;
         let totals = queue::capped_deck_totals(
@@ -1388,6 +1383,10 @@ impl Collection {
     /// Other errors are returned when the copy or read-only connection cannot
     /// be created, connection setup fails, or the file is not an Anki
     /// collection. These errors do not necessarily name `path`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "copying the collection and its sidecars stays in one place"
+    )]
     pub fn open_read_only(path: &Path) -> Result<Self, StoreError> {
         if !path.exists() {
             return Err(StoreError::NotFound(format!(
@@ -1431,6 +1430,14 @@ impl Collection {
                 &scratch.path().join(wal_name),
             )?;
         }
+        let mut journal_name = name.to_os_string();
+        journal_name.push("-journal");
+        if path.with_file_name(&journal_name).is_file() {
+            copy(
+                &path.with_file_name(&journal_name),
+                &scratch.path().join(journal_name),
+            )?;
+        }
         let mut conn = Connection::open_with_flags(
             &scratch_path,
             OpenFlags::SQLITE_OPEN_READ_WRITE,
@@ -1444,6 +1451,7 @@ impl Collection {
         // Reads interpret scheduling exactly like writes do. The upgrade runs
         // on the private copy, so the collection on disk keeps its rows.
         let _ = upgrade_scheduler_v2(&mut conn)?;
+        conn.set_prepared_statement_cache_capacity(64);
         conn.execute_batch("PRAGMA query_only = ON;")
             .map_err(backend)?;
         register_collations(&conn)?;

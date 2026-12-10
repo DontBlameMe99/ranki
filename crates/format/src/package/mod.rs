@@ -33,4 +33,4 @@ pub use self::references::is_remote_reference;
 pub use self::rewrite::rewrite_note_media;
 pub use self::sql::placeholders;
 pub use self::version::choose_version;
-pub use self::write::write_apkg_bytes_with_version;
+pub use self::write::write_apkg_with_version;

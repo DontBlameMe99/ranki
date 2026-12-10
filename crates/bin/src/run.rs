@@ -69,7 +69,10 @@ pub fn run_with_sync(
         matches!(cli.command.as_ref(), None | Some(Command::Gui { .. }));
     #[cfg(not(feature = "desktop"))]
     let window = false;
-    if !window && let Err(error) = backup::at_launch(config, &paths) {
+    if !window
+        && backup_needed(cli.command.as_ref())
+        && let Err(error) = backup::at_launch(config, &paths)
+    {
         eprintln!("ranki: backup: {error}");
     }
     let json = cli.json;
@@ -213,8 +216,14 @@ fn setup_sync_run(
     #[cfg(not(feature = "desktop"))]
     linked_update(&command, &settings);
     let manual_sync = matches!(&command, Command::Sync { .. });
-    let (auth, auto_sync_enabled) =
-        sync::startup_credentials(&settings, manual_sync);
+    let needs_auth = manual_sync
+        || matches!(command, Command::SyncAfterQuit)
+        || automatic_sync_allowed(&command);
+    let (auth, auto_sync_enabled) = if needs_auth {
+        sync::startup_credentials(&settings, manual_sync)
+    } else {
+        (None, false)
+    };
     let auto_sync = auto_sync_enabled && automatic_sync_allowed(&command);
     #[cfg(feature = "desktop")]
     let defer_startup_sync = matches!(&command, Command::Gui { .. })
@@ -326,6 +335,34 @@ pub const fn automatic_sync_allowed(command: &Command) -> bool {
                 ..
             }
             | Command::Rollover { set: None }
+    )
+}
+
+/// The launch backup copies the collection before a command can write to it.
+/// Read-only commands never write, so they skip the stamp check entirely.
+pub const fn backup_needed(command: Option<&Command>) -> bool {
+    #[cfg(feature = "desktop")]
+    if matches!(command, Some(Command::Gui { .. })) {
+        return false;
+    }
+    !matches!(
+        command,
+        None | Some(
+            Command::Decks
+                | Command::Due { .. }
+                | Command::Search { .. }
+                | Command::Show { .. }
+                | Command::CardInfo { .. }
+                | Command::Models
+                | Command::Stats { .. }
+                | Command::DeckLimits {
+                    new: None,
+                    reviews: None,
+                    ..
+                }
+                | Command::Rollover { set: None }
+                | Command::Sync { status: true, .. }
+        )
     )
 }
 

@@ -137,24 +137,26 @@ fn write_presets(
     metadata: &Metadata,
     state: &MergeState,
 ) -> Result<(), FormatError> {
+    let mut statement = transaction
+        .prepare_cached(
+            "INSERT INTO deck_config (id, name, mtime_secs, usn, config)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )
+        .map_err(db_error("cannot write imported deck preset"))?;
     for preset in &metadata.presets {
         let config = write_preset_config(preset, metadata, state);
-        transaction
-            .execute(
-                "INSERT INTO deck_config (id, name, mtime_secs, usn, config)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    preset.id,
-                    preset.name,
-                    if state.changed_presets.contains(&preset.id) {
-                        state.now_secs
-                    } else {
-                        preset.mtime_secs
-                    },
-                    state.usn,
-                    config,
-                ],
-            )
+        statement
+            .execute(params![
+                preset.id,
+                preset.name,
+                if state.changed_presets.contains(&preset.id) {
+                    state.now_secs
+                } else {
+                    preset.mtime_secs
+                },
+                state.usn,
+                config,
+            ])
             .map_err(db_error("cannot write imported deck preset"))?;
     }
     Ok(())
@@ -165,6 +167,12 @@ fn write_decks(
     metadata: &Metadata,
     state: &MergeState,
 ) -> Result<(), FormatError> {
+    let mut statement = transaction
+        .prepare_cached(
+            "INSERT INTO decks (id, name, mtime_secs, usn, common, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )
+        .map_err(db_error("cannot write imported deck"))?;
     for deck in &metadata.decks {
         let (generated_common, generated_kind) =
             ranki_storage::deck_to_proto(deck);
@@ -177,19 +185,15 @@ fn write_decks(
             overlay_normal_kind(blob, &generated_kind, deck.preset_id)
         });
         let kind = from_blob.unwrap_or(generated_kind);
-        transaction
-            .execute(
-                "INSERT INTO decks (id, name, mtime_secs, usn, common, kind)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    deck.id,
-                    ranki_storage::encode_deck_name(&deck.name),
-                    state.now_secs,
-                    state.usn,
-                    common,
-                    kind,
-                ],
-            )
+        statement
+            .execute(params![
+                deck.id,
+                ranki_storage::encode_deck_name(&deck.name),
+                state.now_secs,
+                state.usn,
+                common,
+                kind,
+            ])
             .map_err(db_error("cannot write imported deck"))?;
     }
     Ok(())
@@ -200,6 +204,11 @@ fn write_models(
     metadata: &Metadata,
     state: &MergeState,
 ) -> Result<(), FormatError> {
+    let mut update = transaction
+        .prepare_cached(
+            "UPDATE templates SET config = ?1 WHERE ntid = ?2 AND ord = ?3",
+        )
+        .map_err(db_error("cannot remap template target deck"))?;
     for model in &metadata.models {
         ranki_storage::insert_model_tables_for_import(
             transaction,
@@ -218,19 +227,14 @@ fn write_models(
         .map_err(|error| {
             FormatError::with_source("cannot write imported note type", error)
         })?;
-        for ((ntid, ord), blob) in &metadata.template_blobs {
-            if *ntid != model.id {
-                continue;
-            }
+        let range = (model.id, i64::MIN)..=(model.id, i64::MAX);
+        for ((_, ord), blob) in metadata.template_blobs.range(range) {
             let applied = read_proto_varint(blob, 5)
                 .and_then(|source| state.deck_map.get(&source).copied())
                 .and_then(|mapped| replace_proto_varint(blob, 5, mapped))
                 .unwrap_or_else(|| blob.clone());
-            transaction
-                .execute(
-                    "UPDATE templates SET config = ?1 WHERE ntid = ?2 AND ord = ?3",
-                    params![applied, model.id, ord],
-                )
+            update
+                .execute(params![applied, model.id, ord])
                 .map_err(db_error("cannot remap template target deck"))?;
         }
     }

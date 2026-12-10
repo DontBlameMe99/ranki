@@ -6,7 +6,6 @@ use crate::anki;
 use crate::conn::backend;
 use crate::conn::invalid;
 use crate::deck_subtree_ids;
-use crate::queue;
 use crate::search;
 use ranki_model::Deck;
 use ranki_model::Id;
@@ -431,7 +430,7 @@ impl Collection {
                 (
                     i64::from(timing.days_elapsed),
                     timing.next_day_at,
-                    now.saturating_add(queue::learn_ahead_secs(&self.conn)?),
+                    now.saturating_add(self.learn_ahead_secs()?),
                 )
             } else {
                 (0, 0, 0)

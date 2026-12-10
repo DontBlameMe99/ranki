@@ -29,7 +29,6 @@ use crate::col::update_col;
 use crate::conn::backend;
 use crate::conn::fnv_hash;
 use crate::conn::invalid;
-use crate::queue;
 use crate::records;
 use crate::search;
 
@@ -227,8 +226,7 @@ impl Collection {
         limit: usize,
         now_secs: i64,
     ) -> Result<Vec<ranki_model::Card>, StoreError> {
-        let learn_cutoff =
-            now_secs.saturating_add(queue::learn_ahead_secs(&self.conn)?);
+        let learn_cutoff = now_secs.saturating_add(self.learn_ahead_secs()?);
         let mut statement = self
             .conn
             .prepare(&format!(

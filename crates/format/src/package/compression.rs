@@ -31,7 +31,7 @@ fn decode_capped(bytes: &[u8], context: &str) -> Result<Vec<u8>, FormatError> {
 }
 
 pub(super) fn encode_zstd(bytes: &[u8]) -> Result<Vec<u8>, FormatError> {
-    encode_all(bytes, 0).map_err(io_error("cannot compress package data"))
+    encode_all(bytes, 1).map_err(io_error("cannot compress package data"))
 }
 
 pub(super) fn decode_versioned(

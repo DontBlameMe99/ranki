@@ -211,8 +211,8 @@ pub fn write_deck(
     if normalized(conn)? {
         let (common, kind) = deck_to_proto(deck);
         atomic_write(conn, |conn| {
-            let col = records::read_col(conn)?;
-            let stamp = crate::col_stamp(&col)?;
+            let stamp =
+                crate::col::stamp_from(&crate::col::read_stamps(conn)?)?;
             let updated = conn
                 .execute(
                     "UPDATE decks SET name = ?1, mtime_secs = ?2, usn = ?3, common = ?4, kind = ?5 WHERE id = ?6",
@@ -239,9 +239,9 @@ pub fn write_deck(
         return Ok(());
     }
     atomic_write(conn, |conn| {
-        let col = records::read_col(conn)?;
-        let stamp = crate::col_stamp(&col)?;
-        let mut decks = parse_json(&col.decks, "decks")?;
+        let stamp = crate::col::stamp_from(&crate::col::read_stamps(conn)?)?;
+        let decks_text = records::read_col_decks(conn)?;
+        let mut decks = parse_json(&decks_text, "decks")?;
         let Some(object) = decks.as_object_mut() else {
             return Err(invalid("decks is not an object"));
         };

@@ -34,6 +34,7 @@ use rusqlite::params_from_iter;
 use serde_json::Value;
 use tempfile::NamedTempFile;
 
+use crate::media::MediaEntry;
 pub use crate::media::PrunedMedia;
 use crate::media::copy_media_with_db;
 use crate::media::is_static_media_name;
@@ -218,20 +219,14 @@ pub fn import_apkg_with_options(
     }
     let source_crt = package_creation_time(contents.path())?;
     let (copied, media_count) = if options.with_media {
-        let reference_index = {
-            let connection = schema::open_collection(contents.path())?;
-            collection_reference_index(&connection)?
-        };
-        contents.media.retain(|entry| {
-            is_static_media_name(&entry.name)
-                || reference_index.contains(&entry.name)
-        });
+        let contents_path = contents.path().to_path_buf();
+        retain_referenced_media(&mut contents.media, &contents_path)?;
         let copied = copy_media_with_db(
             media_dir,
             &media_db_path(media_dir),
             &contents.media,
         )?;
-        {
+        if !copied.renames().is_empty() {
             let connection = schema::open_collection(contents.path())?;
             rewrite_note_media(&connection, copied.renames())?;
         }
@@ -239,7 +234,6 @@ pub fn import_apkg_with_options(
     } else {
         (None, 0)
     };
-
     let mut connection =
         schema::open_or_create_for_import(collection, Some(source_crt))?;
     let incoming = contents.path().to_string_lossy().into_owned();
@@ -267,6 +261,24 @@ fn package_creation_time(path: &Path) -> Result<i64, FormatError> {
     connection
         .query_row("SELECT crt FROM col WHERE id = 1", [], |row| row.get(0))
         .map_err(error::db_error("cannot read package creation time"))
+}
+
+fn retain_referenced_media(
+    media: &mut Vec<MediaEntry>,
+    collection: &Path,
+) -> Result<(), FormatError> {
+    if media.is_empty() {
+        return Ok(());
+    }
+    let reference_index = {
+        let connection = schema::open_collection(collection)?;
+        collection_reference_index(&connection)?
+    };
+    media.retain(|entry| {
+        is_static_media_name(&entry.name)
+            || reference_index.contains(&entry.name)
+    });
+    Ok(())
 }
 
 /// Export a collection into an `.apkg` file Anki can import.
@@ -383,20 +395,24 @@ fn export_package(
         false,
     )?;
     let media = if options.with_media {
-        let reference_index = collection_reference_index(&connection)?;
-        media::collect_media_files(media_dir)?
-            .into_iter()
-            .filter(|file| reference_index.contains(&file.name))
-            .collect()
+        let files = media::collect_media_files(media_dir)?;
+        if files.is_empty() {
+            Vec::new()
+        } else {
+            let reference_index = collection_reference_index(&connection)?;
+            files
+                .into_iter()
+                .filter(|file| reference_index.contains(&file.name))
+                .collect()
+        }
     } else {
         Vec::new()
     };
     let schema = package::collection_schema_version(snapshot.path())?;
     let version = choose_version(schema, options.legacy)?;
     drop(connection);
-    package::write_apkg_bytes_with_version(
-        &fs::read(snapshot.path())
-            .map_err(error::io_error("cannot read export snapshot"))?,
+    package::write_apkg_with_version(
+        snapshot.path(),
         &media,
         destination,
         version,
@@ -549,9 +565,8 @@ pub fn export_colpkg_with_options(
         Vec::new()
     };
     drop(connection);
-    package::write_apkg_bytes_with_version(
-        &fs::read(snapshot.path())
-            .map_err(error::io_error("cannot read export snapshot"))?,
+    package::write_apkg_with_version(
+        snapshot.path(),
         &media,
         destination,
         version,

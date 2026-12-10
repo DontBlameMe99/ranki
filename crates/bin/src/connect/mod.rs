@@ -51,12 +51,12 @@ pub fn bind(port: u16) -> CliResult<Server> {
 )]
 pub fn serve(
     server: &Server,
-    path: &Path,
+    collection: Collection,
     media_dir: &Path,
     scheduler: &FsrsScheduler,
     math_syntax: MathSyntax,
 ) -> CliResult<()> {
-    let store = Arc::new(Mutex::new(Collection::open(path)?));
+    let store = Arc::new(Mutex::new(collection));
     eprintln!("listening on {}", server.server_addr());
     serve_incoming(server, &store, media_dir, scheduler, math_syntax)
 }

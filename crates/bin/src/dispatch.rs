@@ -211,11 +211,10 @@ pub fn dispatch_command(
         Command::Check => check(collection_path, json),
         Command::Connect { port } => {
             let collection = open_or_create(collection_path)?;
-            drop(collection);
             let server = connect::bind(port)?;
             connect::serve(
                 &server,
-                collection_path,
+                collection,
                 media_dir,
                 &scheduler,
                 run.settings.math_syntax,

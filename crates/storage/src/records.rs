@@ -88,6 +88,13 @@ pub fn read_col_decks(conn: &Connection) -> Result<String, StoreError> {
 /// The card columns `card_from_row` reads, in order.
 pub(crate) const CARD_COLUMNS: &str = "id, nid, did, ord, mod, usn, type, queue, due, ivl, \
     factor, reps, lapses, left, odue, odid, flags, data";
+
+/// Reads only `ver` from `col`, for callers choosing between the decks
+/// table and the legacy decks JSON without reading either yet.
+pub fn read_col_ver(conn: &Connection) -> Result<i64, StoreError> {
+    conn.query_row("SELECT ver FROM col WHERE id = 1", [], |row| row.get(0))
+        .map_err(crate::backend)
+}
 pub fn card_from_row(row: &Row<'_>) -> SqlResult<Card> {
     let ordinal = anki::as_u16(row.get(3)?).map_err(conversion)?;
     let factor = anki::as_u32(row.get(10)?).map_err(conversion)?;

@@ -40,6 +40,30 @@ pub fn conf_text(conn: &Connection) -> Result<String, StoreError> {
 
 /// True when a legacy collection still declares the original scheduler.
 pub fn legacy_scheduler_v1(conn: &Connection) -> Result<bool, StoreError> {
+    // SQLite json_extract returns the first duplicate key while serde_json
+    // keeps the last, so a duplicated schedVer must take the parse path.
+    if conf_has_duplicate_key(conn, "schedVer") {
+        return legacy_v1_from_conf_text(conn);
+    }
+    let version: Result<(bool, SqlValue), StoreError> = conn
+        .query_row(
+            "SELECT json_type(conf) = 'object', json_extract(conf, '$.schedVer') \
+             FROM col WHERE id = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(backend);
+    match version {
+        Ok((true, SqlValue::Integer(sched))) => Ok(sched < 2),
+        Ok((true, _)) => Ok(true),
+        Ok(_) => Ok(false),
+        Err(_) => legacy_v1_from_conf_text(conn),
+    }
+}
+
+fn legacy_v1_from_conf_text(conn: &Connection) -> Result<bool, StoreError> {
+    // Malformed JSON or a build without JSON1: fall back to parsing
+    // `conf` the way this check always has.
     let raw = conf_text(conn)?;
     let object: Json = serde_json::from_str(&raw).unwrap_or(Json::Null);
     Ok(object.is_object()
@@ -47,6 +71,20 @@ pub fn legacy_scheduler_v1(conn: &Connection) -> Result<bool, StoreError> {
             .get("schedVer")
             .and_then(Json::as_i64)
             .is_none_or(|version| version < 2))
+}
+
+/// True when `conf` repeats `key`. SQLite JSON accessors see the first
+/// member and `serde_json` the last, so callers that switch between the two
+/// must take the parse path on duplicates. Any query failure counts as a
+/// duplicate, which sends callers to the parse path that reports errors.
+pub fn conf_has_duplicate_key(conn: &Connection, key: &str) -> bool {
+    conn.query_row(
+        "SELECT COUNT(*) > 1 FROM json_each((SELECT conf FROM col WHERE id = 1)) \
+         WHERE key = ?1",
+        [key],
+        |row| row.get::<_, bool>(0),
+    )
+    .unwrap_or(true)
 }
 
 pub fn ensure_due_indexes(conn: &Connection) -> Result<(), StoreError> {
@@ -98,7 +136,17 @@ pub fn ensure_due_indexes(conn: &Connection) -> Result<(), StoreError> {
 /// # Errors
 /// Returns an error when the collection cannot be read or written.
 pub fn upgrade_scheduler_v2(conn: &mut Connection) -> Result<bool, StoreError> {
+    if records::table_exists(conn, "config")?
+        || !legacy_scheduler_v1(conn)?
+        || !records::table_exists(conn, "cards")?
+        || !records::table_exists(conn, "revlog")?
+        || !column_exists(conn, "revlog", "ease")?
+    {
+        return Ok(false);
+    }
     let transaction = conn.transaction().map_err(backend)?;
+    // Another handle may have migrated first. The revlog update is not
+    // idempotent, so eligibility is rechecked inside the transaction.
     if records::table_exists(&transaction, "config")?
         || !legacy_scheduler_v1(&transaction)?
         || !records::table_exists(&transaction, "cards")?

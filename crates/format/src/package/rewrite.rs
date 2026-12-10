@@ -58,13 +58,16 @@ pub fn rewrite_note_media(
         let first = rewritten.first().map_or("", String::as_str);
         let sort_index =
             sort_fields.get(&model_id).copied().unwrap_or_default();
-        let sort_field =
-            rewritten.get(sort_index).map_or_else(String::new, |field| {
-                ranki_storage::strip_html_preserving_media_filenames(field)
-            });
-        let checksum = checksum_value(
-            &ranki_storage::strip_html_preserving_media_filenames(first),
-        );
+        let first_stripped =
+            ranki_storage::strip_html_preserving_media_filenames(first);
+        let checksum = checksum_value(&first_stripped);
+        let sort_field = if sort_index == 0 {
+            first_stripped
+        } else if let Some(field) = rewritten.get(sort_index) {
+            ranki_storage::strip_html_preserving_media_filenames(field)
+        } else {
+            String::new()
+        };
         update
             .execute(params![
                 rewritten.join("\u{001f}"),

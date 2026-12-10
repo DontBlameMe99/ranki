@@ -317,7 +317,7 @@ impl Gather<'_> {
         let mut parameters =
             vec![SqlValue::Integer(queue), SqlValue::Integer(today)];
         parameters.extend(self.params.iter().cloned());
-        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
         let rows = statement
             .query_map(params_from_iter(parameters), |row| row.get::<_, Id>(0))
             .map_err(backend)?;
@@ -395,7 +395,8 @@ impl Gather<'_> {
         let cheap_sql = format!("SELECT c.nid, c.did, c.odid {source} {order}");
         let mut parameters = vec![SqlValue::Integer(cutoff)];
         parameters.extend(self.params.iter().cloned());
-        let mut statement = self.conn.prepare(&cheap_sql).map_err(backend)?;
+        let mut statement =
+            self.conn.prepare_cached(&cheap_sql).map_err(backend)?;
         let rows = statement
             .query_map(params_from_iter(parameters.clone()), |row| {
                 Ok((
@@ -405,12 +406,17 @@ impl Gather<'_> {
                 ))
             })
             .map_err(backend)?;
+        let mut seen = 0_usize;
         for row in rows {
+            seen = seen.saturating_add(1);
             let (note_id, deck_id, original_deck_id) = row.map_err(backend)?;
             let home = home_deck(deck_id, original_deck_id);
             self.note_home_seen(note_id, home);
         }
         drop(statement);
+        if seen == 0 {
+            return Ok(());
+        }
 
         let full_sql =
             format!("SELECT {} {source} {order} LIMIT ?", card_columns_c());
@@ -418,7 +424,8 @@ impl Gather<'_> {
         parameters.extend(self.params.iter().cloned());
         parameters
             .push(SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
-        let mut statement = self.conn.prepare(&full_sql).map_err(backend)?;
+        let mut statement =
+            self.conn.prepare_cached(&full_sql).map_err(backend)?;
         let rows = statement
             .query_map(params_from_iter(parameters), card_from_row)
             .map_err(backend)?;
@@ -456,7 +463,7 @@ impl Gather<'_> {
         let mut parameters =
             vec![SqlValue::Integer(queue), SqlValue::Integer(today)];
         parameters.extend(self.params.iter().cloned());
-        let mut statement = self.conn.prepare(&sql).map_err(backend)?;
+        let mut statement = self.conn.prepare_cached(&sql).map_err(backend)?;
         let rows = statement
             .query_map(params_from_iter(parameters), card_from_row)
             .map_err(backend)?;

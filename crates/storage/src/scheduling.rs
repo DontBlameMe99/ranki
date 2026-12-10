@@ -20,6 +20,7 @@ use crate::col::upgrade_scheduler_v2;
 use crate::conn::backend;
 use crate::conn::invalid;
 use crate::home_deck;
+use crate::options::effective_decks;
 use crate::queue;
 use crate::records;
 use crate::tags;
@@ -274,6 +275,7 @@ pub(crate) struct TimingConfig {
     creation_offset: Option<i32>,
     pub(crate) rollover: Option<u8>,
     scheduler_v1: bool,
+    learn_ahead: i64,
 }
 
 fn timing_config_from_conf(conf: &str) -> TimingConfig {
@@ -294,10 +296,16 @@ fn timing_config_from_json(object: &Json) -> TimingConfig {
         .get("schedVer")
         .and_then(Json::as_i64)
         .is_none_or(|version| version < 2);
+    let learn_ahead = object
+        .get("collapseTime")
+        .and_then(Json::as_i64)
+        .unwrap_or(1200)
+        .clamp(0, 86_400);
     TimingConfig {
         creation_offset,
         rollover,
         scheduler_v1,
+        learn_ahead,
     }
 }
 
@@ -323,6 +331,13 @@ pub(crate) fn timing_config(
                 _ => None,
             })
         };
+        let learn_ahead = match value("collapseTime")? {
+            Some(json) if let Some(secs) = json.as_i64() => {
+                secs.clamp(0, 86_400)
+            }
+            _ => queue::config_number(conn, "collapseTime", 1200)
+                .clamp(0, 86_400),
+        };
         return Ok(TimingConfig {
             creation_offset: value("creationOffset")?
                 .and_then(|json| json.as_i64())
@@ -333,6 +348,7 @@ pub(crate) fn timing_config(
             scheduler_v1: value("schedVer")?
                 .and_then(|json| json.as_i64())
                 .is_none_or(|version| version < 2),
+            learn_ahead,
         });
     }
     Ok(timing_config_from_conf(&conf_text(conn)?))
@@ -436,13 +452,28 @@ impl Collection {
         Ok(())
     }
 
+    fn timing_config_cached(&self) -> Result<TimingConfig, StoreError> {
+        let col_mod: i64 = self
+            .conn
+            .query_row("SELECT mod FROM col WHERE id = 1", [], |row| row.get(0))
+            .map_err(backend)?;
+        if let Some((cached_mod, config)) = self.timing_config.borrow().as_ref()
+            && *cached_mod == col_mod
+        {
+            return Ok(*config);
+        }
+        let config = timing_config(&self.conn)?;
+        *self.timing_config.borrow_mut() = Some((col_mod, config));
+        Ok(config)
+    }
+
     /// Returns Anki's learn-ahead window in seconds, from `collapseTime`.
     ///
     /// # Errors
     ///
     /// Returns an error when the collection config cannot be read.
     pub fn learn_ahead_secs(&self) -> Result<i64, StoreError> {
-        queue::learn_ahead_secs(&self.conn)
+        self.timing_config_cached().map(|config| config.learn_ahead)
     }
 
     /// Runs the scheduler-v1 upgrade on this collection.
@@ -597,8 +628,10 @@ impl Collection {
             | CardQueue::Preview => (0, 0),
         };
         if charged_day == today {
+            let decks = effective_decks(&transaction)?;
             adjust_deck_counts(
                 &transaction,
+                &decks,
                 home,
                 today,
                 new_delta,

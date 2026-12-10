@@ -77,15 +77,15 @@ CREATE TABLE IF NOT EXISTS graves (
     oid INTEGER NOT NULL,
     type INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS ix_notes_guid ON notes (guid);
-CREATE INDEX IF NOT EXISTS ix_cards_nid ON cards (nid);
-CREATE INDEX IF NOT EXISTS ix_revlog_cid ON revlog (cid);
 ";
 
 const DEFERRED_INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS ix_notes_csum ON notes (csum);
 CREATE INDEX IF NOT EXISTS ix_notes_usn ON notes (usn);
 CREATE INDEX IF NOT EXISTS ix_cards_sched ON cards (did, queue, due);
+CREATE INDEX IF NOT EXISTS ix_notes_guid ON notes (guid);
+CREATE INDEX IF NOT EXISTS ix_cards_nid ON cards (nid);
+CREATE INDEX IF NOT EXISTS ix_revlog_cid ON revlog (cid);
 CREATE INDEX IF NOT EXISTS ix_cards_usn ON cards (usn);
 CREATE INDEX IF NOT EXISTS ix_revlog_usn ON revlog (usn);
 ";
