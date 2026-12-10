@@ -93,11 +93,11 @@ struct Plan {
 }
 
 impl Plan {
-    fn new(preset: &DeckPreset) -> Self {
+    fn new(preset: &DeckPreset, retention: f32) -> Self {
         Self {
             params: FsrsParams::from_slice(preset.fsrs_params())
                 .unwrap_or_default(),
-            retention: clamp_desired_retention(preset.desired_retention),
+            retention: clamp_desired_retention(retention),
             maximum_interval: i32::try_from(preset.maximum_interval)
                 .unwrap_or(i32::MAX)
                 .max(1),
@@ -195,7 +195,8 @@ impl Plan {
 ///
 /// `today` is a local day number, the same unit as `plan.date`. Rows cover the
 /// days from today through the exam, capped at a year so a distant date stays
-/// cheap to draw.
+/// cheap to draw. `retention` is the deck effective retention, with any
+/// deck override ahead of the preset value, matching the scheduler.
 #[expect(
     clippy::too_many_arguments,
     reason = "the projection is today, the plan, the deck state and the preset"
@@ -206,8 +207,9 @@ pub fn project(
     plan: &ExamPlan,
     state: ExamDeckState,
     preset: &DeckPreset,
+    retention: f32,
 ) -> Projection {
-    let planning = Plan::new(preset);
+    let planning = Plan::new(preset, retention);
     let phase = plan.phase(today);
     let limit = limit(today, plan, state);
     let applied = limit.unwrap_or_else(|| {
@@ -309,5 +311,41 @@ fn coverage(planning: &Plan, cohorts: &[Cohort], day: i64) -> f32 {
         0.0
     } else {
         weighted / weight(total)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ranki_model::DeckPreset;
+    use ranki_model::ExamDeckState;
+    use ranki_model::ExamPlan;
+
+    use super::project;
+
+    #[test]
+    fn projection_uses_the_given_retention_ahead_of_the_preset() {
+        let today = 20_000;
+        let plan = ExamPlan {
+            deck: 1,
+            date: today + 60,
+            buffer_days: 0,
+            review_cap: 999,
+            created_at: 0,
+        };
+        let state = ExamDeckState {
+            unseen: 600,
+            due: 0,
+            manual_new_limit: None,
+            preset_new_limit: 20,
+            introduced_today: 0,
+        };
+        let preset = DeckPreset::default();
+        let at_preset =
+            project(today, &plan, state, &preset, preset.desired_retention);
+        let overridden = project(today, &plan, state, &preset, 0.99);
+        let reviews = |projection: &ranki_model::Projection| {
+            projection.rows.iter().map(|row| row.reviews).sum::<u32>()
+        };
+        assert_ne!(reviews(&at_preset), reviews(&overridden));
     }
 }
