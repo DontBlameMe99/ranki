@@ -489,9 +489,10 @@ fn can_add_one(
     let fields = member(note, "fields")?
         .as_object()
         .ok_or("invalid parameter: fields")?;
-    let (Some(deck), Some(model)) =
-        (find_deck(decks, deck_name), find_model(models, model_name))
-    else {
+    let (Some(deck), Some(model)) = (
+        find_deck_named(decks, deck_name),
+        find_model_named(models, model_name),
+    ) else {
         return Ok(false);
     };
     if fields.keys().any(|key| {
