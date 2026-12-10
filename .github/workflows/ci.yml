@@ -6,6 +6,11 @@ on:
     branches: [main]
     tags: ["v*", "latest"]
   workflow_dispatch:
+    inputs:
+      cache_ref:
+        description: "Ref for the flake job to build and push instead of the dispatched ref"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -277,7 +282,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
+      # A manual run can name another ref here, for example the latest
+      # tag, so that exact commit gets built and pushed to the cache.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.cache_ref }}
 
       - uses: cachix/install-nix-action@v32
         with:
