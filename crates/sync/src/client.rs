@@ -2113,7 +2113,7 @@ mod download_plan_tests {
     use std::iter::repeat_n;
     use zstd::stream::decode_all;
 
-    use super::{DownloadPlan, MediaChangesGroup, batch_group};
+    use super::{DownloadPlan, MediaChangesGroup, MediaDownload, batch_group};
     use crate::media::DOWNLOAD_BATCH;
 
     fn group_strategy() -> impl Strategy<Value = (i32, Vec<String>)> {
@@ -2162,17 +2162,24 @@ mod download_plan_tests {
                 .iter()
                 .map(|(end_usn, names)| MediaChangesGroup {
                     end_usn: *end_usn,
-                    names: names.clone(),
+                    downloads: names
+                        .iter()
+                        .map(|name| MediaDownload {
+                            name: name.clone(),
+                            sha1: String::new(),
+                        })
+                        .collect(),
                 })
                 .collect();
             let plan = DownloadPlan::new(&missing).expect("build plan");
 
-            let total: usize = missing.iter().map(|group| group.names.len()).sum();
+            let total: usize =
+                missing.iter().map(|group| group.downloads.len()).sum();
             prop_assert_eq!(plan.total, total);
 
             let batches: Vec<usize> = missing
                 .iter()
-                .map(|group| group.names.len().div_ceil(DOWNLOAD_BATCH))
+                .map(|group| group.downloads.len().div_ceil(DOWNLOAD_BATCH))
                 .collect();
             prop_assert_eq!(plan.bodies.len(), batches.iter().sum::<usize>());
             prop_assert_eq!(plan.groups.len(), missing.len());
@@ -2180,9 +2187,9 @@ mod download_plan_tests {
                 prop_assert_eq!(group.end_usn, want.end_usn);
                 prop_assert_eq!(
                     group.remaining,
-                    want.names.len().div_ceil(DOWNLOAD_BATCH)
+                    want.downloads.len().div_ceil(DOWNLOAD_BATCH)
                 );
-                prop_assert_eq!(group.done, want.names.is_empty());
+                prop_assert_eq!(group.done, want.downloads.is_empty());
             }
 
             let want_batch_groups: Vec<usize> = batches
@@ -2195,7 +2202,7 @@ mod download_plan_tests {
 
             let mut cursor = 0usize;
             for (index, group) in missing.iter().enumerate() {
-                for chunk in group.names.chunks(DOWNLOAD_BATCH) {
+                for chunk in group.downloads.chunks(DOWNLOAD_BATCH) {
                     prop_assert_eq!(
                         batch_group(&plan.batch_groups, cursor),
                         Ok(index),
@@ -2204,7 +2211,10 @@ mod download_plan_tests {
                     );
                     prop_assert_eq!(
                         decoded_files(&plan.bodies[cursor]),
-                        chunk.to_vec(),
+                        chunk
+                            .iter()
+                            .map(|file| file.name.clone())
+                            .collect::<Vec<_>>(),
                         "body {}",
                         cursor
                     );
