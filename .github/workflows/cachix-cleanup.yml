@@ -104,12 +104,13 @@ jobs:
           # that exact tag keeps working after older `main` revisions expire.
           # Verify identity first: the `latest` pin and the git tag move in
           # separate steps, so the pin can briefly point at another commit.
-          # Only a path built here from the tag's own ref may take the
-          # version name.
+          # Only a path built here from the captured commit may take the
+          # version name. Building by commit, not by the mutable tag ref,
+          # keeps a publish that lands mid-run from overwriting this pin.
           commit="$(git rev-parse "$latest_ref^{commit}")"
           version="$(git tag --list 'v*' --points-at "$commit" --sort=-v:refname | head -n1 || true)"
           if [ -n "$version" ]; then
-            built="$(nix build "github:${GITHUB_REPOSITORY}?ref=${latest_ref}#packages.x86_64-linux.default" --print-out-paths)"
+            built="$(nix build "github:${GITHUB_REPOSITORY}?rev=${commit}#packages.x86_64-linux.default" --print-out-paths)"
             if [ "$(pin_path latest)" != "$built" ]; then
               cachix push ranki "$built"
               cachix pin ranki latest "$built" --keep-revisions 1
