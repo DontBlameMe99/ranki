@@ -17,7 +17,9 @@
 //! - `note:Name` matches a note model name.
 //! - `is:new`, `is:learn`, `is:review`, `is:suspended`, `is:buried`.
 //! - Plain words match note fields. `*` matches any number of characters.
-//! - Quoted text keeps spaces inside one term; terms are combined with AND.
+//! - Quoted text keeps spaces inside one term. Terms combine with AND, `OR`
+//!   and parentheses group them, and a leading `-` negates a term or group.
+//!   An unknown `key:value` operand is an error.
 //!
 //! All values are bound as SQL parameters.
 

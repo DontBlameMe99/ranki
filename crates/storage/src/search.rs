@@ -40,12 +40,23 @@ pub enum PlainMatch {
     Everywhere,
 }
 
+/// A parsed search expression. Adjacent terms join with an implicit AND.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Expr {
+    /// An empty query, which matches everything.
+    All,
+    Term(String, bool),
+    Not(Box<Self>),
+    And(Vec<Self>),
+    Or(Vec<Self>),
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "search clauses need tokens, decks, models and current timing"
 )]
 pub fn build(
-    tokens: &[String],
+    expr: &Expr,
     decks: &[Deck],
     models: &[NoteModel],
     today: i64,
@@ -53,49 +64,116 @@ pub fn build(
     learn_cutoff: i64,
     plain: PlainMatch,
 ) -> Result<SearchQuery, StoreError> {
-    let mut conditions = Vec::new();
-    let mut params = Vec::new();
-    let mut needs_notes = false;
-    for token in tokens {
-        let condition = match token.split_once(':') {
-            Some(("deck", value)) => deck_condition(value, decks, &mut params),
-            Some(("tag", value)) => {
-                needs_notes = true;
-                params.push(SqlValue::Text(like_pattern(value, true)));
-                "(' ' || n.tags || ' ') LIKE ? ESCAPE '\\'".into()
-            }
-            Some(("note", value)) => {
-                needs_notes = true;
-                model_condition(value, models, &mut params)
-            }
-            Some(("is", value)) => state_condition(value, today, learn_cutoff)?,
-            Some(("prop", value)) => prop_condition(value, today, next_day_at)?,
-            _ => {
-                needs_notes = true;
-                plain_condition(token, plain, decks, models, &mut params)
-            }
-        };
-        conditions.push(condition);
-    }
-    if conditions.is_empty() {
-        conditions.push("1 = 1".into());
-    }
-    let source = if needs_notes {
+    let mut builder = Builder {
+        decks,
+        models,
+        today,
+        next_day_at,
+        learn_cutoff,
+        plain,
+        params: Vec::new(),
+        needs_notes: false,
+    };
+    let clause = builder.condition(expr)?;
+    let source = if builder.needs_notes {
         SearchSource::Notes
-    } else if tokens.len() == 1
-        && tokens.first().is_some_and(|token| {
-            matches!(token.split_once(':'), Some(("deck", _)))
-        })
+    } else if matches!(expr, Expr::Term(token, bare) if *bare && is_operand(token, "deck"))
     {
         SearchSource::Deck
     } else {
         SearchSource::Cards
     };
     Ok(SearchQuery {
-        clause: conditions.join(" AND "),
-        params,
+        clause,
+        params: builder.params,
         source,
     })
+}
+
+struct Builder<'a> {
+    decks: &'a [Deck],
+    models: &'a [NoteModel],
+    today: i64,
+    next_day_at: i64,
+    learn_cutoff: i64,
+    plain: PlainMatch,
+    params: Vec<SqlValue>,
+    needs_notes: bool,
+}
+
+impl Builder<'_> {
+    fn condition(&mut self, expr: &Expr) -> Result<String, StoreError> {
+        match expr {
+            Expr::All => Ok("1 = 1".into()),
+            Expr::Term(token, bare) => self.term(token, *bare),
+            Expr::Not(inner) => Ok(format!("NOT ({})", self.condition(inner)?)),
+            Expr::And(nodes) => self.join_condition(nodes, " AND "),
+            Expr::Or(nodes) => self.join_condition(nodes, " OR "),
+        }
+    }
+
+    fn join_condition(
+        &mut self,
+        nodes: &[Expr],
+        joiner: &str,
+    ) -> Result<String, StoreError> {
+        let mut conditions = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            conditions.push(self.condition(node)?);
+        }
+        Ok(match conditions.len() {
+            1 => conditions.join(joiner),
+            _ => format!("({})", conditions.join(joiner)),
+        })
+    }
+
+    fn term(
+        &mut self,
+        token: &str,
+        bare_colon: bool,
+    ) -> Result<String, StoreError> {
+        if bare_colon && let Some((key, value)) = token.split_once(':') {
+            if key.eq_ignore_ascii_case("deck") {
+                return Ok(deck_condition(value, self.decks, &mut self.params));
+            }
+            if key.eq_ignore_ascii_case("tag") {
+                self.needs_notes = true;
+                self.params.push(SqlValue::Text(like_pattern(value, true)));
+                return Ok("(' ' || n.tags || ' ') LIKE ? ESCAPE '\\'".into());
+            }
+            if key.eq_ignore_ascii_case("note") {
+                self.needs_notes = true;
+                return Ok(model_condition(
+                    value,
+                    self.models,
+                    &mut self.params,
+                ));
+            }
+            if key.eq_ignore_ascii_case("is") {
+                return state_condition(value, self.today, self.learn_cutoff);
+            }
+            if key.eq_ignore_ascii_case("prop") {
+                return prop_condition(value, self.today, self.next_day_at);
+            }
+            return Err(StoreError::InvalidData(format!(
+                "unsupported search operand: {key}"
+            )));
+        }
+        self.needs_notes = true;
+        Ok(plain_condition(
+            token,
+            self.plain,
+            self.decks,
+            self.models,
+            &mut self.params,
+        ))
+    }
+}
+
+fn is_operand(token: &str, name: &str) -> bool {
+    token
+        .split_once(':')
+        .is_some_and(|(key, _)| key.eq_ignore_ascii_case(name))
 }
 
 /// Whether a token set needs a deck or note-type lookup to build its clause.
@@ -103,38 +181,44 @@ pub fn build(
 /// Deck and note-type filters resolve names against the collection, and that
 /// lookup reads and parses the whole collection row. Plain text needs it only
 /// when it matches everywhere, and `is:`/`tag:` filters never do.
-pub fn needs_decks(tokens: &[String], plain: PlainMatch) -> bool {
+pub fn needs_decks(tokens: &[(String, bool)], plain: PlainMatch) -> bool {
     plain_needs_names(plain, tokens) || has_operand(tokens, "deck")
 }
 
-pub fn needs_models(tokens: &[String], plain: PlainMatch) -> bool {
+pub fn needs_models(tokens: &[(String, bool)], plain: PlainMatch) -> bool {
     plain_needs_names(plain, tokens) || has_operand(tokens, "note")
 }
 
 /// A plain token matches deck and note-type names when it matches everywhere,
 /// so the name lookup runs only when one of those tokens is present.
-fn plain_needs_names(plain: PlainMatch, tokens: &[String]) -> bool {
+fn plain_needs_names(plain: PlainMatch, tokens: &[(String, bool)]) -> bool {
     plain == PlainMatch::Everywhere
-        && tokens.iter().any(|token| is_plain(token))
+        && tokens.iter().any(|(token, bare)| is_plain(token, *bare))
 }
 
-fn has_operand(tokens: &[String], name: &str) -> bool {
-    tokens.iter().any(
-        |token| matches!(token.split_once(':'), Some((key, _)) if key == name),
-    )
+fn has_operand(tokens: &[(String, bool)], name: &str) -> bool {
+    tokens
+        .iter()
+        .any(|(token, bare)| *bare && is_operand(token, name))
 }
-
-/// Whether a token carries no operand, so it is matched as text.
-fn is_plain(token: &str) -> bool {
-    !matches!(
-        token.split_once(':'),
-        Some(("deck" | "tag" | "note" | "is" | "prop", _))
-    )
+/// Whether a token carries no operand, so it is matched as text. A quoted
+/// or escaped first colon is plain text, not an operand.
+fn is_plain(token: &str, bare_colon: bool) -> bool {
+    !bare_colon
+        || !matches!(
+            token.split_once(':'),
+            Some((key, _))
+                if ["deck", "tag", "note", "is", "prop"]
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(name))
+        )
 }
-
 /// Whether a query needs the current day and learn-ahead cutoff.
-pub fn needs_timing(tokens: &[String]) -> bool {
-    tokens.iter().any(|token| {
+pub fn needs_timing(tokens: &[(String, bool)]) -> bool {
+    tokens.iter().any(|(token, bare)| {
+        if !*bare {
+            return false;
+        }
         token.split_once(':').is_some_and(|(key, value)| {
             (key.eq_ignore_ascii_case("is")
                 && value.eq_ignore_ascii_case("due"))
@@ -144,24 +228,97 @@ pub fn needs_timing(tokens: &[String]) -> bool {
     })
 }
 
-pub fn tokenize(query: &str) -> Result<Vec<String>, StoreError> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Token {
+    Term(String, bool),
+    Not,
+    LParen,
+    RParen,
+    Or,
+}
+
+const MAX_DEPTH: usize = 64;
+
+/// Splits a query into terms and grammar tokens. Quotes group words and a
+/// backslash escapes the next character, so an escaped or quoted `or`, `-`,
+/// or parenthesis stays part of a term.
+#[expect(clippy::too_many_lines, reason = "one pass over the query characters")]
+pub fn lex(query: &str) -> Result<Vec<Token>, StoreError> {
+    let chars: Vec<char> = query.chars().collect();
     let mut tokens = Vec::new();
     let mut current = String::new();
+    let mut literal = false;
+    let mut bare_colon = false;
+    let mut colon_seen = false;
     let mut quoted = false;
     let mut escaped = false;
-    for character in query.chars() {
+    for (index, &character) in chars.iter().enumerate() {
         if escaped {
+            if character == ':' && !colon_seen {
+                colon_seen = true;
+            }
             current.push(character);
+            literal = true;
             escaped = false;
-        } else if character == '\\' {
-            escaped = true;
-        } else if character == '"' {
-            quoted = !quoted;
-        } else if character.is_whitespace() && !quoted {
-            flush_token(&mut tokens, &mut current);
-        } else {
-            current.push(character);
+            continue;
         }
+        if character == '\\' {
+            escaped = true;
+            continue;
+        }
+        if character == '"' {
+            quoted = !quoted;
+            literal = true;
+            continue;
+        }
+        if !quoted {
+            if character.is_whitespace() {
+                flush_token(
+                    &mut tokens,
+                    &mut current,
+                    &mut literal,
+                    &mut bare_colon,
+                    &mut colon_seen,
+                );
+                continue;
+            }
+            if character == '(' {
+                flush_token(
+                    &mut tokens,
+                    &mut current,
+                    &mut literal,
+                    &mut bare_colon,
+                    &mut colon_seen,
+                );
+                tokens.push(Token::LParen);
+                continue;
+            }
+            if character == ')' {
+                flush_token(
+                    &mut tokens,
+                    &mut current,
+                    &mut literal,
+                    &mut bare_colon,
+                    &mut colon_seen,
+                );
+                tokens.push(Token::RParen);
+                continue;
+            }
+            if character == '-' && current.is_empty() && !literal {
+                let negates = chars
+                    .get(index.saturating_add(1))
+                    .is_some_and(|next| !next.is_whitespace());
+                if negates {
+                    tokens.push(Token::Not);
+                    continue;
+                }
+            }
+        }
+        if character == ':' && !colon_seen {
+            colon_seen = true;
+            bare_colon = !quoted;
+        }
+        current.push(character);
     }
     if quoted {
         return Err(StoreError::InvalidData(
@@ -171,13 +328,148 @@ pub fn tokenize(query: &str) -> Result<Vec<String>, StoreError> {
     if escaped {
         current.push('\\');
     }
-    flush_token(&mut tokens, &mut current);
+    flush_token(
+        &mut tokens,
+        &mut current,
+        &mut literal,
+        &mut bare_colon,
+        &mut colon_seen,
+    );
     Ok(tokens)
 }
 
-fn flush_token(tokens: &mut Vec<String>, current: &mut String) {
-    if !current.is_empty() {
-        tokens.push(mem::take(current));
+#[expect(
+    clippy::too_many_arguments,
+    reason = "flush needs the token list and the per-term lexer state"
+)]
+fn flush_token(
+    tokens: &mut Vec<Token>,
+    current: &mut String,
+    literal: &mut bool,
+    bare_colon: &mut bool,
+    colon_seen: &mut bool,
+) {
+    if current.is_empty() {
+        *literal = false;
+        *bare_colon = false;
+        *colon_seen = false;
+        return;
+    }
+    let term = mem::take(current);
+    if !*literal && term.eq_ignore_ascii_case("or") {
+        tokens.push(Token::Or);
+    } else {
+        tokens.push(Token::Term(term, *bare_colon));
+    }
+    *literal = false;
+    *bare_colon = false;
+    *colon_seen = false;
+}
+
+/// Parses lexed tokens into an expression. Adjacent terms join with AND, OR
+/// binds loosest, and a leading minus negates the next term or group.
+pub fn parse(tokens: &[Token]) -> Result<Expr, StoreError> {
+    if tokens.is_empty() {
+        return Ok(Expr::All);
+    }
+    let mut parser = Parser { tokens, pos: 0 };
+    let expr = parser.parse_or(0)?;
+    if parser.pos != tokens.len() {
+        return Err(invalid("unopened group in search"));
+    }
+    Ok(expr)
+}
+
+struct Parser<'a> {
+    tokens: &'a [Token],
+    pos: usize,
+}
+
+impl Parser<'_> {
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.pos)
+    }
+
+    fn parse_or(&mut self, depth: usize) -> Result<Expr, StoreError> {
+        let mut nodes = vec![self.parse_and(depth)?];
+        while matches!(self.peek(), Some(Token::Or)) {
+            self.pos = self.pos.saturating_add(1);
+            nodes.push(self.parse_and(depth)?);
+        }
+        Ok(unwrap_single(nodes, Expr::Or))
+    }
+
+    fn parse_and(&mut self, depth: usize) -> Result<Expr, StoreError> {
+        let mut nodes = Vec::new();
+        while matches!(
+            self.peek(),
+            Some(Token::Term(_, _) | Token::Not | Token::LParen)
+        ) {
+            nodes.push(self.parse_unary(depth)?);
+        }
+        if nodes.is_empty() {
+            return Err(invalid("missing search term"));
+        }
+        Ok(unwrap_single(nodes, Expr::And))
+    }
+
+    fn parse_unary(&mut self, depth: usize) -> Result<Expr, StoreError> {
+        if depth > MAX_DEPTH {
+            return Err(invalid("search groups nested too deeply"));
+        }
+        match self.peek() {
+            Some(Token::Not) => {
+                self.pos = self.pos.saturating_add(1);
+                Ok(Expr::Not(Box::new(
+                    self.parse_unary(depth.saturating_add(1))?,
+                )))
+            }
+            Some(Token::LParen) => {
+                self.pos = self.pos.saturating_add(1);
+                let inner = self.parse_or(depth.saturating_add(1))?;
+                if matches!(self.peek(), Some(Token::RParen)) {
+                    self.pos = self.pos.saturating_add(1);
+                    Ok(inner)
+                } else {
+                    Err(invalid("unclosed group in search"))
+                }
+            }
+            Some(Token::Term(text, bare)) => {
+                let cloned = (text.clone(), *bare);
+                self.pos = self.pos.saturating_add(1);
+                Ok(Expr::Term(cloned.0, cloned.1))
+            }
+            _ => Err(invalid("missing search term")),
+        }
+    }
+}
+
+fn unwrap_single(nodes: Vec<Expr>, join: fn(Vec<Expr>) -> Expr) -> Expr {
+    if let [only] = nodes.as_slice() {
+        only.clone()
+    } else {
+        join(nodes)
+    }
+}
+
+/// The terms in an expression, in order. Loading decisions read these
+/// before the expression builds its clause.
+pub fn expr_terms(expr: &Expr) -> Vec<(String, bool)> {
+    let mut terms = Vec::new();
+    collect_terms(expr, &mut terms);
+    terms
+}
+
+fn collect_terms(expr: &Expr, terms: &mut Vec<(String, bool)>) {
+    match expr {
+        Expr::All => {}
+        Expr::Term(term, bare) => terms.push((term.clone(), *bare)),
+        Expr::Not(inner) => collect_terms(inner, terms),
+        Expr::And(nodes) | Expr::Or(nodes) => {
+            for node in nodes {
+                collect_terms(node, terms);
+            }
+        }
     }
 }
 
@@ -412,31 +704,33 @@ impl Collection {
         query: &str,
         plain: search::PlainMatch,
     ) -> Result<search::SearchQuery, StoreError> {
-        let tokens = search::tokenize(query)?;
-        let decks = if search::needs_decks(&tokens, plain) {
+        let tokens = search::lex(query)?;
+        let expr = search::parse(&tokens)?;
+        let terms = search::expr_terms(&expr);
+        let decks = if search::needs_decks(&terms, plain) {
             self.deck_list()?
         } else {
             Vec::new()
         };
-        let models = if search::needs_models(&tokens, plain) {
+        let models = if search::needs_models(&terms, plain) {
             self.model_list()?
         } else {
             Vec::new()
         };
-        let (today, next_day_at, learn_cutoff) =
-            if search::needs_timing(&tokens) {
-                let now = anki::now_secs()?;
-                let timing = self.timing(now)?;
-                (
-                    i64::from(timing.days_elapsed),
-                    timing.next_day_at,
-                    now.saturating_add(self.learn_ahead_secs()?),
-                )
-            } else {
-                (0, 0, 0)
-            };
+        let (today, next_day_at, learn_cutoff) = if search::needs_timing(&terms)
+        {
+            let now = anki::now_secs()?;
+            let timing = self.timing(now)?;
+            (
+                i64::from(timing.days_elapsed),
+                timing.next_day_at,
+                now.saturating_add(self.learn_ahead_secs()?),
+            )
+        } else {
+            (0, 0, 0)
+        };
         search::build(
-            &tokens,
+            &expr,
             &decks,
             &models,
             today,
@@ -532,50 +826,88 @@ impl Collection {
 
 #[cfg(test)]
 mod tests {
+    use super::Expr;
+    use super::lex;
+    use super::parse;
 
-    // Search classification and tokenizing, generalized from the examples
-    // pinned by d7d2e6c3 (Anki due queues and search) and 0fc8c30f (blank
-    // filtered-deck searches).
-    use proptest::collection::vec as prop_vec;
-    use proptest::prelude::*;
-
-    use proptest::string::string_regex;
-
-    use super::tokenize;
-
-    proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
-
-
-    #[test]
-    fn tokenize_reads_back_quoted_and_escaped_tokens(
-        tokens in prop_vec(
-            (
-                string_regex("[a-z]{1,6}").unwrap(),
-                string_regex("[a-z]{1,6}").unwrap(),
-                0u32..3,
-            ).prop_map(|(a, b, kind)| match kind {
-                0 => a,
-                1 => format!("{a} {b}"),
-                _ => format!("{a}\\{b}"),
-            }),
-            0..5,
-        )
-    ) {
-        let query = tokens
-            .iter()
-            .map(|token| {
-                if token.contains(' ') {
-                    format!("\"{token}\"")
-                } else {
-                    token.replace('\\', "\\\\")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        prop_assert_eq!(tokenize(&query).ok(), Some(tokens));
+    fn parsed(query: &str) -> Expr {
+        let tokens = lex(query).expect("lex");
+        parse(&tokens).expect("parse")
     }
 
+    fn parse_result(query: &str) -> Result<Expr, ranki_model::StoreError> {
+        let tokens = lex(query)?;
+        parse(&tokens)
+    }
 
+    fn term(text: &str) -> Expr {
+        Expr::Term(text.into(), false)
+    }
+
+    #[test]
+    fn terms_join_with_implicit_and() {
+        assert_eq!(
+            parsed("alpha beta"),
+            Expr::And(vec![term("alpha"), term("beta")])
+        );
+    }
+
+    #[test]
+    fn or_binds_looser_than_and() {
+        assert_eq!(
+            parsed("alpha beta OR gamma"),
+            Expr::Or(vec![
+                Expr::And(vec![term("alpha"), term("beta")]),
+                term("gamma"),
+            ])
+        );
+        assert_eq!(
+            parsed("alpha or beta"),
+            Expr::Or(vec![term("alpha"), term("beta")])
+        );
+    }
+
+    #[test]
+    fn minus_negates_terms_and_groups() {
+        assert_eq!(parsed("-alpha"), Expr::Not(Box::new(term("alpha"))));
+        assert_eq!(
+            parsed("alpha -(beta OR gamma)"),
+            Expr::And(vec![
+                term("alpha"),
+                Expr::Not(Box::new(Expr::Or(vec![
+                    term("beta"),
+                    term("gamma")
+                ]))),
+            ])
+        );
+    }
+
+    #[test]
+    fn quotes_and_escapes_keep_special_words_literal() {
+        assert_eq!(parsed("\"a dog\""), term("a dog"));
+        assert_eq!(parsed("\"or\""), term("or"));
+        assert_eq!(parsed("\\-free"), term("-free"));
+        assert_eq!(parsed("dog\\-cat"), term("dog-cat"));
+        assert_eq!(parsed("\\(x\\)"), term("(x)"));
+        assert_eq!(
+            parsed("deck:\"french words\""),
+            Expr::Term("deck:french words".into(), true)
+        );
+        assert_eq!(parsed("\"12:30\""), term("12:30"));
+        assert_eq!(parsed("12\\:30"), term("12:30"));
+    }
+
+    #[test]
+    fn malformed_groups_error() {
+        for query in ["alpha OR", "OR alpha", "(alpha", "alpha)", "()"] {
+            assert!(parse_result(query).is_err(), "{query}");
         }
+        assert_eq!(parsed("-"), term("-"), "a lone minus is plain text");
+    }
+
+    #[test]
+    fn empty_query_matches_everything() {
+        assert_eq!(parsed(""), Expr::All);
+        assert_eq!(parsed("  "), Expr::All);
+    }
 }
