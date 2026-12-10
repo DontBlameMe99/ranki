@@ -601,7 +601,7 @@ fn measure_gui(fixture: &Fixture, recorder: &mut Recorder) -> BenchResult<()> {
         1,
         3,
         || {
-            app.borrow_mut().frame();
+            app.borrow_mut().frame(None);
             Ok(())
         },
     )?;
@@ -618,8 +618,8 @@ fn measure_gui(fixture: &Fixture, recorder: &mut Recorder) -> BenchResult<()> {
         },
         || {
             let mut revealed = app.borrow_mut();
-            revealed.frame();
-            revealed.frame();
+            revealed.frame(Some(ranki_ui::BenchKey::Space));
+            revealed.frame(None);
             Ok(())
         },
     )

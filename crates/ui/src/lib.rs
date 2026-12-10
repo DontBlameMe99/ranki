@@ -41,7 +41,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub use app::SchedulerUpdate;
-pub use bench::BenchApp;
+pub use bench::{BenchApp, BenchKey};
 pub use ranki_model::ThemeChoice;
 pub use sync::foreground;
 

@@ -10,6 +10,11 @@ use std::{
 use crate::app::{self, Launch, State, View};
 
 use crate::decks;
+/// Key the benchmark injects into a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BenchKey {
+    Space,
+}
 
 /// Deck tree the deck view work covers: roots times children.
 const DECK_PARENTS: usize = 10;
@@ -76,7 +81,10 @@ impl BenchApp {
     }
 
     /// Runs the work of one frame.
-    pub fn frame(&mut self) {
+    ///
+    /// The key is not routed: on this scene it opens a study session, and the
+    /// frame times the deck tree.
+    pub fn frame(&mut self, _key: Option<BenchKey>) {
         self.runtime.frame(1.0 / 60.0);
     }
 }
