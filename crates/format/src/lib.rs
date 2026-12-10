@@ -428,7 +428,6 @@ fn push_csv_row(text: &mut String, row: &[String], delimiter: char) {
     text.push('\n');
 }
 
-
 /// Export one deck and its subdecks with Anki's common package choices.
 ///
 /// # Errors

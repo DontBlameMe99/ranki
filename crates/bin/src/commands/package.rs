@@ -492,7 +492,6 @@ fn resolved_path(path: &Path) -> PathBuf {
     resolved
 }
 
-
 #[expect(
     clippy::too_many_arguments,
     reason = "the exporter signature is fixed by the shared export helper"
