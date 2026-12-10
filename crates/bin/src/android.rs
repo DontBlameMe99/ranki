@@ -52,6 +52,20 @@ pub fn start() {
     let config = load_config(&config_dir);
     let mut settings = Settings::resolve(&config, paths);
     settings.ui_state = saved_ui;
+    let endpoint = settings
+        .sync
+        .endpoint
+        .clone()
+        .unwrap_or_else(|| ranki_sync::DEFAULT_ENDPOINT.to_owned());
+    if let Err(error) =
+        ranki_sync::set_endpoint(&settings.paths.sync_state, &endpoint)
+    {
+        eprintln!("ranki: sync endpoint: {error}; using the default endpoint");
+        let _ = ranki_sync::set_endpoint(
+            &settings.paths.sync_state,
+            ranki_sync::DEFAULT_ENDPOINT,
+        );
+    }
 
     let save_settings: ranki_ui::SettingsSaver = Arc::new(move |current| {
         save_settings(&config_dir, cache_dir.as_deref(), current)
@@ -227,6 +241,7 @@ fn save_settings(
     config.sync.enabled = current.sync.enabled;
     config.sync.auto_sync = current.sync.auto;
     config.sync.username.clone_from(&current.sync.username);
+    config.sync.endpoint.clone_from(&current.sync.endpoint);
     // Android writes the whole file on every save, so the change flag is moot.
     let _ = ranki_model::config::apply_ui_settings(&mut config, current);
     let _ = ranki_model::config::apply_shortcuts_settings(&mut config, current);

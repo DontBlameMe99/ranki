@@ -12,6 +12,7 @@ use ranki_sync::SyncTransport;
 use super::command::outcome_text;
 use super::credentials::SyncAuth;
 use super::credentials::build_client;
+use crate::config::cli_sync_overrides;
 
 /// Runs one automatic collection sync. Media is left to explicit `ranki sync`
 /// and the window's background refresh, so ordinary commands never wait on a
@@ -46,6 +47,12 @@ pub(crate) fn after_quit(settings: &Settings) {
     // A flag that turned syncing on for the window command does not reach the
     // config file, so the child is told the same thing.
     command.arg("--sync");
+    // The endpoint flag has the same problem: the child resolves settings
+    // again. A config endpoint needs no forwarding: the child reads the
+    // same config from the same data directory.
+    if let Some(endpoint) = &cli_sync_overrides().endpoint {
+        command.arg("--sync-endpoint").arg(endpoint);
+    }
     let spawned = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())

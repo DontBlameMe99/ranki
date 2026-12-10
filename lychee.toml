@@ -1,3 +1,10 @@
-exclude = ["https://fsf.org/"]
+exclude = [
+    "https://fsf.org/",
+    # The sync API answers link checkers with 405 by design.
+    "https://sync.ankiweb.net/",
+    # Loopback endpoints in tests refuse connections on purpose.
+    "http://127.0.0.1",
+    "http://localhost",
+]
 # Vendored files keep their upstream license text verbatim.
 exclude_path = ["proto/", "crates/math/fonts/"]

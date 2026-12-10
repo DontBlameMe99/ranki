@@ -248,6 +248,7 @@ mod tests {
         let cli = CliSyncOverrides {
             username: Some(String::from("cli-user")),
             hkey_file: Some(key_path),
+            endpoint: None,
         };
         let password = settings.paths.collection.display().to_string();
         let env = SyncEnv {

@@ -28,7 +28,6 @@ use crate::sync;
 
 pub fn run(cli: Cli) -> CliResult<()> {
     let mut config = config::load();
-    let mut transport = sync::lazy_http_transport(&config);
     let data_dir =
         cli.data_dir
             .clone()
@@ -48,6 +47,8 @@ pub fn run(cli: Cli) -> CliResult<()> {
             paths.collection.display()
         )));
     }
+    let settings = config::resolve_settings(&cli, &config, paths.clone());
+    let mut transport = sync::lazy_http_transport(&settings);
     run_with_sync(cli, &mut config, &mut transport, paths)
 }
 
@@ -167,6 +168,23 @@ fn setup_sync_run(
         )));
     }
     let mut settings = config::resolve_settings(&cli, config, paths);
+    let endpoint = settings
+        .sync
+        .endpoint
+        .clone()
+        .unwrap_or_else(|| ranki_sync::DEFAULT_ENDPOINT.to_owned());
+    if let Err(error) =
+        ranki_sync::set_endpoint(&settings.paths.sync_state, &endpoint)
+    {
+        if cli.sync_endpoint.is_some() {
+            return Err(CliError::Message(format!("sync endpoint: {error}")));
+        }
+        eprintln!("ranki: sync endpoint: {error}; using the default endpoint");
+        let _ = ranki_sync::set_endpoint(
+            &settings.paths.sync_state,
+            ranki_sync::DEFAULT_ENDPOINT,
+        );
+    }
     let json = cli.json;
     let collection_path = settings.paths.collection.as_path();
     #[cfg(feature = "desktop")]

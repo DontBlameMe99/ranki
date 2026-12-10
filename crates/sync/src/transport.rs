@@ -5,6 +5,7 @@ use http::Uri;
 use rand::distr::{Alphanumeric, SampleString as _};
 use std::env::consts;
 use std::fmt;
+use std::net::IpAddr;
 use std::time::Duration;
 use ureq::Agent;
 
@@ -197,6 +198,7 @@ impl<T: SyncTransport + ?Sized> SyncTransport for Box<T> {
 pub struct HttpTransport {
     agent: Agent,
     endpoint: String,
+    allow_plain_http: bool,
     host_key: String,
     client_version: String,
     session_key: String,
@@ -244,9 +246,14 @@ impl HttpTransport {
             .timeout_global(Some(config.total_timeout))
             .build()
             .into();
+        let endpoint_string: String = endpoint.into();
         Self {
             agent,
-            endpoint: endpoint.into(),
+            endpoint: endpoint_string.clone(),
+            allow_plain_http: endpoint_string
+                .trim()
+                .to_ascii_lowercase()
+                .starts_with("http://"),
             host_key: String::new(),
             client_version: client_version(),
             session_key: session_key(),
@@ -255,7 +262,7 @@ impl HttpTransport {
     }
 
     fn url(&self, method: SyncMethod) -> Result<Uri> {
-        let endpoint = endpoint_uri(&self.endpoint)?;
+        let endpoint = endpoint_uri(&self.endpoint, self.allow_plain_http)?;
         let path = format!("{}{method}", endpoint.path());
         let mut parts = endpoint.into_parts();
         parts.path_and_query =
@@ -312,7 +319,8 @@ impl SyncTransport for HttpTransport {
     }
 
     fn set_endpoint(&mut self, endpoint: &str) -> Result<()> {
-        self.endpoint = normalize_endpoint(endpoint)?;
+        self.endpoint =
+            normalize_endpoint_policy(endpoint, self.allow_plain_http)?;
         Ok(())
     }
 
@@ -325,17 +333,35 @@ impl SyncTransport for HttpTransport {
     }
 }
 
-/// Normalize and validate an HTTPS endpoint.
+/// Normalize and validate an endpoint. HTTPS works for any host, and plain
+/// HTTP works only for a loopback host.
 ///
 /// # Errors
 ///
-/// Returns an error when the endpoint is not a usable HTTPS URL.
+/// Returns an error when the endpoint is not a usable URL under that rule.
 pub fn normalize_endpoint(raw: &str) -> Result<String> {
-    Ok(endpoint_uri(raw)?.to_string())
+    normalize_endpoint_policy(raw, false)
 }
 
-fn endpoint_uri(raw: &str) -> Result<Uri> {
-    let endpoint = parse_endpoint(raw)?;
+/// Normalize and validate an explicitly configured endpoint, which may use
+/// plain HTTP on any host because the user chose that server themselves.
+///
+/// # Errors
+///
+/// Returns an error when the endpoint is not a usable HTTP or HTTPS URL.
+pub fn normalize_endpoint_explicit(raw: &str) -> Result<String> {
+    normalize_endpoint_policy(raw, true)
+}
+
+fn normalize_endpoint_policy(
+    raw: &str,
+    allow_plain_http: bool,
+) -> Result<String> {
+    Ok(endpoint_uri(raw, allow_plain_http)?.to_string())
+}
+
+fn endpoint_uri(raw: &str, allow_plain_http: bool) -> Result<Uri> {
+    let endpoint = parse_endpoint(raw, allow_plain_http)?;
     if endpoint.path().ends_with('/') {
         return Ok(endpoint);
     }
@@ -345,19 +371,41 @@ fn endpoint_uri(raw: &str) -> Result<Uri> {
     Uri::from_parts(parts).map_err(|_| invalid_endpoint())
 }
 
-fn parse_endpoint(raw: &str) -> Result<Uri> {
+fn parse_endpoint(raw: &str, allow_plain_http: bool) -> Result<Uri> {
     let trimmed = raw.trim();
     if trimmed.contains('#') {
         return Err(invalid_endpoint());
     }
     let endpoint: Uri = trimmed.parse().map_err(|_| invalid_endpoint())?;
-    if endpoint.scheme_str() != Some("https")
+    let scheme_ok = match endpoint.scheme_str() {
+        Some("https") => true,
+        Some("http") => {
+            allow_plain_http
+                || endpoint
+                    .authority()
+                    .is_some_and(|authority| is_loopback(authority.as_str()))
+        }
+        _ => false,
+    };
+    if !scheme_ok
         || endpoint.authority().is_none()
         || endpoint.query().is_some()
     {
         return Err(invalid_endpoint());
     }
     Ok(endpoint)
+}
+
+fn is_loopback(authority: &str) -> bool {
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = host_port.strip_prefix('[').map_or_else(
+        || host_port.split(':').next().unwrap_or(host_port),
+        |rest| rest.split(']').next().unwrap_or(rest),
+    );
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 fn invalid_endpoint() -> SyncError {
@@ -465,6 +513,42 @@ mod tests {
         assert_eq!(transport.anki_sync_header(), expected);
     }
 
+    #[test]
+    fn plain_http_needs_loopback_or_explicit_configuration() -> Result<()> {
+        assert_eq!(
+            normalize_endpoint("http://127.0.0.1:8765")?,
+            "http://127.0.0.1:8765/"
+        );
+        assert_eq!(
+            normalize_endpoint("http://localhost:8765/anki")?,
+            "http://localhost:8765/anki/"
+        );
+        assert!(normalize_endpoint("http://sync.example.com/").is_err());
+        assert!(normalize_endpoint("http://127.evil.example/").is_err());
+        assert_eq!(
+            normalize_endpoint_explicit("http://sync.example.com")?,
+            "http://sync.example.com/"
+        );
+        let local = HttpTransport::with_config(
+            "http://127.0.0.1:8765",
+            TransportConfig::default(),
+        );
+        assert_eq!(
+            local.url(SyncMethod::Meta)?.to_string(),
+            "http://127.0.0.1:8765/sync/meta"
+        );
+        let explicit = HttpTransport::with_config(
+            "http://sync.example.com",
+            TransportConfig::default(),
+        );
+        assert_eq!(
+            explicit.url(SyncMethod::Meta)?.to_string(),
+            "http://sync.example.com/sync/meta"
+        );
+        let mut plain = HttpTransport::new();
+        assert!(plain.set_endpoint("http://sync.example.com/").is_err());
+        Ok(())
+    }
     // eedc23ee kept every wire byte when the endpoint became a URI type.
     // Normalizing twice must not keep changing the stored string, because
     // redirects feed the result straight back in.

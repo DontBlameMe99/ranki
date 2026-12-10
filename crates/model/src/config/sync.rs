@@ -34,6 +34,8 @@ pub struct SyncConfig {
     pub retries: u8,
     #[serde(deserialize_with = "backoff_field")]
     pub backoff_ms: u64,
+    #[serde(deserialize_with = "endpoint_field")]
+    pub endpoint: Option<String>,
 }
 
 impl Default for SyncConfig {
@@ -45,6 +47,7 @@ impl Default for SyncConfig {
             key_file: None,
             retries: 2,
             backoff_ms: 1_000,
+            endpoint: None,
         }
     }
 }
@@ -62,6 +65,7 @@ pub struct SyncSettings {
     pub hkey_file: Option<PathBuf>,
     pub retries: u8,
     pub backoff_ms: u64,
+    pub endpoint: Option<String>,
 }
 
 impl Default for SyncSettings {
@@ -73,6 +77,7 @@ impl Default for SyncSettings {
             hkey_file: None,
             retries: 2,
             backoff_ms: 1_000,
+            endpoint: None,
         }
     }
 }
@@ -110,6 +115,7 @@ const SYNC_KEYS: &[&str] = &[
     "key_file",
     "retries",
     "backoff_ms",
+    "endpoint",
 ];
 
 pub(super) fn section(root: &toml::Table) -> SyncConfig {
@@ -188,6 +194,13 @@ where
     })
 }
 
+fn endpoint_field<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    optional_text(deserializer, "sync.endpoint")
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -198,11 +211,16 @@ mod tests {
 
     #[test]
     fn declared_auto_sync_enables_sync_without_an_explicit_flag() {
-        let config =
-            parse("[sync]\nauto_sync = true\nkey_file = '/keys/ranki'\n");
+        let config = parse(
+            "[sync]\nauto_sync = true\nkey_file = '/keys/ranki'\nendpoint = 'http://127.0.0.1:8765'\n",
+        );
         assert!(config.sync.enabled);
         assert!(config.sync.auto_sync);
         assert_eq!(config.sync.key_file.as_deref(), Some("/keys/ranki"));
+        assert_eq!(
+            config.sync.endpoint.as_deref(),
+            Some("http://127.0.0.1:8765")
+        );
         let text = toml::to_string(&config).expect("serialize config");
         assert!(text.contains("auto_sync = true"), "{text}");
         assert!(text.contains("key_file = \"/keys/ranki\""), "{text}");
@@ -213,6 +231,10 @@ mod tests {
         assert_eq!(
             settings.sync.hkey_file.as_deref(),
             Some(Path::new("/keys/ranki"))
+        );
+        assert_eq!(
+            settings.sync.endpoint.as_deref(),
+            Some("http://127.0.0.1:8765")
         );
     }
 }

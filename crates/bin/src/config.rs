@@ -26,6 +26,7 @@ use crate::cli::Cli;
 pub struct CliSyncOverrides {
     pub(crate) username: Option<String>,
     pub(crate) hkey_file: Option<PathBuf>,
+    pub(crate) endpoint: Option<String>,
 }
 
 thread_local! {
@@ -375,6 +376,7 @@ pub fn resolve_settings(
     let overrides = CliSyncOverrides {
         username: cli.sync_username.clone(),
         hkey_file: cli.sync_hkey_file.clone(),
+        endpoint: cli.sync_endpoint.clone(),
     };
     if cli.sync {
         settings.sync.enabled = true;
@@ -393,6 +395,9 @@ pub fn resolve_settings(
     }
     if let Some(path) = &overrides.hkey_file {
         settings.sync.hkey_file = Some(path.clone());
+    }
+    if let Some(endpoint) = &overrides.endpoint {
+        settings.sync.endpoint = Some(endpoint.clone());
     }
     set_cli_sync_overrides(overrides);
     settings
