@@ -111,6 +111,7 @@ use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
 use serde_json::Value as Json;
 use serde_json::json;
+use std::cell::Cell;
 use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -1481,6 +1482,7 @@ impl Collection {
             created: OnceCell::new(),
             timing_config: RefCell::new(None),
             timing_now: Cell::new(None),
+            options_cache: RefCell::new(None),
             preset_cache: RefCell::new(None),
             tags_cache: RefCell::new(None),
         })

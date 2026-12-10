@@ -92,6 +92,7 @@ use ranki_model::Id;
 use ranki_model::Timing;
 use rusqlite::Connection;
 use scheduling::TimingConfig;
+use std::cell::Cell;
 use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::path::PathBuf;
