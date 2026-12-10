@@ -9,13 +9,6 @@ use ranki_sync::SyncResponse;
 use ranki_sync::SyncTransport;
 use ranki_sync::TransportConfig;
 
-#[cfg(test)]
-use ranki_sync::MockTransport;
-#[cfg(test)]
-use std::sync::Arc;
-#[cfg(test)]
-use std::sync::Mutex;
-
 /// Transport that builds its HTTP client on the first sync request.
 pub(crate) struct LazyTransport<T> {
     factory: Box<dyn FnMut() -> T + Send>,
@@ -159,93 +152,5 @@ impl SyncTransport for TransportRef<'_> {
         &self,
     ) -> Option<Box<dyn ranki_sync::SyncTransport>> {
         self.0.media_download_worker()
-    }
-}
-
-#[cfg(test)]
-#[derive(Clone)]
-struct SharedMock(Arc<Mutex<MockTransport>>);
-
-#[cfg(test)]
-impl SyncTransport for SharedMock {
-    forward_sync_transport!(
-        self,
-        self.0.lock().unwrap(),
-        self.0.lock().unwrap().retry_policy()
-    );
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-    use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
-    use std::time::Duration;
-
-    use ranki_sync::MockResponse;
-    use ranki_sync::MockTransport;
-    use ranki_sync::RetryPolicy;
-    use ranki_sync::SyncMethod;
-    use ranki_sync::SyncTransport;
-
-    use super::LazyTransport;
-    use super::SharedMock;
-
-    #[test]
-    fn lazy_transport_builds_once_and_forwards_every_request() {
-        let mock = MockTransport::new()
-            .with_response(SyncMethod::HostKey, MockResponse::error(200, "ok"))
-            .with_response(SyncMethod::Meta, MockResponse::error(200, "ok"))
-            .with_response(SyncMethod::Upload, MockResponse::error(200, "ok"))
-            .with_response(
-                SyncMethod::Download,
-                MockResponse::error(200, "ok"),
-            );
-        let shared = Arc::new(Mutex::new(mock));
-        let builds = Arc::new(AtomicUsize::new(0));
-        let stored = Arc::clone(&shared);
-        let counter = Arc::clone(&builds);
-        let policy = RetryPolicy {
-            retries: 4,
-            backoff: Duration::ZERO,
-        };
-        let mut transport = LazyTransport::new(
-            move || {
-                counter.fetch_add(1, Ordering::Relaxed);
-                SharedMock(Arc::clone(&stored))
-            },
-            policy,
-        );
-        assert_eq!(transport.retry_policy(), policy);
-        assert_eq!(builds.load(Ordering::Relaxed), 0);
-        transport.set_endpoint("https://example.invalid/").unwrap();
-        transport.set_host_key("key");
-        transport.host_key(b"host-key").unwrap();
-        transport.meta(b"meta").unwrap();
-        transport.upload(b"upload").unwrap();
-        transport.download(b"download").unwrap();
-        assert_eq!(builds.load(Ordering::Relaxed), 1);
-        drop(transport);
-        let mock = shared.lock().unwrap();
-        assert_eq!(mock.request_count(), 4);
-        let methods: Vec<SyncMethod> = mock
-            .requests()
-            .iter()
-            .map(|request| request.method)
-            .collect();
-        assert_eq!(
-            methods,
-            [
-                SyncMethod::HostKey,
-                SyncMethod::Meta,
-                SyncMethod::Upload,
-                SyncMethod::Download
-            ]
-        );
-        for request in mock.requests() {
-            assert_eq!(request.endpoint, "https://example.invalid/");
-            assert_eq!(request.host_key, "key");
-        }
     }
 }

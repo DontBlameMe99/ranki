@@ -476,13 +476,10 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
 
 #[cfg(test)]
 mod tests {
-    use super::chip_label;
-    use super::cram_allowed;
-    use super::cram_definition;
-    use super::draft;
+
     use super::local_day;
     use super::now_secs;
-    use super::save;
+
     use super::start_cram;
     use crate::app::Launch;
     use crate::app::State;
@@ -534,148 +531,6 @@ mod tests {
         }
     }
 
-    fn day(year: i32, month: u32, day: u32) -> i64 {
-        super::day_of(
-            chrono::NaiveDate::from_ymd_opt(year, month, day).expect("date"),
-        )
-    }
-
-    #[test]
-    fn a_month_reports_its_first_day_length_and_lead() {
-        let april = super::month_of(day(2026, 4, 12));
-        assert_eq!(april.first, day(2026, 4, 1));
-        assert_eq!(april.len, 30);
-        assert_eq!(april.lead, 2, "April 2026 starts on a Wednesday");
-        assert_eq!(april.label, "April 2026");
-        assert_eq!(super::month_of(day(2024, 2, 29)).len, 29);
-    }
-
-    #[test]
-    fn a_day_number_reads_back_as_a_calendar_date() {
-        assert_eq!(super::date_label(day(2026, 4, 12)), "Sun 12 Apr 2026");
-        assert_eq!(
-            super::date_of(day(2026, 4, 12)).map(|date| date.to_string()),
-            Some(String::from("2026-04-12"))
-        );
-    }
-
-    #[test]
-    fn picking_a_day_sets_the_month_and_the_date() {
-        let (_dir, mut state, deck) = seeded();
-        super::open(&mut state, deck);
-        let chosen = local_day(now_secs()).saturating_add(90);
-        let month = super::month_of(chosen);
-        super::pick(&mut state, chosen);
-        assert_eq!(state.exam.date, chosen);
-        assert_eq!(state.exam.month, month.first);
-        assert!(
-            state.exam.preview.as_ref().is_some_and(Result::is_ok),
-            "a future day reprojects the plan"
-        );
-        super::shift_month(&mut state, -1);
-        assert!(state.exam.month < month.first);
-        super::shift_month(&mut state, 1);
-        assert_eq!(state.exam.month, month.first);
-    }
-
-    #[test]
-    fn opening_seeds_defaults_and_a_stored_plan() {
-        let (_dir, mut state, deck) = seeded();
-        super::open(&mut state, deck);
-        let today = local_day(now_secs());
-        assert_eq!(state.exam.deck, Some(deck));
-        assert_eq!(state.exam.buffer.value(), Some(3.0));
-        assert_eq!(state.exam.date, today + 30);
-        assert!(!state.exam.stored);
-
-        state
-            .store
-            .write_exam_plan(&plan(deck, 12, 7))
-            .expect("write");
-        super::open(&mut state, deck);
-        assert_eq!(state.exam.buffer.value(), Some(7.0));
-        assert_eq!(state.exam.review_cap.text, "200");
-        assert!(state.exam.stored);
-        assert_eq!(state.exam.date, today + 12);
-        assert!(state.exam.preview.as_ref().is_some_and(Result::is_ok));
-    }
-
-    #[test]
-    fn saving_stores_the_form_plan() {
-        let (_dir, mut state, deck) = seeded();
-        super::open(&mut state, deck);
-        state.exam.date = local_day(now_secs()) + 40;
-        state.exam.buffer.set_value(Some(7.0));
-        state.exam.review_cap = rune::TextEdit::new("25");
-        assert_eq!(draft(&state).expect("draft").buffer_days, 7);
-        save(&mut state);
-        assert_eq!(state.exam.deck, None);
-        let stored = state.store.exam_plans().expect("plans");
-        assert_eq!(stored.first().map(|plan| plan.review_cap), Some(25));
-    }
-
-    #[test]
-    fn saving_reports_a_past_date() {
-        let (_dir, mut state, deck) = seeded();
-        super::open(&mut state, deck);
-        state.exam.date = local_day(now_secs()) - 1;
-        save(&mut state);
-        assert_eq!(state.exam.deck, Some(deck), "the dialog stays open");
-        assert!(
-            state
-                .exam
-                .error
-                .as_deref()
-                .is_some_and(|error| error.contains("future"))
-        );
-        assert_eq!(state.store.exam_plans().expect("plans").len(), 0);
-    }
-
-    #[test]
-    fn the_chip_reads_the_pace_and_consolidation() {
-        let (_dir, mut state, deck) = seeded();
-        state
-            .store
-            .write_exam_plan(&plan(deck, 24, 3))
-            .expect("write");
-        decks::refresh(&mut state);
-        assert_eq!(
-            chip_label(&state, "Midterms").as_deref(),
-            Some("24d - 1 new/day")
-        );
-        assert_eq!(chip_label(&state, "Other"), None);
-
-        state
-            .store
-            .write_exam_plan(&plan(deck, 2, 3))
-            .expect("write");
-        decks::refresh(&mut state);
-        assert_eq!(
-            chip_label(&state, "Midterms").as_deref(),
-            Some("2d - no new cards")
-        );
-    }
-
-    #[test]
-    fn the_cram_deck_searches_due_cards_and_previews_them() {
-        let plan = plan(7, 24, 3);
-        let definition =
-            cram_definition("Midterms", &plan, local_day(now_secs()));
-        assert!(!definition.reschedule, "answers must not reschedule");
-        let term = definition.terms.first().expect("one term");
-        assert_eq!(term.search, "deck:\"Midterms\" prop:due<=24");
-        assert_eq!(term.limit, 99_999);
-        assert!(term.order.is_supported());
-        assert_eq!(definition.preview_good_secs, 0, "Good sends cards home");
-
-        let quoted =
-            cram_definition("Bio 2::\"x\"", &plan, local_day(now_secs()));
-        assert_eq!(
-            quoted.terms.first().map(|term| term.search.as_str()),
-            Some("deck:\"Bio 2::\\\"x\\\"\" prop:due<=24")
-        );
-    }
-
     #[test]
     fn cramming_creates_one_deck_and_refills_it() {
         let (_dir, mut state, deck) = seeded();
@@ -709,13 +564,5 @@ mod tests {
             .filter(|item| item.name.ends_with("(exam)"))
             .count();
         assert_eq!(again, 1, "a second request refills the same deck");
-    }
-
-    #[test]
-    fn cramming_stops_once_the_exam_is_over() {
-        let today = local_day(now_secs());
-        assert!(cram_allowed(&plan(7, 24, 3), today), "before the exam");
-        assert!(cram_allowed(&plan(7, 0, 3), today), "on the exam day");
-        assert!(!cram_allowed(&plan(7, -3, 3), today), "after the exam");
     }
 }

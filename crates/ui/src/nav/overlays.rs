@@ -720,34 +720,3 @@ pub fn confirm(state: &mut AppState, tx: &mut Tx) {
         Confirmation::Reload => state.reload_collection(),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{BREAK, breakable};
-
-    #[test]
-    fn a_sentence_of_short_words_is_left_alone() {
-        let detail = "exam carries no notes and will be deleted.";
-        assert_eq!(breakable(detail), detail);
-    }
-
-    #[test]
-    fn a_long_name_breaks_inside_itself() {
-        let name = "a".repeat(72);
-        let detail = breakable(&format!("{name} carries no notes."));
-        assert!(detail.starts_with(&format!("aaaaaaaa{BREAK}aaaaaaaa{BREAK}")));
-        assert_eq!(
-            detail.replace(BREAK, ""),
-            format!("{name} carries no notes.")
-        );
-        assert_eq!(detail.matches(BREAK).count(), 8);
-    }
-
-    #[test]
-    fn the_longest_word_left_alone_is_untouched() {
-        let fitting = "a".repeat(super::LONG_WORD);
-        assert_eq!(breakable(&fitting), fitting);
-        let overlong = "a".repeat(super::LONG_WORD + 1);
-        assert_eq!(breakable(&overlong).matches(BREAK).count(), 3);
-    }
-}

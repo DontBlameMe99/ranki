@@ -29,11 +29,9 @@ use self::{
 
 pub use self::actions::{handle, navigation_keys, remove_cards};
 pub use self::writes::Queue;
-#[cfg(test)]
-pub use self::writes::{Job, Outcome};
 
 #[cfg(test)]
-pub use self::query::{queue_result, wait_for_query};
+pub use self::query::queue_result;
 
 /// Delay between a search edit and running the query, in seconds.
 const DEBOUNCE: f64 = 0.120;
@@ -237,10 +235,5 @@ impl State {
     /// outside the new session's scope.
     pub fn clear_undo(&mut self) {
         self.undo = None;
-    }
-
-    #[cfg(test)]
-    pub fn menu_id(&self) -> Option<Id> {
-        self.menu.as_ref().map(|menu| menu.id)
     }
 }

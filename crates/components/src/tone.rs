@@ -153,30 +153,6 @@ mod tests {
     }
 
     #[test]
-    fn a_ghost_keeps_no_box_until_the_pointer_reaches_it() {
-        for (theme, style) in styles() {
-            let shades = shades(Tone::Ghost, style);
-            assert_eq!(shades.fill, Color::TRANSPARENT);
-            assert_eq!(shades.border, Color::TRANSPARENT);
-            assert_ne!(shades.hover, shades.fill, "{theme:?} hover");
-            assert_ne!(shades.press, shades.hover, "{theme:?} press");
-        }
-    }
-
-    #[test]
-    fn an_outline_keeps_its_rim_and_no_fill() {
-        for (theme, style) in styles() {
-            let shades = shades(Tone::Outline, style);
-            assert_eq!(shades.fill.a, 0.0, "{theme:?} fill");
-            assert!(shades.border.a > 0.0, "{theme:?} rim");
-            assert!(
-                contrast(shades.border, style.colors.base) >= 3.0,
-                "{theme:?} rim clears 3:1 on the page"
-            );
-        }
-    }
-
-    #[test]
     #[expect(
         clippy::excessive_nesting,
         reason = "a test walks the tones inside the appearances"

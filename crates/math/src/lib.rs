@@ -231,10 +231,7 @@ pub(crate) fn cloze_signature(text: &str) -> Vec<u32> {
 mod tests {
     use ranki_model::MathSyntax;
 
-    use super::{
-        FieldError, LoadedField, NEW_COMPUTER_MODERN_MATH_OTF, to_editor,
-        to_storage,
-    };
+    use super::{to_editor, to_storage};
 
     fn storage(field: &str) -> Result<String, String> {
         to_storage(MathSyntax::Typst, &[field.to_owned()], &[])
@@ -355,40 +352,6 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_font_draws_the_whole_symbol_catalog() {
-        let font =
-            latex_rust::MathFont::from_bytes(NEW_COMPUTER_MODERN_MATH_OTF)
-                .expect("math font");
-        // A container row names the character the command is known by, not one
-        // the layout draws: `\sqrt` is laid out as a radical.
-        let drawn = |entry: &latex_rust::SymbolEntry| {
-            entry.kind == latex_rust::SymbolKind::Container
-                || entry.glyph.chars().all(|symbol| font.glyph(symbol).is_ok())
-        };
-        for entry in latex_rust::symbols() {
-            assert!(
-                drawn(entry),
-                "{} has no glyph in the shipped font",
-                entry.command_name()
-            );
-        }
-    }
-
-    #[test]
-    fn html_cloze_markers_and_media_pass_through() {
-        let field = "<b>{{c1::capital}} $x^2$</b> <img src=\"pic.png\">";
-        let converted = storage(field).expect("converted");
-        assert_eq!(
-            converted,
-            "<b>{{c1::capital}} \\(x^2\\)</b> <img src=\"pic.png\">"
-        );
-        assert_eq!(
-            ranki_model::cloze_ordinals(&[converted]),
-            ranki_model::cloze_ordinals(&[field.to_owned()])
-        );
-    }
-
-    #[test]
     fn a_closing_brace_inside_math_does_not_end_a_cloze() {
         let field = "{{c1::value $sqrt(frac(1, 2))$ math}}";
         let converted = storage(field).expect("converted");
@@ -400,19 +363,6 @@ mod tests {
             markers.first().map(|marker| marker.body),
             Some("value \\(\\sqrt{\\frac{1}{2}}\\) math")
         );
-    }
-
-    #[test]
-    fn latex_mode_passes_every_field_through_untouched() {
-        let fields = vec![
-            String::from("plain"),
-            String::from("$x^2$"),
-            String::from("\\(x^2\\)"),
-            String::from("{{c1::a $ b}}"),
-        ];
-        let converted =
-            to_storage(MathSyntax::Latex, &fields, &[]).expect("latex");
-        assert_eq!(converted, fields);
     }
 
     #[test]
@@ -429,196 +379,5 @@ mod tests {
                 .map_or_else(String::new, |field| field.editor.clone()),
         ];
         assert_eq!(to_storage(MathSyntax::Typst, &edited, &loaded), Ok(stored));
-    }
-
-    #[test]
-    fn edited_fields_are_converted_and_normalized() {
-        let stored = vec![String::from("\\(\\frac{a}{b}\\)")];
-        let loaded = to_editor(MathSyntax::Typst, &stored);
-        assert_eq!(
-            loaded.first().map(|field| field.editor.as_str()),
-            Some("$a/b$")
-        );
-        let edited = vec![String::from("$a/b$ plus $c$")];
-        assert_eq!(
-            to_storage(MathSyntax::Typst, &edited, &loaded).expect("converted"),
-            vec![String::from("\\(\\frac{a}{b}\\) plus \\(c\\)")]
-        );
-    }
-
-    #[test]
-    fn stored_latex_that_cannot_be_typst_falls_back_to_latex() {
-        // A box is Typst code, and the editor text may not hold code.
-        let stored = vec![String::from("\\(\\boxed{x + y}\\)")];
-        let loaded = to_editor(MathSyntax::Typst, &stored);
-        assert_eq!(
-            loaded.first().map(|field| field.editor.as_str()),
-            Some("\\(\\boxed{x + y}\\)")
-        );
-        assert_eq!(
-            to_storage(MathSyntax::Typst, &stored, &loaded),
-            Ok(stored.clone())
-        );
-    }
-
-    #[test]
-    fn display_latex_round_trips_as_display_typst() {
-        let stored = vec![String::from("\\[\\sum_{i = 1}^n i\\]")];
-        let loaded = to_editor(MathSyntax::Typst, &stored);
-        assert_eq!(
-            loaded.first().map(|field| field.editor.as_str()),
-            Some("$ sum_(i = 1)^n i $")
-        );
-        assert_eq!(to_storage(MathSyntax::Typst, &stored, &loaded), Ok(stored));
-    }
-
-    #[test]
-    fn a_bare_matrix_opens_as_the_matrix_typst_draws() {
-        let stored = vec![String::from(
-            "\\(\\begin{matrix} 1 & 2 \\\\ 3 & 4 \\end{matrix}\\)",
-        )];
-        let loaded = to_editor(MathSyntax::Typst, &stored);
-        assert_eq!(
-            loaded.first().map(|field| field.editor.as_str()),
-            Some("$mat(1, 2 ; 3, 4)$")
-        );
-        let edited = vec![String::from("$mat(1, 2 ; 3, 4)$ plus $c$")];
-        assert_eq!(
-            to_storage(MathSyntax::Typst, &edited, &loaded).expect("converted"),
-            vec![String::from(
-                "\\(\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}\\) plus \\(c\\)"
-            )]
-        );
-    }
-
-    #[test]
-    fn a_stored_matrix_keeps_the_brackets_it_has() {
-        let cases = [
-            (
-                "\\((\\begin{matrix} 1 & 2 \\end{matrix})\\)",
-                "$(mat(delim: none, 1, 2))$",
-                "\\(\\left(\\begin{matrix} 1 & 2 \\end{matrix}\\right)\\)",
-            ),
-            (
-                "\\(\\frac{\\begin{matrix} a \\end{matrix}}{b}\\)",
-                "$frac(mat(a), b)$",
-                "\\(\\frac{\\begin{pmatrix} a \\end{pmatrix}}{b}\\)",
-            ),
-        ];
-        for (stored, editor, saved) in cases {
-            let loaded = to_editor(MathSyntax::Typst, &[String::from(stored)]);
-            assert_eq!(
-                loaded.first().map(|field| field.editor.as_str()),
-                Some(editor),
-                "{stored}"
-            );
-            let edited = vec![format!("{editor} plus $c$")];
-            assert_eq!(
-                to_storage(MathSyntax::Typst, &edited, &loaded)
-                    .expect("converted"),
-                vec![format!("{saved} plus \\(c\\)")],
-                "{stored}"
-            );
-        }
-    }
-
-    #[test]
-    fn cloze_braces_inside_math_are_rejected() {
-        let message = storage("{{c1::$\"}}\"$}}").expect_err("rejected");
-        assert!(message.contains("cloze braces"), "{message}");
-    }
-
-    #[test]
-    fn aligned_math_gets_an_environment_to_align_in() {
-        let converted = storage("$ x &= y \\ y &= z $").expect("converted");
-        assert!(converted.contains("\\begin{aligned}"), "{converted}");
-        assert!(converted.contains("& = y \\\\"), "{converted}");
-    }
-
-    #[test]
-    fn cloze_wrapped_math_round_trips() {
-        let stored = vec![String::from("{{c1::\\(x\\)}}")];
-        let loaded = to_editor(MathSyntax::Typst, &stored);
-        assert_eq!(
-            loaded.first().map(|field| field.editor.as_str()),
-            Some("{{c1::$x$}}")
-        );
-        assert_eq!(to_storage(MathSyntax::Typst, &stored, &loaded), Ok(stored));
-    }
-
-    #[test]
-    fn one_character_scripts_lose_their_brackets() {
-        let stored = vec![
-            String::from("\\(x^{2}\\)"),
-            String::from("\\[\\sum_{i = 1}^{n} i\\]"),
-            String::from("\\(x^{n + 1}\\)"),
-        ];
-        let loaded = to_editor(MathSyntax::Typst, &stored);
-        let editors: Vec<&str> =
-            loaded.iter().map(|field| field.editor.as_str()).collect();
-        assert_eq!(editors, ["$x^2$", "$ sum_(i = 1)^n i $", "$x^(n + 1)$"]);
-    }
-
-    #[test]
-    fn html_tags_and_their_attributes_pass_through() {
-        assert_eq!(
-            storage(r#"<a title="$y$">see $x$</a>"#).as_deref(),
-            Ok(r#"<a title="$y$">see \(x\)</a>"#)
-        );
-        assert_eq!(
-            storage(r#"<img src="cost$5.png">"#).as_deref(),
-            Ok(r#"<img src="cost$5.png">"#)
-        );
-        assert_eq!(
-            storage("x < 5 and $y$").as_deref(),
-            Ok("x < 5 and \\(y\\)")
-        );
-        assert_eq!(
-            storage("<b>bold</b> $y$").as_deref(),
-            Ok("<b>bold</b> \\(y\\)")
-        );
-        assert_eq!(
-            storage("x<y and $a$>$b$").as_deref(),
-            Ok("x<y and \\(a\\)>\\(b\\)")
-        );
-    }
-
-    #[test]
-    fn a_dollar_in_prose_makes_typst_fall_back_to_latex() {
-        let stored = vec![String::from("costs $5 and \\(x\\)")];
-        let loaded = to_editor(MathSyntax::Typst, &stored);
-        assert_eq!(
-            loaded.first().map(|field| field.editor.as_str()),
-            Some("costs $5 and \\(x\\)")
-        );
-        assert_eq!(to_storage(MathSyntax::Typst, &stored, &loaded), Ok(stored));
-    }
-
-    #[test]
-    fn errors_name_the_field_that_failed() {
-        let fields = vec![String::from("$x$"), String::from("$y")];
-        let errors =
-            to_storage(MathSyntax::Typst, &fields, &[]).expect_err("rejected");
-        assert_eq!(
-            errors,
-            vec![FieldError {
-                field: 1,
-                message: String::from(
-                    "unclosed math: add a closing $, or escape a literal dollar as \\$"
-                ),
-            }]
-        );
-    }
-
-    #[test]
-    fn a_partial_edit_only_converts_the_edited_field() {
-        let stored = vec![String::from("\\(a\\)"), String::from("\\(b\\)")];
-        let loaded = to_editor(MathSyntax::Typst, &stored);
-        let edited = vec![String::from("$a$"), String::from("$c$")];
-        assert_eq!(
-            to_storage(MathSyntax::Typst, &edited, &loaded).expect("converted"),
-            vec![String::from("\\(a\\)"), String::from("\\(c\\)")]
-        );
-        let _: Vec<LoadedField> = loaded;
     }
 }

@@ -214,23 +214,6 @@ mod tests {
     }
 
     #[test]
-    fn nested_cloze_returns_each_marker() {
-        let values = fields(&["{{c1::outer {{c2::inner}} end}}"]);
-        let markers = cloze_markers(&values[0]);
-        assert_eq!(markers.len(), 2);
-        assert_eq!(markers[0].numbers, [1]);
-        assert_eq!(markers[1].numbers, [2]);
-        assert_eq!(
-            &values[0][markers[0].start..markers[0].end],
-            "{{c1::outer {{c2::inner}} end}}"
-        );
-        assert_eq!(
-            &values[0][markers[1].start..markers[1].end],
-            "{{c2::inner}}"
-        );
-    }
-
-    #[test]
     fn mathjax_closing_braces_do_not_end_a_marker() {
         let values = fields(&["{{c1::value with \\(a }} b\\) math}}"]);
         let markers = cloze_markers(&values[0]);

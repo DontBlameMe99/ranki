@@ -7,11 +7,6 @@
 mod error;
 mod inputs;
 #[cfg(test)]
-#[expect(
-    clippy::excessive_nesting,
-    clippy::shadow_reuse,
-    reason = "concurrency tests use nested async blocks and shared handles"
-)]
 mod tests;
 mod tools;
 mod views;
@@ -82,13 +77,6 @@ struct PackageGate {
 
 #[cfg(test)]
 impl PackageGate {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            state: Mutex::new((0, false)),
-            changed: Condvar::new(),
-        })
-    }
-
     fn wait(&self) {
         let mut state = self.state.lock().unwrap();
         state.0 = state.0.saturating_add(1);
@@ -96,10 +84,6 @@ impl PackageGate {
         while !state.1 {
             state = self.changed.wait(state).unwrap();
         }
-    }
-
-    fn entered_by(&self, count: usize) -> bool {
-        self.state.lock().unwrap().0 >= count
     }
 
     fn open(&self) {

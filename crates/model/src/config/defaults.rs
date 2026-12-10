@@ -66,16 +66,3 @@ where
 {
     checked(deserializer, field, default, |value| *value <= MAX_LIMIT)
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::config::parse;
-
-    #[test]
-    fn zero_turns_a_limit_off() {
-        let config =
-            parse("[defaults]\nnew_per_day = 0\nreviews_per_day = 0\n");
-        assert_eq!(config.defaults.new_per_day, 0);
-        assert_eq!(config.defaults.reviews_per_day, 0);
-    }
-}

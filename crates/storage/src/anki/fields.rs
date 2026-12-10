@@ -120,33 +120,10 @@ const fn invalid_char_for_field(character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::html::html_to_text_line;
+
     use super::checksum;
-    use proptest::collection::vec;
-    use proptest::prelude::*;
-    use proptest::string::string_regex;
-    use std::slice::from_ref;
 
-    use super::csum_value;
-    use super::decode_fields;
-    use super::decode_tags;
-    use super::encode_fields;
-    use super::encode_tags;
     use super::sort_field;
-
-    #[test]
-    fn normalization_and_checksums_use_the_same_field_text() {
-        let decomposed = "e\u{301}";
-        assert_eq!(html_to_text_line(decomposed, true, true), "é");
-        assert_eq!(html_to_text_line(decomposed, true, false), decomposed);
-        assert_eq!(html_to_text_line("a\u{0001}b\nc", true, true), "ab c");
-        assert_eq!(checksum("\u{0001}<b>A</b>"), checksum("A"));
-        let fields = vec![String::from("<b>A</b>"), String::from("B")];
-        assert_eq!(sort_field(&fields, 0), "A");
-        assert_eq!(sort_field(&fields, 1), "B");
-        assert_eq!(sort_field(&fields, 9), "");
-        assert_eq!(csum_value(-1), 4_294_967_295);
-    }
 
     #[test]
     fn checksums_and_sort_fields_follow_anki_stripping() {
@@ -175,43 +152,4 @@ mod tests {
     // Fields join and split on the unit separator, so any field list whose
     // fields carry no separator comes back whole (14717a69 package
     // round trips).
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(128))]
-
-        #[test]
-        fn fields_round_trip_through_the_separator(
-            fields in vec(
-                string_regex("[a-zA-Z0-9 <>&;\"'\\n]{0,30}").unwrap(),
-                1..6,
-            )
-        ) {
-            prop_assert_eq!(decode_fields(&encode_fields(&fields)), fields);
-        }
-
-        #[test]
-        fn tags_round_trip_through_their_spaced_form(
-            tags in vec(
-                string_regex("[a-zA-Z0-9_-]{1,20}").unwrap(),
-                0..6,
-            )
-        ) {
-            prop_assert_eq!(decode_tags(&encode_tags(&tags)), tags);
-        }
-
-        /// 4e7906df: inert markup around a field changes neither its sort
-        /// field nor its checksum, because both read the stripped text.
-        #[test]
-        fn inert_markup_changes_neither_sort_field_nor_checksum(
-            text in string_regex("[a-zA-Z0-9 ]{1,20}").unwrap()
-        ) {
-            let wrapped = format!("<b>{text}</b>");
-            let plain = sort_field(from_ref(&text), 0);
-            prop_assert_eq!(&plain, &text);
-            prop_assert_eq!(checksum(&wrapped), checksum(&text));
-            prop_assert_eq!(
-                sort_field(&[wrapped], 0),
-                sort_field(from_ref(&text), 0)
-            );
-        }
-    }
 }

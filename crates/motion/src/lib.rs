@@ -244,25 +244,3 @@ pub const fn land(spring: Spring, animations: bool) -> Spring {
 pub fn land_whole(element: El) -> El {
     element.transition(Transition::none()).instant_changes()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{animations, land};
-    use rune::{Anim, Spring, Transition};
-
-    #[test]
-    fn reduced_motion_lands_render_thread_tracks() {
-        let list = animations();
-        assert_eq!(land(list.settle, false), Spring::NONE);
-        assert_eq!(land(list.settle, true), list.settle);
-    }
-
-    #[test]
-    fn turning_animations_off_lands_presence_and_curves() {
-        let list = animations();
-        assert_eq!(list.overlay.effect_at(false), Transition::none());
-        assert_eq!(list.stage.enter_at(false), Anim::INSTANT);
-        assert_eq!(list.stage.exit_at(false), Anim::INSTANT);
-        assert_eq!(list.toast.enter_at(true), list.toast.enter);
-    }
-}

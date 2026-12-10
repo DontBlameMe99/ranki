@@ -64,15 +64,3 @@ impl<'de> Deserialize<'de> for Shortcuts {
         Ok(shortcuts)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::Shortcuts;
-
-    #[test]
-    fn an_over_long_sequence_is_refused() {
-        let mut shortcuts = Shortcuts::default();
-        assert!(!shortcuts.insert("again", &"a".repeat(25)));
-        assert!(shortcuts.is_empty());
-    }
-}

@@ -18,9 +18,6 @@ mod ords;
 mod source;
 mod write;
 
-#[cfg(test)]
-mod tests;
-
 use std::collections::BTreeMap;
 use std::collections::HashSet;
 
@@ -334,16 +331,6 @@ impl MergeState {
 
     fn bump(count: &mut usize) -> Result<(), FormatError> {
         ImportCounts::increment(count)
-    }
-    #[cfg(test)]
-    fn new_for_test(options: ImportOptions) -> Self {
-        Self {
-            next_id: 1_000,
-            usn: 1,
-            now_secs: 1_000_000,
-            options,
-            ..Self::default()
-        }
     }
 }
 

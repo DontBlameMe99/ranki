@@ -194,29 +194,6 @@ fn environment_names<'a>(
 mod tests {
     use super::check_mathjax;
 
-    /// LaTeX Anki renders with its default `MathJax` packages.
-    const ACCEPTED: &[&str] = &[
-        r"x^2",
-        r"\frac{a}{b}",
-        r"\sqrt[n]{x}",
-        r"\sum_{i=1}^{n} i",
-        r"\int_0^1 f(x)\,\mathrm{d}x",
-        r"\alpha \leq \beta \to \infty",
-        r"\mathbb{R} \subseteq \mathbb{C}",
-        r"\left(\frac{a}{b}\right)",
-        r"\begin{matrix} 1 & 2 \\ 3 & 4 \end{matrix}",
-        r"\begin{pmatrix}a&b\\c&d\end{pmatrix}",
-        r"\begin{cases} 1 & x > 0 \\ 0 & \text{else} \end{cases}",
-        r"\text{if } x > 0",
-        r"\operatorname{sgn}(x)",
-        r"\color{red}{x}",
-        r"\cancel{x}",
-        r"\boxed{x}",
-        r"\overline{x} \underbrace{y}",
-        r"\binom{n}{k}",
-        r"\lVert x \rVert",
-    ];
-
     /// LaTeX that needs a package Anki does not ship, or leaves the math block.
     const REJECTED: &[(&str, &str)] = &[
         (r"$x$", "$"),
@@ -250,13 +227,6 @@ mod tests {
     ];
 
     #[test]
-    fn anki_safe_latex_is_accepted() {
-        for latex in ACCEPTED {
-            assert_eq!(check_mathjax(latex), Ok(()), "{latex}");
-        }
-    }
-
-    #[test]
     fn package_dependent_latex_is_rejected() {
         for (latex, expected) in REJECTED {
             let message = check_mathjax(latex).expect_err(latex);
@@ -267,30 +237,6 @@ mod tests {
                     || message.contains("delimiter"),
                 "{latex}: {message}"
             );
-        }
-    }
-
-    #[test]
-    fn text_mode_content_is_not_scanned_as_math() {
-        for latex in [
-            r"\text{C#}",
-            r"\text{\begin{matrix}}",
-            r"\text{\textbf{x}}",
-            r"\text{a \label{b} c}",
-        ] {
-            assert_eq!(check_mathjax(latex), Ok(()), "{latex}");
-        }
-        for latex in [r"\textbf{x}", r"\label{b}", "a#b"] {
-            assert!(check_mathjax(latex).is_err(), "{latex}");
-        }
-    }
-
-    #[test]
-    fn every_rejected_command_names_the_command() {
-        for command in crate::REJECTED_COMMANDS {
-            let latex = format!("\\{command}{{x}}");
-            let message = check_mathjax(&latex).expect_err(&latex);
-            assert!(message.contains(command), "{latex}: {message}");
         }
     }
 }

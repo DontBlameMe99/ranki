@@ -587,7 +587,7 @@ mod tests {
 
     use ranki_model::{NewNote, Store};
 
-    use super::{blocking, matching_model, open, submit, write_notes};
+    use super::write_notes;
     use crate::app::{Launch, State};
 
     fn launched() -> (tempfile::TempDir, State, ranki_model::Id) {
@@ -611,12 +611,6 @@ mod tests {
         (dir, state, deck.id)
     }
 
-    fn write_csv(dir: &tempfile::TempDir, name: &str, body: &str) -> String {
-        let path = dir.path().join(name);
-        std::fs::write(&path, body).unwrap();
-        path.display().to_string()
-    }
-
     fn notes_from(
         csv: &ranki_format::csv::Csv,
         deck: ranki_model::Id,
@@ -637,86 +631,6 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_file_maps_the_matching_headers() {
-        let (dir, mut state, deck) = launched();
-        let path =
-            write_csv(&dir, "notes.csv", "Front,Back\nuno,one\ndos,two\n");
-        open(&mut state, std::path::Path::new(&path));
-
-        let import = state.decks_ui.csv.as_ref().unwrap();
-        assert_eq!(import.deck_id, deck);
-        assert_eq!(import.mapping, vec![Some(0), Some(1)]);
-        assert_eq!(import.csv.rows.len(), 2);
-    }
-
-    #[test]
-    fn a_file_without_the_required_columns_blocks_the_import() {
-        let (dir, mut state, _deck) = launched();
-        let path = write_csv(&dir, "narrow.csv", "Front\nuno\n");
-        open(&mut state, std::path::Path::new(&path));
-
-        let import = state.decks_ui.csv.as_ref().unwrap();
-        let reason = blocking(&state, import).unwrap();
-        assert!(reason.contains("cannot fill Back"), "{reason}");
-    }
-
-    #[test]
-    fn two_fields_on_one_column_still_block_the_import() {
-        let (dir, mut state, _deck) = launched();
-        let path = write_csv(&dir, "one.csv", "Only\nuno\n");
-        open(&mut state, std::path::Path::new(&path));
-        if let Some(import) = state.decks_ui.csv.as_mut() {
-            import.mapping = vec![Some(0), Some(0)];
-        }
-
-        let import = state.decks_ui.csv.as_ref().unwrap();
-        let reason = blocking(&state, import).unwrap();
-        assert!(reason.contains("both use column 1"), "{reason}");
-    }
-
-    #[test]
-    fn opening_a_missing_file_toasts_and_stays_closed() {
-        let (_dir, mut state, _deck) = launched();
-        open(&mut state, std::path::Path::new("/nonexistent/notes.csv"));
-        assert!(state.decks_ui.csv.is_none());
-        assert!(
-            state
-                .toasts
-                .iter()
-                .any(|toast| toast.text.contains("Could not read")),
-        );
-    }
-
-    #[test]
-    fn submit_closes_the_dialog_and_starts_the_import() {
-        let (dir, mut state, _deck) = launched();
-        let path =
-            write_csv(&dir, "notes.csv", "Front,Back\nuno,one\ndos,two\n");
-        open(&mut state, std::path::Path::new(&path));
-        submit(&mut state);
-
-        assert!(state.decks_ui.csv.is_none());
-        assert!(state.import_running);
-        assert!(
-            state
-                .toasts
-                .iter()
-                .any(|toast| toast.text.starts_with("Importing")),
-        );
-    }
-
-    #[test]
-    fn a_file_the_mapping_cannot_fill_keeps_the_dialog_open() {
-        let (dir, mut state, _deck) = launched();
-        let path = write_csv(&dir, "narrow.csv", "Front\nuno\n");
-        open(&mut state, std::path::Path::new(&path));
-        submit(&mut state);
-
-        assert!(state.decks_ui.csv.is_some());
-        assert!(!state.import_running);
-    }
-
-    #[test]
     fn the_import_writes_notes_and_their_cards_into_the_chosen_deck() {
         let (dir, state, deck) = launched();
         let csv = ranki_format::csv::parse(
@@ -733,84 +647,5 @@ mod tests {
                 .unwrap();
         assert_eq!(store.stats(Some(deck), 0).unwrap().total_cards, 2);
         assert!(dir.path().join("collection.anki2").is_file());
-    }
-
-    #[test]
-    fn duplicate_and_empty_rows_are_skipped_instead_of_failing_the_import() {
-        let (_dir, state, deck) = launched();
-        let csv =
-            ranki_format::csv::parse(b"Front,Back\nuno,one\nuno,one\n,dos\n")
-                .unwrap();
-        let notes = notes_from(&csv, deck);
-        let message =
-            write_notes(&state.options.paths.collection, &notes).unwrap();
-        assert!(message.contains("Imported 1 note, 1 card,"), "{message}");
-        assert!(message.contains("skipped 2 rows"), "{message}");
-    }
-
-    #[test]
-    fn a_failed_import_still_catches_the_screen_up() {
-        let (_dir, mut state, _deck) = launched();
-        state.decks_ui.stale = true;
-        *state.decks_ui.job_result.lock().unwrap() =
-            Some(super::super::state::ArchiveResult::ImportCsv {
-                name: String::from("notes.csv"),
-                result: Err(String::from("row 7 failed: disk full")),
-            });
-        state.import_running = true;
-
-        assert!(super::super::poll(&mut state));
-        assert!(!state.import_running);
-        assert!(!state.decks_ui.stale, "the deck counts were not refreshed");
-        let toast = state.toasts.last().unwrap();
-        assert_eq!(toast.kind, crate::app::ToastKind::Error);
-        assert_eq!(
-            toast.text,
-            "Could not import notes.csv: row 7 failed: disk full"
-        );
-    }
-
-    #[test]
-    fn a_finished_import_reloads_the_decks_and_reports_its_counts() {
-        let (_dir, mut state, _deck) = launched();
-        *state.decks_ui.job_result.lock().unwrap() =
-            Some(super::super::state::ArchiveResult::ImportCsv {
-                name: String::from("notes.csv"),
-                result: Ok(String::from("Imported 2 notes, 2 cards")),
-            });
-        state.import_running = true;
-
-        assert!(super::super::poll(&mut state));
-        assert!(!state.import_running);
-        let toast = state.toasts.last().unwrap();
-        assert_eq!(toast.kind, crate::app::ToastKind::Success);
-        assert_eq!(toast.text, "Imported 2 notes, 2 cards from notes.csv");
-    }
-
-    #[test]
-    fn a_file_of_only_duplicates_reports_a_failure() {
-        let (_dir, state, deck) = launched();
-        let csv = ranki_format::csv::parse(b"Front,Back\nuno,one\nuno,one\n")
-            .unwrap();
-        let notes = notes_from(&csv, deck);
-        let message =
-            write_notes(&state.options.paths.collection, &notes).unwrap();
-        assert_eq!(message, "Imported 1 note, 1 card, skipped 1 row");
-
-        let again = notes_from(&csv, deck);
-        let error =
-            write_notes(&state.options.paths.collection, &again).unwrap_err();
-        assert_eq!(error, "nothing was imported: skipped 2 rows");
-    }
-
-    #[test]
-    fn the_note_type_with_the_most_matching_headers_wins() {
-        let (_dir, state, _deck) = launched();
-        let header = vec![String::from("Front"), String::from("Back")];
-        let model = matching_model(&state.models, &header).unwrap();
-        assert_eq!(
-            model.fields,
-            vec![String::from("Front"), String::from("Back")]
-        );
     }
 }

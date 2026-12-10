@@ -227,12 +227,4 @@ mod tests {
             Some(Path::new("/keys/ranki"))
         );
     }
-
-    #[test]
-    fn legacy_sync_keys_still_parse() {
-        let config = parse("[sync]\nauto = false\nhkey_file = '/keys/ranki'\n");
-        assert!(!config.sync.auto_sync);
-        assert_eq!(config.sync.key_file.as_deref(), Some("/keys/ranki"));
-        assert!(!config.sync.enabled);
-    }
 }

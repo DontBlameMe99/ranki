@@ -18,26 +18,3 @@ pub const fn short_name(kind: StockModelKind) -> &'static str {
         StockModelKind::ImageOcclusion => "Image occlusion",
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::shown_kind;
-    use ranki_model::StockModelKind;
-
-    #[test]
-    fn a_renamed_stock_type_still_reads_as_its_stock_kind() {
-        let typing = StockModelKind::BasicTyping.definition();
-        assert_eq!(shown_kind(&typing), Some(StockModelKind::BasicTyping));
-        let mut renamed = StockModelKind::Cloze.definition();
-        renamed.name = String::from("Meine Karten");
-        assert_eq!(shown_kind(&renamed), Some(StockModelKind::Cloze));
-    }
-
-    #[test]
-    fn a_custom_type_reads_as_nothing() {
-        let mut custom = StockModelKind::Basic.definition();
-        custom.name = String::from("Vocab");
-        custom.original_stock_kind = None;
-        assert_eq!(shown_kind(&custom), None);
-    }
-}

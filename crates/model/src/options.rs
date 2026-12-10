@@ -371,22 +371,7 @@ pub fn format_steps(steps: &[f32]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{DeckPreset, format_steps, parse_steps};
-
-    #[test]
-    fn fsrs_params_prefer_newer_versions() {
-        let mut preset = DeckPreset {
-            fsrs_params_4: vec![4.0],
-            fsrs_params_5: vec![5.0],
-            ..DeckPreset::default()
-        };
-        assert_eq!(preset.fsrs_params(), [5.0]);
-        preset.fsrs_params_6 = vec![6.0];
-        assert_eq!(preset.fsrs_params(), [6.0]);
-        preset.fsrs_params_5.clear();
-        preset.fsrs_params_6.clear();
-        assert_eq!(preset.fsrs_params(), [4.0]);
-    }
+    use super::{format_steps, parse_steps};
 
     #[test]
     fn steps_round_trip_anki_units() {

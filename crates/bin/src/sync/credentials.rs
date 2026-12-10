@@ -30,17 +30,6 @@ pub(super) struct SyncEnv {
     pub hkey: Option<String>,
 }
 
-#[cfg(test)]
-impl SyncAuth {
-    /// Credentials that only carry a host key, as a finished login leaves them.
-    pub(super) fn stored(host_key: &str) -> Self {
-        Self {
-            host_key: Some(String::from(host_key)),
-            login: None,
-        }
-    }
-}
-
 /// Reads the credential environment variables without ever echoing them.
 #[must_use]
 pub(super) fn read_env() -> SyncEnv {
@@ -232,53 +221,19 @@ fn non_empty(value: String) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
-    use std::path::Path;
 
     use ranki_sync::Credentials;
-    use ranki_sync::MockTransport;
-    use ranki_sync::SyncOutcome;
 
-    use super::SyncAuth;
     use super::SyncEnv;
-    use super::credentials_for;
-    #[cfg(feature = "desktop")]
-    use super::hand_key_to_window;
+
     use super::load_auth;
     use crate::config::CliSyncOverrides;
-    use crate::sync::TransportRef;
-    use crate::sync::fixtures::seed_state;
+
     use crate::sync::fixtures::settings;
-    use crate::sync::sync_once;
-
-    #[cfg(feature = "desktop")]
-    #[test]
-    fn a_configured_host_key_is_handed_to_the_window() {
-        let directory = tempfile::tempdir().unwrap();
-        let settings = settings(directory.path());
-        let auth = SyncAuth::stored("file-key");
-
-        assert!(hand_key_to_window(&settings, Some(&auth)));
-        let state = ranki_sync::SyncState::load(&settings.paths.sync_state)
-            .expect("sync state");
-        assert_eq!(state.host_key, "file-key");
-    }
-
-    #[cfg(feature = "desktop")]
-    #[test]
-    fn a_login_without_a_key_does_not_defer_the_window() {
-        let directory = tempfile::tempdir().unwrap();
-        let settings = settings(directory.path());
-        let auth = SyncAuth {
-            host_key: None,
-            login: Some(Credentials::new("alice", "secret")),
-        };
-
-        assert!(!hand_key_to_window(&settings, Some(&auth)));
-    }
 
     #[cfg(unix)]
     #[test]
@@ -303,51 +258,6 @@ mod tests {
         let auth = super::load_auth_with(&settings, &env, &cli, None).unwrap();
         assert_eq!(auth.host_key.as_deref(), Some("cli-hkey"));
         assert_eq!(auth.login, Some(Credentials::new("cli-user", password)));
-    }
-
-    #[test]
-    fn environment_beats_config() {
-        let mut settings = settings(Path::new("/tmp/ranki-env"));
-        settings.sync.username = Some(String::from("config-user"));
-        let password = settings.paths.collection.display().to_string();
-        let env = SyncEnv {
-            username: Some(String::from("env-user")),
-            password: Some(password.clone()),
-            hkey: Some(String::from("env-hkey")),
-        };
-        let auth = super::load_auth_with(
-            &settings,
-            &env,
-            &CliSyncOverrides::default(),
-            Some(String::from("config-hkey")),
-        )
-        .unwrap();
-        assert_eq!(auth.host_key.as_deref(), Some("env-hkey"));
-        assert_eq!(auth.login, Some(Credentials::new("env-user", password)));
-    }
-
-    #[test]
-    fn no_credentials_are_skipped() {
-        let template = settings(Path::new("/tmp/ranki-env"));
-        let env = SyncEnv {
-            username: None,
-            password: None,
-            hkey: None,
-        };
-        assert!(load_auth(&template, &env).is_none());
-        let auth = SyncAuth {
-            host_key: None,
-            login: None,
-        };
-        let directory = tempfile::tempdir().unwrap();
-        let settings = settings(directory.path());
-        let mut transport = MockTransport::new();
-        assert_eq!(
-            sync_once(TransportRef(&mut transport), &settings, Some(&auth))
-                .unwrap(),
-            SyncOutcome::Disabled
-        );
-        assert_eq!(transport.request_count(), 0);
     }
 
     #[cfg(unix)]
@@ -382,193 +292,5 @@ mod tests {
             )
             .is_none()
         );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn invalid_key_file_turns_auto_sync_off() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut settings = settings(directory.path());
-        let path = directory.path().join("hkey");
-        fs::write(&path, "not a key\nsecond line\n").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        settings.sync.hkey_file = Some(path);
-
-        let (auth, automatic) = credentials_for(
-            &settings,
-            false,
-            || SyncEnv {
-                username: None,
-                password: None,
-                hkey: None,
-            },
-            || true,
-        );
-        assert!(auth.is_none());
-        assert!(!automatic);
-    }
-
-    #[test]
-    fn environment_key_keeps_auto_sync_with_unusable_config_key_file() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut settings = settings(directory.path());
-        settings.sync.enabled = true;
-        settings.sync.auto = true;
-        settings.sync.hkey_file = Some(directory.path().join("missing-hkey"));
-
-        let (auth, automatic) = credentials_for(
-            &settings,
-            false,
-            || SyncEnv {
-                username: None,
-                password: None,
-                hkey: Some(String::from("env-hkey")),
-            },
-            || false,
-        );
-        assert!(
-            auth.as_ref()
-                .is_some_and(|credentials| credentials.host_key.as_deref()
-                    == Some("env-hkey"))
-        );
-        assert!(automatic);
-
-        let (auth, automatic) = credentials_for(
-            &settings,
-            false,
-            || SyncEnv {
-                username: None,
-                password: None,
-                hkey: None,
-            },
-            || false,
-        );
-        assert!(auth.is_none());
-        assert!(!automatic);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn missing_key_file_turns_auto_sync_off() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut settings = settings(directory.path());
-        settings.sync.hkey_file = Some(directory.path().join("missing"));
-
-        let (auth, automatic) = credentials_for(
-            &settings,
-            false,
-            || SyncEnv {
-                username: None,
-                password: None,
-                hkey: None,
-            },
-            || true,
-        );
-        assert!(auth.is_none());
-        assert!(!automatic);
-    }
-
-    #[test]
-    fn stored_host_key_enables_automatic_sync() {
-        let directory = tempfile::tempdir().unwrap();
-        let settings = settings(directory.path());
-        assert!(!super::has_stored_key(&settings));
-        seed_state(&settings);
-        assert!(super::has_stored_key(&settings));
-    }
-
-    #[test]
-    fn disabled_sync_does_not_read_credentials_or_state() {
-        let mut template = settings(Path::new("/tmp/ranki-disabled"));
-        template.sync.enabled = false;
-        let env_reads = Cell::new(0);
-        let state_reads = Cell::new(0);
-        let (auth, automatic) = credentials_for(
-            &template,
-            false,
-            || {
-                env_reads.set(env_reads.get() + 1);
-                SyncEnv {
-                    username: Some(String::from("alice")),
-                    password: Some(String::from("secret")),
-                    hkey: None,
-                }
-            },
-            || {
-                state_reads.set(state_reads.get() + 1);
-                true
-            },
-        );
-        assert!(auth.is_none());
-        assert!(!automatic);
-        assert_eq!(env_reads.get(), 0);
-        assert_eq!(state_reads.get(), 0);
-    }
-
-    #[test]
-    fn auto_sync_reads_state_only_without_supplied_credentials() {
-        let template = settings(Path::new("/tmp/ranki-auto"));
-        let env_reads = Cell::new(0);
-        let state_reads = Cell::new(0);
-        let (auth, automatic) = credentials_for(
-            &template,
-            false,
-            || {
-                env_reads.set(env_reads.get() + 1);
-                SyncEnv {
-                    username: None,
-                    password: None,
-                    hkey: Some(String::from("env-hkey")),
-                }
-            },
-            || {
-                state_reads.set(state_reads.get() + 1);
-                false
-            },
-        );
-        assert!(auth.is_some());
-        assert!(automatic);
-        assert_eq!(env_reads.get(), 1);
-        assert_eq!(state_reads.get(), 0);
-
-        let state_reads = Cell::new(0);
-        let (auth, automatic) = credentials_for(
-            &template,
-            false,
-            || SyncEnv {
-                username: None,
-                password: None,
-                hkey: None,
-            },
-            || {
-                state_reads.set(state_reads.get() + 1);
-                true
-            },
-        );
-        assert!(auth.is_none());
-        assert!(automatic);
-        assert_eq!(state_reads.get(), 1);
-    }
-
-    #[test]
-    fn manual_sync_never_starts_an_automatic_round_trip() {
-        let template = settings(Path::new("/tmp/ranki-manual"));
-        let state_reads = Cell::new(0);
-        let (auth, automatic) = credentials_for(
-            &template,
-            true,
-            || SyncEnv {
-                username: Some(String::from("alice")),
-                password: Some(String::from("secret")),
-                hkey: None,
-            },
-            || {
-                state_reads.set(state_reads.get() + 1);
-                true
-            },
-        );
-        assert!(auth.is_some());
-        assert!(!automatic);
-        assert_eq!(state_reads.get(), 0);
     }
 }

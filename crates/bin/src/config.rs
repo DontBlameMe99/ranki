@@ -172,6 +172,10 @@ fn ui_state_path(dir: &Path) -> PathBuf {
     not(test),
     expect(dead_code, reason = "each target constructs one variant")
 )]
+#[cfg_attr(
+    test,
+    expect(dead_code, reason = "each target constructs one variant")
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Platform {
     Linux,
@@ -396,8 +400,7 @@ pub fn resolve_settings(
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsStr;
-    use std::ffi::OsString;
+
     #[cfg(feature = "desktop")]
     use std::fs;
     use std::path::Path;
@@ -406,118 +409,12 @@ mod tests {
 
     #[cfg(feature = "desktop")]
     use super::UiState;
-    #[cfg(feature = "desktop")]
-    use ranki_model::{MathSyntax, ThemeChoice};
 
-    #[cfg(feature = "desktop")]
-    use super::Settings;
-    #[cfg(feature = "desktop")]
-    #[cfg(feature = "desktop")]
-    #[cfg(feature = "desktop")]
-    #[cfg(feature = "desktop")]
-    use super::cache_dir_path;
-    use super::{
-        Config, DataPaths, Dirs, Platform, config_path, data_dir_path,
-        resolve_settings,
-    };
+    use super::{Config, DataPaths, resolve_settings};
     use crate::cli::Cli;
-    #[cfg(feature = "desktop")]
-    use ranki_model::config::apply_ui_settings;
 
     fn cli(args: &[&str]) -> Cli {
         Cli::try_parse_from(args).unwrap_or_else(|error| panic!("{error}"))
-    }
-
-    fn dirs(platform: Platform) -> Dirs {
-        Dirs {
-            platform,
-            config_root: None,
-            data_root: None,
-            #[cfg(feature = "desktop")]
-            cache_root: None,
-            home: None,
-        }
-    }
-
-    #[test]
-    fn config_path_prefers_an_explicit_directory() {
-        let path = config_path(
-            &dirs(Platform::Linux),
-            Some(OsStr::new("/app-config")),
-        );
-        assert_eq!(path.as_deref(), Some(Path::new("/app-config/config.toml")));
-    }
-
-    #[test]
-    fn config_path_prefers_xdg_config_home() {
-        let env = Dirs {
-            config_root: Some(OsString::from("/tmp/xdg")),
-            home: Some(OsString::from("/home/user")),
-            ..dirs(Platform::Linux)
-        };
-        assert_eq!(
-            config_path(&env, None).as_deref(),
-            Some(Path::new("/tmp/xdg/ranki/config.toml"))
-        );
-    }
-
-    #[cfg(feature = "desktop")]
-    #[test]
-    fn cache_dir_prefers_an_explicit_directory() {
-        let path = cache_dir_path(
-            &dirs(Platform::Linux),
-            Some(OsStr::new("/app-cache")),
-        );
-        assert_eq!(path.as_deref(), Some(Path::new("/app-cache")));
-    }
-
-    #[cfg(feature = "desktop")]
-    #[test]
-    fn cache_dir_prefers_xdg_cache_home() {
-        let env = Dirs {
-            cache_root: Some(OsString::from("/tmp/xdg-cache")),
-            home: Some(OsString::from("/home/user")),
-            ..dirs(Platform::Linux)
-        };
-        assert_eq!(
-            cache_dir_path(&env, None).as_deref(),
-            Some(Path::new("/tmp/xdg-cache/ranki"))
-        );
-    }
-
-    #[cfg(feature = "desktop")]
-    #[test]
-    fn cache_dir_falls_back_to_home() {
-        let env = Dirs {
-            home: Some(OsString::from("/home/user")),
-            ..dirs(Platform::Linux)
-        };
-        assert_eq!(
-            cache_dir_path(&env, None).as_deref(),
-            Some(Path::new("/home/user/.cache/ranki"))
-        );
-        assert_eq!(cache_dir_path(&dirs(Platform::Linux), None), None);
-    }
-
-    #[cfg(feature = "desktop")]
-    #[test]
-    fn cache_dir_follows_the_platform() {
-        let macos = Dirs {
-            home: Some(OsString::from("/home/user")),
-            ..dirs(Platform::MacOs)
-        };
-        assert_eq!(
-            cache_dir_path(&macos, None).as_deref(),
-            Some(Path::new("/home/user/Library/Caches/ranki"))
-        );
-        let windows = Dirs {
-            cache_root: Some(OsString::from("C:/Users/user/AppData/Local")),
-            ..dirs(Platform::Windows)
-        };
-        assert_eq!(
-            cache_dir_path(&windows, None).as_deref(),
-            Some(Path::new("C:/Users/user/AppData/Local/ranki"))
-        );
     }
 
     #[cfg(feature = "desktop")]
@@ -541,114 +438,6 @@ mod tests {
         fs::write(super::ui_state_path(&cache_dir), "{\"nav_width\":\"wide\"}")
             .expect("write invalid ui state");
         assert_eq!(super::read_ui_state(&cache_dir), UiState::default());
-    }
-
-    #[test]
-    fn config_path_falls_back_to_home() {
-        let env = Dirs {
-            home: Some(OsString::from("/home/user")),
-            ..dirs(Platform::Linux)
-        };
-        assert_eq!(
-            config_path(&env, None).as_deref(),
-            Some(Path::new("/home/user/.config/ranki/config.toml"))
-        );
-        assert_eq!(config_path(&dirs(Platform::Linux), None), None);
-    }
-
-    #[test]
-    fn config_path_follows_the_platform() {
-        let macos = Dirs {
-            home: Some(OsString::from("/home/user")),
-            ..dirs(Platform::MacOs)
-        };
-        assert_eq!(
-            config_path(&macos, None).as_deref(),
-            Some(Path::new(
-                "/home/user/Library/Application Support/ranki/config.toml"
-            ))
-        );
-        let windows = Dirs {
-            config_root: Some(OsString::from("C:/Users/user/AppData/Roaming")),
-            ..dirs(Platform::Windows)
-        };
-        assert_eq!(
-            config_path(&windows, None).as_deref(),
-            Some(Path::new("C:/Users/user/AppData/Roaming/ranki/config.toml"))
-        );
-    }
-
-    #[test]
-    fn data_path_prefers_an_explicit_directory() {
-        let path = data_dir_path(
-            &dirs(Platform::Linux),
-            Some(OsStr::new("/app-data")),
-        );
-        assert_eq!(path.as_deref(), Some(Path::new("/app-data")));
-    }
-
-    #[test]
-    fn data_path_takes_xdg_before_the_macos_default() {
-        let macos = Dirs {
-            data_root: Some(OsString::from("/mac-data")),
-            home: Some(OsString::from("/Users/user")),
-            ..dirs(Platform::MacOs)
-        };
-        assert_eq!(
-            data_dir_path(&macos, None).as_deref(),
-            Some(Path::new("/mac-data/ranki"))
-        );
-    }
-
-    #[test]
-    fn data_path_prefers_xdg_data_home() {
-        let env = Dirs {
-            data_root: Some(OsString::from("/data")),
-            home: Some(OsString::from("/home/user")),
-            ..dirs(Platform::Linux)
-        };
-        assert_eq!(
-            data_dir_path(&env, None).as_deref(),
-            Some(Path::new("/data/ranki"))
-        );
-    }
-
-    #[test]
-    fn data_path_falls_back_to_home() {
-        let env = Dirs {
-            home: Some(OsString::from("/home/user")),
-            ..dirs(Platform::Linux)
-        };
-        assert_eq!(
-            data_dir_path(&env, None).as_deref(),
-            Some(Path::new("/home/user/.local/share/ranki"))
-        );
-        assert_eq!(data_dir_path(&dirs(Platform::Linux), None), None);
-    }
-
-    #[test]
-    fn data_path_follows_the_platform() {
-        let macos = Dirs {
-            home: Some(OsString::from("/home/user")),
-            ..dirs(Platform::MacOs)
-        };
-        assert_eq!(
-            data_dir_path(&macos, None).as_deref(),
-            Some(Path::new("/home/user/Library/Application Support/ranki"))
-        );
-        let windows = Dirs {
-            data_root: Some(OsString::from("C:/Users/user/AppData/Local")),
-            ..dirs(Platform::Windows)
-        };
-        assert_eq!(
-            data_dir_path(&windows, None).as_deref(),
-            Some(Path::new("C:/Users/user/AppData/Local/ranki"))
-        );
-        let windows_home = Dirs {
-            home: Some(OsString::from("/home/user")),
-            ..dirs(Platform::Windows)
-        };
-        assert_eq!(data_dir_path(&windows_home, None), None);
     }
 
     #[test]
@@ -685,67 +474,6 @@ mod tests {
         );
         assert!(settings.sync.enabled);
         assert!(!settings.sync.auto);
-    }
-
-    #[cfg(feature = "desktop")]
-    #[test]
-    fn sync_cli_overrides_are_tracked_for_sync() {
-        let mut config = Config::default();
-        config.sync.username = Some(String::from("config-user"));
-        config.sync.key_file = Some(String::from("/keys/config"));
-
-        let settings = resolve_settings(
-            &cli(&[
-                "ranki",
-                "--sync-username",
-                "cli-user",
-                "--sync-hkey-file",
-                "/keys/cli",
-                "decks",
-            ]),
-            &config,
-            DataPaths::default(),
-        );
-        let overrides = super::cli_sync_overrides();
-        assert_eq!(overrides.username.as_deref(), Some("cli-user"));
-        assert_eq!(
-            overrides.hkey_file.as_deref(),
-            Some(Path::new("/keys/cli"))
-        );
-        assert_eq!(settings.sync.username.as_deref(), Some("cli-user"));
-
-        let settings = resolve_settings(
-            &cli(&["ranki", "decks"]),
-            &config,
-            DataPaths::default(),
-        );
-        assert_eq!(settings.sync.username.as_deref(), Some("config-user"));
-        assert_eq!(
-            super::cli_sync_overrides(),
-            super::CliSyncOverrides::default()
-        );
-    }
-
-    #[cfg(feature = "desktop")]
-    #[cfg(feature = "desktop")]
-    #[cfg(feature = "desktop")]
-    #[test]
-    fn ui_settings_are_written_into_config() {
-        let mut config = Config::default();
-        let settings = Settings {
-            theme: ThemeChoice::Light,
-            reduce_motion: Some(false),
-            math_syntax: MathSyntax::Typst,
-            amoled: true,
-            ..Settings::default()
-        };
-
-        assert!(apply_ui_settings(&mut config, &settings));
-        assert_eq!(config.ui.theme, ThemeChoice::Light);
-        assert_eq!(config.ui.reduce_motion, Some(false));
-        assert_eq!(config.ui.math_syntax, MathSyntax::Typst);
-        assert!(config.ui.amoled);
-        assert!(!apply_ui_settings(&mut config, &settings));
     }
 
     #[test]

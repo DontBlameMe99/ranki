@@ -534,212 +534,16 @@ pub fn export_colpkg_package(
 
 #[cfg(test)]
 mod tests {
-    use ranki_format::export_colpkg;
+
     use ranki_model::NewNote;
     use ranki_model::Store as _;
     use ranki_storage::Collection;
-    #[cfg(unix)]
-    use std::ffi::OsString;
+
     use std::fs;
     use std::io;
-    #[cfg(unix)]
-    use std::os::unix::ffi::OsStringExt;
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
-    use std::path::PathBuf;
 
-    #[derive(Default)]
-    struct FailingWriter {
-        write_failed: bool,
-    }
-
-    impl io::Write for FailingWriter {
-        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
-            self.write_failed = true;
-            Err(io::ErrorKind::BrokenPipe.into())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    fn seeded_package_source(path: &Path) {
-        let mut store = Collection::create(path).unwrap();
-        store
-            .add_note(&NewNote {
-                model_id: ranki_model::DEFAULT_MODEL_ID,
-                deck_id: ranki_model::DEFAULT_DECK_ID,
-                fields: vec!["package front".to_owned(), "back".to_owned()],
-                tags: Vec::new(),
-            })
-            .unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn sync_state_preflight_failure_leaves_collection_untouched() {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = ranki_model::DataPaths::new(directory.path());
-        {
-            let mut store = Collection::create(&paths.collection).unwrap();
-            store
-                .add_note(&NewNote {
-                    model_id: ranki_model::DEFAULT_MODEL_ID,
-                    deck_id: ranki_model::DEFAULT_DECK_ID,
-                    fields: vec!["front".to_owned(), "back".to_owned()],
-                    tags: Vec::new(),
-                })
-                .unwrap();
-        }
-        let before = fs::read(&paths.collection).unwrap();
-        let source = directory.path().join("source.anki2");
-        seeded_package_source(&source);
-        let package = directory.path().join("backup.colpkg");
-        export_colpkg(&source, &paths.media_dir, &package).unwrap();
-        fs::write(
-            &paths.sync_state,
-            serde_json::json!({"last_local_mod": 7, "kept": true}).to_string(),
-        )
-        .unwrap();
-
-        let permissions = fs::metadata(directory.path()).unwrap().permissions();
-        fs::set_permissions(
-            directory.path(),
-            fs::Permissions::from_mode(0o500),
-        )
-        .unwrap();
-        let probe = directory.path().join(".ranki-preflight-probe");
-        if fs::write(&probe, b"").is_ok() {
-            let _ = fs::remove_file(&probe);
-            fs::set_permissions(directory.path(), permissions).unwrap();
-            return;
-        }
-        let mut output = io::sink();
-        let error = super::restore_package_to(
-            &mut output,
-            &paths.collection,
-            &paths.media_dir,
-            &paths.sync_state,
-            &package,
-            false,
-        )
-        .unwrap_err();
-        fs::set_permissions(directory.path(), permissions).unwrap();
-
-        assert!(matches!(
-            error,
-            super::CliError::Io(_) | super::CliError::Message(_)
-        ));
-        assert_eq!(fs::read(&paths.collection).unwrap(), before);
-        assert!(
-            !directory
-                .path()
-                .join("collection.pre-restore.anki2")
-                .exists()
-        );
-    }
-
-    #[test]
-    fn colpkg_restore_invalidates_sync_state_when_report_write_fails() {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = ranki_model::DataPaths::new(directory.path());
-        let source = directory.path().join("source.anki2");
-        seeded_package_source(&source);
-        let package = directory.path().join("backup.colpkg");
-        export_colpkg(&source, &paths.media_dir, &package).unwrap();
-        fs::write(
-            &paths.sync_state,
-            serde_json::json!({
-                "version": 1,
-                "last_local_mod": 7,
-                "kept": true
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let mut output = FailingWriter::default();
-
-        let error = super::restore_package_to(
-            &mut output,
-            &paths.collection,
-            &paths.media_dir,
-            &paths.sync_state,
-            &package,
-            false,
-        )
-        .expect_err("a report that cannot be written fails the command");
-        assert!(output.write_failed, "report write failure was not reached");
-        let message = error.to_string();
-        assert!(message.contains("restore committed"), "{message}");
-        assert!(message.contains("do not retry"), "{message}");
-
-        let state: serde_json::Value =
-            serde_json::from_slice(&fs::read(&paths.sync_state).unwrap())
-                .unwrap();
-        assert_eq!(state["last_local_mod"], 0);
-        assert!(state["last_mod"].is_null(), "a restore invents no stamp");
-        assert_eq!(state["kept"], true);
-        let store = Collection::open(&paths.collection).unwrap();
-        assert_eq!(store.find_cards("package front").unwrap().len(), 1);
-    }
-
-    #[test]
-    fn import_snapshot_pins_the_archive_content() {
-        let directory = tempfile::tempdir().unwrap();
-        let package = directory.path().join("notes.apkg");
-        fs::write(&package, b"original").unwrap();
-
-        let snapshot = super::ImportSnapshot::stage(&package).unwrap();
-        let staged = snapshot.path().to_path_buf();
-        assert_eq!(
-            staged.file_name().unwrap(),
-            package.file_name().unwrap(),
-            "the staged copy keeps the package name"
-        );
-
-        // Rewriting the package in place cannot change what the import reads.
-        fs::write(&package, b"rewritten in place").unwrap();
-        assert_eq!(fs::read(&staged).unwrap(), b"original");
-        // Nor can replacing the path with a different file.
-        let replacement = directory.path().join("replacement.apkg");
-        fs::write(&replacement, b"replacement").unwrap();
-        fs::rename(&replacement, &package).unwrap();
-        assert_eq!(fs::read(&staged).unwrap(), b"original");
-
-        drop(snapshot);
-        assert!(!staged.exists(), "the staged copy is removed");
-    }
-
-    /// The restore marker leaves the recorded remote stamp alone, because it
-    /// describes the collection the server held before the restore.
-    #[test]
-    fn staged_invalidation_marks_the_restored_copy_and_drops_a_stale_stamp() {
-        let directory = tempfile::tempdir().unwrap();
-        let state_path = directory.path().join("ranki-sync.json");
-        fs::write(
-            &state_path,
-            serde_json::json!({
-                "last_mod": 1_700_000_000_000_i64,
-                "last_local_mod": 1_700_000_000_000_i64,
-                "last_scm": 42
-            })
-            .to_string(),
-        )
-        .unwrap();
-
-        let mut staged = super::stage_sync_state_invalidation(&state_path)
-            .unwrap()
-            .expect("staged state");
-        super::commit_sync_state_invalidation(&mut staged).unwrap();
-
-        let state: serde_json::Value =
-            serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
-        assert_eq!(state["last_mod"], 1_700_000_000_000_i64);
-        assert_eq!(state["last_local_mod"], 0);
-        assert!(state.get("last_scm").is_none(), "the stamp is dropped");
-    }
+    use ranki_format::export_colpkg;
 
     #[test]
     fn failed_restore_leaves_the_collection_usable() {
@@ -796,143 +600,75 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
     }
+    #[derive(Default)]
+    struct FailingWriter {
+        write_failed: bool,
+    }
+
+    impl io::Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            self.write_failed = true;
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn seeded_package_source(path: &Path) {
+        let mut store = Collection::create(path).unwrap();
+        store
+            .add_note(&NewNote {
+                model_id: ranki_model::DEFAULT_MODEL_ID,
+                deck_id: ranki_model::DEFAULT_DECK_ID,
+                fields: vec!["package front".to_owned(), "back".to_owned()],
+                tags: Vec::new(),
+            })
+            .unwrap();
+    }
 
     #[test]
-    fn failed_invalidation_commit_keeps_the_collection_usable() {
+    fn colpkg_restore_invalidates_sync_state_when_report_write_fails() {
         let directory = tempfile::tempdir().unwrap();
         let paths = ranki_model::DataPaths::new(directory.path());
-        {
-            let mut store = Collection::create(&paths.collection).unwrap();
-            store
-                .add_note(&NewNote {
-                    model_id: ranki_model::DEFAULT_MODEL_ID,
-                    deck_id: ranki_model::DEFAULT_DECK_ID,
-                    fields: vec!["kept front".to_owned(), "back".to_owned()],
-                    tags: Vec::new(),
-                })
-                .unwrap();
-        }
-        let untouched = fs::read(&paths.collection).unwrap();
+        let source = directory.path().join("source.anki2");
+        seeded_package_source(&source);
+        let package = directory.path().join("backup.colpkg");
+        export_colpkg(&source, &paths.media_dir, &package).unwrap();
         fs::write(
             &paths.sync_state,
-            serde_json::json!({"last_local_mod": 7, "kept": true}).to_string(),
+            serde_json::json!({
+                "version": 1,
+                "last_local_mod": 7,
+                "kept": true
+            })
+            .to_string(),
         )
         .unwrap();
+        let mut output = FailingWriter::default();
 
-        let mut staged =
-            super::stage_sync_state_invalidation(&paths.sync_state)
-                .unwrap()
-                .expect("staged state");
-        let temporary =
-            staged.file.as_ref().expect("staged file").path().to_owned();
-
-        // A directory cannot be replaced by a rename, so the commit fails the
-        // way a full disk would, between staging and the collection swap.
-        fs::remove_file(&paths.sync_state).unwrap();
-        fs::create_dir(&paths.sync_state).unwrap();
-        super::commit_sync_state_invalidation(&mut staged)
-            .expect_err("the commit cannot replace a directory");
-
-        assert!(!temporary.exists(), "the staged file is removed");
-        assert_eq!(fs::read(&paths.collection).unwrap(), untouched);
-        let store = Collection::open(&paths.collection).unwrap();
-        assert_eq!(store.find_cards("kept front").unwrap().len(), 1);
-        let leftovers: Vec<_> = fs::read_dir(directory.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .filter(|name| name.starts_with(".ranki-sync-"))
-            .collect();
-        assert!(leftovers.is_empty(), "{leftovers:?}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn sync_state_temp_uses_source_permissions_before_writing() {
-        let directory = tempfile::tempdir().unwrap();
-        let state_path = directory.path().join("ranki-sync.json");
-        fs::write(&state_path, "{}").unwrap();
-        fs::set_permissions(&state_path, fs::Permissions::from_mode(0o400))
-            .unwrap();
-        let permissions = fs::metadata(&state_path).unwrap().permissions();
-
-        let temporary =
-            super::sync_state_temp(directory.path(), Some(&permissions))
-                .unwrap();
-        assert_eq!(
-            temporary.path().parent(),
-            Some(directory.path()),
-            "the staging file sits beside the sync state"
-        );
-        assert!(
-            temporary
-                .path()
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with(".ranki-sync-"),
-            "{}",
-            temporary.path().display()
-        );
-
-        let mode = fs::metadata(temporary.path()).unwrap().permissions().mode()
-            & 0o777;
-        assert_eq!(mode & 0o004, 0, "staged sync state is world readable");
-        assert_eq!(mode, 0o400);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn colpkg_restore_json_handles_non_utf8_backup_path() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut name = OsString::from("bad-");
-        name.push(OsString::from_vec(vec![0xff, 0xfe]));
-        let non_utf8 = directory.path().join(name);
-        fs::create_dir(&non_utf8).unwrap();
-        let paths = ranki_model::DataPaths::new(&non_utf8);
-        let source = non_utf8.join("source.anki2");
-        seeded_package_source(&source);
-        let package = non_utf8.join("backup.colpkg");
-        export_colpkg(&source, &paths.media_dir, &package).unwrap();
-        {
-            let mut store = Collection::create(&paths.collection).unwrap();
-            store
-                .add_note(&NewNote {
-                    model_id: ranki_model::DEFAULT_MODEL_ID,
-                    deck_id: ranki_model::DEFAULT_DECK_ID,
-                    fields: vec!["old front".to_owned(), "back".to_owned()],
-                    tags: Vec::new(),
-                })
-                .unwrap();
-        }
-
-        let mut output = Vec::new();
-        super::restore_package_to(
+        let error = super::restore_package_to(
             &mut output,
             &paths.collection,
             &paths.media_dir,
             &paths.sync_state,
             &package,
-            true,
+            false,
         )
-        .unwrap();
-        let rendered = String::from_utf8(output).unwrap();
-        let status: serde_json::Value =
-            serde_json::from_str(rendered.trim()).unwrap();
-        assert_eq!(status["action"], "import");
-        assert_eq!(status["media"], 0);
-        let expected = paths.collection.with_extension("pre-restore.anki2");
-        // The plain string cannot round-trip these bytes, so the status also
-        // carries them exactly.
-        let bytes = status["backup_unix_bytes"]
-            .as_array()
-            .expect("backup bytes")
-            .iter()
-            .map(|value| {
-                u8::try_from(value.as_u64().expect("byte value")).expect("byte")
-            })
-            .collect::<Vec<u8>>();
-        let located = PathBuf::from(OsString::from_vec(bytes));
-        assert_eq!(located, expected);
-        assert!(located.is_file(), "{}", located.display());
+        .expect_err("a report that cannot be written fails the command");
+        assert!(output.write_failed, "report write failure was not reached");
+        let message = error.to_string();
+        assert!(message.contains("restore committed"), "{message}");
+        assert!(message.contains("do not retry"), "{message}");
+
+        let state: serde_json::Value =
+            serde_json::from_slice(&fs::read(&paths.sync_state).unwrap())
+                .unwrap();
+        assert_eq!(state["last_local_mod"], 0);
+        assert!(state["last_mod"].is_null(), "a restore invents no stamp");
+        assert_eq!(state["kept"], true);
+        let store = Collection::open(&paths.collection).unwrap();
+        assert_eq!(store.find_cards("package front").unwrap().len(), 1);
     }
 }

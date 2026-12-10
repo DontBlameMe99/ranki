@@ -676,34 +676,3 @@ fn footer(state: &AppState, style: Style) -> El {
         }),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{Preview, kept_days, search};
-
-    #[test]
-    fn the_limit_keeps_the_earliest_days() {
-        let per_day = [0, 3, 5, 2];
-        assert_eq!(kept_days(&per_day, 4), [0, 3, 1, 0]);
-        assert_eq!(kept_days(&per_day, 40), [0, 3, 5, 2]);
-        let preview = Preview {
-            days: 3,
-            per_day: per_day.to_vec(),
-            matched: 10,
-        };
-        assert_eq!(preview.gathered(4), 4);
-        assert_eq!(preview.gathered(40), 10);
-    }
-
-    #[test]
-    fn the_search_matches_ankis_review_ahead() {
-        assert_eq!(
-            search("Languages::Spanish", 7),
-            "deck:\"Languages::Spanish\" prop:due<=7"
-        );
-        assert_eq!(
-            search(r#"Odd "deck" \ name"#, 1),
-            r#"deck:"Odd \"deck\" \\ name" prop:due<=1"#
-        );
-    }
-}

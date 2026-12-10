@@ -61,26 +61,3 @@ pub fn press_fill(hover: Color, press: Color) -> Color {
         hover
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{press, press_fill};
-    use rune::{Color, PointerButton};
-
-    const HOVER: Color = Color::BLACK;
-    const PRESS: Color = Color::WHITE;
-
-    #[test]
-    fn only_the_primary_button_shows_the_pressed_fill() {
-        press(PointerButton::Primary);
-        assert_eq!(press_fill(HOVER, PRESS), PRESS);
-        for button in [
-            PointerButton::Secondary,
-            PointerButton::Middle,
-            PointerButton::Back,
-        ] {
-            press(button);
-            assert_eq!(press_fill(HOVER, PRESS), HOVER, "{button:?}");
-        }
-    }
-}

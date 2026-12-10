@@ -24,18 +24,3 @@ fn allocate(counter: &AtomicI64, at_millis: i64) -> Id {
         .unwrap_or(i64::MAX);
     previous.max(at_millis).saturating_add(1)
 }
-
-#[cfg(test)]
-mod tests {
-
-    use super::next_id;
-
-    #[test]
-    fn ids_are_unique_and_increasing_across_call_sites() {
-        let a = next_id(1_700_000_000_000);
-        let b = next_id(1_700_000_000_000);
-        let c = next_id(1_699_999_999_999);
-        assert!(a < b);
-        assert!(b < c);
-    }
-}

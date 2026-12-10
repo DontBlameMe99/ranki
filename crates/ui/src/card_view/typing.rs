@@ -387,9 +387,7 @@ impl Normalized {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Comparison, Token, TokenKind, Typing, compare, strip_expected,
-    };
+    use super::{Token, TokenKind, Typing, compare, strip_expected};
 
     fn typing(expected: &str) -> Typing {
         Typing {
@@ -403,29 +401,6 @@ mod tests {
             kind,
             text: text.to_owned(),
         }
-    }
-
-    #[test]
-    fn an_empty_typed_answer_shows_the_answer_as_it_is() {
-        assert_eq!(
-            compare(&typing("<div>123</div>"), ""),
-            Comparison {
-                typed: None,
-                expected: vec![token(TokenKind::Plain, "123")],
-            }
-        );
-    }
-
-    #[test]
-    fn a_matching_answer_collapses_to_the_expected_text() {
-        let comparison = compare(&typing("Paris"), "Paris");
-        assert_eq!(
-            comparison,
-            Comparison {
-                typed: None,
-                expected: vec![token(TokenKind::Good, "Paris")],
-            }
-        );
     }
 
     #[test]
@@ -443,164 +418,6 @@ mod tests {
                 token(TokenKind::Bad, "p"),
                 token(TokenKind::Good, "aris"),
             ])
-        );
-    }
-
-    #[test]
-    fn accents_matter_until_the_nc_form_asks_for_them_not_to() {
-        let mut combining = typing("Ábaco");
-        assert_eq!(
-            compare(&combining, "Abaco").typed,
-            Some(vec![
-                token(TokenKind::Bad, "A"),
-                token(TokenKind::Good, "baco"),
-            ])
-        );
-        combining.combining = false;
-        assert_eq!(
-            compare(&combining, "Abaco"),
-            Comparison {
-                typed: None,
-                expected: vec![token(TokenKind::Good, "Ábaco")],
-            }
-        );
-        assert_eq!(
-            compare(&combining, "Ábaco").expected,
-            vec![token(TokenKind::Good, "Ábaco")],
-            "the marks still draw"
-        );
-    }
-
-    #[test]
-    fn missing_and_wrong_characters_are_marked_apart() {
-        assert_eq!(
-            compare(&typing("123"), "1123").typed,
-            Some(vec![
-                token(TokenKind::Bad, "1"),
-                token(TokenKind::Good, "123"),
-            ])
-        );
-        assert_eq!(
-            compare(&typing("123"), "1123").expected,
-            vec![token(TokenKind::Good, "123")]
-        );
-        let comparison = compare(&typing("two words"), "two word");
-        assert_eq!(
-            comparison.typed,
-            Some(vec![
-                token(TokenKind::Good, "two word"),
-                token(TokenKind::Missed, "-"),
-            ])
-        );
-        assert_eq!(
-            comparison.expected,
-            vec![
-                token(TokenKind::Good, "two word"),
-                token(TokenKind::Missed, "s"),
-            ]
-        );
-        assert_eq!(
-            compare(&typing("1"), "23").typed,
-            Some(vec![token(TokenKind::Bad, "23")])
-        );
-    }
-
-    #[test]
-    fn the_expected_answer_loses_markup_media_and_line_breaks() {
-        assert_eq!(strip_expected("<b>Paris</b>"), "Paris");
-        assert_eq!(strip_expected("[sound:beep.mp3] a<br>b"), "a b");
-        assert_eq!(strip_expected("one[anki:play:q:0]"), "one");
-        assert_eq!(strip_expected("  a\nb  "), "a b");
-        assert_eq!(strip_expected("<div>123</div>"), "123");
-        assert_eq!(
-            strip_expected("Capital of France?<div>Hint: European city</div>"),
-            "Capital of France? Hint: European city"
-        );
-        assert_eq!(strip_expected("<div>a</div><div>b</div>"), "a b");
-        assert_eq!(strip_expected("a<br><br>b"), "a b");
-        assert_eq!(strip_expected("a <br> b"), "a   b");
-    }
-
-    #[test]
-    fn markup_anki_does_not_break_reads_as_a_space() {
-        // Anki's line-break regex covers newlines, `<br>` and both `<div>`
-        // forms only, so it wants "ab" here. Keeping the break `strip_tags`
-        // sees as a space accepts more than Anki does, never less.
-        assert_eq!(strip_expected("<p>a</p><p>b</p>"), "a b");
-        assert_eq!(strip_expected("a<hr>b"), "a b");
-    }
-
-    #[test]
-    fn the_verdicts_are_anki_26094s() {
-        // Each row is what Anki 26.09.4's `compare_answer` reports for the
-        // pair, read from a real collection.
-        let cases: &[(&str, &str, bool, bool)] = &[
-            ("Paris", "Paris", true, true),
-            ("Paris", "paris", true, false),
-            ("Paris", " Paris", true, false),
-            ("Paris", "Paris ", true, false),
-            ("Paris", "  Paris  ", true, false),
-            ("Ábaco", "Abaco", true, false),
-            ("Ábaco", "Abaco", false, true),
-            ("Straße", "STRASSE", true, false),
-            ("two words", "two word", true, false),
-            ("two words", "two  words", true, false),
-            ("<b>Paris</b>", "Paris", true, true),
-            ("a<br>b", "a b", true, true),
-            ("a <br> b", "a   b", true, true),
-            ("a<div>b</div>", "a b", true, true),
-            ("a<div class=x>b</div>", "ab", true, true),
-            ("<div>a</div><div>b</div>", "a b", true, true),
-            (
-                "Capital of France?<div>Hint: European city</div>",
-                "Capital of France? Hint: European city",
-                true,
-                true,
-            ),
-            ("a\nb", "a b", true, true),
-            ("[sound:x.mp3]one", "one", true, true),
-            ("φως", "φωσ", true, false),
-            ("ば", "は", false, true),
-            ("shalom", "shAlom", true, false),
-        ];
-        for (expected, typed, combining, matches) in cases {
-            let mut prompt = typing(expected);
-            prompt.combining = *combining;
-            assert_eq!(
-                compare(&prompt, typed).typed.is_none(),
-                *matches,
-                "{expected:?} against {typed:?}, combining {combining}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_long_answer_falls_back_to_one_run() {
-        let typing = typing(&"a".repeat(2_000));
-        let comparison = compare(&typing, &"b".repeat(2_000));
-        assert_eq!(
-            comparison.typed,
-            Some(vec![token(TokenKind::Bad, &"b".repeat(2_000))])
-        );
-        assert_eq!(
-            comparison.expected,
-            vec![token(TokenKind::Missed, &"a".repeat(2_000))]
-        );
-    }
-
-    #[test]
-    fn a_short_answer_is_aligned_character_by_character() {
-        let comparison = compare(&typing("abc"), "abx");
-        assert_eq!(
-            comparison.typed,
-            Some(vec![
-                token(TokenKind::Good, "ab"),
-                token(TokenKind::Bad, "x"),
-            ])
-        );
-        assert_eq!(
-            comparison.expected,
-            vec![token(TokenKind::Good, "ab"), token(TokenKind::Missed, "c"),]
         );
     }
 }

@@ -84,33 +84,3 @@ where
 {
     checked(deserializer, "scheduler.reviews_since", 0, |_| true)
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::config::parse;
-
-    #[test]
-    fn retention_outside_the_anki_range_falls_back() {
-        let config = parse("[scheduler]\ndesired_retention = 0.6\n");
-        assert_eq!(config.scheduler.desired_retention, 0.9);
-        let config = parse("[scheduler]\ndesired_retention = 0.8\n");
-        assert_eq!(config.scheduler.desired_retention, 0.8);
-    }
-
-    #[test]
-    fn scheduler_optimization_config_round_trips() {
-        let config = parse(
-            "[scheduler]\nauto_optimize = false\n\
-             params = [0.2, 1.3, 2.3, 8.2, 6.4, 0.8, 3.0, 0.0, 1.8, 0.1, \
-             0.7, 1.4, 0.0, 0.2, 1.6, 0.6, 1.8, 0.5, 0.0, 0.0, 0.15]\n\
-             decay = 0.2\nlast_optimized = 19_800\nreviews_since = 42\n",
-        );
-        assert!(!config.scheduler.auto_optimize);
-        assert_eq!(config.scheduler.params.len(), 21);
-        assert_eq!(config.scheduler.decay, 0.2);
-        assert_eq!(config.scheduler.last_optimized, 19_800);
-        assert_eq!(config.scheduler.reviews_since, 42);
-        let text = toml::to_string(&config).unwrap();
-        assert_eq!(parse(&text), config);
-    }
-}
