@@ -136,7 +136,7 @@ pub fn build(
         side,
         Some(&mut preparer),
     );
-    let masks = if model.is_image_occlusion() {
+    let masks = if is_occlusion(model, note) {
         note.fields
             .iter()
             .find(|field| field.contains("image-occlusion:"))
@@ -146,8 +146,11 @@ pub fn build(
         Vec::new()
     };
     let media = media_refs(&rendered_source);
-    let occlusion = if model.is_image_occlusion() {
-        note.fields.get(1).and_then(|field| {
+    let occlusion = if is_occlusion(model, note) {
+        let image_field =
+            find_field(FieldValues::new(&model.fields, &note.fields), "Image")
+                .or_else(|| note.fields.get(1).map(String::as_str));
+        image_field.and_then(|field| {
             media_refs(field)
                 .into_iter()
                 .find(|media| media.kind == MediaKind::Image)
@@ -169,6 +172,16 @@ pub fn build(
         text_size: 0.0,
     }
 }
+/// Image occlusion by stock kind or name, or by an occlusion marker in a
+/// field value. Imports can miss the stock kind, and those notes must draw
+/// masks instead of showing the mask JSON as text.
+fn is_occlusion(model: &NoteModel, note: &Note) -> bool {
+    model.is_image_occlusion()
+        || note
+            .fields
+            .iter()
+            .any(|field| field.contains("image-occlusion:"))
+}
 
 /// The field a side asks for, compared the way Anki compares it.
 ///
@@ -183,6 +196,7 @@ fn typing_answer(
     let value = find_field(fields, &prompt.field)?;
     (!value.is_empty()).then(|| Typing {
         combining: prompt.combining,
+        ignore_case: prompt.ignore_case,
         expected: strip_expected(value),
     })
 }
@@ -198,14 +212,14 @@ fn template_output(
         Side::Question => template.question_format.as_str(),
         Side::Answer => template.answer_format.as_str(),
     };
-    let source = if model.is_image_occlusion() {
+    let source = if is_occlusion(model, note) {
         source.replace("{{cloze:Occlusion}}", "")
     } else {
         source.to_owned()
     };
     let fields = FieldValues::new(&model.fields, &note.fields);
     let front = if side == Side::Question {
-        let question = if model.is_image_occlusion() {
+        let question = if is_occlusion(model, note) {
             template.question_format.replace("{{cloze:Occlusion}}", "")
         } else {
             template.question_format.clone()
@@ -256,5 +270,30 @@ mod tests {
             rendered.text.contains("let x = 1;"),
             "conditional must be included"
         );
+    }
+
+    #[test]
+    fn occlusion_markers_draw_masks_without_the_stock_kind() {
+        let model = model(
+            &["Occlusion", "Image", "Header"],
+            "<div style=\"display: none\">{{cloze:Occlusion}}</div>{{Image}}",
+            "{{Image}}",
+            true,
+        );
+        let rendered = render(
+            &mut Cache::new(),
+            &model,
+            &note(&[
+                "{{c1::image-occlusion:rect:left=0.1:top=0.1:width=0.2:height=0.2}}",
+                "<img src=\"pic.png\">",
+                "",
+            ]),
+            &card(0),
+            Side::Question,
+            Path::new(""),
+        );
+        assert_eq!(rendered.masks.len(), 1);
+        assert!(!rendered.text.contains("image-occlusion:"));
+        assert!(rendered.occlusion.is_some());
     }
 }

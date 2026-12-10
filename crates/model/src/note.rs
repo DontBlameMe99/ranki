@@ -1,6 +1,6 @@
 //! Note records, note types, and the card ordinals a note type generates.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -93,12 +93,15 @@ impl NoteModel {
     }
 
     /// True when Anki's original stock kind identifies Image Occlusion.
+    /// Imports can carry that kind inconsistently, so a stock name match
+    /// counts too.
     #[must_use]
     pub fn is_image_occlusion(&self) -> bool {
         self.original_stock_kind
             == Some(stock::ORIGINAL_STOCK_KIND_IMAGE_OCCLUSION)
+            || stock::StockModelKind::of(self)
+                == Some(stock::StockModelKind::ImageOcclusion)
     }
-
     /// Finds the template for a card ordinal.
     ///
     /// Cloze note types use their first template for every ordinal. Older
@@ -120,6 +123,7 @@ impl NoteModel {
         if self.is_cloze() {
             return cloze_ordinals(fields).into_iter().collect();
         }
+        let requirements = self.requirements();
         let mut used = BTreeSet::new();
         let mut ordinals = self
             .templates
@@ -133,8 +137,16 @@ impl NoteModel {
                     .unwrap_or(template.ord);
                 (template, unique_ordinal(declared, position, &mut used))
             })
-            .filter(|(template, _)| {
-                self.template_has_required_fields(template, fields)
+            .filter(|(template, ordinal)| {
+                // Preserved per-template requirements decide when the
+                // model carries them. Models without requirements, such
+                // as the stock definitions, keep the whole-template
+                // guard heuristic, which the optional reversed stock
+                // type relies on.
+                requirements.get(ordinal).map_or_else(
+                    || self.template_has_required_fields(template, fields),
+                    |(kind, required)| requirement_met(kind, required, fields),
+                )
             })
             .map(|(_, ordinal)| ordinal)
             .collect::<Vec<_>>();
@@ -188,6 +200,61 @@ impl NoteModel {
                 .is_some_and(|value| !value.trim().is_empty())
         })
     }
+
+    /// The preserved generation requirement for one card ordinal, from
+    /// the `req` entries storage round trips as `[ord, kind, fields]`.
+    /// A malformed or missing entry counts as no requirement.
+    fn requirements(&self) -> HashMap<u16, GenerationRequirement> {
+        fn parse(
+            req: &serde_json::Value,
+        ) -> Option<(u16, GenerationRequirement)> {
+            let parts = req.as_array()?;
+            let ordinal = parts
+                .first()
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u16::try_from(value).ok())?;
+            let kind = parts.get(1)?.as_str()?.to_owned();
+            let fields = parts
+                .get(2)?
+                .as_array()?
+                .iter()
+                .filter_map(serde_json::Value::as_u64)
+                .filter_map(|value| u16::try_from(value).ok())
+                .collect();
+            Some((ordinal, (kind, fields)))
+        }
+        let mut requirements = HashMap::new();
+        let Some(entry) = self.raw_json.as_deref().and_then(|json| {
+            serde_json::from_str::<serde_json::Value>(json).ok()
+        }) else {
+            return requirements;
+        };
+        let Some(reqs) = entry.get("req").and_then(serde_json::Value::as_array)
+        else {
+            return requirements;
+        };
+        for (ordinal, requirement) in reqs.iter().filter_map(parse) {
+            let _ = requirements.insert(ordinal, requirement);
+        }
+        requirements
+    }
+}
+
+/// One preserved generation requirement: its kind and required fields.
+type GenerationRequirement = (String, Vec<u16>);
+/// Whether fields meet one preserved requirement. An unknown kind
+/// generates the card, as `none` does.
+fn requirement_met(kind: &str, required: &[u16], fields: &[String]) -> bool {
+    let filled = |index: &u16| {
+        fields
+            .get(usize::from(*index))
+            .is_some_and(|value| !value.trim().is_empty())
+    };
+    match kind {
+        "any" => required.iter().any(filled),
+        "all" => required.iter().all(filled),
+        _ => true,
+    }
 }
 fn unique_ordinal(
     declared: u16,
@@ -216,4 +283,27 @@ pub struct NewNote {
     pub deck_id: Id,
     pub fields: Vec<String>,
     pub tags: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::stock::StockModelKind;
+
+    #[test]
+    fn preserved_requirements_decide_card_generation() {
+        let mut model = StockModelKind::BasicAndReversed.definition();
+        model.raw_json =
+            Some(r#"{"req":[[0,"any",[0]],[1,"all",[0,1]]]}"#.to_owned());
+        let only_back = [String::new(), "back".to_owned()];
+        let both = ["front".to_owned(), "back".to_owned()];
+        assert_eq!(model.card_ordinals(&only_back), Vec::<u16>::new());
+        assert_eq!(model.card_ordinals(&both), [0, 1]);
+    }
+
+    #[test]
+    fn image_occlusion_falls_back_to_the_stock_name() {
+        let mut model = StockModelKind::ImageOcclusion.definition();
+        model.original_stock_kind = None;
+        assert!(model.is_image_occlusion());
+    }
 }

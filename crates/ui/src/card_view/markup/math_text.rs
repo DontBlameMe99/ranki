@@ -1,11 +1,17 @@
 //! `MathJax` markup in card text, converted to glyphs a text run can show.
 
 use crate::card_view::content::{MathKind, MathSegment};
+use crate::card_view::markup::inline::strip_tags;
 
 /// Anki enables only these two delimiters, so a dollar sign stays text.
-const MATH_DELIMITERS: [(&str, &str, MathKind); 2] = [
+/// The bracket forms are the legacy LaTeX markers Anki stored before
+/// `MathJax` delimiters, converted here at view time so storage is untouched.
+const MATH_DELIMITERS: [(&str, &str, MathKind); 5] = [
     ("\\(", "\\)", MathKind::Inline),
     ("\\[", "\\]", MathKind::Block),
+    ("[latex]", "[/latex]", MathKind::Inline),
+    ("[$]", "[/$]", MathKind::Inline),
+    ("[$$]", "[/$$]", MathKind::Block),
 ];
 
 /// Splits card text into plain runs and `MathJax` expressions.
@@ -15,8 +21,11 @@ pub fn math_segments(input: &str) -> Vec<MathSegment> {
     let mut cursor = 0usize;
     while let Some(rest) = input.get(cursor..) {
         let mut found: Option<(usize, &str, &str, MathKind)> = None;
+        // ASCII lowercasing keeps byte offsets, so legacy markers match
+        // in any case at the same positions.
+        let lower = rest.to_ascii_lowercase();
         for (open, close, kind) in MATH_DELIMITERS {
-            if let Some(at) = rest.find(open)
+            if let Some(at) = lower.find(open)
                 && found.is_none_or(|(earliest, ..)| at < earliest)
             {
                 found = Some((at, open, close, kind));
@@ -30,7 +39,7 @@ pub fn math_segments(input: &str) -> Vec<MathSegment> {
         let Some(body) = input.get(body_start..) else {
             break;
         };
-        let Some(end) = body.find(close) else {
+        let Some(end) = body.to_ascii_lowercase().find(close) else {
             push_plain_segment(
                 &mut segments,
                 input.get(cursor..body_start).unwrap_or(""),
@@ -42,7 +51,17 @@ pub fn math_segments(input: &str) -> Vec<MathSegment> {
             &mut segments,
             input.get(cursor..start).unwrap_or(""),
         );
-        let expression = body.get(..end).unwrap_or("");
+        let raw = body.get(..end).unwrap_or("");
+        // Legacy bracket markers can carry stray markup and line breaks
+        // from the authoring editor. Strip tags so the expression typesets
+        // clean, the same way the hashed image name is derived.
+        let cleaned;
+        let expression = if open.starts_with('[') {
+            cleaned = strip_tags(raw);
+            cleaned.as_str()
+        } else {
+            raw
+        };
         segments.push(MathSegment {
             text: display_math(expression),
             source: expression.to_owned(),
@@ -448,4 +467,29 @@ fn script_glyph(token: &str, superscript: bool) -> Option<String> {
         output.push(glyph);
     }
     Some(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::math_segments;
+    use crate::card_view::content::MathKind;
+
+    #[test]
+    fn legacy_bracket_latex_becomes_math() {
+        for (input, kind) in [
+            ("a [latex]x^2[/latex] b", MathKind::Inline),
+            ("a [$]x^2[/$] b", MathKind::Inline),
+            ("a [$$]x^2[/$$] b", MathKind::Block),
+        ] {
+            let segments = math_segments(input);
+            let math: Vec<_> = segments
+                .iter()
+                .filter(|segment| segment.kind != MathKind::Text)
+                .collect();
+            assert_eq!(math.len(), 1, "{input}");
+            assert_eq!(math[0].kind, kind, "{input}");
+            assert_eq!(math[0].source, "x^2", "{input}");
+            assert!(math[0].text.contains('x'), "{input}");
+        }
+    }
 }

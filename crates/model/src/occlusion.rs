@@ -127,6 +127,9 @@ pub struct OcclusionMask {
     pub font_size: f32,
     /// One-based cloze ordinal. A label carries `0` and makes no card.
     pub ordinal: u32,
+    /// Properties this editor does not read, kept in marker order so a
+    /// save writes them back instead of dropping them.
+    pub extra_properties: Vec<(String, String)>,
 }
 
 impl OcclusionMask {
@@ -143,6 +146,10 @@ impl OcclusionMask {
 
     /// Anki's marker for this shape.
     #[must_use]
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "shape properties are written in one pass"
+    )]
     pub fn marker(&self, hides_inactive: bool) -> String {
         let mut marker = format!(
             "{{{{c{}::image-occlusion:{}:left={}:top={}",
@@ -185,6 +192,17 @@ impl OcclusionMask {
                     ratio(self.font_size)
                 );
             }
+        }
+        for (key, value) in &self.extra_properties {
+            if key.is_empty() {
+                continue;
+            }
+            let _ = write!(
+                marker,
+                ":{}={}",
+                escape_property(key),
+                escape_property(value)
+            );
         }
         if hides_inactive {
             marker.push_str(":oi=1");
@@ -480,5 +498,22 @@ mod tests {
         assert_eq!(parse_ratio("25"), Some(0.25), "old notes hold percentages");
         assert_eq!(parse_ratio(""), None);
         assert_eq!(parse_ratio("wide"), None);
+    }
+
+    #[test]
+    fn unknown_marker_properties_survive_a_rebuild() {
+        let mut mask = OcclusionMask::rect(rect(0.25, 0.125, 0.5, 0.25), 1);
+        mask.extra_properties =
+            vec![("futureKey".to_owned(), "future:value".to_owned())];
+        let marker = mask.marker(false);
+        assert!(marker.contains(":futureKey=future\\:value"), "{marker}");
+        let parsed = parse_image_occlusion_field(&marker);
+        assert_eq!(
+            parsed.shapes[0]
+                .properties
+                .get("futureKey")
+                .map(String::as_str),
+            Some("future:value")
+        );
     }
 }
