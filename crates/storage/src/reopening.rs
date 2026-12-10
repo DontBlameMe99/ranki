@@ -32,6 +32,7 @@ use ranki_model::NoteModel;
 use ranki_model::RemovedCards;
 use ranki_model::RevLog;
 use ranki_model::ReviewDecision;
+use ranki_model::Settings;
 use ranki_model::StockModelKind;
 use ranki_model::Store;
 use ranki_model::StoreError;
@@ -248,6 +249,7 @@ impl Store for ReopeningCollection {
         rename_deck(id: Id, name: &str) -> Result<Deck, StoreError>;
         write_deck_settings(id: Id, settings: &DeckSettings)
             -> Result<(), StoreError>;
+        reschedule_deck(deck_id: Id, settings: &Settings) -> Result<usize, StoreError>;
         ensure_model(kind: StockModelKind) -> Result<NoteModel, StoreError>;
         create_model(model: &NoteModel) -> Result<NoteModel, StoreError>;
         rename_tag(from: &str, to: &str) -> Result<usize, StoreError>;

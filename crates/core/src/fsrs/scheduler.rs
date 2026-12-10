@@ -38,6 +38,7 @@ use crate::shared::review_kind;
 use crate::shared::step_delay_seconds;
 use crate::shared::step_outcome;
 use crate::shared::step_position;
+use crate::shared::stored_last_review_secs;
 use crate::shared::unchanged;
 
 use super::RATINGS;
@@ -45,6 +46,7 @@ use super::interval::clamp_desired_retention;
 use super::load_balance::balanced_interval;
 use super::memory::CardData;
 use super::memory::MemoryWrite;
+use super::memory::memory_matches_preset;
 use super::memory::next_states;
 use super::memory::write_decay;
 use super::memory::write_memory;
@@ -600,6 +602,87 @@ impl FsrsScheduler {
         let ctx = self.context(card, rating, &timing, None, 0);
         self.schedule_timed(card, rating, &timing, None, 0)
             .unwrap_or_else(|| unchanged(&ctx))
+    }
+
+    /// Recomputes a review card due from its last review under current
+    /// weights and retention.
+    ///
+    /// The stored memory state stays as the last answer left it. Only the
+    /// interval from its stability, the due day from the last review day,
+    /// and the recorded retention and decay change. Returns `None` when
+    /// the card is not a review card with memory state, sits in a filtered
+    /// deck, or the recomputed schedule matches the stored one.
+    #[must_use]
+    pub fn reschedule_timed(
+        &self,
+        card: &Card,
+        timing: &Timing,
+        last_review_secs: Option<i64>,
+    ) -> Option<ReviewDecision> {
+        if card.card_type != CardType::Review || self.preview.is_some() {
+            return None;
+        }
+        let CardData { object, memory } = CardData::parse(&card.data);
+        let state = memory?;
+        if memory_matches_preset(
+            &object,
+            self.preset.desired_retention,
+            self.params.decay(),
+        ) {
+            return None;
+        }
+        let last_secs = last_review_secs
+            .or_else(|| stored_last_review_secs(card))
+            .unwrap_or(card.modified);
+        let elapsed = CardData::elapsed_days(card, Some(last_secs), *timing);
+        let last_day =
+            i64::from(timing.days_elapsed).saturating_sub(i64::from(elapsed));
+        let maximum = u32::try_from(self.preset.maximum_interval.max(1))
+            .unwrap_or(u32::MAX);
+        let raw = super::interval::raw_interval_days_for_stability(
+            state.stability,
+            self.preset.desired_retention,
+            self.params.decay(),
+        );
+        let previous = u32::try_from(card.interval.max(0)).unwrap_or(u32::MAX);
+        let minimum = minimum_review_fuzz_interval(raw, previous, maximum);
+        let ctx = self.context(card, Rating::Good, timing, Some(last_secs), 0);
+        let interval = self.review_interval(&ctx, raw, minimum, maximum, false);
+        let due = last_day.saturating_add(i64::from(interval));
+        if due == card.due && interval == card.interval {
+            return None;
+        }
+        let mut rescheduled = card.clone();
+        rescheduled.modified = timing.now;
+        rescheduled.usn = -1;
+        rescheduled.due = due;
+        rescheduled.interval = interval;
+        rescheduled.data = write_memory(
+            object,
+            state,
+            MemoryWrite {
+                desired_retention: self.preset.desired_retention,
+                decay: self.params.decay(),
+                now_secs: last_secs,
+            },
+        );
+        let revlog = RevLog {
+            id: next_id(timing.now.saturating_mul(1_000)),
+            card_id: card.id,
+            usn: -1,
+            ease: 0,
+            interval,
+            last_interval: card.interval.max(0),
+            factor: 0,
+            time_ms: 0,
+            kind: RevLogKind::Rescheduled,
+        };
+        Some(ReviewDecision {
+            card: rescheduled,
+            revlog,
+            expected_modified: card.modified,
+            expected_usn: card.usn,
+        })
     }
 
     /// Schedules `card` after `rating`, or returns `None` for a card that

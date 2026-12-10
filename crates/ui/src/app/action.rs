@@ -94,4 +94,7 @@ pub enum Confirmation {
         front: String,
     },
     Reload,
+    RescheduleDeck {
+        deck: Id,
+    },
 }

@@ -243,6 +243,30 @@ pub(super) struct MemoryWrite {
     pub(super) decay: f32,
     pub(super) now_secs: i64,
 }
+/// True when stored retention and decay already match a preset.
+///
+/// Rescheduling rewrites both stamps, so a repeat pass at unchanged
+/// preset values finds this and leaves the card alone. Cards written
+/// before these stamps existed simply run once and gain them.
+pub(super) fn memory_matches_preset(
+    object: &Map<String, Value>,
+    retention: f32,
+    decay: f32,
+) -> bool {
+    let Some(stored_retention) = object.get("dr").and_then(Value::as_f64)
+    else {
+        return false;
+    };
+    let Some(stored_decay) = object.get("decay").and_then(Value::as_f64) else {
+        return false;
+    };
+    let expected_retention =
+        f64::from(rounded(clamp_desired_retention(retention), 100.0));
+    let expected_decay =
+        f64::from(rounded(positive_factor(decay, DEFAULT_DECAY), 1_000.0));
+    (stored_retention - expected_retention).abs() < 1e-6
+        && (stored_decay - expected_decay).abs() < 1e-6
+}
 
 pub(super) fn write_memory(
     mut object: Map<String, Value>,
