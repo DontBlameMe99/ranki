@@ -133,31 +133,12 @@ impl Builder<'_> {
         bare_colon: bool,
     ) -> Result<String, StoreError> {
         if bare_colon && let Some((key, value)) = token.split_once(':') {
-            if key.eq_ignore_ascii_case("deck") {
-                return Ok(deck_condition(value, self.decks, &mut self.params));
-            }
-            if key.eq_ignore_ascii_case("tag") {
-                self.needs_notes = true;
-                self.params.push(SqlValue::Text(like_pattern(value, true)));
-                return Ok("(' ' || n.tags || ' ') LIKE ? ESCAPE '\\'".into());
-            }
-            if key.eq_ignore_ascii_case("note") {
-                self.needs_notes = true;
-                return Ok(model_condition(
-                    value,
-                    self.models,
-                    &mut self.params,
-                ));
-            }
-            if key.eq_ignore_ascii_case("is") {
-                return state_condition(value, self.today, self.learn_cutoff);
-            }
-            if key.eq_ignore_ascii_case("prop") {
-                return prop_condition(value, self.today, self.next_day_at);
-            }
-            return Err(StoreError::InvalidData(format!(
-                "unsupported search operand: {key}"
-            )));
+            return self.operand(key, value);
+        }
+        if let Some((key, value)) = token.split_once(':')
+            && let Some(condition) = self.field_condition(key, value)
+        {
+            return Ok(condition);
         }
         self.needs_notes = true;
         Ok(plain_condition(
@@ -167,6 +148,95 @@ impl Builder<'_> {
             self.models,
             &mut self.params,
         ))
+    }
+
+    fn operand(
+        &mut self,
+        key: &str,
+        value: &str,
+    ) -> Result<String, StoreError> {
+        if key.eq_ignore_ascii_case("deck") {
+            return Ok(deck_condition(value, self.decks, &mut self.params));
+        }
+        if key.eq_ignore_ascii_case("tag") {
+            self.needs_notes = true;
+            self.params.push(SqlValue::Text(like_pattern(value, true)));
+            return Ok("(' ' || n.tags || ' ') LIKE ? ESCAPE '\\'".into());
+        }
+        if key.eq_ignore_ascii_case("note") {
+            self.needs_notes = true;
+            return Ok(model_condition(value, self.models, &mut self.params));
+        }
+        if key.eq_ignore_ascii_case("is") {
+            if matches!(value.to_ascii_lowercase().as_str(), "leech" | "marked")
+            {
+                self.needs_notes = true;
+            }
+            return state_condition(
+                value,
+                self.today,
+                self.learn_cutoff,
+                &mut self.params,
+            );
+        }
+        if key.eq_ignore_ascii_case("prop") {
+            return prop_condition(value, self.today, self.next_day_at);
+        }
+        if key.eq_ignore_ascii_case("added") {
+            return added_condition(value, self.next_day_at, &mut self.params);
+        }
+        if key.eq_ignore_ascii_case("edited") {
+            self.needs_notes = true;
+            return edited_condition(value, self.next_day_at, &mut self.params);
+        }
+        if key.eq_ignore_ascii_case("rated") {
+            return rated_condition(value, self.next_day_at, &mut self.params);
+        }
+        if key.eq_ignore_ascii_case("cid") {
+            return id_list_condition("c.id", value, "cid", &mut self.params);
+        }
+        if key.eq_ignore_ascii_case("nid") {
+            return id_list_condition("c.nid", value, "nid", &mut self.params);
+        }
+        if let Some(condition) = self.field_condition(key, value) {
+            return Ok(condition);
+        }
+        Err(StoreError::InvalidData(format!(
+            "unsupported search operand: {key}"
+        )))
+    }
+
+    /// Field scoped search such as `Front:dog`. The key resolves against
+    /// field names on every note type. The value must match inside that
+    /// one field, never across the separator between fields.
+    fn field_condition(&mut self, key: &str, value: &str) -> Option<String> {
+        let pattern = like_pattern(value, false);
+        let mut branches = Vec::new();
+        for model in self.models {
+            for (index, field) in model.fields.iter().enumerate() {
+                if !wildcard_match(field, key) {
+                    continue;
+                }
+                self.needs_notes = true;
+                self.params.push(SqlValue::Integer(model.id));
+                self.params.push(SqlValue::Text(pattern.clone()));
+                branches.push(format!(
+                    "(n.mid = ? AND EXISTS (WITH RECURSIVE parts(rest, idx) AS \
+                     (SELECT n.flds, 0 UNION ALL \
+                     SELECT substr(rest, instr(rest, char(31)) + 1), idx + 1 \
+                     FROM parts WHERE instr(rest, char(31)) > 0 AND idx < {index}) \
+                     SELECT 1 FROM parts WHERE idx = {index} AND \
+                     (CASE WHEN instr(rest, char(31)) = 0 THEN rest \
+                     ELSE substr(rest, 1, instr(rest, char(31)) - 1) END) \
+                     LIKE ? ESCAPE '\\'))"
+                ));
+            }
+        }
+        match branches.len() {
+            0 => None,
+            1 => branches.pop(),
+            _ => Some(format!("({})", branches.join(" OR "))),
+        }
     }
 }
 
@@ -186,8 +256,32 @@ pub fn needs_decks(tokens: &[(String, bool)], plain: PlainMatch) -> bool {
 }
 
 pub fn needs_models(tokens: &[(String, bool)], plain: PlainMatch) -> bool {
-    plain_needs_names(plain, tokens) || has_operand(tokens, "note")
+    plain_needs_names(plain, tokens)
+        || has_operand(tokens, "note")
+        || has_field_term(tokens)
 }
+
+/// Whether a term names a field, so models must load to resolve it. A bare
+/// colon term whose key is no known operand is a field candidate.
+fn has_field_term(tokens: &[(String, bool)]) -> bool {
+    tokens.iter().any(|(token, bare)| {
+        let Some((key, _)) = token.split_once(':') else {
+            return false;
+        };
+        if KNOWN_OPERANDS
+            .iter()
+            .any(|name| key.eq_ignore_ascii_case(name))
+        {
+            return false;
+        }
+        *bare || key.contains(' ')
+    })
+}
+
+const KNOWN_OPERANDS: [&str; 10] = [
+    "deck", "tag", "note", "is", "prop", "added", "edited", "rated", "cid",
+    "nid",
+];
 
 /// A plain token matches deck and note-type names when it matches everywhere,
 /// so the name lookup runs only when one of those tokens is present.
@@ -203,15 +297,8 @@ fn has_operand(tokens: &[(String, bool)], name: &str) -> bool {
 }
 /// Whether a token carries no operand, so it is matched as text. A quoted
 /// or escaped first colon is plain text, not an operand.
-fn is_plain(token: &str, bare_colon: bool) -> bool {
+const fn is_plain(_token: &str, bare_colon: bool) -> bool {
     !bare_colon
-        || !matches!(
-            token.split_once(':'),
-            Some((key, _))
-                if ["deck", "tag", "note", "is", "prop"]
-                    .iter()
-                    .any(|name| key.eq_ignore_ascii_case(name))
-        )
 }
 /// Whether a query needs the current day and learn-ahead cutoff.
 pub fn needs_timing(tokens: &[(String, bool)]) -> bool {
@@ -224,6 +311,9 @@ pub fn needs_timing(tokens: &[(String, bool)]) -> bool {
                 && value.eq_ignore_ascii_case("due"))
                 || (key.eq_ignore_ascii_case("prop")
                     && value.get(..3).is_some_and(|name| name == "due"))
+                || key.eq_ignore_ascii_case("added")
+                || key.eq_ignore_ascii_case("edited")
+                || key.eq_ignore_ascii_case("rated")
         })
     })
 }
@@ -578,10 +668,120 @@ fn id_condition(
     format!("{column} IN ({placeholders})")
 }
 
+fn parse_days(value: &str, operand: &str) -> Result<i64, StoreError> {
+    value
+        .parse::<u32>()
+        .map(|days| i64::from(days.max(1)))
+        .map_err(|_| {
+            StoreError::InvalidData(format!(
+                "invalid {operand}: value: {value}"
+            ))
+        })
+}
+
+const fn day_cutoff_secs(next_day_at: i64, days: i64) -> i64 {
+    next_day_at.saturating_sub(days.saturating_mul(86_400))
+}
+
+/// `added:N` matches cards whose note id time is in the last N days. Note
+/// ids are millisecond timestamps, and `c.nid` carries the note id, so the
+/// cards table answers without a notes join.
+fn added_condition(
+    value: &str,
+    next_day_at: i64,
+    params: &mut Vec<SqlValue>,
+) -> Result<String, StoreError> {
+    let days = parse_days(value, "added")?;
+    let cutoff_ms = day_cutoff_secs(next_day_at, days).saturating_mul(1_000);
+    params.push(SqlValue::Integer(cutoff_ms));
+    Ok("c.nid > ?".into())
+}
+
+/// `edited:N` matches notes modified in the last N days, by `n.mod`.
+fn edited_condition(
+    value: &str,
+    next_day_at: i64,
+    params: &mut Vec<SqlValue>,
+) -> Result<String, StoreError> {
+    let days = parse_days(value, "edited")?;
+    params.push(SqlValue::Integer(day_cutoff_secs(next_day_at, days)));
+    Ok("n.mod > ?".into())
+}
+
+/// `rated:N` and `rated:N:E` match cards answered in the last N days,
+/// optionally with button E (1 to 4), from the review log. Review log ids
+/// are millisecond timestamps.
+fn rated_condition(
+    value: &str,
+    next_day_at: i64,
+    params: &mut Vec<SqlValue>,
+) -> Result<String, StoreError> {
+    let (days_text, ease_text) = match value.split_once(':') {
+        Some((days, ease)) => (days, Some(ease)),
+        None => (value, None),
+    };
+    let days = parse_days(days_text, "rated")?;
+    let cutoff_ms = day_cutoff_secs(next_day_at, days).saturating_mul(1_000);
+    params.push(SqlValue::Integer(cutoff_ms));
+    let ease_condition = match ease_text {
+        None => "ease > 0",
+        Some(text) => {
+            let ease = text.parse::<i64>().map_err(|_| {
+                StoreError::InvalidData(format!(
+                    "invalid rated: value: {value}"
+                ))
+            })?;
+            if !(1..=4).contains(&ease) {
+                return Err(StoreError::InvalidData(format!(
+                    "invalid rated: value: {value}"
+                )));
+            }
+            params.push(SqlValue::Integer(ease));
+            "ease = ?"
+        }
+    };
+    Ok(format!(
+        "c.id IN (SELECT cid FROM revlog WHERE id >= ? AND {ease_condition})"
+    ))
+}
+
+/// `cid:` and `nid:` take one id or a comma list of ids.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the column, value, operand name, and parameters belong together"
+)]
+fn id_list_condition(
+    column: &str,
+    value: &str,
+    operand: &str,
+    params: &mut Vec<SqlValue>,
+) -> Result<String, StoreError> {
+    let mut ids = Vec::new();
+    for part in value.split(',') {
+        let valid =
+            !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+        if !valid {
+            return Err(StoreError::InvalidData(format!(
+                "invalid {operand}: value: {value}"
+            )));
+        }
+        ids.push(part.parse::<i64>().map_err(|_| {
+            StoreError::InvalidData(format!(
+                "invalid {operand}: value: {value}"
+            ))
+        })?);
+    }
+    Ok(id_condition(column, &ids, params))
+}
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the filter value, timing, and parameters belong together"
+)]
 fn state_condition(
     value: &str,
     today: i64,
     learn_cutoff: i64,
+    params: &mut Vec<SqlValue>,
 ) -> Result<String, StoreError> {
     let condition = match value.to_ascii_lowercase().as_str() {
         "new" => String::from("c.type = 0"),
@@ -589,6 +789,13 @@ fn state_condition(
         "review" => String::from("c.type IN (2, 3)"),
         "suspended" => String::from("c.queue = -1"),
         "buried" => String::from("c.queue IN (-2, -3)"),
+        "mature" => String::from("(c.type = 2 AND c.ivl >= 21)"),
+        "young" => String::from("(c.type = 2 AND c.ivl < 21)"),
+        "leech" | "marked" => {
+            let tag = value.to_ascii_lowercase();
+            params.push(SqlValue::Text(like_pattern(&tag, true)));
+            String::from("(' ' || n.tags || ' ') LIKE ? ESCAPE '\\'")
+        }
         "due" => format!(
             "((c.queue IN (2, 3) AND c.due <= {today}) OR \
              (c.queue IN (1, 4) AND c.due <= {learn_cutoff}))"
@@ -602,7 +809,8 @@ fn state_condition(
     Ok(condition)
 }
 
-/// Anki's `prop:due` and `prop:ivl` comparisons.
+/// Anki's `prop:due`, `prop:ivl`, `prop:reps`, and `prop:lapses` comparisons,
+/// plus `prop:secs` and its alias `prop:time` for total review seconds.
 ///
 /// `prop:due` counts days away from today, so 0 is today, 1 is tomorrow, and -1
 /// was yesterday. Suspended, buried, and new cards never match. Review and day learning cards
@@ -641,6 +849,14 @@ fn prop_condition(
         "ivl" => Err(StoreError::InvalidData(format!(
             "invalid prop: interval: {value}"
         ))),
+        "reps" if number >= 0 => Ok(format!("c.reps {operator} {number}")),
+        "lapses" if number >= 0 => Ok(format!("c.lapses {operator} {number}")),
+        "secs" | "time" if number >= 0 => Ok(format!(
+            "((SELECT COALESCE(SUM(r.time), 0) FROM revlog r              WHERE r.cid = c.id) / 1000) {operator} {number}"
+        )),
+        "reps" | "lapses" | "secs" | "time" => Err(StoreError::InvalidData(
+            format!("invalid prop: value: {value}"),
+        )),
         _ => Err(unsupported()),
     }
 }
@@ -909,5 +1125,32 @@ mod tests {
     fn empty_query_matches_everything() {
         assert_eq!(parsed(""), Expr::All);
         assert_eq!(parsed("  "), Expr::All);
+    }
+
+    #[test]
+    fn field_search_clause_stays_small_at_high_indexes() {
+        let model = ranki_model::NoteModel {
+            id: 7,
+            name: "Wide".into(),
+            fields: (0..10).map(|index| format!("F{index}")).collect(),
+            ..Default::default()
+        };
+        let tokens = lex("F8:dog").expect("lex");
+        let expr = parse(&tokens).expect("parse");
+        let query = super::build(
+            &expr,
+            &[],
+            &[model],
+            0,
+            0,
+            0,
+            super::PlainMatch::Fields,
+        )
+        .expect("build");
+        assert!(
+            query.clause.len() < 1_500,
+            "clause grows with the field index: {}",
+            query.clause.len()
+        );
     }
 }

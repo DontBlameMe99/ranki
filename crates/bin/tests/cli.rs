@@ -502,6 +502,8 @@ fn card_commands_work_end_to_end_with_json_status() {
         "{stderr}"
     );
     assert_eq!(app.run(&["search", "card command front"]).trim(), "");
+    let stderr = app.failure(&["search", "bogus:1"]);
+    assert!(stderr.contains("unsupported search operand"), "{stderr}");
 
     let second = add_basic_note(&app, "note delete front", "back", &[]);
     let note_id = stored_note_and_card(&app, second).0.id;
