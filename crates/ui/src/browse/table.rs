@@ -16,10 +16,9 @@ use super::{
     icons::{BOOK, CHEVRON_DOWN, CHEVRON_RIGHT, LAYERS, MORE},
     metrics::{
         BUTTON_SIZE, CARD_INDENT, HEADER_ROW_HEIGHT, MARKER_WIDTH,
-        MOBILE_CARD_INDENT, MOBILE_MARKER_X, MOBILE_SUB_INDENT, NAME_GAP,
-        ROW_GAP, ROW_MIN_HEIGHT, ROW_PAD_LEFT, ROW_PAD_RIGHT, SUB_INDENT,
-        SUB_STEP, TILE_ICON_SIZE, TILE_SIZE, TILE_SMALL_ICON_SIZE,
-        TILE_SMALL_SIZE,
+        MOBILE_CARD_INDENT, NAME_GAP, ROW_GAP, ROW_MIN_HEIGHT, ROW_PAD_LEFT,
+        ROW_PAD_RIGHT, SUB_STEP, TILE_ICON_SIZE, TILE_SIZE,
+        TILE_SMALL_ICON_SIZE, TILE_SMALL_SIZE,
     },
 };
 use crate::{
@@ -192,47 +191,37 @@ fn marker(x: f32, colors: theme::Palette) -> El {
         .a11y_hidden()
 }
 
-/// How far in a group row at this depth sits. The first level takes one
-/// chevron column, each level past it takes a smaller step.
-fn group_indent(wide: bool, depth: usize) -> f32 {
-    if depth == 0 {
-        return 0.0;
-    }
-    let first = if wide {
-        SUB_INDENT.px()
-    } else {
-        MOBILE_SUB_INDENT.px()
-    };
-    let deeper =
-        f32::from(u16::try_from(depth.saturating_sub(1)).unwrap_or(u16::MAX));
-    first + SUB_STEP * deeper
+/// A depth as a count of indent steps.
+fn steps(depth: usize) -> f32 {
+    f32::from(u16::try_from(depth).unwrap_or(u16::MAX))
 }
 
-/// How far in a card whose deck is this deep sits.
+/// How far in a group row at this depth sits. Every level steps the same
+/// amount, so the rules stay evenly spaced no matter how deep a deck is.
+fn group_indent(depth: usize) -> f32 {
+    SUB_STEP * steps(depth)
+}
+
+/// How far in a card whose deck is this deep sits. It steps with its deck,
+/// on top of the base offset a top level card starts at.
 fn card_indent(wide: bool, depth: usize) -> f32 {
     let base = if wide {
         CARD_INDENT.px()
     } else {
         MOBILE_CARD_INDENT.px()
     };
-    let deeper =
-        f32::from(u16::try_from(depth.saturating_sub(1)).unwrap_or(u16::MAX));
-    base + SUB_STEP * deeper
+    base + SUB_STEP * steps(depth)
 }
 
-/// X of the rule that marks where one level of nesting starts.
-fn rule_x(wide: bool, level: usize) -> f32 {
-    if wide {
-        ROW_PAD_LEFT.px() + group_indent(true, level) + BUTTON_SIZE * 0.5
-    } else {
-        let steps = f32::from(u16::try_from(level).unwrap_or(u16::MAX));
-        MOBILE_MARKER_X + SUB_STEP * steps
-    }
+/// X of the rule that marks where one level of nesting starts: the middle
+/// of that level's chevron.
+fn rule_x(level: usize) -> f32 {
+    ROW_PAD_LEFT.px() + group_indent(level) + BUTTON_SIZE * 0.5
 }
 
 /// Every level a row hangs from, so a deck three levels down shows the chain.
-fn rule_count(depth: usize) -> usize {
-    depth.max(1).saturating_add(1)
+const fn rule_count(depth: usize) -> usize {
+    depth.saturating_add(1)
 }
 
 fn deck_tile(glyph: &'static rune::Icon, small: bool, hue: Color) -> El {
@@ -356,7 +345,7 @@ pub(super) fn group_row(
     let chevron_label = group.path.clone();
     let depth = group.path.matches("::").count();
     let sub = depth > 0;
-    let indent = group_indent(wide, depth);
+    let indent = group_indent(depth);
     let name_gap = if wide { NAME_GAP.px() } else { ROW_GAP.px() };
     let glyph = if group.has_children { &LAYERS } else { &BOOK };
     let fill = group_fill(group, sub, colors);
@@ -474,7 +463,7 @@ pub(super) fn group_row(
         .child(el().w(columns.3))
         .child(deck_action(deck_id, menu_lit, columns.4, colors));
     for level in 0..depth {
-        line = line.child(marker(rule_x(wide, level), colors));
+        line = line.child(marker(rule_x(level), colors));
     }
     components::fold::row(line, fold_offset, animations)
 }
@@ -661,8 +650,7 @@ pub(super) fn card_row(
             )),
         )
         .children(
-            (0..rule_count(depth))
-                .map(|level| marker(rule_x(wide, level), colors)),
+            (0..rule_count(depth)).map(|level| marker(rule_x(level), colors)),
         );
     components::fold::row(line, fold_offset, animations)
 }
@@ -732,4 +720,37 @@ pub(super) fn empty_state(
     };
     components::empty_state(style, "browse-empty", glyph, title, detail, action)
         .grow(1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        MARKER_WIDTH, ROW_PAD_LEFT, card_indent, group_indent, rule_count,
+        rule_x,
+    };
+
+    #[test]
+    fn every_level_steps_by_the_same_amount() {
+        for depth in 0_usize..16 {
+            let next = depth.saturating_add(1);
+            assert_eq!(group_indent(next) - group_indent(depth), 16.0);
+            assert_eq!(rule_x(next) - rule_x(depth), 16.0);
+            assert_eq!(
+                card_indent(true, next) - card_indent(true, depth),
+                16.0
+            );
+            assert_eq!(
+                card_indent(false, next) - card_indent(false, depth),
+                16.0
+            );
+            let last = rule_count(depth).saturating_sub(1);
+            let last_rule_end = rule_x(last) + MARKER_WIDTH;
+            assert!(
+                last_rule_end <= ROW_PAD_LEFT.px() + card_indent(true, depth)
+            );
+            assert!(
+                last_rule_end <= ROW_PAD_LEFT.px() + card_indent(false, depth)
+            );
+        }
+    }
 }
