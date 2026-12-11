@@ -3,6 +3,8 @@
 
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 use ranki_model::FilteredDeck;
 use ranki_model::FilteredOrder;
@@ -109,4 +111,120 @@ fn build_moves_cards_and_emptying_restores_them() {
     assert_eq!(store.empty_filtered_deck(deck_id).expect("empty"), 1);
     assert_eq!(card_state(&path, card_id), before);
     assert_eq!(store.stats(Some(home.id), 0).expect("stats").total_cards, 1);
+}
+
+fn now_secs() -> i64 {
+    i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_secs(),
+    )
+    .expect("timestamp")
+}
+
+/// Builds three review cards and returns their ids in gather order.
+///
+/// A is stable and recently reviewed. B is fragile and reviewed long ago.
+/// C sits between them on both axes. D is new, without memory state.
+fn ordered_ids(order: FilteredOrder) -> Vec<usize> {
+    let (_directory, path) = fixture();
+    let now = now_secs();
+    let mut cards = Vec::new();
+    {
+        let mut store = Collection::open(&path).expect("open");
+        let home = store.create_deck("Home").expect("home");
+        for front in ["A", "B", "C", "D"] {
+            cards.extend(note(&mut store, home.id, front));
+        }
+        let conn = Connection::open(&path).expect("connection");
+        conn.execute(
+            "UPDATE col SET crt = ?1 WHERE id = 1",
+            [now.saturating_sub(30 * 86_400)],
+        )
+        .expect("age the collection");
+    }
+    let store = Collection::open(&path).expect("reopen");
+    let today = i64::from(store.timing(now).expect("timing").days_elapsed);
+    drop(store);
+    let specs = [
+        (100.0, 2_i64, -5_i64, 10_i64, 0.9),
+        (0.5, 30, -4, 2, 0.7),
+        (10.0, 10, -10, 50, 0.99),
+    ];
+    let conn = Connection::open(&path).expect("connection");
+    for (card_id, (stability, last_days, due_offset, interval, retention)) in
+        cards.iter().zip(specs)
+    {
+        let last_secs = now.saturating_sub(last_days.saturating_mul(86_400));
+        let last_ms = last_secs.saturating_mul(1_000);
+        conn.execute(
+            "UPDATE cards SET type = 2, queue = 2, due = ?1, ivl = ?2, \
+             data = ?3 WHERE id = ?4",
+            rusqlite::params![
+                today.saturating_add(due_offset),
+                interval,
+                format!(
+                    r#"{{"s":{stability},"d":5.0,"lrt":{},"dr":{retention},"decay":0.154}}"#,
+                    last_secs
+                ),
+                card_id
+            ],
+        )
+        .expect("seed review card");
+        conn.execute(
+            "INSERT INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) \
+             VALUES (?1, ?2, -1, 3, 10, 0, 2500, 100, 0)",
+            rusqlite::params![last_ms, card_id],
+        )
+        .expect("seed review log");
+    }
+    conn.execute(
+        "UPDATE cards SET due = ?1 WHERE id = ?2",
+        rusqlite::params![today, cards.get(3).expect("new card")],
+    )
+    .expect("due today for the new card");
+    drop(conn);
+    let mut store = Collection::open(&path).expect("reopen");
+    store
+        .create_filtered_deck(
+            "Cram",
+            &definition(vec![term("", 10, order)]),
+            false,
+        )
+        .expect("create filtered deck");
+    let creation = cards.clone();
+    cards.sort_by_key(|card_id| card_state(&path, *card_id).due);
+    cards
+        .iter()
+        .map(|card_id| {
+            creation
+                .iter()
+                .position(|candidate| candidate == card_id)
+                .expect("created card")
+        })
+        .collect::<Vec<usize>>()
+}
+
+#[test]
+fn retrievability_orders_use_memory_state() {
+    // Creation order is A, B, C. Ascending retrievability is B, C, A.
+    assert_eq!(
+        ordered_ids(FilteredOrder::RetrievabilityAscending),
+        [3, 1, 2, 0]
+    );
+    assert_eq!(
+        ordered_ids(FilteredOrder::RetrievabilityDescending),
+        [0, 2, 1, 3]
+    );
+}
+
+#[test]
+fn relative_overdueness_orders_by_overdue_per_interval() {
+    // Stored retentions are A 0.9, B 0.7, and C 0.99, so relative
+    // retrievability puts C first despite middling retrievability.
+    assert_eq!(
+        ordered_ids(FilteredOrder::RelativeOverdueness),
+        [2, 1, 0, 3]
+    );
 }

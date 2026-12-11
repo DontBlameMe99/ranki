@@ -7,6 +7,7 @@
 //! position as its new due, counting from -100000. Emptying the deck puts every
 //! card home and rebuilds its queue from its type.
 
+use std::cmp::Ordering;
 use std::fmt::Write as _;
 
 use ranki_model::DeckKind;
@@ -49,6 +50,10 @@ struct Candidate {
     lapses: i64,
     last_review: i64,
     random: i64,
+    data: String,
+    retrievability: Option<f32>,
+    original_due: i64,
+    relative_overdueness: f32,
 }
 
 impl Candidate {
@@ -167,13 +172,22 @@ impl Collection {
         let today = i64::from(timing.days_elapsed);
         let filtered_ids = filtered_deck_ids(self)?;
         let queries = self.term_queries(&definition, &filtered_ids)?;
+        let fsrs_enabled = self.fsrs_enabled()?;
         let stamp = col_stamp(&records::read_col(&self.conn)?)?;
         let transaction = self.conn.transaction().map_err(backend)?;
         let _ = return_cards(&transaction, deck_id, &stamp)?;
         let mut position = FIRST_POSITION;
         let mut moved: usize = 0;
         for (query, limit, order) in queries {
-            let ids = gather(&transaction, &query, limit, order, today, now)?;
+            let ids = gather(
+                &transaction,
+                &query,
+                limit,
+                order,
+                today,
+                now,
+                fsrs_enabled,
+            )?;
             for id in ids {
                 move_card(
                     &transaction,
@@ -265,12 +279,6 @@ impl Collection {
             if term.limit == 0 {
                 continue;
             }
-            if !term.order.is_supported() {
-                return Err(invalid(format!(
-                    "order {} is not supported",
-                    term.order.slug()
-                )));
-            }
             let search::SearchQuery {
                 clause: user_clause,
                 mut params,
@@ -345,10 +353,12 @@ fn gather(
     order: FilteredOrder,
     today: i64,
     now: i64,
+    fsrs_enabled: bool,
 ) -> Result<Vec<Id>, StoreError> {
     let sql = format!(
         "SELECT c.id, c.mod, c.nid, c.ord, c.due, c.ivl, c.lapses, \
-         (SELECT COALESCE(MAX(id), 0) FROM revlog WHERE cid = c.id), random() \
+         (SELECT COALESCE(MAX(id), 0) FROM revlog WHERE cid = c.id), random(), \
+         c.data, c.odue \
          FROM cards c JOIN notes n ON n.id = c.nid WHERE {}",
         query.clause
     );
@@ -365,6 +375,10 @@ fn gather(
                 lapses: row.get(6)?,
                 last_review: row.get(7)?,
                 random: row.get(8)?,
+                data: row.get(9)?,
+                retrievability: None,
+                original_due: row.get(10)?,
+                relative_overdueness: 0.0,
             })
         })
         .map_err(backend)?;
@@ -372,7 +386,40 @@ fn gather(
     for row in rows {
         candidates.push(row.map_err(backend)?);
     }
-    sort(&mut candidates, order, today, now);
+    if matches!(
+        order,
+        FilteredOrder::RetrievabilityAscending
+            | FilteredOrder::RetrievabilityDescending
+            | FilteredOrder::RelativeOverdueness
+    ) {
+        for candidate in &mut candidates {
+            let due = if candidate.original_due != 0 {
+                candidate.original_due
+            } else {
+                candidate.due
+            };
+            if order != FilteredOrder::RelativeOverdueness && fsrs_enabled {
+                candidate.retrievability = ranki_core::card_retrievability(
+                    &candidate.data,
+                    due,
+                    candidate.interval,
+                    today,
+                    now,
+                );
+            }
+            if order == FilteredOrder::RelativeOverdueness {
+                candidate.relative_overdueness =
+                    ranki_core::card_relative_retrievability(
+                        &candidate.data,
+                        due,
+                        candidate.interval,
+                        today,
+                        now,
+                    );
+            }
+        }
+    }
+    sort(&mut candidates, order, today, now, fsrs_enabled);
     candidates.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     Ok(candidates
         .into_iter()
@@ -390,6 +437,7 @@ fn sort(
     order: FilteredOrder,
     today: i64,
     now: i64,
+    fsrs_enabled: bool,
 ) {
     candidates.sort_by(|left, right| {
         let primary = match order {
@@ -416,12 +464,25 @@ fn sort(
                 .due_key(today, now)
                 .cmp(&right.due_key(today, now))
                 .then_with(|| left.ordinal.cmp(&right.ordinal)),
-            // Rejected before gathering; ordered by due day defensively.
+            // Anki falls back to random for retrievability orders when
+            // FSRS is off. Missing memory state sorts first ascending and
+            // last descending, matching its null ordering.
+            FilteredOrder::RetrievabilityAscending if fsrs_enabled => left
+                .retrievability
+                .partial_cmp(&right.retrievability)
+                .unwrap_or(Ordering::Equal),
+            FilteredOrder::RetrievabilityDescending if fsrs_enabled => right
+                .retrievability
+                .partial_cmp(&left.retrievability)
+                .unwrap_or(Ordering::Equal),
             FilteredOrder::RetrievabilityAscending
-            | FilteredOrder::RetrievabilityDescending
-            | FilteredOrder::RelativeOverdueness => {
-                left.due_key(today, now).cmp(&right.due_key(today, now))
+            | FilteredOrder::RetrievabilityDescending => {
+                left.random.cmp(&right.random)
             }
+            FilteredOrder::RelativeOverdueness => left
+                .relative_overdueness
+                .partial_cmp(&right.relative_overdueness)
+                .unwrap_or(Ordering::Equal),
         };
         primary.then_with(|| {
             fnv_hash(left.id, left.modified)
