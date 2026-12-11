@@ -466,6 +466,7 @@ pub(super) fn dialog(state: &AppState, kit: &kit::Kit, layer: &mut Vec<El>) {
                 }),
         );
     kit::Dialog::new("csv-import", "Import CSV")
+        .preserve_focus_on_body_press(false)
         .width(width)
         .fit()
         .open(true)

@@ -159,12 +159,13 @@ impl State {
                 ),
         );
         kit::Dialog::new(prefix, dialog.kind.title())
+            .preserve_focus_on_body_press(false)
             .width((state.width - 32.0).clamp(0.0, 420.0))
             .fit()
             .open(true)
             .click_outside(false)
             .on_close(close_dialog)
-            .child(body.on_key_preview(dialog_key))
+            .child(components::dialog_body(body).on_key_preview(dialog_key))
             .build(kit, layer);
     }
 

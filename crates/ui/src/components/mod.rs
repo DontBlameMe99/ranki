@@ -132,6 +132,19 @@ pub fn text_field(field: El) -> El {
     field.role("textbox").cursor(Cursor::Default)
 }
 
+/// A kit dialog body whose empty presses keep the focused field and the arrow cursor.
+///
+/// Kit dialogs mount a full-panel press shield that keeps focus on an empty press, but the
+/// shield is a press target, so the global press cursor paints the hand over the whole panel.
+/// Ranki turns that shield off with `preserve_focus_on_body_press(false)` and puts the same
+/// focus keeping on the body itself, with an explicit arrow so only real controls show the hand.
+#[must_use]
+pub fn dialog_body(body: El) -> El {
+    body.preserve_focus_on_press(true)
+        .cursor(Cursor::Default)
+        .on_background_press(|_: &mut AppState| {})
+}
+
 /// A control in a row lands where the row puts it. A kit field carries its own
 /// layout spring, so a window that resized under one left the field and its
 /// step buttons sliding after the card while the rest of the row landed.

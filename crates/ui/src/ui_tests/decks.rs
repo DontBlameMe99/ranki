@@ -2,6 +2,7 @@
 //! virtualized table.
 
 use super::{click_key, click_label, no_save, placed, press, seed, text};
+use crate::app::Confirmation;
 use rune::{Key, Mods};
 
 #[test]
@@ -76,7 +77,6 @@ fn decks_manage_button_opens_the_menu_on_press_down() -> Result<(), String> {
     );
     Ok(())
 }
-
 #[test]
 fn opening_and_closing_a_deck_both_animate_their_rows() -> Result<(), String> {
     let mut f = seed(1, no_save())?;
@@ -157,6 +157,100 @@ fn opening_and_closing_a_deck_both_animate_their_rows() -> Result<(), String> {
     assert!(
         landed.opacity > 0.999 && placed(&landed),
         "opened rows land"
+    );
+    Ok(())
+}
+fn cursor_at(rt: &mut super::Rt, point: (f32, f32)) -> rune::Cursor {
+    rt.pointer_move(point.0, point.1);
+    rt.frame(0.0);
+    rt.cursor()
+}
+
+fn dialog_rect(rt: &super::Rt) -> Result<[f32; 4], String> {
+    rt.elements()
+        .into_iter()
+        .find(|element| element.role == "dialog" && !element.exiting)
+        .map(|element| element.rect)
+        .ok_or_else(|| "no dialog".to_string())
+}
+#[test]
+fn kit_dialogs_show_the_hand_only_on_controls() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    click_key(&mut f.rt, "decks-create-button")?;
+    f.rt.frame(0.5);
+
+    let dialog = dialog_rect(&f.rt)?;
+    // Padding, title, and the gaps between controls are not controls: arrow.
+    for (label, point) in [
+        ("panel corner", (dialog[0] + 2.0, dialog[1] + 2.0)),
+        ("title", (dialog[0] + 24.0, dialog[1] + 16.0)),
+        (
+            "left padding",
+            (dialog[0] + 3.0, dialog[1] + dialog[3] * 0.5),
+        ),
+        ("scrim", (15.0, 15.0)),
+    ] {
+        assert_eq!(
+            cursor_at(&mut f.rt, point),
+            rune::Cursor::Default,
+            "{label}"
+        );
+    }
+    // The name field reads as text, and the submit button as the hand.
+    let field = f
+        .rt
+        .elements()
+        .into_iter()
+        .find(|element| {
+            element.label.as_deref() == Some("Deck name") && !element.exiting
+        })
+        .ok_or("no name field")?;
+    assert_eq!(
+        cursor_at(
+            &mut f.rt,
+            (field.rect[0] + 4.0, field.rect[1] + field.rect[3] * 0.5)
+        ),
+        rune::Cursor::Text,
+        "name field"
+    );
+    let submit = f.rt.find("decks-create-submit").ok_or("no submit button")?;
+    assert_eq!(
+        cursor_at(&mut f.rt, submit),
+        rune::Cursor::Pointer,
+        "submit button"
+    );
+    // An empty press in the body keeps the field focused, as the kit shield did.
+    click_label(&mut f.rt, "Deck name")?;
+    text(&mut f.rt, "A");
+    let (x, y) = (dialog[0] + 3.0, dialog[1] + dialog[3] * 0.5);
+    f.rt.pointer_down(x, y);
+    f.rt.pointer_up(x, y);
+    f.rt.frame(0.05);
+    text(&mut f.rt, "B");
+    assert_eq!(f.rt.state.decks_ui.create_edit.text, "AB");
+    press(&mut f.rt, Key::Escape, Mods::default());
+    f.rt.frame(0.5);
+
+    // The confirmation dialog is a second kit dialog: same arrow on its panel.
+    let deck_id =
+        f.rt.state
+            .decks
+            .first()
+            .map(|deck| deck.id)
+            .ok_or("no deck")?;
+    f.rt.update(|state, _tx| {
+        state.confirmation = Some(Confirmation::RemoveDeck {
+            id: deck_id,
+            name: "X".to_string(),
+        });
+    });
+    f.rt.frame(0.5);
+    f.rt.find("confirm-primary").ok_or("no confirm button")?;
+    let dialog = dialog_rect(&f.rt)?;
+    assert_eq!(
+        cursor_at(&mut f.rt, (dialog[0] + 3.0, dialog[1] + dialog[3] * 0.5)),
+        rune::Cursor::Default,
+        "confirmation panel"
     );
     Ok(())
 }

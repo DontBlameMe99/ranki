@@ -252,12 +252,13 @@ impl State {
                 ),
         );
         kit::Dialog::new("note-types-create", "New note type")
+            .preserve_focus_on_body_press(false)
             .width((state.width - 32.0).clamp(0.0, 460.0))
             .fit()
             .open(true)
             .click_outside(false)
             .on_close(close_create)
-            .child(body.on_key_preview(dialog_key))
+            .child(components::dialog_body(body).on_key_preview(dialog_key))
             .build(kit, layer);
     }
 
