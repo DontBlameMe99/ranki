@@ -220,8 +220,8 @@ fn rule_x(level: usize) -> f32 {
 }
 
 /// Every level a row hangs from, so a deck three levels down shows the chain.
-fn rule_count(depth: usize) -> usize {
-    depth.max(1).saturating_add(1)
+const fn rule_count(depth: usize) -> usize {
+    depth.saturating_add(1)
 }
 
 fn deck_tile(glyph: &'static rune::Icon, small: bool, hue: Color) -> El {
@@ -724,7 +724,10 @@ pub(super) fn empty_state(
 
 #[cfg(test)]
 mod tests {
-    use super::{card_indent, group_indent, rule_x};
+    use super::{
+        MARKER_WIDTH, ROW_PAD_LEFT, card_indent, group_indent, rule_count,
+        rule_x,
+    };
 
     #[test]
     fn every_level_steps_by_the_same_amount() {
@@ -739,6 +742,14 @@ mod tests {
             assert_eq!(
                 card_indent(false, next) - card_indent(false, depth),
                 16.0
+            );
+            let last = rule_count(depth).saturating_sub(1);
+            let last_rule_end = rule_x(last) + MARKER_WIDTH;
+            assert!(
+                last_rule_end <= ROW_PAD_LEFT.px() + card_indent(true, depth)
+            );
+            assert!(
+                last_rule_end <= ROW_PAD_LEFT.px() + card_indent(false, depth)
             );
         }
     }
