@@ -565,6 +565,8 @@ pub(super) fn card_row(
                         let at = press_point(state, tx);
                         open_card_menu(state, id, at);
                     })
+                    // Opens on press down, like the row's right click.
+                    .press_on_down()
                     .child(components::icon(
                         &MORE,
                         TILE_ICON_SIZE,

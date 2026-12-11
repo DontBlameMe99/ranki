@@ -482,3 +482,29 @@ fn browse_note_type_change_skips_a_note_the_type_would_leave_without_cards()
     }));
     Ok(())
 }
+
+#[test]
+fn browse_manage_button_opens_the_card_menu_on_press_down() -> Result<(), String>
+{
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    let id = f.rt.state.browse.hits[0].card_id;
+    let (x, y) =
+        f.rt.find(&format!("browse-menu-{id}"))
+            .ok_or("no menu button")?;
+    f.rt.pointer_down(x, y);
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.find("browse-remove").is_some(),
+        "the manage button opens the menu on press down, like a right click"
+    );
+    f.rt.pointer_up(x, y);
+    f.rt.frame(STEP);
+    assert!(
+        f.rt.find("browse-remove").is_some(),
+        "the release leaves it open"
+    );
+    Ok(())
+}

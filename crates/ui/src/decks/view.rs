@@ -539,7 +539,9 @@ fn row_actions(
                 .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                     let at = tx.press_point().map(|press| press.window());
                     state.decks_ui.menu = Some(MenuState { id, at, lit: true });
-                }),
+                })
+                // Opens on press down, like the row's right click.
+                .press_on_down(),
         ));
     }
     actions
