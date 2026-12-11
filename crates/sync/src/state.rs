@@ -63,6 +63,15 @@ pub struct SyncState {
     pub last_success: Option<i64>,
     /// Number of consecutive failed attempts.
     pub failures: u32,
+    /// Structure stamp both copies shared at the last successful sync.
+    ///
+    /// When the two copies disagree on structure after both changed, this
+    /// stamp says which side moved: the side still carrying it kept the
+    /// shared structure, so the other side's structure can take the
+    /// replay. Absent on state written before it was recorded, and after
+    /// a restore clears it.
+    #[serde(default)]
+    pub last_scm: Option<i64>,
 }
 
 impl Default for SyncState {
@@ -79,6 +88,7 @@ impl Default for SyncState {
             media_refill_needed: false,
             last_success: None,
             failures: 0,
+            last_scm: None,
         }
     }
 }
@@ -98,6 +108,7 @@ impl fmt::Debug for SyncState {
             .field("media_refill_needed", &self.media_refill_needed)
             .field("last_success", &self.last_success)
             .field("failures", &self.failures)
+            .field("last_scm", &self.last_scm)
             .finish()
     }
 }

@@ -2,12 +2,16 @@
 //!
 //! [`SyncClient`] implements login, metadata checks, full upload, full download,
 //! and a conservative automatic [`SyncClient::sync`]. A sync where both copies
-//! changed is merged: the rows this copy changed since the last sync are
-//! replayed onto the downloaded collection. A row both copies changed keeps the
-//! later modification time, and a deletion on either side wins over an edit of
-//! the same row. A sync is refused when the two copies no longer agree on the
-//! collection's structure, or when the local collection may be newer.
-//! [`SyncClient::sync_media`] keeps media in step on its own, so a large media
+//! changed is merged: the rows the side that kept the shared structure
+//! changed since the last sync are replayed onto the side that moved,
+//! whose structure and deletions stand. A row both copies changed keeps
+//! the later modification time, and a deletion on either side wins over
+//! an edit of the same row. The client asks when both sides changed the
+//! structure, when no shared stamp exists and both collections hold
+//! cards, or when a replayed note's field layout cannot be mapped onto
+//! the base layout. Two populated copies with no recorded stamps settle
+//! without asking when their modification, structure, and USN stamps all
+//! match.
 //! library never holds up the collection. [`SyncClient::sync_with_media_usn`]
 //! returns the media USN seen by the collection sync, which callers can pass to
 //! [`SyncClient::sync_media_with_usn`] without a second media begin request.

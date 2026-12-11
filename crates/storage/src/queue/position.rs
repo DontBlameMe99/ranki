@@ -55,7 +55,7 @@ pub(super) fn unbury_if_day_rolled_over(
     }
     transaction
         .execute(
-            "UPDATE cards SET queue = CASE \
+            "UPDATE cards SET usn = -1, queue = CASE \
              WHEN type = 2 THEN 2 \
              WHEN type IN (1, 3) AND due > ?1 THEN 1 \
              WHEN type IN (1, 3) THEN 3 \

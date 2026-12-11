@@ -774,7 +774,7 @@ impl Collection {
         for (id, queue) in siblings {
             transaction
                 .execute(
-                    "UPDATE cards SET queue = ?1 WHERE id = ?2",
+                    "UPDATE cards SET queue = ?1, usn = -1 WHERE id = ?2",
                     params![queue, id],
                 )
                 .map_err(backend)?;

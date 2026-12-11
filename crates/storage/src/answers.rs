@@ -858,7 +858,7 @@ pub fn mark_leech(
     }
     if preset.leech_action == LeechAction::Suspend {
         conn.execute(
-            "UPDATE cards SET queue = -1 WHERE id = ?1",
+            "UPDATE cards SET queue = -1, usn = -1 WHERE id = ?1",
             [decision.card.id],
         )
         .map_err(backend)?;

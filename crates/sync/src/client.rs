@@ -398,7 +398,7 @@ impl<T: SyncTransport> SyncClient<T> {
         let stamps = self.upload_stamps(status, stamp)?;
         let (info, bytes) = self.prepare_collection(&stamps)?;
         self.send_collection(&bytes)?;
-        self.adopt_server_stamps(info.mod_time, stamps.usn)?;
+        self.adopt_server_stamps(info.mod_time, stamps.usn, stamps.scm)?;
         self.record_success()
     }
 
@@ -498,56 +498,105 @@ impl<T: SyncTransport> SyncClient<T> {
         Ok((file, info))
     }
 
-    /// Replaces the local collection with a download that carries the rows this
-    /// copy changed since `since_usn`.
+    /// Replaces the collection with one that carries both sides' changes.
     ///
-    /// This is the way past a sync where both copies changed. The downloaded
-    /// copy is the base, so deletions made elsewhere stay deleted, and only the
-    /// rows this copy changed since `since_usn` are replayed onto it. The result
-    /// is uploaded, so both sides end up with the same collection. A row both
-    /// copies changed keeps the later modification time, and a tie keeps this
-    /// copy's row.
+    /// This is the way past a sync where both copies changed. One copy is
+    /// the base, so its deletions stay deleted, and only the rows the
+    /// other copy changed since `since_usn` are replayed onto it. The
+    /// result is uploaded, so both sides end up with the same collection.
+    /// A row both copies changed keeps the later modification time, and a
+    /// tie keeps the replayed copy's row. A replay the base cannot take
+    /// comes back as a conflict for the user to decide.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the merge reads the server status, its base USN, and the direction"
+    )]
     fn merge_with_remote(
         &mut self,
         status: &RemoteStatus,
         since_usn: i32,
+        base: MergeBase,
     ) -> Result<SyncOutcome> {
         self.require_host_key()?;
         let expected_local_mod = self.expected_local_mod.take();
-        let pending = merge::read_pending(&self.collection, since_usn)?;
-        if pending.deck_graves {
-            return Ok(conflict(
-                "deck structure changed since the last sync, so the collections cannot be merged",
-            ));
-        }
         let (file, downloaded) = self.fetch_remote_collection()?;
         if downloaded.schema_mod_time != status.schema_mod_time {
-            return Ok(conflict(
-                "the other collection changed its structure while this sync read it",
-            ));
+            // Another upload landed between the meta read and the
+            // download. The next sync re-reads the stamps and decides
+            // again, which is all a forced choice would add here. A
+            // competing upload at the same USN with the same structure
+            // stamp is not rejected here: the merged upload takes the
+            // next number after the meta read, and the same-USN echo
+            // guard reconciles the collision on the next sync.
+            return Ok(SyncOutcome::RetryLater {
+                reason: "the other collection changed while this sync read it"
+                    .to_owned(),
+            });
         }
-        let now = now_ms()?;
+        let (pending, target, scm) = match base {
+            MergeBase::Remote => (
+                merge::read_pending(&self.collection, since_usn)?,
+                file,
+                status.schema_mod_time,
+            ),
+            MergeBase::Local => {
+                let pending = merge::read_pending(file.path(), since_usn)?;
+                let target = self.copy_local_collection()?;
+                // The stamp comes from the copy itself, so the upload
+                // describes the file it carries even if a structure edit
+                // landed after the decision read the live collection. The
+                // install guard still refuses the replacement then, and
+                // the next sync merges again from there.
+                let scm =
+                    read_local_info(target.path(), false)?.schema_mod_time;
+                (pending, target, scm)
+            }
+        };
         let stamps = UploadStamps {
             usn: status.usn.saturating_add(1),
-            scm: status.schema_mod_time,
-            modified: Some(now),
+            scm,
+            modified: Some(now_ms()?),
         };
-        merge::apply(&merge::Merge {
-            path: file.path(),
+        match merge::apply(&merge::Merge {
+            path: target.path(),
             pending: &pending,
             since_usn,
             stamps: &stamps,
-        })?;
-        let info = read_local_info(file.path(), false)?;
+        }) {
+            Ok(()) => {}
+            Err(SyncError::Conflict(reason)) => return Ok(conflict(&reason)),
+            Err(error) => return Err(error),
+        }
+        let info = read_local_info(target.path(), false)?;
         // The upload comes first: if it fails, the local collection keeps its
         // pending rows and the next sync merges them again instead of reading
         // them as already published.
-        let bytes = fs::read(file.path())?;
+        let bytes = fs::read(target.path())?;
         self.send_collection(&bytes)?;
-        self.adopt_server_stamps(info.mod_time, stamps.usn)?;
-        self.install(file, expected_local_mod)?;
+        self.adopt_server_stamps(info.mod_time, stamps.usn, stamps.scm)?;
+        self.install(target, expected_local_mod)?;
         self.record_installed();
         Ok(SyncOutcome::Merged)
+    }
+
+    /// A checkpointed copy of the live collection, as the file a merge
+    /// replays the download's rows onto when the local structure moved.
+    fn copy_local_collection(&self) -> Result<NamedTempFile> {
+        {
+            let connection = Connection::open(&self.collection)?;
+            checkpoint(&connection)?;
+        }
+        let parent = self.collection.parent().unwrap_or_else(|| Path::new("."));
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut file = Builder::new()
+            .prefix(".ranki-sync-")
+            .suffix(".anki2")
+            .tempfile_in(parent)?;
+        fs::copy(&self.collection, file.path())?;
+        file.as_file_mut().sync_all()?;
+        Ok(file)
     }
 
     /// Keeps local media in step with `AnkiWeb`.
@@ -1154,9 +1203,10 @@ impl<T: SyncTransport> SyncClient<T> {
 
     /// Run one safe automatic sync.
     ///
-    /// Credentials are used for login only when no host key is stored. The
-    /// method never chooses a one-way sync when both sides changed or when the
-    /// local collection may be newer than the server copy.
+    /// Credentials are used for login only when no host key is stored. Both
+    /// sides changing merges automatically when one side kept the shared
+    /// structure. The method asks only when the merged result would need a
+    /// choice no stamp can make.
     ///
     /// # Errors
     ///
@@ -1222,25 +1272,31 @@ impl<T: SyncTransport> SyncClient<T> {
         }
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "the decision order reads top to bottom"
+    )]
     fn decide_and_sync(&mut self) -> Result<(SyncOutcome, i32)> {
-        let status = self.status()?;
+        // The automatic sync reads without the clock check. Every decision
+        // below compares stamps the two copies reported, so a device clock
+        // that disagrees with the server cannot steer a choice, and
+        // refusing to sync would only wait for the user to fix a clock.
+        // `status()` keeps the check for callers that ask directly.
+        let status = self.read_status(false)?;
         let media_usn = status.media_usn;
         let last_mod = self.state.last_mod;
-        let local = read_local_info(&self.collection, last_mod.is_none())?;
+        let awaiting_restore = self.state.last_local_mod == Some(0);
+        let local = read_local_info(
+            &self.collection,
+            last_mod.is_none() || awaiting_restore,
+        )?;
         self.expected_local_mod = Some(local.mod_time);
-        // A restore writes a zero local stamp, which no collection produces,
-        // and leaves the remote stamp describing the collection that was
-        // there before it. The restored copy is not what the server holds, so
-        // the next sync asks instead of replacing either side.
-        if self.state.last_local_mod == Some(0) {
-            return Ok((
-                conflict(
-                    "choose whether to keep the local or AnkiWeb collection",
-                ),
-                media_usn,
-            ));
-        }
-        let Some(last) = last_mod else {
+        // A restore writes a zero local stamp and clears the remote one,
+        // which no recorded stamp matches. The restored copy is not what
+        // the server holds, so it takes the no-stamp decision below: an
+        // empty or identical side still resolves on its own, and two
+        // populated copies ask.
+        let Some(last) = last_mod.filter(|_| !awaiting_restore) else {
             return self
                 .sync_without_stamp(&status, local)
                 .map(|outcome| (outcome, media_usn));
@@ -1267,6 +1323,9 @@ impl<T: SyncTransport> SyncClient<T> {
                 .map(|outcome| (outcome, media_usn));
         }
         if !local_changed && !remote_changed {
+            if local.schema_mod_time == status.schema_mod_time {
+                self.state.last_scm = Some(local.schema_mod_time);
+            }
             self.state.failures = 0;
             self.state.last_success = Some(now_secs()?);
             self.state.save(&self.state_path)?;
@@ -1276,25 +1335,24 @@ impl<T: SyncTransport> SyncClient<T> {
             self.upload_with_status(&status, Stamp::Shared)?;
             return Ok((SyncOutcome::Uploaded, media_usn));
         }
-        if status.mod_time < local.mod_time {
-            return Ok((
-                conflict("local collection is newer than the server copy"),
-                media_usn,
-            ));
-        }
+        // Only the remote side moved, and the local stamp still equals
+        // the one the last sync covered, so nothing here can be lost by
+        // taking the server copy. An older server stamp is a clock
+        // artifact on the other device, not a reason to ask.
         self.full_download()?;
         Ok((SyncOutcome::Downloaded, media_usn))
     }
 
     /// Reconciles the two copies after they both changed.
     ///
-    /// A merge is safe while the structure stamps match: neither side changed
-    /// a deck, field or template the other has not seen, so the changed rows
-    /// can be replayed onto the download. A structure change on either side
-    /// leaves no way to reconcile them without a choice.
+    /// A merge replays one side's changed rows onto the other side's copy,
+    /// so the side whose structure moved is the base and keeps its
+    /// structure. The recorded shared stamp says which side moved. When
+    /// neither stamp matches it, both sides changed structure, or none was
+    /// recorded, and no replay direction is provably safe.
     ///
-    /// The rows are read from `since_usn`, which is the last sync's USN unless
-    /// another copy replaced this one's upload.
+    /// The rows are read from `since_usn`, which is the last sync's USN
+    /// unless another copy replaced this one's upload.
     #[expect(
         clippy::too_many_arguments,
         reason = "the merge reads the server status, the local stamp, and its base USN"
@@ -1306,33 +1364,70 @@ impl<T: SyncTransport> SyncClient<T> {
         since_usn: i32,
     ) -> Result<SyncOutcome> {
         if local.schema_mod_time == status.schema_mod_time {
-            return self.merge_with_remote(status, since_usn);
+            return self.merge_with_remote(
+                status,
+                since_usn,
+                MergeBase::Remote,
+            );
         }
-        Ok(conflict(
-            "both collections changed their deck or note type structure since the last sync",
-        ))
+        match self.state.last_scm {
+            Some(last) if last == local.schema_mod_time => {
+                self.merge_with_remote(status, since_usn, MergeBase::Remote)
+            }
+            Some(last) if last == status.schema_mod_time => {
+                self.merge_with_remote(status, since_usn, MergeBase::Local)
+            }
+            _ => Ok(conflict(
+                "both collections changed their deck or note type structure since the last sync",
+            )),
+        }
     }
 
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "the empty and identical cases stay with the decision"
+    )]
     fn sync_without_stamp(
         &mut self,
         status: &RemoteStatus,
         local: LocalInfo,
     ) -> Result<SyncOutcome> {
-        match (status.empty, local.cards) {
-            (_, 0) if status.empty => {
-                self.record_success()?;
-                Ok(SyncOutcome::NoChanges)
+        if local.cards == 0 && status.empty {
+            if local.schema_mod_time == status.schema_mod_time {
+                self.state.last_scm = Some(local.schema_mod_time);
             }
-            (false, 0) => {
-                self.full_download()?;
-                Ok(SyncOutcome::Downloaded)
-            }
-            _ => Ok(conflict(
-                "choose whether to keep the local or AnkiWeb collection",
-            )),
+            self.state.last_mod = Some(status.mod_time);
+            self.state.last_local_mod = Some(local.mod_time);
+            self.state.last_usn = status.usn;
+            self.record_success()?;
+            return Ok(SyncOutcome::NoChanges);
         }
+        if local.cards == 0 {
+            self.full_download()?;
+            return Ok(SyncOutcome::Downloaded);
+        }
+        if status.empty {
+            // The server holds no cards, so uploading loses nothing there.
+            self.upload_with_status(status, Stamp::Shared)?;
+            return Ok(SyncOutcome::Uploaded);
+        }
+        if local.mod_time == status.mod_time
+            && local.schema_mod_time == status.schema_mod_time
+            && local.usn == status.usn
+        {
+            // Both stamps describe the same collection, so neither side
+            // holds a change the other lacks. Record the stamps and stop.
+            self.state.last_mod = Some(status.mod_time);
+            self.state.last_usn = status.usn;
+            self.state.last_local_mod = Some(local.mod_time);
+            self.state.last_scm = Some(local.schema_mod_time);
+            self.record_success()?;
+            return Ok(SyncOutcome::NoChanges);
+        }
+        Ok(conflict(
+            "choose whether to keep the local or AnkiWeb collection",
+        ))
     }
-
     const fn require_host_key(&self) -> Result<()> {
         if self.state.host_key.is_empty() {
             Err(SyncError::NoCredentials)
@@ -1357,8 +1452,20 @@ impl<T: SyncTransport> SyncClient<T> {
     /// between this one and the read below, the stamp recorded here belongs to
     /// that upload, and the next sync reads neither a local nor a remote change
     /// from it. Nothing in the protocol tells the two writes apart, so that one
-    /// request wide window stays.
-    fn adopt_server_stamps(&mut self, local_mod: i64, usn: i32) -> Result<()> {
+    /// request wide window stays for the modification stamp. The structure
+    /// stamp closes its share of the window: it is adopted only when it
+    /// matches the stamp this upload wrote, so a competing upload recorded at
+    /// the same number never becomes the shared baseline.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "adoption reads the local stamp, the upload USN, and its structure stamp together"
+    )]
+    fn adopt_server_stamps(
+        &mut self,
+        local_mod: i64,
+        usn: i32,
+        uploaded_scm: i64,
+    ) -> Result<()> {
         let status = self.read_status(false)?;
         // Re-read once when the USN matches. A stamp that moves between
         // the two reads belongs to another device's upload, so leave
@@ -1369,6 +1476,9 @@ impl<T: SyncTransport> SyncClient<T> {
             status.usn == usn && self.stamp_stable(usn, status.mod_time);
         if adopt {
             self.state.last_mod = Some(status.mod_time);
+            self.state.last_scm = (status.schema_mod_time == uploaded_scm)
+                .then_some(status.schema_mod_time)
+                .or(self.state.last_scm);
         }
         if status.usn == usn {
             self.state.last_usn = status.usn;
@@ -1389,6 +1499,7 @@ impl<T: SyncTransport> SyncClient<T> {
         self.state.last_mod = Some(info.mod_time);
         self.state.last_usn = info.usn;
         self.state.last_local_mod = Some(info.mod_time);
+        self.state.last_scm = Some(info.schema_mod_time);
     }
 
     /// Records a sync whose collection is installed, or hands the stamps to
@@ -1581,6 +1692,17 @@ struct LocalInfo {
     schema_mod_time: i64,
     usn: i32,
     cards: u64,
+}
+
+/// Which copy a merge keeps as its base. The base supplies the structure
+/// and the deletions, and the other side's changed rows replay onto it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MergeBase {
+    /// The download is the base and the local rows replay onto it.
+    Remote,
+    /// A copy of the local collection is the base and the downloaded
+    /// rows replay onto it.
+    Local,
 }
 
 /// Whether an upload may keep the structure stamp both copies share.
