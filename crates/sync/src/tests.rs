@@ -954,6 +954,423 @@ fn merge_applies_a_local_deletion() -> TestResult {
     Ok(())
 }
 
+/// The other side changed the structure since the last sync while this
+/// side only edited rows, so the download is the base and the local rows
+/// replay onto it instead of asking.
+#[test]
+fn remote_structure_change_merges_the_local_rows_onto_it() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 1))?;
+    mark_synced(&fixture.collection)?;
+    write_note(&fixture.collection, (0, 300, -1), "local")?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_usn: 4,
+            last_scm: Some(100),
+            ..SyncState::default()
+        },
+    )?;
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (500, 300, 1))?;
+    mark_synced(&remote)?;
+    write_note(&remote, (0, 100, 1), "base")?;
+    write_note(&remote, (7, 450, 5), "phone")?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((500, 300, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((600, 300, false, now_secs()?))?,
+        )
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((600, 300, false, now_secs()?))?,
+        );
+    let mut client = fixture.client(transport)?;
+    assert_eq!(client.sync(None)?, SyncOutcome::Merged);
+    assert_eq!(
+        note_fields(&fixture.collection, 0)?.as_deref(),
+        Some("local")
+    );
+    assert_eq!(
+        note_fields(&fixture.collection, 7)?.as_deref(),
+        Some("phone")
+    );
+    assert_eq!(client.state().last_scm, Some(300));
+    assert_eq!(
+        column_i64(&fixture.collection, "SELECT scm FROM col WHERE id = 1")?,
+        300
+    );
+    Ok(())
+}
+
+/// The other side changed the field layout (Front and Back became Back
+/// and Example) while this side edited a note under the old layout. The
+/// replayed text lands by field name, so Back keeps its text, Front goes
+/// with the dropped field, and Example starts empty.
+#[test]
+fn replayed_note_text_maps_onto_the_base_field_layout() -> TestResult {
+    let fixture = Fixture::new()?;
+    let set_models =
+        |path: &Path, models: serde_json::Value| -> TestResult<()> {
+            let connection = Connection::open(path)?;
+            connection.execute(
+                "UPDATE col SET models = ?1 WHERE id = 1",
+                params![models.to_string()],
+            )?;
+            Ok(())
+        };
+    fixture.make_collection((200, 100, 1))?;
+    set_models(
+        &fixture.collection,
+        json!({"1": {"flds": [{"name": "Front"}, {"name": "Back"}]}}),
+    )?;
+    mark_synced(&fixture.collection)?;
+    write_note(&fixture.collection, (0, 300, -1), "F\u{1f}B")?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_usn: 4,
+            last_scm: Some(100),
+            ..SyncState::default()
+        },
+    )?;
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (500, 300, 1))?;
+    set_models(
+        &remote,
+        json!({"1": {"flds": [{"name": "Back"}, {"name": "Example"}]}}),
+    )?;
+    mark_synced(&remote)?;
+    write_note(&remote, (0, 100, 1), "base")?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((500, 300, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((600, 300, false, now_secs()?))?,
+        )
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((600, 300, false, now_secs()?))?,
+        );
+    let mut client = fixture.client(transport)?;
+    assert_eq!(client.sync(None)?, SyncOutcome::Merged);
+    assert_eq!(
+        note_fields(&fixture.collection, 0)?.as_deref(),
+        Some("B\u{1f}")
+    );
+    Ok(())
+}
+
+/// This side changed the structure since the last sync while the other
+/// side only edited rows, so a copy of the local collection is the base
+/// and the downloaded rows replay onto it.
+#[test]
+fn local_structure_change_merges_the_remote_rows_onto_it() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 300, 1))?;
+    mark_synced(&fixture.collection)?;
+    write_note(&fixture.collection, (0, 300, -1), "local")?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_usn: 4,
+            last_scm: Some(100),
+            ..SyncState::default()
+        },
+    )?;
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (500, 100, 1))?;
+    mark_synced(&remote)?;
+    write_note(&remote, (0, 100, 1), "base")?;
+    write_note(&remote, (7, 450, 5), "phone")?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((500, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((600, 300, false, now_secs()?))?,
+        )
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((600, 300, false, now_secs()?))?,
+        );
+    let mut client = fixture.client(transport)?;
+    assert_eq!(client.sync(None)?, SyncOutcome::Merged);
+    assert_eq!(
+        note_fields(&fixture.collection, 0)?.as_deref(),
+        Some("local")
+    );
+    assert_eq!(
+        note_fields(&fixture.collection, 7)?.as_deref(),
+        Some("phone")
+    );
+    assert_eq!(
+        column_i64(&fixture.collection, "SELECT scm FROM col WHERE id = 1")?,
+        300
+    );
+    assert_eq!(client.state().last_scm, Some(300));
+    Ok(())
+}
+
+/// Both sides changed the structure since the last sync, so neither stamp
+/// matches the shared one and the sync still asks.
+#[test]
+fn structure_changes_on_both_sides_still_ask() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 300, 1))?;
+    let before = fs::read(&fixture.collection)?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_usn: 4,
+            last_scm: Some(50),
+            ..SyncState::default()
+        },
+    )?;
+    let transport = MockTransport::new().with_response(
+        SyncMethod::Meta,
+        meta_response((300, 100, false, now_secs()?))?,
+    );
+    let mut client = fixture.client(transport)?;
+    assert!(matches!(client.sync(None)?, SyncOutcome::Conflict { .. }));
+    assert_eq!(fs::read(&fixture.collection)?, before);
+    Ok(())
+}
+
+/// A first sync against an empty server collection uploads instead of
+/// asking, because the server holds no cards to lose.
+#[test]
+fn empty_server_takes_the_local_collection_on_first_sync() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 1))?;
+    fixture.seed(&seeded_state(&fixture.key()))?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((0, 50, true, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((250, 500, false, now_secs()?))?,
+        )
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((250, 500, false, now_secs()?))?,
+        );
+    let mut client = fixture.client(transport)?;
+    assert_eq!(client.sync(None)?, SyncOutcome::Uploaded);
+    Ok(())
+}
+
+/// Two copies whose stamps match on a first sync are the same collection,
+/// so the sync records the stamps instead of asking.
+#[test]
+fn identical_collections_without_a_stamp_need_no_choice() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 1))?;
+    fixture.seed(&seeded_state(&fixture.key()))?;
+    let transport = MockTransport::new().with_response(
+        SyncMethod::Meta,
+        meta_stamps((200, 100, false, now_secs()? + 100_000), 0, 0)?,
+    );
+    let mut client = fixture.client(transport)?;
+    assert_eq!(client.sync(None)?, SyncOutcome::NoChanges);
+    assert_eq!(client.state().last_mod, Some(200));
+    assert_eq!(client.state().last_scm, Some(100));
+    Ok(())
+}
+
+/// Only the remote side moved and its stamp went backwards, which is a
+/// clock artifact on the other device. The local stamp still equals the
+/// covered one, so the download loses nothing.
+#[test]
+fn older_server_stamp_still_downloads_when_local_is_unchanged() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 0))?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(200),
+            ..SyncState::default()
+        },
+    )?;
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (150, 100, 1))?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((150, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?);
+    let mut client = fixture.client(transport)?;
+    assert_eq!(client.sync(None)?, SyncOutcome::Downloaded);
+    assert_eq!(client.state().last_mod, Some(150));
+    Ok(())
+}
+
+/// Another upload lands between the meta read and the download. The sync
+/// retries later and re-reads the stamps instead of asking.
+#[test]
+fn structure_race_between_meta_and_download_retries_later() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((200, 100, 1))?;
+    mark_synced(&fixture.collection)?;
+    write_note(&fixture.collection, (0, 300, -1), "local")?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_usn: 4,
+            ..SyncState::default()
+        },
+    )?;
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (500, 999, 1))?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((500, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?);
+    let mut client = fixture.client(transport)?;
+    assert!(matches!(client.sync(None)?, SyncOutcome::RetryLater { .. }));
+    assert_eq!(
+        note_fields(&fixture.collection, 0)?.as_deref(),
+        Some("local")
+    );
+    assert_eq!(client.transport().request_count(), 2);
+    Ok(())
+}
+
+/// A deck deleted here merges against an edit made on the other side: the
+/// deck and its cards go, and the other side's new note survives.
+#[test]
+#[expect(clippy::too_many_lines, reason = "one scenario, one setup")]
+fn local_deck_deletion_merges_against_a_remote_edit() -> TestResult {
+    let fixture = Fixture::new()?;
+    let decks = json!({
+        "1": {"name": "Default", "dyn": 0},
+        "2": {"name": "Sub", "dyn": 0},
+    })
+    .to_string();
+    let seed_deck = |path: &Path| -> TestResult<()> {
+        let connection = Connection::open(path)?;
+        connection.execute(
+            "UPDATE col SET decks = ?1 WHERE id = 1",
+            params![decks],
+        )?;
+        connection.execute(
+            "INSERT INTO notes (id, guid, usn) VALUES (5, 'guid-5', 1)",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO cards (id, nid, did, usn) VALUES (5, 5, 2, 1)",
+            [],
+        )?;
+        Ok(())
+    };
+    fixture.make_collection((200, 100, 1))?;
+    seed_deck(&fixture.collection)?;
+    mark_synced(&fixture.collection)?;
+    {
+        let connection = Connection::open(&fixture.collection)?;
+        connection.execute("DELETE FROM cards WHERE id = 5", [])?;
+        connection.execute("DELETE FROM notes WHERE id = 5", [])?;
+        connection.execute(
+            "UPDATE col SET mod = 300, decks = ?1 WHERE id = 1",
+            params![json!({"1": {"name": "Default", "dyn": 0}}).to_string()],
+        )?;
+        connection.execute_batch(
+            "INSERT INTO graves (oid, type, usn) VALUES (5, 0, -1), (5, 1, -1), (2, 2, -1);",
+        )?;
+    }
+    let remote = fixture.directory.path().join("remote.anki2");
+    make_collection(&remote, (400, 100, 1))?;
+    seed_deck(&remote)?;
+    mark_synced(&remote)?;
+    write_note(&remote, (7, 450, 5), "phone")?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            last_usn: 4,
+            last_scm: Some(100),
+            ..SyncState::default()
+        },
+    )?;
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response((400, 100, false, now_secs()?))?,
+        )
+        .with_response(SyncMethod::Download, download_ok(fs::read(&remote)?)?)
+        .with_response(SyncMethod::Upload, upload_ok()?)
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((500, 100, false, now_secs()?))?,
+        )
+        .with_response(
+            SyncMethod::Meta,
+            meta_upload((500, 100, false, now_secs()?))?,
+        );
+    let mut client = fixture.client(transport)?;
+    assert_eq!(client.sync(None)?, SyncOutcome::Merged);
+    assert_eq!(
+        note_fields(&fixture.collection, 7)?.as_deref(),
+        Some("phone")
+    );
+    assert_eq!(note_fields(&fixture.collection, 5)?, None);
+    assert_eq!(
+        column_i64(
+            &fixture.collection,
+            "SELECT count(*) FROM cards WHERE id = 5"
+        )?,
+        0
+    );
+    let connection = Connection::open(&fixture.collection)?;
+    let deck_text: String = connection.query_row(
+        "SELECT decks FROM col WHERE id = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    assert!(!deck_text.contains("\"Sub\""), "{deck_text}");
+    Ok(())
+}
+
 /// Two devices that read the same server USN both upload as the next one, so
 #[test]
 fn empty_local_collection_downloads_a_populated_remote() -> TestResult {
