@@ -82,6 +82,8 @@ fn decks_manage_button_opens_the_menu_on_press_down() -> Result<(), String> {
         f.rt.state.decks_ui.menu.is_some(),
         "the release leaves it open"
     );
+    Ok(())
+}
 type SyncCalls = Arc<Mutex<u32>>;
 
 /// A phone or desktop window signed in to `AnkiWeb` with sync on, whose sync

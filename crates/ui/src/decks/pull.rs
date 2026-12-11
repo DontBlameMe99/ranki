@@ -90,7 +90,7 @@ pub(super) fn observe(
 }
 
 /// Starts the sync a released pull asked for, and says whether the screen
-/// changed: the armed label flips at the threshold, and a started sync
+/// changed: the armed state flips at the threshold, and a started sync
 /// shows its turning spinner.
 pub(super) fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
     if state.view != View::Decks || !enabled(state) {

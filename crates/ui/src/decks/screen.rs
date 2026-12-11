@@ -77,12 +77,10 @@ impl State {
     fn pull_indicator(&self, state: &AppState, style: Style) -> El {
         let colors = style.colors;
         let busy = state.sync.busy();
-        let (label, ink) = if let Some(activity) = state.sync.running {
-            (activity.label().to_owned(), colors.mauve)
-        } else if self.pull_armed {
-            (String::from("Release to sync"), colors.green)
+        let ink = if !busy && self.pull_armed {
+            colors.green
         } else {
-            (String::from("Pull to refresh"), colors.mauve)
+            colors.mauve
         };
         let glyph = if busy {
             components::spinning_spinner(ink, 26.0)
@@ -95,21 +93,8 @@ impl State {
             .w_full()
             .pad(Space::RELATED)
             .items_center()
-            .gap_by(Space::GROUP)
             .inert()
-            .child(glyph)
-            .child(
-                row()
-                    .pad_x(Space::GROUP)
-                    .pad_y(Space::INLINE)
-                    .rounded(theme::Rounding::Chip)
-                    .fill(colors.surface0)
-                    .child(
-                        text(label)
-                            .font(theme::text_style(12.0, 600.0))
-                            .color(colors.subtext),
-                    ),
-            );
+            .child(glyph);
         if !busy {
             indicator = indicator
                 .live_opacity(&self.pull_fade)

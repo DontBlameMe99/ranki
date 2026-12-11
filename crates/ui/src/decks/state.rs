@@ -156,8 +156,8 @@ pub struct State {
     pub pull_fade: Live<f32>,
     pub pull_drop: Live<[f32; 2]>,
     pub(super) pull_track: Rc<Cell<pull::Track>>,
-    /// The pull in hand has passed the refresh depth, so the label says to
-    /// let go. Set by the poll, read by the view.
+    /// The pull in hand has passed the refresh depth, so its spinner turns
+    /// green. Set by the poll, read by the view.
     pub pull_armed: bool,
 }
 
