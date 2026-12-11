@@ -115,19 +115,57 @@ fn a_configured_answer_key_grades_the_card() -> Result<(), String> {
 }
 
 #[test]
-fn a_stale_collection_blocks_reveal_and_grade() -> Result<(), String> {
+fn a_preset_write_beside_the_window_reloads_instead_of_blocking_study()
+-> Result<(), String> {
     let mut f = seed(1, no_save())?;
     start_review(&mut f);
-    f.rt.update(|state, _| state.stale_external = true);
-    f.rt.frame(STEP);
+    // The startup optimizer writes fitted weights into the presets on its own
+    // connection while the window is open. That write bumps the collection
+    // stamp just like an outside edit would.
+    let deck = f.deck;
+    f.rt.update(|state, _| {
+        let mut presets = state
+            .store
+            .deck_presets()
+            .expect("presets load for the simulated optimizer write");
+        let preset = presets.pop().expect("a preset exists to write");
+        state
+            .store
+            .write_preset(&preset)
+            .expect("the preset write lands");
+        state
+            .store
+            .rename_deck(deck, "Renamed beside the window")
+            .expect("the rename lands");
+    });
+    // Stamp checks run once a second of frame clock.
+    for _ in 0..10 {
+        f.rt.frame(STEP);
+    }
+    assert!(
+        !f.rt
+            .state
+            .toasts
+            .iter()
+            .any(|toast| toast.text.contains("outside Ranki")),
+        "no error toast for a write from beside the window: {:?}",
+        f.rt.state.toasts
+    );
+    assert!(
+        f.rt.state
+            .decks
+            .iter()
+            .any(|deck| deck.name == "Renamed beside the window"),
+        "the reload refreshed the deck cache"
+    );
     press(&mut f.rt, Key::Text(" ".into()), Mods::default());
     assert_eq!(
         f.rt.state.review.phase,
-        Phase::Question,
-        "space does not reveal and then grade"
+        Phase::Answer,
+        "space still reveals"
     );
     press(&mut f.rt, Key::Text("4".into()), Mods::default());
-    assert_eq!(f.rt.state.review.answered, 0);
+    assert_eq!(f.rt.state.review.answered, 1, "grading still works");
     Ok(())
 }
 

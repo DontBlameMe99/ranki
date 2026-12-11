@@ -19,7 +19,6 @@ impl State {
         }
         add_card::sync_model_index(self);
         note_collection_change(self);
-        self.stale_external = false;
         self.decks_ui.mark_stale();
         self.statistics.mark_stale();
         self.browse.mark_stale();

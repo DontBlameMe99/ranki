@@ -33,5 +33,3 @@ pub struct ToastHold {
 pub const TOAST_LIFETIME: f64 = 5.0;
 /// How many messages the stack keeps. Older ones leave first.
 pub const MAX_TOASTS: usize = 4;
-/// Shown when an outside process changed the collection since the last check.
-pub const EXTERNAL_CHANGE_MESSAGE: &str = "Collection changed outside Ranki. Reload before grading, undoing, or saving notes.";
