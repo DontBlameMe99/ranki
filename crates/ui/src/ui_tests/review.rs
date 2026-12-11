@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     app::{Action, View},
+    browse::Queue,
     review::{self, Phase},
 };
 use ranki_model::{CardQueue, Id, Rating};
@@ -223,6 +224,163 @@ fn ctrl_z_restores_the_graded_card_and_counters() -> Result<(), String> {
     assert_eq!(
         f.rt.state.review.current.as_ref().map(|card| card.id),
         Some(card_id)
+    );
+    Ok(())
+}
+
+/// With writes on the worker, a grade shows at once and its undo names the
+/// log the worker made once that report lands.
+#[test]
+fn a_worker_grade_advances_at_once_and_undoes_after_it_lands()
+-> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let path = f.rt.state.options.paths.collection.clone();
+    f.rt.state.browse.queue = Queue::background(&path);
+    let card_id = f.cards[0];
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.answered, 1,
+        "the session already advanced"
+    );
+    for _ in 0..200 {
+        f.rt.frame(STEP);
+        if f.rt.state.browse.queue.pending() == 0 {
+            break;
+        }
+    }
+    assert_eq!(f.rt.state.browse.queue.pending(), 0, "the write landed");
+    let history =
+        f.rt.state
+            .store
+            .review_history()
+            .map_err(|e| e.to_string())?;
+    assert_eq!(history.len(), 1);
+    assert!(
+        matches!(
+            f.rt.state.review.undo.last(),
+            Some(review::UndoEntry::Grade { revlog_id, .. }) if *revlog_id != 0
+        ),
+        "the undo entry names the landed log"
+    );
+    press(&mut f.rt, Key::Command('z'), Mods::default());
+    for _ in 0..200 {
+        f.rt.frame(STEP);
+        if f.rt.state.browse.queue.pending() == 0 {
+            break;
+        }
+    }
+    assert_eq!(
+        f.rt.state
+            .store
+            .review_history()
+            .map_err(|e| e.to_string())?,
+        Vec::new(),
+        "the undo deleted the landed log"
+    );
+    assert_eq!(f.rt.state.review.answered, 0);
+    assert_eq!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(card_id)
+    );
+    Ok(())
+}
+
+/// When the worker cannot land a grade, the session still advanced and the
+/// failure arrives as a loud toast instead of silence.
+#[test]
+fn a_failed_worker_grade_reports_loudly_after_advancing() -> Result<(), String>
+{
+    let mut f = seed(1, no_save())?;
+    // A directory where the collection file should be: the worker cannot
+    // open it, so its write fails.
+    let blocked = f.dir.path().to_path_buf();
+    f.rt.state.browse.queue = Queue::background(&blocked);
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(
+        f.rt.state.review.answered, 1,
+        "the session already advanced"
+    );
+    for _ in 0..200 {
+        f.rt.frame(STEP);
+        if f.rt.state.browse.queue.pending() == 0
+            && f.rt
+                .state
+                .toasts
+                .iter()
+                .any(|toast| toast.text.starts_with("Could not"))
+        {
+            break;
+        }
+    }
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.text.starts_with("Could not save review:")),
+        "the failed write reported loudly: {:?}",
+        f.rt.state.toasts
+    );
+    Ok(())
+}
+
+/// When the worker cannot land an undo, the grade it tried to reverse is
+/// given back: counters, stage, and the undo entry itself.
+#[test]
+fn a_failed_undo_gives_the_grade_back() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let card_id = f.cards[0];
+    start_review(&mut f);
+    press(&mut f.rt, Key::Text(" ".into()), Mods::default());
+    press(&mut f.rt, Key::Text("4".into()), Mods::default());
+    assert_eq!(f.rt.state.review.answered, 1);
+    let blocked = f.dir.path().to_path_buf();
+    f.rt.state.browse.queue = Queue::background(&blocked);
+    press(&mut f.rt, Key::Command('z'), Mods::default());
+    for _ in 0..200 {
+        f.rt.frame(STEP);
+        if f.rt.state.browse.queue.pending() == 0
+            && f.rt
+                .state
+                .toasts
+                .iter()
+                .any(|toast| toast.text.starts_with("Could not"))
+        {
+            break;
+        }
+    }
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.text.starts_with("Could not undo:")),
+        "the failed undo reported loudly: {:?}",
+        f.rt.state.toasts
+    );
+    assert_eq!(f.rt.state.review.answered, 1, "the grade counts again");
+    assert!(
+        matches!(
+            f.rt.state.review.undo.last(),
+            Some(review::UndoEntry::Grade { .. })
+        ),
+        "the undo entry came back"
+    );
+    assert_ne!(
+        f.rt.state.review.current.as_ref().map(|card| card.id),
+        Some(card_id),
+        "the card left the stage again"
+    );
+    assert_eq!(
+        f.rt.state
+            .store
+            .review_history()
+            .map_err(|e| e.to_string())?
+            .len(),
+        1,
+        "the log the undo meant to delete is still there"
     );
     Ok(())
 }

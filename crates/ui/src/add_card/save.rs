@@ -3,18 +3,20 @@
 use std::{collections::BTreeMap, slice};
 
 use ranki_model::{
-    Deck, NewNote, NoteModel, cloze_ordinals, occlusion::image_occlusion_fields,
+    Deck, NewNote, NoteModel, StoreError, cloze_ordinals,
+    occlusion::image_occlusion_fields,
 };
 use rune::{El, Transition, Tx, text};
 
 use crate::{
     app::{State as AppState, ToastKind, View},
-    browse, review,
+    browse,
+    browse::{Outcome, queue_write},
+    review,
     theme::{self, TEXT_CAPTION},
 };
 
 use super::occlusion::Occlusion;
-use super::open::reset_draft;
 
 /// Validates and writes the draft to the store.
 #[expect(
@@ -73,39 +75,57 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
                 return;
             }
         };
+    // What the form holds now, in editor texts, so its completion clears
+    // only a form nobody touched since. Stored fields differ (math and
+    // occlusion conversion), so they cannot stand in for these.
+    let submitted: Vec<String> = state
+        .add
+        .fields
+        .iter()
+        .map(|field| field.text.clone())
+        .collect();
     let edit = state.add.edit;
     let return_to = state.add.edit_return;
     if let Some((_, note_id)) = edit {
-        let Ok(Some(mut saved)) = state.store.note(note_id) else {
-            state.toast(ToastKind::Error, "That card no longer exists");
-            return;
-        };
-        saved.model_id = model.id;
-        saved.fields = stored_fields;
-        saved.tags = tags;
-        match state.store.update_note(&saved, deck.id) {
-            Ok(()) => {
-                state.add.edit = None;
-                state.reload_collection();
-                state.record_local_write();
-                reset_draft(state);
-                state.toast(ToastKind::Success, "Card updated");
-                if return_to == Some(View::Review) {
-                    review::resume(state, note_id, tx);
-                } else {
-                    browse::refresh(state);
-                    state.sound.stop();
-                    state.view = View::Browse;
-                    state.persist_ui();
-                    tx.instant();
-                }
+        let model_id = model.id;
+        let deck_id = deck.id;
+        queue_write(state, move |store| {
+            let written = store.note(note_id).and_then(|found| {
+                let mut saved = found.ok_or_else(|| {
+                    StoreError::NotFound(format!("note {note_id}"))
+                })?;
+                saved.model_id = model_id;
+                saved.fields = stored_fields;
+                saved.tags = tags;
+                store.update_note(&saved, deck_id)
+            });
+            match written {
+                Ok(()) => Outcome {
+                    notes: vec![note_id],
+                    saved: Some(note_id),
+                    saved_fields: Some(submitted),
+                    toast: Some((
+                        ToastKind::Success,
+                        String::from("Card updated"),
+                    )),
+                    ..Outcome::default()
+                },
+                Err(error) => Outcome {
+                    saved: Some(note_id),
+                    error: Some(error),
+                    failed: Some("update card"),
+                    ..Outcome::default()
+                },
             }
-            Err(error) => {
-                state.toast(
-                    ToastKind::Error,
-                    format!("Could not update card: {error}"),
-                );
-            }
+        });
+        if return_to == Some(View::Review) {
+            review::resume(state, note_id, tx);
+        } else {
+            browse::refresh(state);
+            state.sound.stop();
+            state.view = View::Browse;
+            state.persist_ui();
+            tx.instant();
         }
     } else {
         let note = NewNote {
@@ -114,38 +134,45 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
             fields: stored_fields,
             tags,
         };
-        match state.store.add_note(&note) {
+        queue_write(state, move |store| match store.add_note(&note) {
             Ok(ids) => {
                 let count = ids.len();
-                state.reload_collection();
-                state.record_local_write();
-                reset_draft(state);
-                state.toast(
-                    ToastKind::Success,
-                    format!(
-                        "Added {count} {}",
-                        if count == 1 { "card" } else { "cards" }
-                    ),
-                );
-                tx.instant();
-            }
-            Err(error) => {
-                let duplicate = matches!(&error, ranki_model::StoreError::InvalidData(message)
-                    if message.eq_ignore_ascii_case("duplicate"));
-                if duplicate {
-                    state.add.errors.insert(
-                        "field:0".to_owned(),
-                        "A note with this first field already exists"
-                            .to_owned(),
-                    );
-                } else {
-                    state.toast(
-                        ToastKind::Error,
-                        format!("Could not add note: {error}"),
-                    );
+                Outcome {
+                    saved: ids.first().copied(),
+                    saved_fields: Some(submitted),
+                    toast: Some((
+                        ToastKind::Success,
+                        format!(
+                            "Added {count} {}",
+                            if count == 1 { "card" } else { "cards" }
+                        ),
+                    )),
+                    ..Outcome::default()
                 }
             }
-        }
+            Err(error) => {
+                let duplicate = matches!(&error, StoreError::InvalidData(message)
+                    if message.eq_ignore_ascii_case("duplicate"));
+                if duplicate {
+                    Outcome {
+                        toast: Some((
+                            ToastKind::Error,
+                            String::from(
+                                "A note with this first field already exists",
+                            ),
+                        )),
+                        ..Outcome::default()
+                    }
+                } else {
+                    Outcome {
+                        error: Some(error),
+                        failed: Some("add note"),
+                        ..Outcome::default()
+                    }
+                }
+            }
+        });
+        tx.instant();
     }
 }
 
@@ -258,14 +285,4 @@ pub(super) fn validation(message: &str, colors: theme::Palette) -> El {
         .wrap_anywhere()
         .w_full()
         .transition(Transition::none())
-}
-
-impl AppState {
-    /// Keeps the collection timestamp in step with a note write.
-    pub(crate) fn record_local_write(&mut self) {
-        self.collection_modified = self
-            .store
-            .collection_modified()
-            .unwrap_or(self.collection_modified);
-    }
 }

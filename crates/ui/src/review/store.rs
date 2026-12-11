@@ -8,14 +8,6 @@ use crate::{
     sync,
 };
 
-pub(super) fn record_write(state: &mut AppState) {
-    if let Ok(stamp) = state.store.collection_modified() {
-        state.collection_modified = stamp;
-    }
-    state.statistics.mark_stale();
-    state.decks_ui.mark_stale();
-}
-
 pub(super) fn sync_after_session(state: &mut AppState, tx: &mut Tx) {
     if !state.sync.auto_disabled
         && state.options.sync.enabled

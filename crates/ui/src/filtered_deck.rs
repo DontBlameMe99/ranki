@@ -9,9 +9,9 @@ use rune::{Cursor, Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit as kit;
 
 use crate::app::{State as AppState, ToastKind};
+use crate::browse::{AfterWrite, Outcome, queue_write};
 use crate::components;
 use crate::components::Tone;
-use crate::decks;
 use crate::icons;
 use crate::theme::Pad;
 use crate::theme::Space;
@@ -142,63 +142,74 @@ pub fn save(state: &mut AppState, _tx: &mut Tx) {
             Some(String::from("Deck name cannot be empty"));
         return;
     }
-    let result = match state.filtered_deck.open {
-        Some(Mode::Edit(deck_id)) => state
-            .store
-            .update_filtered_deck(deck_id, &definition, false)
-            .map(|cards| (deck_id, cards)),
-        _ => state.store.create_filtered_deck(&name, &definition, false),
-    };
-    match result {
-        Ok((deck_id, cards)) => {
-            state.filtered_deck = State::default();
-            state.selected = Some(deck_id);
-            state.reload_collection();
-            decks::refresh(state);
-            state.toast(
-                ToastKind::Success,
-                format!("Filtered deck ready with {cards} cards"),
-            );
-            state.persist_ui();
+    let mode = state.filtered_deck.open;
+    state.filtered_deck = State::default();
+    queue_write(state, move |store| {
+        let result = match mode {
+            Some(Mode::Edit(deck_id)) => store
+                .update_filtered_deck(deck_id, &definition, false)
+                .map(|cards| (deck_id, cards)),
+            _ => store.create_filtered_deck(&name, &definition, false),
+        };
+        match result {
+            Ok((deck_id, cards)) => Outcome {
+                select_deck: Some(deck_id),
+                after: AfterWrite::Decks,
+                toast: Some((
+                    ToastKind::Success,
+                    format!("Filtered deck ready with {cards} cards"),
+                )),
+                ..Outcome::default()
+            },
+            Err(error) => Outcome {
+                error: Some(error),
+                failed: Some("save the filtered deck"),
+                after: AfterWrite::Decks,
+                ..Outcome::default()
+            },
         }
-        Err(error) => {
-            state.filtered_deck.error = Some(error.to_string());
-        }
-    }
+    });
+    state.persist_ui();
 }
 
 /// Refills a filtered deck and reports how many cards it holds.
 pub fn rebuild(state: &mut AppState, deck_id: Id) {
-    match state.store.rebuild_filtered_deck(deck_id) {
-        Ok(cards) => {
-            state.reload_collection();
-            state.toast(
-                ToastKind::Success,
-                format!("Rebuilt with {cards} cards"),
-            );
+    queue_write(state, move |store| {
+        match store.rebuild_filtered_deck(deck_id) {
+            Ok(cards) => Outcome {
+                toast: Some((
+                    ToastKind::Success,
+                    format!("Rebuilt with {cards} cards"),
+                )),
+                ..Outcome::default()
+            },
+            Err(error) => Outcome {
+                error: Some(error),
+                failed: Some("rebuild the deck"),
+                ..Outcome::default()
+            },
         }
-        Err(error) => state.toast(
-            ToastKind::Error,
-            format!("Could not rebuild the deck: {error}"),
-        ),
-    }
+    });
 }
 
 /// Puts every card in a filtered deck back in its home deck.
 pub fn empty(state: &mut AppState, deck_id: Id) {
-    match state.store.empty_filtered_deck(deck_id) {
-        Ok(cards) => {
-            state.reload_collection();
-            state.toast(
-                ToastKind::Success,
-                format!("{cards} cards returned to their home decks"),
-            );
+    queue_write(state, move |store| {
+        match store.empty_filtered_deck(deck_id) {
+            Ok(cards) => Outcome {
+                toast: Some((
+                    ToastKind::Success,
+                    format!("{cards} cards returned to their home decks"),
+                )),
+                ..Outcome::default()
+            },
+            Err(error) => Outcome {
+                error: Some(error),
+                failed: Some("empty the deck"),
+                ..Outcome::default()
+            },
         }
-        Err(error) => state.toast(
-            ToastKind::Error,
-            format!("Could not empty the deck: {error}"),
-        ),
-    }
+    });
 }
 
 /// The dialog, mounted above the shell, or nothing while closed.

@@ -7,6 +7,7 @@ use ranki_motion::animations;
 use rune::{PointerPress, TextEdit, Tx};
 
 use crate::app::{State as AppState, ToastKind, UiAction};
+use crate::browse::{AfterWrite, Outcome, queue_write};
 
 use super::{refresh, tree::due_total};
 
@@ -42,29 +43,29 @@ pub(super) fn submit_create(state: &mut AppState, _tx: &mut Tx) {
             Some(String::from("Deck name cannot be empty"));
         return;
     }
-    match state.store.create_deck(&name) {
-        Ok(deck) => {
-            for (index, _) in deck.name.match_indices("::") {
-                if let Some(prefix) = deck.name.get(..index) {
-                    let _ = state.expanded.insert(prefix.to_owned());
-                }
-            }
-            state.decks_ui.create_edit = TextEdit::new("");
-            state.decks_ui.create_error = None;
-            state.decks_ui.create_open = false;
-            state.reload_collection();
-            refresh(state);
-            state.selected = Some(deck.id);
-            state.add.deck_id = Some(deck.id);
-            state.toast(ToastKind::Success, "Deck created");
-            state.persist_ui();
-        }
-        Err(error) => {
-            state.clear_toast_if(None);
-            state.decks_ui.create_error =
-                Some(format!("Could not create deck: {error}"));
+    for (index, _) in name.match_indices("::") {
+        if let Some(prefix) = name.get(..index) {
+            let _ = state.expanded.insert(prefix.to_owned());
         }
     }
+    state.decks_ui.create_edit = TextEdit::new("");
+    state.decks_ui.create_error = None;
+    state.decks_ui.create_open = false;
+    queue_write(state, move |store| match store.create_deck(&name) {
+        Ok(deck) => Outcome {
+            select_deck: Some(deck.id),
+            after: AfterWrite::Decks,
+            toast: Some((ToastKind::Success, String::from("Deck created"))),
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            error: Some(error),
+            failed: Some("create deck"),
+            after: AfterWrite::Decks,
+            ..Outcome::default()
+        },
+    });
+    state.persist_ui();
 }
 
 pub(super) fn submit_rename(state: &mut AppState, id: Id, _tx: &mut Tx) {
@@ -78,24 +79,33 @@ pub(super) fn submit_rename(state: &mut AppState, id: Id, _tx: &mut Tx) {
         .iter()
         .find(|deck| deck.id == id)
         .map(|deck| deck.name.clone());
-    match state.store.rename_deck(id, &name) {
-        Ok(_) => {
-            state.decks_ui.rename = None;
-            if let Some(old) = old {
-                rename_expanded_paths(state, &old, &name);
+    // The store renames the whole subtree, so the cached rows follow it.
+    if let Some(old_name) = &old {
+        let prefix = format!("{old_name}::");
+        for deck in &mut state.decks {
+            if deck.name == *old_name {
+                deck.name.clone_from(&name);
+            } else if let Some(rest) = deck.name.strip_prefix(&prefix) {
+                deck.name = format!("{name}::{rest}");
             }
-            state.reload_collection();
-            refresh(state);
-            state.toast(ToastKind::Success, "Deck renamed");
-            state.persist_ui();
         }
-        Err(error) => {
-            state.toast(
-                ToastKind::Error,
-                format!("Could not rename deck: {error}"),
-            );
-        }
+        rename_expanded_paths(state, old_name, &name);
     }
+    state.decks_ui.rename = None;
+    queue_write(state, move |store| match store.rename_deck(id, &name) {
+        Ok(_) => Outcome {
+            after: AfterWrite::Decks,
+            toast: Some((ToastKind::Success, String::from("Deck renamed"))),
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            error: Some(error),
+            failed: Some("rename deck"),
+            after: AfterWrite::Decks,
+            ..Outcome::default()
+        },
+    });
+    state.persist_ui();
 }
 
 fn rename_expanded_paths(state: &mut AppState, old: &str, new: &str) {
@@ -123,24 +133,35 @@ fn rename_expanded_paths(state: &mut AppState, old: &str, new: &str) {
 
 /// Removes a deck after its confirmation and refreshes the screen.
 pub fn remove_deck(state: &mut AppState, id: Id, _tx: &mut Tx) {
-    match state.store.remove_deck(id) {
-        Ok(()) => {
-            state.confirmation = None;
-            state.toast(ToastKind::Success, "Deck removed");
-            state.reload_collection();
-            refresh(state);
-            if state.selected == Some(id) {
-                state.selected = None;
-            }
-            state.persist_ui();
-        }
-        Err(error) => {
-            state.toast(
-                ToastKind::Error,
-                format!("Could not remove deck: {error}"),
-            );
-        }
+    state.confirmation = None;
+    // The store removes the whole subtree, so its rows leave together.
+    let removed = state
+        .decks
+        .iter()
+        .find(|deck| deck.id == id)
+        .map(|deck| deck.name.clone());
+    state.decks.retain(|deck| {
+        removed.as_ref().is_none_or(|name| {
+            deck.name != *name && !deck.name.starts_with(&format!("{name}::"))
+        }) && deck.id != id
+    });
+    if state.selected == Some(id) {
+        state.selected = None;
     }
+    queue_write(state, move |store| match store.remove_deck(id) {
+        Ok(()) => Outcome {
+            after: AfterWrite::Decks,
+            toast: Some((ToastKind::Success, String::from("Deck removed"))),
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            error: Some(error),
+            failed: Some("remove deck"),
+            after: AfterWrite::Decks,
+            ..Outcome::default()
+        },
+    });
+    state.persist_ui();
 }
 
 pub(super) fn toggle_deck(state: &mut AppState, path: String, tx: &mut Tx) {

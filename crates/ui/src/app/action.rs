@@ -14,17 +14,6 @@ pub enum SetAside {
     Bury,
 }
 
-impl SetAside {
-    /// The word a toast uses for this action.
-    #[must_use]
-    pub const fn verb(self) -> &'static str {
-        match self {
-            Self::Suspend => "suspend",
-            Self::Bury => "bury",
-        }
-    }
-}
-
 /// One user action, routed through [`dispatch`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiAction {

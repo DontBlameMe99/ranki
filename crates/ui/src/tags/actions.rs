@@ -1,9 +1,10 @@
 //! Tag actions: the collection's tag list, the store writes, and the dialog.
 
-use ranki_model::StoreError;
+use ranki_model::{StoreError, TagUsage};
 use rune::{PointerPress, TextEdit, Tx};
 
 use crate::app::{Confirmation, State as AppState, ToastKind, View};
+use crate::browse::{AfterWrite, Outcome, queue_write};
 
 use super::state::{Dialog, DialogKind, is_child_of};
 /// Loads the screen: reads every tag with the notes that carry it.
@@ -96,20 +97,56 @@ pub fn submit(state: &mut AppState) {
         fail(state, String::from("A tag needs a name"));
         return;
     }
-    let written = match &kind {
-        DialogKind::Add => state.store.register_tag(&name).map(|_stored| 0),
-        DialogKind::Rename { from } => state.store.rename_tag(from, &name),
-    };
-    match written {
-        Ok(notes) => {
-            state.tags.dialog = None;
-            state.reload_collection();
-            refresh(state);
-            state.toast(ToastKind::Success, saved(&kind, notes));
+    match &kind {
+        DialogKind::Add => {
+            state.tags.tags.push(TagUsage {
+                name: name.clone(),
+                notes: 0,
+            });
+            state.tags.tags.sort_by(|a, b| a.name.cmp(&b.name));
         }
-        // A name the store refuses reads as the dialog's own message.
-        Err(StoreError::InvalidData(message)) => fail(state, message),
-        Err(error) => fail(state, format!("Could not save tag: {error}")),
+        DialogKind::Rename { from } => {
+            rename_in_list(&mut state.tags.tags, from, &name);
+        }
+    }
+    state.tags.changed();
+    state.tags.dialog = None;
+    queue_write(state, move |store| {
+        let written = match &kind {
+            DialogKind::Add => store.register_tag(&name).map(|_stored| 0),
+            DialogKind::Rename { from } => store.rename_tag(from, &name),
+        };
+        match written {
+            Ok(notes) => Outcome {
+                after: AfterWrite::Tags,
+                toast: Some((ToastKind::Success, saved(&kind, notes))),
+                ..Outcome::default()
+            },
+            // A name the store refuses reads as its own message.
+            Err(StoreError::InvalidData(message)) => Outcome {
+                after: AfterWrite::Tags,
+                toast: Some((ToastKind::Error, message)),
+                ..Outcome::default()
+            },
+            Err(error) => Outcome {
+                error: Some(error),
+                failed: Some("save tag"),
+                after: AfterWrite::Tags,
+                ..Outcome::default()
+            },
+        }
+    });
+}
+
+/// Renames one tag and the tags under it in the cached list.
+fn rename_in_list(tags: &mut [TagUsage], from: &str, name: &str) {
+    let prefix = format!("{from}::");
+    for tag in tags {
+        if tag.name == from {
+            name.clone_into(&mut tag.name);
+        } else if let Some(rest) = tag.name.strip_prefix(&prefix) {
+            tag.name = format!("{name}::{rest}");
+        }
     }
 }
 
@@ -149,20 +186,31 @@ pub fn ask_remove(state: &mut AppState, names: Vec<String>) {
 /// first. A tag takes the tags under it with it.
 pub fn remove_tags(state: &mut AppState, names: &[String], _tx: &mut Tx) {
     state.confirmation = None;
-    let written = state.store.remove_tags(names);
-    state.reload_collection();
-    refresh(state);
-    match written {
-        Ok(notes) => {
-            state.toast(ToastKind::Success, removing(names.len(), notes));
-        }
-        Err(error) => {
-            state.toast(
-                ToastKind::Error,
-                format!("Could not remove tag: {error}"),
-            );
-        }
-    }
+    let owned = names.to_vec();
+    let count = owned.len();
+    state.tags.tags.retain(|tag| {
+        !owned
+            .iter()
+            .any(|name| tag.name == *name || is_child_of(&tag.name, name))
+    });
+    state
+        .tags
+        .selection
+        .retain(|name| state.tags.tags.iter().any(|tag| &tag.name == name));
+    state.tags.changed();
+    queue_write(state, move |store| match store.remove_tags(&owned) {
+        Ok(notes) => Outcome {
+            after: AfterWrite::Tags,
+            toast: Some((ToastKind::Success, removing(count, notes))),
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            error: Some(error),
+            failed: Some("remove tag"),
+            after: AfterWrite::Tags,
+            ..Outcome::default()
+        },
+    });
 }
 
 /// Asks first, then deletes every tag that no note carries.
@@ -186,21 +234,22 @@ pub fn ask_remove_unused(state: &mut AppState) {
 
 /// Deletes every tag that no note carries, once the screen asked first.
 pub fn remove_unused(state: &mut AppState) {
-    match state.store.remove_unused_tags() {
-        Ok(tags) => {
-            state.confirmation = None;
-            state.reload_collection();
-            refresh(state);
-            state.toast(ToastKind::Success, removing_unused(tags));
-        }
-        Err(error) => {
-            state.confirmation = None;
-            state.toast(
-                ToastKind::Error,
-                format!("Could not remove tags: {error}"),
-            );
-        }
-    }
+    state.confirmation = None;
+    state.tags.tags.retain(|tag| tag.notes > 0);
+    state.tags.changed();
+    queue_write(state, move |store| match store.remove_unused_tags() {
+        Ok(tags) => Outcome {
+            after: AfterWrite::Tags,
+            toast: Some((ToastKind::Success, removing_unused(tags))),
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            error: Some(error),
+            failed: Some("remove tags"),
+            after: AfterWrite::Tags,
+            ..Outcome::default()
+        },
+    });
 }
 
 /// What a delete of unused tags says, whichever count it took.

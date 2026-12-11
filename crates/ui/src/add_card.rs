@@ -31,6 +31,8 @@ use self::occlusion::Occlusion;
 
 pub use self::actions::handle;
 pub use self::open::{edit_note, end_session, refresh, sync_model_index};
+
+pub use self::open::reset_draft;
 pub use self::scenes::{
     seed_cloze_scene, seed_edit_occlusion_scene, seed_long_edit_scene,
     seed_occlusion_scene, seed_typst_error_scene, seed_typst_scene,
@@ -102,6 +104,15 @@ impl State {
         self.deck_picker = false;
         self.color_picker = None;
         self.link_picker = None;
+    }
+
+    /// The note this form is editing, if it opened as an edit.
+    #[must_use]
+    pub const fn editing_note(&self) -> Option<Id> {
+        match self.edit {
+            Some((_, note_id)) => Some(note_id),
+            None => None,
+        }
     }
     /// Math syntax this draft is written in.
     ///

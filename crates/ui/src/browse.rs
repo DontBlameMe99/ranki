@@ -19,6 +19,7 @@ use ranki_model::{BrowseCard, Card, Id, RemovedCards};
 use rune::{PointerPress, TextEdit, Tx};
 
 use crate::app::{State as AppState, View, now_secs};
+use crate::review;
 use crate::selection::Selection;
 
 use self::{
@@ -27,8 +28,8 @@ use self::{
     query::{dispatch_query, poll, refresh_browse},
 };
 
-pub use self::actions::{handle, navigation_keys, remove_cards};
-pub use self::writes::Queue;
+pub use self::actions::{handle, navigation_keys, queue_write, remove_cards};
+pub use self::writes::{AfterWrite, Outcome, Queue, UndoBack};
 
 #[cfg(test)]
 pub use self::query::queue_result;
@@ -253,12 +254,28 @@ pub fn tick(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
 /// write is still owed.
 pub fn poll_writes(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    let mut kinds: Vec<writes::AfterWrite> = Vec::new();
+    let mut studies: Vec<Id> = Vec::new();
     while let Some(outcome) = state.browse.queue.poll() {
+        if let Some(id) = outcome.study {
+            studies.push(id);
+        }
+        let kind = outcome.after;
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
         finish_write(state, outcome);
         changed = true;
     }
     if changed {
-        refresh_writes(state);
+        for kind in kinds {
+            refresh_writes(state, kind);
+        }
+    }
+    // A gathered study deck opens only once its write has landed and the
+    // deck cache reads it back, so the session selects the deck it gathered.
+    for id in studies {
+        review::start(state, Some(id), tx);
     }
     if state.browse.queue.pending() > 0 {
         tx.wake_at(now + WRITE_POLL_SECONDS);

@@ -1,9 +1,10 @@
 //! Revealing the answer, grading, suspending, burying, and undoing.
 
-use ranki_model::{Card, Id, Rating};
+use ranki_model::{Card, Id, Rating, ReviewDecision, Store, StoreError};
 use rune::Tx;
 
 use crate::app::{SetAside, State as AppState, ToastKind, View};
+use crate::browse::{AfterWrite, Outcome, UndoBack, queue_write};
 
 use super::{
     DEBOUNCE_SECS, Phase, UndoEntry,
@@ -11,8 +12,7 @@ use super::{
     progress::{answer_millis, now_secs, progress_fraction, session_complete},
     queue::{self, ensure_current, insert_pending, requeue_learning},
     store::{
-        end_store_session, record_write, reopen_store_session,
-        sync_after_session, timing,
+        end_store_session, reopen_store_session, sync_after_session, timing,
     },
     typing,
 };
@@ -112,19 +112,10 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
         return;
     };
     let before = progress_fraction(state);
-    let log_id = match state.store.apply_review(&decision) {
-        Ok(id) => id,
-        Err(error) => {
-            state.toast(
-                ToastKind::Error,
-                format!("Could not save review: {error}"),
-            );
-            return;
-        }
-    };
-
+    // The grade lands on the worker: the next card stages at once, and a
+    // failed write reports when it arrives. The undo entry waits without a
+    // log until the write reports the one it made, so it goes on first.
     state.review.animation_seq = state.review.animation_seq.wrapping_add(1);
-    record_write(state);
     state.review.answered = state.review.answered.saturating_add(1);
     if rating == Rating::Again {
         state.review.again_count = state.review.again_count.saturating_add(1);
@@ -132,17 +123,41 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     state.review.progress_from = before;
     state.review.studied += state.review.focused_elapsed;
     let requeued = queue::waits_in_session(decision.card.queue);
+    let card_id = decision.card.id;
     state.review.undo.push(UndoEntry::Grade {
         card,
-        revlog_id: log_id,
+        revlog_id: 0,
         rating,
         spent: state.review.focused_elapsed,
     });
     if requeued {
         state.review.seen.remove(&decision.card.id);
-        requeue_learning(state, decision.card);
+        requeue_learning(state, decision.card.clone());
     }
+    let queued = decision;
+    queue_write(state, move |store| grade_outcome(store, &queued, card_id));
     advance_stage(state, tx);
+}
+
+/// The write one grade makes, and what its report carries.
+fn grade_outcome(
+    store: &mut dyn Store,
+    decision: &ReviewDecision,
+    card_id: Id,
+) -> Outcome {
+    match store.apply_review(decision) {
+        Ok(log_id) => Outcome {
+            log: Some((card_id, log_id)),
+            after: AfterWrite::Session,
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            error: Some(error),
+            failed: Some("save review"),
+            after: AfterWrite::Session,
+            ..Outcome::default()
+        },
+    }
 }
 
 /// Takes the staged card out of today's queues, leaving it undoable.
@@ -167,20 +182,31 @@ pub fn set_aside(state: &mut AppState, action: SetAside, tx: &mut Tx) {
         .flatten()
         .unwrap_or(current);
     let before = progress_fraction(state);
-    let written = match action {
-        SetAside::Suspend => state.store.suspend_card(&card),
-        SetAside::Bury => state.store.bury_card(&card),
+    let failed = match action {
+        SetAside::Suspend => "suspend card",
+        SetAside::Bury => "bury card",
     };
-    if let Err(error) = written {
-        state.toast(
-            ToastKind::Error,
-            format!("Could not {} card: {error}", action.verb()),
-        );
-        return;
-    }
+    let queued = card.clone();
+    queue_write(state, move |store| {
+        let written = match action {
+            SetAside::Suspend => store.suspend_card(&queued),
+            SetAside::Bury => store.bury_card(&queued),
+        };
+        match written {
+            Ok(()) => Outcome {
+                after: AfterWrite::Session,
+                ..Outcome::default()
+            },
+            Err(error) => Outcome {
+                error: Some(error),
+                failed: Some(failed),
+                after: AfterWrite::Session,
+                ..Outcome::default()
+            },
+        }
+    });
     let id = card.id;
     state.review.animation_seq = state.review.animation_seq.wrapping_add(1);
-    record_write(state);
     state.review.progress_from = before;
     state.review.undo.push(UndoEntry::SetAside {
         card,
@@ -210,6 +236,11 @@ pub fn undo(state: &mut AppState, tx: &mut Tx) {
     if state.view != View::Review {
         return;
     }
+    // A write still owed may be the grade this undo reverses, and the log it
+    // made has not landed yet. The undo waits until it reports.
+    if state.browse.queue.pending() > 0 {
+        return;
+    }
     let Some(entry) = state.review.undo.pop() else {
         return;
     };
@@ -231,7 +262,8 @@ pub fn undo(state: &mut AppState, tx: &mut Tx) {
 
 /// Deletes one review log and puts its card back on the stage.
 ///
-/// Returns false when a failed write leaves the action undoable.
+/// Returns false only when the session cannot reopen, leaving the undo in
+/// place. A failed write reports loudly and gives the undo back.
 #[expect(
     clippy::too_many_arguments,
     reason = "undo needs the graded card, its log, its rating, and its time"
@@ -248,33 +280,46 @@ fn undo_answer(
     if was_summary && !reopen_store_session(state) {
         return false;
     }
-    match state.store.undo_review(card, revlog_id) {
-        Ok(false) => {
-            if was_summary {
-                end_store_session(state);
-            }
-            state.toast(ToastKind::Error, "That review is already gone");
-            true
+    let queued = card.clone();
+    let note_id = card.note_id;
+    queue_write(state, move |store| {
+        match store.undo_review(&queued, revlog_id) {
+            Ok(true) => Outcome {
+                notes: vec![note_id],
+                after: AfterWrite::Session,
+                ..Outcome::default()
+            },
+            Ok(false) => Outcome {
+                after: AfterWrite::Session,
+                toast: Some((
+                    ToastKind::Error,
+                    String::from("That review is already gone"),
+                )),
+                ..Outcome::default()
+            },
+            Err(error) => Outcome {
+                undo_back: Some(UndoBack::Grade {
+                    card: queued.clone(),
+                    revlog_id,
+                    rating,
+                    spent,
+                }),
+                error: Some(error),
+                failed: Some("undo"),
+                after: AfterWrite::Session,
+                ..Outcome::default()
+            },
         }
-        Ok(true) => {
-            record_write(state);
-            super::unwind_grade(&mut state.review, rating, spent);
-            restore_stage(state, card, spent, tx);
-            true
-        }
-        Err(error) => {
-            if was_summary {
-                end_store_session(state);
-            }
-            state.toast(ToastKind::Error, format!("Could not undo: {error}"));
-            false
-        }
-    }
+    });
+    super::unwind_grade(&mut state.review, rating, spent);
+    restore_stage(state, card, spent, tx);
+    true
 }
 
 /// Puts a suspended or buried card back in the queue it left.
 ///
-/// Returns false when a failed write leaves the action undoable.
+/// Returns false only when the session cannot reopen, leaving the undo in
+/// place. A failed write reports loudly and gives the undo back.
 #[expect(
     clippy::too_many_arguments,
     reason = "undo needs the card as it was and the time it held on stage"
@@ -289,24 +334,36 @@ fn undo_set_aside(
     if was_summary && !reopen_store_session(state) {
         return false;
     }
-    let Some(mut reloaded) = state.store.card(card.id).ok().flatten() else {
-        if was_summary {
-            end_store_session(state);
-        }
-        state.toast(ToastKind::Error, "Could not reload the undone card");
-        return false;
-    };
-    reloaded.queue = card.queue;
-    if let Err(error) = state.store.update_card(&reloaded, now_secs()) {
-        if was_summary {
-            end_store_session(state);
-        }
-        state.toast(ToastKind::Error, format!("Could not undo: {error}"));
-        return false;
-    }
-    record_write(state);
+    let queued = card.clone();
+    let note_id = card.note_id;
+    queue_write(state, move |store| match put_back(store, &queued) {
+        Ok(()) => Outcome {
+            notes: vec![note_id],
+            after: AfterWrite::Session,
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            undo_back: Some(UndoBack::SetAside {
+                card: queued.clone(),
+                spent,
+            }),
+            error: Some(error),
+            failed: Some("undo"),
+            after: AfterWrite::Session,
+            ..Outcome::default()
+        },
+    });
     restore_stage(state, card, spent, tx);
     true
+}
+
+/// Puts the card back in the queue it held before the undo queueing it.
+fn put_back(store: &mut dyn Store, card: &Card) -> Result<(), StoreError> {
+    let mut reloaded = store
+        .card(card.id)?
+        .ok_or_else(|| StoreError::NotFound(format!("card {}", card.id)))?;
+    reloaded.queue = card.queue;
+    store.update_card(&reloaded, now_secs())
 }
 
 /// Puts an undone card back on the stage and sends its replacement to the queue.

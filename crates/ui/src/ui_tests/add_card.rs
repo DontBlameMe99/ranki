@@ -78,6 +78,49 @@ fn ctrl_enter_saves_the_add_card_form() -> Result<(), String> {
     Ok(())
 }
 
+/// A duplicate first field refuses the save, and the typed draft stays in
+/// the form instead of being cleared under the error.
+#[test]
+fn a_duplicate_save_keeps_the_typed_draft() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    f.rt.update(|state, tx| dispatch(state, UiAction::OpenAdd, tx));
+    f.rt.frame(STEP);
+    click_key(&mut f.rt, "add-field-0")?;
+    text(&mut f.rt, "Question 0?");
+    click_key(&mut f.rt, "add-field-1")?;
+    text(&mut f.rt, "a typed back");
+    press(
+        &mut f.rt,
+        Key::Enter,
+        Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+    assert!(
+        f.rt.state
+            .toasts
+            .iter()
+            .any(|toast| toast.text
+                == "A note with this first field already exists"),
+        "the duplicate reported loudly"
+    );
+    let texts: Vec<&str> =
+        f.rt.state
+            .add
+            .fields
+            .iter()
+            .map(|field| field.text.as_str())
+            .collect();
+    assert_eq!(
+        texts,
+        ["Question 0?", "a typed back"],
+        "the draft kept its text"
+    );
+    Ok(())
+}
+
 #[test]
 fn changing_the_type_of_an_edited_card_keeps_its_text_and_adds_the_new_one()
 -> Result<(), String> {
@@ -231,6 +274,14 @@ fn typst_math_is_stored_as_latex_when_saving_a_note() -> Result<(), String> {
         note.fields.first().map(String::as_str),
         Some("\\(x^2\\)"),
         "Typst input is written as an Anki math span"
+    );
+    assert!(
+        f.rt.state
+            .add
+            .fields
+            .iter()
+            .all(|field| field.text.is_empty()),
+        "the untouched form clears even though stored math differs"
     );
     Ok(())
 }

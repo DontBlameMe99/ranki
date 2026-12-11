@@ -12,6 +12,7 @@ use rune::{Cx, El, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit as kit;
 
 use crate::app::{State as AppState, ToastKind};
+use crate::browse::{Outcome, queue_write};
 use crate::components::Tip;
 use crate::components::{self, Tone};
 use crate::icons;
@@ -258,24 +259,36 @@ pub fn submit(state: &mut AppState, tx: &mut Tx) {
         return;
     }
     let deck_name = format!("Study ahead: {name}");
+    let search = search(&name, days);
     let reschedule = state.study_ahead.reschedule;
-    let request = CreateRequest {
-        name: &deck_name,
-        search: &search(&name, days),
-        limit,
-        reschedule,
-    };
-    match create_deck(state.store.as_mut(), &request) {
-        Ok((created, cards)) => {
-            close(state);
-            state.reload_collection();
-            state.toast(
-                ToastKind::Success,
-                format!("Gathered {cards} cards for study ahead"),
-            );
-            review::start(state, Some(created), tx);
+    close(state);
+    // The session opens when the write reports, so it reads the gathered
+    // cards. Inline writes report here, threaded ones in the poll.
+    let started = queue_write(state, move |store| {
+        let request = CreateRequest {
+            name: &deck_name,
+            search: &search,
+            limit,
+            reschedule,
+        };
+        match create_deck(store, &request) {
+            Ok((created, cards)) => Outcome {
+                study: Some(created),
+                toast: Some((
+                    ToastKind::Success,
+                    format!("Gathered {cards} cards for study ahead"),
+                )),
+                ..Outcome::default()
+            },
+            Err(message) => Outcome {
+                error: Some(ranki_model::StoreError::Backend(message)),
+                failed: Some("gather the study ahead deck"),
+                ..Outcome::default()
+            },
         }
-        Err(error) => state.study_ahead.error = Some(error),
+    });
+    if let Some(created) = started {
+        review::start(state, Some(created), tx);
     }
 }
 
