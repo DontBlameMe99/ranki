@@ -29,7 +29,7 @@ use self::{
 };
 
 pub use self::actions::{handle, navigation_keys, queue_write, remove_cards};
-pub use self::writes::{AfterWrite, Outcome, Queue, UndoBack};
+pub use self::writes::{AfterWrite, FailedGrade, Outcome, Queue, UndoBack};
 
 #[cfg(test)]
 pub use self::query::queue_result;
@@ -185,6 +185,9 @@ pub struct State {
     day_checked_at: i64,
     /// Writes the window runs off its own thread.
     pub queue: Queue,
+    /// Screen refreshes a reported write asked for while other writes
+    /// were still owed. They drain when the queue empties.
+    pub refresh_owed: Vec<writes::AfterWrite>,
     /// The last write this screen made, until Ctrl Z reverses it.
     undo: Option<UndoEntry>,
 }
@@ -255,10 +258,10 @@ pub fn tick(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
 pub fn poll_writes(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     let mut kinds: Vec<writes::AfterWrite> = Vec::new();
-    let mut studies: Vec<Id> = Vec::new();
+    let mut studies: Vec<(Id, u64)> = Vec::new();
     while let Some(outcome) = state.browse.queue.poll() {
-        if let Some(id) = outcome.study {
-            studies.push(id);
+        if let Some(study) = outcome.study {
+            studies.push(study);
         }
         let kind = outcome.after;
         if !kinds.contains(&kind) {
@@ -272,10 +275,18 @@ pub fn poll_writes(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
             refresh_writes(state, kind);
         }
     }
-    // A gathered study deck opens only once its write has landed and the
-    // deck cache reads it back, so the session selects the deck it gathered.
-    for id in studies {
-        review::start(state, Some(id), tx);
+    // An auto-sync owed at session end runs only once the final grade has
+    // landed, so its stamp read sees that grade.
+    if state.review.sync_owed && state.browse.queue.pending() == 0 {
+        state.review.sync_owed = false;
+        review::sync_after_session(state, tx);
+    }
+    // A gathered study deck opens only once its write has landed, the deck
+    // cache reads it back, and no newer session has taken its place.
+    for (id, generation) in studies {
+        if generation == state.review.generation {
+            review::start(state, Some(id), tx);
+        }
     }
     if state.browse.queue.pending() > 0 {
         tx.wake_at(now + WRITE_POLL_SECONDS);

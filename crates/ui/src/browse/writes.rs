@@ -15,9 +15,12 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use ranki_model::{Card, Id, Rating, RemovedCards, Store, StoreError};
+use ranki_model::{
+    Card, Id, NoteModel, Rating, RemovedCards, Store, StoreError,
+};
 use ranki_storage::ReopeningCollection;
 
+use crate::add_card::SavedDraft;
 use crate::app::ToastKind;
 
 /// Cards an undo restore failed to put back, with their session snapshots.
@@ -25,6 +28,10 @@ pub type RetryCards = (Vec<Card>, Vec<Card>);
 
 /// What a finished write tells the window.
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag marks one kind of report a write can carry"
+)]
 pub struct Outcome {
     /// The cards the write changed, which leave the review session.
     pub cards: Vec<Id>,
@@ -48,21 +55,29 @@ pub struct Outcome {
     pub select_deck: Option<Id>,
     /// A note type the write created, which the window edits when it reports.
     pub select_model: Option<Id>,
-    /// A deck the write gathered for study, which the window opens on report.
-    pub study: Option<Id>,
+    /// The draft the note-type editor held when a creation was submitted,
+    /// so its selection applies only if nobody moved on since.
+    pub model_from: Option<NoteModel>,
+    /// A deck the write gathered for study, with the review generation that
+    /// asked for it, which the window opens on report if still current.
+    pub study: Option<(Id, u64)>,
     /// The note this write saved, so the form clears on success and an
     /// edit reopens on failure. Set by add-card saves only.
     pub saved: Option<Id>,
-    /// The editor field texts an add-card save submitted, so the form only
-    /// clears when it still holds them. Field texts only: tag or occlusion
-    /// edits made while the write was in flight clear with the form.
-    pub saved_fields: Option<Vec<String>>,
+    /// What the add form held at submit, so it only clears when nobody
+    /// touched it since. Set by add-card saves only.
+    pub saved_draft: Option<SavedDraft>,
     /// A deck whose saved retention changed, so the window asks about
     /// rescheduling it when the write succeeds.
     pub reschedule: Option<Id>,
     /// A review undo this write failed to land, so the session takes its
     /// stage and counters back. Set by review undo writes only.
     pub undo_back: Option<UndoBack>,
+    /// A grade this write failed to land, so the session stops counting
+    /// it and offers the card again. Set by review grades only.
+    pub grade_failed: Option<FailedGrade>,
+    /// Whether a review undo write landed, releasing its in-flight guard.
+    pub undo_landed: bool,
     /// Why the write stopped, if it did.
     pub error: Option<StoreError>,
     /// The verb phrase a failure reports, as in "Could not {failed}: …".
@@ -85,11 +100,22 @@ pub enum UndoBack {
         revlog_id: Id,
         rating: Rating,
         spent: f64,
+        generation: u64,
     },
     SetAside {
         card: Card,
         spent: f64,
+        generation: u64,
     },
+}
+
+/// A grade a failed write must give back: the card as it was, what
+/// answering it counted, and the session that counted it.
+pub struct FailedGrade {
+    pub generation: u64,
+    pub card: Card,
+    pub rating: Rating,
+    pub spent: f64,
 }
 /// What the window reads back once a write reports. A session write is a
 /// review grade: the session already shows its result, so only the

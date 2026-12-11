@@ -75,15 +75,10 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
                 return;
             }
         };
-    // What the form holds now, in editor texts, so its completion clears
+    // What the form holds now, in editor terms, so its completion clears
     // only a form nobody touched since. Stored fields differ (math and
     // occlusion conversion), so they cannot stand in for these.
-    let submitted: Vec<String> = state
-        .add
-        .fields
-        .iter()
-        .map(|field| field.text.clone())
-        .collect();
+    let snapshot = state.add.snapshot();
     let edit = state.add.edit;
     let return_to = state.add.edit_return;
     if let Some((_, note_id)) = edit {
@@ -103,7 +98,7 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
                 Ok(()) => Outcome {
                     notes: vec![note_id],
                     saved: Some(note_id),
-                    saved_fields: Some(submitted),
+                    saved_draft: Some(snapshot),
                     toast: Some((
                         ToastKind::Success,
                         String::from("Card updated"),
@@ -139,7 +134,7 @@ pub(super) fn save_note(state: &mut AppState, tx: &mut Tx) {
                 let count = ids.len();
                 Outcome {
                     saved: ids.first().copied(),
-                    saved_fields: Some(submitted),
+                    saved_draft: Some(snapshot),
                     toast: Some((
                         ToastKind::Success,
                         format!(

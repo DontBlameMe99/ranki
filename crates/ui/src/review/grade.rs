@@ -1,10 +1,12 @@
 //! Revealing the answer, grading, suspending, burying, and undoing.
 
+use std::slice;
+
 use ranki_model::{Card, Id, Rating, ReviewDecision, Store, StoreError};
 use rune::Tx;
 
 use crate::app::{SetAside, State as AppState, ToastKind, View};
-use crate::browse::{AfterWrite, Outcome, UndoBack, queue_write};
+use crate::browse::{AfterWrite, FailedGrade, Outcome, UndoBack, queue_write};
 
 use super::{
     DEBOUNCE_SECS, Phase, UndoEntry,
@@ -62,6 +64,10 @@ pub fn toggle_reveal(state: &mut AppState, tx: &mut Tx) {
     state.review.last_tick = Some(state.clock);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one grade: schedule it, count it, queue it, advance"
+)]
 pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     if state.view != View::Review {
         return;
@@ -77,6 +83,14 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
         .review
         .last_grade_at
         .is_some_and(|last| state.clock - last < DEBOUNCE_SECS)
+    {
+        return;
+    }
+    // A repeat action on this card would schedule from state its own
+    // pending write is about to change, and a pending undo owns the stage
+    // until it reports. Both settle within a frame or two.
+    if state.review.undo_in_flight
+        || state.review.grade_in_flight == Some(current.id)
     {
         return;
     }
@@ -124,26 +138,48 @@ pub fn grade(state: &mut AppState, rating: Rating, tx: &mut Tx) {
     state.review.studied += state.review.focused_elapsed;
     let requeued = queue::waits_in_session(decision.card.queue);
     let card_id = decision.card.id;
+    let before_card = card.clone();
+    let generation = state.review.generation;
+    let spent = state.review.focused_elapsed;
     state.review.undo.push(UndoEntry::Grade {
         card,
         revlog_id: 0,
         rating,
         spent: state.review.focused_elapsed,
     });
+    state.review.grade_in_flight = Some(card_id);
     if requeued {
         state.review.seen.remove(&decision.card.id);
         requeue_learning(state, decision.card.clone());
     }
     let queued = decision;
-    queue_write(state, move |store| grade_outcome(store, &queued, card_id));
+    queue_write(state, move |store| {
+        grade_outcome(
+            store,
+            &queued,
+            card_id,
+            &before_card,
+            rating,
+            spent,
+            generation,
+        )
+    });
     advance_stage(state, tx);
 }
 
 /// The write one grade makes, and what its report carries.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the report needs the grade and what answering it counted"
+)]
 fn grade_outcome(
     store: &mut dyn Store,
     decision: &ReviewDecision,
     card_id: Id,
+    before: &Card,
+    rating: Rating,
+    spent: f64,
+    generation: u64,
 ) -> Outcome {
     match store.apply_review(decision) {
         Ok(log_id) => Outcome {
@@ -152,6 +188,12 @@ fn grade_outcome(
             ..Outcome::default()
         },
         Err(error) => Outcome {
+            grade_failed: Some(FailedGrade {
+                generation,
+                card: before.clone(),
+                rating,
+                spent,
+            }),
             error: Some(error),
             failed: Some("save review"),
             after: AfterWrite::Session,
@@ -175,6 +217,11 @@ pub fn set_aside(state: &mut AppState, action: SetAside, tx: &mut Tx) {
     {
         return;
     }
+    if state.review.undo_in_flight
+        || state.review.grade_in_flight == Some(current.id)
+    {
+        return;
+    }
     let card = state
         .store
         .card(current.id)
@@ -182,6 +229,7 @@ pub fn set_aside(state: &mut AppState, action: SetAside, tx: &mut Tx) {
         .flatten()
         .unwrap_or(current);
     let before = progress_fraction(state);
+    state.review.grade_in_flight = Some(card.id);
     let failed = match action {
         SetAside::Suspend => "suspend card",
         SetAside::Bury => "bury card",
@@ -282,14 +330,18 @@ fn undo_answer(
     }
     let queued = card.clone();
     let note_id = card.note_id;
+    let generation = state.review.generation;
+    state.review.undo_in_flight = true;
     queue_write(state, move |store| {
         match store.undo_review(&queued, revlog_id) {
             Ok(true) => Outcome {
                 notes: vec![note_id],
+                undo_landed: true,
                 after: AfterWrite::Session,
                 ..Outcome::default()
             },
             Ok(false) => Outcome {
+                undo_landed: true,
                 after: AfterWrite::Session,
                 toast: Some((
                     ToastKind::Error,
@@ -303,6 +355,7 @@ fn undo_answer(
                     revlog_id,
                     rating,
                     spent,
+                    generation,
                 }),
                 error: Some(error),
                 failed: Some("undo"),
@@ -336,9 +389,12 @@ fn undo_set_aside(
     }
     let queued = card.clone();
     let note_id = card.note_id;
+    let generation = state.review.generation;
+    state.review.undo_in_flight = true;
     queue_write(state, move |store| match put_back(store, &queued) {
         Ok(()) => Outcome {
             notes: vec![note_id],
+            undo_landed: true,
             after: AfterWrite::Session,
             ..Outcome::default()
         },
@@ -346,6 +402,7 @@ fn undo_set_aside(
             undo_back: Some(UndoBack::SetAside {
                 card: queued.clone(),
                 spent,
+                generation,
             }),
             error: Some(error),
             failed: Some("undo"),
@@ -364,6 +421,61 @@ fn put_back(store: &mut dyn Store, card: &Card) -> Result<(), StoreError> {
         .ok_or_else(|| StoreError::NotFound(format!("card {}", card.id)))?;
     reloaded.queue = card.queue;
     store.update_card(&reloaded, now_secs())
+}
+
+/// Takes the failed grade back out of its session: its undo entry goes,
+/// its counted answer unwinds, and the card waits in the queues again.
+/// A report from an older session changes nothing here.
+pub fn reconcile_failed_grade(state: &mut AppState, failed: &FailedGrade) {
+    if failed.generation != state.review.generation {
+        return;
+    }
+    if state.review.grade_in_flight == Some(failed.card.id) {
+        state.review.grade_in_flight = None;
+    }
+    if let Some(position) = state.review.undo.iter().position(|entry| {
+        matches!(
+            entry,
+            UndoEntry::Grade { card, revlog_id: 0, .. } if card.id == failed.card.id
+        )
+    }) {
+        let _ = state.review.undo.remove(position);
+    }
+    state.review.answered = state.review.answered.saturating_sub(1);
+    if failed.rating == Rating::Again {
+        state.review.again_count = state.review.again_count.saturating_sub(1);
+    }
+    state.review.studied = (state.review.studied - failed.spent).max(0.0);
+    if !state.review.session_open && !reopen_store_session(state) {
+        return;
+    }
+    super::restore_cards(state, slice::from_ref(&failed.card));
+}
+
+/// Takes `card` off the stage and puts it back in the queues it came
+/// from, leaving every other undo entry and the weights where they are.
+pub fn unstage(state: &mut AppState, card: &Card) {
+    if state
+        .review
+        .current
+        .as_ref()
+        .is_none_or(|staged| staged.id != card.id)
+    {
+        return;
+    }
+    let staged = state.review.current.take().unwrap_or_else(|| card.clone());
+    clear_stage(state);
+    // The staged card carries the scheduling the failed undo did not roll
+    // back, so that is what goes back into the queues.
+    if queue::waits_in_session(staged.queue) {
+        insert_pending(&mut state.review.pending, staged);
+    } else {
+        // A graded card leaves today's session. Marking it seen keeps the
+        // next staging pass from putting it straight back on stage.
+        state.review.seen.insert(staged.id);
+        state.review.queue.push_front(staged);
+    }
+    ensure_current(state);
 }
 
 /// Puts an undone card back on the stage and sends its replacement to the queue.

@@ -31,9 +31,9 @@ use self::{
 };
 
 pub use self::{
-    grade::reveal,
+    grade::{reconcile_failed_grade, reveal, unstage},
     session::{next_deck, reload_stage_for, resume, start},
-    store::end_store_session,
+    store::{end_store_session, sync_after_session},
 };
 
 const LEARN_AHEAD_SECS: i64 = 20 * 60;
@@ -126,6 +126,16 @@ pub struct State {
     pub session_dirty: bool,
     /// Whether `begin_session` is active and `end_session` is still owed.
     pub session_open: bool,
+    /// The window counter value this session started under, so a late
+    /// write report can tell whether its session is still current.
+    pub generation: u64,
+    /// Whether a review undo write is still owed. New actions wait for it.
+    pub undo_in_flight: bool,
+    /// The card a grade or set-aside write still owes. A repeat action on
+    /// it would read state its own write is about to change.
+    pub grade_in_flight: Option<Id>,
+    /// An auto-sync owed once the owed writes land.
+    pub sync_owed: bool,
     pub more_due: bool,
     /// The deck the caught-up screen offers to study ahead in, when it has
     /// cards coming.

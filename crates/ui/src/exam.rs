@@ -392,14 +392,9 @@ pub fn cram_allowed(plan: &ExamPlan, today: i64) -> bool {
 /// scheduling is untouched and the plan keeps its pace.
 pub fn start_cram(state: &mut AppState, deck: Id) {
     let today = local_day(now_secs());
-    let Some(name) = state
-        .decks
-        .iter()
-        .find(|item| item.id == deck)
-        .map(|item| item.name.clone())
-    else {
+    if !state.decks.iter().any(|item| item.id == deck) {
         return;
-    };
+    }
     queue_write(state, move |store| {
         // The plan and any cram deck already there are read here, behind
         // every write queued before this one, so a second cram refills the
@@ -409,6 +404,17 @@ pub fn start_cram(state: &mut AppState, deck: Id) {
             .unwrap_or_default()
             .into_iter()
             .find(|plan| plan.deck == deck && cram_allowed(plan, today))
+        else {
+            return Outcome::default();
+        };
+        // The deck name is read here too, so a rename still owed cannot
+        // pair one deck's name with another deck's plan.
+        let Some(name) = store
+            .decks()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|item| item.id == deck)
+            .map(|item| item.name)
         else {
             return Outcome::default();
         };

@@ -22,6 +22,7 @@ mod tags;
 use std::collections::BTreeMap;
 
 use ranki_model::Id;
+use ranki_model::occlusion::OcclusionMask;
 use rune::TextEdit;
 
 use crate::{app::View, card_view::Rendered};
@@ -95,6 +96,19 @@ pub struct Preview {
     pub answer: Rendered,
 }
 
+/// What the form held when a save was submitted, so its completion clears
+/// only a form nobody touched since.
+#[derive(Clone, PartialEq)]
+pub struct SavedDraft {
+    fields: Vec<String>,
+    tags: String,
+    chips: Vec<String>,
+    deck_id: Option<Id>,
+    model_id: Option<Id>,
+    edit: Option<(Id, Id)>,
+    image: Option<String>,
+    masks: Vec<OcclusionMask>,
+}
 impl State {
     /// Drops the deck, color, and link pickers.
     ///
@@ -113,6 +127,32 @@ impl State {
             Some((_, note_id)) => Some(note_id),
             None => None,
         }
+    }
+
+    /// What the form holds now, in editor terms: field texts, tags, chips,
+    /// the chosen deck and type, the edit target, and occlusion drawing.
+    #[must_use]
+    pub fn snapshot(&self) -> SavedDraft {
+        SavedDraft {
+            fields: self
+                .fields
+                .iter()
+                .map(|field| field.text.clone())
+                .collect(),
+            tags: self.tags.text.clone(),
+            chips: self.tag_chips.clone(),
+            deck_id: self.deck_id,
+            model_id: self.model_id,
+            edit: self.edit,
+            image: self.occlusion.image.clone(),
+            masks: self.occlusion.masks.clone(),
+        }
+    }
+
+    /// Whether the form still holds exactly what `snapshot` captured.
+    #[must_use]
+    pub fn matches_snapshot(&self, snapshot: &SavedDraft) -> bool {
+        *snapshot == self.snapshot()
     }
     /// Math syntax this draft is written in.
     ///

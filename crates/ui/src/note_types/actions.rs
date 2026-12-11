@@ -168,7 +168,7 @@ pub fn ask_remove_unused(state: &mut AppState) {
 
 /// Deletes the unused note types a confirmation accepted, keeping any that
 /// gained cards while the dialog was open and every core type.
-pub fn remove_unused(state: &mut AppState, ids: &[Id], tx: &mut Tx) {
+pub fn remove_unused(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     let used = match state.store.models_with_cards() {
         Ok(used) => used,
         Err(error) => {
@@ -198,7 +198,38 @@ pub fn remove_unused(state: &mut AppState, ids: &[Id], tx: &mut Tx) {
         state.toast(ToastKind::Warning, String::from("No unused note types"));
         return;
     }
-    remove_note_types(state, &unused, tx);
+    state.confirmation = None;
+    state.note_types.selection.clear();
+    state.models.retain(|model| !unused.contains(&model.id));
+    queue_write(state, move |store| {
+        // Rechecked here, behind every write queued before this one: a
+        // type that gained cards while its removal was owed is not unused
+        // any more, and core types stay safe from any caller.
+        let targets = unused_targets(store, unused);
+        if targets.is_empty() {
+            return Outcome {
+                after: AfterWrite::NoteTypes,
+                toast: Some((
+                    ToastKind::Warning,
+                    String::from("No unused note types"),
+                )),
+                ..Outcome::default()
+            };
+        }
+        match remove_models(store, &targets) {
+            Ok(count) => Outcome {
+                after: AfterWrite::NoteTypes,
+                toast: Some((ToastKind::Success, removed(count))),
+                ..Outcome::default()
+            },
+            Err(error) => Outcome {
+                error: Some(error),
+                failed: Some("remove note type"),
+                after: AfterWrite::NoteTypes,
+                ..Outcome::default()
+            },
+        }
+    });
 }
 
 /// Writes the draft over its stored note type.
@@ -209,6 +240,18 @@ pub fn save(state: &mut AppState) {
     if model.name.is_empty() {
         state.note_types.error = Some(String::from("A note type needs a name"));
         return;
+    }
+    // The save assigns ordinals to new templates. Keeping them in the
+    // live draft preserves those identities while edits made in flight
+    // stay, so a later save cannot reshuffle them.
+    if let Some(draft) = state.note_types.draft.as_mut() {
+        for (template, ord) in draft
+            .templates
+            .iter_mut()
+            .zip(model.template_ordinals.iter().copied())
+        {
+            template.ord = Some(ord);
+        }
     }
     if let Some(stored) =
         state.models.iter_mut().find(|stored| stored.id == model.id)
@@ -355,10 +398,12 @@ pub fn submit_create(state: &mut AppState) {
     model.name = name;
     // The stock kind is what a type reads as, and a new type is the user's.
     model.original_stock_kind = None;
+    let model_from = state.note_types.draft.as_ref().map(Draft::model);
     state.note_types.create = None;
     queue_write(state, move |store| match store.create_model(&model) {
         Ok(stored) => Outcome {
             select_model: Some(stored.id),
+            model_from,
             after: AfterWrite::NoteTypes,
             toast: Some((
                 ToastKind::Success,
@@ -402,6 +447,21 @@ pub fn remove_note_types(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     });
 }
 
+/// The ids still unused and unprotected on `store` right now.
+fn unused_targets(store: &dyn Store, ids: Vec<Id>) -> Vec<Id> {
+    let used = store.models_with_cards().unwrap_or_default();
+    let models = store.models().unwrap_or_default();
+    ids.into_iter()
+        .filter(|id| {
+            !used.contains(id)
+                && models.iter().find(|model| model.id == *id).is_none_or(
+                    |model| {
+                        StockModelKind::from_exact_name(&model.name).is_none()
+                    },
+                )
+        })
+        .collect()
+}
 /// Deletes each type in turn, stopping at the first refusal.
 fn remove_models(
     store: &mut dyn Store,

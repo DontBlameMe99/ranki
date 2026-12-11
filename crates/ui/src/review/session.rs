@@ -26,9 +26,12 @@ pub fn start(state: &mut AppState, deck: Option<Id>, tx: &mut Tx) {
         return;
     }
     let session_open = state.review.session_open;
+    state.review_seq = state.review_seq.wrapping_add(1);
+    let generation = state.review_seq;
     state.review = State {
         scope_all,
         session_open,
+        generation,
         ..State::default()
     };
     state.browse.clear_undo();

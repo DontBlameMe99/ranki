@@ -5,6 +5,7 @@
 //! change at once, and a failure is reported when it arrives.
 
 use std::collections::HashSet;
+use std::mem::take;
 use std::path::Path;
 
 use ranki_model::{
@@ -24,7 +25,7 @@ use super::{
     CardMenu, UndoEntry,
     data::{BrowseEntry, LEECH_TAG, ensure_card_loaded, load_visible_rows},
     query::{rebuild_browse_entries, refresh_browse, schedule_refresh},
-    writes::{AfterWrite, Outcome, UndoBack},
+    writes::{AfterWrite, FailedGrade, Outcome, UndoBack},
 };
 
 /// Keeps Up and Down selecting cards on the Browse page.
@@ -1095,7 +1096,7 @@ fn show_removed(state: &mut AppState, ids: &[Id]) {
 /// on its own thread. Every screen queues through here, so writes stay in
 /// the order the user asked for them on one connection. Returns the deck a
 /// finished inline write gathered for study, if it gathered one.
-pub fn queue_write<F>(state: &mut AppState, job: F) -> Option<Id>
+pub fn queue_write<F>(state: &mut AppState, job: F) -> Option<(Id, u64)>
 where
     F: FnOnce(&mut dyn Store) -> Outcome + Send + 'static,
 {
@@ -1125,11 +1126,14 @@ pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
         log,
         select_deck,
         select_model,
+        model_from,
         study: _,
         saved,
-        saved_fields,
+        saved_draft,
         reschedule,
         undo_back,
+        grade_failed,
+        undo_landed,
         error: failure,
         failed,
         after: _,
@@ -1160,26 +1164,22 @@ pub(super) fn finish_write(state: &mut AppState, outcome: Outcome) {
     }
     // A grade shows its card as graded before its log exists. The undo entry
     // it pushed carries no log yet, so the first one waiting takes this log.
-    if let Some((card_id, log_id)) = log {
-        patch_log(&mut state.review.undo, card_id, log_id);
-    }
-    if let Some(id) = select_deck {
-        state.selected = Some(id);
-        state.add.deck_id = Some(id);
-    }
-    if let Some(id) = select_model {
-        state.note_types.selection.select(id);
-    }
+    finish_grade_log(state, log);
     // The fixups run while the outcome still says how the write ended. A
     // failure stands alone in its toast below.
     let save_failed =
         failure.is_some() || matches!(toast, Some((ToastKind::Error, _)));
     apply_report(
         state,
+        select_deck,
+        select_model,
+        model_from.as_ref(),
         saved,
-        saved_fields.as_deref(),
+        saved_draft.as_ref(),
         reschedule,
         undo_back,
+        grade_failed.as_ref(),
+        undo_landed,
         save_failed,
     );
     if let Some(error) = failure {
@@ -1214,11 +1214,24 @@ pub(super) fn refresh_writes(state: &mut AppState, kind: AfterWrite) {
     let prompt = state.browse.prompt.take();
     state.reload_collection();
     state.browse.prompt = prompt;
-    // A hidden screen keeps its invalidation and reads when it opens, and a
-    // write still owed keeps its change on screen until it reports.
+    // A write still owed keeps its change on screen until it reports, so
+    // this refresh is owed too. It drains when the queue empties, instead
+    // of being lost because a later poll only sees the newest write.
     if state.browse.queue.pending() > 0 {
+        if !state.browse.refresh_owed.contains(&kind) {
+            state.browse.refresh_owed.push(kind);
+        }
         return;
     }
+    refresh_kind(state, kind);
+    let owed = take(&mut state.browse.refresh_owed);
+    for owed_kind in owed {
+        refresh_kind(state, owed_kind);
+    }
+}
+
+/// Re-reads the screen one kind of write belongs to.
+fn refresh_kind(state: &mut AppState, kind: AfterWrite) {
     match kind {
         AfterWrite::Collection => {
             if state.view == View::Browse {
@@ -1462,37 +1475,67 @@ fn patch_log(undo: &mut [review::UndoEntry], card_id: Id, log_id: Id) {
     }
 }
 
+/// Gives a landed grade's log to its undo entry and releases the card's
+/// in-flight guard.
+fn finish_grade_log(state: &mut AppState, log: Option<(Id, Id)>) {
+    let Some((card_id, log_id)) = log else {
+        return;
+    };
+    patch_log(&mut state.review.undo, card_id, log_id);
+    if state.review.grade_in_flight == Some(card_id) {
+        state.review.grade_in_flight = None;
+    }
+}
+
 /// Runs the fixups a reported write owes the window beyond its toast: a
 /// reschedule prompt, the add form's reset or reopening, and a failed
 /// review undo given back.
 #[expect(
     clippy::too_many_arguments,
+    clippy::fn_params_excessive_bools,
     reason = "one report carries each fixup it owes the window"
 )]
 fn apply_report(
     state: &mut AppState,
+    select_deck: Option<Id>,
+    select_model: Option<Id>,
+    model_from: Option<&NoteModel>,
     saved: Option<Id>,
-    saved_fields: Option<&[String]>,
+    saved_draft: Option<&add_card::SavedDraft>,
     reschedule: Option<Id>,
     undo_back: Option<UndoBack>,
+    grade_failed: Option<&FailedGrade>,
+    undo_landed: bool,
     save_failed: bool,
 ) {
+    // A deck created before a study session started must not become that
+    // session's deck when its report lands.
+    if state.view != View::Review
+        && let Some(id) = select_deck
+    {
+        state.selected = Some(id);
+        state.add.deck_id = Some(id);
+    }
+    // A type created before the editor moved on must not become its draft.
+    if let Some(id) = select_model
+        && model_from
+            == state
+                .note_types
+                .draft
+                .as_ref()
+                .map(note_types::Draft::model)
+                .as_ref()
+    {
+        state.note_types.selection.select(id);
+    }
     if !save_failed && let Some(deck) = reschedule {
         state.confirmation = Some(Confirmation::RescheduleDeck { deck });
     }
     // The form clears only when it still holds what was saved: text typed
     // or a note opened while the write was in flight keeps its place.
     if let Some(note_id) = saved {
-        let untouched = match saved_fields {
-            Some(fields) => {
-                state.add.fields.len() == fields.len()
-                    && state
-                        .add
-                        .fields
-                        .iter()
-                        .zip(fields)
-                        .all(|(field, text)| field.text == *text)
-            }
+        let untouched = match saved_draft {
+            Some(snapshot) => state.add.matches_snapshot(snapshot),
             None => state.add.editing_note() == Some(note_id),
         };
         match (save_failed, untouched) {
@@ -1503,6 +1546,12 @@ fn apply_report(
             (true, _) | (false, false) => {}
         }
     }
+    if let Some(failed) = grade_failed {
+        review::reconcile_failed_grade(state, failed);
+    }
+    if undo_landed {
+        state.review.undo_in_flight = false;
+    }
     if let Some(back) = undo_back {
         give_back_undo(state, back);
     }
@@ -1511,19 +1560,23 @@ fn apply_report(
 /// Takes back a review undo whose write failed: the card it staged leaves
 /// the stage again, its counters count once more, and its entry returns.
 fn give_back_undo(state: &mut AppState, back: UndoBack) {
-    let card_id = match &back {
-        UndoBack::Grade { card, .. } | UndoBack::SetAside { card, .. } => {
-            card.id
-        }
+    let generation = match &back {
+        UndoBack::Grade { generation, .. }
+        | UndoBack::SetAside { generation, .. } => *generation,
     };
-    review::forget_cards(state, &[card_id], false);
+    if generation != state.review.generation {
+        return;
+    }
+    state.review.undo_in_flight = false;
     match back {
         UndoBack::Grade {
             card,
             revlog_id,
             rating,
             spent,
+            generation: _,
         } => {
+            review::unstage(state, &card);
             state.review.answered = state.review.answered.saturating_add(1);
             if rating == Rating::Again {
                 state.review.again_count =
@@ -1537,7 +1590,12 @@ fn give_back_undo(state: &mut AppState, back: UndoBack) {
                 spent,
             });
         }
-        UndoBack::SetAside { card, spent } => {
+        UndoBack::SetAside {
+            card,
+            spent,
+            generation: _,
+        } => {
+            review::unstage(state, &card);
             state
                 .review
                 .undo

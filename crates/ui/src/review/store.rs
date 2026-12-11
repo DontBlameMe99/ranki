@@ -8,7 +8,14 @@ use crate::{
     sync,
 };
 
-pub(super) fn sync_after_session(state: &mut AppState, tx: &mut Tx) {
+pub fn sync_after_session(state: &mut AppState, tx: &mut Tx) {
+    // A sync reads the collection stamp first, so one started while the
+    // final grade is still owed would report no changes and miss it. The
+    // poll runs it once the queue drains.
+    if state.browse.queue.pending() > 0 {
+        state.review.sync_owed = true;
+        return;
+    }
     if !state.sync.auto_disabled
         && state.options.sync.enabled
         && state.options.sync.auto

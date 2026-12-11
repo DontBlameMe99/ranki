@@ -300,10 +300,9 @@ fn a_failed_worker_grade_reports_loudly_after_advancing() -> Result<(), String>
     start_review(&mut f);
     press(&mut f.rt, Key::Text(" ".into()), Mods::default());
     press(&mut f.rt, Key::Text("4".into()), Mods::default());
-    assert_eq!(
-        f.rt.state.review.answered, 1,
-        "the session already advanced"
-    );
+    // The blocked write fails fast, so by the time the press frame ran
+    // the grade is already given back. The pump below only waits for the
+    // toast to be read.
     for _ in 0..200 {
         f.rt.frame(STEP);
         if f.rt.state.browse.queue.pending() == 0
@@ -323,6 +322,22 @@ fn a_failed_worker_grade_reports_loudly_after_advancing() -> Result<(), String>
             .any(|toast| toast.text.starts_with("Could not save review:")),
         "the failed write reported loudly: {:?}",
         f.rt.state.toasts
+    );
+    assert_eq!(
+        f.rt.state.review.answered, 0,
+        "the failed grade stopped counting"
+    );
+    assert!(
+        f.rt.state
+            .review
+            .current
+            .as_ref()
+            .is_some_and(|card| card.id == f.cards[0]),
+        "the card is staged again for another try"
+    );
+    assert!(
+        f.rt.state.review.undo.is_empty(),
+        "the failed grade left no undo entry"
     );
     Ok(())
 }
