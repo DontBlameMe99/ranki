@@ -270,7 +270,7 @@ pub(super) fn discard(state: &mut AppState) {
 }
 
 /// Clears the draft after a write, so the next card starts on an empty form.
-pub(super) fn reset_draft(state: &mut AppState) {
+pub fn reset_draft(state: &mut AppState) {
     discard(state);
     focus_first_field(state);
 }

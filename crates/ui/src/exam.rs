@@ -24,8 +24,8 @@ use rune_kit::NumberFieldState;
 
 use crate::app::State as AppState;
 use crate::app::ToastKind;
+use crate::browse::{AfterWrite, Outcome, queue_write};
 use crate::components;
-use crate::decks;
 use crate::theme::{self};
 
 /// Days a new plan starts with.
@@ -251,15 +251,20 @@ pub fn save(state: &mut AppState) {
             return;
         }
     };
-    if let Err(error) = state.store.write_exam_plan(&plan) {
-        state.exam.error =
-            Some(format!("Could not save the exam date: {error}"));
-        return;
-    }
     close(state);
-    state.reload_collection();
-    decks::refresh(state);
-    state.toast(ToastKind::Success, "Exam date saved");
+    queue_write(state, move |store| match store.write_exam_plan(&plan) {
+        Ok(()) => Outcome {
+            after: AfterWrite::Decks,
+            toast: Some((ToastKind::Success, String::from("Exam date saved"))),
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            error: Some(error),
+            failed: Some("save the exam date"),
+            after: AfterWrite::Decks,
+            ..Outcome::default()
+        },
+    });
 }
 
 /// Removes the deck's plan and refreshes the deck screen.
@@ -267,18 +272,23 @@ pub fn remove(state: &mut AppState) {
     let Some(deck) = state.exam.deck else {
         return;
     };
-    match state.store.delete_exam_plan(deck) {
-        Ok(_) => {
-            close(state);
-            state.reload_collection();
-            decks::refresh(state);
-            state.toast(ToastKind::Success, "Exam date removed");
-        }
-        Err(error) => {
-            state.exam.error =
-                Some(format!("Could not remove the exam date: {error}"));
-        }
-    }
+    close(state);
+    queue_write(state, move |store| match store.delete_exam_plan(deck) {
+        Ok(_) => Outcome {
+            after: AfterWrite::Decks,
+            toast: Some((
+                ToastKind::Success,
+                String::from("Exam date removed"),
+            )),
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            error: Some(error),
+            failed: Some("remove the exam date"),
+            after: AfterWrite::Decks,
+            ..Outcome::default()
+        },
+    });
 }
 
 /// The plan that governs a deck path: its own, or the closest parent's.
@@ -382,54 +392,64 @@ pub fn cram_allowed(plan: &ExamPlan, today: i64) -> bool {
 /// scheduling is untouched and the plan keeps its pace.
 pub fn start_cram(state: &mut AppState, deck: Id) {
     let today = local_day(now_secs());
-    let Some(plan) = state
-        .store
-        .exam_plans()
-        .unwrap_or_default()
-        .into_iter()
-        .find(|plan| plan.deck == deck && cram_allowed(plan, today))
-    else {
+    if !state.decks.iter().any(|item| item.id == deck) {
         return;
-    };
-    let Some(name) = state
-        .decks
-        .iter()
-        .find(|item| item.id == deck)
-        .map(|item| item.name.clone())
-    else {
-        return;
-    };
-    let definition = cram_definition(&name, &plan, today);
-    let cram = format!("{name} (exam)");
-    let existing = state
-        .decks
-        .iter()
-        .find(|item| item.name == cram)
-        .filter(|item| {
-            state.store.filtered_deck(item.id).ok().flatten().is_some()
-        })
-        .map(|item| item.id);
-    let result = match existing {
-        Some(id) => state.store.update_filtered_deck(id, &definition, true),
-        None => state
-            .store
-            .create_filtered_deck(&cram, &definition, true)
-            .map(|(_id, count)| count),
-    };
-    match result {
-        Ok(count) => {
-            state.reload_collection();
-            decks::refresh(state);
-            state.toast(
-                ToastKind::Success,
-                format!("{count} cards due by the exam date"),
-            );
-        }
-        Err(error) => state.toast(
-            ToastKind::Error,
-            format!("Could not build the cram deck: {error}"),
-        ),
     }
+    queue_write(state, move |store| {
+        // The plan and any cram deck already there are read here, behind
+        // every write queued before this one, so a second cram refills the
+        // deck the first one made instead of colliding with its name.
+        let Some(plan) = store
+            .exam_plans()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|plan| plan.deck == deck && cram_allowed(plan, today))
+        else {
+            return Outcome::default();
+        };
+        // The deck name is read here too, so a rename still owed cannot
+        // pair one deck's name with another deck's plan.
+        let Some(name) = store
+            .decks()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|item| item.id == deck)
+            .map(|item| item.name)
+        else {
+            return Outcome::default();
+        };
+        let definition = cram_definition(&name, &plan, today);
+        let cram = format!("{name} (exam)");
+        let existing = store
+            .decks()
+            .unwrap_or_default()
+            .iter()
+            .find(|item| item.name == cram)
+            .map(|item| item.id)
+            .filter(|id| store.filtered_deck(*id).ok().flatten().is_some());
+        let result = match existing {
+            Some(id) => store.update_filtered_deck(id, &definition, true),
+            None => store
+                .create_filtered_deck(&cram, &definition, true)
+                .map(|(_id, count)| count),
+        };
+        match result {
+            Ok(count) => Outcome {
+                after: AfterWrite::Decks,
+                toast: Some((
+                    ToastKind::Success,
+                    format!("{count} cards due by the exam date"),
+                )),
+                ..Outcome::default()
+            },
+            Err(error) => Outcome {
+                error: Some(error),
+                failed: Some("build the cram deck"),
+                after: AfterWrite::Decks,
+                ..Outcome::default()
+            },
+        }
+    });
 }
 
 /// The dialog, mounted above the shell, or `None` while closed.
@@ -475,6 +495,7 @@ mod tests {
     use super::start_cram;
     use crate::app::Launch;
     use crate::app::State;
+    use crate::browse::Queue;
     use crate::decks;
     use ranki_model::ExamPlan;
     use ranki_model::NewNote;
@@ -502,7 +523,7 @@ mod tests {
             };
             store.add_note(&note).expect("note");
         }
-        let state = State::launch(Launch {
+        let mut state = State::launch(Launch {
             store: Box::new(store),
             options: crate::Options::default(),
             save_settings: Arc::new(|_| Ok(())),
@@ -510,6 +531,7 @@ mod tests {
             startup_sync_result: Arc::new(Mutex::new(None)),
             shared_update: None,
         });
+        state.browse.queue = Queue::inline();
         (dir, state, deck.id)
     }
 

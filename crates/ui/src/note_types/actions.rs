@@ -1,9 +1,10 @@
 //! Note type actions: the draft's edits, the store writes, and the dialogs.
 
-use ranki_model::{Id, StockModelKind, StoreError};
+use ranki_model::{Id, StockModelKind, Store, StoreError};
 use rune::{Mods, PointerPress, TextEdit, Tx};
 
 use crate::app::{Confirmation, State as AppState, ToastKind, View};
+use crate::browse::{AfterWrite, Outcome, queue_write};
 
 use super::state::{Create, Draft, Menu, Template};
 
@@ -27,6 +28,34 @@ pub fn refresh(state: &mut AppState) {
     state.note_types.error = None;
     // A type's note count labels its row; a store that cannot answer leaves
     // the last counts, and no banner over a decorative number.
+    if let Ok(counts) = state.store.model_note_counts() {
+        state.note_types.notes = counts;
+    }
+    state.note_types.revision = state.note_types.revision.wrapping_add(1);
+}
+
+/// Adopts a landed write without reloading the draft: edits typed while
+/// the write was in flight stay in the form. A draft whose type is gone,
+/// or no longer the selected one, reloads from the selection instead.
+pub fn refresh_after_write(state: &mut AppState) {
+    state
+        .note_types
+        .selection
+        .retain(|id| state.models.iter().any(|model| model.id == *id));
+    if state.note_types.selection.primary().is_none()
+        && let Some(first) = state.models.first()
+    {
+        state.note_types.selection.select(first.id);
+    }
+    let primary = state.note_types.selection.primary().copied();
+    let draft_id = state.note_types.draft.as_ref().map(Draft::id);
+    let stored = draft_id.is_some_and(|id| {
+        primary == Some(id) && state.models.iter().any(|model| model.id == id)
+    });
+    if !stored {
+        state.note_types.draft = primary.and_then(|id| draft_for(state, id));
+        state.note_types.error = None;
+    }
     if let Ok(counts) = state.store.model_note_counts() {
         state.note_types.notes = counts;
     }
@@ -139,7 +168,7 @@ pub fn ask_remove_unused(state: &mut AppState) {
 
 /// Deletes the unused note types a confirmation accepted, keeping any that
 /// gained cards while the dialog was open and every core type.
-pub fn remove_unused(state: &mut AppState, ids: &[Id], tx: &mut Tx) {
+pub fn remove_unused(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
     let used = match state.store.models_with_cards() {
         Ok(used) => used,
         Err(error) => {
@@ -169,7 +198,38 @@ pub fn remove_unused(state: &mut AppState, ids: &[Id], tx: &mut Tx) {
         state.toast(ToastKind::Warning, String::from("No unused note types"));
         return;
     }
-    remove_note_types(state, &unused, tx);
+    state.confirmation = None;
+    state.note_types.selection.clear();
+    state.models.retain(|model| !unused.contains(&model.id));
+    queue_write(state, move |store| {
+        // Rechecked here, behind every write queued before this one: a
+        // type that gained cards while its removal was owed is not unused
+        // any more, and core types stay safe from any caller.
+        let targets = unused_targets(store, unused);
+        if targets.is_empty() {
+            return Outcome {
+                after: AfterWrite::NoteTypes,
+                toast: Some((
+                    ToastKind::Warning,
+                    String::from("No unused note types"),
+                )),
+                ..Outcome::default()
+            };
+        }
+        match remove_models(store, &targets) {
+            Ok(count) => Outcome {
+                after: AfterWrite::NoteTypes,
+                toast: Some((ToastKind::Success, removed(count))),
+                ..Outcome::default()
+            },
+            Err(error) => Outcome {
+                error: Some(error),
+                failed: Some("remove note type"),
+                after: AfterWrite::NoteTypes,
+                ..Outcome::default()
+            },
+        }
+    });
 }
 
 /// Writes the draft over its stored note type.
@@ -181,17 +241,36 @@ pub fn save(state: &mut AppState) {
         state.note_types.error = Some(String::from("A note type needs a name"));
         return;
     }
-    match state.store.update_model(&model) {
-        Ok(()) => {
-            state.reload_collection();
-            refresh(state);
-            state.toast(ToastKind::Success, "Note type saved");
-        }
-        Err(error) => {
-            state.note_types.error =
-                Some(format!("Could not save note type: {error}"));
+    // The save assigns ordinals to new templates. Keeping them in the
+    // live draft preserves those identities while edits made in flight
+    // stay, so a later save cannot reshuffle them.
+    if let Some(draft) = state.note_types.draft.as_mut() {
+        for (template, ord) in draft
+            .templates
+            .iter_mut()
+            .zip(model.template_ordinals.iter().copied())
+        {
+            template.ord = Some(ord);
         }
     }
+    if let Some(stored) =
+        state.models.iter_mut().find(|stored| stored.id == model.id)
+    {
+        stored.clone_from(&model);
+    }
+    queue_write(state, move |store| match store.update_model(&model) {
+        Ok(()) => Outcome {
+            after: AfterWrite::NoteTypes,
+            toast: Some((ToastKind::Success, String::from("Note type saved"))),
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            error: Some(error),
+            failed: Some("save note type"),
+            after: AfterWrite::NoteTypes,
+            ..Outcome::default()
+        },
+    });
 }
 
 /// Opens Browse on every card the note type has.
@@ -319,50 +398,81 @@ pub fn submit_create(state: &mut AppState) {
     model.name = name;
     // The stock kind is what a type reads as, and a new type is the user's.
     model.original_stock_kind = None;
-    match state.store.create_model(&model) {
-        Ok(stored) => {
-            state.note_types.create = None;
-            state.note_types.selection.select(stored.id);
-            state.reload_collection();
-            refresh(state);
-            state.toast(ToastKind::Success, "Note type created");
-        }
-        // A name the store refuses reads as the dialog's own message.
-        Err(StoreError::InvalidData(message)) => {
-            if let Some(create) = state.note_types.create.as_mut() {
-                create.error = Some(message);
-            }
-        }
-        Err(error) => {
-            if let Some(create) = state.note_types.create.as_mut() {
-                create.error =
-                    Some(format!("Could not create note type: {error}"));
-            }
-        }
-    }
+    let model_from = state.note_types.draft.as_ref().map(Draft::model);
+    state.note_types.create = None;
+    queue_write(state, move |store| match store.create_model(&model) {
+        Ok(stored) => Outcome {
+            select_model: Some(stored.id),
+            model_from,
+            after: AfterWrite::NoteTypes,
+            toast: Some((
+                ToastKind::Success,
+                String::from("Note type created"),
+            )),
+            ..Outcome::default()
+        },
+        // A name the store refuses reads as its own message.
+        Err(StoreError::InvalidData(message)) => Outcome {
+            after: AfterWrite::NoteTypes,
+            toast: Some((ToastKind::Error, message)),
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            error: Some(error),
+            failed: Some("create note type"),
+            after: AfterWrite::NoteTypes,
+            ..Outcome::default()
+        },
+    });
 }
 
 /// Deletes the note types with every note and card of them.
 pub fn remove_note_types(state: &mut AppState, ids: &[Id], _tx: &mut Tx) {
-    let mut count = 0_usize;
-    let mut failure = None;
-    for id in ids {
-        match state.store.remove_model(*id) {
-            Ok(()) => count = count.saturating_add(1),
-            Err(error) => {
-                failure = Some(format!("Could not remove note type: {error}"));
-                break;
-            }
-        }
-    }
+    let owned = ids.to_vec();
     state.confirmation = None;
     state.note_types.selection.clear();
-    state.reload_collection();
-    refresh(state);
-    match failure {
-        Some(message) => state.toast(ToastKind::Error, message),
-        None => state.toast(ToastKind::Success, removed(count)),
+    state.models.retain(|model| !owned.contains(&model.id));
+    queue_write(state, move |store| match remove_models(store, &owned) {
+        Ok(count) => Outcome {
+            after: AfterWrite::NoteTypes,
+            toast: Some((ToastKind::Success, removed(count))),
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            error: Some(error),
+            failed: Some("remove note type"),
+            after: AfterWrite::NoteTypes,
+            ..Outcome::default()
+        },
+    });
+}
+
+/// The ids still unused and unprotected on `store` right now.
+fn unused_targets(store: &dyn Store, ids: Vec<Id>) -> Vec<Id> {
+    let used = store.models_with_cards().unwrap_or_default();
+    let models = store.models().unwrap_or_default();
+    ids.into_iter()
+        .filter(|id| {
+            !used.contains(id)
+                && models.iter().find(|model| model.id == *id).is_none_or(
+                    |model| {
+                        StockModelKind::from_exact_name(&model.name).is_none()
+                    },
+                )
+        })
+        .collect()
+}
+/// Deletes each type in turn, stopping at the first refusal.
+fn remove_models(
+    store: &mut dyn Store,
+    ids: &[Id],
+) -> Result<usize, StoreError> {
+    let mut count = 0_usize;
+    for id in ids {
+        store.remove_model(*id)?;
+        count = count.saturating_add(1);
     }
+    Ok(count)
 }
 
 /// What a removal says, whichever count of types it took.

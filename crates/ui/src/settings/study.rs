@@ -1,9 +1,10 @@
 //! Study settings: global study values, rollover, and easy days.
 
-use ranki_model::{DeckPreset, LeechAction};
+use ranki_model::{DeckPreset, LeechAction, Store, StoreError};
 use rune_kit::NumberFieldState;
 
-use crate::app::{self, State as AppState, ToastKind};
+use crate::app::{State as AppState, ToastKind};
+use crate::browse::{Outcome, queue_write};
 
 pub const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub const EASY_AMOUNTS: [f32; 3] = [0.0, 0.5, 1.0];
@@ -102,30 +103,30 @@ pub fn refresh(state: &mut AppState) {
 
 fn write_global_preset_values(
     state: &mut AppState,
-    change: impl Fn(&mut DeckPreset),
-) -> bool {
-    let presets = match state.store.deck_presets() {
-        Ok(presets) => presets,
-        Err(error) => {
-            state.toast(
-                ToastKind::Error,
-                format!("Could not save study options: {error}"),
-            );
-            return false;
-        }
-    };
-    for mut preset in presets {
+    change: impl Fn(&mut DeckPreset) + Send + 'static,
+) {
+    queue_write(state, move |store| match write_presets(store, &change) {
+        Ok(()) => Outcome {
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            error: Some(error),
+            failed: Some("save study options"),
+            ..Outcome::default()
+        },
+    });
+}
+
+/// Applies one change to every preset the collection holds.
+fn write_presets(
+    store: &mut dyn Store,
+    change: &impl Fn(&mut DeckPreset),
+) -> Result<(), StoreError> {
+    for mut preset in store.deck_presets()? {
         change(&mut preset);
-        if let Err(error) = state.store.write_preset(&preset) {
-            state.toast(
-                ToastKind::Error,
-                format!("Could not save study options: {error}"),
-            );
-            return false;
-        }
+        store.write_preset(&preset)?;
     }
-    app::note_collection_change(state);
-    true
+    Ok(())
 }
 /// Turns leech marking on or off for future reviews.
 pub fn set_leech_enabled(state: &mut AppState, enabled: bool) {
@@ -142,11 +143,10 @@ pub fn set_leech_threshold(state: &mut AppState, threshold: u32) {
     if bounded == state.settings.leech_threshold {
         return;
     }
-    if write_global_preset_values(state, |preset| {
+    state.settings.leech_threshold = bounded;
+    write_global_preset_values(state, move |preset| {
         preset.leech_threshold = bounded;
-    }) {
-        state.settings.leech_threshold = bounded;
-    }
+    });
 }
 
 /// Chooses tagging or suspending when a card becomes a leech.
@@ -154,11 +154,10 @@ pub fn set_leech_action(state: &mut AppState, action: LeechAction) {
     if action == state.settings.leech_action {
         return;
     }
-    if write_global_preset_values(state, |preset| {
+    state.settings.leech_action = action;
+    write_global_preset_values(state, move |preset| {
         preset.leech_action = action;
-    }) {
-        state.settings.leech_action = action;
-    }
+    });
 }
 
 /// Sets one weekday's easy-day percentage, from 0 to 7 for Mon to Sun.
@@ -179,11 +178,10 @@ pub fn set_easy_day(state: &mut AppState, day: usize, value: f32) {
     }
     *percent = bounded;
     let stored = percentages.clone();
-    if write_global_preset_values(state, move |preset| {
+    state.settings.easy_days_percentages = percentages;
+    write_global_preset_values(state, move |preset| {
         preset.easy_days_percentages.clone_from(&stored);
-    }) {
-        state.settings.easy_days_percentages = percentages;
-    }
+    });
 }
 
 /// Sets an easy-day value by its position in the segmented control.
@@ -200,18 +198,17 @@ pub fn set_rollover(state: &mut AppState, hour: u8) {
     if bounded_hour == state.settings.rollover {
         return;
     }
-    match state.store.set_rollover(bounded_hour) {
-        Ok(()) => {
-            state.settings.rollover = bounded_hour;
-            app::note_collection_change(state);
-        }
-        Err(error) => {
-            state.toast(
-                ToastKind::Error,
-                format!("Could not save rollover hour: {error}"),
-            );
-        }
-    }
+    state.settings.rollover = bounded_hour;
+    queue_write(state, move |store| match store.set_rollover(bounded_hour) {
+        Ok(()) => Outcome {
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            error: Some(error),
+            failed: Some("save rollover hour"),
+            ..Outcome::default()
+        },
+    });
 }
 
 /// The segment index for a stored easy-day percentage.

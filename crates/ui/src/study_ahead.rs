@@ -12,6 +12,7 @@ use rune::{Cx, El, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit as kit;
 
 use crate::app::{State as AppState, ToastKind};
+use crate::browse::{Outcome, queue_write};
 use crate::components::Tip;
 use crate::components::{self, Tone};
 use crate::icons;
@@ -131,16 +132,23 @@ pub fn close(state: &mut AppState) {
 /// Read once, when the stage empties: a deck with nothing left today but
 /// something due tomorrow still gets the offer, and a filtered deck never
 /// does, since gathering from it would borrow its cards again.
+/// The name `store` holds for `deck` right now.
+fn deck_name(store: &dyn Store, deck: Id) -> Option<String> {
+    store
+        .decks()
+        .ok()?
+        .into_iter()
+        .find(|item| item.id == deck)
+        .map(|item| item.name)
+}
 pub fn offer(state: &AppState) -> Option<Id> {
     if state.review.scope_all {
         return None;
     }
     let deck = state.selected?;
-    let name = state
-        .decks
-        .iter()
-        .find(|item| item.id == deck)
-        .map(|item| item.name.clone())?;
+    // Resolved by ID from the store, so a rename still owed cannot pair
+    // this deck with another deck's cards.
+    let name = deck_name(state.store.as_ref(), deck)?;
     if state.store.filtered_deck(deck).ok().flatten().is_some() {
         return None;
     }
@@ -162,8 +170,16 @@ pub fn reload_preview(state: &mut AppState) {
             return;
         }
     };
-    let store = state.store.as_ref();
-    match preview(store, &state.study_ahead.name, days) {
+    let Some(deck) = state.study_ahead.deck else {
+        return;
+    };
+    let Some(name) = deck_name(state.store.as_ref(), deck) else {
+        state.study_ahead.preview = Preview::default();
+        state.study_ahead.error =
+            Some(String::from("This deck no longer exists"));
+        return;
+    };
+    match preview(state.store.as_ref(), &name, days) {
         Ok(preview) => {
             state.study_ahead.preview = preview;
             state.study_ahead.error = None;
@@ -247,7 +263,10 @@ pub fn submit(state: &mut AppState, tx: &mut Tx) {
     if !state.study_ahead.is_open() {
         return;
     }
-    let name = state.study_ahead.name.clone();
+    let Some(deck) = state.study_ahead.deck else {
+        return;
+    };
+    let generation = state.review.generation;
     let gathered = state
         .study_ahead
         .preview
@@ -257,25 +276,50 @@ pub fn submit(state: &mut AppState, tx: &mut Tx) {
             Some(String::from("No cards match those settings"));
         return;
     }
-    let deck_name = format!("Study ahead: {name}");
     let reschedule = state.study_ahead.reschedule;
-    let request = CreateRequest {
-        name: &deck_name,
-        search: &search(&name, days),
-        limit,
-        reschedule,
-    };
-    match create_deck(state.store.as_mut(), &request) {
-        Ok((created, cards)) => {
-            close(state);
-            state.reload_collection();
-            state.toast(
-                ToastKind::Success,
-                format!("Gathered {cards} cards for study ahead"),
-            );
-            review::start(state, Some(created), tx);
+    close(state);
+    // The session opens when the write reports, so it reads the gathered
+    // cards. Inline writes report here, threaded ones in the poll.
+    let started = queue_write(state, move |store| {
+        // Resolved here by ID, behind every write queued before this one,
+        // so a rename still owed pairs this deck with its own cards.
+        let Some(name) = deck_name(store, deck) else {
+            return Outcome {
+                error: Some(ranki_model::StoreError::NotFound(format!(
+                    "deck {deck}"
+                ))),
+                failed: Some("gather the study ahead deck"),
+                ..Outcome::default()
+            };
+        };
+        let deck_name = format!("Study ahead: {name}");
+        let search = search(&name, days);
+        let request = CreateRequest {
+            name: &deck_name,
+            search: &search,
+            limit,
+            reschedule,
+        };
+        match create_deck(store, &request) {
+            Ok((created, cards)) => Outcome {
+                study: Some((created, generation)),
+                toast: Some((
+                    ToastKind::Success,
+                    format!("Gathered {cards} cards for study ahead"),
+                )),
+                ..Outcome::default()
+            },
+            Err(message) => Outcome {
+                error: Some(ranki_model::StoreError::Backend(message)),
+                failed: Some("gather the study ahead deck"),
+                ..Outcome::default()
+            },
         }
-        Err(error) => state.study_ahead.error = Some(error),
+    });
+    if let Some((created, started_generation)) = started
+        && started_generation == state.review.generation
+    {
+        review::start(state, Some(created), tx);
     }
 }
 

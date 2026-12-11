@@ -117,6 +117,9 @@ pub struct State {
     pub decks_ui: decks::State,
     pub browse: browse::State,
     pub review: review::State,
+    /// How many review sessions have started, copied into each session so
+    /// a late write report can tell whether its session is still current.
+    pub review_seq: u64,
     pub add: add_card::State,
     pub statistics: statistics::State,
     pub settings: settings::State,
@@ -264,6 +267,7 @@ impl State {
             decks_ui: decks::State::default(),
             browse,
             review: review::State::default(),
+            review_seq: 0,
             add: add_card::State::new(),
             statistics: statistics::State::default(),
             settings: settings::State::default(),

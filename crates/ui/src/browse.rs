@@ -19,6 +19,7 @@ use ranki_model::{BrowseCard, Card, Id, RemovedCards};
 use rune::{PointerPress, TextEdit, Tx};
 
 use crate::app::{State as AppState, View, now_secs};
+use crate::review;
 use crate::selection::Selection;
 
 use self::{
@@ -27,8 +28,8 @@ use self::{
     query::{dispatch_query, poll, refresh_browse},
 };
 
-pub use self::actions::{handle, navigation_keys, remove_cards};
-pub use self::writes::Queue;
+pub use self::actions::{handle, navigation_keys, queue_write, remove_cards};
+pub use self::writes::{AfterWrite, FailedGrade, Outcome, Queue, UndoBack};
 
 #[cfg(test)]
 pub use self::query::queue_result;
@@ -184,6 +185,9 @@ pub struct State {
     day_checked_at: i64,
     /// Writes the window runs off its own thread.
     pub queue: Queue,
+    /// Screen refreshes a reported write asked for while other writes
+    /// were still owed. They drain when the queue empties.
+    pub refresh_owed: Vec<writes::AfterWrite>,
     /// The last write this screen made, until Ctrl Z reverses it.
     undo: Option<UndoEntry>,
 }
@@ -253,12 +257,36 @@ pub fn tick(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
 /// write is still owed.
 pub fn poll_writes(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    let mut kinds: Vec<writes::AfterWrite> = Vec::new();
+    let mut studies: Vec<(Id, u64)> = Vec::new();
     while let Some(outcome) = state.browse.queue.poll() {
+        if let Some(study) = outcome.study {
+            studies.push(study);
+        }
+        let kind = outcome.after;
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
         finish_write(state, outcome);
         changed = true;
     }
     if changed {
-        refresh_writes(state);
+        for kind in kinds {
+            refresh_writes(state, kind);
+        }
+    }
+    // An auto-sync owed at session end runs only once the final grade has
+    // landed, so its stamp read sees that grade.
+    if state.review.sync_owed && state.browse.queue.pending() == 0 {
+        state.review.sync_owed = false;
+        review::sync_after_session(state, tx);
+    }
+    // A gathered study deck opens only once its write has landed, the deck
+    // cache reads it back, and no newer session has taken its place.
+    for (id, generation) in studies {
+        if generation == state.review.generation {
+            review::start(state, Some(id), tx);
+        }
     }
     if state.browse.queue.pending() > 0 {
         tx.wake_at(now + WRITE_POLL_SECONDS);

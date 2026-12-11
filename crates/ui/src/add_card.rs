@@ -22,6 +22,7 @@ mod tags;
 use std::collections::BTreeMap;
 
 use ranki_model::Id;
+use ranki_model::occlusion::OcclusionMask;
 use rune::TextEdit;
 
 use crate::{app::View, card_view::Rendered};
@@ -31,6 +32,8 @@ use self::occlusion::Occlusion;
 
 pub use self::actions::handle;
 pub use self::open::{edit_note, end_session, refresh, sync_model_index};
+
+pub use self::open::reset_draft;
 pub use self::scenes::{
     seed_cloze_scene, seed_edit_occlusion_scene, seed_long_edit_scene,
     seed_occlusion_scene, seed_typst_error_scene, seed_typst_scene,
@@ -93,6 +96,19 @@ pub struct Preview {
     pub answer: Rendered,
 }
 
+/// What the form held when a save was submitted, so its completion clears
+/// only a form nobody touched since.
+#[derive(Clone, PartialEq)]
+pub struct SavedDraft {
+    fields: Vec<String>,
+    tags: String,
+    chips: Vec<String>,
+    deck_id: Option<Id>,
+    model_id: Option<Id>,
+    edit: Option<(Id, Id)>,
+    image: Option<String>,
+    masks: Vec<OcclusionMask>,
+}
 impl State {
     /// Drops the deck, color, and link pickers.
     ///
@@ -102,6 +118,41 @@ impl State {
         self.deck_picker = false;
         self.color_picker = None;
         self.link_picker = None;
+    }
+
+    /// The note this form is editing, if it opened as an edit.
+    #[must_use]
+    pub const fn editing_note(&self) -> Option<Id> {
+        match self.edit {
+            Some((_, note_id)) => Some(note_id),
+            None => None,
+        }
+    }
+
+    /// What the form holds now, in editor terms: field texts, tags, chips,
+    /// the chosen deck and type, the edit target, and occlusion drawing.
+    #[must_use]
+    pub fn snapshot(&self) -> SavedDraft {
+        SavedDraft {
+            fields: self
+                .fields
+                .iter()
+                .map(|field| field.text.clone())
+                .collect(),
+            tags: self.tags.text.clone(),
+            chips: self.tag_chips.clone(),
+            deck_id: self.deck_id,
+            model_id: self.model_id,
+            edit: self.edit,
+            image: self.occlusion.image.clone(),
+            masks: self.occlusion.masks.clone(),
+        }
+    }
+
+    /// Whether the form still holds exactly what `snapshot` captured.
+    #[must_use]
+    pub fn matches_snapshot(&self, snapshot: &SavedDraft) -> bool {
+        *snapshot == self.snapshot()
     }
     /// Math syntax this draft is written in.
     ///

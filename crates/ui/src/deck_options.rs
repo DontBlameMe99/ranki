@@ -158,6 +158,7 @@ mod tests {
     use super::save::save;
     use crate::app::Confirmation;
     use crate::app::{Launch, State};
+    use crate::browse::Queue;
 
     fn seeded() -> (tempfile::TempDir, State, ranki_model::Id) {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -173,7 +174,7 @@ mod tests {
             tags: Vec::new(),
         };
         store.add_note(&note).expect("note");
-        let state = State::launch(Launch {
+        let mut state = State::launch(Launch {
             store: Box::new(store),
             options: crate::Options::default(),
             save_settings: Arc::new(|_| Ok(())),
@@ -181,6 +182,7 @@ mod tests {
             startup_sync_result: Arc::new(Mutex::new(None)),
             shared_update: None,
         });
+        state.browse.queue = Queue::inline();
         (dir, state, deck.id)
     }
 

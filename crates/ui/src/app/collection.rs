@@ -22,7 +22,12 @@ impl State {
         self.decks_ui.mark_stale();
         self.statistics.mark_stale();
         self.browse.mark_stale();
-        self.settings.loaded = false;
+        // While writes are owed, the settings cache holds their optimistic
+        // values. Clearing it would let the next poll reload pre-write
+        // values and build later edits on them.
+        if self.browse.queue.pending() == 0 {
+            self.settings.loaded = false;
+        }
     }
 }
 

@@ -15,9 +15,12 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use ranki_model::{Card, Id, RemovedCards, Store, StoreError};
+use ranki_model::{
+    Card, Id, NoteModel, Rating, RemovedCards, Store, StoreError,
+};
 use ranki_storage::ReopeningCollection;
 
+use crate::add_card::SavedDraft;
 use crate::app::ToastKind;
 
 /// Cards an undo restore failed to put back, with their session snapshots.
@@ -25,6 +28,10 @@ pub type RetryCards = (Vec<Card>, Vec<Card>);
 
 /// What a finished write tells the window.
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag marks one kind of report a write can carry"
+)]
 pub struct Outcome {
     /// The cards the write changed, which leave the review session.
     pub cards: Vec<Id>,
@@ -42,15 +49,88 @@ pub struct Outcome {
     pub pruned: Vec<ranki_format::PrunedMedia>,
     /// Whether the write reshaped the cards, so no entry describes them.
     pub reshaped: bool,
+    /// A review log the write created, by card, so its undo entry can name it.
+    pub log: Option<(Id, Id)>,
+    /// A deck the write created, which the window selects when it reports.
+    pub select_deck: Option<Id>,
+    /// A note type the write created, which the window edits when it reports.
+    pub select_model: Option<Id>,
+    /// The draft the note-type editor held when a creation was submitted,
+    /// so its selection applies only if nobody moved on since.
+    pub model_from: Option<NoteModel>,
+    /// A deck the write gathered for study, with the review generation that
+    /// asked for it, which the window opens on report if still current.
+    pub study: Option<(Id, u64)>,
+    /// The note this write saved, so the form clears on success and an
+    /// edit reopens on failure. Set by add-card saves only.
+    pub saved: Option<Id>,
+    /// What the add form held at submit, so it only clears when nobody
+    /// touched it since. Set by add-card saves only.
+    pub saved_draft: Option<SavedDraft>,
+    /// A deck whose saved retention changed, so the window asks about
+    /// rescheduling it when the write succeeds.
+    pub reschedule: Option<Id>,
+    /// A review undo this write failed to land, so the session takes its
+    /// stage and counters back. Set by review undo writes only.
+    pub undo_back: Option<UndoBack>,
+    /// A grade this write failed to land, so the session stops counting
+    /// it and offers the card again. Set by review grades only.
+    pub grade_failed: Option<FailedGrade>,
+    /// Whether a review undo write landed, releasing its in-flight guard.
+    pub undo_landed: bool,
+    /// Why the write stopped, if it did.
+    pub error: Option<StoreError>,
+    /// The verb phrase a failure reports, as in "Could not {failed}: …".
+    /// Browse writes leave it unset and read as saving the change.
+    pub failed: Option<&'static str>,
+    /// What the window reloads once this write reports.
+    pub after: AfterWrite,
     /// Cards an undo restore failed to put back, with their session
     /// snapshots, so Ctrl Z can retry only those. Set by restore writes.
     pub retry: Option<RetryCards>,
     /// The message the write reports, worked out from what it changed.
     pub toast: Option<(ToastKind, String)>,
-    /// Why the write stopped, if it did.
-    pub error: Option<StoreError>,
 }
 
+/// A review undo a failed write must give back: the card it staged again,
+/// what reversing it wound down, and the entry it spent.
+pub enum UndoBack {
+    Grade {
+        card: Card,
+        revlog_id: Id,
+        rating: Rating,
+        spent: f64,
+        generation: u64,
+    },
+    SetAside {
+        card: Card,
+        spent: f64,
+        generation: u64,
+    },
+}
+
+/// A grade a failed write must give back: the card as it was, what
+/// answering it counted, and the session that counted it.
+pub struct FailedGrade {
+    pub generation: u64,
+    pub card: Card,
+    pub rating: Rating,
+    pub spent: f64,
+}
+/// What the window reads back once a write reports. A session write is a
+/// review grade: the session already shows its result, so only the
+/// collection stamp moves. The rest reload the cached decks and models,
+/// then the screen the write belongs to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AfterWrite {
+    /// A browse write: reload, and re-read the table when it is showing.
+    #[default]
+    Collection,
+    Decks,
+    Tags,
+    NoteTypes,
+    Session,
+}
 /// A store operation the queue runs away from the window thread.
 pub type Job = Box<dyn FnOnce(&mut dyn Store) -> Outcome + Send>;
 
