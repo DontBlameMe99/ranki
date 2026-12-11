@@ -59,15 +59,14 @@ impl State {
             .child(self.summary(state, style, compact, width))
             .child(self.table(state, style, compact, content))
             .build(&kit);
+        // The wrapper is always there, even when the pull is off: taking it
+        // away would change the page's ancestor path and lose its scroll
+        // position the frame a conflict turns the pull off.
+        let mut wrapped = el().w_full().h_full().min_h(0.0).child(page);
         if pull_on {
-            el().w_full()
-                .h_full()
-                .min_h(0.0)
-                .child(page)
-                .child(self.pull_indicator(state, style))
-        } else {
-            page
+            wrapped = wrapped.child(self.pull_indicator(state, style));
         }
+        wrapped
     }
 
     /// The pull-to-refresh spinner pinned over the top of the page. While a

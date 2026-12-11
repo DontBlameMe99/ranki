@@ -204,6 +204,16 @@ fn releasing_a_phone_pull_past_the_depth_syncs() -> Result<(), String> {
 }
 
 #[test]
+fn pulling_while_an_import_runs_does_not_sync() -> Result<(), String> {
+    let (mut f, calls) = pull_seed((390.0, 844.0))?;
+    f.rt.state.import_running = true;
+    pull_drag(&mut f.rt, (195.0, 480.0), 300.0);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(sync_calls(&calls), 0);
+    Ok(())
+}
+
+#[test]
 fn dragging_back_below_the_depth_before_releasing_does_not_sync()
 -> Result<(), String> {
     let (mut f, calls) = pull_seed((390.0, 844.0))?;

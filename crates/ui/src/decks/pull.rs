@@ -108,7 +108,7 @@ pub(super) fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
     let armed = seen.peak >= THRESHOLD;
     let mut changed = armed != state.decks_ui.pull_armed;
     state.decks_ui.pull_armed = armed;
-    if released >= THRESHOLD && !state.sync.busy() {
+    if released >= THRESHOLD && !state.sync.busy() && !state.import_running {
         dispatch(state, UiAction::SyncNow, tx);
         changed = true;
     }
