@@ -110,14 +110,6 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
             String::from("Delete unused tags"),
             Tone::Destructive,
         ),
-        Confirmation::Reload => (
-            String::from("Reload collection?"),
-            String::from(
-                "This ends the current review session and loads the latest collection.",
-            ),
-            String::from("Reload"),
-            Tone::Primary,
-        ),
         Confirmation::RescheduleDeck { .. } => (
             String::from("Reschedule cards?"),
             String::from(
@@ -713,7 +705,6 @@ pub fn confirm(state: &mut AppState, tx: &mut Tx) {
             tags::remove_tags(state, &names, tx);
         }
         Confirmation::RemoveUnusedTags { .. } => tags::remove_unused(state),
-        Confirmation::Reload => state.reload_collection(),
         Confirmation::RescheduleDeck { deck } => {
             deck_options::reschedule(state, deck);
         }

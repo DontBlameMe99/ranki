@@ -683,7 +683,7 @@ fn scene_toast(state: &mut State) {
 }
 
 fn scene_confirm(state: &mut State) {
-    state.confirmation = Some(Confirmation::Reload);
+    state.confirmation = Some(Confirmation::RemoveUnusedTags { tags: 2 });
 }
 
 fn select_first_deck(state: &mut State) {

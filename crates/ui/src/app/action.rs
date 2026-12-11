@@ -24,9 +24,9 @@ pub enum UiAction {
     Retry,
     RetryStatistics,
     SetStatsRange(Range),
-    Reload,
     Undo,
     StudyAgain,
+    StartStudy,
     StudyAhead,
     EndSession,
     OpenDecks,
@@ -82,7 +82,6 @@ pub enum Confirmation {
         ids: Vec<Id>,
         front: String,
     },
-    Reload,
     RescheduleDeck {
         deck: Id,
     },

@@ -1,9 +1,7 @@
 //! The cached collection: its modification stamp and its reload.
 
-use rune::Tx;
-
-use super::{Confirmation, State, ToastKind, UiAction, View};
-use crate::{add_card, deck_options, review};
+use super::{State, ToastKind};
+use crate::add_card;
 
 impl State {
     /// Caches the collection's decks and note models, and drops screen caches
@@ -43,43 +41,4 @@ pub(super) fn current_stamp(state: &State) -> i64 {
         .store
         .collection_modified()
         .unwrap_or(state.collection_modified)
-}
-
-/// Starts a collection reload, asking first when a session is in progress.
-pub fn request_reload(state: &mut State, tx: &mut Tx) {
-    if state.import_running {
-        state.toast(
-            ToastKind::Error,
-            "Import in progress. Wait for it to finish before reloading.",
-        );
-        return;
-    }
-    if state.confirmation.is_some() {
-        return;
-    }
-    if state.review.current.is_some() || state.review.answered > 0 {
-        state.confirmation = Some(Confirmation::Reload);
-    } else {
-        confirmed_reload(state, tx);
-    }
-}
-
-/// Clears the session and all open screens before loading the collection.
-pub(super) fn confirmed_reload(state: &mut State, tx: &mut Tx) {
-    state.confirmation = None;
-    if state.import_running {
-        state.toast(
-            ToastKind::Error,
-            "Import in progress. Wait for it to finish before reloading.",
-        );
-        return;
-    }
-    review::end_store_session(state);
-    add_card::handle(state, UiAction::CancelAdd, tx);
-    state.deck_options = deck_options::State::default();
-    state.review = review::State::default();
-    state.view = View::Decks;
-    state.previous_view = View::Decks;
-    state.reload_collection();
-    tx.instant();
 }

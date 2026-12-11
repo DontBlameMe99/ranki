@@ -72,7 +72,7 @@ pub fn study_again(state: &mut AppState, tx: &mut Tx) {
     start(state, deck, tx);
 }
 
-/// Moves to the next deck with cards due, matching the `n` shortcut.
+/// Moves to the next deck with cards due, matching the `shift+n` shortcut.
 pub fn next_deck(state: &mut AppState, tx: &mut Tx) {
     let now = now_secs();
     let totals = state

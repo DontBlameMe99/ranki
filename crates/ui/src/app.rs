@@ -17,7 +17,7 @@ mod state;
 mod toast;
 
 pub use action::{Confirmation, SetAside, UiAction};
-pub use collection::{note_collection_change, request_reload};
+pub use collection::note_collection_change;
 pub use dispatch::dispatch;
 #[cfg(feature = "frame-hud")]
 pub use hud::Hud;

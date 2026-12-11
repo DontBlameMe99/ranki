@@ -22,13 +22,13 @@ pub enum Action {
     EditCard,
     EndSession,
     Browse,
+    Study,
     AddCard,
     Decks,
     NoteTypes,
     Tags,
     Statistics,
     Settings,
-    Reload,
     Undo,
     Shortcuts,
     SaveNote,
@@ -83,6 +83,7 @@ impl Action {
         Self::NextDeck,
         Self::EditCard,
         Self::EndSession,
+        Self::Study,
         Self::Browse,
         Self::AddCard,
         Self::Decks,
@@ -90,7 +91,6 @@ impl Action {
         Self::Tags,
         Self::Statistics,
         Self::Settings,
-        Self::Reload,
         Self::Undo,
         Self::Shortcuts,
         Self::SaveNote,
@@ -112,6 +112,7 @@ impl Action {
             Self::NextDeck => "next_deck",
             Self::EditCard => "edit_card",
             Self::EndSession => "end_session",
+            Self::Study => "study",
             Self::Browse => "browse",
             Self::AddCard => "add_card",
             Self::Decks => "decks",
@@ -119,7 +120,6 @@ impl Action {
             Self::Tags => "tags",
             Self::Statistics => "statistics",
             Self::Settings => "settings",
-            Self::Reload => "reload",
             Self::Undo => "undo",
             Self::Shortcuts => "shortcuts",
             Self::SaveNote => "save_note",
@@ -142,6 +142,7 @@ impl Action {
             Self::NextDeck => "Next deck",
             Self::EditCard => "Edit card",
             Self::EndSession => "End session",
+            Self::Study => "Study",
             Self::Browse => "Browse",
             Self::AddCard => "Add card",
             Self::Decks => "Decks",
@@ -149,7 +150,6 @@ impl Action {
             Self::Tags => "Tags",
             Self::Statistics => "Statistics",
             Self::Settings => "Settings",
-            Self::Reload => "Reload collection",
             Self::Undo => "Undo last action",
             Self::Shortcuts => "Shortcuts",
             Self::SaveNote => "Save note",
@@ -168,18 +168,18 @@ impl Action {
             Self::Suspend => "@",
             Self::Bury => "-",
             Self::FlipCard => "r",
-            Self::StudyAgain => "s",
-            Self::NextDeck => "n",
+            Self::StudyAgain => "",
+            Self::NextDeck => "shift+n",
             Self::EditCard => "e",
             Self::EndSession => "escape",
+            Self::Study => "shift+s",
             Self::Browse => "b",
             Self::AddCard => "a",
             Self::Decks => "d",
-            Self::NoteTypes => "shift+n",
-            Self::Tags => "g",
-            Self::Statistics => "t",
+            Self::NoteTypes => "n",
+            Self::Tags => "t",
+            Self::Statistics => "s",
             Self::Settings => ",",
-            Self::Reload => "f5",
             Self::Undo => "ctrl+z",
             Self::Shortcuts => "?",
             Self::SaveNote => "ctrl+enter",
@@ -204,13 +204,13 @@ impl Action {
             | Self::EndSession => Group::Review,
             Self::SaveNote => Group::AddCard,
             Self::Browse
+            | Self::Study
             | Self::AddCard
             | Self::Decks
             | Self::NoteTypes
             | Self::Tags
             | Self::Statistics
             | Self::Settings
-            | Self::Reload
             | Self::Undo
             | Self::Shortcuts => Group::Navigation,
         }
@@ -251,8 +251,8 @@ impl Action {
             Self::Browse | Self::AddCard | Self::Decks => !adding,
             Self::NoteTypes | Self::Tags => !adding && !review,
             Self::Statistics
+            | Self::Study
             | Self::Settings
-            | Self::Reload
             | Self::Undo
             | Self::Shortcuts => true,
         }
@@ -270,6 +270,7 @@ impl Action {
             Self::NextDeck => UiAction::NextDeck,
             Self::EditCard => UiAction::EditCard,
             Self::EndSession => UiAction::EndSession,
+            Self::Study => UiAction::StartStudy,
             Self::Browse => UiAction::OpenBrowse,
             Self::AddCard => UiAction::OpenAdd,
             Self::Decks => UiAction::OpenDecks,
@@ -277,7 +278,6 @@ impl Action {
             Self::Tags => UiAction::OpenTags,
             Self::Statistics => UiAction::OpenStatistics,
             Self::Settings => UiAction::OpenSettings,
-            Self::Reload => UiAction::Reload,
             Self::Undo => UiAction::Undo,
             Self::Shortcuts => UiAction::ToggleHelp,
             Self::SaveNote => UiAction::SaveNote,
@@ -306,10 +306,23 @@ pub fn hint(state: &State, action: Action) -> String {
 /// The action a key event raises, if the view offers one.
 #[must_use]
 pub fn action_for(state: &State, event: &KeyEvent) -> Option<Action> {
-    Action::ALL.into_iter().find(|action| {
+    let matches_action = |action: Action| {
         action.applies(state.view)
-            && matches(key(&state.options.shortcuts, *action), event)
-    })
+            && matches(key(&state.options.shortcuts, action), event)
+    };
+    // A saved binding wins over a default that now names the same key, so
+    // changing defaults never steals a key its owner already chose.
+    Action::ALL
+        .into_iter()
+        .find(|action| {
+            state.options.shortcuts.get(action.id()).is_some()
+                && matches_action(*action)
+        })
+        .or_else(|| {
+            Action::ALL
+                .into_iter()
+                .find(|action| matches_action(*action))
+        })
 }
 
 /// Whether another action already uses `sequence`.
@@ -963,6 +976,16 @@ mod tests {
                     "{action:?} and {other:?} share a key"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn displaced_actions_moved_off_their_old_letters() {
+        let shortcuts = Shortcuts::default();
+        for (action, expected) in
+            [(Action::NextDeck, "shift+n"), (Action::StudyAgain, "")]
+        {
+            assert_eq!(super::key(&shortcuts, action), expected, "{action:?}");
         }
     }
 }
