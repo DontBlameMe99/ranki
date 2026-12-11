@@ -1,5 +1,6 @@
 //! Drawing one prepared card body with Rune elements.
 
+use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
 use rune::color::srgb_encode;
@@ -244,6 +245,11 @@ pub fn typing_comparison(
                     .font(TextStyle::new(16.0, 400.0))
                     .color(colors.overlay),
             );
+    }
+    if compared.typed.is_some() {
+        block = block.tip(
+            "Your answer first, then the expected answer. Green matches. Red is wrong. Grey was missing.",
+        );
     }
     block.child(tokens_line(
         &compared.expected,

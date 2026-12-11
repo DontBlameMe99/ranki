@@ -131,6 +131,7 @@ impl<S: 'static> Segmented<S> {
                         .font(TEXT_CAPTION)
                         .color(ink)
                         .truncate()
+                        .help_when_truncated(label.clone())
                         .a11y_hidden(),
                 );
             // A pointer light stays under the pill's surface0, so a hovered

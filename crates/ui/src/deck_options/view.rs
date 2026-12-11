@@ -34,19 +34,19 @@ pub(super) fn body(
         .child(section(
             colors,
             "Daily limits",
-            "How many cards this deck gives you each day.",
+            None,
         ))
         .child(daily_fields(kit, ui))
         .child(section(
             colors,
             "Learning steps",
-            "How long a card waits between answers while you are still learning it.",
+            Some("How long a card waits between answers while you are still learning it."),
         ))
         .child(learning_fields(kit, ui))
         .child(section(
             colors,
             "FSRS",
-            "Free Spaced Repetition Scheduler, which picks each card's next interval.",
+            Some("Free Spaced Repetition Scheduler, which picks each card's next interval."),
         ))
         .child(fsrs_fields(kit, ui, colors, width))
 }
@@ -158,10 +158,13 @@ pub(super) fn footer(style: Style) -> El {
 fn section(
     colors: theme::Palette,
     label: &'static str,
-    help: &'static str,
+    help: Option<&'static str>,
 ) -> El {
-    text(label)
+    let title = text(label)
         .font(TextStyle::new(13.0, 700.0))
-        .color(colors.mauve)
-        .help(help)
+        .color(colors.mauve);
+    match help {
+        Some(words) => title.help(words),
+        None => title,
+    }
 }

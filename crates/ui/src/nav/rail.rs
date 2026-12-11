@@ -623,7 +623,8 @@ fn rail_header(state: &AppState, fold: Fold) -> El {
             text("Ranki")
                 .font(TextStyle::new(18.0, 700.0))
                 .color(colors.text)
-                .truncate(),
+                .truncate()
+                .help_when_truncated("Ranki"),
             "nav-wordmark",
             fold,
             fold.words,
@@ -648,7 +649,10 @@ fn add_entry(state: &AppState, fold: Fold) -> El {
             "nav-add-icon",
         ))
         .child(rail_word(
-            text("Add card").color(shades.ink).truncate(),
+            text("Add card")
+                .color(shades.ink)
+                .truncate()
+                .help_when_truncated("Add card"),
             "nav-add-label",
             fold,
             fold.words,
@@ -717,7 +721,10 @@ fn rail_item(state: &AppState, item: RailItem, fold: Fold) -> El {
             format!("nav-icon-{}", item.label),
         ))
         .child(rail_word(
-            text(item.label).color(shades.ink).truncate(),
+            text(item.label)
+                .color(shades.ink)
+                .truncate()
+                .help_when_truncated(item.label),
             format!("nav-label-{}", item.label),
             fold,
             fold.words,

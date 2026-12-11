@@ -115,16 +115,18 @@ pub(crate) fn modal_header<S: 'static>(
     close: impl Fn(&mut S) + 'static,
 ) -> El {
     let colors = style.colors;
+    let heading = title.into();
     row()
         .w_full()
         .items_center()
         .justify_between()
         .gap_by(Space::GROUP)
         .child(
-            text(title)
+            text(heading.clone())
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate()
+                .help_when_truncated(heading)
                 .font(text_style(20.0, 700.0))
                 .color(colors.text),
         )

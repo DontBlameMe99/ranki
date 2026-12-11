@@ -5,6 +5,7 @@ use rune::{Cursor, El, Family, TextEdit, TextStyle, col, row, text};
 use super::icon;
 use crate::theme::Pad;
 use crate::theme::Space;
+use crate::tip::Tip;
 use crate::{
     icons,
     theme::{self, Bordered, Palette, Rounding},
@@ -100,6 +101,7 @@ fn chip<S: 'static>(
                 .justify_center()
                 .role("button")
                 .label(format!("Remove {tag}"))
+                .tip(format!("Remove {tag}"))
                 .cursor(Cursor::Pointer)
                 .on_press_tx(move |s: &mut S, _| on_remove(s))
                 .child(text("×").font(remove_font()).color(colors.subtext)),

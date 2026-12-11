@@ -12,6 +12,7 @@ use rune::{Cx, El, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit as kit;
 
 use crate::app::{State as AppState, ToastKind};
+use crate::components::Tip;
 use crate::components::{self, Tone};
 use crate::icons;
 use crate::review;
@@ -412,7 +413,6 @@ fn fields(app: &AppState, kit: &kit::Kit) -> El {
                     "Days ahead",
                     &app.study_ahead.days,
                 )
-                .help("How many days ahead to gather cards from.")
                 .placeholder(DEFAULT_DAYS.to_string())
                 .on_edit(|state: &mut AppState| &mut state.study_ahead.days)
                 .on_change(|state: &mut AppState, _tx| reload_preview(state))
@@ -531,6 +531,21 @@ fn count_bar(
     count: usize,
     peak: usize,
 ) -> El {
+    let tip = if label == "Later" {
+        format!(
+            "{} due after the shown days.",
+            theme::counted(count, "card")
+        )
+    } else if label == "Now" {
+        format!("{} due now.", theme::counted(count, "card"))
+    } else {
+        match label.trim_start_matches('+').trim_end_matches('d') {
+            "1" => format!("{} due in 1 day.", theme::counted(count, "card")),
+            day => {
+                format!("{} due in {day} days.", theme::counted(count, "card"))
+            }
+        }
+    };
     col()
         .key(key)
         .grow(1.0)
@@ -538,6 +553,7 @@ fn count_bar(
         .items_center()
         .justify_end()
         .gap_by(Space::GROUP)
+        .tip(tip)
         .child(
             col()
                 .h(CHART_VALUE_HEIGHT)

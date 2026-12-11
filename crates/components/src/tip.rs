@@ -18,6 +18,10 @@ use rune::{El, Live, PointerEvent, Spring, Tx, el};
 
 use crate::pointer;
 
+/// Points the anchor sits below the pointer hotspot, so the tooltip box opens under the
+/// cursor arrow instead of clipping into its tail, which extends below the hotspot.
+const TIP_DROP: f32 = 12.0;
+
 thread_local! {
     /// The rows of the tooltips the pointer rests on, innermost last.
     static SHOWN: RefCell<Vec<Vec<Cow<'static, str>>>> = const { RefCell::new(Vec::new()) };
@@ -78,7 +82,7 @@ fn explain(
             // Rounding a one-point anchor can move it off the pointer, so it takes two.
             let at = [
                 (point.window_x - 1.0).max(0.0),
-                (point.window_y - 1.0).max(0.0),
+                (point.window_y + TIP_DROP - 1.0).max(0.0),
             ];
             AT.with(|live| live.set(at));
             tx.live_only();

@@ -169,7 +169,7 @@ pub(super) fn tool_button(
 fn cloze_button(colors: Palette, index: usize, hints: bool) -> El {
     tool_button(
         "Cloze",
-        "Cloze",
+        "Wrap the selected text as cloze blank 1 ({{c1::text}}).",
         None,
         components::Shades {
             border: colors.mauve,

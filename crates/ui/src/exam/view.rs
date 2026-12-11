@@ -51,7 +51,7 @@ pub(super) fn body(
         .child(buffer_field(kit, ui));
     fields = fields.child(
         components::LabelledField::new(kit, "Review cap", &ui.review_cap)
-            .help("The most reviews a day may hold while the plan paces this deck.")
+            .help("The maximum reviews this plan allows in one day. Extra reviews move to later days.")
             .placeholder("200")
             .on_edit(|state: &mut AppState| &mut state.exam.review_cap)
             .on_change(|state: &mut AppState, _tx: &mut Tx| {
@@ -110,11 +110,17 @@ fn preview_block(
     let projection = &status.projection;
     let covered = projection.unseen.saturating_sub(projection.shortfall.cards);
     block = block
-        .child(stat_row(
-            colors,
-            "Cards left",
-            format!("{} ({} covered)", projection.unseen, covered),
-        ))
+        .child(
+            stat_row(
+                colors,
+                "Cards left",
+                format!("{} ({} covered)", projection.unseen, covered),
+            )
+            .tip(format!(
+                "{} of {} cards are covered by the plan before exam day.",
+                covered, projection.unseen
+            )),
+        )
         .child(stat_row(
             colors,
             "Days",

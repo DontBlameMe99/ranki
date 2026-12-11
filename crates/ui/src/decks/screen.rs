@@ -1,5 +1,6 @@
 //! Deck screen skeleton: page layout, summary, forecast, and deck dialogs.
 
+use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
 use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
@@ -86,6 +87,7 @@ impl State {
                     )
                     .item(
                         menu::item("Rebuild cards", &icons::REFRESH_CW)
+                            .help("Empty this deck and refill it from its search.")
                             .on_select_tx(
                                 move |s: &mut AppState, _tx: &mut Tx| {
                                     s.decks_ui.menu = None;
@@ -95,6 +97,7 @@ impl State {
                     )
                     .item(
                         menu::item("Return cards", &icons::ERASER)
+                            .help("Empty this deck and return its cards to their home decks.")
                             .on_select_tx(
                                 move |s: &mut AppState, _tx: &mut Tx| {
                                     s.decks_ui.menu = None;
@@ -236,6 +239,9 @@ impl State {
             |state: &mut AppState, _tx: &mut Tx| {
                 crate::filtered_deck::open_create(state);
             },
+        );
+        let filtered = filtered.tip(
+            "A deck built from a search. Its cards are the ones that match.",
         );
         let actions = row()
             .flex_wrap()
@@ -413,6 +419,20 @@ impl State {
                     .items_center()
                     .justify_end()
                     .gap_by(Space::GROUP)
+                    .tip(if done > 0 {
+                        format!(
+                            "{}: {} due, {} done.",
+                            crate::exam::date_label(absolute),
+                            count,
+                            done
+                        )
+                    } else {
+                        format!(
+                            "{}: {} due.",
+                            crate::exam::date_label(absolute),
+                            count
+                        )
+                    })
                     .child(
                         text(shown.to_string())
                             .font(theme::text_style(12.0, 600.0))

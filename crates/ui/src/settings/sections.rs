@@ -84,7 +84,7 @@ pub(super) fn appearance_card(
                 })
                 .build(colors),
                 colors,
-            ),
+            ).tip("Light and Dark pin the appearance. System matches your operating system's light or dark setting."),
             setting_row(
                 compact,
                 "AMOLED",
@@ -114,7 +114,7 @@ pub(super) fn appearance_card(
                 })
                 .build(colors),
                 colors,
-            ),
+            ).tip("Off stops animation and On keeps it. System uses your operating system's reduced-motion setting."),
             setting_row(
                 compact,
                 "Math syntax",
@@ -134,7 +134,7 @@ pub(super) fn appearance_card(
                 })
                 .build(colors),
                 colors,
-            ),
+            ).tip("LaTeX and Typst are two syntaxes for writing math in notes. Choose the one your notes use."),
         ],
     )
 }
@@ -262,7 +262,7 @@ pub(super) fn study_card(
                 Some("What happens when a card becomes a leech."),
                 action_control,
                 colors,
-            ),
+            ).tip("Both add the leech tag. Suspend also stops the card from coming due until you unsuspend it."),
             subsection(colors, "Schedule"),
             without_border(components::text_field(setting_row(
                 compact,
@@ -373,6 +373,11 @@ pub(super) fn easy_days_card(
                     .items_center()
                     .justify_center()
                     .cursor(Cursor::Pointer)
+                    .tip(format!(
+                        "{full_day}: {}. {}",
+                        choice_label,
+                        easy_day_help(choice)
+                    ))
                     .on_press_tx(move |s: &mut AppState, _tx| {
                         study::set_easy_amount(s, day, choice);
                     })
@@ -466,7 +471,7 @@ const fn easy_day_help(choice: usize) -> &'static str {
     match choice {
         0 => "Almost no cards will be due on these days.",
         1 => "Fewer cards will be due on these days.",
-        _ => "More cards will be due on these days.",
+        _ => "The usual share of cards becomes due on these days.",
     }
 }
 

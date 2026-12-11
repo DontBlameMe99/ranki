@@ -106,7 +106,7 @@ fn swatch_help(name: &str, hex: &str, target: ColorTarget) -> String {
     if hex == "inherit" {
         return format!("Default: clears {what} on the selection.");
     }
-    format!("{name} ({hex}) as {what} on the selection.")
+    format!("Use {name} ({hex}) as {what} on the selection.")
 }
 
 #[expect(

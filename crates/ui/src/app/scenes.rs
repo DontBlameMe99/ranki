@@ -99,7 +99,8 @@ fn scene_decks(state: &mut State) {
     state.decks_ui.totals = stat([0, 0, 15, 372]);
     state.decks_ui.forecast = vec![15, 12, 9, 9, 6, 7, 7];
     state.decks_ui.forecast_done_today = 6;
-    state.decks_ui.collection_start = 3 * 86_400;
+    // Sunday 29 Dec 2024, so the forecast week starts on Sunday.
+    state.decks_ui.collection_start = 20_086 * 86_400;
     state.decks_ui.today = 0;
     state.decks_ui.stale = false;
     state.expanded.insert(String::from("rbbk"));

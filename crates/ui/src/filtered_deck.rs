@@ -240,7 +240,6 @@ pub fn dialog(state: &AppState, cx: &mut Cx<AppState>, layer: &mut Vec<El>) {
         .gap_by(Space::BLOCK)
         .child(
             components::LabelledField::new(&kit, "Name", &form.name)
-                .help("What this filtered deck is called in the deck list.")
                 .placeholder("Filtered deck name")
                 .on_edit(|state: &mut AppState| &mut state.filtered_deck.name)
                 .build(),
@@ -429,12 +428,14 @@ where
 fn delay_help(label: &'static str) -> &'static str {
     match label {
         "Again" => {
-            "Seconds until a card you failed comes back. Zero sends it home."
+            "Seconds until a card you failed comes back. Zero ends learning for the card."
         }
         "Hard" => {
-            "Seconds until a card you found hard comes back. Zero sends it home."
+            "Seconds until a card you found hard comes back. Zero ends learning for the card."
         }
-        _ => "Seconds until a card you knew comes back. Zero sends it home.",
+        _ => {
+            "Seconds until a card you answer Good comes back. Zero ends learning for the card."
+        }
     }
 }
 
@@ -480,7 +481,6 @@ fn order_select(
         .label("Ordering")
         .control(select.build(kit, popups))
         .build(kit)
-        .tip("The order the gathered cards come back in.")
 }
 
 #[expect(

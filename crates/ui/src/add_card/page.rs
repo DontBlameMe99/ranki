@@ -94,11 +94,12 @@ impl State {
             .justify_between()
             .flex_wrap()
             .child(
-                text(title)
+                text(title.clone())
                     .key("add-title")
                     .font(s::title())
                     .color(colors.text)
                     .truncate()
+                    .help_when_truncated(title)
                     .max_w(title_max),
             )
             .child(deck_button(state, &kit));

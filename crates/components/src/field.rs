@@ -157,7 +157,7 @@ impl<'a, S: 'static> SearchBar<'a, S> {
             return shell.w_full();
         }
         shell
-            .child(keycap(colors, false, "/"))
+            .child(keycap(colors, false, "/").tip("Press / to focus search."))
             .w(SEARCH_WIDTH)
             .max_w(SEARCH_WIDTH)
     }

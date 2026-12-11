@@ -82,6 +82,17 @@ fn sortable_header_cell(
     };
     header_cell(key, &shown, width, colors)
         .cursor(rune::Cursor::Pointer)
+        .tip(match sort_key {
+            BrowseSort::Field => "Sort by name. Press again to reverse the order.",
+            BrowseSort::Due => "Sort by due date. Press again to reverse the order.",
+            BrowseSort::Interval => {
+                "Sort by interval. Press again to reverse the order."
+            }
+            BrowseSort::Reps => {
+                "Sort by repetitions, meaning how many times a card was answered. \
+                 Press again to reverse the order."
+            }
+        })
         .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
             set_sort(state, sort_key);
         })
@@ -314,6 +325,7 @@ pub(super) fn group_row(
     .font(theme::text_style(15.0, if sub { 500.0 } else { 600.0 }))
     .color(colors.text)
     .truncate()
+    .help_when_truncated(group.path.clone())
     .w_full()
     .min_w(24.0);
     let mut first = row()
@@ -331,6 +343,10 @@ pub(super) fn group_row(
                 .fill(Color::TRANSPARENT)
                 .role("button")
                 .label(format!(
+                    "{} deck {chevron_label}",
+                    if group.expanded { "Collapse" } else { "Expand" }
+                ))
+                .tip(format!(
                     "{} deck {chevron_label}",
                     if group.expanded { "Collapse" } else { "Expand" }
                 ))
@@ -422,14 +438,19 @@ fn question_element(
         content.push(')');
         spans.push(Span::new(start, content.len()).color(colors.subtext));
     }
-    rich(content, spans)
+    let element = rich(content, spans)
         .key(format!("browse-question-{id}"))
         .font(TextStyle::new(14.0, 400.0).lh(QUESTION_LINE_HEIGHT))
         .color(colors.text)
         .pad_y(Space::GROUP)
         .wrap_anywhere()
         .grow(1.0)
-        .min_w(24.0)
+        .min_w(24.0);
+    if row_data.occlusion {
+        element.tip("Image occlusion card. Part of the picture is hidden until the answer.")
+    } else {
+        element
+    }
 }
 
 #[expect(
@@ -560,7 +581,7 @@ pub(super) fn card_row(
                     .fill(Color::TRANSPARENT)
                     .role("button")
                     .label("Card actions")
-                    .tip("Manage card")
+                    .tip("Open card actions")
                     .on_press_tx(move |state: &mut AppState, tx: &mut Tx| {
                         let at = press_point(state, tx);
                         open_card_menu(state, id, at);

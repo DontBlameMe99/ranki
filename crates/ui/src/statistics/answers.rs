@@ -113,6 +113,12 @@ fn mix_bar(
                     RATINGS.get(index).copied().unwrap_or("Rating"),
                     percents.get(index).copied().unwrap_or_default(),
                     grouped(count)
+                ))
+                .tip(format!(
+                    "{}: {} answers, {}%.",
+                    RATINGS.get(index).copied().unwrap_or("Rating"),
+                    grouped(count),
+                    percents.get(index).copied().unwrap_or_default()
                 )),
         );
     }

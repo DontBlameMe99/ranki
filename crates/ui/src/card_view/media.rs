@@ -104,14 +104,30 @@ fn unavailable_media(colors: Palette, height: f32) -> El {
 /// Clicking the row plays the file. Where nothing can play, the same row draws
 /// and the click does nothing.
 fn sound_row(state: &AppState, name: &str, colors: Palette) -> El {
-    media_row(state, name, colors, "[sound]", "Play sound", "sound")
+    media_row(
+        state,
+        name,
+        colors,
+        "[sound]",
+        "Play sound",
+        "Sound unavailable",
+        "sound",
+    )
 }
 
 /// One video: a placeholder row naming the file. Video frames cannot be
 /// decoded here, so no picture draws. Clicking plays the file's sound
 /// track where the collection media has one.
 fn video_row(state: &AppState, name: &str, colors: Palette) -> El {
-    media_row(state, name, colors, "[video]", "Play video sound", "video")
+    media_row(
+        state,
+        name,
+        colors,
+        "[video]",
+        "Play video sound",
+        "Video sound unavailable",
+        "video",
+    )
 }
 
 fn media_row(
@@ -120,6 +136,7 @@ fn media_row(
     colors: Palette,
     label: &str,
     help: &str,
+    unavailable: &str,
     key_prefix: &str,
 ) -> El {
     let player = state.sound.clone();
@@ -133,7 +150,11 @@ fn media_row(
         .fill(colors.surface0)
         .cursor(Cursor::Pointer)
         // The card body is memoized, so a tooltip anchor there would never mount.
-        .help(String::from(help))
+        .help(if path.is_some() {
+            format!("{help}: {name}.")
+        } else {
+            format!("{unavailable}: {name}.")
+        })
         .key(format!("{key_prefix}-{name}"))
         .child(components::icon(&icons::PLAY, 14.0, colors.mauve))
         .child(

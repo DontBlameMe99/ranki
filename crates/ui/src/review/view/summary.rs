@@ -1,5 +1,6 @@
 //! Study summary panels: session complete, caught up, and load failure.
 
+use crate::components::Tip;
 use ranki_motion::land_whole;
 use rune::{El, Tx, col, row, text};
 
@@ -206,7 +207,8 @@ pub(super) fn caught_up_view(
             .margin_t(Space::GROUP)
             .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
                 dispatch(state, UiAction::StudyAhead, tx);
-            }),
+            })
+            .tip("Study cards before they are due, ahead of schedule."),
         );
     }
     buttons = buttons.child(summary_button(

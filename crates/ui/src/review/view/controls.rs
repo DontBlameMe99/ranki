@@ -157,10 +157,12 @@ pub(super) fn rating_row(
 }
 
 /// What the small interval over a grade means: when that answer brings the
-/// card back, or that it goes home.
+/// card back, or that learning ends for it.
 fn next_interval_help(interval: i32) -> String {
     if interval == 0 {
-        String::from("Sends the card home.")
+        String::from(
+            "Ends learning for this card. It leaves the session queue.",
+        )
     } else {
         format!("Comes back in {}.", theme::preview_label(interval))
     }

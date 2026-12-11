@@ -1,5 +1,6 @@
 //! The bottom-right toast stack and its countdown bars.
 
+use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
 use std::time::Duration;
@@ -129,7 +130,6 @@ impl ToastLayout {
 /// the card holds its countdown, and a press anywhere on it dismisses it.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "a card needs state, its toast, its index, the stack layout, and motion, drawn in one chain"
 )]
 fn toast_card(
@@ -176,18 +176,10 @@ fn toast_card(
             .cursor(Cursor::Pointer)
             .role("button")
             .label(format!("Dismiss notification: {}", toast.text))
+            .tip("Press to dismiss. Hover to pause the countdown.")
             .on_press_tx(move |state: &mut AppState, _tx: &mut Tx| {
                 state.clear_toast_if(Some(seq));
             })
-            .on_hover_change(
-                move |state: &mut AppState, inside, tx: &mut Tx| {
-                    if inside {
-                        state.hold_toast(seq, tx.clock());
-                    } else {
-                        state.release_toast(seq, tx.clock());
-                    }
-                },
-            )
             .motion(spring)
             .transition(motion().toast.effect_at(animations))
             .transition_motion(
@@ -224,7 +216,23 @@ fn toast_card(
     } else {
         card_wrapper.instant_changes()
     };
-    motion().toast.fade(settled_wrapper, animations).child(body)
+    motion()
+        .toast
+        .fade(settled_wrapper, animations)
+        .child(hold_on_hover(body, seq))
+}
+
+/// The card wrapped so resting the pointer on it holds its countdown. The
+/// card's tip takes its hover callback for itself, so the hold sits here.
+fn hold_on_hover(body: El, seq: u64) -> El {
+    el().on_hover_change(move |state: &mut AppState, inside, tx: &mut Tx| {
+        if inside {
+            state.hold_toast(seq, tx.clock());
+        } else {
+            state.release_toast(seq, tx.clock());
+        }
+    })
+    .child(body)
 }
 
 /// The dim track and the tone-colored countdown that drains along the card's

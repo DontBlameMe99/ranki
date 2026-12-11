@@ -115,7 +115,7 @@ fn bar_help(index: usize, count: usize) -> String {
         _ => format!("In {index} days"),
     };
     match count {
-        0 => format!("{day}: nothing predicted."),
+        0 => format!("{day}: 0 reviews predicted."),
         1 => format!("{day}: 1 review predicted."),
         _ => format!("{day}: {count} reviews predicted."),
     }
