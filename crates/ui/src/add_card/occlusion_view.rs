@@ -16,6 +16,7 @@ use crate::{
 
 use super::occlusion::{OcclusionMode, upload_image};
 use super::style as s;
+use crate::components::Tip;
 use crate::theme::Pad;
 use crate::theme::Space;
 
@@ -113,7 +114,7 @@ pub(super) fn occlusion_editor(
         "Upload image"
     };
     let ghost_font = s::font(14.0, 500.0);
-    let image_button = header_button(
+    let mut image_button = header_button(
         style,
         components::Tone::Neutral,
         image_label,
@@ -130,6 +131,10 @@ pub(super) fn occlusion_editor(
             upload_image(tx);
         }
     });
+    if images.image.is_some() {
+        image_button =
+            image_button.tip("Remove the image and every mask on it.");
+    }
     let mut editor = col()
         .key("io-editor")
         .w_full()
@@ -271,6 +276,10 @@ pub(super) fn occlusion_editor(
                 .pad(Space::GROUP)
                 .fill(rune::Color::WHITE)
                 .border(theme::OVERLAY_BORDER_WIDTH, outline)
+                .tip(format!(
+                    "Answer {} hides behind every mask marked c{}.",
+                    mask.ordinal, mask.ordinal
+                ))
                 .child(
                     text(mask.text.clone())
                         .font(s::font(size, 400.0))
@@ -319,6 +328,10 @@ pub(super) fn occlusion_editor(
             el().key(key)
                 .absolute(x, y)
                 .size(w.max(1.0), h.max(1.0))
+                .tip(format!(
+                    "Answer {} hides behind every mask marked c{}.",
+                    mask.ordinal, mask.ordinal
+                ))
                 .child(canvas_with(move |_, _| shape.clone()).pin(
                     Some(0.0),
                     Some(0.0),
@@ -339,6 +352,10 @@ pub(super) fn occlusion_editor(
                 })
                 .fill(theme::alpha(colors.mauve, 0.88))
                 .border(theme::OVERLAY_BORDER_WIDTH, outline)
+                .tip(format!(
+                    "Answer {} hides behind every mask marked c{}.",
+                    mask.ordinal, mask.ordinal
+                ))
                 .child(
                     text(format!("c{}", mask.ordinal))
                         .font(s::font(14.0, 700.0))
@@ -352,7 +369,8 @@ pub(super) fn occlusion_editor(
                     .key(format!("io-mask-label-{number}"))
                     .absolute(x + w / 2.0 - 8.0, y + h / 2.0 - 8.0)
                     .font(s::font(14.0, 700.0))
-                    .color(colors.crust),
+                    .color(colors.crust)
+                    .inert(),
             );
         }
         if selected {
@@ -381,6 +399,7 @@ pub(super) fn occlusion_editor(
                     .rim(colors.peach)
                     .role("button")
                     .label("Remove mask")
+                    .tip("Remove mask")
                     .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
                         s.add.occlusion.remove_mask(number);
                         tx.instant();

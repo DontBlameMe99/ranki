@@ -811,6 +811,11 @@ fn suspend_item(ids: Vec<Id>, suspend: bool) -> kit::MenuItem {
             suspend_cards(state, &ids, suspend);
         },
     )
+    .help(if suspend {
+        "Stop them appearing in study until unsuspended."
+    } else {
+        "Let them appear in study again."
+    })
 }
 
 fn bury_item(ids: Vec<Id>, bury: bool) -> kit::MenuItem {
@@ -827,6 +832,11 @@ fn bury_item(ids: Vec<Id>, bury: bool) -> kit::MenuItem {
             bury_cards(state, &ids, bury);
         },
     )
+    .help(if bury {
+        "Hide them until tomorrow."
+    } else {
+        "Let them appear in study again."
+    })
 }
 
 fn tags_item(ids: Vec<Id>, remove: bool) -> kit::MenuItem {
@@ -905,7 +915,18 @@ fn forget_item(ids: Vec<Id>, reset_counts: bool) -> kit::MenuItem {
     } else {
         ("Forget", "browse-forget", &ERASER)
     };
-    menu::item(label, icon).key(key).on_select_tx(
+    let help = if reset_counts {
+        if ids.len() == 1 {
+            "Return this card to new and clear its repetition and lapse counts."
+        } else {
+            "Return these cards to new and clear their repetition and lapse counts."
+        }
+    } else if ids.len() == 1 {
+        "Return this card to new. Its repetition and lapse counts stay."
+    } else {
+        "Return these cards to new. Their repetition and lapse counts stay."
+    };
+    menu::item(label, icon).key(key).help(help).on_select_tx(
         move |state: &mut AppState, _tx: &mut Tx| {
             state.browse.menu = None;
             forget_cards(state, &ids, reset_counts);

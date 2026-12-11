@@ -91,7 +91,7 @@ fn queue_counters(state: &AppState) -> El {
         .child(queue_counter(
             colors,
             "Review",
-            Some("Cards that graduated, back in days or months."),
+            Some("Cards that finished learning, due again in days or months."),
             counts.review_cards,
             theme::queue_text(2, theme_kind),
             theme::queue_color(2, theme_kind),
@@ -110,7 +110,8 @@ fn progress_header(state: &AppState, progress_width: f32) -> El {
                 .font(theme::text_style(14.0, 600.0))
                 .color(colors.text)
                 .max_w(progress_width)
-                .truncate(),
+                .truncate()
+                .help_when_truncated(deck_name(state)),
         )
         .child(
             el().key("review-progress")
@@ -136,7 +137,7 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
     let spring = land(animations().settle, state.animations());
     let topbar_compact = width < theme::NAV_AUTO_COMPACT_WIDTH;
     let progress_width = balanced_progress_width(width);
-    let end_button = pointer::land_press(
+    let mut end_button = pointer::land_press(
         pointer::watch::<AppState>(row())
             .key("review-end")
             .role("button")
@@ -172,6 +173,9 @@ pub(super) fn topbar(state: &AppState, width: f32) -> El {
             }),
     );
 
+    if topbar_compact {
+        end_button = end_button.tip("End session");
+    }
     row()
         .h(theme::TOPBAR_HEIGHT)
         .w_full()

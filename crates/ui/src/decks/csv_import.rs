@@ -586,7 +586,8 @@ fn chips(
                         .font(TextStyle::new(13.0, 500.0))
                         .color(ink)
                         .min_w(0.0)
-                        .truncate(),
+                        .truncate()
+                        .help_when_truncated(label.clone()),
                 ),
         );
     }

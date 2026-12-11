@@ -180,7 +180,7 @@ fn sign_in_body(sync: &SyncState, style: Style, kit: &kit::Kit) -> El {
         ))
         .child(input_field(
             "Username",
-            "Your AnkiWeb email address, which the sync signs in with.",
+            "The email address for your AnkiWeb account.",
             &sync.username,
             false,
             kit,

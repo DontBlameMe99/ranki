@@ -74,12 +74,12 @@ fn interval_axis(colors: Palette, gap: Space, labelled: bool) -> El {
 /// What one bucket of the histogram counts.
 const fn bucket_help(index: usize) -> &'static str {
     match index {
-        0 => "Reviews that left the card due in a day.",
-        1 => "Reviews that left the card due in 2 to 7 days.",
-        2 => "Reviews that left the card due in 8 to 30 days.",
-        3 => "Reviews that left the card due in 1 to 6 months.",
-        4 => "Reviews that left the card due in 6 to 12 months.",
-        _ => "Reviews that left the card due in a year or more.",
+        0 => "Cards scheduled again in 1 day after this review.",
+        1 => "Cards scheduled again in 2 to 7 days after this review.",
+        2 => "Cards scheduled again in 8 to 30 days after this review.",
+        3 => "Cards scheduled again in 1 to 6 months after this review.",
+        4 => "Cards scheduled again in 6 to 12 months after this review.",
+        _ => "Cards scheduled again in a year or more after this review.",
     }
 }
 

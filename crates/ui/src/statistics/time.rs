@@ -112,5 +112,5 @@ fn hour_axis(colors: Palette) -> El {
     for tick in HOUR_TICKS {
         ticks = ticks.child(label(tick, 11.0, colors.subtext).max_lines(1));
     }
-    ticks
+    ticks.tip("Hour of the day, from midnight.")
 }

@@ -205,6 +205,7 @@ fn more_item(
                     .font(TextStyle::new(15.0, 600.0))
                     .color(colors.text)
                     .truncate()
+                    .help_when_truncated(label)
                     .grow(1.0)
                     .min_w(0.0),
             ),

@@ -35,7 +35,7 @@ impl State {
                 totals.review_cards,
                 colors.green,
                 "stats-tile-review",
-                "Cards that graduated, back in days or months.",
+                "Cards that finished learning, due again in days or months.",
             ),
             (
                 "Total",

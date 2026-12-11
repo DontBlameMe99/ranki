@@ -141,11 +141,12 @@ pub fn page_header(
     );
     if let Some(line) = subtitle {
         heading = heading.child(
-            text(line)
+            text(line.clone())
                 .font(text_style(12.0, 400.0))
                 .color(colors.subtext)
                 .min_w(0.0)
-                .truncate(),
+                .truncate()
+                .help_when_truncated(line),
         );
     }
     row()

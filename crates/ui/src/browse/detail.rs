@@ -1,5 +1,6 @@
 //! Browse detail panel: the selected card's deck, key values, and fields.
 
+use crate::components::Tip;
 use rune::{El, ScrollSpec, TextStyle, col, row, text};
 
 use crate::{
@@ -136,15 +137,18 @@ impl super::State {
             "browse-preview-lapses",
             colors,
         ));
-        content.push_child(pair(
-            "Ease factor",
-            &ease_label(card.factor),
-            "browse-preview-ease",
-            "Interval",
-            &interval_text(card.interval),
-            "browse-preview-interval",
-            colors,
-        ));
+        content.push_child(
+            pair(
+                "Ease factor",
+                &ease_label(card.factor),
+                "browse-preview-ease",
+                "Interval",
+                &interval_text(card.interval),
+                "browse-preview-interval",
+                colors,
+            )
+            .tip("Higher ease means longer gaps after a good answer. A dash means no factor or interval yet."),
+        );
         let position = if card.card_type == ranki_model::CardType::New {
             card.due_raw.to_string()
         } else {

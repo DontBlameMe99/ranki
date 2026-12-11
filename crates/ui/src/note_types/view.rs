@@ -230,7 +230,6 @@ impl State {
                         "Cancel",
                     )
                     .key("note-types-create-cancel")
-                    .tip("Close without creating a note type")
                     .on_press_tx(
                         |state: &mut AppState, _tx: &mut Tx| {
                             close_create(state);
@@ -245,7 +244,6 @@ impl State {
                         "Create",
                     )
                     .key("note-types-create-submit")
-                    .tip("Create this note type")
                     .on_press_tx(
                         |state: &mut AppState, _tx: &mut Tx| {
                             submit_create(state);
@@ -271,7 +269,6 @@ impl State {
             "New note type",
         )
         .key("note-types-new")
-        .tip("Create a note type")
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             open_create(state, tx);
         });
@@ -282,7 +279,7 @@ impl State {
             "Delete unused",
         )
         .key("note-types-delete-unused")
-        .tip("Delete every note type no card uses")
+        .tip("Delete unused note types. The stock types stay.")
         .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
             ask_remove_unused(state);
         });
@@ -451,7 +448,6 @@ impl State {
             .child(
                 components::button(style, Tone::Primary, &icons::CHECK, "Save")
                     .key("note-type-save")
-                    .tip("Save this note type")
                     .on_press_tx(|state: &mut AppState, _tx: &mut Tx| {
                         save(state);
                     }),
@@ -490,7 +486,7 @@ impl State {
             )
             .key("note-type-delete")
             .size(theme::MOBILE_TOUCH_TARGET, theme::MOBILE_TOUCH_TARGET)
-            .tip("Delete this note type and every note and card of it")
+            .tip("Delete this note type and every note and card that uses it.")
             .on_press_tx(
                 move |state: &mut AppState, _tx: &mut Tx| {
                     ask_remove(state, vec![id]);
@@ -571,7 +567,6 @@ impl State {
                     "Add field",
                 )
                 .key("note-field-add")
-                .tip("Add a field")
                 .on_press_tx(
                     |state: &mut AppState, _tx: &mut Tx| {
                         add_field(state);
@@ -683,7 +678,6 @@ impl State {
                         "Add template",
                     )
                     .key("note-card-add")
-                    .tip("Add a card template")
                     .on_press_tx(
                         |state: &mut AppState, _tx: &mut Tx| {
                             add_card(state);
@@ -701,7 +695,10 @@ impl State {
             .w_full()
             .min_w(0.0)
             .gap_by(Space::RELATED)
-            .child(section_title(colors, "Styling"))
+            .child(
+                section_title(colors, "Styling")
+                    .tip("CSS applied to every card of this note type."),
+            )
             .child(block_input(
                 style,
                 mono_style(),
@@ -819,7 +816,7 @@ fn shape_choice(
         press: colors.surface1,
         focus: colors.mauve,
     };
-    components::pressable(
+    let choice = components::pressable(
         shades,
         row()
             .key(key)
@@ -840,7 +837,12 @@ fn shape_choice(
                     .font(theme::text_style(14.0, 600.0))
                     .color(shades.ink),
             ),
-    )
+    );
+    if shape == Shape::Cloze {
+        choice.tip(shape.caption())
+    } else {
+        choice
+    }
 }
 
 fn row_shades(style: Style, selected: bool) -> Shades {

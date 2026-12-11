@@ -300,7 +300,6 @@ fn row_key(state: &AppState, index: usize) -> Cow<'_, str> {
 fn add_button(style: Style) -> El {
     components::button(style, Tone::Primary, &icons::PLUS_THIN, "Add tag")
         .key("tags-add")
-        .tip("Add a tag")
         .on_press_tx(|state: &mut AppState, tx: &mut Tx| {
             open_add(state, tx);
         })

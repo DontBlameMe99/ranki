@@ -1,6 +1,7 @@
 //! The About card: the release version, its commit, and where to find the
 //! source or report a problem.
 
+use crate::components::Tip;
 use rune::tok::TextStyle;
 use rune::{Color, El, Link, LinkPaint, Span, Tx, text};
 
@@ -38,6 +39,7 @@ pub(super) fn about_card(colors: Palette, compact: bool) -> El {
                 colors.text,
                 colors,
             )
+            .tip("The commit this build was made from. Open its page.")
         },
     );
     let issues = link(

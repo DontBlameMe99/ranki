@@ -67,7 +67,10 @@ pub(super) fn deck_button(state: &AppState, _kit: &kit::Kit) -> El {
                                 .color(colors.text)
                                 .w_full()
                                 .min_w(0.0)
-                                .truncate(),
+                                .truncate()
+                                .help_when_truncated(components::deck_label(
+                                    name,
+                                )),
                         ),
                 ),
         )

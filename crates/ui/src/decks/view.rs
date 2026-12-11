@@ -275,6 +275,11 @@ fn deck_row(
             ),
     )
     .rim_on(theme::Edge::Top, colors.surface0);
+    let line = if row_id.is_some() {
+        line.tip("Study this deck. Right-click for deck actions.")
+    } else {
+        line
+    };
     let mut line = components::fold::row(line, exit_offset, state.animations());
     if let Some(id) = row_id {
         line = line.data(RowHit(id));
@@ -472,6 +477,7 @@ fn chip_pill(key: String, label: &str, colors: theme::Palette) -> El {
         .pad_y(Space::INLINE)
         .rounded(theme::Rounding::Chip)
         .fill(theme::alpha(colors.mauve, 0.18))
+        .tip("Exam plan for this deck.")
         .child(
             text(label)
                 .font(theme::text_style(11.0, 600.0))
@@ -530,7 +536,7 @@ fn row_actions(
                 .fill(shades.fill)
                 .role("button")
                 .label("Deck actions")
-                .tip("Manage deck")
+                .tip("Open deck actions")
                 .child(
                     text("•••")
                         .font(theme::text_style(11.0, 400.0).tracking(2.0))
