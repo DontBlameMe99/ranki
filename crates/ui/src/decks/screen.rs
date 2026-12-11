@@ -72,7 +72,8 @@ impl State {
     /// The pull-to-refresh spinner pinned over the top of the page. While a
     /// pull is in hand it turns with the finger and fades in with the depth.
     /// While a sync runs it turns on its own. Touches fall through it to the
-    /// page, which is what the finger is dragging.
+    /// page, which is what the finger is dragging. It sits well below the
+    /// top edge, clear of punch-hole cameras on some phone screens.
     fn pull_indicator(&self, state: &AppState, style: Style) -> El {
         let colors = style.colors;
         let busy = state.sync.busy();
@@ -88,7 +89,7 @@ impl State {
         };
         let mut indicator = col()
             .key("decks-pull")
-            .pin(Some(0.0), Some(2.0), Some(0.0), None)
+            .pin(Some(0.0), Some(34.0), Some(0.0), None)
             .w_full()
             .pad(Space::RELATED)
             .items_center()
