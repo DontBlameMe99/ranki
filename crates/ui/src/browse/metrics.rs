@@ -35,17 +35,16 @@ pub(super) const MOBILE_DUE_COLUMN: f32 = 56.0;
 pub(super) const MOBILE_ACTION_WIDTH: f32 = 44.0;
 
 pub(super) const NAME_GAP: Space = Space::RELATED;
-/// Offset each level of nesting past the first adds, so a deep deck chain
-/// stays narrow instead of walking into the name column.
+/// Offset each level of nesting adds. One step for every level, on wide
+/// and narrow screens alike, so the rules stay evenly spaced and a deep
+/// deck chain stays narrow instead of walking into the name column.
 pub(super) const SUB_STEP: f32 = 16.0;
-pub(super) const SUB_INDENT: Space = Space::units(11);
+/// Where a card in a top level deck starts. Each deeper deck adds one
+/// `SUB_STEP` on wide and narrow screens alike.
 pub(super) const CARD_INDENT: Space = Space::units(24);
-pub(super) const MOBILE_SUB_INDENT: Space = Space::RELATED;
 pub(super) const MOBILE_CARD_INDENT: Space = Space::GUTTER;
-/// Width of the rule that marks one level of nesting, and where the top
-/// level's rule sits on a narrow screen.
+/// Width of the rule that marks one level of nesting.
 pub(super) const MARKER_WIDTH: f32 = 2.0;
-pub(super) const MOBILE_MARKER_X: f32 = 22.0;
 
 pub(super) const BUTTON_SIZE: f32 = 44.0;
 pub(super) const TILE_SIZE: f32 = 40.0;
