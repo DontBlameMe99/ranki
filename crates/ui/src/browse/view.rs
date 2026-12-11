@@ -240,7 +240,7 @@ impl super::State {
             ));
         }
         let line_columns = columns;
-        let exit_offsets = row_offsets(state);
+        let fold_offsets = row_offsets(state);
         let rows = col()
             .key("browse-rows")
             .w_full()
@@ -270,14 +270,14 @@ impl super::State {
                         return el();
                     };
                     let colors = app.colors();
-                    let exit_offset =
-                        exit_offsets.get(index).copied().unwrap_or(0.0);
+                    let fold_offset =
+                        fold_offsets.get(index).copied().unwrap_or(0.0);
                     match entry {
                         BrowseEntry::Group(group) => group_row(
                             group,
                             line_columns,
                             colors,
-                            exit_offset,
+                            fold_offset,
                             app.animations(),
                         ),
                         BrowseEntry::Card { row } => {
@@ -298,7 +298,7 @@ impl super::State {
                                 app.browse.selection.contains(&id),
                                 line_columns,
                                 colors,
-                                exit_offset,
+                                fold_offset,
                                 app.animations(),
                             )
                         }

@@ -225,11 +225,7 @@ pub(super) fn toggle_group(state: &mut AppState, path: &str, tx: &mut Tx) {
     if !opening && let Some(selected) = primary {
         rescue_hidden_selection(state, &before, selected);
     }
-    if opening {
-        tx.instant();
-    } else {
-        tx.motion(animations().fold.layout);
-    }
+    tx.motion(animations().fold.layout);
 }
 
 pub(super) fn select_card(state: &mut AppState, id: Id, tx: &Tx) {

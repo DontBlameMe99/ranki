@@ -3,8 +3,8 @@
 
 use super::{
     Rt, STEP, by_key, click_center, click_key, click_key_with,
-    expand_browse_decks, fields_seed, no_save, press, row_count, seed, text,
-    text_in,
+    expand_browse_decks, fields_seed, no_save, placed, press, row_count, seed,
+    text, text_in,
 };
 use crate::{
     app::{Confirmation, ToastKind, UiAction, View, dispatch},
@@ -505,6 +505,69 @@ fn browse_manage_button_opens_the_card_menu_on_press_down() -> Result<(), String
     assert!(
         f.rt.find("browse-remove").is_some(),
         "the release leaves it open"
+    );
+    Ok(())
+}
+
+#[test]
+fn opening_and_closing_a_browse_deck_both_animate_their_rows()
+-> Result<(), String> {
+    let mut f = seed(2, no_save())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    f.rt.frame(1.0);
+    assert_eq!(row_count(&f.rt, "browse-row-"), 2, "deck starts open");
+
+    click_key(&mut f.rt, "browse-group-Seeded")?;
+    let closing =
+        f.rt.elements()
+            .iter()
+            .filter(|element| {
+                element.exiting
+                    && element
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("browse-row-"))
+            })
+            .count();
+    assert_eq!(closing, 2, "closing folds both cards out");
+    f.rt.frame(1.0);
+    assert_eq!(row_count(&f.rt, "browse-row-"), 0, "deck closed");
+
+    click_key(&mut f.rt, "browse-group-Seeded")?;
+    let rows: Vec<_> =
+        f.rt.elements()
+            .into_iter()
+            .filter(|element| {
+                !element.exiting
+                    && element
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("browse-row-"))
+            })
+            .collect();
+    assert_eq!(rows.len(), 2, "opening shows both cards");
+    assert!(
+        rows.iter()
+            .any(|row| row.moving || row.opacity < 0.999 || !placed(row)),
+        "opening a deck must animate like closing does"
+    );
+    let travelling = rows
+        .iter()
+        .max_by(|a, b| a.target[1].total_cmp(&b.target[1]))
+        .ok_or("opening rows missing")?;
+    assert!(
+        travelling.rect[1] < travelling.target[1] - 0.5,
+        "opening rows travel out of their header"
+    );
+    let landed_key = travelling.key.clone();
+
+    f.rt.frame(1.0);
+    let landed = by_key(&f.rt, landed_key.as_deref().unwrap_or_default());
+    assert!(
+        landed.opacity > 0.999 && placed(&landed),
+        "opened rows land"
     );
     Ok(())
 }
