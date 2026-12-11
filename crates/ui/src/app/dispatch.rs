@@ -3,10 +3,7 @@
 use rune::Tx;
 
 use super::collection::confirmed_reload;
-use super::{
-    Confirmation, EXTERNAL_CHANGE_MESSAGE, State, ToastKind, UiAction, View,
-    request_reload,
-};
+use super::{Confirmation, State, ToastKind, UiAction, View, request_reload};
 use crate::{add_card, browse, decks, nav, review, statistics, sync};
 
 /// Routes one action to the screen that owns it.
@@ -15,20 +12,6 @@ use crate::{add_card, browse, decks, nav, review, statistics, sync};
     reason = "one table lists every action the shell routes"
 )]
 pub fn dispatch(state: &mut State, action: UiAction, tx: &mut Tx) {
-    if state.stale_external
-        && matches!(
-            &action,
-            UiAction::Grade(_)
-                | UiAction::SetAside(_)
-                | UiAction::Undo
-                | UiAction::SaveNote
-                | UiAction::Space
-                | UiAction::Reveal
-        )
-    {
-        state.toast(ToastKind::Error, EXTERNAL_CHANGE_MESSAGE);
-        return;
-    }
     match action {
         UiAction::SetAside(_) | UiAction::Undo
             if state.view == View::Browse =>

@@ -3,7 +3,7 @@
 use ranki_model::{DeckPreset, LeechAction};
 use rune_kit::NumberFieldState;
 
-use crate::app::{self, EXTERNAL_CHANGE_MESSAGE, State as AppState, ToastKind};
+use crate::app::{self, State as AppState, ToastKind};
 
 pub const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub const EASY_AMOUNTS: [f32; 3] = [0.0, 0.5, 1.0];
@@ -100,22 +100,10 @@ pub fn refresh(state: &mut AppState) {
     state.settings.loaded = true;
 }
 
-/// Blocks writes after an outside change until the collection is reloaded.
-fn stale(state: &mut AppState) -> bool {
-    if state.stale_external {
-        state.toast(ToastKind::Error, EXTERNAL_CHANGE_MESSAGE);
-        return true;
-    }
-    false
-}
-
 fn write_global_preset_values(
     state: &mut AppState,
     change: impl Fn(&mut DeckPreset),
 ) -> bool {
-    if stale(state) {
-        return false;
-    }
     let presets = match state.store.deck_presets() {
         Ok(presets) => presets,
         Err(error) => {
@@ -209,7 +197,7 @@ pub fn set_easy_amount(state: &mut AppState, day: usize, index: usize) {
 /// Sets the collection-wide hour at which the next Anki day starts.
 pub fn set_rollover(state: &mut AppState, hour: u8) {
     let bounded_hour = hour.min(23);
-    if bounded_hour == state.settings.rollover || stale(state) {
+    if bounded_hour == state.settings.rollover {
         return;
     }
     match state.store.set_rollover(bounded_hour) {

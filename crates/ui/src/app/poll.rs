@@ -5,9 +5,7 @@ use std::sync::PoisonError;
 use rune::Tx;
 
 use super::collection::current_stamp;
-use super::{
-    EXTERNAL_CHANGE_MESSAGE, State, ToastKind, View, poll_startup_load,
-};
+use super::{State, View, poll_startup_load};
 use crate::{browse, decks, review, settings, statistics, sync};
 
 /// Timers: the toast deadline, the study clock, the pending window write, and
@@ -136,8 +134,8 @@ fn poll_collection_stamp(state: &mut State) -> bool {
     // reloads the screen when the file is done. A browse write moves the
     // stamp from another connection too, and its report is what reads it
     // back.
-    if state.stale_external
-        || state.import_running
+    if state.import_running
+        || state.sync.busy()
         || state.browse.queue.pending() > 0
     {
         return false;
@@ -146,8 +144,12 @@ fn poll_collection_stamp(state: &mut State) -> bool {
     if stamp == state.collection_modified {
         return false;
     }
-    state.stale_external = true;
-    state.toast(ToastKind::Error, EXTERNAL_CHANGE_MESSAGE);
+    // The collection moved beside the window. Ranki itself does this too: the
+    // startup optimizer writes fitted preset weights on its own connection.
+    // Reloading the caches keeps the screens honest and costs the user
+    // nothing, where blocking study until a manual reload would only punish
+    // a write they never made.
+    state.reload_collection();
     true
 }
 

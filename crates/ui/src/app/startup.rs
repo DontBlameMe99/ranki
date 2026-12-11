@@ -149,7 +149,6 @@ fn adopt(state: &mut State, result: Result<Load, String>) {
             state.models = load.models;
             state.collection_modified = load.modified;
             state.collection_checked_at = state.clock + 1.0;
-            state.stale_external = false;
             decks::apply(state, load.counts);
             state.statistics.mark_stale();
             state.browse.mark_stale();

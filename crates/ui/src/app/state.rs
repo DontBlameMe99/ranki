@@ -97,8 +97,6 @@ pub struct State {
     pub collection_modified: i64,
     /// Frame clock deadline for the next outside-change stamp check.
     pub collection_checked_at: f64,
-    /// Set when the collection stamp changed outside Ranki until a reload.
-    pub stale_external: bool,
     pub toasts: Vec<Toast>,
     pub toast_seq: u64,
     /// Whether the bottom-right stack is expanded by a hover.
@@ -248,7 +246,6 @@ impl State {
             models: Vec::new(),
             collection_modified: 0,
             collection_checked_at: 1.0,
-            stale_external: false,
             toasts: Vec::new(),
             toast_seq: 0,
             toast_stack_expanded: false,
