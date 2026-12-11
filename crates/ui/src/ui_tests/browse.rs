@@ -505,7 +505,6 @@ fn browse_manage_button_opens_the_card_menu_on_press_down() -> Result<(), String
     assert!(
         f.rt.find("browse-remove").is_some(),
         "the release leaves it open"
-        "the release leaves it open"
     );
     Ok(())
 }
@@ -559,12 +558,67 @@ fn browse_card_menu_shows_only_the_bury_contrary_action() -> Result<(), String>
 }
 
 #[test]
-fn browse_edit_tags_opens_with_existing_tags_and_saves_the_edited_list()
+fn browse_card_menu_on_a_due_card_in_a_mixed_selection_offers_bury()
 -> Result<(), String> {
     let mut f = seed(2, no_save())?;
-    let (first, second) = (f.cards[0], f.cards[1]);
+    let (buried, due) = (f.cards[0], f.cards[1]);
+    f.rt.state
+        .store
+        .bury_cards(&[buried])
+        .map_err(|error| error.to_string())?;
+    f.rt.update(|state, tx| state.goto(View::Browse, tx));
+    f.rt.frame(STEP);
+    expand_browse_decks(&mut f.rt)?;
+    click_key(&mut f.rt, &format!("browse-row-{buried}"))?;
+    click_key_with(
+        &mut f.rt,
+        &format!("browse-row-{due}"),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    )?;
+
+    // The menu opens on the due card, not the buried anchor, so it offers
+    // Bury, and burying leaves the already buried card buried.
+    click_key(&mut f.rt, &format!("browse-menu-{due}"))?;
+    assert!(
+        f.rt.find("browse-bury").is_some(),
+        "a due card in a mixed selection offers Bury"
+    );
+    assert!(
+        f.rt.find("browse-unbury").is_none(),
+        "a due card in a mixed selection does not also offer Unbury"
+    );
+    click_key(&mut f.rt, "browse-bury")?;
+    f.rt.frame(STEP);
+
+    let queue_of = |id| {
+        f.rt.state
+            .store
+            .card(id)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| String::from("no seeded card"))
+            .map(|card| card.queue)
+    };
+    assert_eq!(queue_of(due)?, ranki_model::CardQueue::ManuallyBuried);
+    assert_eq!(queue_of(buried)?, ranki_model::CardQueue::ManuallyBuried);
+
+    click_key(&mut f.rt, &format!("browse-menu-{due}"))?;
+    assert!(
+        f.rt.find("browse-unbury").is_some(),
+        "the buried card offers Unbury once the write lands"
+    );
+    Ok(())
+}
+
+#[test]
+fn browse_edit_tags_opens_with_existing_tags_and_saves_the_edited_list()
+-> Result<(), String> {
+    let mut f = seed(3, no_save())?;
+    let (first, second, third) = (f.cards[0], f.cards[1], f.cards[2]);
     let mut notes = Vec::new();
-    for id in [first, second] {
+    for id in [first, second, third] {
         notes.push(
             f.rt.state
                 .store
@@ -574,7 +628,7 @@ fn browse_edit_tags_opens_with_existing_tags_and_saves_the_edited_list()
                 .note_id,
         );
     }
-    let (note_id, other_id) = (notes[0], notes[1]);
+    let (note_id, other_id, plain_id) = (notes[0], notes[1], notes[2]);
     for (note, tags) in [
         (note_id, vec![String::from("old"), String::from("keep")]),
         (other_id, vec![String::from("solo")]),
@@ -584,13 +638,19 @@ fn browse_edit_tags_opens_with_existing_tags_and_saves_the_edited_list()
             .edit_note_tags(&[note], &tags, &[])
             .map_err(|error| error.to_string())?;
     }
+    // The third selected note carries no tags and its card is buried. Tag
+    // edits still reach it, and buried cards tag like any other note.
+    f.rt.state
+        .store
+        .bury_cards(&[third])
+        .map_err(|error| error.to_string())?;
     f.rt.update(|state, tx| state.goto(View::Browse, tx));
     f.rt.frame(STEP);
     expand_browse_decks(&mut f.rt)?;
     click_key(&mut f.rt, &format!("browse-row-{first}"))?;
     click_key_with(
         &mut f.rt,
-        &format!("browse-row-{second}"),
+        &format!("browse-row-{third}"),
         Mods {
             shift: true,
             ..Mods::default()
@@ -630,6 +690,11 @@ fn browse_edit_tags_opens_with_existing_tags_and_saves_the_edited_list()
         tags_of(other_id)?,
         ["fresh"],
         "dropping a chip removes it only where a note carries it"
+    );
+    assert_eq!(
+        tags_of(plain_id)?,
+        ["fresh"],
+        "a typed tag reaches a note that carried none"
     );
     Ok(())
 }
