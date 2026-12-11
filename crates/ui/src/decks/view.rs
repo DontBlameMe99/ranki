@@ -104,7 +104,7 @@ impl State {
                     text("DECK")
                         .font(theme::text_style(12.0, 600.0).tracking(0.72))
                         .color(colors.subtext)
-                        .absolute(60.0, 16.5),
+                        .absolute(CHEVRON_COLUMN + Space::RELATED.px(), 16.5),
                 ),
             );
         if !compact {
@@ -626,7 +626,7 @@ impl Columns {
 }
 
 fn header_cell(label: &'static str, color: rune::Color, width: f32) -> El {
-    row().w(width).justify_center().child(
+    row().w(width).justify_start().child(
         text(label)
             .font(theme::text_style(12.0, 600.0).tracking(0.72))
             .color(color),
@@ -646,13 +646,16 @@ fn count_cell(
     } else {
         600.0
     };
-    row().w(width).justify_center().child(
-        text(value.to_string())
+    let label = value.to_string();
+    row().w(width).justify_start().child(
+        text(label.clone())
             .font(theme::text_style(15.0, weight))
-            .color(if value == 0 { colors.overlay } else { color }),
+            .w(width)
+            .color(if value == 0 { colors.overlay } else { color })
+            .truncate()
+            .help_when_truncated(label),
     )
 }
-
 fn pending(style: Style) -> El {
     let colors = style.colors;
     col()

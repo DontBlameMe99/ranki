@@ -47,10 +47,12 @@ fn header_cell(
     let cell = text(label)
         .key(key)
         .font(theme::text_style(12.0, 600.0).tracking(0.72))
-        .color(colors.subtext);
+        .color(colors.subtext)
+        .truncate()
+        .help_when_truncated(label.to_owned());
     match width {
-        Some(column_width) => cell.w(column_width).align(Align::End),
-        None => cell.grow(1.0).min_w(0.0).pad_l(ROW_PAD_LEFT),
+        Some(column_width) => cell.w(column_width).align(Align::Start),
+        None => cell.grow(1.0).min_w(0.0),
     }
 }
 
@@ -98,6 +100,14 @@ pub(super) fn header_row(
     descending: bool,
 ) -> El {
     let wide = columns.0 > 0.0;
+    // NAME sits where a top-level deck name starts: past the chevron, its
+    // gap, the tile, and the gap after it. A phone row trades the wide gap
+    // and tile for the small ones, so its name starts sooner.
+    let name_leading = if wide {
+        Space::nearest(BUTTON_SIZE + TILE_SIZE + 2.0 * NAME_GAP.px())
+    } else {
+        Space::nearest(BUTTON_SIZE + TILE_SMALL_SIZE + 2.0 * ROW_GAP.px())
+    };
     let mut header = row()
         .key("browse-header")
         .min_h(HEADER_ROW_HEIGHT)
@@ -107,15 +117,18 @@ pub(super) fn header_row(
         .gap_by(ROW_GAP)
         .items_center()
         .fill(colors.crust)
-        .child(sortable_header_cell(
-            "browse-name-header",
-            "NAME",
-            None,
-            colors,
-            BrowseSort::Field,
-            sort,
-            descending,
-        ));
+        .child(
+            sortable_header_cell(
+                "browse-name-header",
+                "NAME",
+                None,
+                colors,
+                BrowseSort::Field,
+                sort,
+                descending,
+            )
+            .pad_l(name_leading),
+        );
     if sticky {
         header = header.sticky_top(0.0);
     }
@@ -363,12 +376,15 @@ pub(super) fn group_row(
         })
         .child(first);
     if wide {
+        let label = format!("{} cards", group.count);
         line = line.child(
-            text(format!("{} cards", group.count))
+            text(label.clone())
                 .font(theme::TEXT_CAPTION)
                 .color(colors.subtext)
                 .w(columns.0)
-                .align(Align::End),
+                .align(Align::Start)
+                .truncate()
+                .help_when_truncated(label),
         );
     }
     line = line
@@ -498,7 +514,9 @@ pub(super) fn card_row(
             .font(theme::text_style(13.0, 600.0))
             .color(if active { colors.mauve } else { colors.text })
             .w(columns.1)
-            .align(Align::End),
+            .align(Align::Start)
+            .truncate()
+            .help_when_truncated(row_data.due.clone()),
     );
     if wide {
         let interval = if row_data.interval > 0 {
@@ -506,22 +524,27 @@ pub(super) fn card_row(
         } else {
             String::from("-")
         };
+        let reps = row_data.reps.to_string();
         line = line
             .child(
-                text(interval)
+                text(interval.clone())
                     .key(format!("browse-interval-{id}"))
                     .font(theme::text_style(13.0, 600.0))
                     .color(colors.text)
                     .w(columns.2)
-                    .align(Align::End),
+                    .align(Align::Start)
+                    .truncate()
+                    .help_when_truncated(interval),
             )
             .child(
-                text(row_data.reps.to_string())
+                text(reps.clone())
                     .key(format!("browse-reps-{id}"))
                     .font(theme::text_style(13.0, 600.0))
                     .color(colors.text)
                     .w(columns.3)
-                    .align(Align::End),
+                    .align(Align::Start)
+                    .truncate()
+                    .help_when_truncated(reps),
             );
     }
     line = line
