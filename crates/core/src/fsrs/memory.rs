@@ -1083,10 +1083,7 @@ const fn rating_index(rating: Rating) -> usize {
 }
 
 /// Memory of a new card answered with `rating` on its first review.
-pub(super) fn initial_memory(
-    params: &FsrsParams,
-    rating: Rating,
-) -> MemoryState {
+pub fn initial_memory(params: &FsrsParams, rating: Rating) -> MemoryState {
     next_state_one(
         params,
         None,

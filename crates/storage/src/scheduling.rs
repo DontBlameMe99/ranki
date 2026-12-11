@@ -17,7 +17,6 @@ use crate::col::config_i64;
 use crate::col::config_table_value;
 use crate::col::next_stamp;
 use crate::col::parse_conf;
-use crate::col::parse_position;
 use crate::col::read_stamps;
 use crate::col::set_config_value;
 use crate::col::update_col;
