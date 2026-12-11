@@ -174,6 +174,7 @@ pub(super) fn export_dialog(
             ),
         );
     kit::Dialog::new("deck-export", "Export deck")
+        .preserve_focus_on_body_press(false)
         .width(420.0)
         .fit()
         .open(true)
@@ -444,6 +445,7 @@ pub(super) fn import_dialog(
             ),
         );
     kit::Dialog::new("deck-import", "Import deck")
+        .preserve_focus_on_body_press(false)
         .width(420.0)
         .fit()
         .open(true)

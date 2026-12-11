@@ -150,6 +150,7 @@ fn confirmation_dialog(state: &AppState, layer: &mut Vec<El>) {
     // A tag or a card front can arrive as one long word, and the dialog breaks
     // its description at spaces only.
     Dialog::new("confirm", title)
+        .preserve_focus_on_body_press(false)
         .description(breakable(&detail))
         .width((state.width - 32.0).clamp(0.0, 420.0))
         .fit()

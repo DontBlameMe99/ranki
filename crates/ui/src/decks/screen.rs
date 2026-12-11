@@ -599,9 +599,10 @@ fn dialog<F, C, S>(
     );
     kit::Dialog::new(key, title)
         .width(420.0)
+        .preserve_focus_on_body_press(false)
         .fit()
         .open(true)
         .on_close(on_close)
-        .child(body)
+        .child(components::dialog_body(body))
         .build(kit, layer);
 }

@@ -489,6 +489,7 @@ fn select_prompt(
         .child(field)
         .child(footer);
     Dialog::new(dialog_key, title)
+        .preserve_focus_on_body_press(false)
         .description(description)
         .width(width)
         .fit()
@@ -746,6 +747,7 @@ fn tag_prompt(state: &AppState, layer: &mut Vec<El>, kit: &kit::Kit) {
                 .child(save),
         );
     Dialog::new("browse-tag-prompt", title)
+        .preserve_focus_on_body_press(false)
         .description(
             "Remove a chip or type a new tag. Tags belong to the note, so \
              every card it makes gets them.",
@@ -754,7 +756,7 @@ fn tag_prompt(state: &AppState, layer: &mut Vec<El>, kit: &kit::Kit) {
         .fit()
         .open(true)
         .on_close(|app: &mut AppState| close_tags(app))
-        .child(body)
+        .child(components::dialog_body(body))
         .build(kit, layer);
 }
 
@@ -1115,6 +1117,7 @@ fn reschedule_prompt(
                 .child(confirm),
         );
     Dialog::new("browse-reschedule-prompt", "Reschedule cards")
+        .preserve_focus_on_body_press(false)
         .description("The selected cards come due this many days from today.")
         .width(prompt_width(state))
         .fit()
@@ -1123,7 +1126,7 @@ fn reschedule_prompt(
             app.browse.prompt = None;
             app.browse.schedule_input.clear();
         })
-        .child(body)
+        .child(components::dialog_body(body))
         .build(kit, layer);
 }
 
@@ -1187,6 +1190,7 @@ fn set_due_prompt(
                 .child(confirm),
         );
     Dialog::new("browse-set-due-prompt", "Set due date")
+        .preserve_focus_on_body_press(false)
         .description(
             "The selected cards become review cards due on this date, as YYYY-MM-DD.",
         )
@@ -1197,6 +1201,6 @@ fn set_due_prompt(
             app.browse.prompt = None;
             app.browse.due_input.clear();
         })
-        .child(body)
+        .child(components::dialog_body(body))
         .build(kit, layer);
 }
