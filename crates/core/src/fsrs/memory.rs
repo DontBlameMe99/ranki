@@ -149,6 +149,22 @@ impl<'a> CardData<'a> {
         self.last_review_secs
     }
 
+    /// Stored desired retention stamp, when present and finite.
+    pub(super) fn retention_stamp(&self) -> Option<f32> {
+        self.scanned
+            .as_ref()
+            .and_then(|found| found.retention)
+            .and_then(finite_f32)
+    }
+
+    /// Stored decay stamp, when present and finite.
+    pub(super) fn decay_stamp(&self) -> Option<f32> {
+        self.scanned
+            .as_ref()
+            .and_then(|found| found.decay)
+            .and_then(finite_f32)
+    }
+
     /// True when stored retention and decay already match a preset.
     /// Rescheduling rewrites both stamps, so a repeat pass at
     /// unchanged preset values finds this and leaves the card alone.
@@ -1116,6 +1132,28 @@ pub(super) fn retention(params: &FsrsParams, stability: f32, days: u32) -> f32 {
     };
     let decay = positive_factor(params.decay(), DEFAULT_DECAY);
     current_retrievability(state, as_f32_u32(days), decay)
+}
+
+/// Probability a card with `stability` is still remembered after `secs`
+/// at an explicit decay, as Anki stored-state queries compute it.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "elapsed seconds stay far below f32 exact integer range"
+)]
+pub(super) fn retention_with_decay(
+    stability: f32,
+    decay: f32,
+    secs: u32,
+) -> f32 {
+    if !stability.is_finite() || stability <= 0.0 {
+        return 1.0;
+    }
+    let state = MemoryState {
+        stability,
+        difficulty: D_MIN,
+    };
+    let bounded_decay = positive_factor(decay, DEFAULT_DECAY);
+    current_retrievability(state, secs as f32 / 86_400.0, bounded_decay)
 }
 
 const fn finite_f32(value: f64) -> Option<f32> {

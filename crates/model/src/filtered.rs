@@ -27,9 +27,8 @@ pub enum FilteredOrder {
 }
 
 impl FilteredOrder {
-    /// The orders Ranki can reproduce exactly. Anki's three retrievability
-    /// orders need the FSRS memory state in SQL, which Ranki does not have.
-    pub const SUPPORTED: [Self; 8] = [
+    /// The orders Ranki can reproduce exactly.
+    pub const SUPPORTED: [Self; 11] = [
         Self::OldestReviewedFirst,
         Self::Random,
         Self::IntervalsAscending,
@@ -38,6 +37,9 @@ impl FilteredOrder {
         Self::Added,
         Self::Due,
         Self::ReverseAdded,
+        Self::RetrievabilityAscending,
+        Self::RetrievabilityDescending,
+        Self::RelativeOverdueness,
     ];
 
     /// Every order Anki offers, in its UI order.
@@ -116,7 +118,8 @@ impl FilteredOrder {
         }
     }
 
-    /// False for the orders that need FSRS data Ranki does not read here.
+    /// True for every order. Ranki computes retrievability from card memory
+    /// state during the gather.
     #[must_use]
     pub const fn is_supported(self) -> bool {
         matches!(
@@ -129,6 +132,9 @@ impl FilteredOrder {
                 | Self::Added
                 | Self::Due
                 | Self::ReverseAdded
+                | Self::RetrievabilityAscending
+                | Self::RetrievabilityDescending
+                | Self::RelativeOverdueness
         )
     }
 
