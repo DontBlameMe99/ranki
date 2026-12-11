@@ -28,6 +28,8 @@ pub const MAX_UPLOAD_FILE_BYTES: u64 = 100 * 1024 * 1024;
 /// One upload stops looking for more files past this many bytes.
 pub const UPLOAD_TARGET_BYTES: usize = 2_621_440;
 
+/// Files one download batch asked for, as a name and its expected hash.
+pub type ExpectedFiles = Vec<(String, String)>;
 #[derive(Serialize)]
 pub struct BeginRequest {
     pub v: String,
@@ -219,15 +221,22 @@ fn meta_map(
 }
 /// Writes the files from an `AnkiWeb` media ZIP into the media directory.
 ///
+/// The server stops adding files once a download ZIP passes about 2.5 MiB,
+/// so the ZIP often holds only the first part of `expected`. The files it
+/// did carry are written and the rest is returned for the caller to ask
+/// for again. Every file in the ZIP must still match a requested name
+/// and hash, and a ZIP with none of the requested files is an error.
+///
 /// # Errors
 ///
 /// Returns an error when the ZIP cannot be read, names a file outside the
-/// directory, or the write fails.
+/// directory, carries a file that was not requested or has the wrong
+/// bytes, or the write fails.
 pub fn extract_files(
     media_dir: &Path,
     zip: &[u8],
     expected: &[(String, String)],
-) -> Result<Vec<ExtractedFile>> {
+) -> Result<(Vec<ExtractedFile>, ExpectedFiles)> {
     let mut archive = zip::ZipArchive::new(Cursor::new(zip))
         .map_err(|error| SyncError::Decode(error.to_string()))?;
     let map = meta_map(&mut archive)?;
@@ -238,8 +247,8 @@ pub fn extract_files(
     }
     fs::create_dir_all(media_dir)?;
 
-    // Files stage in tempfiles and persist only once the whole ZIP matches
-    // the requested names and hashes. A short or wrong ZIP must leave
+    // Files stage in tempfiles and persist only once the ZIP is checked
+    // against the requested names and hashes. A wrong ZIP must leave
     // nothing behind for the next scan to adopt.
     let mut staged: Vec<(NamedTempFile, ExtractedFile)> = Vec::new();
     for index in 0..archive.len() {
@@ -294,28 +303,29 @@ pub fn extract_files(
             },
         ));
     }
-    verify_staged(&staged, expected)?;
+    let remaining = remaining_after_staged(&staged, expected)?;
     let mut written = Vec::new();
     for (file, extracted) in staged {
         file.persist(media_dir.join(&extracted.name))
             .map_err(|error| SyncError::Io(error.to_string()))?;
         written.push(extracted);
     }
-    Ok(written)
+    Ok((written, remaining))
 }
 
-fn verify_staged(
+/// The requested files a validated ZIP did not carry, in request order.
+fn remaining_after_staged(
     staged: &[(NamedTempFile, ExtractedFile)],
     expected: &[(String, String)],
-) -> Result<()> {
+) -> Result<ExpectedFiles> {
     let expected_map: HashMap<&str, &str> = expected
         .iter()
         .map(|(name, sha1)| (name.as_str(), sha1.as_str()))
         .collect();
     let names: HashSet<&str> =
         staged.iter().map(|(_, file)| file.name.as_str()).collect();
-    let matches = staged.len() == expected.len()
-        && names.len() == staged.len()
+    let matches = names.len() == staged.len()
+        && !staged.is_empty()
         && staged.iter().all(|(_, file)| {
             expected_map
                 .get(file.name.as_str())
@@ -326,7 +336,11 @@ fn verify_staged(
             "media ZIP does not match the requested files".to_owned(),
         ));
     }
-    Ok(())
+    Ok(expected
+        .iter()
+        .filter(|(name, _)| !names.contains(name.as_str()))
+        .cloned()
+        .collect())
 }
 
 #[cfg(test)]

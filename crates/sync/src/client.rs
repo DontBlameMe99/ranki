@@ -15,7 +15,7 @@ use rayon::iter::{
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -708,7 +708,10 @@ impl<T: SyncTransport> SyncClient<T> {
         plan: &mut DownloadPlan,
         next_group: &mut usize,
     ) -> Result<()> {
-        let mut done = 0_usize;
+        let mut progress = MediaProgress {
+            done: 0,
+            total: plan.total,
+        };
         let bodies = &plan.bodies;
         let expected = &plan.expected;
         let batch_groups = &plan.batch_groups;
@@ -716,12 +719,11 @@ impl<T: SyncTransport> SyncClient<T> {
         for (index, body) in bodies.iter().enumerate() {
             let response = self.send(SyncMethod::MediaDownload, body)?;
             let batch_expected = batch_expected(expected, index)?;
-            let written = self.extract(&response, batch_expected)?;
-            done = done.saturating_add(written);
-            self.report_media(MediaProgress {
-                done,
-                total: plan.total,
-            });
+            let (written, remaining) =
+                self.extract(&response, batch_expected)?;
+            progress.done = progress.done.saturating_add(written);
+            self.report_media(progress);
+            self.download_missing(remaining, &mut progress)?;
             finish_media_batch(
                 self,
                 groups,
@@ -735,6 +737,7 @@ impl<T: SyncTransport> SyncClient<T> {
     #[expect(
         clippy::excessive_nesting,
         clippy::too_many_arguments,
+        clippy::too_many_lines,
         reason = "the pool, the batch loop and its bookkeeping stay together"
     )]
     fn download_media_parallel(
@@ -760,8 +763,10 @@ impl<T: SyncTransport> SyncClient<T> {
         let expected = &plan.expected;
         let batch_groups = &plan.batch_groups;
         let groups = &mut plan.groups;
-        let total = plan.total;
-        let mut done = 0_usize;
+        let mut progress = MediaProgress {
+            done: 0,
+            total: plan.total,
+        };
         let mut failure = None;
         for (offset, chunk) in bodies.chunks(width).enumerate() {
             let results = pool.install(|| {
@@ -771,6 +776,7 @@ impl<T: SyncTransport> SyncClient<T> {
                     .map(|(body, worker)| worker.download(body))
                     .collect::<Vec<_>>()
             });
+            let mut shorts: Vec<(usize, media::ExpectedFiles)> = Vec::new();
             for (position, result) in results.into_iter().enumerate() {
                 let index =
                     offset.saturating_mul(width).saturating_add(position);
@@ -783,16 +789,20 @@ impl<T: SyncTransport> SyncClient<T> {
                                         .to_owned(),
                                 )
                             })?;
-                        let written =
+                        let (written, remaining) =
                             self.extract(&response, batch_expected)?;
-                        done = done.saturating_add(written);
-                        self.report_media(MediaProgress { done, total });
-                        finish_media_batch(
-                            self,
-                            groups,
-                            batch_group(batch_groups, index)?,
-                            next_group,
-                        )?;
+                        progress.done = progress.done.saturating_add(written);
+                        self.report_media(progress);
+                        if remaining.is_empty() {
+                            finish_media_batch(
+                                self,
+                                groups,
+                                batch_group(batch_groups, index)?,
+                                next_group,
+                            )?;
+                        } else {
+                            shorts.push((index, remaining));
+                        }
                     }
                     Err(error) => {
                         failure.get_or_insert(error);
@@ -801,6 +811,15 @@ impl<T: SyncTransport> SyncClient<T> {
             }
             if let Some(error) = failure {
                 return Err(error);
+            }
+            for (index, remaining) in shorts {
+                self.download_missing(remaining, &mut progress)?;
+                finish_media_batch(
+                    self,
+                    groups,
+                    batch_group(batch_groups, index)?,
+                    next_group,
+                )?;
             }
         }
         let redirected = media_workers
@@ -822,16 +841,43 @@ impl<T: SyncTransport> SyncClient<T> {
         self.state.save(&self.state_path)
     }
 
+    /// Writes one download ZIP and returns the count written plus the
+    /// requested files the server did not include.
     fn extract(
         &mut self,
         response: &SyncResponse,
         expected: &[(String, String)],
-    ) -> Result<usize> {
+    ) -> Result<(usize, media::ExpectedFiles)> {
         let zip = wire::decode(response)?;
-        let files = media::extract_files(&self.media_dir, &zip, expected)?;
+        let (files, remaining) =
+            media::extract_files(&self.media_dir, &zip, expected)?;
         let directory = self.media_dir.clone();
         self.media_db()?.record_downloaded(&directory, &files)?;
-        Ok(files.len())
+        Ok((files.len(), remaining))
+    }
+
+    /// Asks again for the files a short download ZIP left out.
+    ///
+    /// The server stops at about 2.5 MiB per ZIP, so a batch of 25 files
+    /// often comes back with only the first part. Each round writes at
+    /// least one file, because a ZIP with none of the requested files is
+    /// rejected in [`Self::extract`].
+    fn download_missing(
+        &mut self,
+        mut remaining: media::ExpectedFiles,
+        progress: &mut MediaProgress,
+    ) -> Result<()> {
+        while !remaining.is_empty() {
+            let body = wire::frame_json(&media::DownloadRequest {
+                files: remaining.iter().map(|(name, _)| name.clone()).collect(),
+            })?;
+            let response = self.send(SyncMethod::MediaDownload, &body)?;
+            let (written, rest) = self.extract(&response, &remaining)?;
+            progress.done = progress.done.saturating_add(written);
+            self.report_media(*progress);
+            remaining = rest;
+        }
+        Ok(())
     }
 
     fn media_server_usn(&mut self) -> Result<i32> {
@@ -905,6 +951,15 @@ impl<T: SyncTransport> SyncClient<T> {
                     sha1.eq_ignore_ascii_case(&download.sha1)
                 })
             });
+        }
+        // A name added, deleted, and added again with the same bytes while
+        // this copy was away lands here twice. Download it once, from the
+        // last group that asked for it.
+        let mut seen: HashSet<String> = HashSet::new();
+        for group in groups.iter_mut().rev() {
+            group
+                .downloads
+                .retain(|download| seen.insert(download.name.clone()));
         }
         Ok(groups)
     }

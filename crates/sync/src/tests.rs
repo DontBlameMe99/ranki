@@ -1,3 +1,4 @@
+use crate::media::sha1_hex;
 use crate::media_db::MediaDb;
 use crate::media_db::db_path as media_db_path;
 use crate::{
@@ -12,13 +13,15 @@ use ranki_model::Store;
 use ranki_storage::Collection as AnkiCollection;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
+use zip::result::ZipError;
 use zip::write::FileOptions;
 
 type TestResult<T = ()> = crate::Result<T>;
@@ -385,6 +388,190 @@ fn upload_reply(
     }))
 }
 
+/// A stand-in `AnkiWeb` media server shared by two clients, with the
+/// server side of the zip rules: downloads stop once the running total
+/// passes 2.5 MiB, so a batch of 25 often comes back short.
+#[derive(Default)]
+struct FakeMediaServer {
+    files: BTreeMap<String, Vec<u8>>,
+    changes: Vec<(String, i32, String)>,
+    usn: i32,
+}
+
+type SharedMediaServer = Arc<Mutex<FakeMediaServer>>;
+
+#[derive(Clone, Default)]
+struct FakeMediaTransport {
+    server: SharedMediaServer,
+}
+
+fn media_zip_multi(files: &[(String, Vec<u8>)]) -> TestResult<Vec<u8>> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options: FileOptions<'_, '_, ()> = FileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored);
+    let mut map = HashMap::new();
+    for (index, (name, bytes)) in files.iter().enumerate() {
+        let stored = index.to_string();
+        map.insert(stored.clone(), name.clone());
+        zip.start_file(stored, options).expect("start file");
+        zip.write_all(bytes)?;
+    }
+    let meta = serde_json::to_vec(&map)?;
+    zip.start_file("_meta", options).expect("start meta");
+    zip.write_all(&meta)?;
+    Ok(zip.finish().expect("finish zip").into_inner())
+}
+
+fn zip_decode_error(error: &ZipError) -> SyncError {
+    SyncError::Decode(error.to_string())
+}
+
+fn download_names(decoded: &[u8]) -> TestResult<Vec<String>> {
+    let request: serde_json::Value = serde_json::from_slice(decoded)?;
+    Ok(request
+        .get("files")
+        .and_then(serde_json::Value::as_array)
+        .map_or_else(Vec::new, |files| {
+            files
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        }))
+}
+
+impl FakeMediaTransport {
+    fn begin(&self) -> crate::Result<SyncResponse> {
+        let server = self.server.lock().expect("server lock");
+        Ok(MockResponse::ok_json(&json!({
+            "data": { "usn": server.usn, "sk": "host-key" },
+            "err": ""
+        }))?
+        .into())
+    }
+
+    fn changes(&self, decoded: &[u8]) -> TestResult<SyncResponse> {
+        let last_usn = body_last_usn(decoded)?;
+        let server = self.server.lock().expect("server lock");
+        let data: Vec<_> = server
+            .changes
+            .iter()
+            .filter(|(_, usn, _)| *usn > last_usn)
+            .map(|(name, usn, sha1)| json!([name, usn, sha1]))
+            .collect();
+        Ok(MockResponse::ok_json(&json!({ "data": data, "err": "" }))?.into())
+    }
+
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "the fake server gathers a truncated batch in one loop"
+    )]
+    fn download(&self, decoded: &[u8]) -> TestResult<SyncResponse> {
+        let names = download_names(decoded)?;
+        let server = self.server.lock().expect("server lock");
+        let mut chosen = Vec::new();
+        let mut total = 0_usize;
+        for name in &names {
+            let data = server
+                .files
+                .get(name)
+                .expect("requested file exists on the server")
+                .clone();
+            total = total.saturating_add(data.len());
+            chosen.push((name.clone(), data));
+            if total > 2_621_440 {
+                break;
+            }
+        }
+        Ok(MockResponse::ok_bytes(media_zip_multi(&chosen)?)?.into())
+    }
+
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "the fake server applies each uploaded entry in one loop"
+    )]
+    fn upload(&self, decoded: &[u8]) -> TestResult<SyncResponse> {
+        let mut archive = zip::ZipArchive::new(Cursor::new(decoded))
+            .map_err(|error| SyncError::Decode(error.to_string()))?;
+        let mut meta_bytes = Vec::new();
+        archive
+            .by_name("_meta")
+            .map_err(|error| SyncError::Decode(error.to_string()))?
+            .read_to_end(&mut meta_bytes)?;
+        let listed: Vec<(String, Option<String>)> =
+            serde_json::from_slice(&meta_bytes)?;
+        let count = listed.len();
+        let mut server = self.server.lock().expect("server lock");
+        for (name, zip_name) in listed {
+            server.usn = server.usn.saturating_add(1);
+            let usn = server.usn;
+            let Some(stored_name) = zip_name else {
+                server.files.remove(&name);
+                server.changes.push((name, usn, String::new()));
+                continue;
+            };
+            let mut data = Vec::new();
+            archive
+                .by_name(&stored_name)
+                .map_err(|error| zip_decode_error(&error))?
+                .read_to_end(&mut data)?;
+            let sha1 = sha1_hex(&data);
+            server.files.insert(name.clone(), data);
+            server.changes.push((name, usn, sha1));
+        }
+        let current_usn = server.usn;
+        Ok(MockResponse::ok_json(&json!({
+            "data": [count, current_usn],
+            "err": ""
+        }))?
+        .into())
+    }
+}
+
+impl SyncTransport for FakeMediaTransport {
+    fn call(
+        &mut self,
+        method: SyncMethod,
+        body: &[u8],
+    ) -> crate::Result<SyncResponse> {
+        let framed = SyncResponse {
+            body: body.to_vec(),
+            ..SyncResponse::default()
+        };
+        let decoded = wire::decode(&framed)?;
+        match method {
+            SyncMethod::MediaBegin => self.begin(),
+            SyncMethod::MediaChanges => self.changes(&decoded),
+            SyncMethod::MediaDownload => self.download(&decoded),
+            SyncMethod::MediaUpload => self.upload(&decoded),
+            SyncMethod::HostKey
+            | SyncMethod::Meta
+            | SyncMethod::Upload
+            | SyncMethod::Download => {
+                Err(SyncError::Network("unexpected method".to_owned()))
+            }
+        }
+    }
+
+    fn media_download_worker(&self) -> Option<Box<dyn SyncTransport>> {
+        Some(Box::new(self.clone()))
+    }
+
+    fn set_endpoint(&mut self, _endpoint: &str) -> crate::Result<()> {
+        Ok(())
+    }
+
+    fn set_host_key(&mut self, _key: &str) {
+        // The fake server accepts any host key.
+    }
+
+    fn retry_policy(&self) -> RetryPolicy {
+        RetryPolicy {
+            retries: 0,
+            backoff: Duration::ZERO,
+        }
+    }
+}
 fn decode_request(request: &crate::RecordedRequest) -> TestResult<Vec<u8>> {
     let response = SyncResponse {
         body: request.body.clone(),
@@ -984,6 +1171,51 @@ fn interrupted_media_sync_resumes_from_the_saved_checkpoint() -> TestResult {
 }
 
 #[test]
+fn short_download_zip_is_completed_by_asking_for_the_rest() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.make_collection((100, 100, 1))?;
+    write_state(
+        &fixture.state_path,
+        &SyncState {
+            host_key: fixture.key(),
+            last_mod: Some(100),
+            last_local_mod: Some(100),
+            ..SyncState::default()
+        },
+    )?;
+    let first_sha = sha1_hex(b"first bytes");
+    let second_sha = sha1_hex(b"second bytes");
+    let transport = MockTransport::new()
+        .with_response(
+            SyncMethod::Meta,
+            meta_response_with_media((100, 100, false, now_secs()?), 2)?,
+        )
+        .with_response(
+            SyncMethod::MediaChanges,
+            media_changes_response(&[
+                ("first.png", 1, &first_sha),
+                ("second.png", 2, &second_sha),
+            ])?,
+        )
+        .with_response(
+            SyncMethod::MediaDownload,
+            MockResponse::ok_bytes(media_zip_multi(&[(
+                "first.png".to_owned(),
+                b"first bytes".to_vec(),
+            )])?)?,
+        )
+        .with_response(
+            SyncMethod::MediaDownload,
+            media_download_response("second.png", b"second bytes")?,
+        );
+    let mut client = fixture.client(transport)?;
+    let synced = client.sync_with_media_usn(None)?;
+    client.sync_media_with_usn(synced.media_usn)?;
+    assert_eq!(fs::read(fixture.media.join("first.png"))?, b"first bytes");
+    assert_eq!(fs::read(fixture.media.join("second.png"))?, b"second bytes");
+    Ok(())
+}
+#[test]
 fn corrupt_download_keeps_old_collection() -> TestResult {
     let fixture = Fixture::new()?;
     fixture.make_collection((100, 100, 1))?;
@@ -1077,6 +1309,84 @@ fn download_does_not_replace_a_collection_edited_while_it_runs() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn media_sync_downloads_a_readded_file_once() -> TestResult {
+    let server: SharedMediaServer =
+        Arc::new(Mutex::new(FakeMediaServer::default()));
+
+    let first = Fixture::new()?;
+    first.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&first.media)?;
+    fs::write(first.media.join("a.png"), b"a bytes")?;
+    fs::write(first.media.join("x.png"), b"x bytes")?;
+    fs::write(first.media.join("b.png"), b"b bytes")?;
+    first.seed_default()?;
+    let mut first_client = first.client(FakeMediaTransport {
+        server: Arc::clone(&server),
+    })?;
+    first_client.sync_media()?;
+
+    // While the second device is away, x.png is deleted and the same
+    // bytes are added again, so one manifest walk asks for it twice.
+    fs::remove_file(first.media.join("x.png"))?;
+    first_client.sync_media()?;
+    fs::write(first.media.join("x.png"), b"x bytes")?;
+    first_client.sync_media()?;
+
+    let second = Fixture::new()?;
+    second.make_collection((100, 100, 1))?;
+    second.seed_default()?;
+    let mut second_client = second.client(FakeMediaTransport {
+        server: Arc::clone(&server),
+    })?;
+    second_client.sync_media()?;
+    assert_eq!(fs::read(second.media.join("a.png"))?, b"a bytes");
+    assert_eq!(fs::read(second.media.join("x.png"))?, b"x bytes");
+    assert_eq!(fs::read(second.media.join("b.png"))?, b"b bytes");
+    Ok(())
+}
+
+#[test]
+fn media_sync_between_two_devices_with_large_files() -> TestResult {
+    let server: SharedMediaServer =
+        Arc::new(Mutex::new(FakeMediaServer::default()));
+
+    let first = Fixture::new()?;
+    first.make_collection((100, 100, 1))?;
+    fs::create_dir_all(&first.media)?;
+    let mut expected = BTreeMap::new();
+    for index in 0..30_u8 {
+        let name = format!("img{index:02}.png");
+        let bytes = vec![index.wrapping_add(1); 400_000];
+        fs::write(first.media.join(&name), &bytes)?;
+        expected.insert(name, bytes);
+    }
+    first.seed_default()?;
+    let mut first_client = first.client(FakeMediaTransport {
+        server: Arc::clone(&server),
+    })?;
+    first_client.sync_media()?;
+
+    let second = Fixture::new()?;
+    second.make_collection((100, 100, 1))?;
+    second.seed_default()?;
+    let mut second_client = second.client(FakeMediaTransport {
+        server: Arc::clone(&server),
+    })?;
+    second_client.sync_media()?;
+    for (name, bytes) in &expected {
+        assert_eq!(&fs::read(second.media.join(name))?, bytes, "{name}");
+    }
+
+    fs::write(second.media.join("new.png"), b"from the second device")?;
+    second_client.sync_media()?;
+    first_client.sync_media()?;
+    assert_eq!(
+        fs::read(first.media.join("new.png"))?,
+        b"from the second device"
+    );
+    Ok(())
+}
 #[test]
 fn media_rows_record_mtime_in_seconds() -> TestResult<()> {
     let directory = TempDir::new()?;
