@@ -47,3 +47,32 @@ fn creating_renaming_and_removing_a_deck_through_dialogs() -> Result<(), String>
     assert!(f.rt.find("deck-row-Renamed").is_none());
     Ok(())
 }
+
+#[test]
+fn decks_manage_button_opens_the_menu_on_press_down() -> Result<(), String> {
+    let mut f = seed(1, no_save())?;
+    let deck =
+        f.rt.state
+            .store
+            .decks()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .next()
+            .ok_or("no seeded deck")?;
+    let (x, y) =
+        f.rt.find(&format!("decks-menu-{}-trigger", deck.id))
+            .ok_or("no menu button")?;
+    f.rt.pointer_down(x, y);
+    f.rt.frame(0.05);
+    assert!(
+        f.rt.state.decks_ui.menu.is_some(),
+        "the manage button opens the menu on press down, like a right click"
+    );
+    f.rt.pointer_up(x, y);
+    f.rt.frame(0.05);
+    assert!(
+        f.rt.state.decks_ui.menu.is_some(),
+        "the release leaves it open"
+    );
+    Ok(())
+}
