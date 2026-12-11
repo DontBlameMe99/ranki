@@ -58,14 +58,14 @@
     },
     "core/fsrs/schedule": {
       "budget_ms": 10.0,
-      "median_ms": 0.001132,
+      "median_ms": 0.000762,
       "method": 1,
       "repeat": 20,
       "samples": 10,
-      "sha": "c29f741b189e54270a11a6be000468e7f7eacfc3",
-      "updated_at": "2026-12-11T00:07:58.351829+00:00",
+      "sha": "be4ada039518e11777fb4b9c81b63377e46f57ea",
+      "updated_at": "2026-12-11T02:32:05.569926+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.001173
+      "worst_median_ms": 0.000789
     },
     "format/export-apkg": {
       "budget_ms": 500.0,
@@ -179,14 +179,14 @@
     },
     "storage/due/50": {
       "budget_ms": 50.0,
-      "median_ms": 0.243477,
+      "median_ms": 0.21195799999999998,
       "method": 1,
       "repeat": 2,
       "samples": 10,
-      "sha": "8c9340b50fbda7b10128f3eee55164306a3d68e7",
-      "updated_at": "2026-12-08T01:08:28.933149+00:00",
+      "sha": "be4ada039518e11777fb4b9c81b63377e46f57ea",
+      "updated_at": "2026-12-11T02:32:05.569926+00:00",
       "warmup": 3,
-      "worst_median_ms": 0.243837
+      "worst_median_ms": 0.232498
     },
     "storage/review/write": {
       "budget_ms": 100.0,
@@ -233,7 +233,7 @@
       "worst_median_ms": 0.037887
     }
   },
-  "sha": "dc283f451ffc0f0c045f175f28d04842efa69d40",
+  "sha": "be4ada039518e11777fb4b9c81b63377e46f57ea",
   "version": 1,
   "workload_hash": "f87ac51ef5eb9aad"
 }
